@@ -50,9 +50,14 @@ pub struct ClaudeCodeEngine {
     workers: Mutex<HashMap<String, Arc<WorkerRt>>>,
 }
 
-pub fn settings_json(nier_exe: &Path) -> String {
+pub fn settings_json(nier_exe: &Path, cwd: &Path) -> String {
     let command = format!("{} hook permission", tmux::shell_quote(&nier_exe.to_string_lossy()));
-    json!({"hooks": {"PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 86400}]}]}}).to_string()
+    let handoffs = format!("/{}/handoffs/**", cwd.to_string_lossy());
+    json!({
+        "permissions": {"allow": [format!("Write({handoffs})"), format!("Edit({handoffs})")]},
+        "hooks": {"PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 86400}]}]}
+    })
+    .to_string()
 }
 
 pub fn mcp_json(nier_exe: &Path) -> String {
@@ -161,7 +166,7 @@ impl Engine for ClaudeCodeEngine {
         std::fs::create_dir_all(&spec.settings_dir).map_err(|e| EngineError::Failed(format!("settings dir: {e}")))?;
         let settings = spec.settings_dir.join("settings.json");
         let mcp = spec.settings_dir.join("mcp.json");
-        std::fs::write(&settings, settings_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
+        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd)).map_err(|e| EngineError::Failed(e.to_string()))?;
         std::fs::write(&mcp, mcp_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
         let dir = project_dir(&self.cfg.projects_dir, &spec.cwd);
         let known = entry_names(&dir);

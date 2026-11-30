@@ -89,6 +89,7 @@ async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
     assert!(command.starts_with("claude --settings "));
     assert!(command.contains("--model haiku --permission-mode auto"));
     let settings = std::fs::read_to_string(dir.path().join("w7/settings.json")).unwrap();
+    assert!(settings.contains("Write(//") && settings.contains("/handoffs/**"), "{settings}");
     assert!(settings.contains("PermissionRequest") && settings.contains("'/opt/nier bin/nier' hook permission") && settings.contains("86400"));
     let mcp = std::fs::read_to_string(dir.path().join("w7/mcp.json")).unwrap();
     assert!(mcp.contains("\"mcp\""));

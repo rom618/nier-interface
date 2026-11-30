@@ -18,6 +18,8 @@ pub const NOISE_TYPES: &[&str] = &[
     "tools-used",
     "system",
     "summary",
+    "file-history-delta",
+    "cost-state",
     "queue-operation",
 ];
 
