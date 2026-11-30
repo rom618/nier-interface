@@ -384,8 +384,15 @@ pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> Servi
         state,
         Append { thread_id, kind: "user_text", role: "user", body: json!({"text": text}), internal: false, source_uuid: None, ts: None },
     )
-    .await?
-    .ok_or_else(|| ServiceError::Internal("message event was not stored".into()))?;
+    .await;
+    let event = match event {
+        Ok(Some(e)) => e,
+        Ok(None) => return Err(ServiceError::Internal("message event was not stored".into())),
+        Err(e) => {
+            bugs::report(state, BugKind::DbWriteFailed, None, &format!("message write failed: {e}")).await;
+            return Err(e);
+        }
+    };
     {
         let mut s = running.status.lock().unwrap();
         let now = now_ms();

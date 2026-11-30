@@ -65,7 +65,8 @@ async fn uc_nier_5_answer_needs_a_person_and_workers_are_refused_and_reported() 
     assert_eq!(s, 403);
     let (s, _) = env.call_with("POST", &path, body.clone(), &[("x-nier-worker", "some-token"), ("x-nier-client", common::CLIENT_TOKEN)]).await;
     assert_eq!(s, 403);
-    assert_eq!(env.sink.count_of(BugKind::AnswerFromWorker), 2);
+    assert_eq!(env.sink.count_of(BugKind::AnswerFromWorker), 1);
+    assert_eq!(nier::db::bugs::count_of(&env.state.pool, "nier:AnswerFromWorker").await.unwrap(), 2);
     let (s, v) = env.call("POST", &path, body).await;
     assert_eq!((s, v["answered"].as_bool()), (StatusCode::OK, Some(true)));
 }

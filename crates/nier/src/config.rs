@@ -17,6 +17,7 @@ pub struct Config {
     pub idle_swap_secs: i64,
     pub stuck_secs: i64,
     pub undelivered_secs: i64,
+    pub bug_repeat_secs: i64,
 }
 
 fn home() -> PathBuf {
@@ -48,6 +49,7 @@ impl Config {
             idle_swap_secs: 55 * 60,
             stuck_secs: 20 * 60,
             undelivered_secs: 30,
+            bug_repeat_secs: 3600,
         }
     }
 

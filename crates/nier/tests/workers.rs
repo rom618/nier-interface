@@ -101,7 +101,8 @@ async fn swap_without_handoff_reports_bug_but_still_continues() {
     assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 1);
     say(&env, t, "next").await;
     env.wait_events(t, 4).await;
-    assert!(env.sink.count_of(BugKind::BootstrapNoHandoff) >= 2);
+    assert_eq!(nier::db::bugs::count_of(&env.state.pool, "nier:BootstrapNoHandoff").await.unwrap(), 2);
+    assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 1);
 }
 
 #[tokio::test]

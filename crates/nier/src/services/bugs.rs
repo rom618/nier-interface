@@ -101,13 +101,78 @@ pub async fn report(state: &AppState, kind: BugKind, discriminator: Option<&str>
             return;
         }
     };
-    let _ = recorded;
-    state.sink.report(&BugReport { kind, fingerprint, message: message.to_string(), count: recorded.count });
+    if !should_send(now, recorded.last_reported, state.config.bug_repeat_secs) {
+        return;
+    }
+    state.sink.report(&BugReport { kind, fingerprint: fingerprint.clone(), message: message.to_string(), count: recorded.count });
+    if let Err(e) = q::mark_reported(&state.pool, &fingerprint, now).await {
+        tracing::error!(error = %e, "bug report time could not be stored");
+    }
+}
+
+pub fn should_send(now_ms: i64, last_reported_ms: i64, repeat_secs: i64) -> bool {
+    last_reported_ms == 0 || now_ms - last_reported_ms >= repeat_secs * 1000
+}
+
+pub struct SentrySink {
+    client: std::sync::Arc<sentry::Client>,
+}
+
+impl SentrySink {
+    pub fn new(dsn: &str) -> Result<Self, String> {
+        let mut options = sentry::ClientOptions::default();
+        options.dsn = Some(dsn.parse().map_err(|e| format!("bad dsn: {e}"))?);
+        options.release = Some(format!("nier@{}", env!("CARGO_PKG_VERSION")).into());
+        options.environment = Some("production".into());
+        options.send_default_pii = false;
+        options.max_breadcrumbs = 0;
+        Ok(Self { client: std::sync::Arc::new(sentry::Client::from(sentry::apply_defaults(options))) })
+    }
+
+    pub fn flush(&self, timeout: std::time::Duration) -> bool {
+        self.client.flush(Some(timeout))
+    }
+}
+
+impl BugSink for SentrySink {
+    fn report(&self, report: &BugReport) {
+        let mut event = sentry::protocol::Event::new();
+        event.level = sentry::Level::Error;
+        event.message = Some(format!("{}: {}", report.kind.name(), report.message));
+        event.fingerprint = vec![std::borrow::Cow::Owned(report.fingerprint.clone())].into();
+        event.tags.insert("kind".into(), report.kind.name().into());
+        event.extra.insert("count".into(), report.count.into());
+        self.client.capture_event(event, None);
+    }
+}
+
+pub fn load_sink(dsn_path: &std::path::Path) -> std::sync::Arc<dyn BugSink> {
+    match std::fs::read_to_string(dsn_path) {
+        Ok(dsn) => match SentrySink::new(dsn.trim()) {
+            Ok(sink) => std::sync::Arc::new(sink),
+            Err(e) => {
+                tracing::warn!(error = %e, "ciel dsn is invalid, bugs go to the log only");
+                std::sync::Arc::new(LogSink)
+            }
+        },
+        Err(_) => {
+            tracing::warn!(path = %dsn_path.display(), "no ciel dsn, bugs go to the log only");
+            std::sync::Arc::new(LogSink)
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeat_window() {
+        assert!(should_send(5_000, 0, 3600));
+        assert!(!should_send(5_000, 1_000, 3600));
+        assert!(should_send(3_601_000, 1_000, 3600));
+        assert!(should_send(1_000, 1_000, 0));
+    }
 
     #[test]
     fn fingerprints_are_stable_and_split_by_discriminator() {
