@@ -193,6 +193,62 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/SearchHit'
+  /api/slots:
+    get:
+      tags:
+      - http::slots
+      operationId: get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotsView'
+    put:
+      tags:
+      - http::slots
+      operationId: put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutSlots'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotsView'
+        '400': {}
+        '409':
+          description: a pinned slot would change
+  /api/slots/{n}/pin:
+    post:
+      tags:
+      - http::slots
+      operationId: pin
+      parameters:
+      - name: n
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PinIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotsView'
+        '404': {}
+        '409': {}
   /api/stream:
     get:
       tags:
@@ -748,6 +804,25 @@ components:
         thread_id:
           type: integer
           format: int64
+    PinIn:
+      type: object
+      required:
+      - pinned
+      properties:
+        pinned:
+          type: boolean
+    PutSlots:
+      type: object
+      required:
+      - slots
+      properties:
+        slots:
+          type: array
+          items:
+            type:
+            - integer
+            - 'null'
+            format: int64
     RunView:
       type: object
       required:
@@ -807,6 +882,23 @@ components:
           type:
           - string
           - 'null'
+    SlotsView:
+      type: object
+      required:
+      - slots
+      - pinned
+      properties:
+        pinned:
+          type: array
+          items:
+            type: boolean
+        slots:
+          type: array
+          items:
+            type:
+            - integer
+            - 'null'
+            format: int64
     SourceRef:
       type: object
       required:
@@ -900,6 +992,27 @@ components:
               type: string
               enum:
               - item
+      - type: object
+        required:
+        - slots
+        - pinned
+        - type
+        properties:
+          pinned:
+            type: array
+            items:
+              type: boolean
+          slots:
+            type: array
+            items:
+              type:
+              - integer
+              - 'null'
+              format: int64
+          type:
+            type: string
+            enum:
+            - slots
     ThreadRow:
       type: object
       required:

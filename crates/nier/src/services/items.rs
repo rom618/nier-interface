@@ -122,6 +122,9 @@ pub async fn publish(state: &AppState, row: ItemRow) -> ServiceResult<ItemView> 
 }
 
 pub async fn create(state: &AppState, n: NewItem) -> ServiceResult<ItemView> {
+    if n.blocking && let Some(topic_id) = n.topic_id {
+        crate::services::slots::ensure_slot(state, topic_id).await?;
+    }
     let row = q::insert(&state.pool, &n, now_ms()).await?;
     publish(state, row).await
 }

@@ -4,5 +4,6 @@ pub mod health;
 pub mod topics;
 pub mod items;
 pub mod pending;
+pub mod slots;
 pub mod stream;
 pub mod workers;

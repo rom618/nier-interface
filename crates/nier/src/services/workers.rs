@@ -202,6 +202,7 @@ async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> Service
     let folder = std::path::PathBuf::from(&topic.folder);
     let had_previous = q::count_for_thread(&state.pool, thread.id).await? > 0;
     let tail = tail_for(state, thread.id).await?;
+    crate::services::slots::ensure_slot(state, topic.id).await?;
     let handoff = bootstrap::latest_handoff(&folder);
     if let Some(h) = &handoff {
         let last_ts = events_q::last_visible_ts(&state.pool, thread.id).await?;

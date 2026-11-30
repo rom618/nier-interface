@@ -52,6 +52,7 @@ pub async fn set_topic_archived(state: &AppState, topic_id: i64, archived: bool)
     if topic.state != target {
         q::set_topic_state(&state.pool, topic_id, target, now_ms()).await?;
         if archived {
+            crate::services::slots::release(state, topic_id).await?;
             for t in q::threads_of_topic(&state.pool, topic_id).await? {
                 crate::services::workers::retire_thread(state, t.id).await;
             }

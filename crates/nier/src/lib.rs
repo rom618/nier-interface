@@ -37,8 +37,8 @@ impl AppState {
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(http::health::get, http::topics::list, http::topics::create, http::topics::pause, http::topics::done, http::topics::resume, http::conversation::events, http::conversation::search, http::stream::get, http::conversation::post_message, http::conversation::interrupt, http::pending::list, http::pending::answer, http::auth::ciel, http::workers::snapshot, http::topics::archive, http::topics::unarchive, http::items::list, http::items::answer, http::items::undo, http::items::dismiss, http::items::outbox, http::items::send, http::items::sync),
-    components(schemas(http::health::HealthOut, http::topics::CreateTopic, services::topics::TopicView, services::topics::TopicKind, db::topics::TopicRow, db::topics::ThreadRow, db::events::SearchHit, services::conversation::EventView, services::stream::StreamMsg, http::conversation::MessageIn, http::conversation::MessageOut, services::pending::PendingView, services::pending::AnswerIn, services::pending::AnswerOut, services::topics::ThreadView, services::live::WorkerSnapshot, services::items::ItemView, services::items::ItemAnswer, services::items::Selected, services::items::SourceRef, services::items::RunView, services::items::ClosedView, services::pending::Choice))
+    paths(http::health::get, http::topics::list, http::topics::create, http::topics::pause, http::topics::done, http::topics::resume, http::conversation::events, http::conversation::search, http::stream::get, http::conversation::post_message, http::conversation::interrupt, http::pending::list, http::pending::answer, http::auth::ciel, http::workers::snapshot, http::topics::archive, http::topics::unarchive, http::items::list, http::items::answer, http::items::undo, http::items::dismiss, http::items::outbox, http::items::send, http::items::sync, http::slots::get, http::slots::put, http::slots::pin),
+    components(schemas(http::health::HealthOut, http::topics::CreateTopic, services::topics::TopicView, services::topics::TopicKind, db::topics::TopicRow, db::topics::ThreadRow, db::events::SearchHit, services::conversation::EventView, services::stream::StreamMsg, http::conversation::MessageIn, http::conversation::MessageOut, services::pending::PendingView, services::pending::AnswerIn, services::pending::AnswerOut, services::topics::ThreadView, services::live::WorkerSnapshot, services::items::ItemView, services::items::ItemAnswer, services::items::Selected, services::items::SourceRef, services::items::RunView, services::items::ClosedView, services::pending::Choice, services::slots::SlotsView, http::slots::PutSlots, http::slots::PinIn))
 )]
 pub struct ApiDoc;
 
@@ -65,6 +65,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/topics/{id}/outbox", get(http::items::outbox))
         .route("/api/topics/{id}/items/send", post(http::items::send))
         .route("/api/todo/sync", post(http::items::sync))
+        .route("/api/slots", get(http::slots::get).put(http::slots::put))
+        .route("/api/slots/{n}/pin", post(http::slots::pin))
         .route("/api/pending", get(http::pending::list))
         .route("/api/pending/{id}/answer", post(http::pending::answer))
         .route("/api/search", get(http::conversation::search))
