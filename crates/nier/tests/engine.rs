@@ -33,7 +33,7 @@ fn transcript_soon(dir: &std::path::Path, spec: &WorkerSpec) {
     std::fs::create_dir_all(&project).unwrap();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(60)).await;
-        std::fs::write(project.join("sess-x.jsonl"), "{\"type\":\"mode\"}\n").unwrap();
+        std::fs::write(project.join("sess-0000x.jsonl"), "{\"type\":\"mode\"}\n").unwrap();
     });
 }
 
@@ -62,7 +62,7 @@ async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
     let project2 = project.clone();
     let writer = tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let mut f = std::fs::File::create(project2.join("sess-1.jsonl")).unwrap();
+        let mut f = std::fs::File::create(project2.join("sess-0001.jsonl")).unwrap();
         writeln!(f, "{}", json!({"type": "mode", "mode": "x"})).unwrap();
         writeln!(f, "{}", json!({"type": "user", "uuid": "u1", "message": {"content": "hi"}})).unwrap();
         writeln!(f, "{}", json!({"type": "assistant", "uuid": "a1", "message": {"id": "m1", "model": "haiku", "content": [{"type": "text", "text": "yo"}], "usage": {"output_tokens": 2}}})).unwrap();
@@ -70,7 +70,7 @@ async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
 
     let handle = engine.start(s).await.unwrap();
     writer.await.unwrap();
-    assert_eq!(engine.session_id(&handle).await.as_deref(), Some("sess-1"));
+    assert_eq!(engine.session_id(&handle).await.as_deref(), Some("sess-0001"));
     let mut rx = engine.events(&handle).await.unwrap();
     let mut kinds = Vec::new();
     for _ in 0..3 {
@@ -151,4 +151,27 @@ async fn handoff_waits_for_file_or_fails() {
     writer.await.unwrap();
     let missing = dir.path().join("handoffs/never.md");
     assert!(matches!(engine.request_handoff(&handle, &missing).await, Err(nier::engine::EngineError::HandoffMissing)));
+}
+
+#[tokio::test]
+async fn session_directory_is_the_ready_signal_and_transcript_may_come_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let cfg = config(dir.path());
+    let engine = ClaudeCodeEngine::new(tmux.clone(), cfg.clone());
+    let sp = spec(dir.path(), None);
+    let project = nier::engine::claude_code::transcript::project_dir(&cfg.projects_dir, &sp.cwd);
+    std::fs::create_dir_all(project.join("memory")).unwrap();
+    let p2 = project.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        std::fs::create_dir_all(p2.join("0a1b2c3d-aaaa-bbbb-cccc-000000000001")).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        std::fs::write(p2.join("0a1b2c3d-aaaa-bbbb-cccc-000000000001.jsonl"), "{\"type\":\"user\",\"uuid\":\"u1\",\"message\":{\"content\":\"late\"}}\n").unwrap();
+    });
+    let handle = engine.start(sp).await.unwrap();
+    assert_eq!(engine.session_id(&handle).await.as_deref(), Some("0a1b2c3d-aaaa-bbbb-cccc-000000000001"));
+    let mut rx = engine.events(&handle).await.unwrap();
+    let e = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap();
+    assert!(matches!(e.kind, EngineEventKind::UserText { .. }));
 }

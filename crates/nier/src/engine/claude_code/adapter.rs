@@ -18,7 +18,6 @@ pub struct AdapterConfig {
     pub poll: Duration,
     pub paste_delay: Duration,
     pub ready_wait: Duration,
-    pub discover_wait: Duration,
     pub stop_grace: Duration,
     pub handoff_wait: Duration,
 }
@@ -33,7 +32,6 @@ impl AdapterConfig {
             poll: Duration::from_millis(250),
             paste_delay: Duration::from_millis(120),
             ready_wait: Duration::from_secs(45),
-            discover_wait: Duration::from_secs(300),
             stop_grace: Duration::from_secs(8),
             handoff_wait: Duration::from_secs(180),
         }
@@ -41,7 +39,6 @@ impl AdapterConfig {
 }
 
 struct WorkerRt {
-    cwd: PathBuf,
     session_id: Mutex<Option<String>>,
     rx: Mutex<Option<mpsc::Receiver<EngineEvent>>>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -76,10 +73,13 @@ pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, m
     ]
 }
 
-fn jsonl_files(dir: &Path) -> HashSet<PathBuf> {
-    std::fs::read_dir(dir)
-        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl")).collect())
-        .unwrap_or_default()
+fn entry_names(dir: &Path) -> HashSet<String> {
+    std::fs::read_dir(dir).map(|rd| rd.filter_map(|e| e.ok()).filter_map(|e| e.file_name().to_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+fn session_of(name: &str) -> Option<String> {
+    let stem = name.strip_suffix(".jsonl").unwrap_or(name);
+    (stem.len() >= 8 && stem != "memory").then(|| stem.to_string())
 }
 
 impl ClaudeCodeEngine {
@@ -120,33 +120,11 @@ impl ClaudeCodeEngine {
         Ok(())
     }
 
-    fn spawn_tail(&self, name: &str, rt: &Arc<WorkerRt>, known: HashSet<PathBuf>, resume: Option<PathBuf>) {
+    fn spawn_tail(&self, rt: &Arc<WorkerRt>, path: PathBuf) {
         let (tx, rx) = mpsc::channel(1024);
         *rt.rx.lock().unwrap() = Some(rx);
-        let dir = project_dir(&self.cfg.projects_dir, &rt.cwd);
         let poll = self.cfg.poll;
-        let discover_wait = self.cfg.discover_wait;
-        let rt2 = rt.clone();
-        let name = name.to_string();
         let task = tokio::spawn(async move {
-            let started = std::time::Instant::now();
-            let path = match resume {
-                Some(p) => p,
-                None => loop {
-                    let fresh: Vec<PathBuf> = jsonl_files(&dir).into_iter().filter(|p| !known.contains(p)).collect();
-                    if let Some(p) = fresh.into_iter().min() {
-                        break p;
-                    }
-                    if started.elapsed() > discover_wait {
-                        let _ = tx.send(EngineEvent::new(None, EngineEventKind::Unreadable { message: format!("no transcript appeared for {name}") })).await;
-                        return;
-                    }
-                    tokio::time::sleep(poll).await;
-                },
-            };
-            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                *rt2.session_id.lock().unwrap() = Some(stem.to_string());
-            }
             let mut tailer = Tailer::new(path);
             let mut failing = false;
             loop {
@@ -159,6 +137,7 @@ impl ClaudeCodeEngine {
                             }
                         }
                     }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     Err(e) => {
                         if !failing {
                             failing = true;
@@ -185,7 +164,7 @@ impl Engine for ClaudeCodeEngine {
         std::fs::write(&settings, settings_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
         std::fs::write(&mcp, mcp_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
         let dir = project_dir(&self.cfg.projects_dir, &spec.cwd);
-        let known = jsonl_files(&dir);
+        let known = entry_names(&dir);
         let mut env = spec.env.clone();
         env.push(("CACHE_KEEPALIVE_DISABLE".into(), "1".into()));
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
@@ -194,18 +173,24 @@ impl Engine for ClaudeCodeEngine {
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
         }
-        let rt = Arc::new(WorkerRt { cwd: spec.cwd.clone(), session_id: Mutex::new(None), rx: Mutex::new(None), task: Mutex::new(None) });
-        self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
-        self.spawn_tail(&spec.name, &rt, known, None);
-        let waited = std::time::Instant::now();
-        while waited.elapsed() < self.cfg.ready_wait && rt.session_id.lock().unwrap().is_none() {
-            tokio::time::sleep(self.cfg.poll).await;
-        }
         let handle = WorkerHandle { name: spec.name.clone() };
-        if rt.session_id.lock().unwrap().is_none() {
-            let _ = self.stop_now(&handle).await;
+        let waited = std::time::Instant::now();
+        let session = loop {
+            if let Some(id) = entry_names(&dir).difference(&known).filter_map(|n| session_of(n)).min() {
+                break Some(id);
+            }
+            if waited.elapsed() >= self.cfg.ready_wait {
+                break None;
+            }
+            tokio::time::sleep(self.cfg.poll).await;
+        };
+        let Some(session) = session else {
+            let _ = self.kill(&spec.name).await;
             return Err(EngineError::StartBlocked);
-        }
+        };
+        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.clone())), rx: Mutex::new(None), task: Mutex::new(None) });
+        self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
+        self.spawn_tail(&rt, dir.join(format!("{session}.jsonl")));
         if let Some(text) = &spec.bootstrap
             && let Err(e) = self.paste(&spec.name, text).await
         {
@@ -216,11 +201,11 @@ impl Engine for ClaudeCodeEngine {
     }
 
     async fn attach(&self, name: &str, cwd: &Path, session_id: Option<&str>) -> EngineResult<WorkerHandle> {
-        let resume = session_id.map(|s| project_dir(&self.cfg.projects_dir, cwd).join(format!("{s}.jsonl")));
-        let rt = Arc::new(WorkerRt { cwd: cwd.to_path_buf(), session_id: Mutex::new(session_id.map(str::to_string)), rx: Mutex::new(None), task: Mutex::new(None) });
-        let known = if resume.is_some() { HashSet::new() } else { jsonl_files(&project_dir(&self.cfg.projects_dir, cwd)) };
+        let session = session_id.ok_or_else(|| EngineError::Failed("no session id to attach to".into()))?;
+        let path = project_dir(&self.cfg.projects_dir, cwd).join(format!("{session}.jsonl"));
+        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.to_string())), rx: Mutex::new(None), task: Mutex::new(None) });
         self.workers.lock().unwrap().insert(name.to_string(), rt.clone());
-        self.spawn_tail(name, &rt, known, resume);
+        self.spawn_tail(&rt, path);
         Ok(WorkerHandle { name: name.to_string() })
     }
 
