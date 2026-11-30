@@ -1,0 +1,128 @@
+use nier::engine::claude_code::tmux::FakeTmux;
+use nier::engine::claude_code::{AdapterConfig, ClaudeCodeEngine};
+use nier::engine::{Engine, EngineEventKind, WorkerSpec};
+use serde_json::json;
+use std::io::Write;
+use std::sync::Arc;
+use std::time::Duration;
+
+fn config(dir: &std::path::Path) -> AdapterConfig {
+    let mut c = AdapterConfig::new("claude".into(), dir.join("projects"), "/opt/nier bin/nier".into(), dir.join("sock"));
+    c.poll = Duration::from_millis(20);
+    c.paste_delay = Duration::from_millis(0);
+    c.ready_wait = Duration::from_millis(500);
+    c.stop_grace = Duration::from_millis(50);
+    c.handoff_wait = Duration::from_millis(300);
+    c
+}
+
+fn spec(dir: &std::path::Path, bootstrap: Option<&str>) -> WorkerSpec {
+    WorkerSpec {
+        name: "nier-7".into(),
+        cwd: dir.join("cwd"),
+        model: "haiku".into(),
+        perm_mode: "auto".into(),
+        env: vec![("NIER_WORKER_TOKEN".into(), "tok".into())],
+        settings_dir: dir.join("w7"),
+        bootstrap: bootstrap.map(String::from),
+    }
+}
+
+#[tokio::test]
+async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let cfg = config(dir.path());
+    let engine = ClaudeCodeEngine::new(tmux.clone(), cfg.clone());
+    let s = spec(dir.path(), Some("[nier-internal] boot\nline two"));
+    let project = nier::engine::claude_code::transcript::project_dir(&cfg.projects_dir, &s.cwd);
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("old.jsonl"), "{\"type\":\"user\",\"uuid\":\"old\",\"message\":{\"content\":\"old\"}}\n").unwrap();
+
+    let project2 = project.clone();
+    let writer = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut f = std::fs::File::create(project2.join("sess-1.jsonl")).unwrap();
+        writeln!(f, "{}", json!({"type": "mode", "mode": "x"})).unwrap();
+        writeln!(f, "{}", json!({"type": "user", "uuid": "u1", "message": {"content": "hi"}})).unwrap();
+        writeln!(f, "{}", json!({"type": "assistant", "uuid": "a1", "message": {"id": "m1", "model": "haiku", "content": [{"type": "text", "text": "yo"}], "usage": {"output_tokens": 2}}})).unwrap();
+    });
+
+    let handle = engine.start(s).await.unwrap();
+    writer.await.unwrap();
+    assert_eq!(engine.session_id(&handle).await.as_deref(), Some("sess-1"));
+    let mut rx = engine.events(&handle).await.unwrap();
+    let mut kinds = Vec::new();
+    for _ in 0..3 {
+        kinds.push(tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap().kind);
+    }
+    assert!(matches!(kinds[0], EngineEventKind::UserText { .. }));
+    assert!(matches!(kinds[1], EngineEventKind::AssistantText { .. }));
+    assert!(matches!(kinds[2], EngineEventKind::Usage { .. }));
+
+    let calls = tmux.calls();
+    let new = &calls[0].args;
+    assert_eq!(new[0], "new-session");
+    assert!(new.windows(2).any(|w| w == ["-e", "NIER_WORKER_TOKEN=tok"]));
+    assert!(new.windows(2).any(|w| w == ["-e", "CACHE_KEEPALIVE_DISABLE=1"]));
+    let command = new.last().unwrap();
+    assert!(command.starts_with("claude --settings "));
+    assert!(command.contains("--model haiku --permission-mode auto"));
+    let settings = std::fs::read_to_string(dir.path().join("w7/settings.json")).unwrap();
+    assert!(settings.contains("PermissionRequest") && settings.contains("'/opt/nier bin/nier' hook permission") && settings.contains("86400"));
+    let mcp = std::fs::read_to_string(dir.path().join("w7/mcp.json")).unwrap();
+    assert!(mcp.contains("\"mcp\""));
+
+    assert_eq!(calls[1].args[0], "load-buffer");
+    assert_eq!(calls[1].stdin.as_deref(), Some("[nier-internal] boot\nline two"));
+    assert_eq!(calls[2].args[0], "paste-buffer");
+    assert!(calls[2].args.contains(&"-p".to_string()));
+    assert_eq!(calls[3].args, ["send-keys", "-t", "=nier-7", "Enter"]);
+}
+
+#[tokio::test]
+async fn send_only_pastes_then_enter_and_interrupt_is_escape() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
+    let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+    engine.send(&handle, "q").await.unwrap();
+    engine.interrupt(&handle).await.unwrap();
+    let keys: Vec<Vec<String>> = tmux.calls().into_iter().filter(|c| c.args[0] == "send-keys").map(|c| c.args).collect();
+    assert_eq!(keys.len(), 2);
+    assert_eq!(keys[0][3], "Enter");
+    assert_eq!(keys[1][3], "Escape");
+    assert!(tmux.calls().iter().all(|c| c.args[0] != "send-keys" || c.args[3] == "Enter" || c.args[3] == "Escape"));
+}
+
+#[tokio::test]
+async fn alive_stop_and_orphan_listing() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
+    let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+    tmux.add_session("other-thing");
+    assert!(engine.alive(&handle).await);
+    assert_eq!(engine.live_names().await, vec!["nier-7".to_string()]);
+    engine.stop(&handle).await.unwrap();
+    assert!(!engine.alive(&handle).await);
+    assert!(tmux.calls().iter().any(|c| c.args[0] == "load-buffer" && c.stdin.as_deref() == Some("/exit")));
+}
+
+#[tokio::test]
+async fn handoff_waits_for_file_or_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
+    let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+    let path = dir.path().join("handoffs/h1.md");
+    let p2 = path.clone();
+    let writer = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        std::fs::write(p2, "state").unwrap();
+    });
+    engine.request_handoff(&handle, &path).await.unwrap();
+    writer.await.unwrap();
+    let missing = dir.path().join("handoffs/never.md");
+    assert!(matches!(engine.request_handoff(&handle, &missing).await, Err(nier::engine::EngineError::HandoffMissing)));
+}

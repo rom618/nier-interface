@@ -1,0 +1,337 @@
+use crate::engine::{EngineEvent, EngineEventKind};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+pub const NOISE_TYPES: &[&str] = &[
+    "attachment",
+    "api-request",
+    "api-request-blob",
+    "file-history-snapshot",
+    "last-prompt",
+    "custom-title",
+    "agent-name",
+    "mode",
+    "permission-mode",
+    "atis-latch",
+    "tools-used",
+    "system",
+    "summary",
+    "queue-operation",
+];
+
+pub fn is_noise(kind: &str) -> bool {
+    NOISE_TYPES.contains(&kind) || kind.starts_with("api-request")
+}
+
+pub fn project_dir_name(cwd: &Path) -> String {
+    cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect()
+}
+
+pub fn project_dir(projects_dir: &Path, cwd: &Path) -> PathBuf {
+    projects_dir.join(project_dir_name(cwd))
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+pub fn parse_timestamp_ms(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') {
+        return None;
+    }
+    let num = |a: usize, z: usize| s.get(a..z)?.parse::<i64>().ok();
+    let (y, mo, d, h, mi, sec) = (num(0, 4)?, num(5, 7)?, num(8, 10)?, num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    let mut ms = 0;
+    if b.get(19) == Some(&b'.') {
+        let digits: String = s[20..].chars().take_while(|c| c.is_ascii_digit()).take(3).collect();
+        ms = format!("{digits:0<3}").parse::<i64>().ok()?;
+    }
+    Some(((days_from_civil(y, mo, d) * 24 + h) * 60 + mi) * 60_000 + sec * 1000 + ms)
+}
+
+fn flatten_content(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+#[derive(Default)]
+pub struct Parser {
+    usage_seen: HashSet<String>,
+}
+
+impl Parser {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn parse_line(&mut self, line: &str) -> Vec<EngineEvent> {
+        let line = line.trim();
+        if line.is_empty() {
+            return Vec::new();
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return vec![EngineEvent::new(None, EngineEventKind::Unreadable { message: "line is not JSON".into() })];
+        };
+        let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+        if is_noise(kind) {
+            return Vec::new();
+        }
+        let uuid = v.get("uuid").and_then(Value::as_str).map(str::to_string);
+        let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_timestamp_ms);
+        let mut events = match kind {
+            "user" => self.parse_user(&v, uuid.as_deref()),
+            "assistant" => self.parse_assistant(&v, uuid.as_deref()),
+            other => vec![EngineEvent::new(None, EngineEventKind::Unknown { kind: other.to_string() })],
+        };
+        for e in &mut events {
+            e.ts = ts;
+        }
+        events
+    }
+
+    fn parse_user(&mut self, v: &Value, uuid: Option<&str>) -> Vec<EngineEvent> {
+        if v.get("isMeta").and_then(Value::as_bool).unwrap_or(false) || v.get("isCompactSummary").and_then(Value::as_bool).unwrap_or(false) {
+            return Vec::new();
+        }
+        let content = v.pointer("/message/content").unwrap_or(&Value::Null);
+        match content {
+            Value::String(text) => vec![EngineEvent::new(uuid.map(str::to_string), EngineEventKind::UserText { text: text.clone() })],
+            Value::Array(parts) => {
+                let mut out = Vec::new();
+                let mut texts = Vec::new();
+                for part in parts {
+                    match part.get("type").and_then(Value::as_str) {
+                        Some("tool_result") => {
+                            let id = part.get("tool_use_id").and_then(Value::as_str).unwrap_or("").to_string();
+                            let result_uuid = uuid.map(|u| format!("{u}:result:{id}"));
+                            out.push(EngineEvent::new(
+                                result_uuid,
+                                EngineEventKind::ToolResult {
+                                    tool_use_id: id,
+                                    content: flatten_content(part.get("content").unwrap_or(&Value::Null)),
+                                    is_error: part.get("is_error").and_then(Value::as_bool).unwrap_or(false),
+                                },
+                            ));
+                        }
+                        Some("text") => {
+                            if let Some(t) = part.get("text").and_then(Value::as_str) {
+                                texts.push(t.to_string());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if !texts.is_empty() {
+                    out.insert(0, EngineEvent::new(uuid.map(str::to_string), EngineEventKind::UserText { text: texts.join("\n") }));
+                }
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn parse_assistant(&mut self, v: &Value, uuid: Option<&str>) -> Vec<EngineEvent> {
+        let msg = v.get("message").unwrap_or(&Value::Null);
+        let message_id = msg.get("id").and_then(Value::as_str).map(str::to_string);
+        let stop_reason = msg.get("stop_reason").and_then(Value::as_str).map(str::to_string);
+        let mut out = Vec::new();
+        let mut texts = Vec::new();
+        let mut calls = Vec::new();
+        if let Some(parts) = msg.get("content").and_then(Value::as_array) {
+            for part in parts {
+                match part.get("type").and_then(Value::as_str) {
+                    Some("text") => {
+                        if let Some(t) = part.get("text").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
+                            texts.push(t.to_string());
+                        }
+                    }
+                    Some("tool_use") => {
+                        let id = part.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                        calls.push(EngineEvent::new(
+                            uuid.map(|u| format!("{u}:tool:{id}")),
+                            EngineEventKind::ToolCall { id, name: part.get("name").and_then(Value::as_str).unwrap_or("").to_string(), input: part.get("input").cloned().unwrap_or(Value::Null) },
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !texts.is_empty() {
+            out.push(EngineEvent::new(uuid.map(str::to_string), EngineEventKind::AssistantText { text: texts.join("\n\n"), message_id: message_id.clone(), stop_reason }));
+        }
+        out.extend(calls);
+        if let (Some(id), Some(usage)) = (message_id, msg.get("usage"))
+            && self.usage_seen.insert(id.clone())
+        {
+            let n = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
+            out.push(EngineEvent::new(
+                format!("usage:{id}"),
+                EngineEventKind::Usage {
+                    model: msg.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
+                    input: n("input_tokens"),
+                    cache_write: n("cache_creation_input_tokens"),
+                    cache_read: n("cache_read_input_tokens"),
+                    output: n("output_tokens"),
+                    message_id: id,
+                },
+            ));
+        }
+        out
+    }
+}
+
+pub struct Tailer {
+    pub path: PathBuf,
+    offset: u64,
+    partial: Vec<u8>,
+    parser: Parser,
+}
+
+impl Tailer {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path, offset: 0, partial: Vec::new(), parser: Parser::new() }
+    }
+
+    pub fn poll(&mut self) -> std::io::Result<Vec<EngineEvent>> {
+        let mut file = std::fs::File::open(&self.path)?;
+        let len = file.metadata()?.len();
+        if len < self.offset {
+            self.offset = 0;
+            self.partial.clear();
+        }
+        if len == self.offset {
+            return Ok(Vec::new());
+        }
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf)?;
+        self.offset += buf.len() as u64;
+        self.partial.extend_from_slice(&buf);
+        let mut events = Vec::new();
+        while let Some(pos) = self.partial.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = self.partial.drain(..=pos).collect();
+            events.extend(self.parser.parse_line(&String::from_utf8_lossy(&line)));
+        }
+        Ok(events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn kinds(events: &[EngineEvent]) -> Vec<&EngineEventKind> {
+        events.iter().map(|e| &e.kind).collect()
+    }
+
+    #[test]
+    fn user_text_string_and_parts() {
+        let mut p = Parser::new();
+        let e = p.parse_line(&json!({"type": "user", "uuid": "u1", "timestamp": "2026-11-29T10:00:00.250Z", "message": {"role": "user", "content": "hello"}}).to_string());
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].uuid.as_deref(), Some("u1"));
+        assert_eq!(e[0].kind, EngineEventKind::UserText { text: "hello".into() });
+        assert_eq!(e[0].ts, Some(1_795_946_400_250));
+        let e = p.parse_line(&json!({"type": "user", "uuid": "u2", "message": {"content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]}}).to_string());
+        assert_eq!(e[0].kind, EngineEventKind::UserText { text: "a\nb".into() });
+    }
+
+    #[test]
+    fn tool_results_inside_user_lines() {
+        let mut p = Parser::new();
+        let line = json!({"type": "user", "uuid": "u3", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "ok output"},
+            {"type": "tool_result", "tool_use_id": "t2", "content": [{"type": "text", "text": "bad"}], "is_error": true}
+        ]}});
+        let e = p.parse_line(&line.to_string());
+        assert_eq!(e.len(), 2);
+        assert_eq!(e[0].kind, EngineEventKind::ToolResult { tool_use_id: "t1".into(), content: "ok output".into(), is_error: false });
+        assert_eq!(e[1].kind, EngineEventKind::ToolResult { tool_use_id: "t2".into(), content: "bad".into(), is_error: true });
+        assert_ne!(e[0].uuid, e[1].uuid);
+    }
+
+    #[test]
+    fn assistant_merges_text_parts_and_keeps_tool_calls() {
+        let mut p = Parser::new();
+        let line = json!({"type": "assistant", "uuid": "a1", "message": {"id": "m1", "model": "haiku", "stop_reason": "tool_use",
+            "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "one"}, {"type": "text", "text": "two"},
+                        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}],
+            "usage": {"input_tokens": 3, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 200, "output_tokens": 9}}});
+        let e = p.parse_line(&line.to_string());
+        let k = kinds(&e);
+        assert_eq!(k.len(), 3);
+        assert_eq!(*k[0], EngineEventKind::AssistantText { text: "one\n\ntwo".into(), message_id: Some("m1".into()), stop_reason: Some("tool_use".into()) });
+        assert!(matches!(k[1], EngineEventKind::ToolCall { name, .. } if name == "Bash"));
+        assert_eq!(*k[2], EngineEventKind::Usage { model: "haiku".into(), input: 3, cache_write: 100, cache_read: 200, output: 9, message_id: "m1".into() });
+    }
+
+    #[test]
+    fn usage_counted_once_per_message_id_across_lines() {
+        let mut p = Parser::new();
+        let mk = |uuid: &str, text: &str| json!({"type": "assistant", "uuid": uuid, "message": {"id": "m9", "model": "x", "content": [{"type": "text", "text": text}], "usage": {"output_tokens": 1}}}).to_string();
+        let first = p.parse_line(&mk("a1", "x"));
+        let second = p.parse_line(&mk("a2", "y"));
+        assert_eq!(first.iter().filter(|e| matches!(e.kind, EngineEventKind::Usage { .. })).count(), 1);
+        assert_eq!(second.iter().filter(|e| matches!(e.kind, EngineEventKind::Usage { .. })).count(), 0);
+        assert_eq!(second.len(), 1);
+    }
+
+    #[test]
+    fn noise_is_skipped_and_unknown_is_reported() {
+        let mut p = Parser::new();
+        for t in ["attachment", "api-request-blob", "api-request", "file-history-snapshot", "last-prompt", "custom-title", "agent-name", "mode", "permission-mode", "atis-latch", "tools-used", "system"] {
+            assert!(p.parse_line(&json!({"type": t, "uuid": "n"}).to_string()).is_empty(), "{t}");
+        }
+        let e = p.parse_line(&json!({"type": "brand-new-thing", "uuid": "n"}).to_string());
+        assert_eq!(e[0].kind, EngineEventKind::Unknown { kind: "brand-new-thing".into() });
+    }
+
+    #[test]
+    fn meta_users_and_bad_lines() {
+        let mut p = Parser::new();
+        assert!(p.parse_line(&json!({"type": "user", "isMeta": true, "uuid": "m", "message": {"content": "x"}}).to_string()).is_empty());
+        assert!(p.parse_line("").is_empty());
+        assert!(matches!(p.parse_line("{broken")[0].kind, EngineEventKind::Unreadable { .. }));
+    }
+
+    #[test]
+    fn tailer_reads_only_complete_lines_and_resumes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        std::fs::write(&path, "{\"type\":\"user\",\"uuid\":\"u1\",\"message\":{\"content\":\"a\"}}\n{\"type\":\"user\",\"uu").unwrap();
+        let mut t = Tailer::new(path.clone());
+        assert_eq!(t.poll().unwrap().len(), 1);
+        assert!(t.poll().unwrap().is_empty());
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(b"id\":\"u2\",\"message\":{\"content\":\"b\"}}\n").unwrap();
+        let e = t.poll().unwrap();
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].uuid.as_deref(), Some("u2"));
+    }
+
+    #[test]
+    fn project_dir_encoding() {
+        assert_eq!(project_dir_name(Path::new("/home/x/claude/issues/cc_interface")), "-home-x-claude-issues-cc-interface");
+    }
+
+    #[test]
+    fn timestamp_parsing() {
+        assert_eq!(parse_timestamp_ms("1970-01-01T00:00:01Z"), Some(1000));
+        assert_eq!(parse_timestamp_ms("2000-03-01T00:00:00.5Z"), Some(951_868_800_500));
+        assert_eq!(parse_timestamp_ms("nope"), None);
+    }
+}

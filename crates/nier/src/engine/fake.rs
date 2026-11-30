@@ -1,0 +1,153 @@
+use super::*;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+struct FakeWorker {
+    alive: bool,
+    tx: mpsc::Sender<EngineEvent>,
+    rx: Option<mpsc::Receiver<EngineEvent>>,
+    sent: Vec<String>,
+    started_with: WorkerSpec,
+}
+
+#[derive(Default)]
+pub struct FakeEngine {
+    workers: Mutex<HashMap<String, FakeWorker>>,
+    counter: AtomicU64,
+    silent: std::sync::atomic::AtomicBool,
+    no_handoff: std::sync::atomic::AtomicBool,
+}
+
+impl FakeEngine {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_silent(&self, silent: bool) {
+        self.silent.store(silent, Ordering::SeqCst);
+    }
+
+    pub fn set_no_handoff(&self, v: bool) {
+        self.no_handoff.store(v, Ordering::SeqCst);
+    }
+
+    fn next_uuid(&self) -> String {
+        format!("fake-{}", self.counter.fetch_add(1, Ordering::SeqCst))
+    }
+
+    pub fn sent(&self, name: &str) -> Vec<String> {
+        self.workers.lock().unwrap().get(name).map(|w| w.sent.clone()).unwrap_or_default()
+    }
+
+    pub fn spec(&self, name: &str) -> Option<WorkerSpec> {
+        self.workers.lock().unwrap().get(name).map(|w| w.started_with.clone())
+    }
+
+    pub fn die(&self, name: &str) {
+        if let Some(w) = self.workers.lock().unwrap().get_mut(name) {
+            w.alive = false;
+        }
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        self.workers.lock().unwrap().keys().cloned().collect()
+    }
+
+    pub fn push(&self, name: &str, kind: EngineEventKind) {
+        let uuid = self.next_uuid();
+        let tx = self.workers.lock().unwrap().get(name).map(|w| w.tx.clone());
+        if let Some(tx) = tx {
+            let _ = tx.try_send(EngineEvent::new(uuid, kind));
+        }
+    }
+
+    fn reply(&self, name: &str, text: &str) {
+        self.push(name, EngineEventKind::UserText { text: text.to_string() });
+        if self.silent.load(Ordering::SeqCst) {
+            return;
+        }
+        let answer = if text.starts_with(INTERNAL_MARKER) { "ok".to_string() } else { format!("echo: {text}") };
+        let message_id = self.next_uuid();
+        self.push(name, EngineEventKind::AssistantText { text: answer, message_id: Some(message_id.clone()), stop_reason: Some("end_turn".into()) });
+        self.push(name, EngineEventKind::Usage { model: "fake".into(), input: 10, cache_write: 0, cache_read: 5, output: 3, message_id });
+    }
+}
+
+#[async_trait]
+impl Engine for FakeEngine {
+    async fn start(&self, spec: WorkerSpec) -> EngineResult<WorkerHandle> {
+        let (tx, rx) = mpsc::channel(256);
+        let name = spec.name.clone();
+        let bootstrap = spec.bootstrap.clone();
+        self.workers.lock().unwrap().insert(name.clone(), FakeWorker { alive: true, tx, rx: Some(rx), sent: Vec::new(), started_with: spec });
+        if let Some(text) = bootstrap {
+            self.workers.lock().unwrap().get_mut(&name).unwrap().sent.push(text.clone());
+            self.reply(&name, &text);
+        }
+        Ok(WorkerHandle { name })
+    }
+
+    async fn attach(&self, name: &str, _cwd: &Path, _session_id: Option<&str>) -> EngineResult<WorkerHandle> {
+        let mut workers = self.workers.lock().unwrap();
+        let w = workers.get_mut(name).filter(|w| w.alive).ok_or_else(|| EngineError::NoWorker(name.into()))?;
+        let (tx, rx) = mpsc::channel(256);
+        w.tx = tx;
+        w.rx = Some(rx);
+        Ok(WorkerHandle { name: name.into() })
+    }
+
+    async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()> {
+        {
+            let mut workers = self.workers.lock().unwrap();
+            let w = workers.get_mut(&handle.name).filter(|w| w.alive).ok_or_else(|| EngineError::NoWorker(handle.name.clone()))?;
+            w.sent.push(text.to_string());
+        }
+        self.reply(&handle.name, text);
+        Ok(())
+    }
+
+    async fn events(&self, handle: &WorkerHandle) -> EngineResult<mpsc::Receiver<EngineEvent>> {
+        let mut workers = self.workers.lock().unwrap();
+        let w = workers.get_mut(&handle.name).ok_or_else(|| EngineError::NoWorker(handle.name.clone()))?;
+        w.rx.take().ok_or_else(|| EngineError::Failed("events already taken".into()))
+    }
+
+    async fn request_handoff(&self, handle: &WorkerHandle, path: &Path) -> EngineResult<()> {
+        let prompt = handoff_prompt(path);
+        self.send(handle, &prompt).await?;
+        if self.no_handoff.load(Ordering::SeqCst) {
+            return Err(EngineError::HandoffMissing);
+        }
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        std::fs::write(path, "handoff: fake conversation state\n").map_err(|e| EngineError::Failed(e.to_string()))
+    }
+
+    async fn interrupt(&self, handle: &WorkerHandle) -> EngineResult<()> {
+        self.workers.lock().unwrap().get(&handle.name).map(|_| ()).ok_or_else(|| EngineError::NoWorker(handle.name.clone()))
+    }
+
+    async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {
+        self.die(&handle.name);
+        Ok(())
+    }
+
+    async fn alive(&self, handle: &WorkerHandle) -> bool {
+        self.workers.lock().unwrap().get(&handle.name).is_some_and(|w| w.alive)
+    }
+
+    async fn session_id(&self, handle: &WorkerHandle) -> Option<String> {
+        self.workers.lock().unwrap().contains_key(&handle.name).then(|| format!("session-{}", handle.name))
+    }
+
+    async fn live_names(&self) -> Vec<String> {
+        self.workers.lock().unwrap().iter().filter(|(_, w)| w.alive).map(|(n, _)| n.clone()).collect()
+    }
+
+    async fn kill(&self, name: &str) -> EngineResult<()> {
+        self.die(name);
+        Ok(())
+    }
+}

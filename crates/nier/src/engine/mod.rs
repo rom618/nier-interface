@@ -1,0 +1,85 @@
+pub mod claude_code;
+pub mod fake;
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use tokio::sync::mpsc;
+
+pub const INTERNAL_MARKER: &str = "[nier-internal]";
+
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    #[error("engine: {0}")]
+    Failed(String),
+    #[error("no such worker: {0}")]
+    NoWorker(String),
+    #[error("handoff file was not written")]
+    HandoffMissing,
+}
+
+pub type EngineResult<T> = Result<T, EngineError>;
+
+#[derive(Clone, Debug)]
+pub struct WorkerSpec {
+    pub name: String,
+    pub cwd: PathBuf,
+    pub model: String,
+    pub perm_mode: String,
+    pub env: Vec<(String, String)>,
+    pub settings_dir: PathBuf,
+    pub bootstrap: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerHandle {
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum EngineEventKind {
+    UserText { text: String },
+    AssistantText { text: String, message_id: Option<String>, stop_reason: Option<String> },
+    ToolCall { id: String, name: String, input: Value },
+    ToolResult { tool_use_id: String, content: String, is_error: bool },
+    Usage { model: String, input: i64, cache_write: i64, cache_read: i64, output: i64, message_id: String },
+    Unknown { kind: String },
+    Unreadable { message: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EngineEvent {
+    pub uuid: Option<String>,
+    pub ts: Option<i64>,
+    pub kind: EngineEventKind,
+}
+
+impl EngineEvent {
+    pub fn new(uuid: impl Into<Option<String>>, kind: EngineEventKind) -> Self {
+        Self { uuid: uuid.into(), ts: None, kind }
+    }
+}
+
+pub fn handoff_prompt(path: &Path) -> String {
+    format!(
+        "{INTERNAL_MARKER} handoff. Write a handoff of this conversation to {} now: what was asked, what is done, \
+         the next exact step, open questions and decisions, under 3 KB. Then reply with the single word: saved.",
+        path.display()
+    )
+}
+
+#[async_trait]
+pub trait Engine: Send + Sync {
+    async fn start(&self, spec: WorkerSpec) -> EngineResult<WorkerHandle>;
+    async fn attach(&self, name: &str, cwd: &Path, session_id: Option<&str>) -> EngineResult<WorkerHandle>;
+    async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()>;
+    async fn events(&self, handle: &WorkerHandle) -> EngineResult<mpsc::Receiver<EngineEvent>>;
+    async fn request_handoff(&self, handle: &WorkerHandle, path: &Path) -> EngineResult<()>;
+    async fn interrupt(&self, handle: &WorkerHandle) -> EngineResult<()>;
+    async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()>;
+    async fn alive(&self, handle: &WorkerHandle) -> bool;
+    async fn session_id(&self, handle: &WorkerHandle) -> Option<String>;
+    async fn live_names(&self) -> Vec<String>;
+    async fn kill(&self, name: &str) -> EngineResult<()>;
+}

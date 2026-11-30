@@ -1,0 +1,161 @@
+use async_trait::async_trait;
+use std::sync::Mutex;
+use tokio::io::AsyncWriteExt;
+
+#[derive(Clone, Debug, Default)]
+pub struct TmuxOutput {
+    pub success: bool,
+    pub stdout: String,
+}
+
+#[async_trait]
+pub trait TmuxRunner: Send + Sync {
+    async fn run(&self, args: Vec<String>, stdin: Option<Vec<u8>>) -> std::io::Result<TmuxOutput>;
+}
+
+pub struct RealTmux;
+
+#[async_trait]
+impl TmuxRunner for RealTmux {
+    async fn run(&self, args: Vec<String>, stdin: Option<Vec<u8>>) -> std::io::Result<TmuxOutput> {
+        let mut cmd = tokio::process::Command::new("tmux");
+        cmd.args(&args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+        cmd.stdin(if stdin.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() });
+        let mut child = cmd.spawn()?;
+        if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
+            pipe.write_all(&data).await?;
+            drop(pipe);
+        }
+        let out = child.wait_with_output().await?;
+        Ok(TmuxOutput { success: out.status.success(), stdout: String::from_utf8_lossy(&out.stdout).into_owned() })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Call {
+    pub args: Vec<String>,
+    pub stdin: Option<String>,
+}
+
+#[derive(Default)]
+pub struct FakeTmux {
+    pub calls: Mutex<Vec<Call>>,
+    sessions: Mutex<Vec<String>>,
+}
+
+impl FakeTmux {
+    pub fn calls(&self) -> Vec<Call> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    pub fn sessions(&self) -> Vec<String> {
+        self.sessions.lock().unwrap().clone()
+    }
+
+    pub fn add_session(&self, name: &str) {
+        self.sessions.lock().unwrap().push(name.to_string());
+    }
+}
+
+fn target_name(args: &[String]) -> Option<String> {
+    let pos = args.iter().position(|a| a == "-t")?;
+    args.get(pos + 1).map(|t| t.trim_start_matches('=').to_string())
+}
+
+#[async_trait]
+impl TmuxRunner for FakeTmux {
+    async fn run(&self, args: Vec<String>, stdin: Option<Vec<u8>>) -> std::io::Result<TmuxOutput> {
+        self.calls.lock().unwrap().push(Call { args: args.clone(), stdin: stdin.map(|s| String::from_utf8_lossy(&s).into_owned()) });
+        let mut sessions = self.sessions.lock().unwrap();
+        let mut out = TmuxOutput { success: true, stdout: String::new() };
+        match args.first().map(String::as_str) {
+            Some("new-session") => {
+                if let Some(pos) = args.iter().position(|a| a == "-s") {
+                    sessions.push(args[pos + 1].clone());
+                }
+            }
+            Some("has-session") => out.success = target_name(&args).is_some_and(|n| sessions.contains(&n)),
+            Some("kill-session") => {
+                let name = target_name(&args);
+                out.success = name.as_ref().is_some_and(|n| sessions.contains(n));
+                sessions.retain(|s| Some(s) != name.as_ref());
+            }
+            Some("list-sessions") => out.stdout = sessions.iter().map(|s| format!("{s}\n")).collect(),
+            _ => {}
+        }
+        Ok(out)
+    }
+}
+
+pub fn shell_quote(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c)) {
+        return s.to_string();
+    }
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+pub fn exact(name: &str) -> String {
+    format!("={name}")
+}
+
+pub fn new_session(name: &str, cwd: &str, env: &[(String, String)], command: &[String]) -> Vec<String> {
+    let mut args: Vec<String> = ["new-session", "-d", "-s", name, "-x", "200", "-y", "50", "-c", cwd].iter().map(|s| s.to_string()).collect();
+    for (k, v) in env {
+        args.push("-e".into());
+        args.push(format!("{k}={v}"));
+    }
+    args.push(command.iter().map(|a| shell_quote(a)).collect::<Vec<_>>().join(" "));
+    args
+}
+
+pub fn load_buffer(buffer: &str) -> Vec<String> {
+    ["load-buffer", "-b", buffer, "-"].iter().map(|s| s.to_string()).collect()
+}
+
+pub fn paste_buffer(buffer: &str, name: &str) -> Vec<String> {
+    vec!["paste-buffer".into(), "-p".into(), "-d".into(), "-b".into(), buffer.into(), "-t".into(), exact(name)]
+}
+
+pub fn press(name: &str, key: &str) -> Vec<String> {
+    vec!["send-keys".into(), "-t".into(), exact(name), key.into()]
+}
+
+pub fn has_session(name: &str) -> Vec<String> {
+    vec!["has-session".into(), "-t".into(), exact(name)]
+}
+
+pub fn kill_session(name: &str) -> Vec<String> {
+    vec!["kill-session".into(), "-t".into(), exact(name)]
+}
+
+pub fn list_sessions() -> Vec<String> {
+    vec!["list-sessions".into(), "-F".into(), "#{session_name}".into()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoting_handles_spaces_and_quotes() {
+        assert_eq!(shell_quote("plain-1.2/x"), "plain-1.2/x");
+        assert_eq!(shell_quote("a b"), "'a b'");
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+        assert_eq!(shell_quote(""), "''");
+    }
+
+    #[test]
+    fn new_session_carries_env_and_quoted_command() {
+        let args = new_session("nier-1", "/w d", &[("A".into(), "b c".into())], &["claude".into(), "--model".into(), "so net".into()]);
+        assert_eq!(&args[..4], ["new-session", "-d", "-s", "nier-1"]);
+        assert!(args.windows(2).any(|w| w == ["-e", "A=b c"]));
+        assert_eq!(args.last().unwrap(), "claude --model 'so net'");
+        assert!(args.windows(2).any(|w| w == ["-c", "/w d"]));
+    }
+
+    #[test]
+    fn paste_is_bracketed_and_targets_exact_session() {
+        assert_eq!(paste_buffer("b", "nier-1"), ["paste-buffer", "-p", "-d", "-b", "b", "-t", "=nier-1"]);
+        assert_eq!(press("nier-1", "Enter"), ["send-keys", "-t", "=nier-1", "Enter"]);
+    }
+}
