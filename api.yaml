@@ -1,0 +1,36 @@
+openapi: 3.1.0
+info:
+  title: nier
+  description: ''
+  license:
+    name: MIT
+    identifier: MIT
+  version: 0.1.0
+paths:
+  /api/health:
+    get:
+      tags:
+      - http::health
+      operationId: get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthOut'
+components:
+  schemas:
+    HealthOut:
+      type: object
+      required:
+      - ok
+      - workers
+      - db
+      properties:
+        db:
+          type: boolean
+        ok:
+          type: boolean
+        workers:
+          type: integer
+          minimum: 0

@@ -1,0 +1,65 @@
+use std::path::PathBuf;
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub db_path: PathBuf,
+    pub http_addr: String,
+    pub socket_path: PathBuf,
+    pub issues_dir: PathBuf,
+    pub client_token_path: PathBuf,
+    pub claude_projects_dir: PathBuf,
+    pub workers_dir: PathBuf,
+    pub dsn_path: PathBuf,
+    pub ciel_url: String,
+    pub signin_user: String,
+    pub claude_bin: String,
+    pub default_model: String,
+    pub idle_swap_secs: i64,
+    pub stuck_secs: i64,
+    pub undelivered_secs: i64,
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn env_path(name: &str, default: impl FnOnce() -> PathBuf) -> PathBuf {
+    std::env::var_os(name).map(PathBuf::from).unwrap_or_else(default)
+}
+
+impl Config {
+    pub fn from_env() -> Self {
+        let home = home();
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir());
+        let data = home.join(".local/share/nier");
+        Self {
+            db_path: env_path("NIER_DB", || data.join("nier.db")),
+            http_addr: std::env::var("NIER_HTTP").unwrap_or_else(|_| "127.0.0.1:7340".into()),
+            socket_path: env_path("NIER_SOCKET", || runtime.join("nier/nier.sock")),
+            issues_dir: env_path("NIER_ISSUES", || home.join("claude/issues")),
+            client_token_path: env_path("NIER_CLIENT_TOKEN", || home.join(".local/state/nier/client-token")),
+            claude_projects_dir: env_path("NIER_CLAUDE_PROJECTS", || home.join(".claude/projects")),
+            workers_dir: env_path("NIER_WORKERS_DIR", || data.join("workers")),
+            dsn_path: env_path("NIER_CIEL_DSN", || home.join(".config/nier/ciel-dsn")),
+            ciel_url: std::env::var("NIER_CIEL_URL").unwrap_or_else(|_| "https://ciel.wuling.dev".into()),
+            signin_user: std::env::var("NIER_SIGNIN_USER").unwrap_or_else(|_| "rom".into()),
+            claude_bin: std::env::var("NIER_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
+            default_model: std::env::var("NIER_MODEL").unwrap_or_else(|_| "sonnet".into()),
+            idle_swap_secs: 55 * 60,
+            stuck_secs: 20 * 60,
+            undelivered_secs: 30,
+        }
+    }
+
+    pub fn for_dir(dir: &std::path::Path) -> Self {
+        let mut c = Self::from_env();
+        c.db_path = dir.join("nier.db");
+        c.socket_path = dir.join("run/nier.sock");
+        c.issues_dir = dir.join("issues");
+        c.client_token_path = dir.join("state/client-token");
+        c.claude_projects_dir = dir.join("projects");
+        c.workers_dir = dir.join("workers");
+        c.dsn_path = dir.join("ciel-dsn");
+        c
+    }
+}
