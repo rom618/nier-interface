@@ -1,0 +1,156 @@
+import { setEngine } from "../api/pending-routes";
+import { flat } from "../logic/threads";
+import { openThread, setRail, togglePause, toggleDone } from "../store/actions";
+import { useCurrent, useCurrentAgents } from "../store/selectors";
+import { set, useStore } from "../store/store";
+import { IconAgent, IconCheck, IconChevDown, IconLeft, IconMore, IconTodo } from "./Icon";
+import { LaterChip } from "./LaterList";
+import { Chip, IconBtn, Ind, MenuWrap } from "./Primitives";
+import { useAgentsOpen } from "./AgentColumn";
+
+const ENGINES = ["Claude Code", "pi", "Codex"];
+
+export function ChatHead() {
+  const cur = useCurrent();
+  const agSel = useStore((s) => s.agSel);
+  const items = useStore((s) => s.items);
+  const rail = useStore((s) => s.rail);
+  const agents = useCurrentAgents();
+  const agOpen = useAgentsOpen();
+  const picks = useStore((s) => s.picks);
+  if (!cur) return <div className="chead" />;
+  const { thread, topic } = cur;
+  const list = flat(topic);
+  const ag = agSel ? agents.find((a) => a.id === agSel) : null;
+  const others = items.filter((t) => t.topic_id !== topic.id && !t.closed);
+  const bn = others.filter((t) => t.blocking && !picks[t.id]).length;
+  const ln = others.length - others.filter((t) => t.blocking).length;
+  const done = thread.state === "done";
+  const paused = thread.state === "paused";
+  const running = agents.filter((a) => a.state === "running").length;
+
+  return (
+    <div className="chead">
+      <IconBtn id="agBack" aria-label="Back to conversation" hidden={!ag} onClick={() => set({ agSel: null })}>
+        <IconLeft />
+      </IconBtn>
+      <Chip
+        id="agChip"
+        pressed={agOpen}
+        hidden={!(agents.length > 0 || agOpen)}
+        onClick={() =>
+          set(() => {
+            const mobile = window.matchMedia("(max-width:767px)").matches;
+            return mobile ? { agPhone: !agOpen, agSel: null } : { agMode: agOpen ? "closed" : "open", agSel: null };
+          })
+        }
+      >
+        {running ? <i className="spin" /> : <IconAgent />}
+        <span className="cl">agents</span>
+        <span>{agents.length}</span>
+      </Chip>
+      <div className="crumb" id="crumb">
+        {ag ? (
+          <>
+            <span className="area">{topic.name}</span>
+            <span className="area">{thread.title}</span>
+            <h1>{ag.desc}</h1>
+          </>
+        ) : (
+          <>
+            <span className="area">{topic.name}</span>
+            {list.length > 1 ? (
+              <MenuWrap
+                menuClass="left"
+                trigger={({ open, toggle }) => (
+                  <button className="tpick" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
+                    {thread.title}
+                    <IconChevDown />
+                  </button>
+                )}
+              >
+                {(close) =>
+                  list.map((x) => (
+                    <button
+                      key={x.thread.id}
+                      data-thread={x.thread.id}
+                      className={x.thread.id === thread.id ? "cur" : ""}
+                      style={{ paddingLeft: 12 + x.depth * 20 }}
+                      onClick={() => {
+                        close();
+                        void openThread(x.thread.id);
+                      }}
+                    >
+                      <span className="mr">
+                        <Ind mark={x.thread.state === "needs-you" ? "needs" : x.thread.action || x.thread.state === "working" ? "working" : "none"} />
+                        <span className="mi">
+                          {x.thread.title}
+                          {x.thread.action && <small>{x.thread.action}</small>}
+                        </span>
+                      </span>
+                      <IconCheck className="ck" />
+                    </button>
+                  ))
+                }
+              </MenuWrap>
+            ) : (
+              <h1>{thread.title}</h1>
+            )}
+            {paused && (
+              <span className="ps" id="cPaused">
+                paused
+              </span>
+            )}
+          </>
+        )}
+      </div>
+      <LaterChip />
+      <Chip id="todoBtn" aria-label="Other topics" pressed={rail} hidden={!others.length} className="cnt" onClick={() => setRail(!rail)}>
+        <IconTodo />
+        <span className="cl">other topics</span>
+        <span className="amb" id="todoB">
+          {bn || ""}
+        </span>
+        <span id="todoL">{ln ? `${bn ? "· " : ""}${ln}` : ""}</span>
+      </Chip>
+      <button className="quiet" id="done" onClick={() => void toggleDone()}>
+        {done ? "Reopen" : "Done"}
+      </button>
+      <MenuWrap
+        trigger={({ open, toggle }) => (
+          <IconBtn id="more" aria-label="More" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
+            <IconMore />
+          </IconBtn>
+        )}
+      >
+        {(close) => (
+          <>
+            <button
+              id="pause"
+              role="menuitem"
+              onClick={() => {
+                close();
+                void togglePause();
+              }}
+            >
+              {paused ? "Resume" : "Pause"}
+            </button>
+            <span className="mh">Engine</span>
+            {ENGINES.map((e) => (
+              <button
+                key={e}
+                role="menuitemradio"
+                aria-checked={topic.engine === e}
+                data-engine={e}
+                onClick={() => void setEngine(topic.id, e).then(() => set((s) => ({ topics: s.topics.map((t) => (t.id === topic.id ? { ...t, engine: e } : t)) }))).catch(() => undefined)}
+              >
+                {e}
+                <IconCheck className="ck" />
+              </button>
+            ))}
+          </>
+        )}
+      </MenuWrap>
+    </div>
+  );
+}

@@ -1,0 +1,244 @@
+import { getState, set } from "./store/store";
+import { globalKeyAction, isTypingTarget, letterKeys } from "./logic/keys";
+import { rowChoices } from "./logic/outbox";
+import { cursorOf, initialForm } from "./logic/promptForm";
+import {
+  backgroundIt,
+  interrupt,
+  openAgents,
+  openSlot,
+  openTriage,
+  promptCursor,
+  promptGo,
+  promptSelect,
+  runScript,
+  sendAnswers,
+  setModal,
+  toggleDetail,
+  triBack,
+  triPick,
+  triRun,
+  triSend,
+  triSkip,
+} from "./store/actions";
+import { blockersOf, currentThread, currentTopicId } from "./store/selectors";
+
+let lastEsc = 0;
+let altTimer: ReturnType<typeof setTimeout> | undefined;
+
+function altOn(on: boolean) {
+  set({ alt: on });
+  clearTimeout(altTimer);
+  if (on) altTimer = setTimeout(() => set({ alt: false }), 2500);
+}
+
+function promptKey(e: KeyboardEvent): boolean {
+  const s = getState();
+  const topic = currentTopicId(s);
+  const list = blockersOf(s, topic);
+  const n = list.length;
+  const form = (topic !== null && s.forms[topic]) || initialForm();
+  const k = e.key;
+  const target = e.target as HTMLElement | null;
+  const onBtn = !!target && target.tagName === "BUTTON" && !!target.closest("#prompt");
+  if (k === "ArrowRight" || (k === "Tab" && !e.shiftKey)) {
+    e.preventDefault();
+    promptGo(1);
+    return true;
+  }
+  if (k === "ArrowLeft" || (k === "Tab" && e.shiftKey)) {
+    e.preventDefault();
+    promptGo(-1);
+    return true;
+  }
+  if (form.idx >= n) return false;
+  const item = list[form.idx];
+  if (item.kind === "script") {
+    if (k === "Enter" && !onBtn && !item.run) {
+      e.preventDefault();
+      void runScript(item);
+      return true;
+    }
+    return false;
+  }
+  if (k === "ArrowDown" || k === "ArrowUp") {
+    e.preventDefault();
+    promptCursor(k === "ArrowDown" ? 1 : -1);
+    return true;
+  }
+  if (k === " " || k === "Enter") {
+    if (onBtn) return false;
+    e.preventDefault();
+    promptSelect(cursorOf(form, item));
+    return true;
+  }
+  return false;
+}
+
+function triKey(e: KeyboardEvent) {
+  const s = getState();
+  const tri = s.triage;
+  if (!tri) return;
+  const k = e.key;
+  if (tri.review) {
+    if (k === "ArrowLeft" || k === "Backspace") triBack();
+    return;
+  }
+  const item = s.items.find((t) => t.id === tri.queue[tri.i]);
+  if (!item) return;
+  if (k === "s") return triSkip();
+  if (k === "ArrowLeft" || k === "Backspace") return triBack();
+  if (item.kind === "script") {
+    if (k === "r" || k === "Enter") {
+      e.preventDefault();
+      void triRun();
+    }
+    return;
+  }
+  if (k === "Enter") {
+    e.preventDefault();
+    triPick(0);
+    return;
+  }
+  const lk = letterKeys(rowChoices(item).map((c) => c.label));
+  const i = lk.indexOf(k.toLowerCase());
+  if (i > -1) triPick(i);
+}
+
+function railKey(e: KeyboardEvent): boolean {
+  const s = getState();
+  if (!s.rail || s.modal || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const k = e.key;
+  const rows = Array.from(document.querySelectorAll<HTMLElement>("#rb .ri"));
+  if (k === "j" || k === "k") {
+    if (!rows.length) return false;
+    const ids = rows.map((r) => Number(r.dataset.id));
+    let idx = s.railCur === null ? -1 : ids.indexOf(s.railCur);
+    idx = k === "j" ? Math.min(ids.length - 1, idx + 1) : Math.max(0, idx < 0 ? 0 : idx - 1);
+    set({ railCur: ids[idx] });
+    requestAnimationFrame(() => document.querySelector(`#rb .ri[data-id="${ids[idx]}"]`)?.scrollIntoView({ block: "nearest" }));
+    return true;
+  }
+  if (s.railCur === null) return false;
+  const item = s.items.find((t) => t.id === s.railCur);
+  if (!item || item.closed) return false;
+  if (k === "Enter") {
+    set({ openItemId: s.openItemId === item.id ? null : item.id });
+    return true;
+  }
+  if (s.openItemId === item.id && !s.picks[item.id]) {
+    const b = document.querySelector<HTMLButtonElement>(`#rb .ri[data-id="${item.id}"] [data-k="${k.toLowerCase()}"]`);
+    if (b) {
+      e.preventDefault();
+      b.click();
+      return true;
+    }
+  }
+  return false;
+}
+
+function onKeyDown(e: KeyboardEvent) {
+  const s = getState();
+  const target = e.target as HTMLElement | null;
+  const modalOpen = s.modal !== null;
+  const hasPrompt = blockersOf(s, currentTopicId(s)).length > 0;
+  const inComposer = target?.id === "msgbox";
+
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && hasPrompt && !modalOpen) {
+    e.preventDefault();
+    void sendAnswers();
+    return;
+  }
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && s.modal === "triage" && s.triage?.review) {
+    e.preventDefault();
+    void triSend();
+    return;
+  }
+  if (e.key === "Alt" && !e.repeat) {
+    altOn(true);
+    return;
+  }
+
+  if (e.key === "Escape") {
+    if (s.agSel && !modalOpen) {
+      set({ agSel: null });
+      return;
+    }
+    if (modalOpen) {
+      set({ triage: null });
+      setModal(null);
+      return;
+    }
+    const now = Date.now();
+    if (now - lastEsc < 700) {
+      lastEsc = 0;
+      setModal("rewind");
+      return;
+    }
+    const value = inComposer ? (target as HTMLTextAreaElement).value : "";
+    if (inComposer && s.shell && !value) {
+      set({ shell: false });
+      return;
+    }
+    const cur = currentThread(s);
+    if (cur && s.activity[cur.thread.id]?.running && (!inComposer || !value)) {
+      interrupt();
+      return;
+    }
+    lastEsc = now;
+    if (inComposer) target?.blur();
+    return;
+  }
+
+  const agents = s.current === null ? [] : (s.subagents[s.current] ?? []);
+  const action = globalKeyAction(e, {
+    typing: isTypingTarget(target),
+    inComposer,
+    modalOpen,
+    chatView: s.view === "chat",
+  });
+
+  if (e.ctrlKey || e.metaKey) {
+    if (!action) return;
+    if (action.type === "killLine") return;
+    e.preventDefault();
+    if (action.type === "switcher") setModal("switcher");
+    else if (action.type === "detail") toggleDetail();
+    else if (action.type === "history") setModal("history");
+    else if (action.type === "tasks") setModal("tasks");
+    else if (action.type === "background") backgroundIt();
+    return;
+  }
+
+  if (s.modal === "triage") {
+    triKey(e);
+    return;
+  }
+  if (hasPrompt && !modalOpen && !isTypingTarget(target) && !e.altKey) {
+    if (promptKey(e)) return;
+  }
+  if (railKey(e)) return;
+  if (!action) return;
+  if (action.type === "slot") openSlot(action.index);
+  else if (action.type === "triage") openTriage();
+  else if (action.type === "switcher") {
+    e.preventDefault();
+    setModal("switcher");
+  } else if (action.type === "help") setModal("help");
+  else if (action.type === "agents" && agents.length) openAgents();
+}
+
+export function installKeyboard(): () => void {
+  const up = (e: KeyboardEvent) => {
+    if (e.key === "Alt") altOn(false);
+  };
+  const blur = () => altOn(false);
+  document.addEventListener("keydown", onKeyDown);
+  document.addEventListener("keyup", up);
+  window.addEventListener("blur", blur);
+  return () => {
+    document.removeEventListener("keydown", onKeyDown);
+    document.removeEventListener("keyup", up);
+    window.removeEventListener("blur", blur);
+  };
+}

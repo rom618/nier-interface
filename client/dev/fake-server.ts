@@ -1,0 +1,671 @@
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import type {
+  Activity,
+  ActivityTool,
+  ConversationEvent,
+  Item,
+  StatsAccount,
+  SubAgent,
+  SubAgentStep,
+  TaskLine,
+  Thread,
+  Topic,
+  UsageAccount,
+} from "../src/api/types";
+
+const PORT = Number(process.env.PORT ?? 7341);
+const AUTO = process.env.FAKE_AUTO !== "0";
+const DIST = join(fileURLToPath(new URL(".", import.meta.url)), "..", "dist");
+
+const TURN_LEN = 21;
+const IDLE = 6;
+const WORKING_THREAD = 6;
+
+interface Db {
+  topics: Topic[];
+  events: Record<number, ConversationEvent[]>;
+  items: Item[];
+  slots: (number | null)[];
+  usage: UsageAccount[];
+  stats: StatsAccount[];
+  eventId: number;
+  itemId: number;
+  turn: { n: number; start: number; running: boolean; bg: number[]; bgInfo: { n: number; at: number; arg: string; out: string[] }[] };
+  lastEnd: number;
+}
+
+const scriptLogs = new Map<number, string[]>();
+let db: Db = seed();
+const clients = new Set<ServerResponse>();
+const timers = new Set<ReturnType<typeof setTimeout>>();
+
+function later(ms: number, fn: () => void) {
+  const t = setTimeout(() => {
+    timers.delete(t);
+    fn();
+  }, ms);
+  timers.add(t);
+}
+
+function emit(event: string, data: unknown) {
+  const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const c of clients) c.write(msg);
+}
+
+function thread(id: number, topic: number, title: string, state: Thread["state"], last: string, parent: number | null = null, action: string | null = null): Thread {
+  return { id, topic_id: topic, parent_thread_id: parent, title, state, last_line: last, action };
+}
+
+function topic(id: number, name: string, state: Topic["state"], threads: Thread[], kind: Topic["kind"] = "area"): Topic {
+  return { id, name, kind, state, folder: `~/claude/issues/${name}`, engine: "Claude Code", perm_mode: "auto", threads };
+}
+
+function seed(): Db {
+  const now = Date.now();
+  const topics: Topic[] = [
+    topic(1, "roberta", "active", [
+      thread(1, 1, "backup timer fails at night", "needs-you", "I wrote enable-linger.sh and I need to know whether the Backups page shows last night's run. Both are pinned above the composer."),
+      thread(2, 1, "sudoers entry for the deploy user", "needs-you", "I wrote the script. It needs sudo, so I cannot run it myself."),
+    ]),
+    topic(2, "ciel", "active", [thread(3, 2, "alert noise after cold swaps", "needs-you", "Should a cold swap ever reach Ciel, or only a swap that starts with an empty handoff?")]),
+    topic(3, "General", "active", [thread(4, 3, "a manga volume that will not match", "needs-you", "This looks like camille. Accept to file it there.")], "general"),
+    topic(4, "jetson", "active", [thread(5, 4, "NVMe mount needs a sudo script", "needs-you", "Everything else is ready. The mount needs sudo.")]),
+    topic(5, "nier", "active", [
+      thread(6, 5, "stage 0 engine spike", "your-turn", "Tests 1 to 3 pass: paste, transcript follow, one permission answered through the hook. Running 4 now."),
+      thread(7, 5, "permission hook waits for an answer", "working", "The hook blocks for up to 10 minutes. Checking what the transcript records while it waits.", 6, "Reading the transcript format"),
+    ]),
+    topic(6, "aether", "active", [thread(8, 6, "points ledger per account and month", "working", "Migration adds free resets and unused points to each month row.", null, "Writing the month migration")]),
+    topic(7, "camille", "active", [thread(9, 7, "manga volume import", "your-turn", "4 volumes added, 1 left unmatched for you to look at.")]),
+    topic(8, "mephisto", "active", [thread(10, 8, "playlist rescan", "idle", "Playlist rescan finished with no changes.")]),
+    topic(9, "dotfiles", "active", [thread(11, 9, "kitty font fallback", "your-turn", "Fallback chain updated and pushed.")]),
+    topic(10, "kuro", "active", [thread(12, 10, "wake-on-lan check", "idle", "Magic packet reaches the machine from the tailnet.")]),
+    topic(11, "apartment", "paused", [thread(13, 11, "apartment", "paused", "Paused. Nothing more until you come back.")], "task"),
+    topic(12, "audit-2026-10-25", "done", [thread(14, 12, "audit-2026-10-25", "done", "Done. 12 of 14 findings fixed, 2 moved to the TODO.")], "task"),
+    topic(13, "disk-usage-mikaela", "archived", [thread(15, 13, "disk-usage-mikaela", "done", "Archived.")], "task"),
+    topic(14, "ciel-jobs", "archived", [thread(16, 14, "ciel-jobs", "done", "Merged into ciel.")], "task"),
+  ];
+
+  const events: Record<number, ConversationEvent[]> = {};
+  let eid = 1;
+  const push = <K extends ConversationEvent["kind"]>(t: number, kind: K, body: Extract<ConversationEvent, { kind: K }>["body"], role: ConversationEvent["role"], ts: number) => {
+    const list = (events[t] ??= []);
+    list.push({ id: eid++, thread_id: t, seq: list.length + 1, ts, kind, role, body } as ConversationEvent);
+  };
+
+  const t0 = now - 3600_000;
+  push(1, "user_text", { text: "The backup timer failed again last night. Third time this week. Why?" }, "user", t0);
+  push(1, "assistant_text", { text: "I read last night's journal and the timer unit." }, "assistant", t0 + 1000);
+  push(1, "tool_call", { call_id: "r-a", name: "Bash", arg: "journalctl --user -u backup.service --since yesterday" }, "assistant", t0 + 1100);
+  push(1, "tool_result", { call_id: "r-a", res: "1 line", out: "Nov 29 02:00:03 backup.service: Failed to acquire lock", ok: true }, "assistant", t0 + 1200);
+  push(1, "tool_call", { call_id: "r-b", name: "Bash", arg: "systemctl --user list-timers backup.timer" }, "assistant", t0 + 1300);
+  push(1, "tool_result", { call_id: "r-b", res: "1 timer", out: "backup.timer  next Tue 02:00  last Mon 02:00", ok: true }, "assistant", t0 + 1400);
+  push(1, "tool_call", { call_id: "r-c", name: "Bash", arg: "cat ~/.config/systemd/user/backup.timer" }, "assistant", t0 + 1500);
+  push(1, "tool_result", { call_id: "r-c", res: "1 line", out: "OnCalendar=*-*-* 02:00:00", ok: true }, "assistant", t0 + 1600);
+  push(1, "assistant_text", { text: "The service fires at 02:00, while the nightly update still holds the package lock, and the timer has no `Persistent=true`, so a missed run is skipped instead of caught up. All three failures line up with the update window." }, "assistant", t0 + 2000);
+  push(1, "chip", { text: "Decided: backup runs after updates, with Persistent=true", link: "roberta page" }, "system", t0 + 2500);
+  push(1, "assistant_text", { text: "I changed the unit in the repo and checked that it parses. I wrote enable-linger.sh and I need to know whether the Backups page shows last night's run. Both are pinned above the composer." }, "assistant", t0 + 3000);
+  push(1, "link", { title: "Pushed 4e1c9a2 to roberta", sub: "backup.timer, backup.service, parsed OK" }, "system", t0 + 3500);
+  push(1, "user_text", { text: "While you are in there: the iPhone backup to roberta has not run since Tuesday." }, "user", t0 + 4000);
+  push(1, "assistant_text", { text: "That is a separate job. It is pushed from a phone shortcut, not by this timer. Its last success was Tuesday 21:40." }, "assistant", t0 + 5000);
+
+  for (const t of topics) {
+    for (const th of t.threads) {
+      if (events[th.id]) continue;
+      push(th.id, "user_text", { text: th.id === 6 ? "Run the stage 0 spike tests and tell me what breaks." : "What is the state of this?" }, "user", t0);
+      push(th.id, "assistant_text", { text: th.last_line }, "assistant", t0 + 1000);
+    }
+  }
+
+  const LOG_LINGER = ["+ loginctl enable-linger rom", "Lingering enabled for user rom", "+ systemctl --user daemon-reload", "+ systemctl --user enable --now backup.timer", "Created symlink timers.target.wants/backup.timer", "+ systemctl --user list-timers backup.timer", "NEXT          LEFT   UNIT", "Tue 04:30:00  7h     backup.timer", "1 timers listed.", "exit 0"];
+  const m = (min: number) => now - min * 60000;
+  const mk = (i: Partial<Item> & Pick<Item, "id" | "kind" | "text" | "short" | "topic_id" | "thread_id">, since: number): Item => ({ blocking: false, created: m(since), ...i });
+  const items: Item[] = [
+    mk({ id: 12, kind: "question", text: "When should the backup run?", choices: ["04:30, after updates", "02:00, as before", "06:00"], short: "backup time", topic_id: 1, thread_id: 1, blocking: true }, 15),
+    mk({ id: 13, kind: "permission", text: "Restart the timer on roberta so the new schedule loads.", cmd: "ssh roberta systemctl --user daemon-reload && \\\nssh roberta systemctl --user restart backup.timer", short: "restart the timer on roberta", topic_id: 1, thread_id: 1, blocking: true }, 12),
+    mk({ id: 1, kind: "script", text: "", name: "enable-linger.sh", what: "keeps user timers alive when nobody is logged in", sudo: true, body: '#!/bin/bash\nset -e\nloginctl enable-linger "$USER"\nsystemctl --user daemon-reload\nsystemctl --user enable --now backup.timer\nsystemctl --user list-timers backup.timer', short: "enable-linger.sh", topic_id: 1, thread_id: 1, blocking: true }, 12),
+    mk({ id: 2, kind: "check", text: "Open the Backups page: does last night's run show as successful?", short: "last night's run shows as successful", topic_id: 1, thread_id: 1, blocking: true }, 7),
+    mk({ id: 3, kind: "decision", text: "Keep the 02:00 attempt as a fallback if 04:30 fails?", short: "02:00 stays as a fallback", topic_id: 1, thread_id: 1 }, 45),
+    mk({ id: 4, kind: "later", text: "Check the dock's USB cable if sleep drops return", short: "checked the dock's USB cable", topic_id: 1, thread_id: 1 }, 180),
+    mk({ id: 5, kind: "script", text: "", name: "mount-nvme.sh", what: "mounts the new NVMe disk at /mnt/nvme", sudo: true, body: "#!/bin/bash\nset -e\nmkdir -p /mnt/nvme\nmount /dev/nvme0n1p1 /mnt/nvme", short: "mount-nvme.sh", topic_id: 4, thread_id: 5, blocking: true }, 34),
+    mk({ id: 6, kind: "decision", text: "Decide whether a cold swap with an empty handoff goes to Ciel", short: "empty handoff goes to Ciel", topic_id: 2, thread_id: 3, blocking: true }, 3),
+    mk({ id: 7, kind: "later", text: "Pick a look for the Nier client", short: "picked a look for the client", topic_id: 5, thread_id: 6 }, 4320),
+    mk({ id: 8, kind: "later", text: "Set price and renewal day for Rom Ciel", short: "set price and renewal day", topic_id: 6, thread_id: 8 }, 1500),
+    mk({ id: 9, kind: "later", text: "Review 1 unmatched manga volume", short: "reviewed the unmatched volume", topic_id: 7, thread_id: 9 }, 300),
+    mk({ id: 10, kind: "later", text: "Remove the old kitty fallback font after a week of use", short: "removed the old fallback font", topic_id: 9, thread_id: 11 }, 90),
+    mk({ id: 11, kind: "later", text: "Delete the old backup.service.bak once the new run passes", short: "deleted backup.service.bak", topic_id: 1, thread_id: 1 }, 20),
+    mk({ id: 14, kind: "proposal", text: "Move the last two messages (iPhone backup) to a new thread?", short: "moved the iPhone backup messages to a new thread", topic_id: 1, thread_id: 1 }, 8),
+    mk({ id: 15, kind: "later", text: "Look at the 2 audit findings that were moved here", short: "looked at the audit findings", topic_id: 12, thread_id: 14, topic_closed: true }, 5000),
+    mk({ id: 16, kind: "later", text: "Rotate the dotfiles deploy key", short: "rotated the deploy key", topic_id: 9, thread_id: 11 }, 600),
+    mk({ id: 17, kind: "later", text: "Check the kitty config on the laptop", short: "checked kitty on the laptop", topic_id: 9, thread_id: 11 }, 2000),
+    mk({ id: 18, kind: "later", text: "Prune old shell history", short: "pruned shell history", topic_id: 9, thread_id: 11 }, 30),
+    mk({ id: 19, kind: "permission", text: "Restart ciel-gate so the new cold-swap rule loads.", cmd: "ssh kuro systemctl restart ciel-gate", short: "restart ciel-gate", topic_id: 2, thread_id: 3, blocking: true }, 22),
+  ];
+  scriptLogs.set(1, LOG_LINGER);
+  scriptLogs.set(5, ["+ mkdir -p /mnt/nvme", "+ mount /dev/nvme0n1p1 /mnt/nvme", "mount: /mnt/nvme: wrong fs type, bad option, bad superblock", "dmesg: EXT4-fs (nvme0n1p1): bad magic number in super-block", "exit 1"]);
+
+  const slots: (number | null)[] = [1, 2, 5, 6, 7, 9, 3, 4, null, null, 10, 8, null, null, null, null, null, null, null, null];
+
+  return {
+    topics,
+    events,
+    items,
+    slots,
+    usage: [
+      { name: "Rom", rows: [{ l: "5h", p: 62, r: "resets 14:20" }, { l: "7d", p: 41, r: "resets Mon 09:00" }] },
+      { name: "Rom Ciel", rows: [{ l: "5h", p: 92, r: "resets 13:05" }, { l: "7d", p: 71, r: "resets Tue 18:00" }] },
+    ],
+    stats: [
+      {
+        key: "rom", label: "Rom", days: 30, counter: 56, outside: 14.6, bonus: 28.57, unused: 22, price_eur: 21.6, month_label: "November 2026",
+        topics: [
+          { name: "roberta", points: 9.8, models: [30, 62, 8], warm_points: 0.9 },
+          { name: "nier", points: 8.6, models: [55, 40, 5], warm_points: 1.4 },
+          { name: "ciel", points: 6.4, models: [20, 70, 10], warm_points: 0.5 },
+          { name: "aether", points: 5.9, models: [35, 60, 5], warm_points: 0.6 },
+          { name: "camille", points: 3.7, models: [10, 80, 10], warm_points: 0.3 },
+          { name: "kuro", points: 2.6, models: [0, 75, 25], warm_points: 0.2 },
+          { name: "dotfiles", points: 1.9, models: [0, 85, 15], warm_points: 0.1 },
+          { name: "mephisto", points: 1.2, models: [0, 70, 30], warm_points: 0.1 },
+          { name: "jetson", points: 0.7, models: [0, 90, 10], warm_points: 0.0 },
+          { name: "audit-2026-10-25", points: 0.4, models: [40, 55, 5], warm_points: 0.0 },
+        ],
+      },
+      {
+        key: "work", label: "Rom Ciel", days: 30, counter: 19, outside: 6.1, bonus: 0, unused: 48.57, price_eur: 21.6, month_label: "November 2026",
+        topics: [
+          { name: "aether", points: 4.1, models: [30, 65, 5], warm_points: 0.3 },
+          { name: "kuro", points: 3.5, models: [0, 70, 30], warm_points: 0.2 },
+          { name: "nier", points: 2.6, models: [50, 45, 5], warm_points: 0.4 },
+          { name: "ciel", points: 2.2, models: [15, 75, 10], warm_points: 0.1 },
+        ],
+      },
+    ],
+    eventId: eid,
+    itemId: 100,
+    turn: { n: 0, start: 0, running: false, bg: [], bgInfo: [] },
+    lastEnd: now,
+  };
+}
+
+const TASKS: Record<number, TaskLine[]> = {
+  5: [
+    { state: "done", text: "Spike: paste into the worker" },
+    { state: "done", text: "Spike: follow the transcript" },
+    { state: "done", text: "Answer one permission through the hook" },
+    { state: "run", text: "Run test 4: hook waits for an answer" },
+    { state: "todo", text: "Run test 5: engine switch keeps the session" },
+  ],
+  1: [
+    { state: "done", text: "Read last night's journal" },
+    { state: "done", text: "Edit the timer unit" },
+    { state: "run", text: "Waiting on you: enable-linger.sh and the Backups check" },
+    { state: "todo", text: "Restart the timer once approved" },
+  ],
+};
+
+const FILES: Record<number, string[]> = {
+  1: ["backup.timer", "backup.service", "README.md", "pending/enable-linger.sh"],
+  5: ["src/workers.rs", "src/hook.rs", "src/transcript.rs", "Cargo.toml", "README.md"],
+};
+
+function findThread(id: number): { thread: Thread; topic: Topic } | null {
+  for (const t of db.topics) {
+    const th = t.threads.find((x) => x.id === id);
+    if (th) return { thread: th, topic: t };
+  }
+  return null;
+}
+
+function addEvent<K extends ConversationEvent["kind"]>(t: number, kind: K, body: Extract<ConversationEvent, { kind: K }>["body"], role: ConversationEvent["role"]): ConversationEvent {
+  const list = (db.events[t] ??= []);
+  const ev = { id: db.eventId++, thread_id: t, seq: (list.length ? list[list.length - 1].seq : 0) + 1, ts: Date.now(), kind, role, body } as ConversationEvent;
+  list.push(ev);
+  emit("event", ev);
+  return ev;
+}
+
+function setThread(id: number, patch: Partial<Thread>) {
+  const f = findThread(id);
+  if (!f) return;
+  Object.assign(f.thread, patch);
+  emit("thread", f.thread);
+}
+
+function closedLine(item: Item, ans: string, note: string): string {
+  const a = ans.toLowerCase();
+  if (item.kind === "proposal") return a === "yes" ? "moved to a new thread: iPhone backup" : "kept here";
+  if (item.kind === "question") return `answered: ${a}`;
+  if (item.kind === "permission") return `${a}: ${item.short}`;
+  if (item.kind === "check") return `checked: ${item.short} (${a})`;
+  if (item.kind === "decision") return `decided: ${a}, ${item.short}${note ? ` (${note})` : ""}`;
+  return `done: ${item.short}`;
+}
+
+function closeItem(item: Item, ans: string, note: string, fail = false, log: string[] = [], line?: string) {
+  item.closed = { line: line ?? closedLine(item, ans, note), fail, blocking: item.blocking, log };
+  item.run = null;
+  emit("item", item);
+  addEvent(item.thread_id, "flow", { item_id: item.id, line: item.closed.line, state: "sent", fail, log }, "system");
+  const stillBlocked = db.items.some((i) => !i.closed && i.blocking && i.thread_id === item.thread_id);
+  const f = findThread(item.thread_id);
+  if (f && f.thread.state === "needs-you" && !stillBlocked) setThread(item.thread_id, { state: "your-turn" });
+}
+
+function agentReact(item: Item, ans: string) {
+  const t = item.thread_id;
+  setThread(t, { state: "working", action: "Working" });
+  later(500, () => {
+    if (item.kind === "permission") {
+      if (ans.toLowerCase().startsWith("allow")) {
+        const id = `p${item.id}`;
+        addEvent(t, "tool_call", { call_id: id, name: "Bash", arg: (item.cmd ?? "").split("\n")[0] }, "assistant");
+        addEvent(t, "tool_result", { call_id: id, res: "exit 0", out: "ran: " + (item.cmd ?? ""), ok: true }, "assistant");
+        addEvent(t, "assistant_text", { text: `Ran it: ${item.short}.` }, "assistant");
+      } else {
+        addEvent(t, "assistant_text", { text: `Understood, I did not run it: ${item.short}.` }, "assistant");
+      }
+    } else {
+      addEvent(t, "assistant_text", { text: `Got it, ${closedLine(item, ans, "")}.` }, "assistant");
+    }
+    setThread(t, { state: "your-turn", action: null });
+  });
+}
+
+const VERBS: [number, string][] = [[0, "Mapping the code"], [6, "Running tests"], [12, "Checking the hook"], [17, "Waiting for sub-agents"]];
+
+interface ToolDef { at: number; name: string; arg: string; agents?: boolean; res: string; out: string[] }
+const TOOLS: ToolDef[] = [
+  { at: 0.5, name: "Agent", arg: "Map the worker spawn and hook paths", agents: true, res: "3 sub-agents", out: [] },
+  { at: 1, name: "Read", arg: "src/workers.rs", res: "212 lines", out: ["212 lines"] },
+  { at: 6, name: "Bash", arg: "cargo test --workspace", res: "5 passed", out: ["Compiling nier-engine v0.1.0", "Running unittests src/lib.rs", "test paste_roundtrip ... ok", "test transcript_follow ... ok", "test hook_permission ... ok"] },
+  { at: 12, name: "Read", arg: "src/hook.rs", res: "148 lines", out: ["148 lines"] },
+  { at: 13, name: "Bash", arg: "cargo test paste_roundtrip", res: "1 passed", out: ["running 1 test", "test paste_roundtrip ... ok", "test result: ok. 1 passed"] },
+];
+
+interface AgDef { id: string; type: string; desc: string; prompt: string; model: string; start: number; end: number; tok: number; failOnEven?: boolean; tr: { at: number; m?: string; tool?: string; arg?: string; res?: string; out?: string }[] }
+const AG: AgDef[] = [
+  { id: "c", type: "Explore", desc: "Find the worker spawn code", prompt: "Find where worker processes are spawned in the nier engine and report the file and line.", model: "Haiku", start: 0.5, end: 5, tok: 1800, tr: [
+    { at: 0.6, m: "Looking for where workers are spawned." },
+    { at: 1.5, tool: "Grep", arg: "spawn_worker", res: "2 matches", out: "src/workers.rs:41  fn spawn_worker(\nsrc/main.rs:88  spawn_worker(cfg)" },
+    { at: 3, tool: "Read", arg: "src/workers.rs", res: "212 lines", out: "212 lines" },
+    { at: 4.8, m: "Workers start in src/workers.rs:41 and are created once, from main.rs:88." }] },
+  { id: "a", type: "Explore", desc: "Map the hook call sites", prompt: "List every call site of the permission hook and say which ones block waiting for an answer.", model: "Haiku", start: 1, end: 16, tok: 4600, tr: [
+    { at: 1.2, m: "Searching for every place the permission hook is called." },
+    { at: 3, tool: "Grep", arg: "permission_hook", res: "3 matches", out: "src/hook.rs:12\nsrc/engine.rs:77\nsrc/engine.rs:140" },
+    { at: 7, tool: "Read", arg: "src/engine.rs", res: "301 lines", out: "301 lines" },
+    { at: 12, tool: "Read", arg: "src/hook.rs", res: "148 lines", out: "148 lines" },
+    { at: 15.5, m: "Three call sites. Only engine.rs:140 waits for an answer." }] },
+  { id: "b", type: "Review", desc: "Check transcript parser edge cases", prompt: "Review the transcript parser for partial lines, split unicode and slow follow behavior, and run its tests.", model: "Sonnet", start: 3, end: 19, tok: 7900, failOnEven: true, tr: [
+    { at: 3.2, m: "Reading the parser and its tests." },
+    { at: 5, tool: "Read", arg: "src/transcript.rs", res: "264 lines", out: "264 lines" },
+    { at: 9, tool: "Bash", arg: "cargo test transcript", res: "2 passed", out: "running 6 tests\ntest partial_line ... ok\ntest unicode_split ... ok" },
+    { at: 14, tool: "Bash", arg: "cargo test transcript --release", res: "running", out: "test slow_follow ... running for over 60 seconds" },
+    { at: 18.5, m: "Parser handles partial lines and split unicode. The slow follow test needs a look." }] },
+];
+
+function elapsed(): number {
+  return db.turn.running ? (Date.now() - db.turn.start) / 1000 : TURN_LEN + 1;
+}
+
+function buildActivity(): Activity {
+  const e = elapsed();
+  const verb = VERBS.filter((v) => e >= v[0]).pop()![1];
+  const tools: ActivityTool[] = [];
+  for (const t of TOOLS) {
+    if (e < t.at) continue;
+    const isBg = db.turn.bg.includes(t.at);
+    let shown = t.out;
+    if (t.name === "Bash") shown = t.out.filter((_, k) => e >= t.at + 1 + k * 1.3);
+    const running = t.name === "Bash" && !isBg && shown.length < t.out.length;
+    const res = t.name === "Bash" ? (isBg ? "in background" : running ? (shown[shown.length - 1] ?? "") : t.res) : t.res;
+    tools.push({ id: `t${t.at}`, name: t.name, arg: t.arg, res, out: shown, running, background: isBg });
+  }
+  return { thread_id: WORKING_THREAD, running: true, verb, started: db.turn.start, tokens: 2900 + e * 60, tools, queued: 0 };
+}
+
+function buildAgents(): SubAgent[] {
+  const out: SubAgent[] = [];
+  const turnStart = db.turn.start;
+  for (let n = db.turn.n; n >= 1; n--) {
+    const runningTurn = n === db.turn.n && db.turn.running;
+    const te = runningTurn ? elapsed() : TURN_LEN + 1;
+    const startMs = runningTurn ? turnStart : db.lastEnd - (TURN_LEN + 1) * 1000 * (db.turn.n - n + 1);
+    for (const d of AG) {
+      if (runningTurn && te < d.start) continue;
+      const done = te >= d.end;
+      const state: SubAgent["state"] = done ? (d.failOnEven && n % 2 === 0 ? "failed" : "done") : "running";
+      const upto = Math.min(te, d.end);
+      const step = [...d.tr].filter((x) => x.at <= upto).pop();
+      out.push({
+        id: `${n}${d.id}`, thread_id: WORKING_THREAD, type: d.type, desc: d.desc, prompt: d.prompt, model: d.model, state,
+        started: startMs + d.start * 1000, ended: done ? startMs + d.end * 1000 : null,
+        tokens: d.tok * Math.min(1, (upto - d.start) / (d.end - d.start)), background: false,
+        now: state !== "running" ? state : step ? (step.m ?? `${step.tool} ${step.arg}`) : "starting",
+      });
+    }
+    for (const b of db.turn.bgInfo) {
+      if (b.n !== n) continue;
+      out.push({ id: `${n}bg${b.at}`, thread_id: WORKING_THREAD, type: "Background", desc: b.arg, prompt: "Run a background command.", model: "shell", state: runningTurn ? "running" : "done", started: startMs + b.at * 1000, ended: runningTurn ? null : startMs + TURN_LEN * 1000, tokens: 0, background: true, now: "running in the background" });
+    }
+  }
+  return out;
+}
+
+function transcriptOf(id: string): SubAgentStep[] {
+  const m = /^(\d+)(?:bg(.+)|(.+))$/.exec(id);
+  if (!m) return [];
+  if (m[2]) {
+    const b = db.turn.bgInfo.find((x) => String(x.at) === m[2]);
+    return b ? [{ tool: "Bash", arg: b.arg, res: "running", out: b.out.join("\n") }] : [];
+  }
+  const def = AG.find((d) => d.id === m[3]);
+  if (!def) return [];
+  const n = Number(m[1]);
+  const runningTurn = n === db.turn.n && db.turn.running;
+  const upto = runningTurn ? Math.min(elapsed(), def.end) : def.end;
+  const steps: SubAgentStep[] = def.tr.filter((x) => x.at <= upto).map((x) => (x.m ? { m: x.m } : { tool: x.tool, arg: x.arg, res: x.res, out: x.out }));
+  return steps;
+}
+
+function startTurn() {
+  if (db.turn.running) return;
+  db.turn.n++;
+  db.turn.start = Date.now();
+  db.turn.running = true;
+  db.turn.bg = [];
+  setThread(WORKING_THREAD, { state: "working", action: "Running tests" });
+  emit("activity", buildActivity());
+  emit("subagents", { thread_id: WORKING_THREAD, agents: buildAgents() });
+}
+
+function endTurn(interrupted: boolean) {
+  const e = elapsed();
+  db.turn.running = false;
+  db.lastEnd = Date.now();
+  const t = WORKING_THREAD;
+  const used = TOOLS.filter((x) => e >= x.at);
+  used.forEach((x, i) => {
+    const id = `T${db.turn.n}-${i}`;
+    addEvent(t, "tool_call", { call_id: id, name: x.name, arg: x.arg, agent: x.agents }, "assistant");
+    addEvent(t, "tool_result", { call_id: id, res: x.res, out: x.out.join("\n"), ok: true }, "assistant");
+  });
+  addEvent(t, "assistant_text", { text: interrupted ? "Interrupted. Tests 1 to 3 pass, test 4 was running." : "Test 4 passes: the hook waits and the answer comes back through it. Sub-agents found three hook call sites; the slow transcript test needs a look." }, "assistant");
+  setThread(t, { state: "your-turn", action: null });
+  emit("activity", { thread_id: t, running: false });
+  emit("subagents", { thread_id: t, agents: buildAgents() });
+}
+
+setInterval(() => {
+  if (db.turn.running) {
+    if (elapsed() >= TURN_LEN) endTurn(false);
+    else {
+      emit("activity", buildActivity());
+      emit("subagents", { thread_id: WORKING_THREAD, agents: buildAgents() });
+    }
+  } else if (AUTO && (Date.now() - db.lastEnd) / 1000 >= IDLE) {
+    startTurn();
+  }
+}, 500);
+
+function reply(threadId: number, text: string, shell: boolean) {
+  const f = findThread(threadId);
+  if (!f) return;
+  if (threadId === WORKING_THREAD && db.turn.running) return;
+  setThread(threadId, { state: "working", action: "Thinking" });
+  later(700, () => {
+    if (shell) addEvent(threadId, "system", { text: "ran in shell, exit 0" }, "system");
+    else if (text.startsWith("/")) addEvent(threadId, "system", { text: `${text.split(/\s+/)[0]} done (fake engine)` }, "system");
+    else addEvent(threadId, "assistant_text", { text: `Echo: ${text}` }, "assistant");
+    setThread(threadId, { state: "your-turn", action: null });
+  });
+}
+
+function simulate(kind?: string) {
+  const sims = [
+    { topic: 10, thread: 12, kind: "check" as const, text: "Does the tailnet ping reach kuro from the phone?", short: "tailnet ping reaches kuro", blocking: true },
+    { topic: 1, thread: 1, kind: "later" as const, text: "Delete the old backup.service.bak when the new run passes", short: "deleted backup.service.bak", blocking: false },
+    { topic: 6, thread: 8, kind: "decision" as const, text: "Should free resets count as bonus points?", short: "free resets count as bonus", blocking: false },
+  ];
+  const s = kind === "here" ? sims[1] : sims[db.itemId % sims.length];
+  const item: Item = { id: db.itemId++, kind: s.kind, text: s.text, short: s.short, topic_id: s.topic, thread_id: s.thread, blocking: s.blocking, created: Date.now() - 60000 };
+  db.items.unshift(item);
+  if (s.blocking) {
+    if (!db.slots.includes(s.topic)) {
+      const i = db.slots.indexOf(null);
+      if (i >= 0) db.slots[i] = s.topic;
+      emit("slots", { slots: db.slots });
+    }
+    setThread(s.thread, { state: "needs-you" });
+  }
+  emit("item", item);
+  return item;
+}
+
+async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  const s = Buffer.concat(chunks).toString();
+  return s ? (JSON.parse(s) as Record<string, unknown>) : {};
+}
+
+function json(res: ServerResponse, code: number, data: unknown) {
+  res.writeHead(code, { "Content-Type": "application/json" });
+  res.end(data === undefined ? "" : JSON.stringify(data));
+}
+
+const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".webmanifest": "application/manifest+json" };
+
+function serveStatic(req: IncomingMessage, res: ServerResponse) {
+  const url = new URL(req.url ?? "/", "http://x");
+  let p = normalize(join(DIST, decodeURIComponent(url.pathname)));
+  if (!p.startsWith(DIST)) p = join(DIST, "index.html");
+  if (!existsSync(p) || statSync(p).isDirectory()) p = join(DIST, "index.html");
+  if (!existsSync(p)) {
+    res.writeHead(404);
+    res.end("dist missing: run npm run build");
+    return;
+  }
+  res.writeHead(200, { "Content-Type": MIME[extname(p)] ?? "application/octet-stream" });
+  createReadStream(p).pipe(res);
+}
+
+async function handle(req: IncomingMessage, res: ServerResponse) {
+  const url = new URL(req.url ?? "/", "http://x");
+  const path = url.pathname;
+  const m = req.method ?? "GET";
+  let r: RegExpExecArray | null;
+
+  if (path === "/api/stream") {
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+    res.write(": hello\n\n");
+    clients.add(res);
+    const hb = setInterval(() => res.write(": ping\n\n"), 15000);
+    req.on("close", () => {
+      clearInterval(hb);
+      clients.delete(res);
+    });
+    return;
+  }
+
+  if (path.startsWith("/dev/")) {
+    const b = await body(req);
+    if (path === "/dev/reset") {
+      timers.forEach(clearTimeout);
+      timers.clear();
+      db = seed();
+      for (const c of clients) c.end();
+      clients.clear();
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/simulate") return json(res, 200, simulate(b.kind as string | undefined));
+    if (path === "/dev/button") {
+      const t = Number(b.thread_id);
+      setThread(t, { last_line: String(b.text) });
+      emit("button", { thread_id: t, verb: String(b.verb), text: String(b.text) });
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/start-turn") {
+      startTurn();
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/state") return json(res, 200, { items: db.items, topics: db.topics, events: db.events });
+    return json(res, 404, { error: "unknown dev route" });
+  }
+
+  if (!path.startsWith("/api/")) return serveStatic(req, res);
+
+  if (path === "/api/health" && m === "GET") return json(res, 200, { ok: true, workers: 1, db: true });
+  if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics);
+  if (path === "/api/topics" && m === "POST") {
+    const b = await body(req);
+    if (db.topics.some((t) => t.name === b.name)) return json(res, 409, { error: "exists" });
+    const id = db.topics.length + 100;
+    const t = topic(id, String(b.name), "active", [], (b.kind as Topic["kind"]) ?? "task");
+    t.threads.push(thread(id + 1000, id, String(b.name), "idle", ""));
+    db.topics.push(t);
+    return json(res, 200, t);
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/events$/.exec(path)) && m === "GET") {
+    const id = Number(r[1]);
+    if (!findThread(id)) return json(res, 404, { error: "no thread" });
+    const before = url.searchParams.get("before_seq");
+    const limit = Number(url.searchParams.get("limit") ?? 200);
+    let list = db.events[id] ?? [];
+    if (before) list = list.filter((e) => e.seq < Number(before));
+    return json(res, 200, list.slice(-limit));
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/messages$/.exec(path)) && m === "POST") {
+    const id = Number(r[1]);
+    const f = findThread(id);
+    if (!f) return json(res, 404, { error: "no thread" });
+    if (f.thread.state === "done" || f.thread.state === "paused") return json(res, 409, { error: "thread done or paused" });
+    const b = await body(req);
+    const text = String(b.text ?? "");
+    const queued = id === WORKING_THREAD && db.turn.running;
+    const ev = addEvent(id, "user_text", { text, shell: !!b.shell, queued }, "user");
+    if (!queued) reply(id, text, !!b.shell);
+    return json(res, 200, { event_id: ev.id });
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/(pause|done)$/.exec(path)) && m === "POST") {
+    const id = Number(r[1]);
+    const f = findThread(id);
+    if (!f) return json(res, 404, { error: "no thread" });
+    const kind = r[2];
+    if (kind === "pause") f.thread.state = f.thread.state === "paused" ? "idle" : "paused";
+    else f.thread.state = f.thread.state === "done" ? "idle" : "done";
+    if (kind === "done") f.topic.state = f.topic.threads.every((t) => t.state === "done") ? "done" : "active";
+    emit("thread", f.thread);
+    return json(res, 200, f.thread);
+  }
+  if (path === "/api/pending" && m === "GET") return json(res, 200, db.items.filter((i) => !i.closed && (i.kind === "permission" || i.kind === "question")));
+  if (path === "/api/items" && m === "GET") return json(res, 200, db.items.filter((i) => !i.closed));
+  if ((r = /^\/api\/(pending|items)\/(\d+)\/answer$/.exec(path)) && m === "POST") {
+    const item = db.items.find((i) => i.id === Number(r![2]));
+    if (!item) return json(res, 404, { error: "no item" });
+    if (item.closed) return json(res, 409, { error: "already answered" });
+    const b = await body(req);
+    const ans = String(b.choice ?? b.text ?? (b.allow === false ? "Denied" : "Allowed once"));
+    const allowed = b.allow === undefined ? ans : b.allow ? "Allowed once" : "Denied";
+    const finalAns = item.kind === "permission" ? (String(b.choice ?? allowed)) : ans;
+    closeItem(item, finalAns, String(b.note ?? ""));
+    agentReact(item, finalAns);
+    return json(res, 200, { answered: true });
+  }
+  if ((r = /^\/api\/items\/(\d+)\/run$/.exec(path)) && m === "POST") {
+    const item = db.items.find((i) => i.id === Number(r![1]));
+    if (!item || item.kind !== "script") return json(res, 404, { error: "no script" });
+    const log = scriptLogs.get(item.id) ?? ["exit 0"];
+    item.run = { lines: [], state: "running" };
+    let i = 0;
+    const step = () => {
+      if (i < log.length) {
+        item.run!.lines.push(log[i++]);
+        emit("item", item);
+        later(380, step);
+      } else {
+        const fail = item.id === 5;
+        item.run!.state = fail ? "failed" : "done";
+        closeItem(item, "", "", fail, log, fail ? "failed, exit 1" : `ran ${item.name}, log ${log.length} lines`);
+      }
+    };
+    later(200, step);
+    return json(res, 200, { started: true });
+  }
+  if ((r = /^\/api\/items\/(\d+)\/dismiss$/.exec(path)) && m === "POST") {
+    db.items = db.items.filter((i) => i.id !== Number(r![1]));
+    return json(res, 204, undefined);
+  }
+  if ((r = /^\/api\/items\/(\d+)\/undo$/.exec(path)) && m === "POST") {
+    const item = db.items.find((i) => i.id === Number(r![1]));
+    if (item) item.closed = null;
+    return json(res, 204, undefined);
+  }
+  if (path === "/api/slots" && m === "GET") return json(res, 200, { slots: db.slots });
+  if (path === "/api/slots" && m === "PUT") {
+    const b = await body(req);
+    db.slots = (b.slots as (number | null)[]).slice(0, 20);
+    return json(res, 200, { slots: db.slots });
+  }
+  if (path === "/api/usage") return json(res, 200, db.usage);
+  if (path === "/api/stats") return json(res, 200, db.stats);
+  if (path === "/api/search") {
+    const q = (url.searchParams.get("q") ?? "").toLowerCase();
+    const hits = Object.values(db.events).flat().filter((e) => e.kind === "user_text" && e.body.text.toLowerCase().includes(q)).map((e) => ({ thread_id: e.thread_id, seq: e.seq, snippet: (e.body as { text: string }).text }));
+    return json(res, 200, hits);
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/activity$/.exec(path))) {
+    return json(res, 200, Number(r[1]) === WORKING_THREAD && db.turn.running ? buildActivity() : null);
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/subagents$/.exec(path))) {
+    return json(res, 200, Number(r[1]) === WORKING_THREAD ? buildAgents() : []);
+  }
+  if ((r = /^\/api\/subagents\/([^/]+)\/transcript$/.exec(path))) return json(res, 200, transcriptOf(decodeURIComponent(r[1])));
+  if ((r = /^\/api\/threads\/(\d+)\/tasks$/.exec(path))) {
+    const f = findThread(Number(r[1]));
+    return json(res, 200, f ? (TASKS[f.topic.id] ?? []) : []);
+  }
+  if ((r = /^\/api\/topics\/(\d+)\/files$/.exec(path))) {
+    const q = (url.searchParams.get("q") ?? "").toLowerCase();
+    const list = FILES[Number(r[1])] ?? ["README.md", "docs/topic.md"];
+    return json(res, 200, list.filter((f) => f.toLowerCase().includes(q)));
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/interrupt$/.exec(path)) && m === "POST") {
+    if (Number(r[1]) === WORKING_THREAD && db.turn.running) endTurn(true);
+    return json(res, 204, undefined);
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/background$/.exec(path)) && m === "POST") {
+    if (db.turn.running) {
+      const e = elapsed();
+      const run = TOOLS.filter((t) => t.name === "Bash" && e >= t.at && !db.turn.bg.includes(t.at)).pop();
+      if (run) {
+        db.turn.bg.push(run.at);
+        db.turn.bgInfo.push({ n: db.turn.n, at: run.at, arg: run.arg, out: run.out });
+      }
+    }
+    return json(res, 204, undefined);
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/mode$/.exec(path)) && m === "POST") {
+    const f = findThread(Number(r[1]));
+    const b = await body(req);
+    if (f) f.topic.perm_mode = b.mode as Topic["perm_mode"];
+    return json(res, 200, { mode: b.mode });
+  }
+  if ((r = /^\/api\/topics\/(\d+)\/engine$/.exec(path)) && m === "POST") {
+    const t = db.topics.find((x) => x.id === Number(r![1]));
+    const b = await body(req);
+    if (t) t.engine = String(b.engine);
+    return json(res, 200, { engine: b.engine });
+  }
+  return json(res, 404, { error: "not found" });
+}
+
+createServer((req, res) => {
+  handle(req, res).catch((e: unknown) => {
+    json(res, 500, { error: String(e) });
+  });
+}).listen(PORT, "127.0.0.1", () => {
+  process.stdout.write(`fake nier server on http://127.0.0.1:${PORT} (auto ${AUTO ? "on" : "off"})\n`);
+});

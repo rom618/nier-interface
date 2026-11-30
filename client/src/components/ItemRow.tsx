@@ -1,0 +1,152 @@
+import { useRef } from "react";
+import type { Item } from "../api/types";
+import { ageStr, minutesSince } from "../logic/format";
+import { letterKeys } from "../logic/keys";
+import { pickText, rowChoices } from "../logic/outbox";
+import { dismissItem, pickItem, runScript, toggleOpenItem, unpick } from "../store/actions";
+import { set, useStore } from "../store/store";
+import { Chev, LinkBtn } from "./Primitives";
+import { KindIcon } from "./Icon";
+
+const INLINE = ["check", "decision", "proposal", "later"];
+const inlineOk = (t: Item) => INLINE.includes(t.kind) && (t.text || "").length <= 34;
+
+function Choices({ item, onPick }: { item: Item; onPick: (i: number) => void }) {
+  const ch = rowChoices(item);
+  const lk = letterKeys(ch.map((c) => c.label));
+  return (
+    <>
+      {ch.map((c, i) => (
+        <button key={c.label} type="button" className="btn sm" data-act="pick" data-i={i} data-k={lk[i]} onClick={() => onPick(i)}>
+          {c.label}
+        </button>
+      ))}
+    </>
+  );
+}
+
+export function ItemRow({ item, now }: { item: Item; now: number }) {
+  const picks = useStore((s) => s.picks);
+  const openId = useStore((s) => s.openItemId);
+  const newId = useStore((s) => s.newItemId);
+  const railCur = useStore((s) => s.railCur);
+  const noteOpen = useStore((s) => s.noteOpenId === item.id);
+  const noteRef = useRef<HTMLInputElement>(null);
+
+  const since = minutesSince(item.created, now);
+  if (item.closed) return <ClosedRow item={item} />;
+
+  const pick = picks[item.id];
+  const open = openId === item.id;
+  const script = item.kind === "script";
+  const plain = script ? `${item.name} ${item.what}` : item.text;
+  const cls = ["ri", item.blocking ? "blk" : "", pick ? "picked" : "", open ? "open" : "", item.id === newId ? "new" : "", railCur === item.id ? "kb" : ""]
+    .filter(Boolean)
+    .join(" ");
+  const short = inlineOk(item);
+  const commit = (i: number) => pickItem(item, i, noteRef.current?.value.trim() ?? "");
+  const toggleNote = () => {
+    set((s) => ({ noteOpenId: s.noteOpenId === item.id ? null : item.id }));
+    setTimeout(() => noteRef.current?.focus(), 0);
+  };
+  const note = noteOpen ? <input ref={noteRef} className="dnote" placeholder="Note" aria-label="Note" /> : null;
+
+  return (
+    <li className={cls} data-id={item.id}>
+      <div className="rr" data-act="exp" onClick={(e) => {
+        if ((e.target as HTMLElement).closest("button,input")) return;
+        toggleOpenItem(item.id);
+      }}>
+        <span className="ki" title={item.kind}>
+          <KindIcon kind={item.kind} />
+        </span>
+        {pick ? (
+          <>
+            <span className="rtx">chosen: {pickText(pick)}</span>
+            <LinkBtn onClick={() => unpick(item.id)}>Undo</LinkBtn>
+          </>
+        ) : (
+          <>
+            <span className="rtx" title={plain}>
+              {script ? (
+                <>
+                  <b>{item.name}</b> {item.what}
+                </>
+              ) : (
+                item.text
+              )}
+            </span>
+            {item.topic_closed && <span className="tag">topic closed</span>}
+            {open && !item.run && !item.topic_closed && short && (
+              <span className="ra">
+                {item.kind !== "later" && <LinkBtn onClick={toggleNote}>note</LinkBtn>}
+                <Choices item={item} onPick={commit} />
+              </span>
+            )}
+            <span className={`age${since >= 1440 ? " old" : ""}`} title={`waiting ${ageStr(since)}`}>
+              {ageStr(since)}
+            </span>
+            {item.topic_closed ? <LinkBtn onClick={() => dismissItem(item.id)}>Dismiss</LinkBtn> : <Chev open={open} />}
+          </>
+        )}
+      </div>
+      {item.run && <pre className="out">{item.run.lines.slice(-4).join("\n") || "starting..."}</pre>}
+      {!item.run && open && !pick && !item.topic_closed && (
+        <Controls item={item} short={short} note={note} toggleNote={toggleNote} commit={commit} />
+      )}
+    </li>
+  );
+}
+
+function Controls({ item, short, note, toggleNote, commit }: { item: Item; short: boolean; note: React.ReactNode; toggleNote: () => void; commit: (i: number) => void }) {
+  const view = useStore((s) => s.viewScriptId === item.id);
+  if (item.kind === "script") {
+    return (
+      <div className="rx">
+        {view && <pre className="cmd">{item.body}</pre>}
+        <div className="acts">
+          <LinkBtn onClick={() => set((s) => ({ viewScriptId: s.viewScriptId === item.id ? null : item.id }))}>view script</LinkBtn>
+          <button type="button" className="btn sm" data-act="run" data-k="r" onClick={() => void runScript(item)}>
+            {item.sudo ? "Run, asks your password" : "Run"}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (short) return <>{note}</>;
+  if (INLINE.includes(item.kind)) {
+    return (
+      <div className="rx">
+        <div className="acts end">
+          {item.kind !== "later" && <LinkBtn onClick={toggleNote}>note</LinkBtn>}
+          <Choices item={item} onPick={commit} />
+        </div>
+        {note}
+      </div>
+    );
+  }
+  return (
+    <div className="rx">
+      {item.kind === "permission" && <pre className="cmd">{item.cmd}</pre>}
+      <div className="acts">
+        <Choices item={item} onPick={commit} />
+        <LinkBtn onClick={toggleNote}>note</LinkBtn>
+      </div>
+      {note}
+    </div>
+  );
+}
+
+function ClosedRow({ item }: { item: Item }) {
+  const f = item.closed!;
+  return (
+    <li className={`ri closed${f.fail ? " blk" : ""}`} data-id={item.id}>
+      <div className="rr">
+        <span className="ki">{f.fail ? <span className="bad">&#10005;</span> : <span className="okc">&#10003;</span>}</span>
+        <span className={`rtx${f.fail ? " bad" : ""}`}>{f.line}</span>
+        <span className="age">{f.fail ? "" : "sent"}</span>
+      </div>
+      {f.fail && <pre className="out bad">{f.log.slice(-3).join("\n")}</pre>}
+    </li>
+  );
+}

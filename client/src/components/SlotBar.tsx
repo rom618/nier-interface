@@ -1,0 +1,88 @@
+import { useRef } from "react";
+import { markLabel, markOf, topicState } from "../logic/threads";
+import { firstFree } from "../logic/slots";
+import { openSlot, setModal, setRail, swapSlots } from "../store/actions";
+import { useStore } from "../store/store";
+import { IconSearch } from "./Icon";
+import { Ind } from "./Primitives";
+
+export function SlotBar() {
+  const slots = useStore((s) => s.slots);
+  const topics = useStore((s) => s.topics);
+  const items = useStore((s) => s.items);
+  const current = useStore((s) => s.current);
+  const view = useStore((s) => s.view);
+  const picks = useStore((s) => s.picks);
+  const drag = useRef<number | null>(null);
+  const curTopic = topics.find((t) => t.threads.some((x) => x.id === current))?.id ?? null;
+
+  const unslotted = topics.filter((t) => t.state === "active" && !slots.includes(t.id)).length;
+  const full = firstFree(slots) < 0;
+  const nb = items.filter((t) => !t.closed && t.blocking && t.topic_id !== curTopic && !picks[t.id]).length;
+
+  return (
+    <div className="slotwrap" id="slotwrap">
+      <nav className="slotbar" id="slotbar" aria-label="Topic slots">
+        {slots.map((tid, i) => {
+          const t = tid === null ? null : topics.find((x) => x.id === tid);
+          if (!t) {
+            return (
+              <button key={i} className="slot empty" data-i={i} tabIndex={-1} aria-hidden="true">
+                <span className="sn">{i + 1}</span>
+              </button>
+            );
+          }
+          const mark = markOf(topicState(t, items));
+          const on = view === "chat" && t.id === curTopic;
+          return (
+            <button
+              key={i}
+              className={`slot${on ? " active" : ""}`}
+              data-i={i}
+              data-topic={t.name}
+              draggable
+              aria-label={`Slot ${i + 1}, ${t.name}, ${markLabel(mark)}`}
+              onClick={() => openSlot(i)}
+              onDragStart={(e) => {
+                drag.current = i;
+                try {
+                  e.dataTransfer.setData("text/plain", String(i));
+                } catch {
+                  drag.current = i;
+                }
+              }}
+              onDragOver={(e) => {
+                if (drag.current !== null) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (drag.current !== null && drag.current !== i) swapSlots(drag.current, i);
+                drag.current = null;
+              }}
+            >
+              <span className="sn">{i + 1}</span>
+              <span className="sl">{t.name}</span>
+              <Ind mark={mark} />
+            </button>
+          );
+        })}
+      </nav>
+      <div className="slotx" id="slotx">
+        <button className="icon sbtn" id="swBtn" aria-label="Switch topic (Ctrl K)" title="Ctrl K" onClick={() => setModal("switcher")}>
+          <IconSearch />
+        </button>
+        {full && unslotted > 0 && (
+          <button className="slot more" id="overChip" onClick={() => setModal("switcher")}>
+            +{unslotted} more
+          </button>
+        )}
+        {nb > 0 && (
+          <button className="slot more phoneonly" id="needChip" onClick={() => setRail(true)}>
+            <i className="dot" />
+            {nb}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

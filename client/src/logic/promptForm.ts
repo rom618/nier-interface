@@ -22,7 +22,8 @@ export const initialForm = (): FormState => ({ idx: 0, answers: {} });
 
 export function choicesOf(item: Item): Choice[] {
   if (item.kind === "question") {
-    return (item.choices ?? []).map((c) => ({ label: c, ans: c })).concat([{ label: "Other", free: true }]);
+    const base: Choice[] = (item.choices ?? []).map((c) => ({ label: c, ans: c }));
+    return base.concat([{ label: "Other", free: true }]);
   }
   if (item.kind === "permission") {
     return [

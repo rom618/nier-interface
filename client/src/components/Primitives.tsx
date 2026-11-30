@@ -1,0 +1,150 @@
+import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
+import type { Mark } from "../logic/threads";
+
+export function Ind({ mark }: { mark: Mark | "ok" | "fail" }) {
+  return (
+    <span className="ind">
+      {mark === "needs" && <i className="dot" />}
+      {mark === "working" && <i className="spin" />}
+      {mark === "turn" && <i className="dot hollow" />}
+      {mark === "ok" && <span className="okc">&#10003;</span>}
+      {mark === "fail" && <span className="bad">&#10005;</span>}
+    </span>
+  );
+}
+
+type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: "primary" | "ghost" | "plain";
+  small?: boolean;
+  selected?: boolean;
+  loading?: boolean;
+};
+
+export function Btn({ variant = "plain", small, selected, loading, className, children, disabled, ...rest }: BtnProps) {
+  const cls = ["btn", variant === "plain" ? "" : variant, small ? "sm" : "", selected ? "sel" : "", className ?? ""]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <button type="button" className={cls} disabled={disabled || loading} aria-busy={loading || undefined} {...rest}>
+      {loading && <i className="spin" />}
+      {children}
+    </button>
+  );
+}
+
+export function LinkBtn({ className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" className={`lnk ${className ?? ""}`} {...rest} />;
+}
+
+export function IconBtn({ className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" className={`icon ${className ?? ""}`} {...rest} />;
+}
+
+export function Chip({ className, pressed, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { pressed?: boolean }) {
+  return (
+    <button type="button" className={`chip2 ${className ?? ""}`} aria-pressed={pressed} {...rest}>
+      {children}
+    </button>
+  );
+}
+
+export function Chev({ open }: { open?: boolean }) {
+  return <i className={`chev${open ? " open" : ""}`} />;
+}
+
+export function useDismiss(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, close]);
+  return ref;
+}
+
+export function MenuWrap({
+  trigger,
+  children,
+  menuClass = "",
+  onOpen,
+  hidden,
+  id,
+}: {
+  trigger: (p: { open: boolean; toggle: () => void }) => ReactNode;
+  children: (close: () => void) => ReactNode;
+  menuClass?: string;
+  onOpen?: () => void;
+  hidden?: boolean;
+  id?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
+  const ref = useDismiss(open, close);
+  return (
+    <div className="mw" id={id} ref={ref} hidden={hidden}>
+      {trigger({
+        open,
+        toggle: () => {
+          if (!open) onOpen?.();
+          setOpen(!open);
+        },
+      })}
+      {open && (
+        <div className={`menu ${menuClass}`} role="menu">
+          {children(close)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Modal({ id, onClose, children, className }: { id: string; onClose: () => void; children: ReactNode; className?: string }) {
+  return (
+    <div
+      className={`modal ${className ?? ""}`}
+      id={id}
+      role="dialog"
+      aria-modal="true"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <div className="swg">{children}</div>;
+}
+
+export function useNow(interval = 500): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), interval);
+    return () => clearInterval(t);
+  }, [interval]);
+  return now;
+}
+
+export function useMobile(): boolean {
+  const q = "(max-width:767px)";
+  const [m, setM] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(q);
+    const on = () => setM(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return m;
+}

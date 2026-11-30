@@ -1,0 +1,58 @@
+import { sortLater } from "../logic/outbox";
+import { currentTopicId } from "../store/selectors";
+import { set, useStore } from "../store/store";
+import { ItemRow } from "./ItemRow";
+import { MenuWrap, Chip, useNow } from "./Primitives";
+
+export function useLater() {
+  const items = useStore((s) => s.items);
+  const cur = useStore(currentTopicId);
+  return sortLater(items.filter((t) => !t.closed && !t.blocking && t.topic_id === cur));
+}
+
+export function LaterChip() {
+  const list = useLater();
+  const now = useNow(30000);
+  return (
+    <MenuWrap
+      hidden={!list.length}
+      id="laterWrap"
+      menuClass="laterpop"
+      onOpen={() => set({ openItemId: null })}
+      trigger={({ open, toggle }) => (
+        <Chip id="laterChip" aria-haspopup="true" aria-expanded={open} onClick={toggle} hidden={!list.length}>
+          for later <span id="laterN">{list.length}</span>
+        </Chip>
+      )}
+    >
+      {() => (
+        <div id="laterList">
+          <ul className="rl">
+            {list.map((t) => (
+              <ItemRow key={t.id} item={t} now={now} />
+            ))}
+          </ul>
+        </div>
+      )}
+    </MenuWrap>
+  );
+}
+
+export function MarginLater() {
+  const list = useLater();
+  const now = useNow(30000);
+  return (
+    <div className="mgR" id="mgR">
+      {list.length > 0 && (
+        <>
+          <div className="mgh">For later</div>
+          <ul className="rl">
+            {list.map((t) => (
+              <ItemRow key={t.id} item={t} now={now} />
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}

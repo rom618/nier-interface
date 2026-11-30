@@ -1,0 +1,132 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Topic } from "../api/types";
+import { fuzzy } from "../logic/keys";
+import { firstFree, slotOf } from "../logic/slots";
+import { type Group, flat, groupOf, markOf, topicState } from "../logic/threads";
+import { moveTopic, openTopic, pinTopic, setModal, unpinSlot } from "../store/actions";
+import { useStore } from "../store/store";
+import { Ind, Modal } from "./Primitives";
+
+const LABELS: Record<Group, string> = {
+  needs: "Needs you",
+  working: "Working",
+  recent: "Recent",
+  paused: "Paused",
+  done: "Done",
+  archive: "Archived",
+};
+
+function score(q: string, t: Topic): number {
+  const a = fuzzy(q, t.name);
+  const b = fuzzy(q, `${t.name} ${flat(t).map((x) => x.thread.title).join(" ")}`);
+  if (a < 0 && b < 0) return -1;
+  return a < 0 ? b + 20 : a;
+}
+
+export function Switcher() {
+  const topics = useStore((s) => s.topics);
+  const items = useStore((s) => s.items);
+  const slots = useStore((s) => s.slots);
+  const needsOnly = useStore((s) => s.switcherNeeds);
+  const [q, setQ] = useState("");
+  const [sel, setSel] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => input.current?.focus(), []);
+
+  const query = q.trim().toLowerCase();
+  const free = firstFree(slots);
+  const { groups, rows } = useMemo(() => {
+    const order: Group[] = needsOnly && !query ? ["needs"] : ["needs", "working", "recent", "paused", "done", "archive"];
+    const rows: Topic[] = [];
+    const groups = order.flatMap((g) => {
+      const list = topics.filter((t) => {
+        if (groupOf(t, items) !== g) return false;
+        if (g === "archive" && !query) return false;
+        if (needsOnly && !query && slots.includes(t.id)) return false;
+        return !query || score(query, t) > -1;
+      });
+      if (query) list.sort((a, b) => score(query, a) - score(query, b));
+      if (!list.length) return [];
+      rows.push(...list);
+      return [{ g, list }];
+    });
+    return { groups, rows };
+  }, [topics, items, slots, needsOnly, query]);
+
+  const close = () => setModal(null);
+  const open = (t: Topic) => {
+    close();
+    openTopic(t.id);
+  };
+  let idx = -1;
+
+  return (
+    <Modal id="sw" onClose={close}>
+      <div className="mbox">
+        <input
+          ref={input}
+          id="swq"
+          type="search"
+          placeholder="Search topics"
+          aria-label="Search topics"
+          autoComplete="off"
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setSel(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              const n = rows.length;
+              if (n) setSel((sel + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+            }
+            if (e.key === "Enter" && rows[sel]) open(rows[sel]);
+          }}
+        />
+        <div className="swres" id="swres">
+          {groups.map(({ g, list }) => (
+            <div key={g}>
+              {!(needsOnly && !query) && <div className="swg">{LABELS[g]}</div>}
+              {list.map((t) => {
+                idx++;
+                const i = idx;
+                const pos = slotOf(slots, t.id);
+                const last = t.threads.length ? t.threads[0].last_line : "";
+                return (
+                  <div key={t.id} className={`swr${i === sel ? " sel" : ""}`} data-i={i}>
+                    <button className="swopen" data-open={t.name} onClick={() => open(t)}>
+                      <Ind mark={markOf(topicState(t, items))} />
+                      <span>{t.name}</span>
+                      {pos > -1 && <span className="swn">{pos + 1}</span>}
+                      {last && <span className="swn swlast">{last}</span>}
+                    </button>
+                    {pos > -1 ? (
+                      <>
+                        {free > -1 && (
+                          <button className="swpin" onClick={() => moveTopic(t.id)}>
+                            Move to {free + 1}
+                          </button>
+                        )}
+                        <button className="swpin" onClick={() => unpinSlot(pos)}>
+                          Unpin
+                        </button>
+                      </>
+                    ) : (
+                      free > -1 && (
+                        <button className="swpin" onClick={() => pinTopic(t.id)}>
+                          Pin to {free + 1}
+                        </button>
+                      )
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+          {!rows.length && <div className="swg">No match</div>}
+        </div>
+      </div>
+    </Modal>
+  );
+}

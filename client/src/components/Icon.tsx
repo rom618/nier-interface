@@ -1,0 +1,100 @@
+import type { ReactNode } from "react";
+
+function Svg({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      {children}
+    </svg>
+  );
+}
+
+export const IconSearch = () => (
+  <Svg>
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="M16 16l4 4" />
+  </Svg>
+);
+export const IconChevDown = () => (
+  <Svg>
+    <path d="M6 9l6 6 6-6" />
+  </Svg>
+);
+export const IconCheck = ({ className }: { className?: string }) => (
+  <Svg className={className}>
+    <path d="M5 12l5 5 9-10" />
+  </Svg>
+);
+export const IconStats = () => (
+  <Svg>
+    <path d="M5 20V10M12 20V4M19 20v-7" />
+  </Svg>
+);
+export const IconGear = () => (
+  <Svg>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" />
+  </Svg>
+);
+export const IconMore = () => (
+  <Svg>
+    <circle cx="5" cy="12" r="1.2" />
+    <circle cx="12" cy="12" r="1.2" />
+    <circle cx="19" cy="12" r="1.2" />
+  </Svg>
+);
+export const IconTodo = () => (
+  <Svg>
+    <rect x="4" y="4" width="16" height="16" rx="4" />
+    <path d="M8.5 12l2.5 2.5 4.5-5" />
+  </Svg>
+);
+export const IconLeft = () => (
+  <Svg>
+    <path d="M15 5l-7 7 7 7" />
+  </Svg>
+);
+export const IconRight = () => (
+  <Svg>
+    <path d="M9 5l7 7-7 7" />
+  </Svg>
+);
+export const IconSend = () => (
+  <Svg>
+    <path d="M12 19V5M5 12l7-7 7 7" />
+  </Svg>
+);
+export const IconAgent = () => (
+  <Svg>
+    <rect x="5" y="8" width="14" height="10" rx="3" />
+    <path d="M12 4v4" />
+  </Svg>
+);
+
+const kindPaths: Record<string, ReactNode> = {
+  script: <path d="M4 7l5 5-5 5M12 18h8" />,
+  question: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M9.5 9.5a2.5 2.5 0 114 2c-1 .7-1.5 1-1.5 2M12 16.5v.5" />
+    </>
+  ),
+  permission: (
+    <>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 018 0v3" />
+    </>
+  ),
+  check: (
+    <>
+      <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
+  decision: <path d="M12 4v6M12 10l-6 9M12 10l6 9" />,
+  later: <path d="M6 17h12l-1.5-2v-4a4.5 4.5 0 00-9 0v4L6 17zM10 20h4" />,
+  proposal: <path d="M5 6h9M5 12h14M5 18h9M17 4l3 2-3 2" />,
+};
+
+export function KindIcon({ kind }: { kind: string }) {
+  return <Svg>{kindPaths[kind] ?? kindPaths.later}</Svg>;
+}

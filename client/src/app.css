@@ -520,3 +520,5 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
   .srow .mod{grid-area:bar}
 }
 @media (prefers-reduced-motion: reduce){.spin{animation:none}}
+.swopen .swlast{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.toast.show button,.toast button{cursor:pointer}

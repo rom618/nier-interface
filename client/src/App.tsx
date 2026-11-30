@@ -1,0 +1,66 @@
+import { useEffect } from "react";
+import { ChatScreen } from "./components/ChatScreen";
+import { Header } from "./components/Header";
+import { Help } from "./components/Help";
+import { SlotBar } from "./components/SlotBar";
+import { HistorySearch, Rewind, Tasks } from "./components/SmallModals";
+import { Stats } from "./components/Stats";
+import { Switcher } from "./components/Switcher";
+import { Triage } from "./components/Triage";
+import { UsageStrip } from "./components/UsageMeter";
+import { useMobile } from "./components/Primitives";
+import { installKeyboard } from "./keyboard";
+import { init, loadTheme, setRail, stopStream } from "./store/actions";
+import { useStore } from "./store/store";
+
+export function App() {
+  const view = useStore((s) => s.view);
+  const modal = useStore((s) => s.modal);
+  const usage = useStore((s) => s.usage);
+  const toast = useStore((s) => s.toast);
+  const live = useStore((s) => s.live);
+  const alt = useStore((s) => s.alt);
+  const mobile = useMobile();
+
+  useEffect(() => {
+    loadTheme();
+    void init();
+    const off = installKeyboard();
+    return () => {
+      off();
+      stopStream();
+    };
+  }, []);
+
+  useEffect(() => {
+    document.body.classList.toggle("alt", alt);
+  }, [alt]);
+
+  return (
+    <div className="app">
+      <UsageStrip usage={usage} />
+      <Header />
+      {!live && (
+        <div className="sysline" role="status" id="offline">
+          Connection lost, retrying
+        </div>
+      )}
+      <main>
+        {view === "chat" ? <ChatScreen /> : <Stats />}
+      </main>
+      {mobile && <SlotBar />}
+      {modal === "switcher" && <Switcher />}
+      {modal === "help" && <Help />}
+      {modal === "triage" && <Triage />}
+      {modal === "history" && <HistorySearch />}
+      {modal === "rewind" && <Rewind />}
+      {modal === "tasks" && <Tasks />}
+      <div className={`toast${toast ? " show" : ""}`} id="toast" role="status">
+        <span id="toastT">{toast?.text}</span>
+        <button id="toastGo" onClick={() => setRail(true)}>
+          View
+        </button>
+      </div>
+    </div>
+  );
+}

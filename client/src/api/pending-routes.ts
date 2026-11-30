@@ -53,3 +53,6 @@ export const getSubAgentTranscript = (id: string) =>
 
 export const listFiles = (topic: number, q: string) =>
   request<string[]>("GET", `/api/topics/${topic}/files?q=${encodeURIComponent(q)}`);
+
+export const setEngine = (topic: number, engine: string) =>
+  request<{ engine: string }>("POST", `/api/topics/${topic}/engine`, { engine });

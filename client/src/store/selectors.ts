@@ -1,0 +1,36 @@
+import type { Item, Thread, Topic } from "../api/types";
+import { useMemo } from "react";
+import type { ConversationEvent, SubAgent } from "../api/types";
+import { findThread } from "../logic/threads";
+import { type State, useStore } from "./store";
+
+export function currentThread(s: State): { thread: Thread; topic: Topic } | null {
+  return s.current === null ? null : findThread(s.topics, s.current);
+}
+
+export const openItems = (s: State): Item[] => s.items.filter((i) => !i.closed);
+
+export const topicById = (s: State, id: number): Topic | undefined => s.topics.find((t) => t.id === id);
+
+export function currentTopicId(s: State): number | null {
+  return currentThread(s)?.topic.id ?? null;
+}
+
+export function blockersOf(s: State, topic: number | null): Item[] {
+  return s.items
+    .filter((t) => !t.closed && t.blocking && t.topic_id === topic)
+    .sort((a, b) => a.created - b.created);
+}
+
+export const NO_EVENTS: ConversationEvent[] = [];
+export const NO_AGENTS: SubAgent[] = [];
+
+export function useCurrent(): { thread: Thread; topic: Topic } | null {
+  const topics = useStore((s) => s.topics);
+  const current = useStore((s) => s.current);
+  return useMemo(() => (current === null ? null : findThread(topics, current)), [topics, current]);
+}
+
+export const useCurrentEvents = () => useStore((s) => (s.current === null ? NO_EVENTS : (s.events[s.current] ?? NO_EVENTS)));
+
+export const useCurrentAgents = () => useStore((s) => (s.current === null ? NO_AGENTS : (s.subagents[s.current] ?? NO_AGENTS)));

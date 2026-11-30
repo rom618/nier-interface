@@ -1,0 +1,122 @@
+import { useSyncExternalStore } from "react";
+import type {
+  Activity,
+  ConversationEvent,
+  Item,
+  StatsAccount,
+  SubAgent,
+  Topic,
+  UsageAccount,
+} from "../api/types";
+import type { Picks } from "../logic/outbox";
+import type { FormState } from "../logic/promptForm";
+import type { Slots } from "../logic/slots";
+import { emptySlots } from "../logic/slots";
+import type { TriageState } from "../logic/triage";
+
+export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "tasks";
+export type ThemeChoice = "light" | "auto" | "dark";
+export type AgMode = "auto" | "open" | "closed";
+
+export interface State {
+  loaded: boolean;
+  live: boolean;
+  loadError: string | null;
+  topics: Topic[];
+  items: Item[];
+  slots: Slots;
+  usage: UsageAccount[];
+  stats: StatsAccount[];
+  events: Record<number, ConversationEvent[]>;
+  activity: Record<number, Activity | null>;
+  subagents: Record<number, SubAgent[]>;
+  current: number | null;
+  lastThread: Record<number, number>;
+  picks: Picks;
+  forms: Record<number, FormState>;
+  triage: TriageState | null;
+  view: "chat" | "stats";
+  modal: Modal;
+  switcherNeeds: boolean;
+  rail: boolean;
+  agMode: AgMode;
+  agPhone: boolean;
+  agSel: string | null;
+  detail: boolean;
+  shell: boolean;
+  alt: boolean;
+  theme: ThemeChoice;
+  newItemId: number | null;
+  railCur: number | null;
+  openItemId: number | null;
+  noteOpenId: number | null;
+  viewScriptId: number | null;
+  toast: { text: string; key: number } | null;
+  obOpen: Record<number, boolean>;
+  moreOpen: Record<string, boolean>;
+  buttonNote: Record<number, string>;
+}
+
+const initial: State = {
+  loaded: false,
+  live: true,
+  loadError: null,
+  topics: [],
+  items: [],
+  slots: emptySlots(),
+  usage: [],
+  stats: [],
+  events: {},
+  activity: {},
+  subagents: {},
+  current: null,
+  lastThread: {},
+  picks: {},
+  forms: {},
+  triage: null,
+  view: "chat",
+  modal: null,
+  switcherNeeds: false,
+  rail: false,
+  agMode: "auto",
+  agPhone: false,
+  agSel: null,
+  detail: false,
+  shell: false,
+  alt: false,
+  theme: "auto",
+  newItemId: null,
+  railCur: null,
+  openItemId: null,
+  noteOpenId: null,
+  viewScriptId: null,
+  toast: null,
+  obOpen: {},
+  moreOpen: {},
+  buttonNote: {},
+};
+
+let state: State = initial;
+const listeners = new Set<() => void>();
+
+export const getState = () => state;
+
+export function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
+  const p = typeof patch === "function" ? patch(state) : patch;
+  state = { ...state, ...p };
+  listeners.forEach((l) => l());
+}
+
+export function resetStore() {
+  state = { ...initial, slots: emptySlots() };
+  listeners.forEach((l) => l());
+}
+
+function subscribe(l: () => void) {
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+
+export function useStore<T>(selector: (s: State) => T): T {
+  return useSyncExternalStore(subscribe, () => selector(state));
+}

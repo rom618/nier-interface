@@ -1,0 +1,147 @@
+import { useEffect, useState } from "react";
+import { getSubAgentTranscript } from "../api/pending-routes";
+import type { SubAgent, SubAgentStep } from "../api/types";
+import { fmtS, tok } from "../logic/format";
+import { useCurrentAgents } from "../store/selectors";
+import { set, useStore } from "../store/store";
+import { IconAgent, IconLeft } from "./Icon";
+import { IconBtn, Ind, useMobile, useNow } from "./Primitives";
+
+export const useThreadAgents = useCurrentAgents;
+
+export function useAgentsOpen(): boolean {
+  const mobile = useMobile();
+  const agMode = useStore((s) => s.agMode);
+  const agPhone = useStore((s) => s.agPhone);
+  const agents = useThreadAgents();
+  return mobile ? agPhone : agMode === "open" || (agMode === "auto" && agents.length > 0);
+}
+
+export function elapsedOf(a: SubAgent, now: number): number {
+  return ((a.ended ?? now) - a.started) / 1000;
+}
+
+function AgentRow({ a, now }: { a: SubAgent; now: number }) {
+  return (
+    <button className="agr" data-ag={a.id} onClick={() => set({ agSel: a.id, agPhone: false })}>
+      <Ind mark={a.state === "running" ? "working" : a.state === "failed" ? "fail" : "ok"} />
+      <span className="agt">
+        <span className="agn">{a.desc}</span>
+        <span className="agm">
+          {a.model}, {fmtS(elapsedOf(a, now))}
+          {a.tokens ? `, ${tok(a.tokens)}` : ""}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function ordered(agents: SubAgent[]) {
+  return agents.filter((a) => a.state === "running").concat(agents.filter((a) => a.state !== "running"));
+}
+
+export function AgentColumn() {
+  const agents = useThreadAgents();
+  const open = useAgentsOpen();
+  const mobile = useMobile();
+  const now = useNow(1000);
+  return (
+    <aside className="agcol" id="agcol" aria-label="Sub-agents">
+      <button className="agstrip" id="agStrip" aria-label="Open sub-agents" onClick={() => set({ agMode: "open" })}>
+        <IconAgent />
+        <span className="en">{agents.filter((a) => a.state === "running").length}</span>
+      </button>
+      <div className="agin" hidden={!open}>
+        <div className="agtop2">
+          <b>Agents</b>
+          <IconBtn id="agClose" aria-label="Collapse" onClick={() => set(mobile ? { agPhone: false, agSel: null } : { agMode: "closed", agSel: null })}>
+            <IconLeft />
+          </IconBtn>
+        </div>
+        <div id="agbody">
+          {agents.length ? ordered(agents).map((a) => <AgentRow key={a.id} a={a} now={now} />) : <div className="swg">No sub-agents</div>}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+export function MarginAgents() {
+  const agents = useThreadAgents();
+  const now = useNow(1000);
+  return (
+    <div className="mgL" id="mgL">
+      {agents.length > 0 && ordered(agents).map((a) => <AgentRow key={a.id} a={a} now={now} />)}
+    </div>
+  );
+}
+
+export function AgentView() {
+  const sel = useStore((s) => s.agSel);
+  const agents = useThreadAgents();
+  const a = agents.find((x) => x.id === sel);
+  const now = useNow(1000);
+  const [steps, setSteps] = useState<SubAgentStep[]>([]);
+  const [exp, setExp] = useState<Record<number, boolean>>({});
+  const state = a?.state;
+
+  useEffect(() => {
+    if (!sel) return;
+    let alive = true;
+    const load = () =>
+      getSubAgentTranscript(sel)
+        .then((s) => alive && setSteps(s))
+        .catch(() => undefined);
+    setSteps([]);
+    setExp({});
+    void load();
+    const t = state === "running" ? setInterval(load, 1500) : undefined;
+    return () => {
+      alive = false;
+      if (t) clearInterval(t);
+    };
+  }, [sel, state]);
+
+  useEffect(() => {
+    if (sel && !a && agents.length) set({ agSel: null });
+  }, [sel, a, agents.length]);
+
+  if (!a) return null;
+  return (
+    <div className="agview" id="agview">
+      <div className="agvin">
+        <div className="agmeta">
+          <Ind mark={a.state === "running" ? "working" : a.state === "failed" ? "fail" : "ok"} />
+          {a.type}, {a.model}, {fmtS(elapsedOf(a, now))}
+          {a.tokens ? `, ${tok(a.tokens)}` : ""}
+        </div>
+        <details className="task">
+          <summary>Task</summary>
+          <p>{a.prompt || "Run a background command."}</p>
+        </details>
+        <div className="agtr2">
+          {steps.map((x, i) =>
+            x.m ? (
+              <p className="atx" key={i}>
+                {x.m}
+              </p>
+            ) : (
+              <div className="tr1" key={i}>
+                <button className="trl" data-tx={i} onClick={() => setExp((e) => ({ ...e, [i]: !e[i] }))}>
+                  <span className="tg">
+                    {i === steps.length - 1 && a.state === "running" ? <i className="spin" /> : <span className="okc">&#10003;</span>}
+                  </span>
+                  <span className="tnm">{x.tool}</span>
+                  <span className="targ">{x.arg}</span>
+                  <span className="tres">{x.res ?? ""}</span>
+                </button>
+                {exp[i] && <pre className="tout">{x.out}</pre>}
+              </div>
+            ),
+          )}
+          {a.state === "failed" && <p className="atx bad">Failed.</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
