@@ -3,15 +3,11 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
-  Activity,
-  ActivityTool,
   Item,
-  PendingView,
   RawEvent,
   StatsAccount,
   SubAgent,
   SubAgentStep,
-  TaskLine,
   ThreadRow,
   TopicView,
   UsageAccount,
@@ -52,11 +48,12 @@ interface Db {
   events: Record<number, RawEvent[]>;
   items: Item[];
   slots: (number | null)[];
+  pinned: boolean[];
   usage: UsageAccount[];
   stats: StatsAccount[];
   eventId: number;
   itemId: number;
-  turn: { n: number; start: number; running: boolean; bg: number[]; bgInfo: { n: number; at: number; arg: string; out: string[] }[] };
+  turn: { n: number; start: number; running: boolean; emitted: Record<number, number>; bg: number[]; bgInfo: { n: number; at: number; arg: string; out: string[] }[] };
   lastEnd: number;
 }
 
@@ -142,9 +139,9 @@ function seed(): Db {
   push(1, "tool_call", { id: "r-c", name: "Bash", input: { command: "cat ~/.config/systemd/user/backup.timer" } }, "assistant", t0 + 1500);
   push(1, "tool_result", { tool_use_id: "r-c", content: "OnCalendar=*-*-* 02:00:00", is_error: false }, "assistant", t0 + 1600);
   push(1, "assistant_text", { text: "The service fires at 02:00, while the nightly update still holds the package lock, and the timer has no `Persistent=true`, so a missed run is skipped instead of caught up. All three failures line up with the update window." }, "assistant", t0 + 2000);
-  push(1, "chip", { text: "Decided: backup runs after updates, with Persistent=true", link: "roberta page" }, "system", t0 + 2500);
+  push(1, "button", { verb: "decided", text: "Decided: backup runs after updates, with Persistent=true", data: null, blocking: false }, "assistant", t0 + 2500);
   push(1, "assistant_text", { text: "I changed the unit in the repo and checked that it parses. I wrote enable-linger.sh and I need to know whether the Backups page shows last night's run. Both are pinned above the composer." }, "assistant", t0 + 3000);
-  push(1, "link", { title: "Pushed 4e1c9a2 to roberta", sub: "backup.timer, backup.service, parsed OK" }, "system", t0 + 3500);
+  push(1, "assistant_text", { text: "Pushed 4e1c9a2 to roberta: backup.timer, backup.service, parsed OK." }, "assistant", t0 + 3500);
   push(1, "user_text", { text: "While you are in there: the iPhone backup to roberta has not run since Tuesday." }, "user", t0 + 4000);
   push(1, "assistant_text", { text: "That is a separate job. It is pushed from a phone shortcut, not by this timer. Its last success was Tuesday 21:40." }, "assistant", t0 + 5000);
 
@@ -158,9 +155,18 @@ function seed(): Db {
 
   const LOG_LINGER = ["+ loginctl enable-linger rom", "Lingering enabled for user rom", "+ systemctl --user daemon-reload", "+ systemctl --user enable --now backup.timer", "Created symlink timers.target.wants/backup.timer", "+ systemctl --user list-timers backup.timer", "NEXT          LEFT   UNIT", "Tue 04:30:00  7h     backup.timer", "1 timers listed.", "exit 0"];
   const m = (min: number) => now - min * 60000;
-  const mk = (i: Partial<Item> & Pick<Item, "id" | "kind" | "text" | "short" | "topic_id" | "thread_id">, since: number): Item => ({ blocking: false, created: m(since), ...i });
+  const defaults = (kind: string): Partial<Item> => ({
+    question: { allow_other: true },
+    permission: { allow_other: false },
+    check: { allow_other: true },
+    decision: { allow_other: true },
+    later: { allow_other: false, choices: [{ id: "done", label: "Done" }] },
+    proposal: { allow_other: false, choices: [{ id: "accept", label: "Accept" }, { id: "refuse", label: "Refuse" }] },
+    script: { allow_other: false },
+  })[kind] ?? {};
+  const mk = (i: Partial<Item> & Pick<Item, "id" | "kind" | "text" | "short" | "topic_id" | "thread_id">, since: number): Item => ({ blocking: false, created: m(since), state: "open", choices: [], allow_other: false, sudo: false, topic_closed: false, selected: null, ...defaults(i.kind), ...i });
   const items: Item[] = [
-    mk({ id: 12, kind: "question", text: "When should the backup run?", choices: ["04:30, after updates", "02:00, as before", "06:00"], short: "backup time", topic_id: 1, thread_id: 1, blocking: true }, 15),
+    mk({ id: 12, kind: "question", text: "When should the backup run?", choices: [{ id: "a", label: "04:30, after updates" }, { id: "b", label: "02:00, as before" }, { id: "c", label: "06:00" }], short: "backup time", topic_id: 1, thread_id: 1, blocking: true }, 15),
     mk({ id: 13, kind: "permission", text: "Restart the timer on roberta so the new schedule loads.", cmd: "ssh roberta systemctl --user daemon-reload && \\\nssh roberta systemctl --user restart backup.timer", short: "restart the timer on roberta", topic_id: 1, thread_id: 1, blocking: true }, 12),
     mk({ id: 1, kind: "script", text: "", name: "enable-linger.sh", what: "keeps user timers alive when nobody is logged in", sudo: true, body: '#!/bin/bash\nset -e\nloginctl enable-linger "$USER"\nsystemctl --user daemon-reload\nsystemctl --user enable --now backup.timer\nsystemctl --user list-timers backup.timer', short: "enable-linger.sh", topic_id: 1, thread_id: 1, blocking: true }, 12),
     mk({ id: 2, kind: "check", text: "Open the Backups page: does last night's run show as successful?", short: "last night's run shows as successful", topic_id: 1, thread_id: 1, blocking: true }, 7),
@@ -178,9 +184,11 @@ function seed(): Db {
     mk({ id: 16, kind: "later", text: "Rotate the dotfiles deploy key", short: "rotated the deploy key", topic_id: 9, thread_id: 11 }, 600),
     mk({ id: 17, kind: "later", text: "Check the kitty config on the laptop", short: "checked kitty on the laptop", topic_id: 9, thread_id: 11 }, 2000),
     mk({ id: 18, kind: "later", text: "Prune old shell history", short: "pruned shell history", topic_id: 9, thread_id: 11 }, 30),
+    mk({ id: 20, kind: "script", text: "", name: "refresh-index.sh", what: "rebuilds the playlist index", sudo: false, body: "#!/bin/bash\nset -e\nrescan --all", short: "refresh-index.sh", topic_id: 8, thread_id: 10 }, 9),
     mk({ id: 19, kind: "permission", text: "Restart ciel-gate so the new cold-swap rule loads.", cmd: "ssh kuro systemctl restart ciel-gate", short: "restart ciel-gate", topic_id: 2, thread_id: 3, blocking: true }, 22),
   ];
   scriptLogs.set(1, LOG_LINGER);
+  scriptLogs.set(20, ["+ rescan --all", "scanned 412 files", "exit 0"]);
   scriptLogs.set(5, ["+ mkdir -p /mnt/nvme", "+ mount /dev/nvme0n1p1 /mnt/nvme", "mount: /mnt/nvme: wrong fs type, bad option, bad superblock", "dmesg: EXT4-fs (nvme0n1p1): bad magic number in super-block", "exit 1"]);
 
   const slots: (number | null)[] = [1, 2, 5, 6, 7, 9, 3, 4, null, null, 10, 8, null, null, null, null, null, null, null, null];
@@ -199,9 +207,10 @@ function seed(): Db {
     events,
     items,
     slots,
+    pinned: slots.map((x) => x !== null),
     usage: [
-      { name: "Rom", rows: [{ l: "5h", p: 62, r: "resets 14:20" }, { l: "7d", p: 41, r: "resets Mon 09:00" }] },
-      { name: "Rom Ciel", rows: [{ l: "5h", p: 92, r: "resets 13:05" }, { l: "7d", p: 71, r: "resets Tue 18:00" }] },
+      { name: "Rom", rows: [{ l: "week", p: 41, r: "resets Mon 09:00" }, { l: "month", p: 62, r: "resets on the 8th" }] },
+      { name: "Rom Ciel", rows: [{ l: "week", p: 71, r: "resets Tue 18:00" }, { l: "month", p: 92, r: "resets on the 15th" }] },
     ],
     stats: [
       {
@@ -231,26 +240,10 @@ function seed(): Db {
     ],
     eventId: eid,
     itemId: 100,
-    turn: { n: 0, start: 0, running: false, bg: [], bgInfo: [] },
+    turn: { n: 0, start: 0, running: false, emitted: {}, bg: [], bgInfo: [] },
     lastEnd: now,
   };
 }
-
-const TASKS: Record<number, TaskLine[]> = {
-  5: [
-    { state: "done", text: "Spike: paste into the worker" },
-    { state: "done", text: "Spike: follow the transcript" },
-    { state: "done", text: "Answer one permission through the hook" },
-    { state: "run", text: "Run test 4: hook waits for an answer" },
-    { state: "todo", text: "Run test 5: engine switch keeps the session" },
-  ],
-  1: [
-    { state: "done", text: "Read last night's journal" },
-    { state: "done", text: "Edit the timer unit" },
-    { state: "run", text: "Waiting on you: enable-linger.sh and the Backups check" },
-    { state: "todo", text: "Restart the timer once approved" },
-  ],
-};
 
 const FILES: Record<number, string[]> = {
   1: ["backup.timer", "backup.service", "README.md", "pending/enable-linger.sh"],
@@ -286,37 +279,52 @@ function setWorker(id: number, state: WorkerState) {
   emit("worker", { type: "worker", thread_id: id, state });
 }
 
-function pendingView(i: Item): PendingView {
-  const payload = i.kind === "permission" ? { tool_name: "Bash", tool_input: { command: i.cmd, description: i.text }, short: i.short } : { text: i.text, choices: i.choices };
-  return { id: i.id, thread_id: i.thread_id, kind: i.kind, payload, created: i.created, needs_you: false };
-}
-
 const isPending = (i: Item) => i.kind === "permission" || i.kind === "question";
 
-function closedLine(item: Item, ans: string, note: string): string {
-  const a = ans.toLowerCase();
-  if (item.kind === "proposal") return a === "yes" ? "moved to a new thread: iPhone backup" : "kept here";
-  if (item.kind === "question") return `answered: ${a}`;
-  if (item.kind === "permission") return `${a}: ${item.short}`;
-  if (item.kind === "check") return `checked: ${item.short} (${a})`;
-  if (item.kind === "decision") return `decided: ${a}, ${item.short}${note ? ` (${note})` : ""}`;
-  return `done: ${item.short}`;
+const DEFAULT_LABELS: Record<string, string> = { allow: "Allow", deny: "Deny", yes: "Yes", no: "No", done: "Done", accept: "Accept", refuse: "Refuse" };
+
+function labelOf(item: Item, id: string | null | undefined): string {
+  if (!id) return "";
+  return item.choices?.find((c) => c.id === id)?.label ?? DEFAULT_LABELS[id] ?? id;
 }
 
-function closeItem(item: Item, ans: string, note: string, fail = false, log: string[] = [], line?: string) {
-  item.closed = { line: line ?? closedLine(item, ans, note), fail, blocking: item.blocking, log };
-  item.run = null;
-  emit("item", item);
-  if (isPending(item)) emit("pending", { type: "pending", pending_id: item.id, thread_id: item.thread_id, kind: item.kind, open: false });
-  addEvent(item.thread_id, "flow", { item_id: item.id, line: item.closed.line, state: "sent", fail, log }, "system");
+function publish(item: Item) {
+  emit("item", { type: "item", ...item });
 }
+
+function closeItem(item: Item, line: string, fail = false, log: string[] = []) {
+  item.state = "closed";
+  item.closed = { line, fail, blocking: item.blocking, log };
+  item.selected = null;
+  publish(item);
+  if (isPending(item)) emit("pending", { type: "pending", pending_id: item.id, thread_id: item.thread_id, kind: item.kind, open: false });
+}
+
+function resultLine(item: Item): string {
+  const sel = item.selected;
+  const label = labelOf(item, sel?.choice);
+  return sel?.note ? (label ? `${item.short}: ${label} (note: ${sel.note})` : `${item.short}: ${sel.note}`) : `${item.short}: ${label}`;
+}
+
+function deliver(topicId: number, rows: Item[]) {
+  if (!rows.length) return 0;
+  const thread = rows[0].thread_id;
+  const lines = rows.map((r) => ({ id: r.id, line: resultLine(r) }));
+  const text = `The user handled these items in the Nier interface:\n${lines.map((l) => `- ${l.line}`).join("\n")}`;
+  addEvent(thread, "results", { text, items: lines }, "system");
+  for (const r of rows) closeItem(r, lines.find((l) => l.id === r.id)!.line);
+  void topicId;
+  return rows.length;
+}
+
+const outboxOf = (topic: number) => db.items.filter((i) => i.topic_id === topic && i.state === "selected");
 
 function agentReact(item: Item, ans: string) {
   const t = item.thread_id;
   setWorker(t, "working");
   later(500, () => {
     if (item.kind === "permission") {
-      if (ans.toLowerCase().startsWith("allow")) {
+      if (ans === "allow") {
         const id = `p${item.id}`;
         addEvent(t, "tool_call", { id, name: "Bash", input: { command: (item.cmd ?? "").split("\n")[0] } }, "assistant");
         addEvent(t, "tool_result", { tool_use_id: id, content: "ran: " + (item.cmd ?? ""), is_error: false }, "user");
@@ -325,13 +333,11 @@ function agentReact(item: Item, ans: string) {
         addEvent(t, "assistant_text", { text: `Understood, I did not run it: ${item.short}.` }, "assistant");
       }
     } else {
-      addEvent(t, "assistant_text", { text: `Got it, ${closedLine(item, ans, "")}.` }, "assistant");
+      addEvent(t, "assistant_text", { text: `Got it, ${item.short}: ${labelOf(item, ans)}.` }, "assistant");
     }
     setWorker(t, "warm");
   });
 }
-
-const VERBS: [number, string][] = [[0, "Mapping the code"], [6, "Running tests"], [12, "Checking the hook"], [17, "Waiting for sub-agents"]];
 
 interface ToolDef { at: number; name: string; arg: string; agents?: boolean; res: string; out: string[] }
 const TOOLS: ToolDef[] = [
@@ -365,22 +371,6 @@ const AG: AgDef[] = [
 
 function elapsed(): number {
   return db.turn.running ? (Date.now() - db.turn.start) / 1000 : TURN_LEN + 1;
-}
-
-function buildActivity(): Activity {
-  const e = elapsed();
-  const verb = VERBS.filter((v) => e >= v[0]).pop()![1];
-  const tools: ActivityTool[] = [];
-  for (const t of TOOLS) {
-    if (e < t.at) continue;
-    const isBg = db.turn.bg.includes(t.at);
-    let shown = t.out;
-    if (t.name === "Bash") shown = t.out.filter((_, k) => e >= t.at + 1 + k * 1.3);
-    const running = t.name === "Bash" && !isBg && shown.length < t.out.length;
-    const res = t.name === "Bash" ? (isBg ? "in background" : running ? (shown[shown.length - 1] ?? "") : t.res) : t.res;
-    tools.push({ id: `t${t.at}`, name: t.name, arg: t.arg, res, out: shown, running, background: isBg });
-  }
-  return { thread_id: WORKING_THREAD, running: true, verb, started: db.turn.start, tokens: 2900 + e * 60, tools, queued: 0 };
 }
 
 function buildAgents(): SubAgent[] {
@@ -433,34 +423,45 @@ function startTurn() {
   db.turn.start = Date.now();
   db.turn.running = true;
   db.turn.bg = [];
+  db.turn.emitted = {};
   setWorker(WORKING_THREAD, "working");
-  emit("activity", buildActivity());
-  emit("subagents", { thread_id: WORKING_THREAD, agents: buildAgents() });
+  emit("subagents", { type: "subagents", thread_id: WORKING_THREAD, agents: buildAgents() });
+}
+
+function turnTools() {
+  const e = elapsed();
+  for (const [i, x] of TOOLS.entries()) {
+    const st = db.turn.emitted[i] ?? 0;
+    const id = `T${db.turn.n}-${i}`;
+    if (e >= x.at && st < 1) {
+      addEvent(WORKING_THREAD, "tool_call", { id, name: x.name, input: x.name === "Bash" ? { command: x.arg } : x.name === "Agent" ? { description: x.arg } : { file_path: x.arg } }, "assistant");
+      db.turn.emitted[i] = 1;
+    }
+    const doneAt = x.name === "Bash" ? x.at + 1 + x.out.length * 1.3 : x.at;
+    if (e >= doneAt && (db.turn.emitted[i] ?? 0) < 2) {
+      addEvent(WORKING_THREAD, "tool_result", { tool_use_id: id, content: x.out.join("\n") || x.res, is_error: false }, "user");
+      db.turn.emitted[i] = 2;
+    }
+  }
 }
 
 function endTurn(interrupted: boolean) {
-  const e = elapsed();
+  turnTools();
   db.turn.running = false;
   db.lastEnd = Date.now();
   const t = WORKING_THREAD;
-  const used = TOOLS.filter((x) => e >= x.at);
-  used.forEach((x, i) => {
-    const id = `T${db.turn.n}-${i}`;
-    addEvent(t, "tool_call", { id, name: x.name, input: x.name === "Bash" ? { command: x.arg } : x.name === "Agent" ? { description: x.arg } : { file_path: x.arg } }, "assistant");
-    addEvent(t, "tool_result", { tool_use_id: id, content: x.out.join("\n") || x.res, is_error: false }, "user");
-  });
+  if (interrupted) addEvent(t, "notice", { text: "Interrupted" }, "system");
   addEvent(t, "assistant_text", { text: interrupted ? "Interrupted. Tests 1 to 3 pass, test 4 was running." : "Test 4 passes: the hook waits and the answer comes back through it. Sub-agents found three hook call sites; the slow transcript test needs a look." }, "assistant");
   setWorker(t, "warm");
-  emit("activity", { thread_id: t, running: false });
-  emit("subagents", { thread_id: t, agents: buildAgents() });
+  emit("subagents", { type: "subagents", thread_id: t, agents: buildAgents() });
 }
 
 setInterval(() => {
   if (db.turn.running) {
     if (elapsed() >= TURN_LEN) endTurn(false);
     else {
-      emit("activity", buildActivity());
-      emit("subagents", { thread_id: WORKING_THREAD, agents: buildAgents() });
+      turnTools();
+      emit("subagents", { type: "subagents", thread_id: WORKING_THREAD, agents: buildAgents() });
     }
   } else if (AUTO && (Date.now() - db.lastEnd) / 1000 >= IDLE) {
     startTurn();
@@ -473,8 +474,8 @@ function reply(threadId: number, text: string, shell: boolean) {
   if (threadId === WORKING_THREAD && db.turn.running) return;
   setWorker(threadId, "working");
   later(700, () => {
-    if (shell) addEvent(threadId, "system", { text: "ran in shell, exit 0" }, "system");
-    else if (text.startsWith("/")) addEvent(threadId, "system", { text: `${text.split(/\s+/)[0]} done (fake engine)` }, "system");
+    if (shell) addEvent(threadId, "notice", { text: "ran in shell, exit 0" }, "system");
+    else if (text.startsWith("/")) addEvent(threadId, "notice", { text: `${text.split(/\s+/)[0]} done (fake engine)` }, "system");
     else addEvent(threadId, "assistant_text", { text: `Echo: ${text}` }, "assistant");
     setWorker(threadId, "warm");
   });
@@ -487,17 +488,17 @@ function simulate(kind?: string) {
     { topic: 6, thread: 8, kind: "decision" as const, text: "Should free resets count as bonus points?", short: "free resets count as bonus", blocking: false },
   ];
   const s = kind === "here" ? sims[1] : kind === "other" ? sims[0] : sims[db.itemId % sims.length];
-  const item: Item = { id: db.itemId++, kind: s.kind, text: s.text, short: s.short, topic_id: s.topic, thread_id: s.thread, blocking: s.blocking, created: Date.now() - 60000 };
+  const item: Item = {
+    id: db.itemId++, kind: s.kind, text: s.text, short: s.short, topic_id: s.topic, thread_id: s.thread, blocking: s.blocking, created: Date.now() - 60000,
+    state: "open", choices: s.kind === "later" ? [{ id: "done", label: "Done" }] : [], allow_other: s.kind !== "later", sudo: false, topic_closed: false, selected: null,
+  };
   db.items.unshift(item);
-  if (s.blocking) {
-    if (!db.slots.includes(s.topic)) {
-      const i = db.slots.indexOf(null);
-      if (i >= 0) db.slots[i] = s.topic;
-      emit("slots", { slots: db.slots });
-    }
+  if (s.blocking && !db.slots.includes(s.topic)) {
+    const i = db.slots.indexOf(null);
+    if (i >= 0) db.slots[i] = s.topic;
+    emit("slots", { type: "slots", slots: db.slots, pinned: db.pinned });
   }
-  if (isPending(item)) emit("pending", { type: "pending", pending_id: item.id, thread_id: item.thread_id, kind: item.kind, open: true });
-  else emit("item", item);
+  publish(item);
   return item;
 }
 
@@ -607,6 +608,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const queued = id === WORKING_THREAD && db.turn.running;
     const shell = text.startsWith("!");
     const ev = addEvent(id, "user_text", { text: shell ? text.slice(1) : text, shell, queued }, "user");
+    deliver(f.topic.id, outboxOf(f.topic.id).filter((i) => !i.blocking));
     if (!queued) reply(id, shell ? text.slice(1) : text, shell);
     return json(res, 200, { event_id: ev.id });
   }
@@ -619,53 +621,105 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const row: ThreadRow = { id: f.thread.id, topic_id: f.thread.topic_id, parent_thread_id: f.thread.parent, title: f.thread.title, state: f.thread.state, depth: f.thread.depth, created: 0 };
     return json(res, 200, row);
   }
-  if (path === "/api/pending" && m === "GET") return json(res, 200, db.items.filter((i) => !i.closed && isPending(i)).map(pendingView));
-  if (path === "/api/items" && m === "GET") return json(res, 200, db.items.filter((i) => !i.closed));
-  if ((r = /^\/api\/(pending|items)\/(\d+)\/answer$/.exec(path)) && m === "POST") {
-    const item = db.items.find((i) => i.id === Number(r![2]));
+  if (path === "/api/items" && m === "GET") {
+    const all = url.searchParams.get("all") === "true";
+    const topic = url.searchParams.get("topic");
+    const blocking = url.searchParams.get("blocking");
+    return json(res, 200, db.items.filter((i) => (all || i.state !== "closed") && (!topic || i.topic_id === Number(topic)) && (blocking === null || i.blocking === (blocking === "true"))));
+  }
+  if ((r = /^\/api\/items\/(\d+)\/answer$/.exec(path)) && m === "POST") {
+    const item = db.items.find((i) => i.id === Number(r![1]));
     if (!item) return json(res, 404, { error: "no item" });
-    if (item.closed) return json(res, 409, { error: "already answered" });
+    if (item.state !== "open") return json(res, 409, { error: "item is not open; undo it first" });
     const b = await body(req);
-    if (item.kind === "permission" && typeof b.allow !== "boolean") return json(res, 400, { error: "allow is required for a permission" });
-    const ans = item.kind === "permission" ? String(b.choice ?? (b.allow ? "Allowed once" : "Denied")) : String(b.choice ?? b.text ?? "");
-    closeItem(item, ans, String(b.note ?? ""));
-    agentReact(item, ans);
-    return json(res, 200, { answered: true, delivered: true });
+    const choice = typeof b.choice === "string" ? b.choice : null;
+    const note = typeof b.note === "string" ? b.note : null;
+    if (isPending(item)) {
+      if (item.kind === "permission" && choice !== "allow" && choice !== "deny") return json(res, 400, { error: "choice must be allow or deny" });
+      if (item.kind === "question" && !choice && !note) return json(res, 400, { error: "choice or note is required for a question" });
+      item.selected = { choice, note };
+      const line = item.kind === "permission" ? `${labelOf(item, choice).toLowerCase()}: ${item.short}` : `answered: ${note ?? labelOf(item, choice)}`;
+      closeItem(item, line);
+      agentReact(item, choice ?? "");
+      return json(res, 200, item);
+    }
+    if (!choice && !note) return json(res, 400, { error: "choice or note is required" });
+    if (choice && item.choices?.length && !item.allow_other && !item.choices.some((c) => c.id === choice)) return json(res, 400, { error: "choice is not one of the offered ones" });
+    item.state = "selected";
+    item.selected = { choice, note };
+    if (item.blocking) {
+      deliver(item.topic_id, [item]);
+    } else publish(item);
+    return json(res, 200, item);
+  }
+  if ((r = /^\/api\/items\/(\d+)\/undo$/.exec(path)) && m === "POST") {
+    const item = db.items.find((i) => i.id === Number(r![1]));
+    if (!item) return json(res, 404, { error: "no item" });
+    if (item.state !== "selected") return json(res, 409, { error: "item was already sent or is not selected" });
+    item.state = "open";
+    item.selected = null;
+    publish(item);
+    return json(res, 200, item);
+  }
+  if ((r = /^\/api\/items\/(\d+)\/dismiss$/.exec(path)) && m === "POST") {
+    const item = db.items.find((i) => i.id === Number(r![1]));
+    if (!item) return json(res, 404, { error: "no item" });
+    if (isPending(item)) return json(res, 409, { error: "a worker waits for this item; answer it" });
+    if (item.state === "closed") return json(res, 409, { error: "item is already closed" });
+    closeItem(item, `${item.short}: dismissed`);
+    return json(res, 200, item);
   }
   if ((r = /^\/api\/items\/(\d+)\/run$/.exec(path)) && m === "POST") {
     const item = db.items.find((i) => i.id === Number(r![1]));
-    if (!item || item.kind !== "script") return json(res, 404, { error: "no script" });
+    if (!item) return json(res, 404, { error: "no item" });
+    if (item.kind !== "script") return json(res, 400, { error: "only script items can run" });
+    if (item.state !== "open" || item.run) return json(res, 409, { error: "script already ran or is running" });
+    if (item.sudo) return json(res, 409, { error: "no polkit authentication agent runs in this session" });
     const log = scriptLogs.get(item.id) ?? ["exit 0"];
-    item.run = { lines: [], state: "running" };
+    item.run = { state: "running", lines: [] };
     let i = 0;
     const step = () => {
       if (i < log.length) {
         item.run!.lines.push(log[i++]);
-        emit("item", item);
-        later(380, step);
+        publish(item);
+        later(300, step);
       } else {
-        const fail = item.id === 5;
-        item.run!.state = fail ? "failed" : "done";
-        closeItem(item, "", "", fail, log, fail ? "failed, exit 1" : `ran ${item.name}, log ${log.length} lines`);
+        item.run = { state: "done", exit_code: 0, lines: log };
+        closeItem(item, `ran ${item.name}, log ${log.length} lines`, false, log);
       }
     };
-    later(200, step);
-    return json(res, 200, { started: true });
+    later(150, step);
+    publish(item);
+    return json(res, 200, item);
   }
-  if ((r = /^\/api\/items\/(\d+)\/dismiss$/.exec(path)) && m === "POST") {
-    db.items = db.items.filter((i) => i.id !== Number(r![1]));
-    return json(res, 204, undefined);
+  if ((r = /^\/api\/topics\/(\d+)\/outbox$/.exec(path)) && m === "GET") return json(res, 200, outboxOf(Number(r[1])));
+  if ((r = /^\/api\/topics\/(\d+)\/items\/send$/.exec(path)) && m === "POST") {
+    const topicId = Number(r[1]);
+    return json(res, 200, { sent: deliver(topicId, outboxOf(topicId)) });
   }
-  if ((r = /^\/api\/items\/(\d+)\/undo$/.exec(path)) && m === "POST") {
-    const item = db.items.find((i) => i.id === Number(r![1]));
-    if (item) item.closed = null;
-    return json(res, 204, undefined);
+  if ((r = /^\/api\/topics\/(\d+)\/(archive|unarchive)$/.exec(path)) && m === "POST") {
+    const t = db.topics.find((x) => x.id === Number(r![1]));
+    if (!t) return json(res, 404, { error: "no topic" });
+    t.state = r[2] === "archive" ? "archived" : "active";
+    return json(res, 200, topicView(t));
   }
-  if (path === "/api/slots" && m === "GET") return json(res, 200, { slots: db.slots });
+  if (path === "/api/slots" && m === "GET") return json(res, 200, { slots: db.slots, pinned: db.pinned });
   if (path === "/api/slots" && m === "PUT") {
     const b = await body(req);
-    db.slots = (b.slots as (number | null)[]).slice(0, 20);
-    return json(res, 200, { slots: db.slots });
+    const next = (b.slots as (number | null)[]).slice(0, 20);
+    while (next.length < 20) next.push(null);
+    if (next.some((x, i) => db.pinned[i] && x !== db.slots[i])) return json(res, 409, { error: "a pinned slot would change" });
+    db.slots = next;
+    emit("slots", { type: "slots", slots: db.slots, pinned: db.pinned });
+    return json(res, 200, { slots: db.slots, pinned: db.pinned });
+  }
+  if ((r = /^\/api\/slots\/(\d+)\/pin$/.exec(path)) && m === "POST") {
+    const n = Number(r[1]);
+    const b = await body(req);
+    if (n < 0 || n > 19 || (b.pinned && db.slots[n] === null)) return json(res, 404, { error: "no slot" });
+    db.pinned[n] = !!b.pinned;
+    emit("slots", { type: "slots", slots: db.slots, pinned: db.pinned });
+    return json(res, 200, { slots: db.slots, pinned: db.pinned });
   }
   if (path === "/api/usage") return json(res, 200, db.usage);
   if (path === "/api/stats") return json(res, 200, db.stats);
@@ -674,17 +728,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const hits = Object.values(db.events).flat().filter((e) => e.kind === "user_text" && String((e.body as { text: string }).text).toLowerCase().includes(q)).map((e) => ({ thread_id: e.thread_id, seq: e.seq, snippet: (e.body as { text: string }).text }));
     return json(res, 200, hits);
   }
-  if ((r = /^\/api\/threads\/(\d+)\/activity$/.exec(path))) {
-    return json(res, 200, Number(r[1]) === WORKING_THREAD && db.turn.running ? buildActivity() : null);
-  }
   if ((r = /^\/api\/threads\/(\d+)\/subagents$/.exec(path))) {
     return json(res, 200, Number(r[1]) === WORKING_THREAD ? buildAgents() : []);
   }
   if ((r = /^\/api\/subagents\/([^/]+)\/transcript$/.exec(path))) return json(res, 200, transcriptOf(decodeURIComponent(r[1])));
-  if ((r = /^\/api\/threads\/(\d+)\/tasks$/.exec(path))) {
-    const f = findThread(Number(r[1]));
-    return json(res, 200, f ? (TASKS[f.topic.id] ?? []) : []);
-  }
   if ((r = /^\/api\/topics\/(\d+)\/files$/.exec(path))) {
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const list = FILES[Number(r[1])] ?? ["README.md", "docs/topic.md"];
@@ -696,17 +743,6 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, 200, undefined);
     }
     return json(res, 409, { error: "no worker running" });
-  }
-  if ((r = /^\/api\/threads\/(\d+)\/background$/.exec(path)) && m === "POST") {
-    if (db.turn.running) {
-      const e = elapsed();
-      const run = TOOLS.filter((t) => t.name === "Bash" && e >= t.at && !db.turn.bg.includes(t.at)).pop();
-      if (run) {
-        db.turn.bg.push(run.at);
-        db.turn.bgInfo.push({ n: db.turn.n, at: run.at, arg: run.arg, out: run.out });
-      }
-    }
-    return json(res, 204, undefined);
   }
   if ((r = /^\/api\/threads\/(\d+)\/mode$/.exec(path)) && m === "POST") {
     const f = findThread(Number(r[1]));

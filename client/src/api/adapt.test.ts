@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adaptEvent, adaptPending, adaptTopic, resultSummary, toolArg } from "./adapt";
+import { adaptEvent, adaptTopic, resultSummary, toolArg } from "./adapt";
 
 const raw = (kind: string, body: unknown) => ({ id: 1, thread_id: 2, seq: 3, ts: 4, kind, role: "assistant", body });
 
@@ -48,18 +48,11 @@ describe("wire adapters", () => {
     expect(t.perm_mode).toBe("plan");
     expect(t.threads[0]).toMatchObject({ base: "paused", state: "paused", last_line: "hi", parent_thread_id: null });
   });
-  it("adapts a permission pending with the exact command", () => {
-    const item = adaptPending(
-      { id: 9, thread_id: 5, kind: "permission", payload: { tool_name: "Bash", tool_input: { command: "rm -rf /tmp/x\nls" } }, created: 10, needs_you: false },
-      () => 1,
-    );
-    expect(item).toMatchObject({ kind: "permission", topic_id: 1, cmd: "rm -rf /tmp/x\nls", blocking: true });
-  });
-  it("adapts a question pending with choices", () => {
-    const item = adaptPending({ id: 9, thread_id: 5, kind: "question", payload: { text: "Which db?", choices: ["pg", "sqlite"] }, created: 10, needs_you: true }, () => 1);
-    expect(item).toMatchObject({ kind: "question", text: "Which db?", choices: ["pg", "sqlite"] });
-  });
-  it("drops a pending of an unknown thread", () => {
-    expect(adaptPending({ id: 1, thread_id: 99, kind: "question", payload: {}, created: 0, needs_you: false }, () => null)).toBeNull();
+  it("adapts notices and results events", () => {
+    expect(adaptEvent(raw("notice", { text: "Interrupted" }))).toMatchObject({ kind: "system", body: { text: "Interrupted" } });
+    expect(adaptEvent(raw("results", { text: "x", items: [{ id: 3, line: "a: yes" }] }))).toMatchObject({
+      kind: "results",
+      body: { items: [{ id: 3, line: "a: yes" }] },
+    });
   });
 });

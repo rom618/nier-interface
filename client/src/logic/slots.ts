@@ -58,3 +58,9 @@ export function swap(slots: Slots, a: number, b: number): Slots {
 export function overflowCount(slots: Slots, unslotted: number): number {
   return firstFree(slots) < 0 ? unslotted : 0;
 }
+
+export function normalizePinned(pinned: boolean[] | undefined): boolean[] {
+  const out = (pinned ?? []).slice(0, SLOT_COUNT);
+  while (out.length < SLOT_COUNT) out.push(false);
+  return out;
+}

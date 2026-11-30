@@ -1,30 +1,35 @@
 import type { Item } from "../api/types";
-import { choicesOf } from "./promptForm";
 
 export interface Pick {
   ans: string;
   label: string;
   note: string;
+  pending?: boolean;
 }
 
 export type Picks = Record<number, Pick>;
 
 export function rowChoices(item: Item): { label: string; ans: string }[] {
-  if (item.kind === "question") return (item.choices ?? []).map((c) => ({ label: c, ans: c }));
-  if (item.kind === "permission") return choicesOf(item).map((c) => ({ label: c.label, ans: c.ans ?? c.label }));
+  if (item.choices && item.choices.length) return item.choices.map((c) => ({ label: c.label, ans: c.id }));
+  if (item.kind === "permission") {
+    return [
+      { label: "Allow", ans: "allow" },
+      { label: "Deny", ans: "deny" },
+    ];
+  }
   if (item.kind === "proposal") {
     return [
-      { label: "Move", ans: "Yes" },
-      { label: "Keep here", ans: "No" },
+      { label: "Accept", ans: "accept" },
+      { label: "Refuse", ans: "refuse" },
     ];
   }
   if (item.kind === "check" || item.kind === "decision") {
     return [
-      { label: "Yes", ans: "Yes" },
-      { label: "No", ans: "No" },
+      { label: "Yes", ans: "yes" },
+      { label: "No", ans: "no" },
     ];
   }
-  if (item.kind === "later") return [{ label: "Done", ans: "Done" }];
+  if (item.kind === "later") return [{ label: "Done", ans: "done" }];
   return [];
 }
 
@@ -68,12 +73,28 @@ export function clearPick(picks: Picks, id: number): Picks {
 }
 
 export function closedLine(item: Item, pick: Pick): string {
-  const a = pick.ans.toLowerCase();
-  const note = pick.note;
-  if (item.kind === "proposal") return a === "yes" ? `moved: ${item.short}` : "kept here";
-  if (item.kind === "question") return `answered: ${a}`;
-  if (item.kind === "permission") return `${a}: ${item.short}`;
-  if (item.kind === "check") return `checked: ${item.short} (${a})`;
-  if (item.kind === "decision") return `decided: ${a}, ${item.short}${note ? ` (${note})` : ""}`;
-  return `done: ${item.short}`;
+  const label = pick.label.toLowerCase();
+  if (item.kind === "permission") return `${label}: ${item.short}`;
+  if (item.kind === "question") return `answered: ${pick.note || pick.label}`;
+  return `${pick.label}: ${item.short}${pick.note ? ` (${pick.note})` : ""}`;
+}
+
+export function labelFor(item: Item, choice: string | null | undefined): string {
+  if (!choice) return "Note";
+  return rowChoices(item).find((c) => c.ans === choice)?.label ?? choice;
+}
+
+export function syncPicks(items: Item[], local: Picks): Picks {
+  const next: Picks = {};
+  for (const item of items) {
+    if (item.closed) continue;
+    if (item.state === "selected" && !item.blocking && item.selected) {
+      next[item.id] = { ans: item.selected.choice ?? "", label: labelFor(item, item.selected.choice), note: item.selected.note ?? "" };
+    } else if (item.blocking && local[item.id] && item.state !== "selected") {
+      next[item.id] = local[item.id];
+    } else if (!item.blocking && local[item.id] && item.state !== "selected" && local[item.id].pending) {
+      next[item.id] = local[item.id];
+    }
+  }
+  return next;
 }

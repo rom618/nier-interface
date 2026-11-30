@@ -1,19 +1,25 @@
 import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
 import type {
-  AnswerIn,
-  AnswerOut,
   ConversationEvent,
   HealthOut,
+  Item,
+  ItemAnswerIn,
   NewTopicIn,
-  PendingView,
+  PermMode,
   RawEvent,
   SearchHit,
   SendMessageIn,
   SendMessageOut,
+  SlotsView,
+  StatsAccount,
+  SubAgent,
+  SubAgentStep,
   Thread,
   ThreadRow,
   Topic,
   TopicView,
+  UsageAccount,
+  WorkerSnapshot,
 } from "./types";
 
 export const DESKTOP_BASE = "http://127.0.0.1:7340";
@@ -114,10 +120,47 @@ export const doneThread = threadAction("done");
 
 export const interruptThread = (thread: number) => request<void>("POST", `/api/threads/${thread}/interrupt`);
 
-export const listPending = () => request<PendingView[]>("GET", "/api/pending");
-
-export const answerPending = (id: number, body: AnswerIn) =>
-  request<AnswerOut>("POST", `/api/pending/${id}/answer`, body);
-
 export const search = (q: string, limit = 20) =>
   request<SearchHit[]>("GET", `/api/search?q=${encodeURIComponent(q)}&limit=${limit}`);
+
+export const listItems = (all = false) => request<Item[]>("GET", `/api/items${all ? "?all=true" : ""}`);
+
+export const answerItem = (id: number, body: ItemAnswerIn) => request<Item>("POST", `/api/items/${id}/answer`, body);
+
+export const runItem = (id: number) => request<Item>("POST", `/api/items/${id}/run`);
+
+export const dismissItem = (id: number) => request<Item>("POST", `/api/items/${id}/dismiss`);
+
+export const undoItem = (id: number) => request<Item>("POST", `/api/items/${id}/undo`);
+
+export const sendTopicItems = (topic: number) => request<{ sent: number }>("POST", `/api/topics/${topic}/items/send`);
+
+export const getSlots = () => request<SlotsView>("GET", "/api/slots");
+
+export const putSlots = (slots: (number | null)[]) => request<SlotsView>("PUT", "/api/slots", { slots });
+
+export const pinSlot = (n: number, pinned: boolean) => request<SlotsView>("POST", `/api/slots/${n}/pin`, { pinned });
+
+export const getUsage = () => request<UsageAccount[]>("GET", "/api/usage");
+
+export const getStats = () => request<StatsAccount[]>("GET", "/api/stats");
+
+export const getWorkers = () => request<Record<number, WorkerSnapshot>>("GET", "/api/workers");
+
+export const listSubAgents = (thread: number) => request<SubAgent[]>("GET", `/api/threads/${thread}/subagents`);
+
+export const getSubAgentTranscript = (id: string) =>
+  request<SubAgentStep[]>("GET", `/api/subagents/${encodeURIComponent(id)}/transcript`);
+
+export const listFiles = (topic: number, q: string) =>
+  request<string[]>("GET", `/api/topics/${topic}/files?q=${encodeURIComponent(q)}`);
+
+export const setPermMode = (thread: number, mode: PermMode) =>
+  request<{ mode: PermMode }>("POST", `/api/threads/${thread}/mode`, { mode });
+
+export const setEngine = (topic: number, engine: string) =>
+  request<{ engine: string }>("POST", `/api/topics/${topic}/engine`, { engine });
+
+export const archiveTopic = async (topic: number): Promise<Topic> => adaptTopic(await request<TopicView>("POST", `/api/topics/${topic}/archive`));
+
+export const unarchiveTopic = async (topic: number): Promise<Topic> => adaptTopic(await request<TopicView>("POST", `/api/topics/${topic}/unarchive`));

@@ -80,9 +80,9 @@ test.describe("keyboard", () => {
     await expect(page.locator("#tri .trh")).toHaveText("Review");
     await page.keyboard.press("Control+Enter");
     await expect(page.locator("#tri")).toHaveCount(0);
-    await expect(page.locator(".fl", { hasText: "allowed once: restart ciel-gate" })).toHaveCount(0);
+    await expect(page.locator(".fl", { hasText: "allow: restart ciel-gate" })).toHaveCount(0);
     await expect
-      .poll(async () => ((await (await page.request.get("/api/pending")).json()) as { id: number }[]).some((i) => i.id === 19))
+      .poll(async () => ((await (await page.request.get("/api/items")).json()) as { id: number }[]).some((i) => i.id === 19))
       .toBe(false);
   });
 

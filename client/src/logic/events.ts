@@ -12,7 +12,7 @@ export type Block =
   | { type: "user"; key: string; seq: number; text: string; shell: boolean; queued: boolean }
   | { type: "agent"; key: string; parts: AgentPart[] }
   | { type: "chip"; key: string; text: string; link?: string }
-  | { type: "link"; key: string; title: string; sub: string }
+  | { type: "results"; key: string; lines: string[] }
   | { type: "system"; key: string; text: string }
   | { type: "flow"; key: string; itemId: number; line: string; state: "sent" | "pending"; fail: boolean; log: string[] };
 
@@ -95,9 +95,9 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
         closeAgent();
         out.push({ type: "chip", key: `e${e.id}`, text: e.body.text, link: e.body.link });
         break;
-      case "link":
+      case "results":
         closeAgent();
-        out.push({ type: "link", key: `e${e.id}`, title: e.body.title, sub: e.body.sub });
+        out.push({ type: "results", key: `e${e.id}`, lines: e.body.items.map((i) => i.line) });
         break;
       case "system":
         closeAgent();

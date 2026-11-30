@@ -7,7 +7,7 @@ test.describe("live agent", () => {
     await post(page, "/dev/start-turn", {});
     await openTopic(page, "nier");
     await expect(page.locator("#act .av")).toBeVisible();
-    await expect(page.locator("#act .am")).toContainText("tokens");
+    await expect(page.locator("#act .am")).toContainText("0m");
     await expect(page.locator("#act .btn", { hasText: "Interrupt" })).toBeVisible();
     await expect(page.locator("#agChip")).toBeVisible({ timeout: 8000 });
     if (isMobile) await page.locator("#agChip").click();
@@ -24,6 +24,33 @@ test.describe("live agent", () => {
     await start(page);
     await post(page, "/dev/simulate", { kind: "other" });
     await expect(page.locator(".slot[data-topic='kuro'] .dot")).toBeVisible();
+  });
+
+  test("a non-sudo script runs from the rail and closes with its log, a sudo one says why not", async ({ page, isMobile }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    if (isMobile) await page.locator("#needChip").click();
+    const row = page.locator('#rb .ri[data-id="20"]');
+    await row.locator(".rr").click();
+    await row.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.locator('#rb .ri.closed[data-id="20"]')).toContainText("ran refresh-index.sh", { timeout: 8000 });
+    const sudo = page.locator('#rb .ri[data-id="5"]');
+    await sudo.locator(".rr").click();
+    await sudo.getByRole("button", { name: /Run, asks your password/ }).click();
+    await expect(sudo).toContainText("not available yet");
+  });
+
+  test("a selected non-blocking answer waits in the outbox, Send now delivers it as results", async ({ page }) => {
+    await start(page);
+    await page.locator("#laterChip").click();
+    const li = page.locator('.laterpop .ri[data-id="4"]');
+    await li.locator(".rr").click();
+    await li.getByRole("button", { name: "Done", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#outbox")).toContainText("1 answer go with your next message");
+    await page.locator('#outbox [data-act="obsend"]').click();
+    await expect(page.locator(".sent")).toContainText("sent 1 answer");
+    await expect(page.locator("#outbox")).toHaveCount(0);
   });
 
   test("stats screen shows the week, topics and the ledger", async ({ page }) => {

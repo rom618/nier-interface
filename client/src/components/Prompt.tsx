@@ -48,6 +48,7 @@ export function Prompt() {
   const { items, form } = usePrompt();
   const now = useNow(30000);
   const viewScript = useStore((s) => s.viewScriptId);
+  const itemNote = useStore((s) => s.itemNote);
   const inputRef = useRef<HTMLInputElement>(null);
   const n = items.length;
   const idx = Math.min(form.idx, n);
@@ -125,6 +126,7 @@ export function Prompt() {
                   </Btn>
                   <LinkBtn onClick={() => set({ viewScriptId: viewScript === item.id ? null : item.id })}>view script</LinkBtn>
                 </div>
+                {itemNote[item.id] && <div className="fst">{itemNote[item.id]}</div>}
                 {viewScript === item.id && <pre className="cmd">{item.body}</pre>}
               </>
             )

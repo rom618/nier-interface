@@ -31,6 +31,7 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
   const newId = useStore((s) => s.newItemId);
   const railCur = useStore((s) => s.railCur);
   const noteOpen = useStore((s) => s.noteOpenId === item.id);
+  const runNote = useStore((s) => s.itemNote[item.id]);
   const noteRef = useRef<HTMLInputElement>(null);
 
   const since = minutesSince(item.created, now);
@@ -91,6 +92,7 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
         )}
       </div>
       {item.run && <pre className="out">{item.run.lines.slice(-4).join("\n") || "starting..."}</pre>}
+      {runNote && <div className="fst rx">{runNote}</div>}
       {!item.run && open && !pick && !item.topic_closed && (
         <Controls item={item} short={short} note={note} toggleNote={toggleNote} commit={commit} />
       )}

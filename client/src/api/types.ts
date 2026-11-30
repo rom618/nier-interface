@@ -68,16 +68,12 @@ export interface RawEvent {
   body: unknown;
 }
 
-export interface PendingView {
-  id: number;
-  thread_id: number;
-  kind: string;
-  payload: unknown;
-  created: Ms;
-  needs_you: boolean;
-}
-
 export type WorkerState = "starting" | "warm" | "working" | "stopping" | "cold" | "dead";
+
+export interface WorkerSnapshot {
+  state: WorkerState;
+  turn: boolean;
+}
 
 export type PermMode = "default" | "accept edits" | "plan" | "auto";
 
@@ -93,9 +89,9 @@ export type EventKind =
   | "tool_call"
   | "tool_result"
   | "chip"
-  | "link"
   | "system"
-  | "flow";
+  | "flow"
+  | "results";
 
 export interface UserTextBody {
   text: string;
@@ -121,13 +117,14 @@ export interface ChipBody {
   text: string;
   link?: string;
 }
-export interface LinkBody {
-  title: string;
-  sub: string;
-}
 export interface SystemBody {
   text: string;
 }
+export interface ResultsBody {
+  text: string;
+  items: { id: number; line: string }[];
+}
+
 export interface FlowBody {
   item_id: number;
   line: string;
@@ -142,9 +139,9 @@ export interface EventBodies {
   tool_call: ToolCallBody;
   tool_result: ToolResultBody;
   chip: ChipBody;
-  link: LinkBody;
   system: SystemBody;
   flow: FlowBody;
+  results: ResultsBody;
 }
 
 export type ConversationEvent = {
@@ -166,14 +163,26 @@ export interface SendMessageOut {
   event_id: number;
 }
 
-export type ItemKind =
-  | "question"
-  | "permission"
-  | "script"
-  | "check"
-  | "decision"
-  | "later"
-  | "proposal";
+export type ItemKind = string;
+
+export interface Choice {
+  id: string;
+  label: string;
+}
+
+export interface ItemRun {
+  state: string;
+  exit_code?: number | null;
+  log_path?: string | null;
+  lines: string[];
+}
+
+export interface ItemClosed {
+  line: string;
+  fail: boolean;
+  blocking: boolean;
+  log: string[];
+}
 
 export interface Item {
   id: number;
@@ -184,37 +193,24 @@ export interface Item {
   thread_id: number;
   blocking: boolean;
   created: Ms;
-  choices?: string[];
-  cmd?: string;
-  name?: string;
-  what?: string;
+  state?: string;
+  choices?: Choice[];
+  allow_other?: boolean;
+  cmd?: string | null;
+  name?: string | null;
+  what?: string | null;
   sudo?: boolean;
-  body?: string;
+  body?: string | null;
+  selected?: { choice?: string | null; note?: string | null } | null;
+  source?: { file: string; line: number } | null;
   topic_closed?: boolean;
   run?: ItemRun | null;
   closed?: ItemClosed | null;
 }
 
-export interface ItemRun {
-  lines: string[];
-  state: "running" | "done" | "failed";
-}
-
-export interface ItemClosed {
-  line: string;
-  fail: boolean;
-  blocking: boolean;
-  log: string[];
-}
-
-export interface AnswerIn {
-  allow?: boolean;
+export interface ItemAnswerIn {
   choice?: string;
-  text?: string;
-}
-export interface AnswerOut {
-  answered: boolean;
-  delivered: boolean;
+  note?: string;
 }
 
 export interface SearchHit {
@@ -232,10 +228,13 @@ export type StreamMessage =
   | { type: "pending"; data: { pending_id: number; thread_id: number; kind: string; open: boolean } }
   | { type: "button"; data: { thread_id: number; verb: string; text: string } }
   | { type: "item"; data: Item }
-  | { type: "activity"; data: Activity }
   | { type: "subagents"; data: { thread_id: number; agents: SubAgent[] } }
-  | { type: "slots"; data: { slots: (number | null)[] } }
-  | { type: "usage"; data: UsageAccount[] };
+  | { type: "slots"; data: SlotsView };
+
+export interface SlotsView {
+  slots: (number | null)[];
+  pinned: boolean[];
+}
 
 export interface ActivityTool {
   id: string;
@@ -249,12 +248,10 @@ export interface ActivityTool {
 
 export interface Activity {
   thread_id: number;
-  running: boolean;
   verb: string;
   started: Ms;
   tokens: number;
   tools: ActivityTool[];
-  queued: number;
 }
 
 export interface SubAgent {

@@ -1,10 +1,11 @@
 import * as api from "../api/client";
-import { adaptEvent, adaptPending } from "../api/adapt";
+import { adaptEvent } from "../api/adapt";
 import * as pr from "../api/pending-routes";
 import { openStream } from "../api/stream";
 import type {
-  AnswerIn,
   ConversationEvent,
+  ItemAnswerIn,
+  SlotsView,
   Item,
   PermMode,
   StreamMessage,
@@ -18,7 +19,6 @@ import {
   clearPick,
   closedLine,
   planSendBlocking,
-  planSendQueued,
   rowChoices,
   setPick,
 } from "../logic/outbox";
@@ -34,7 +34,7 @@ import {
   select,
   setFree,
 } from "../logic/promptForm";
-import { ensureSlot, moveToFree, normalize, pin, swap, unpin } from "../logic/slots";
+import { firstFree, moveToFree, normalize, normalizePinned, swap, unpin } from "../logic/slots";
 import { defaultThread, findThread, workerTurnUpdate } from "../logic/threads";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
 import { blockersOf, currentThread, currentTopicId } from "./selectors";
@@ -57,28 +57,16 @@ export function toast(text: string) {
 }
 
 async function loadItems(): Promise<Item[]> {
-  const topics = getState().topics;
-  const topicOf = (thread: number) => topics.find((t) => t.threads.some((x) => x.id === thread))?.id ?? null;
-  const out: Item[] = [];
   try {
-    for (const p of await api.listPending()) {
-      const item = adaptPending(p, topicOf);
-      if (item) out.push(item);
-    }
+    return await api.listItems();
   } catch {
-    return out;
+    return getState().items;
   }
-  try {
-    for (const i of await pr.getItems()) if (!out.some((o) => o.id === i.id)) out.push(i);
-  } catch {
-    return out;
-  }
-  return out;
 }
 
 async function loadWorkers() {
   try {
-    const snap = await pr.getWorkers();
+    const snap = await api.getWorkers();
     const workers: Record<number, WorkerState> = {};
     const turn: Record<number, boolean> = {};
     for (const [id, w] of Object.entries(snap)) {
@@ -98,18 +86,10 @@ export async function init() {
     const items = await loadItems();
     set({ items });
     await loadWorkers();
-    let slots = normalize([]);
-    try {
-      slots = normalize((await pr.getSlots()).slots);
-    } catch {
-      topics.filter((t) => t.state === "active").slice(0, 20).forEach((t) => (slots = ensureSlot(slots, t.id)));
-    }
-    const blocked = new Set(items.filter((i) => i.blocking && !i.closed).map((i) => i.topic_id));
-    blocked.forEach((id) => (slots = ensureSlot(slots, id)));
-    set({ slots });
-    pr.getUsage().then((usage) => set({ usage })).catch(() => undefined);
-    pr.getStats().then((stats) => set({ stats })).catch(() => undefined);
-    const first = pickStart(topics, slots);
+    await loadSlots();
+    api.getUsage().then((usage) => set({ usage })).catch(() => undefined);
+    api.getStats().then((stats) => set({ stats })).catch(() => undefined);
+    const first = pickStart(topics, getState().slots);
     set({ loaded: true, loadError: null, rail: !window.matchMedia("(max-width:767px)").matches });
     if (first !== null) await openThread(first);
   } catch (e) {
@@ -158,10 +138,8 @@ async function loadThread(id: number, force = false) {
       toast(`Could not load the conversation: ${fail(e)}`);
     }
   }
-  pr.getActivity(id)
-    .then((a) => set((st) => ({ activity: { ...st.activity, [id]: a } })))
-    .catch(() => undefined);
-  pr.getSubAgents(id)
+  api
+    .listSubAgents(id)
     .then((agents) => set((st) => ({ subagents: { ...st.subagents, [id]: agents } })))
     .catch(() => undefined);
 }
@@ -232,19 +210,27 @@ export function applyItem(item: Item) {
   const s = getState();
   const isCurrent = currentTopicId(s) === item.topic_id;
   const known = s.items.some((i) => i.id === item.id);
+  if (item.closed && !known) return;
   if (item.closed && isCurrent && !item.closed.fail) {
     set({ items: s.items.filter((i) => i.id !== item.id) });
+    addLocalFlow(item);
     return;
   }
   const items = known ? s.items.map((i) => (i.id === item.id ? item : i)) : [item].concat(s.items);
-  let slots = s.slots;
-  if (!known && item.blocking && !item.closed) slots = ensureSlot(slots, item.topic_id);
-  set({ items, slots });
-  if (slots !== s.slots) void pr.putSlots(slots).catch(() => undefined);
+  set({ items });
+  if (item.closed) addLocalFlow(item);
   if (!known && !item.closed && !isCurrent) announceNew(item);
   if (item.closed && !item.closed.fail) {
     setTimeout(() => set((st) => ({ items: st.items.filter((i) => i.id !== item.id || !i.closed) })), 10000);
   }
+}
+
+function addLocalFlow(item: Item) {
+  if (!item.closed || !["permission", "question", "script"].includes(item.kind)) return;
+  const list = getState().events[item.thread_id];
+  if (!list || list.some((e) => e.kind === "flow" && e.body.item_id === item.id)) return;
+  if (currentTopicId(getState()) !== item.topic_id) return;
+  localEvent(item.thread_id, "flow", { item_id: item.id, line: item.closed.line, state: "sent", fail: item.closed.fail, log: item.closed.log }, "system");
 }
 
 function announceNew(item: Item) {
@@ -257,27 +243,6 @@ function announceNew(item: Item) {
   }, 7000);
 }
 
-async function refreshPending() {
-  const real = await loadItems();
-  let fresh: Item[] = [];
-  const before = getState().slots;
-  set((s) => {
-    const extra = s.items.filter((i) => i.kind !== "permission" && i.kind !== "question");
-    const keep = real.filter((r) => !extra.some((e) => e.id === r.id));
-    const closedKeep = s.items.filter((i) => i.closed && !keep.some((k) => k.id === i.id) && !extra.some((e) => e.id === i.id));
-    const merged = keep.concat(extra, closedKeep);
-    const known = new Set(s.items.map((i) => i.id));
-    fresh = merged.filter((i) => !known.has(i.id) && !i.closed);
-    let slots = s.slots;
-    fresh.filter((i) => i.blocking).forEach((i) => (slots = ensureSlot(slots, i.topic_id)));
-    return { items: merged, slots };
-  });
-  const after = getState();
-  if (after.slots !== before) void pr.putSlots(after.slots).catch(() => undefined);
-  const other = fresh.find((i) => i.topic_id !== currentTopicId(after));
-  if (other) announceNew(other);
-}
-
 export function handleStream(m: StreamMessage) {
   switch (m.type) {
     case "event": {
@@ -286,7 +251,6 @@ export function handleStream(m: StreamMessage) {
       break;
     }
     case "pending":
-      void refreshPending();
       break;
     case "item":
       applyItem(m.data);
@@ -295,24 +259,31 @@ export function handleStream(m: StreamMessage) {
       set((s) => ({ buttonNote: { ...s.buttonNote, [m.data.thread_id]: m.data.text } }));
       setLastLine(m.data.thread_id, m.data.text);
       break;
-    case "activity":
-      set((s) => ({ activity: { ...s.activity, [m.data.thread_id]: m.data.running ? m.data : null } }));
-      break;
     case "subagents":
       set((s) => ({ subagents: { ...s.subagents, [m.data.thread_id]: m.data.agents } }));
       break;
     case "slots":
-      set({ slots: normalize(m.data.slots) });
-      break;
-    case "usage":
-      set({ usage: m.data });
+      applySlots(m.data);
       break;
     case "worker":
       set((s) => ({
         workers: { ...s.workers, [m.data.thread_id]: m.data.state },
         turn: workerTurnUpdate(s.workers[m.data.thread_id], m.data.state, s.turn, m.data.thread_id),
+        workingSince: m.data.state === "working" && s.workers[m.data.thread_id] !== "working" ? { ...s.workingSince, [m.data.thread_id]: Date.now() } : s.workingSince,
       }));
       break;
+  }
+}
+
+function applySlots(v: SlotsView) {
+  set({ slots: normalize(v.slots), pinned: normalizePinned(v.pinned) });
+}
+
+async function loadSlots() {
+  try {
+    applySlots(await api.getSlots());
+  } catch {
+    return;
   }
 }
 
@@ -333,13 +304,10 @@ export async function sendComposer(text: string, shell: boolean): Promise<boolea
   if (!cur) return false;
   const v = text.trim();
   if (!v) return false;
-  const topicId = cur.topic.id;
   if (v.startsWith("/") && !shell) return runSlash(v, cur.thread.id);
-  await sendQueued(topicId);
   try {
     const out = await api.sendMessage(cur.thread.id, { text: shell ? `!${v}` : v });
     const list = getState().events[cur.thread.id] ?? [];
-    const act = getState().activity[cur.thread.id];
     const seq = (list.length ? list[list.length - 1].seq : 0) + 1;
     applyEvent({
       id: out.event_id,
@@ -348,7 +316,7 @@ export async function sendComposer(text: string, shell: boolean): Promise<boolea
       ts: Date.now(),
       kind: "user_text",
       role: "user",
-      body: { text: v, shell, queued: !!act?.running },
+      body: { text: v, shell, queued: getState().workers[cur.thread.id] === "working" },
     });
     set((st) => ({ turn: { ...st.turn, [cur.thread.id]: false } }));
     return true;
@@ -403,7 +371,7 @@ async function applyMode(thread: number, mode: PermMode) {
   if (!f) return;
   set((s) => ({ topics: s.topics.map((t) => (t.id === f.topic.id ? { ...t, perm_mode: mode } : t)) }));
   try {
-    await pr.setPermMode(thread, mode);
+    await api.setPermMode(thread, mode);
   } catch {
     return;
   }
@@ -419,7 +387,7 @@ export function cycleMode() {
 export function interrupt(): boolean {
   const s = getState();
   const cur = currentThread(s);
-  if (!cur || !s.activity[cur.thread.id]?.running) return false;
+  if (!cur || s.workers[cur.thread.id] !== "working") return false;
   void api.interruptThread(cur.thread.id).catch((e) => toast(`Interrupt failed: ${fail(e)}`));
   return true;
 }
@@ -440,6 +408,19 @@ export async function togglePause() {
   }
 }
 
+export async function toggleArchive() {
+  const cur = currentThread(getState());
+  if (!cur) return;
+  try {
+    const topic = cur.topic.state === "archived" ? await api.unarchiveTopic(cur.topic.id) : await api.archiveTopic(cur.topic.id);
+    set((st) => ({ topics: st.topics.map((t) => (t.id === topic.id ? { ...topic, threads: t.threads.map((x) => ({ ...x, base: topic.threads.find((y) => y.id === x.id)?.base ?? x.base })) } : t)) }));
+    const i = getState().slots.indexOf(topic.id);
+    if (topic.state === "archived" && i >= 0) await unpinSlot(i);
+  } catch (e) {
+    toast(`Could not archive: ${fail(e)}`);
+  }
+}
+
 export async function toggleDone() {
   const s = getState();
   const cur = currentThread(s);
@@ -450,26 +431,66 @@ export async function toggleDone() {
     upsertTopicThread(th);
     const allDone = !reopening && cur.topic.threads.every((t) => t.id === cur.thread.id || t.base === "done");
     set((st) => ({ topics: st.topics.map((t) => (t.id === cur.topic.id ? { ...t, state: allDone ? "done" : "active" } : t)) }));
-    let slots = getState().slots;
     if (allDone) {
-      const i = slots.indexOf(cur.topic.id);
-      if (i >= 0) slots = unpin(slots, i);
-    } else slots = ensureSlot(slots, cur.topic.id);
-    commitSlots(slots);
+      const i = getState().slots.indexOf(cur.topic.id);
+      if (i >= 0) await unpinSlot(i);
+    }
   } catch (e) {
     toast(`Could not change state: ${fail(e)}`);
   }
 }
 
-export function commitSlots(slots: (number | null)[]) {
+async function putSlots(slots: (number | null)[]) {
+  const before = getState().slots;
   set({ slots });
-  void pr.putSlots(slots).catch(() => undefined);
+  try {
+    applySlots(await api.putSlots(slots));
+  } catch {
+    set({ slots: before });
+    void loadSlots();
+  }
 }
 
-export const pinTopic = (id: number) => commitSlots(pin(getState().slots, id));
+export function commitSlots(slots: (number | null)[]) {
+  void putSlots(slots);
+}
+
+export async function pinTopic(id: number) {
+  const s = getState();
+  if (s.slots.includes(id)) return;
+  const i = firstFree(s.slots);
+  if (i < 0) return;
+  const next = s.slots.slice();
+  next[i] = id;
+  await putSlots(next);
+  try {
+    applySlots(await api.pinSlot(i, true));
+  } catch {
+    return;
+  }
+}
+
 export const moveTopic = (id: number) => commitSlots(moveToFree(getState().slots, id));
-export const unpinSlot = (i: number) => commitSlots(unpin(getState().slots, i));
-export const swapSlots = (a: number, b: number) => commitSlots(swap(getState().slots, a, b));
+
+export async function unpinSlot(i: number) {
+  try {
+    if (getState().pinned[i]) applySlots(await api.pinSlot(i, false));
+  } catch {
+    return;
+  }
+  await putSlots(unpin(getState().slots, i));
+}
+
+export async function swapSlots(a: number, b: number) {
+  const s = getState();
+  try {
+    if (s.pinned[a]) await api.pinSlot(a, false);
+    if (s.pinned[b]) await api.pinSlot(b, false);
+  } catch {
+    return;
+  }
+  await putSlots(swap(s.slots, a, b));
+}
 
 export function setModal(modal: Modal, needs = false) {
   set({ modal, switcherNeeds: needs });
@@ -573,51 +594,55 @@ export async function sendAnswers() {
   if (!ready.length) return;
   setForm(t, afterSend(form, ready.map((r) => r.item.id)));
   for (const r of ready) {
-    await commitAnswer(r.item, { ans: r.text, label: r.choice.label, note: "" }, payloadFor(r.item, r));
+    await commitAnswer(r.item, { ans: r.choice.ans ?? "", label: r.choice.label, note: r.choice.free ? r.text : "" }, payloadFor(r.item, r));
   }
 }
 
-async function commitAnswer(item: Item, pick: Pick, payload?: AnswerIn) {
-  const s = getState();
-  const isCurrent = currentTopicId(s) === item.topic_id;
-  const closed = { line: closedLine(item, pick), fail: false, blocking: item.blocking, log: [] as string[] };
+async function commitAnswer(item: Item, pick: Pick, payload?: ItemAnswerIn) {
+  const body: ItemAnswerIn = payload ?? (pick.ans ? { choice: pick.ans, note: pick.note || undefined } : { note: pick.note });
   try {
-    if (item.kind === "permission" || item.kind === "question") {
-      const body =
-        payload ??
-        (item.kind === "permission"
-          ? { allow: pick.label !== "Deny", choice: pick.ans }
-          : { choice: pick.ans, text: pick.note || undefined });
-      await api.answerPending(item.id, body);
-    } else {
-      await pr.answerItem(item.id, { choice: pick.ans, note: pick.note || undefined });
-    }
+    applyItem(await api.answerItem(item.id, body));
   } catch (e) {
     toast(`Answer not sent: ${fail(e)}`);
     return;
   }
-  if (isCurrent) {
+  const after = getState().items.find((i) => i.id === item.id);
+  if (!after || (after.closed && !after.closed.fail)) {
     set((st) => ({ items: st.items.filter((i) => i.id !== item.id) }));
+  }
+  const closed = { line: closedLine(item, pick), fail: false, blocking: item.blocking, log: [] as string[] };
+  if (currentTopicId(getState()) === item.topic_id && (item.kind === "permission" || item.kind === "question")) {
     const ev = getState().events[item.thread_id] ?? [];
     if (!ev.some((e) => e.kind === "flow" && e.body.item_id === item.id)) {
       localEvent(item.thread_id, "flow", { item_id: item.id, line: closed.line, state: "sent" }, "system");
     }
-  } else {
-    applyItem({ ...item, closed });
   }
 }
 
-export function pickItem(item: Item, choiceIndex: number, note: string) {
+export async function pickItem(item: Item, choiceIndex: number, note: string) {
   const c = rowChoices(item)[choiceIndex];
   if (!c) return;
-  set((s) => ({
-    picks: setPick(s.picks, item.id, { ans: c.ans, label: c.label, note }),
-    openItemId: null,
-  }));
+  const pick = { ans: c.ans, label: c.label, note, pending: true };
+  set((s) => ({ picks: setPick(s.picks, item.id, pick), openItemId: null, noteOpenId: null }));
+  if (item.blocking) return;
+  try {
+    applyItem(await api.answerItem(item.id, { choice: c.ans, note: note || undefined }));
+  } catch (e) {
+    set((s) => ({ picks: clearPick(s.picks, item.id) }));
+    toast(`Answer not saved: ${fail(e)}`);
+  }
 }
 
-export function unpick(id: number) {
+export async function unpick(id: number) {
+  const item = getState().items.find((i) => i.id === id);
   set((s) => ({ picks: clearPick(s.picks, id) }));
+  if (item && item.state === "selected") {
+    try {
+      applyItem(await api.undoItem(id));
+    } catch (e) {
+      toast(`Could not undo: ${fail(e)}`);
+    }
+  }
 }
 
 async function commitPicks(sends: { item: Item; pick: Pick }[]) {
@@ -628,8 +653,11 @@ async function commitPicks(sends: { item: Item; pick: Pick }[]) {
 }
 
 export async function sendQueued(topic: number) {
-  const s = getState();
-  await commitPicks(planSendQueued(s.items, s.picks, topic));
+  try {
+    await api.sendTopicItems(topic);
+  } catch (e) {
+    toast(`Could not send: ${fail(e)}`);
+  }
 }
 
 export async function sendTopic(topic: number) {
@@ -639,36 +667,19 @@ export async function sendTopic(topic: number) {
 
 export async function runScript(item: Item) {
   if (item.run) return;
-  set((s) => ({
-    openItemId: null,
-    items: s.items.map((i) =>
-      i.id === item.id ? { ...i, run: { lines: item.sudo ? ["waiting for the system password dialog"] : [], state: "running" } } : i,
-    ),
-  }));
+  set((s) => ({ openItemId: null, itemNote: { ...s.itemNote, [item.id]: "" } }));
   try {
-    await pr.runItem(item.id);
+    applyItem(await api.runItem(item.id));
   } catch (e) {
-    toast(`Could not run the script: ${fail(e)}`);
-    set((s) => ({ items: s.items.map((i) => (i.id === item.id ? { ...i, run: null } : i)) }));
+    const status = e instanceof api.ApiError ? e.status : 0;
+    const note = status === 409 && item.sudo ? "needs the system password dialog, not available yet" : fail(e);
+    set((s) => ({ itemNote: { ...s.itemNote, [item.id]: note } }));
   }
 }
 
 export function dismissItem(id: number) {
   set((s) => ({ items: s.items.filter((i) => i.id !== id) }));
-  void pr.dismissItem(id).catch(() => undefined);
-}
-
-export async function undoFlow(itemId: number, thread: number) {
-  try {
-    await pr.undoItem(itemId);
-  } catch (e) {
-    toast(`Could not undo: ${fail(e)}`);
-    return;
-  }
-  set((s) => ({
-    events: { ...s.events, [thread]: (s.events[thread] ?? []).filter((e) => !(e.kind === "flow" && e.body.item_id === itemId)) },
-  }));
-  void refresh();
+  void api.dismissItem(id).catch(() => undefined);
 }
 
 export function toggleOpenItem(id: number) {

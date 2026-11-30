@@ -2,9 +2,9 @@ import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import type { Activity, ConversationEvent } from "../api/types";
 import { type Block, type ToolLine, groupEvents } from "../logic/events";
 import { fmt, tok } from "../logic/format";
-import { interrupt, undoFlow } from "../store/actions";
+import { interrupt } from "../store/actions";
 import { useStore } from "../store/store";
-import { Btn, LinkBtn } from "./Primitives";
+import { Btn } from "./Primitives";
 
 function ToolRow({ line, open, onToggle, detail }: { line: ToolLine; open: boolean; onToggle: () => void; detail: boolean }) {
   const r = line.result;
@@ -53,7 +53,7 @@ function Para({ text }: { text: string }) {
   return <p>{parts}</p>;
 }
 
-function FlowBlock({ block, thread }: { block: Extract<Block, { type: "flow" }>; thread: number }) {
+function FlowBlock({ block }: { block: Extract<Block, { type: "flow" }> }) {
   const detail = useStore((s) => s.detail);
   const st = block.state;
   if (block.fail) {
@@ -82,7 +82,6 @@ function FlowBlock({ block, thread }: { block: Extract<Block, { type: "flow" }>;
     <div className="fl" data-fid={block.itemId}>
       <div className="fh">
         <span className="okc">{"\u2713"}</span> {block.line} <span className="fst">{st}</span>
-        {st === "pending" && <LinkBtn onClick={() => void undoFlow(block.itemId, thread)}>Undo</LinkBtn>}
       </div>
     </div>
   );
@@ -98,7 +97,8 @@ export function ActivityBlock({ activity, now }: { activity: Activity; now: numb
         <i className="spin" />
         <span className="av">{activity.verb}...</span>
         <span className="am">
-          {fmt(elapsed)}, {tok(activity.tokens)} tokens
+          {fmt(elapsed)}
+          {activity.tokens > 0 && `, ${tok(activity.tokens)} tokens`}
         </span>
         <Btn small variant="ghost" data-act="interrupt" title="Esc" onClick={() => interrupt()}>
           Interrupt
@@ -185,18 +185,18 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
                   {b.text} {b.link && <a href="#">{b.link}</a>}
                 </div>
               );
-            case "link":
+            case "results":
               return (
-                <a className="link" href="#" key={b.key}>
-                  <svg viewBox="0 0 24 24">
-                    <path d="M5 12l5 5 9-10" />
-                  </svg>
-                  <div>
-                    {b.title}
-                    <br />
-                    <span>{b.sub}</span>
-                  </div>
-                </a>
+                <details className="sent" key={b.key} open={detail || undefined}>
+                  <summary>
+                    sent {b.lines.length} answer{b.lines.length === 1 ? "" : "s"}
+                  </summary>
+                  <ul>
+                    {b.lines.map((l, i) => (
+                      <li key={i}>{l}</li>
+                    ))}
+                  </ul>
+                </details>
               );
             case "system":
               return (
@@ -205,10 +205,10 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
                 </div>
               );
             case "flow":
-              return <FlowBlock key={b.key} block={b} thread={thread} />;
+              return <FlowBlock key={b.key} block={b} />;
           }
         })}
-        {activity?.running && <ActivityBlock activity={activity} now={now} />}
+        {activity && <ActivityBlock activity={activity} now={now} />}
       </div>
     </div>
   );

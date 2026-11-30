@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { setRail } from "../store/actions";
 import { useCurrent } from "../store/selectors";
 import { useStore } from "../store/store";
+import { deriveActivity } from "../logic/activity";
 import { AgentColumn, AgentView, MarginAgents, useAgentsOpen } from "./AgentColumn";
 import { ChatHead } from "./ChatHead";
 import { Composer } from "./Composer";
@@ -13,7 +14,8 @@ import { Rail } from "./Rail";
 export function ChatScreen() {
   const cur = useCurrent();
   const events = useStore((s) => (s.current === null ? undefined : s.events[s.current]));
-  const activity = useStore((s) => (s.current === null ? null : s.activity[s.current]));
+  const worker = useStore((s) => (s.current === null ? undefined : s.workers[s.current]));
+  const since = useStore((s) => (s.current === null ? undefined : s.workingSince[s.current]));
   const rail = useStore((s) => s.rail);
   const agSel = useStore((s) => s.agSel);
   const loaded = useStore((s) => s.loaded);
@@ -33,7 +35,7 @@ export function ChatScreen() {
         <ChatHead />
         {agSel && <AgentView />}
         {cur && events ? (
-          <Messages thread={cur.thread.id} events={events} activity={activity ?? null} now={now} />
+          <Messages thread={cur.thread.id} events={events} activity={deriveActivity(cur.thread.id, events, worker, since)} now={now} />
         ) : (
           <div className="thread" id="thread">
             <div className="inner">

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getSubAgentTranscript } from "../api/pending-routes";
+import { getSubAgentTranscript } from "../api/client";
 import type { SubAgent, SubAgentStep } from "../api/types";
 import { fmtS, tok } from "../logic/format";
 import { useCurrentAgents } from "../store/selectors";

@@ -22,16 +22,16 @@ const q: Item = {
   thread_id: 1,
   blocking: true,
   created: 0,
-  choices: ["04:30", "02:00"],
+  choices: [{ id: "a", label: "04:30" }, { id: "b", label: "02:00" }],
 };
-const perm: Item = { ...q, id: 2, kind: "permission", cmd: "ls" };
+const perm: Item = { ...q, id: 2, kind: "permission", cmd: "ls", choices: undefined };
 const script: Item = { ...q, id: 3, kind: "script", name: "x.sh" };
 const items = [q, perm, script];
 
 describe("prompt form", () => {
   it("adds Other to questions and Comment to checks", () => {
     expect(choicesOf(q).map((c) => c.label)).toEqual(["04:30", "02:00", "Other"]);
-    expect(choicesOf({ ...q, kind: "check" }).map((c) => c.label)).toEqual(["Yes", "No", "Comment"]);
+    expect(choicesOf({ ...q, kind: "check", choices: undefined }).map((c) => c.label)).toEqual(["Yes", "No", "Comment"]);
     expect(choicesOf(script)).toEqual([]);
   });
   it("selecting does not send, it only marks the answer", () => {
@@ -45,7 +45,7 @@ describe("prompt form", () => {
     f = setFree(f, 1, "  noon ");
     expect(isAnswered(q, f)).toBe(true);
     expect(readyAnswers(items, f)[0].text).toBe("noon");
-    expect(payloadFor(q, readyAnswers(items, f)[0])).toEqual({ text: "noon" });
+    expect(payloadFor(q, readyAnswers(items, f)[0])).toEqual({ note: "noon" });
   });
   it("navigates between questions then Review, clamped", () => {
     let f = initialForm();
@@ -63,12 +63,16 @@ describe("prompt form", () => {
     f = moveCursor(f, items, 1);
     expect(f.answers[1].cur).toBe(0);
   });
-  it("permission payload carries allow", () => {
-    let f = go(initialForm(), 3, 1);
-    f = select(f, items, 2);
-    expect(payloadFor(perm, readyAnswers(items, f)[0])).toEqual({ allow: false, choice: "Denied" });
-    f = select(f, items, 0);
-    expect(payloadFor(perm, readyAnswers(items, f)[0]).allow).toBe(true);
+  it("permission answers are allow or deny, and a choice answers by id", () => {
+    let f = initialForm();
+    f = select(f, [perm], 1);
+    expect(payloadFor(perm, readyAnswers([perm], f)[0])).toEqual({ choice: "deny" });
+    f = select(f, [perm], 0);
+    expect(payloadFor(perm, readyAnswers([perm], f)[0])).toEqual({ choice: "allow" });
+    expect(choicesOf(perm).map((c) => c.label)).toEqual(["Allow", "Deny"]);
+  });
+  it("Other only shows when the item allows it", () => {
+    expect(choicesOf({ ...q, allow_other: false }).map((c) => c.label)).toEqual(["04:30", "02:00"]);
   });
   it("afterSend clears sent answers and goes back to the first question", () => {
     let f = select(initialForm(), items, 0);

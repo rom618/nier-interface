@@ -1,6 +1,6 @@
-import { setEngine } from "../api/pending-routes";
+import { setEngine } from "../api/client";
 import { flat } from "../logic/threads";
-import { openThread, setRail, togglePause, toggleDone } from "../store/actions";
+import { openThread, setRail, toggleArchive, togglePause, toggleDone } from "../store/actions";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
 import { set, useStore } from "../store/store";
 import { IconAgent, IconCheck, IconChevDown, IconLeft, IconMore, IconTodo } from "./Icon";
@@ -18,9 +18,10 @@ export function ChatHead() {
   const agents = useCurrentAgents();
   const agOpen = useAgentsOpen();
   const picks = useStore((s) => s.picks);
-  const activity = useStore((s) => s.activity);
+  const workers = useStore((s) => s.workers);
   if (!cur) return <div className="chead" />;
   const { thread, topic } = cur;
+  const archived = topic.state === "archived";
   const list = flat(topic);
   const ag = agSel ? agents.find((a) => a.id === agSel) : null;
   const others = items.filter((t) => t.topic_id !== topic.id && !t.closed);
@@ -83,10 +84,10 @@ export function ChatHead() {
                       }}
                     >
                       <span className="mr">
-                        <Ind mark={x.thread.state === "needs-you" ? "needs" : activity[x.thread.id]?.running || x.thread.state === "working" ? "working" : "none"} />
+                        <Ind mark={x.thread.state === "needs-you" ? "needs" : workers[x.thread.id] === "working" ? "working" : "none"} />
                         <span className="mi">
                           {x.thread.title}
-                          {activity[x.thread.id]?.running && <small>{activity[x.thread.id]?.verb}</small>}
+                          {workers[x.thread.id] === "working" && <small>working</small>}
                         </span>
                       </span>
                       <IconCheck className="ck" />
@@ -135,6 +136,16 @@ export function ChatHead() {
               }}
             >
               {paused ? "Resume" : "Pause"}
+            </button>
+            <button
+              id="archive"
+              role="menuitem"
+              onClick={() => {
+                close();
+                void toggleArchive();
+              }}
+            >
+              {archived ? "Unarchive" : "Archive"}
             </button>
             <span className="mh">Engine</span>
             {ENGINES.map((e) => (

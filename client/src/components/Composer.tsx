@@ -1,5 +1,5 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { listFiles } from "../api/pending-routes";
+import { listFiles } from "../api/client";
 import { userMessages } from "../logic/events";
 import { cycleMode, openAgents, sendComposer } from "../store/actions";
 import { useCurrent, useCurrentAgents } from "../store/selectors";

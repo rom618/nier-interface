@@ -11,9 +11,9 @@ test.describe("blocking prompt", () => {
     await page.getByRole("radio", { name: "Allow", exact: true }).click();
     await expect(page.locator("#prompt .ptab", { hasText: "Permission" })).toContainText("\u2713");
     await page.getByRole("tab", { name: "Review" }).click();
-    await expect(page.locator(".rvr", { hasText: "Restart the timer" })).toContainText("Allowed once");
+    await expect(page.locator(".rvr", { hasText: "Restart the timer" })).toContainText("Allow");
     await page.getByRole("button", { name: /Send answers \(1\)/ }).click();
-    await expect(page.locator(".fl", { hasText: "allowed once: restart the timer on roberta" })).toBeVisible();
+    await expect(page.locator(".fl", { hasText: "allow: restart the timer on roberta" })).toBeVisible();
     await expect(page.locator(".msg.agent").last()).toContainText("Ran it: restart the timer on roberta");
     await expect(page.locator(".tools summary").last()).toContainText("ran 1 command");
   });
@@ -25,7 +25,7 @@ test.describe("blocking prompt", () => {
     await page.getByRole("radio", { name: "Deny" }).click();
     await page.getByRole("tab", { name: "Review" }).click();
     await page.getByRole("button", { name: /Send answers/ }).click();
-    await expect(page.locator(".fl", { hasText: "denied: restart ciel-gate" })).toBeVisible();
+    await expect(page.locator(".fl", { hasText: "deny: restart ciel-gate" })).toBeVisible();
     await expect(page.locator(".msg.agent").last()).toContainText("I did not run it");
     await expect(page.locator(".tools")).toHaveCount(0);
   });
@@ -35,8 +35,8 @@ test.describe("blocking prompt", () => {
     await page.getByRole("radio", { name: "02:00, as before" }).click();
     await page.waitForTimeout(400);
     await expect(page.locator(".fl")).toHaveCount(0);
-    const items = await (await page.request.get("/api/pending")).json();
-    expect(items.filter((i: { closed?: unknown }) => !i.closed)).toHaveLength(3);
+    const items = await (await page.request.get("/api/items?blocking=true")).json();
+    expect(items.filter((i: { state: string }) => i.state === "open")).toHaveLength(7);
   });
 
   test("Other needs text before it counts as answered", async ({ page }) => {

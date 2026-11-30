@@ -1,4 +1,5 @@
-import type { Item } from "../api/types";
+import type { Item, ItemAnswerIn } from "../api/types";
+import { rowChoices } from "./outbox";
 
 export interface Choice {
   label: string;
@@ -21,23 +22,10 @@ export interface FormState {
 export const initialForm = (): FormState => ({ idx: 0, answers: {} });
 
 export function choicesOf(item: Item): Choice[] {
-  if (item.kind === "question") {
-    const base: Choice[] = (item.choices ?? []).map((c) => ({ label: c, ans: c }));
-    return base.concat([{ label: "Other", free: true }]);
-  }
-  if (item.kind === "permission") {
-    return [
-      { label: "Allow", ans: "Allowed once" },
-      { label: "Allow always", ans: "Allowed always" },
-      { label: "Deny", ans: "Denied" },
-    ];
-  }
   if (item.kind === "script") return [];
-  return [
-    { label: "Yes", ans: "Yes" },
-    { label: "No", ans: "No" },
-    { label: "Comment", free: true },
-  ];
+  const base: Choice[] = rowChoices(item).map((c) => ({ label: c.label, ans: c.ans }));
+  if (item.kind === "permission" || item.allow_other === false) return base;
+  return base.concat([{ label: item.kind === "question" ? "Other" : "Comment", free: true }]);
 }
 
 export function isAnswered(item: Item, form: FormState): boolean {
@@ -52,7 +40,7 @@ export function answerText(item: Item, form: FormState): string {
   const a = form.answers[item.id];
   const c = choicesOf(item)[a?.sel ?? -1];
   if (!c) return "";
-  return c.free ? (a.free ?? "").trim() : (c.ans ?? c.label);
+  return c.free ? (a.free ?? "").trim() : c.label;
 }
 
 export function go(form: FormState, count: number, delta: number): FormState {
@@ -113,10 +101,7 @@ export function clampIdx(form: FormState, count: number): FormState {
   return form.idx > count ? { ...form, idx: count } : form;
 }
 
-export type AnswerPayload = { allow?: boolean; choice?: string; text?: string };
-
-export function payloadFor(item: Item, ready: ReadyAnswer): AnswerPayload {
-  if (item.kind === "permission") return { allow: ready.choice.label !== "Deny", choice: ready.text };
-  if (ready.choice.free) return { text: ready.text };
-  return { choice: ready.text };
+export function payloadFor(_item: Item, ready: ReadyAnswer): ItemAnswerIn {
+  if (ready.choice.free) return { note: ready.text };
+  return { choice: ready.choice.ans };
 }

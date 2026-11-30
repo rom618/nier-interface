@@ -1,7 +1,5 @@
 import type {
   ConversationEvent,
-  Item,
-  PendingView,
   PermMode,
   RawEvent,
   Thread,
@@ -95,41 +93,16 @@ export function adaptEvent(raw: RawEvent): ConversationEvent | null {
     }
     case "button":
       return { ...base, kind: "chip", role: "system", body: { text: str(b.text) } };
-    case "chip":
-      return { ...base, kind: "chip", role: "system", body: { text: str(b.text), link: b.link === undefined ? undefined : str(b.link) } };
-    case "link":
-      return { ...base, kind: "link", role: "system", body: { title: str(b.title), sub: str(b.sub) } };
-    case "system":
+    case "notice":
       return { ...base, kind: "system", role: "system", body: { text: str(b.text) } };
-    case "flow":
+    case "results":
       return {
         ...base,
-        kind: "flow",
+        kind: "results",
         role: "system",
-        body: { item_id: Number(b.item_id), line: str(b.line), state: b.state === "pending" ? "pending" : "sent", fail: b.fail === true, log: Array.isArray(b.log) ? b.log.map(str) : [] },
+        body: { text: str(b.text), items: Array.isArray(b.items) ? b.items.map((i) => ({ id: Number(obj(i).id), line: str(obj(i).line) })) : [] },
       };
     default:
       return null;
   }
-}
-
-export function adaptPending(p: PendingView, topicOf: (thread: number) => number | null): Item | null {
-  const payload = obj(p.payload);
-  const topic = topicOf(p.thread_id);
-  if (topic === null) return null;
-  const base = { id: p.id, thread_id: p.thread_id, topic_id: topic, blocking: true, created: p.created };
-  if (p.kind === "permission") {
-    const input = obj(payload.tool_input ?? payload.input);
-    const tool = str(payload.tool_name ?? payload.tool ?? "this tool");
-    const cmd = input.command !== undefined ? str(input.command) : toolArg(tool, input) || JSON.stringify(input);
-    return { ...base, kind: "permission", text: str(input.description) || `Allow ${tool}?`, short: str(payload.short ?? cmd.split("\n")[0]).slice(0, 60), cmd };
-  }
-  if (p.kind === "question") {
-    const data = obj(payload.data);
-    const raw = (payload.choices ?? payload.options ?? data.choices ?? data.options ?? []) as unknown;
-    const choices = Array.isArray(raw) ? raw.map((o) => (typeof o === "string" ? o : str(obj(o).label ?? o))) : [];
-    const text = str(payload.text ?? payload.question);
-    return { ...base, kind: "question", text, short: text.slice(0, 40), choices };
-  }
-  return null;
 }

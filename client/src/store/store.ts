@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type {
   WorkerState,
-  Activity,
   ConversationEvent,
   Item,
   StatsAccount,
@@ -12,7 +11,8 @@ import type {
 import type { Picks } from "../logic/outbox";
 import type { FormState } from "../logic/promptForm";
 import type { Slots } from "../logic/slots";
-import { emptySlots } from "../logic/slots";
+import { emptySlots, normalizePinned } from "../logic/slots";
+import { syncPicks } from "../logic/outbox";
 import { deriveStates } from "../logic/threads";
 import type { TriageState } from "../logic/triage";
 
@@ -32,7 +32,9 @@ export interface State {
   events: Record<number, ConversationEvent[]>;
   workers: Record<number, WorkerState>;
   turn: Record<number, boolean>;
-  activity: Record<number, Activity | null>;
+  workingSince: Record<number, number>;
+  itemNote: Record<number, string>;
+  pinned: boolean[];
   subagents: Record<number, SubAgent[]>;
   current: number | null;
   lastThread: Record<number, number>;
@@ -73,7 +75,9 @@ const initial: State = {
   events: {},
   workers: {},
   turn: {},
-  activity: {},
+  workingSince: {},
+  itemNote: {},
+  pinned: normalizePinned([]),
   subagents: {},
   current: null,
   lastThread: {},
@@ -110,6 +114,7 @@ export const getState = () => state;
 export function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
   const p = typeof patch === "function" ? patch(state) : patch;
   state = { ...state, ...p };
+  if ("items" in p) state = { ...state, picks: syncPicks(state.items, state.picks) };
   if ("topics" in p || "items" in p || "workers" in p || "turn" in p) {
     const topics = deriveStates(state.topics, state.items, state.workers, state.turn);
     if (topics !== state.topics) state = { ...state, topics };
@@ -118,7 +123,7 @@ export function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
 }
 
 export function resetStore() {
-  state = { ...initial, slots: emptySlots() };
+  state = { ...initial, slots: emptySlots(), pinned: normalizePinned([]) };
   listeners.forEach((l) => l());
 }
 
