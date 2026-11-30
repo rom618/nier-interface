@@ -101,6 +101,28 @@ paths:
                 $ref: '#/components/schemas/ItemView'
         '404': {}
         '409': {}
+  /api/items/{id}/run:
+    post:
+      tags:
+      - http::items
+      operationId: run
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemView'
+        '400': {}
+        '404': {}
+        '409':
+          description: already ran, or sudo without a polkit agent
   /api/items/{id}/undo:
     post:
       tags:

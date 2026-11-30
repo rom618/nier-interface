@@ -151,3 +151,8 @@ pub async fn set_run(pool: &Pool, id: i64, state: &str, exit_code: Option<i64>, 
     sqlx::query("UPDATE items SET run_state = ?, exit_code = COALESCE(?, exit_code), log_path = COALESCE(?, log_path), updated = ? WHERE id = ?").bind(state).bind(exit_code).bind(log_path).bind(now).bind(id).execute(pool).await?;
     Ok(())
 }
+
+pub async fn mark_failed(pool: &Pool, id: i64, line: &str) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET state = 'closed', closed_fail = 1, closed_line = ? WHERE id = ?").bind(line).bind(id).execute(pool).await?;
+    Ok(())
+}

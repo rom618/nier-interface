@@ -35,6 +35,11 @@ pub async fn dismiss(State(state): State<AppState>, Path(id): Path<i64>) -> Serv
     Ok(Json(items::dismiss(&state, id).await?))
 }
 
+#[utoipa::path(post, path = "/api/items/{id}/run", params(("id" = i64, Path)), responses((status = 200, body = ItemView), (status = 400), (status = 404), (status = 409, description = "already ran, or sudo without a polkit agent")))]
+pub async fn run(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<ItemView>> {
+    Ok(Json(crate::services::scripts::run(&state, id).await?))
+}
+
 #[utoipa::path(get, path = "/api/topics/{id}/outbox", params(("id" = i64, Path)), responses((status = 200, body = Vec<ItemView>)))]
 pub async fn outbox(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<Vec<ItemView>>> {
     Ok(Json(items::outbox(&state, id).await?))
