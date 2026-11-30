@@ -23,11 +23,42 @@ impl TopicKind {
 }
 
 #[derive(Serialize, ToSchema)]
+pub struct ThreadView {
+    #[serde(flatten)]
+    pub thread: q::ThreadRow,
+    pub live: String,
+}
+
+#[derive(Serialize, ToSchema)]
 pub struct TopicView {
     #[serde(flatten)]
     pub topic: q::TopicRow,
     pub last_line: Option<String>,
-    pub threads: Vec<q::ThreadRow>,
+    pub threads: Vec<ThreadView>,
+}
+
+pub async fn thread_views(state: &AppState, rows: Vec<q::ThreadRow>) -> ServiceResult<Vec<ThreadView>> {
+    let mut out = Vec::new();
+    for thread in rows {
+        let live = crate::services::live::thread_live(state, &thread).await?.to_string();
+        out.push(ThreadView { thread, live });
+    }
+    Ok(out)
+}
+
+pub async fn set_topic_archived(state: &AppState, topic_id: i64, archived: bool) -> ServiceResult<TopicView> {
+    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let target = if archived { "archived" } else { "active" };
+    if topic.state != target {
+        q::set_topic_state(&state.pool, topic_id, target, now_ms()).await?;
+        if archived {
+            for t in q::threads_of_topic(&state.pool, topic_id).await? {
+                crate::services::workers::retire_thread(state, t.id).await;
+            }
+        }
+    }
+    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    view(state, topic).await
 }
 
 pub fn valid_name(name: &str) -> ServiceResult<String> {
@@ -45,7 +76,7 @@ pub fn folder_slug(name: &str) -> String {
 
 pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicView> {
     let last_line = q::last_line(&state.pool, topic.id).await?;
-    let threads = q::threads_of_topic(&state.pool, topic.id).await?;
+    let threads = thread_views(state, q::threads_of_topic(&state.pool, topic.id).await?).await?;
     Ok(TopicView { topic, last_line, threads })
 }
 

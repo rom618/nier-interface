@@ -43,7 +43,9 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
         bugs::report(state, BugKind::ButtonUnknown, Some(verb), &format!("worker {} pressed unknown button {verb}", worker.id)).await;
         return Err(ServiceError::BadRequest(format!("unknown verb {verb}")));
     };
-    let body = json!({"verb": verb, "text": text, "data": data, "blocking": known.blocking});
+    let choices = pending::normalize_choices(data.as_ref());
+    let allow_other = data.as_ref().and_then(|d| d.get("allow_other")).and_then(Value::as_bool).unwrap_or(true);
+    let body = json!({"verb": verb, "text": text, "data": data, "blocking": known.blocking, "choices": choices, "allow_other": allow_other});
     conversation::append(state, Append { thread_id: worker.thread_id, kind: "button", role: "assistant", body: body.clone(), internal: false, source_uuid: None, ts: None }).await?;
     state.bus.send(StreamMsg::Button { thread_id: worker.thread_id, verb: verb.to_string(), text: text.to_string() });
     if verb == "question" {

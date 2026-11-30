@@ -322,6 +322,9 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
             bugs::report(state, BugKind::TranscriptUnreadable, None, message).await;
             None
         }
+        EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
+            Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: observed.internal, source_uuid: uuid, ts: event.ts })
+        }
         EngineEventKind::UserText { text } => {
             let claimed = match (&uuid, observed.internal) {
                 (Some(u), false) => conversation::claim_echo(state, thread_id, text, u).await.ok().flatten().is_some(),

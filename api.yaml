@@ -275,6 +275,61 @@ paths:
                 $ref: '#/components/schemas/TopicView'
         '409':
           description: exists
+  /api/topics/{id}/archive:
+    post:
+      tags:
+      - http::topics
+      operationId: archive
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicView'
+        '404': {}
+  /api/topics/{id}/unarchive:
+    post:
+      tags:
+      - http::topics
+      operationId: unarchive
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicView'
+        '404': {}
+  /api/workers:
+    get:
+      tags:
+      - http::workers
+      operationId: snapshot
+      responses:
+        '200':
+          description: map of thread id to {state, turn}; threads without a running worker are absent (cold)
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  $ref: '#/components/schemas/WorkerSnapshot'
+                propertyNames:
+                  type: integer
+                  format: int64
   /auth/ciel:
     get:
       tags:
@@ -320,6 +375,16 @@ components:
           type: boolean
         delivered:
           type: boolean
+    Choice:
+      type: object
+      required:
+      - id
+      - label
+      properties:
+        id:
+          type: string
+        label:
+          type: string
     CreateTopic:
       type: object
       required:
@@ -398,10 +463,19 @@ components:
       - id
       - thread_id
       - kind
+      - summary
+      - choices
+      - allow_other
       - payload
       - created
       - needs_you
       properties:
+        allow_other:
+          type: boolean
+        choices:
+          type: array
+          items:
+            $ref: '#/components/schemas/Choice'
         created:
           type: integer
           format: int64
@@ -413,6 +487,8 @@ components:
         needs_you:
           type: boolean
         payload: {}
+        summary:
+          type: string
         thread_id:
           type: integer
           format: int64
@@ -546,6 +622,15 @@ components:
         topic_id:
           type: integer
           format: int64
+    ThreadView:
+      allOf:
+      - $ref: '#/components/schemas/ThreadRow'
+      - type: object
+        required:
+        - live
+        properties:
+          live:
+            type: string
     TopicKind:
       type: string
       enum:
@@ -600,4 +685,14 @@ components:
           threads:
             type: array
             items:
-              $ref: '#/components/schemas/ThreadRow'
+              $ref: '#/components/schemas/ThreadView'
+    WorkerSnapshot:
+      type: object
+      required:
+      - state
+      - turn
+      properties:
+        state:
+          type: string
+        turn:
+          type: boolean

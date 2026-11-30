@@ -239,3 +239,14 @@ async fn hook_command_prints_decision_after_answer_and_nothing_when_unreachable(
     assert!(hook::run("{}", &dead).await.is_none());
     assert!(hook::run("not json", &dead).await.is_none());
 }
+
+#[tokio::test]
+async fn question_choices_and_permission_summary_reach_the_api() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    c.call("POST", "/internal/button", Some(json!({"verb": "question", "text": "Which db?", "data": {"choices": ["sqlite", {"id": "pg", "label": "Postgres"}], "allow_other": false}}))).await.unwrap();
+    let (_, list) = rig.env.call("GET", "/api/pending", None).await;
+    assert_eq!(list[0]["choices"], json!([{"id": "sqlite", "label": "sqlite"}, {"id": "pg", "label": "Postgres"}]));
+    assert_eq!(list[0]["allow_other"], false);
+    assert_eq!(list[0]["summary"], "Which db?");
+}

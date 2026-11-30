@@ -268,3 +268,26 @@ async fn interrupt_notice_ends_the_turn_so_the_worker_can_be_swapped() {
     env.wait_events(t, 4).await;
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
 }
+
+#[tokio::test]
+async fn interrupt_notice_is_a_notice_event_and_live_state_is_reported() {
+    use nier::engine::EngineEventKind as K;
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(list[0]["threads"][0]["live"], "idle");
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(list[0]["threads"][0]["live"], "your_turn");
+    let (_, snap) = env.call("GET", "/api/workers", None).await;
+    assert_eq!(snap[t.to_string()]["turn"], true);
+    assert_eq!(snap[t.to_string()]["state"], "warm");
+    env.engine.push("nier-1", K::UserText { text: "[Request interrupted by user]".into() });
+    let events = env.wait_events(t, 3).await;
+    assert_eq!(events[2]["kind"], "notice");
+    assert_eq!(events[2]["role"], "system");
+    env.call("POST", &format!("/api/threads/{t}/done"), None).await;
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(list[0]["threads"][0]["live"], "done");
+}

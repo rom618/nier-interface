@@ -63,3 +63,17 @@ async fn pause_done_resume() {
     let (s, _) = env.call("POST", "/api/threads/999/done", None).await;
     assert_eq!(s, 404);
 }
+
+#[tokio::test]
+async fn archive_and_unarchive() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "old", "kind": "task"}))).await;
+    let id = t["id"].as_i64().unwrap();
+    let (s, v) = env.call("POST", &format!("/api/topics/{id}/archive"), None).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["state"], "archived");
+    let (_, v) = env.call("POST", &format!("/api/topics/{id}/unarchive"), None).await;
+    assert_eq!(v["state"], "active");
+    let (s, _) = env.call("POST", "/api/topics/999/archive", None).await;
+    assert_eq!(s, 404);
+}

@@ -30,14 +30,58 @@ pub struct PendingView {
     pub id: i64,
     pub thread_id: i64,
     pub kind: String,
+    pub summary: String,
+    pub choices: Vec<Choice>,
+    pub allow_other: bool,
     pub payload: Value,
     pub created: i64,
     pub needs_you: bool,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema, PartialEq)]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+}
+
+pub fn normalize_choices(data: Option<&Value>) -> Vec<Choice> {
+    let Some(list) = data.and_then(|d| d.get("choices")).and_then(Value::as_array) else { return Vec::new() };
+    list.iter()
+        .filter_map(|c| match c {
+            Value::String(s) => Some(Choice { id: s.clone(), label: s.clone() }),
+            Value::Object(o) => {
+                let label = o.get("label").and_then(Value::as_str)?.to_string();
+                let id = o.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| label.clone());
+                Some(Choice { id, label })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn permission_summary(payload: &Value) -> String {
+    let tool = payload.get("tool_name").and_then(Value::as_str).unwrap_or("tool");
+    let input = payload.get("tool_input").unwrap_or(&Value::Null);
+    if let Some(d) = input.get("description").and_then(Value::as_str).filter(|d| !d.trim().is_empty()) {
+        return d.trim().to_string();
+    }
+    let first = ["command", "file_path", "pattern", "url", "path"]
+        .iter()
+        .find_map(|k| input.get(*k).and_then(Value::as_str))
+        .or_else(|| input.as_object().and_then(|o| o.values().find_map(Value::as_str)))
+        .unwrap_or("");
+    let short: String = first.chars().take(60).collect();
+    let verb = if tool == "Bash" { "Run" } else { "Use" };
+    format!("{verb} {tool}: {short}")
+}
+
 impl From<PendingRow> for PendingView {
     fn from(r: PendingRow) -> Self {
-        PendingView { id: r.id, thread_id: r.thread_id, kind: r.kind, payload: serde_json::from_str(&r.payload_json).unwrap_or(Value::Null), created: r.created, needs_you: r.hook_lost }
+        let payload: Value = serde_json::from_str(&r.payload_json).unwrap_or(Value::Null);
+        let summary = if r.kind == "permission" { permission_summary(&payload) } else { payload.get("text").and_then(Value::as_str).unwrap_or("").to_string() };
+        let choices = normalize_choices(Some(&payload));
+        let allow_other = payload.get("allow_other").and_then(Value::as_bool).unwrap_or(true);
+        PendingView { id: r.id, thread_id: r.thread_id, kind: r.kind, summary, choices, allow_other, payload, created: r.created, needs_you: r.hook_lost }
     }
 }
 
@@ -168,6 +212,23 @@ mod tests {
         let p = json!({"text": "Which db?"});
         let a = AnswerIn { allow: None, choice: Some("sqlite".into()), text: Some("because".into()) };
         assert_eq!(format_question_answer(&p, &a), "Answer to your question \"Which db?\": sqlite / because");
+    }
+
+    #[test]
+    fn permission_summary_prefers_description_then_short_command() {
+        let with = json!({"tool_name": "Bash", "tool_input": {"command": "ls", "description": "List files"}});
+        assert_eq!(permission_summary(&with), "List files");
+        let long = "x".repeat(100);
+        let without = json!({"tool_name": "Bash", "tool_input": {"command": long}});
+        assert_eq!(permission_summary(&without), format!("Run Bash: {}", "x".repeat(60)));
+        assert_eq!(permission_summary(&json!({"tool_name": "Write", "tool_input": {"file_path": "/a/b"}})), "Use Write: /a/b");
+    }
+
+    #[test]
+    fn choices_accept_strings_and_objects() {
+        let d = json!({"choices": ["a", {"id": "b", "label": "Bee"}, {"label": "c"}, 5]});
+        assert_eq!(normalize_choices(Some(&d)), vec![Choice { id: "a".into(), label: "a".into() }, Choice { id: "b".into(), label: "Bee".into() }, Choice { id: "c".into(), label: "c".into() }]);
+        assert!(normalize_choices(None).is_empty());
     }
 
     #[test]

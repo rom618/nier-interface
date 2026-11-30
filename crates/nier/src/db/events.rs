@@ -122,6 +122,10 @@ pub async fn count_undelivered(pool: &Pool, thread_id: i64, older_than_ts: i64) 
         .await
 }
 
+pub async fn last_text_kind(pool: &Pool, thread_id: i64) -> Result<Option<String>, DbError> {
+    sqlx::query_scalar("SELECT kind FROM events WHERE thread_id = ? AND internal = 0 AND kind IN ('user_text', 'assistant_text') ORDER BY seq DESC LIMIT 1").bind(thread_id).fetch_optional(pool).await
+}
+
 pub async fn last_event_kind(pool: &Pool, thread_id: i64) -> Result<Option<String>, DbError> {
     sqlx::query_scalar("SELECT kind FROM events WHERE thread_id = ? AND kind IN ('user_text', 'assistant_text', 'tool_call', 'tool_result') ORDER BY seq DESC LIMIT 1")
         .bind(thread_id)
