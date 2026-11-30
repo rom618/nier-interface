@@ -1,0 +1,87 @@
+use crate::AppState;
+use crate::db::workers::{self as workers_q, WorkerRow};
+use crate::error::{ServiceError, ServiceResult};
+use crate::services::bugs::{self, BugKind};
+use crate::services::{buttons, conversation, pending, workers};
+use axum::extract::{Query, State};
+use axum::http::HeaderMap;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::path::Path;
+
+pub const TOKEN_HEADER: &str = "x-nier-worker";
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/internal/button", post(button))
+        .route("/internal/permission", post(permission))
+        .route("/internal/history", get(history))
+        .with_state(state)
+}
+
+async fn worker_of(state: &AppState, headers: &HeaderMap) -> ServiceResult<WorkerRow> {
+    let token = headers.get(TOKEN_HEADER).and_then(|v| v.to_str().ok()).ok_or(ServiceError::Unauthorized)?;
+    workers_q::by_token_hash(&state.pool, &workers::token_hash(token)).await?.ok_or(ServiceError::Unauthorized)
+}
+
+#[derive(Deserialize)]
+struct ButtonIn {
+    verb: String,
+    text: String,
+    data: Option<Value>,
+}
+
+async fn button(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<ButtonIn>) -> ServiceResult<Json<Value>> {
+    let worker = match worker_of(&state, &headers).await {
+        Ok(w) => w,
+        Err(e) => {
+            bugs::report(&state, BugKind::ButtonFromUnknownWorker, None, "button pressed with an unknown worker token").await;
+            return Err(e);
+        }
+    };
+    Ok(Json(buttons::press(&state, &worker, &body.verb, &body.text, body.data).await?))
+}
+
+async fn permission(State(state): State<AppState>, headers: HeaderMap, Json(payload): Json<Value>) -> ServiceResult<Json<Value>> {
+    let worker = worker_of(&state, &headers).await?;
+    let decision = pending::hold_permission(&state, worker.thread_id, worker.id, payload).await?;
+    Ok(Json(pending::decision_json(&decision)))
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    q: String,
+    limit: Option<i64>,
+}
+
+async fn history(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<HistoryQuery>) -> ServiceResult<Json<Value>> {
+    let worker = worker_of(&state, &headers).await?;
+    let thread = crate::db::topics::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let hits = conversation::search(&state, &q.q, q.limit, Some(thread.topic_id)).await?;
+    Ok(Json(json!({"hits": hits})))
+}
+
+pub async fn serve(state: AppState) -> anyhow::Result<()> {
+    let path = state.config.socket_path.clone();
+    serve_at(state, &path).await
+}
+
+pub fn bind(path: &Path) -> anyhow::Result<tokio::net::UnixListener> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let _ = std::fs::remove_file(path);
+    let listener = tokio::net::UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+pub async fn serve_at(state: AppState, path: &Path) -> anyhow::Result<()> {
+    let listener = bind(path)?;
+    axum::serve(listener, router(state)).await?;
+    Ok(())
+}

@@ -1,3 +1,4 @@
+pub mod cli;
 pub mod config;
 pub mod db;
 pub mod engine;
@@ -19,11 +20,12 @@ pub struct AppState {
     pub engine: Arc<dyn engine::Engine>,
     pub sink: Arc<dyn services::bugs::BugSink>,
     pub workers: Arc<services::workers::Registry>,
+    pub pending_waiters: Arc<services::pending::Waiters>,
 }
 
 impl AppState {
     pub fn new(pool: db::Pool, config: Arc<config::Config>, engine: Arc<dyn engine::Engine>, sink: Arc<dyn services::bugs::BugSink>) -> Self {
-        Self { pool, config, bus: services::stream::Bus::default(), engine, sink, workers: Arc::new(services::workers::Registry::default()) }
+        Self { pool, config, bus: services::stream::Bus::default(), engine, sink, workers: Arc::new(services::workers::Registry::default()), pending_waiters: Arc::new(services::pending::Waiters::default()) }
     }
 }
 

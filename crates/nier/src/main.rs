@@ -11,8 +11,10 @@ async fn main() -> anyhow::Result<()> {
     match command.as_str() {
         "serve" => serve().await,
         "import" => import().await,
+        "mcp" => mcp().await,
+        "hook" => hook().await,
         _ => {
-            eprintln!("usage: nier serve | nier import");
+            eprintln!("usage: nier serve | import | mcp | hook permission");
             std::process::exit(2);
         }
     }
@@ -34,6 +36,12 @@ async fn serve() -> anyhow::Result<()> {
     nier::services::workers::spawn_sweeper(state.clone());
     let listener = tokio::net::TcpListener::bind(&state.config.http_addr).await?;
     tracing::info!(addr = %state.config.http_addr, "nier listening");
+    let internal = state.clone();
+    tokio::spawn(async move {
+        if let Err(e) = nier::internal::serve(internal).await {
+            tracing::error!(error = %e, "internal socket stopped");
+        }
+    });
     axum::serve(listener, nier::router(state)).await?;
     Ok(())
 }
@@ -42,5 +50,27 @@ async fn import() -> anyhow::Result<()> {
     let state = build_state().await?;
     let imported = nier::services::topics::import_folders(&state).await?;
     println!("imported {imported} folders");
+    Ok(())
+}
+
+async fn mcp() -> anyhow::Result<()> {
+    let caller = nier::cli::uclient::SocketCaller::from_env()?;
+    let stdin = tokio::io::BufReader::new(tokio::io::stdin());
+    nier::cli::mcp::serve(stdin, tokio::io::stdout(), &caller).await?;
+    Ok(())
+}
+
+async fn hook() -> anyhow::Result<()> {
+    use tokio::io::AsyncReadExt;
+    if std::env::args().nth(2).as_deref() != Some("permission") {
+        eprintln!("usage: nier hook permission");
+        std::process::exit(2);
+    }
+    let mut input = String::new();
+    tokio::io::stdin().read_to_string(&mut input).await?;
+    let Ok(caller) = nier::cli::uclient::SocketCaller::from_env() else { return Ok(()) };
+    if let Some(out) = nier::cli::hook::run(&input, &caller).await {
+        println!("{out}");
+    }
     Ok(())
 }

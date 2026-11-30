@@ -1,0 +1,83 @@
+use super::uclient::{InternalCaller, encode_query};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
+
+pub fn tools() -> Value {
+    json!([
+        {
+            "name": "signal",
+            "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user.",
+            "inputSchema": {"type": "object", "properties": {"verb": {"type": "string"}, "text": {"type": "string"}, "data": {"type": "object"}}, "required": ["verb", "text"]}
+        },
+        {
+            "name": "history_search",
+            "description": "Search the earlier conversation of this topic (before this session started). Returns matching lines with their sequence numbers.",
+            "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["query"]}
+        }
+    ])
+}
+
+fn text_result(text: String, is_error: bool) -> Value {
+    json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+}
+
+pub async fn call_tool(name: &str, args: &Value, caller: &dyn InternalCaller) -> Value {
+    match name {
+        "signal" => {
+            let body = json!({"verb": args.get("verb"), "text": args.get("text"), "data": args.get("data")});
+            match caller.call("POST", "/internal/button", Some(body)).await {
+                Ok((200, _)) => text_result("shown to the user".into(), false),
+                Ok((status, v)) => text_result(format!("not accepted ({status}): {}", v.get("error").and_then(Value::as_str).unwrap_or("")), true),
+                Err(e) => text_result(format!("nier is not reachable: {e}"), true),
+            }
+        }
+        "history_search" => {
+            let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+            let mut path = format!("/internal/history?q={}", encode_query(query));
+            if let Some(limit) = args.get("limit").and_then(Value::as_i64) {
+                path.push_str(&format!("&limit={limit}"));
+            }
+            match caller.call("GET", &path, None).await {
+                Ok((200, v)) => {
+                    let lines: Vec<String> = v["hits"].as_array().map(|hits| hits.iter().map(|h| format!("#{}: {}", h["seq"], h["snippet"].as_str().unwrap_or(""))).collect()).unwrap_or_default();
+                    text_result(if lines.is_empty() { "no matches".into() } else { lines.join("\n") }, false)
+                }
+                Ok((status, _)) => text_result(format!("search failed ({status})"), true),
+                Err(e) => text_result(format!("nier is not reachable: {e}"), true),
+            }
+        }
+        other => text_result(format!("unknown tool {other}"), true),
+    }
+}
+
+pub async fn handle(msg: &Value, caller: &dyn InternalCaller) -> Option<Value> {
+    let id = msg.get("id").cloned();
+    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+    let reply = |result: Value| id.clone().map(|id| json!({"jsonrpc": "2.0", "id": id, "result": result}));
+    match method {
+        "initialize" => reply(json!({
+            "protocolVersion": msg.pointer("/params/protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "nier", "version": env!("CARGO_PKG_VERSION")}
+        })),
+        "tools/list" => reply(json!({"tools": tools()})),
+        "tools/call" => {
+            let name = msg.pointer("/params/name").and_then(Value::as_str).unwrap_or("");
+            let args = msg.pointer("/params/arguments").cloned().unwrap_or(Value::Null);
+            reply(call_tool(name, &args, caller).await)
+        }
+        _ => id.map(|id| json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "unknown method"}})),
+    }
+}
+
+pub async fn serve<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(reader: R, mut writer: W, caller: &dyn InternalCaller) -> std::io::Result<()> {
+    let mut lines = reader.lines();
+    while let Some(line) = lines.next_line().await? {
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+        if let Some(out) = handle(&msg, caller).await {
+            writer.write_all(format!("{out}\n").as_bytes()).await?;
+            writer.flush().await?;
+        }
+    }
+    Ok(())
+}

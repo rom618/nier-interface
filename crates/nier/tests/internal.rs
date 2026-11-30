@@ -1,0 +1,241 @@
+mod common;
+use nier::cli::uclient::{InternalCaller, SocketCaller};
+use nier::cli::{hook, mcp};
+use nier::services::bugs::BugKind;
+use nier::services::pending::{self, AnswerIn};
+use nier::services::workers::token_hash;
+use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+struct Rig {
+    env: common::Env,
+    socket: std::path::PathBuf,
+    thread: i64,
+}
+
+async fn rig() -> Rig {
+    let env = common::env().await;
+    let thread = env.new_thread("alpha").await;
+    add_worker(&env, thread, 77, "tok-alpha").await;
+    let socket = env.state.config.socket_path.clone();
+    let state = env.state.clone();
+    let path = socket.clone();
+    tokio::spawn(async move { nier::internal::serve_at(state, &path).await.unwrap() });
+    for _ in 0..100 {
+        if socket.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Rig { env, socket, thread }
+}
+
+async fn add_worker(env: &common::Env, thread: i64, id: i64, token: &str) {
+    sqlx::query("INSERT INTO workers (id, thread_id, engine, tmux_name, token_hash, state, started, last_activity) VALUES (?, ?, 'fake', ?, ?, 'warm', 1, 1)")
+        .bind(id)
+        .bind(thread)
+        .bind(format!("nier-{id}"))
+        .bind(token_hash(token))
+        .execute(&env.state.pool)
+        .await
+        .unwrap();
+}
+
+fn caller(rig: &Rig, token: &str) -> SocketCaller {
+    SocketCaller { socket: rig.socket.clone(), token: token.into() }
+}
+
+async fn open_pending(rig: &Rig) -> Value {
+    for _ in 0..200 {
+        let (_, list) = rig.env.call("GET", "/api/pending", None).await;
+        if let Some(first) = list.as_array().and_then(|a| a.first()) {
+            return first.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no pending item appeared");
+}
+
+async fn open_pending_via_db(rig: &Rig) -> i64 {
+    for _ in 0..200 {
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM pending WHERE answered IS NULL").fetch_all(&rig.env.state.pool).await.unwrap();
+        if let Some(id) = ids.first() {
+            return *id;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no pending row appeared");
+}
+
+#[tokio::test]
+async fn socket_is_private() {
+    let rig = rig().await;
+    let mode = std::fs::metadata(&rig.socket).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    let _ = open_pending;
+}
+
+#[tokio::test]
+async fn button_valid_unknown_verb_unknown_token_and_wrong_route() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "status", "text": "compiling"}))).await.unwrap();
+    assert_eq!((s, v["shown"].as_bool()), (200, Some(true)));
+    let events = rig.env.events(rig.thread).await;
+    assert_eq!(events[0]["kind"], "button");
+    assert_eq!(events[0]["body"]["text"], "compiling");
+    let (_, list) = rig.env.call("GET", "/api/topics", None).await;
+    assert_eq!(list[0]["last_line"], "compiling");
+
+    let (s, _) = c.call("POST", "/internal/button", Some(json!({"verb": "nonsense", "text": "x"}))).await.unwrap();
+    assert_eq!(s, 400);
+    assert_eq!(rig.env.sink.count_of(BugKind::ButtonUnknown), 1);
+
+    let (s, _) = caller(&rig, "wrong").call("POST", "/internal/button", Some(json!({"verb": "status", "text": "x"}))).await.unwrap();
+    assert_eq!(s, 401);
+    assert_eq!(rig.env.sink.count_of(BugKind::ButtonFromUnknownWorker), 1);
+
+    let (s, _) = c.call("GET", "/api/topics", None).await.unwrap();
+    assert_eq!(s, 404);
+    let (s, _) = c.call("POST", "/api/pending/1/answer", Some(json!({"allow": true}))).await.unwrap();
+    assert_eq!(s, 404);
+    let (s, _) = c.call("POST", "/internal/nothing", None).await.unwrap();
+    assert_eq!(s, 404);
+}
+
+#[tokio::test]
+async fn history_is_scoped_to_the_workers_topic() {
+    let rig = rig().await;
+    let other = rig.env.new_thread("beta").await;
+    for (t, text) in [(rig.thread, "we chose sqlite for storage"), (other, "we chose postgres for storage")] {
+        nier::services::conversation::append(&rig.env.state, nier::services::conversation::Append { thread_id: t, kind: "user_text", role: "user", body: json!({"text": text}), internal: false, source_uuid: None, ts: None }).await.unwrap();
+    }
+    let c = caller(&rig, "tok-alpha");
+    let (s, v) = c.call("GET", "/internal/history?q=storage", None).await.unwrap();
+    assert_eq!(s, 200);
+    let hits = v["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0]["snippet"].as_str().unwrap().contains("sqlite"));
+    let (_, v) = c.call("GET", "/internal/history?q=postgres", None).await.unwrap();
+    assert!(v["hits"].as_array().unwrap().is_empty());
+    let (s, _) = caller(&rig, "nope").call("GET", "/internal/history?q=storage", None).await.unwrap();
+    assert_eq!(s, 401);
+}
+
+#[tokio::test]
+async fn permission_is_held_until_answered_allow_and_deny() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let held = tokio::spawn(async move { c.call("POST", "/internal/permission", Some(json!({"tool_name": "Bash", "tool_input": {"command": "ls -la"}, "session_id": "s"}))).await.unwrap() });
+    let id = open_pending_via_db(&rig).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!held.is_finished());
+    let out = pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None }, "sess").await.unwrap();
+    assert!(out.delivered);
+    let (s, v) = held.await.unwrap();
+    assert_eq!((s, v), (200, json!({"allow": true})));
+    assert!(matches!(pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None }, "sess").await, Err(nier::error::ServiceError::Conflict(_))));
+
+    let c = caller(&rig, "tok-alpha");
+    let held = tokio::spawn(async move { c.call("POST", "/internal/permission", Some(json!({"tool_name": "Bash", "tool_input": {"command": "rm x"}}))).await.unwrap() });
+    for _ in 0..200 {
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM pending WHERE answered IS NULL").fetch_all(&rig.env.state.pool).await.unwrap();
+        if let Some(id) = ids.first() {
+            pending::answer(&rig.env.state, *id, AnswerIn { allow: Some(false), choice: None, text: None }, "sess").await.unwrap();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (_, v) = held.await.unwrap();
+    assert_eq!(v["allow"], false);
+    assert!(v["message"].as_str().unwrap().contains("refused"));
+}
+
+#[tokio::test]
+async fn permission_hook_that_vanishes_is_reported_and_stays_visible() {
+    let rig = rig().await;
+    let mut stream = tokio::net::UnixStream::connect(&rig.socket).await.unwrap();
+    let body = json!({"tool_name": "Bash"}).to_string();
+    let req = format!("POST /internal/permission HTTP/1.1\r\nHost: nier\r\nX-Nier-Worker: tok-alpha\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let id = open_pending_via_db(&rig).await;
+    drop(stream);
+    for _ in 0..200 {
+        if rig.env.sink.count_of(BugKind::PermissionHookLost) == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(rig.env.sink.count_of(BugKind::PermissionHookLost), 1);
+    let views = pending::list_open(&rig.env.state).await.unwrap();
+    assert_eq!(views.len(), 1);
+    assert!(views[0].needs_you);
+    let out = pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None }, "sess").await.unwrap();
+    assert!(!out.delivered);
+}
+
+#[tokio::test]
+async fn question_button_opens_pending_and_answer_reaches_the_worker() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "question", "text": "Which db?"}))).await.unwrap();
+    assert_eq!(s, 200);
+    let id = v["pending_id"].as_i64().unwrap();
+    let out = pending::answer(&rig.env.state, id, AnswerIn { allow: None, choice: Some("sqlite".into()), text: None }, "sess").await.unwrap();
+    assert!(out.answered && out.delivered);
+    let events = rig.env.wait_events(rig.thread, 3).await;
+    assert!(events.iter().any(|e| e["kind"] == "user_text" && e["body"]["text"].as_str().unwrap().contains("sqlite")));
+    assert!(matches!(pending::answer(&rig.env.state, id, AnswerIn { allow: None, choice: None, text: None }, "s").await, Err(nier::error::ServiceError::Conflict(_))));
+}
+
+#[tokio::test]
+async fn mcp_server_talks_to_the_socket() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let input = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "signal", "arguments": {"verb": "status", "text": "from mcp"}}}),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "signal", "arguments": {"verb": "bogus", "text": "x"}}}),
+        json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "history_search", "arguments": {"query": "from mcp"}}}),
+        json!({"jsonrpc": "2.0", "id": 6, "method": "nothing"}),
+    ]
+    .iter()
+    .map(|v| v.to_string())
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (mut out_w, out_r) = tokio::io::duplex(65536);
+    mcp::serve(BufReader::new(input.as_bytes()), &mut out_w, &c).await.unwrap();
+    drop(out_w);
+    let mut lines = BufReader::new(out_r).lines();
+    let mut replies = Vec::new();
+    while let Some(l) = lines.next_line().await.unwrap() {
+        replies.push(serde_json::from_str::<Value>(&l).unwrap());
+    }
+    assert_eq!(replies.len(), 6);
+    assert_eq!(replies[0]["result"]["serverInfo"]["name"], "nier");
+    let names: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["signal", "history_search"]);
+    assert_eq!(replies[2]["result"]["isError"], false);
+    assert_eq!(replies[3]["result"]["isError"], true);
+    assert!(replies[4]["result"]["content"][0]["text"].as_str().unwrap().contains("[from] [mcp]"), "{:?}", replies[4]);
+    assert_eq!(replies[5]["error"]["code"], -32601);
+}
+
+#[tokio::test]
+async fn hook_command_prints_decision_after_answer_and_nothing_when_unreachable() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let payload = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}, "session_id": "s"}).to_string();
+    let run = tokio::spawn(async move { hook::run(&payload, &c).await });
+    let id = open_pending_via_db(&rig).await;
+    pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None }, "sess").await.unwrap();
+    let out = run.await.unwrap().unwrap();
+    assert_eq!(out["hookSpecificOutput"]["decision"]["behavior"], "allow");
+    let dead = SocketCaller { socket: rig.env.dir.path().join("none.sock"), token: "t".into() };
+    assert!(hook::run("{}", &dead).await.is_none());
+    assert!(hook::run("not json", &dead).await.is_none());
+}
