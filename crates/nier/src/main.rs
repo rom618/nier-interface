@@ -18,7 +18,7 @@ async fn main() -> anyhow::Result<()> {
 async fn serve() -> anyhow::Result<()> {
     let config = Arc::new(Config::from_env());
     let pool = db::connect(&config.db_path).await?;
-    let state = AppState { pool, config: config.clone() };
+    let state = AppState::new(pool, config.clone());
     let imported = nier::services::topics::import_folders(&state).await?;
     tracing::info!(imported, "issue folders imported");
     let listener = tokio::net::TcpListener::bind(&config.http_addr).await?;
@@ -30,7 +30,7 @@ async fn serve() -> anyhow::Result<()> {
 async fn import() -> anyhow::Result<()> {
     let config = Arc::new(Config::from_env());
     let pool = db::connect(&config.db_path).await?;
-    let state = AppState { pool, config };
+    let state = AppState::new(pool, config);
     let imported = nier::services::topics::import_folders(&state).await?;
     println!("imported {imported} folders");
     Ok(())

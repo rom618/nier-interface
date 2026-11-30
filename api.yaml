@@ -18,6 +18,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthOut'
+  /api/search:
+    get:
+      tags:
+      - http::conversation
+      operationId: search
+      parameters:
+      - name: q
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: limit
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SearchHit'
+  /api/stream:
+    get:
+      tags:
+      - http::stream
+      operationId: get
+      responses:
+        '200':
+          description: 'SSE: events named event, worker, pending, button; data is the JSON of StreamMsg'
+          content:
+            text/event-stream: {}
   /api/threads/{id}/done:
     post:
       tags:
@@ -39,6 +76,43 @@ paths:
         '404': {}
         '409':
           description: tool running
+  /api/threads/{id}/events:
+    get:
+      tags:
+      - http::conversation
+      operationId: events
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: before_seq
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      - name: limit
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventView'
+        '404': {}
   /api/threads/{id}/pause:
     post:
       tags:
@@ -128,6 +202,34 @@ components:
           - integer
           - 'null'
           format: int64
+    EventView:
+      type: object
+      required:
+      - id
+      - thread_id
+      - seq
+      - ts
+      - kind
+      - role
+      - body
+      properties:
+        body: {}
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        role:
+          type: string
+        seq:
+          type: integer
+          format: int64
+        thread_id:
+          type: integer
+          format: int64
+        ts:
+          type: integer
+          format: int64
     HealthOut:
       type: object
       required:
@@ -142,6 +244,105 @@ components:
         workers:
           type: integer
           minimum: 0
+    SearchHit:
+      type: object
+      required:
+      - event_id
+      - thread_id
+      - topic_id
+      - seq
+      - ts
+      - snippet
+      properties:
+        event_id:
+          type: integer
+          format: int64
+        seq:
+          type: integer
+          format: int64
+        snippet:
+          type: string
+        thread_id:
+          type: integer
+          format: int64
+        topic_id:
+          type: integer
+          format: int64
+        ts:
+          type: integer
+          format: int64
+    StreamMsg:
+      oneOf:
+      - type: object
+        required:
+        - thread_id
+        - event
+        - type
+        properties:
+          event:
+            $ref: '#/components/schemas/EventView'
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - event
+      - type: object
+        required:
+        - thread_id
+        - state
+        - type
+        properties:
+          state:
+            type: string
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - worker
+      - type: object
+        required:
+        - pending_id
+        - thread_id
+        - kind
+        - open
+        - type
+        properties:
+          kind:
+            type: string
+          open:
+            type: boolean
+          pending_id:
+            type: integer
+            format: int64
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - pending
+      - type: object
+        required:
+        - thread_id
+        - verb
+        - text
+        - type
+        properties:
+          text:
+            type: string
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - button
+          verb:
+            type: string
     ThreadRow:
       type: object
       required:

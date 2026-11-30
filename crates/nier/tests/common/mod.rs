@@ -17,7 +17,7 @@ pub async fn env() -> Env {
     let config = Arc::new(Config::for_dir(dir.path()));
     std::fs::create_dir_all(&config.issues_dir).unwrap();
     let pool = db::connect(&config.db_path).await.unwrap();
-    Env { state: AppState { pool, config }, dir }
+    Env { state: AppState::new(pool, config), dir }
 }
 
 impl Env {

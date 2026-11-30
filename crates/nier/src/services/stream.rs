@@ -1,0 +1,45 @@
+use crate::services::conversation::EventView;
+use serde::Serialize;
+use tokio::sync::broadcast;
+use utoipa::ToSchema;
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum StreamMsg {
+    Event { thread_id: i64, event: EventView },
+    Worker { thread_id: i64, state: String },
+    Pending { pending_id: i64, thread_id: i64, kind: String, open: bool },
+    Button { thread_id: i64, verb: String, text: String },
+}
+
+impl StreamMsg {
+    pub fn name(&self) -> &'static str {
+        match self {
+            StreamMsg::Event { .. } => "event",
+            StreamMsg::Worker { .. } => "worker",
+            StreamMsg::Pending { .. } => "pending",
+            StreamMsg::Button { .. } => "button",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Bus {
+    tx: broadcast::Sender<StreamMsg>,
+}
+
+impl Default for Bus {
+    fn default() -> Self {
+        Self { tx: broadcast::channel(1024).0 }
+    }
+}
+
+impl Bus {
+    pub fn send(&self, msg: StreamMsg) {
+        let _ = self.tx.send(msg);
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<StreamMsg> {
+        self.tx.subscribe()
+    }
+}
