@@ -3,6 +3,8 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
+use nier::engine::fake::FakeEngine;
+use nier::services::bugs::MemorySink;
 use nier::{AppState, config::Config, db};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -10,14 +12,24 @@ use tower::ServiceExt;
 pub struct Env {
     pub dir: tempfile::TempDir,
     pub state: AppState,
+    pub engine: Arc<FakeEngine>,
+    pub sink: Arc<MemorySink>,
 }
 
 pub async fn env() -> Env {
+    env_with(|_| {}).await
+}
+
+pub async fn env_with(tune: impl FnOnce(&mut Config)) -> Env {
     let dir = tempfile::tempdir().unwrap();
-    let config = Arc::new(Config::for_dir(dir.path()));
+    let mut config = Config::for_dir(dir.path());
+    tune(&mut config);
+    let config = Arc::new(config);
     std::fs::create_dir_all(&config.issues_dir).unwrap();
     let pool = db::connect(&config.db_path).await.unwrap();
-    Env { state: AppState::new(pool, config), dir }
+    let engine = Arc::new(FakeEngine::new());
+    let sink = Arc::new(MemorySink::default());
+    Env { state: AppState::new(pool, config, engine.clone(), sink.clone()), dir, engine, sink }
 }
 
 impl Env {
@@ -38,5 +50,26 @@ impl Env {
         let status = res.status();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    pub async fn new_thread(&self, name: &str) -> i64 {
+        let (_, t) = self.call("POST", "/api/topics", Some(serde_json::json!({"name": name, "kind": "task"}))).await;
+        t["threads"][0]["id"].as_i64().unwrap()
+    }
+
+    pub async fn events(&self, thread: i64) -> Vec<serde_json::Value> {
+        let (_, page) = self.call("GET", &format!("/api/threads/{thread}/events?limit=200"), None).await;
+        page.as_array().unwrap().clone()
+    }
+
+    pub async fn wait_events(&self, thread: i64, n: usize) -> Vec<serde_json::Value> {
+        for _ in 0..200 {
+            let e = self.events(thread).await;
+            if e.len() >= n {
+                return e;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("expected {n} events, have {:?}", self.events(thread).await);
     }
 }

@@ -1,21 +1,14 @@
-use axum::body::Body;
-use axum::http::Request;
-use http_body_util::BodyExt;
-use nier::{AppState, config::Config, db};
-use std::sync::Arc;
-use tower::ServiceExt;
+mod common;
+use nier::db;
 
 #[tokio::test]
-async fn health_reports_db() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = Arc::new(Config::for_dir(dir.path()));
-    let pool = db::connect(&config.db_path).await.unwrap();
-    let app = nier::router(AppState::new(pool, config));
-    let res = app.oneshot(Request::get("/api/health").body(Body::empty()).unwrap()).await.unwrap();
-    assert_eq!(res.status(), 200);
-    let body: serde_json::Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+async fn health_reports_db_and_workers() {
+    let env = common::env().await;
+    let (s, body) = env.call("GET", "/api/health", None).await;
+    assert_eq!(s, 200);
     assert_eq!(body["ok"], true);
     assert_eq!(body["db"], true);
+    assert_eq!(body["workers"], 0);
 }
 
 #[tokio::test]

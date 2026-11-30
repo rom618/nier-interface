@@ -28,3 +28,25 @@ pub async fn events(State(state): State<AppState>, Path(id): Path<i64>, Query(q)
 pub async fn search(State(state): State<AppState>, Query(q): Query<SearchQuery>) -> ServiceResult<Json<Vec<SearchHit>>> {
     Ok(Json(conversation::search(&state, &q.q, q.limit, None).await?))
 }
+
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+pub struct MessageIn {
+    pub text: String,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct MessageOut {
+    pub event_id: i64,
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/messages", params(("id" = i64, Path)), request_body = MessageIn, responses((status = 200, body = MessageOut), (status = 400, description = "empty or over 100000 bytes"), (status = 404), (status = 409, description = "thread done or paused")))]
+pub async fn post_message(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<MessageIn>) -> ServiceResult<Json<MessageOut>> {
+    let event = crate::services::workers::send_message(&state, id, &body.text).await?;
+    Ok(Json(MessageOut { event_id: event.id }))
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/interrupt", params(("id" = i64, Path)), responses((status = 200), (status = 409, description = "no worker running")))]
+pub async fn interrupt(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<serde_json::Value>> {
+    crate::services::workers::interrupt(&state, id).await?;
+    Ok(Json(serde_json::json!({"interrupted": true})))
+}

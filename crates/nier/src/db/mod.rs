@@ -1,5 +1,8 @@
+pub mod bugs;
 pub mod events;
+pub mod pending;
 pub mod topics;
+pub mod workers;
 
 use sqlx::SqlitePool;
 

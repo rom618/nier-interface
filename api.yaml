@@ -113,6 +113,51 @@ paths:
                 items:
                   $ref: '#/components/schemas/EventView'
         '404': {}
+  /api/threads/{id}/interrupt:
+    post:
+      tags:
+      - http::conversation
+      operationId: interrupt
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200': {}
+        '409':
+          description: no worker running
+  /api/threads/{id}/messages:
+    post:
+      tags:
+      - http::conversation
+      operationId: post_message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageOut'
+        '400':
+          description: empty or over 100000 bytes
+        '404': {}
+        '409':
+          description: thread done or paused
   /api/threads/{id}/pause:
     post:
       tags:
@@ -244,6 +289,21 @@ components:
         workers:
           type: integer
           minimum: 0
+    MessageIn:
+      type: object
+      required:
+      - text
+      properties:
+        text:
+          type: string
+    MessageOut:
+      type: object
+      required:
+      - event_id
+      properties:
+        event_id:
+          type: integer
+          format: int64
     SearchHit:
       type: object
       required:

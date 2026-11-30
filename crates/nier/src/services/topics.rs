@@ -113,10 +113,17 @@ pub async fn import_folders(state: &AppState) -> ServiceResult<usize> {
 
 pub async fn set_thread_state(state: &AppState, thread_id: i64, new_state: &str) -> ServiceResult<q::ThreadRow> {
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    if new_state != "active" && crate::services::workers::has_open_tool_call(state, thread_id).await {
+        return Err(ServiceError::Conflict("a tool is running".into()));
+    }
     if thread.state != new_state {
         q::set_thread_state(&state.pool, thread_id, new_state).await?;
         let topic_state = if q::count_threads_not_done(&state.pool, thread.topic_id).await? == 0 { "done" } else { "active" };
         q::set_topic_state(&state.pool, thread.topic_id, topic_state, now_ms()).await?;
+    }
+    if new_state != "active" {
+        let state = state.clone();
+        tokio::spawn(async move { crate::services::workers::retire_thread(&state, thread_id).await });
     }
     q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)
 }

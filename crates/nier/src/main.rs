@@ -1,3 +1,6 @@
+use nier::engine::claude_code::tmux::RealTmux;
+use nier::engine::claude_code::{AdapterConfig, ClaudeCodeEngine};
+use nier::services::bugs::LogSink;
 use nier::{AppState, config::Config, db};
 use std::sync::Arc;
 
@@ -9,28 +12,34 @@ async fn main() -> anyhow::Result<()> {
         "serve" => serve().await,
         "import" => import().await,
         _ => {
-            eprintln!("usage: nier serve");
+            eprintln!("usage: nier serve | nier import");
             std::process::exit(2);
         }
     }
 }
 
-async fn serve() -> anyhow::Result<()> {
+async fn build_state() -> anyhow::Result<AppState> {
     let config = Arc::new(Config::from_env());
     let pool = db::connect(&config.db_path).await?;
-    let state = AppState::new(pool, config.clone());
+    let adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), std::env::current_exe()?, config.socket_path.clone());
+    let engine = Arc::new(ClaudeCodeEngine::new(Arc::new(RealTmux), adapter));
+    Ok(AppState::new(pool, config, engine, Arc::new(LogSink)))
+}
+
+async fn serve() -> anyhow::Result<()> {
+    let state = build_state().await?;
     let imported = nier::services::topics::import_folders(&state).await?;
     tracing::info!(imported, "issue folders imported");
-    let listener = tokio::net::TcpListener::bind(&config.http_addr).await?;
-    tracing::info!(addr = %config.http_addr, "nier listening");
+    nier::services::workers::rebuild(&state).await?;
+    nier::services::workers::spawn_sweeper(state.clone());
+    let listener = tokio::net::TcpListener::bind(&state.config.http_addr).await?;
+    tracing::info!(addr = %state.config.http_addr, "nier listening");
     axum::serve(listener, nier::router(state)).await?;
     Ok(())
 }
 
 async fn import() -> anyhow::Result<()> {
-    let config = Arc::new(Config::from_env());
-    let pool = db::connect(&config.db_path).await?;
-    let state = AppState::new(pool, config);
+    let state = build_state().await?;
     let imported = nier::services::topics::import_folders(&state).await?;
     println!("imported {imported} folders");
     Ok(())

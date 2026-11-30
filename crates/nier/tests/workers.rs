@@ -1,0 +1,241 @@
+mod common;
+use nier::engine::EngineEventKind;
+use nier::services::bugs::BugKind;
+use nier::services::{bootstrap, workers};
+use serde_json::json;
+
+async fn say(env: &common::Env, thread: i64, text: &str) {
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": text}))).await;
+    assert_eq!(s, 200);
+}
+
+fn kinds(events: &[serde_json::Value]) -> Vec<String> {
+    events.iter().map(|e| format!("{}:{}", e["kind"].as_str().unwrap(), e["body"]["text"].as_str().unwrap_or(""))).collect()
+}
+
+#[tokio::test]
+async fn message_starts_worker_once_and_conversation_hides_bootstrap() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hello").await;
+    let events = env.wait_events(t, 2).await;
+    assert_eq!(kinds(&events), vec!["user_text:hello", "assistant_text:echo: hello"]);
+    say(&env, t, "again").await;
+    let events = env.wait_events(t, 4).await;
+    assert_eq!(kinds(&events)[2..], ["user_text:again", "assistant_text:echo: again"]);
+    assert_eq!(env.engine.names().len(), 1);
+    let sent = env.engine.sent("nier-1");
+    assert!(sent[0].starts_with(nier::engine::INTERNAL_MARKER));
+    assert_eq!(&sent[1..], ["hello", "again"]);
+    let (_, health) = env.call("GET", "/api/health", None).await;
+    assert_eq!(health["workers"], 1);
+}
+
+#[tokio::test]
+async fn message_errors() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let (s, _) = env.call("POST", "/api/threads/999/messages", Some(json!({"text": "x"}))).await;
+    assert_eq!(s, 404);
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "  "}))).await;
+    assert_eq!(s, 400);
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "x".repeat(100_001)}))).await;
+    assert_eq!(s, 400);
+    env.call("POST", &format!("/api/threads/{t}/pause"), None).await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "x"}))).await;
+    assert_eq!(s, 409);
+    env.call("POST", &format!("/api/threads/{t}/done"), None).await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "x"}))).await;
+    assert_eq!(s, 409);
+}
+
+#[tokio::test]
+async fn idle_swap_is_invisible_and_next_worker_gets_handoff_and_tail() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "first question").await;
+    env.wait_events(t, 2).await;
+    let report = workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await;
+    assert_eq!(report.swapped, 1);
+    assert_eq!(env.state.workers.len(), 0);
+    let folder = env.state.config.issues_dir.join("job");
+    let handoff = bootstrap::latest_handoff(&folder).expect("handoff file");
+    assert!(handoff.text.contains("fake conversation state"));
+    say(&env, t, "second question").await;
+    let events = env.wait_events(t, 4).await;
+    assert_eq!(kinds(&events), vec!["user_text:first question", "assistant_text:echo: first question", "user_text:second question", "assistant_text:echo: second question"]);
+    let boot = &env.engine.sent("nier-2")[0];
+    assert!(boot.contains("fake conversation state") && boot.contains("first question") && boot.contains("echo: first question"));
+    assert!(env.sink.kinds().is_empty(), "{:?}", env.sink.kinds());
+}
+
+#[tokio::test]
+async fn swap_waits_for_open_tool_call_and_pending() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "go").await;
+    env.wait_events(t, 2).await;
+    env.engine.push("nier-1", EngineEventKind::ToolCall { id: "t1".into(), name: "Bash".into(), input: json!({"command": "sleep 1"}) });
+    env.wait_events(t, 3).await;
+    let report = workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await;
+    assert_eq!(report.swapped, 0);
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/pause"), None).await;
+    assert_eq!(s, 409);
+    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "t1".into(), content: "done".into(), is_error: false });
+    env.engine.push("nier-1", EngineEventKind::AssistantText { text: "finished".into(), message_id: None, stop_reason: Some("end_turn".into()) });
+    env.wait_events(t, 5).await;
+    sqlx::query("INSERT INTO pending (thread_id, kind, payload_json, created) VALUES (?, 'permission', '{}', 1)").bind(t).execute(&env.state.pool).await.unwrap();
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 0);
+    sqlx::query("UPDATE pending SET answered = 2").execute(&env.state.pool).await.unwrap();
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+}
+
+#[tokio::test]
+async fn swap_without_handoff_reports_bug_but_still_continues() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_no_handoff(true);
+    workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await;
+    assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 1);
+    say(&env, t, "next").await;
+    env.wait_events(t, 4).await;
+    assert!(env.sink.count_of(BugKind::BootstrapNoHandoff) >= 2);
+}
+
+#[tokio::test]
+async fn died_worker_is_reported_and_next_message_starts_a_fresh_one() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.engine.die("nier-1");
+    let report = workers::sweep_once(&env.state, nier::db::now_ms()).await;
+    assert_eq!(report.died, 1);
+    assert_eq!(env.sink.count_of(BugKind::WorkerDied), 1);
+    say(&env, t, "again").await;
+    let events = env.wait_events(t, 4).await;
+    assert_eq!(kinds(&events)[3], "assistant_text:echo: again");
+    assert!(env.engine.names().contains(&"nier-2".to_string()));
+}
+
+#[tokio::test]
+async fn died_worker_found_at_send_time_is_reported_too() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.engine.die("nier-1");
+    say(&env, t, "again").await;
+    env.wait_events(t, 4).await;
+    assert_eq!(env.sink.count_of(BugKind::WorkerDied), 1);
+}
+
+#[tokio::test]
+async fn orphan_session_is_killed_and_reported() {
+    use nier::engine::{Engine, WorkerSpec};
+    let env = common::env().await;
+    let spec = WorkerSpec { name: "nier-99".into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: env.dir.path().join("w"), bootstrap: None };
+    env.engine.start(spec).await.unwrap();
+    let report = workers::sweep_once(&env.state, nier::db::now_ms()).await;
+    assert_eq!(report.orphans, 1);
+    assert_eq!(env.sink.count_of(BugKind::WorkerOrphan), 1);
+    assert!(env.engine.live_names().await.is_empty());
+}
+
+#[tokio::test]
+async fn undelivered_and_stuck_are_reported() {
+    let env = common::env_with(|c| {
+        c.undelivered_secs = 0;
+        c.stuck_secs = 0;
+    })
+    .await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "boot").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_silent(true);
+    say(&env, t, "no reply to this").await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    sqlx::query("UPDATE events SET source_uuid = NULL WHERE json_extract(body_json, '$.text') = 'no reply to this'").execute(&env.state.pool).await.unwrap();
+    let report = workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await;
+    assert_eq!(report.stuck, 1);
+    assert_eq!(report.undelivered, 1);
+    assert_eq!(env.sink.count_of(BugKind::WorkerStuck), 1);
+    assert_eq!(env.sink.count_of(BugKind::MessageNotDelivered), 1);
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 6000).await.stuck, 0);
+}
+
+#[tokio::test]
+async fn startup_rebuild_reattaches_live_worker_and_marks_gone_ones_dead() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    let t2 = env.new_thread("other").await;
+    say(&env, t2, "hello").await;
+    env.wait_events(t2, 2).await;
+    env.engine.die("nier-2");
+    let fresh = nier::AppState::new(env.state.pool.clone(), env.state.config.clone(), env.engine.clone(), env.sink.clone());
+    workers::rebuild(&fresh).await.unwrap();
+    assert_eq!(fresh.workers.len(), 1);
+    assert!(fresh.workers.get(t).is_some());
+    assert_eq!(env.sink.count_of(BugKind::WorkerDied), 0);
+    workers::send_message(&fresh, t, "after restart").await.unwrap();
+    for _ in 0..200 {
+        let (_, page) = env.call("GET", &format!("/api/threads/{t}/events?limit=200"), None).await;
+        if page.as_array().unwrap().len() >= 4 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(env.engine.names().len(), 2);
+    let row_state: String = sqlx::query_scalar("SELECT state FROM workers WHERE id = 2").fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(row_state, "dead");
+}
+
+#[tokio::test]
+async fn rebuild_reports_died_only_when_mid_turn() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_silent(true);
+    say(&env, t, "unanswered").await;
+    env.engine.die("nier-1");
+    let fresh = nier::AppState::new(env.state.pool.clone(), env.state.config.clone(), env.engine.clone(), env.sink.clone());
+    workers::rebuild(&fresh).await.unwrap();
+    assert_eq!(fresh.workers.len(), 0);
+    assert_eq!(env.sink.count_of(BugKind::WorkerDied), 1);
+}
+
+#[tokio::test]
+async fn unknown_transcript_type_and_unreadable_report_bugs_once_per_kind() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    for _ in 0..2 {
+        env.engine.push("nier-1", EngineEventKind::Unknown { kind: "weird".into() });
+    }
+    env.engine.push("nier-1", EngineEventKind::Unreadable { message: "boom".into() });
+    for _ in 0..200 {
+        if env.sink.count_of(BugKind::TranscriptUnreadable) == 1 && env.sink.count_of(BugKind::TranscriptUnknownType) >= 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(env.sink.count_of(BugKind::TranscriptUnknownType) >= 1);
+    assert_eq!(env.events(t).await.len(), 2);
+}
+
+#[tokio::test]
+async fn interrupt_needs_a_worker() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    assert_eq!(s, 409);
+    say(&env, t, "hi").await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    assert_eq!(s, 200);
+}

@@ -1,0 +1,576 @@
+use crate::AppState;
+use crate::db::events as events_q;
+use crate::db::workers::{self as q, InsertOutcome};
+use crate::db::{now_ms, pending as pending_q, topics as topics_q};
+use crate::engine::{EngineError, EngineEvent, EngineEventKind, INTERNAL_MARKER, WorkerHandle, WorkerSpec};
+use crate::error::{ServiceError, ServiceResult};
+use crate::services::bootstrap::{self, HandoffState, TailItem};
+use crate::services::bugs::{self, BugKind};
+use crate::services::conversation::{self, Append, EventView, MAX_MESSAGE_BYTES};
+use crate::services::stream::StreamMsg;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const MAX_TOOL_RESULT_BYTES: usize = 20_000;
+
+#[derive(Default)]
+pub struct InternalTracker {
+    active: bool,
+}
+
+impl InternalTracker {
+    pub fn observe(&mut self, kind: &EngineEventKind) -> bool {
+        if let EngineEventKind::UserText { text } = kind
+            && text.starts_with(INTERNAL_MARKER)
+        {
+            self.active = true;
+            return true;
+        }
+        if !self.active {
+            return false;
+        }
+        if let EngineEventKind::AssistantText { stop_reason, .. } = kind
+            && stop_reason.as_deref() != Some("tool_use")
+        {
+            self.active = false;
+        }
+        true
+    }
+}
+
+pub struct Status {
+    pub working: bool,
+    pub open_tools: HashSet<String>,
+    pub last_activity: i64,
+    pub last_growth: i64,
+    pub tracker: InternalTracker,
+    pub stopping: bool,
+    pub stuck_reported: bool,
+    pub session_saved: bool,
+}
+
+pub struct Running {
+    pub worker_id: i64,
+    pub thread_id: i64,
+    pub handle: WorkerHandle,
+    pub status: Mutex<Status>,
+}
+
+impl Running {
+    fn new(worker_id: i64, thread_id: i64, handle: WorkerHandle, now: i64, session_saved: bool) -> Arc<Self> {
+        Arc::new(Self {
+            worker_id,
+            thread_id,
+            handle,
+            status: Mutex::new(Status {
+                working: false,
+                open_tools: HashSet::new(),
+                last_activity: now,
+                last_growth: now,
+                tracker: InternalTracker::default(),
+                stopping: false,
+                stuck_reported: false,
+                session_saved,
+            }),
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Registry {
+    running: Mutex<HashMap<i64, Arc<Running>>>,
+    start_lock: tokio::sync::Mutex<()>,
+}
+
+impl Registry {
+    pub fn get(&self, thread_id: i64) -> Option<Arc<Running>> {
+        self.running.lock().unwrap().get(&thread_id).cloned()
+    }
+
+    pub fn all(&self) -> Vec<Arc<Running>> {
+        self.running.lock().unwrap().values().cloned().collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.running.lock().unwrap().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn insert(&self, r: Arc<Running>) {
+        self.running.lock().unwrap().insert(r.thread_id, r);
+    }
+
+    fn remove(&self, r: &Running) {
+        let mut map = self.running.lock().unwrap();
+        if map.get(&r.thread_id).is_some_and(|x| x.worker_id == r.worker_id) {
+            map.remove(&r.thread_id);
+        }
+    }
+}
+
+pub fn token_hash(token: &str) -> String {
+    hex::encode(Sha256::digest(token.as_bytes()))
+}
+
+fn new_token() -> String {
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).expect("os randomness");
+    hex::encode(bytes)
+}
+
+fn broadcast_state(state: &AppState, thread_id: i64, s: &str) {
+    state.bus.send(StreamMsg::Worker { thread_id, state: s.to_string() });
+}
+
+fn clip(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n[cut]", &text[..end])
+}
+
+pub fn count(state: &AppState) -> usize {
+    state.workers.len()
+}
+
+pub async fn has_open_tool_call(state: &AppState, thread_id: i64) -> bool {
+    state.workers.get(thread_id).is_some_and(|r| !r.status.lock().unwrap().open_tools.is_empty())
+}
+
+async fn tail_for(state: &AppState, thread_id: i64) -> ServiceResult<Vec<TailItem>> {
+    let rows = events_q::last_visible(&state.pool, thread_id, 20).await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| {
+            let body: Value = serde_json::from_str(&r.body_json).unwrap_or(Value::Null);
+            match r.kind.as_str() {
+                "user_text" | "assistant_text" => Some(TailItem { role: r.role, text: body.get("text").and_then(Value::as_str).unwrap_or("").to_string() }),
+                "tool_call" => Some(TailItem { role: "tool".into(), text: body.get("name").and_then(Value::as_str).unwrap_or("tool").to_string() }),
+                _ => None,
+            }
+        })
+        .collect())
+}
+
+async fn mark_dead(state: &AppState, r: &Running) {
+    if let Err(e) = q::set_state(&state.pool, r.worker_id, "dead").await {
+        tracing::error!(error = %e, "worker state write failed");
+    }
+    state.workers.remove(r);
+    broadcast_state(state, r.thread_id, "dead");
+}
+
+pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Running>> {
+    let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    match thread.state.as_str() {
+        "done" => return Err(ServiceError::Conflict("thread is done".into())),
+        "paused" => return Err(ServiceError::Conflict("thread is paused".into())),
+        _ => {}
+    }
+    let waited = std::time::Instant::now();
+    while state.workers.get(thread_id).is_some_and(|r| r.status.lock().unwrap().stopping) {
+        if waited.elapsed() > Duration::from_secs(300) {
+            return Err(ServiceError::Conflict("worker swap did not finish".into()));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let _guard = state.workers.start_lock.lock().await;
+    if let Some(running) = state.workers.get(thread_id) {
+        if state.engine.alive(&running.handle).await {
+            return Ok(running);
+        }
+        let was_warm = q::get(&state.pool, running.worker_id).await?.is_some_and(|w| w.state == "warm");
+        mark_dead(state, &running).await;
+        if was_warm {
+            bugs::report(state, BugKind::WorkerDied, None, &format!("worker {} of thread {thread_id} is gone", running.worker_id)).await;
+        }
+    }
+    if let Some(row) = q::live_for_thread(&state.pool, thread_id).await? {
+        let handle = WorkerHandle { name: row.tmux_name.clone() };
+        if state.engine.alive(&handle).await {
+            bugs::report(state, BugKind::TwoWorkersOneThread, None, &format!("worker row {} alive but not tracked", row.id)).await;
+            return Err(ServiceError::Conflict("a worker for this thread is not tracked".into()));
+        }
+        q::set_state(&state.pool, row.id, "dead").await?;
+    }
+    start_worker(state, &thread).await
+}
+
+async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> ServiceResult<Arc<Running>> {
+    let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let folder = std::path::PathBuf::from(&topic.folder);
+    let had_previous = q::count_for_thread(&state.pool, thread.id).await? > 0;
+    let tail = tail_for(state, thread.id).await?;
+    let handoff = bootstrap::latest_handoff(&folder);
+    if let Some(h) = &handoff {
+        let last_ts = events_q::last_visible_ts(&state.pool, thread.id).await?;
+        if bootstrap::is_stale(h.modified_ms, last_ts) {
+            bugs::report(state, BugKind::HandoffStale, None, &format!("handoff {} is older than the last visible event", h.path.display())).await;
+        }
+    } else if had_previous && !tail.is_empty() {
+        bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("thread {} restarted without a handoff file", thread.id)).await;
+    }
+    let handoff_state = match handoff {
+        Some(h) => HandoffState::Present { text: h.text },
+        None => HandoffState::Missing,
+    };
+    let text = bootstrap::build(&handoff_state, &tail);
+
+    let token = new_token();
+    let now = now_ms();
+    let worker_id = match q::insert(&state.pool, thread.id, &topic.engine, &token_hash(&token), now).await? {
+        InsertOutcome::Inserted(id) => id,
+        InsertOutcome::LiveWorkerExists => {
+            bugs::report(state, BugKind::TwoWorkersOneThread, None, &format!("second worker requested for thread {}", thread.id)).await;
+            return Err(ServiceError::Conflict("thread already has a worker".into()));
+        }
+    };
+    let name = format!("nier-{worker_id}");
+    let spec = WorkerSpec {
+        name: name.clone(),
+        cwd: folder,
+        model: state.config.default_model.clone(),
+        perm_mode: topic.perm_mode.clone(),
+        env: vec![("NIER_WORKER_TOKEN".into(), token)],
+        settings_dir: state.config.workers_dir.join(worker_id.to_string()),
+        bootstrap: Some(text),
+    };
+    let handle = match state.engine.start(spec).await {
+        Ok(h) => h,
+        Err(e) => {
+            q::set_state(&state.pool, worker_id, "dead").await?;
+            return Err(ServiceError::Internal(format!("worker did not start: {e}")));
+        }
+    };
+    let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
+    let running = Running::new(worker_id, thread.id, handle.clone(), now, false);
+    state.workers.insert(running.clone());
+    q::set_state(&state.pool, worker_id, "warm").await?;
+    save_session(state, &running).await;
+    spawn_pump(state.clone(), running.clone(), rx);
+    broadcast_state(state, thread.id, "warm");
+    Ok(running)
+}
+
+async fn save_session(state: &AppState, running: &Running) {
+    if running.status.lock().unwrap().session_saved {
+        return;
+    }
+    if let Some(session) = state.engine.session_id(&running.handle).await {
+        if q::set_session(&state.pool, running.worker_id, &session).await.is_ok() {
+            running.status.lock().unwrap().session_saved = true;
+        }
+    }
+}
+
+fn spawn_pump(state: AppState, running: Arc<Running>, mut rx: tokio::sync::mpsc::Receiver<EngineEvent>) {
+    tokio::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            handle_event(&state, &running, event).await;
+        }
+    });
+}
+
+struct Observed {
+    internal: bool,
+    working_changed: Option<bool>,
+}
+
+fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
+    let mut s = running.status.lock().unwrap();
+    let internal = s.tracker.observe(kind);
+    let before = s.working;
+    s.last_activity = now;
+    s.last_growth = now;
+    match kind {
+        EngineEventKind::UserText { .. } => {
+            s.working = true;
+            s.stuck_reported = false;
+        }
+        EngineEventKind::AssistantText { stop_reason, .. } if stop_reason.as_deref() != Some("tool_use") => s.working = false,
+        EngineEventKind::ToolCall { id, .. } => {
+            s.open_tools.insert(id.clone());
+            s.working = true;
+        }
+        EngineEventKind::ToolResult { tool_use_id, .. } => {
+            s.open_tools.remove(tool_use_id);
+        }
+        _ => {}
+    }
+    Observed { internal, working_changed: (s.working != before).then_some(s.working) }
+}
+
+async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
+    let now = now_ms();
+    let observed = observe(running, &event.kind, now);
+    let thread_id = running.thread_id;
+    let uuid = event.uuid.clone();
+    let appended = match &event.kind {
+        EngineEventKind::Unknown { kind } => {
+            bugs::report(state, BugKind::TranscriptUnknownType, Some(kind), &format!("transcript line type {kind} is not known")).await;
+            None
+        }
+        EngineEventKind::Unreadable { message } => {
+            bugs::report(state, BugKind::TranscriptUnreadable, None, message).await;
+            None
+        }
+        EngineEventKind::UserText { text } => {
+            let claimed = match (&uuid, observed.internal) {
+                (Some(u), false) => conversation::claim_echo(state, thread_id, text, u).await.ok().flatten().is_some(),
+                _ => false,
+            };
+            if claimed {
+                None
+            } else {
+                Some(Append { thread_id, kind: "user_text", role: "user", body: json!({"text": text}), internal: observed.internal, source_uuid: uuid, ts: event.ts })
+            }
+        }
+        EngineEventKind::AssistantText { text, message_id, .. } => {
+            Some(Append { thread_id, kind: "assistant_text", role: "assistant", body: json!({"text": text, "message_id": message_id}), internal: observed.internal, source_uuid: uuid, ts: event.ts })
+        }
+        EngineEventKind::ToolCall { id, name, input } => Some(Append { thread_id, kind: "tool_call", role: "assistant", body: json!({"id": id, "name": name, "input": input}), internal: observed.internal, source_uuid: uuid, ts: event.ts }),
+        EngineEventKind::ToolResult { tool_use_id, content, is_error } => Some(Append {
+            thread_id,
+            kind: "tool_result",
+            role: "tool",
+            body: json!({"tool_use_id": tool_use_id, "content": clip(content, MAX_TOOL_RESULT_BYTES), "is_error": is_error}),
+            internal: observed.internal,
+            source_uuid: uuid,
+            ts: event.ts,
+        }),
+        EngineEventKind::Usage { model, input, cache_write, cache_read, output, message_id } => Some(Append {
+            thread_id,
+            kind: "usage",
+            role: "assistant",
+            body: json!({"model": model, "input": input, "cache_write": cache_write, "cache_read": cache_read, "output": output, "message_id": message_id}),
+            internal: true,
+            source_uuid: uuid,
+            ts: event.ts,
+        }),
+    };
+    if let Some(a) = appended
+        && let Err(e) = conversation::append(state, a).await
+    {
+        bugs::report(state, BugKind::DbWriteFailed, None, &format!("event write failed: {e}")).await;
+    }
+    if let Err(e) = q::touch(&state.pool, running.worker_id, now).await {
+        tracing::error!(error = %e, "worker activity write failed");
+    }
+    if let Some(working) = observed.working_changed {
+        broadcast_state(state, thread_id, if working { "working" } else { "warm" });
+    }
+    save_session(state, running).await;
+}
+
+pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<EventView> {
+    if text.trim().is_empty() {
+        return Err(ServiceError::BadRequest("text is empty".into()));
+    }
+    if text.len() > MAX_MESSAGE_BYTES {
+        return Err(ServiceError::BadRequest("text is longer than 100000 bytes".into()));
+    }
+    let running = ensure(state, thread_id).await?;
+    let event = conversation::append(
+        state,
+        Append { thread_id, kind: "user_text", role: "user", body: json!({"text": text}), internal: false, source_uuid: None, ts: None },
+    )
+    .await?
+    .ok_or_else(|| ServiceError::Internal("message event was not stored".into()))?;
+    {
+        let mut s = running.status.lock().unwrap();
+        let now = now_ms();
+        s.working = true;
+        s.last_activity = now;
+        s.last_growth = now;
+        s.stuck_reported = false;
+    }
+    broadcast_state(state, thread_id, "working");
+    state.engine.send(&running.handle, text).await.map_err(|e| ServiceError::Internal(format!("message not sent: {e}")))?;
+    Ok(event)
+}
+
+pub async fn interrupt(state: &AppState, thread_id: i64) -> ServiceResult<()> {
+    let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict("no worker is running".into()))?;
+    state.engine.interrupt(&running.handle).await.map_err(|e| ServiceError::Internal(e.to_string()))
+}
+
+pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {
+    {
+        let mut s = running.status.lock().unwrap();
+        if s.working || !s.open_tools.is_empty() || s.stopping {
+            return false;
+        }
+        s.stopping = true;
+    }
+    if pending_q::count_open_for_thread(&state.pool, running.thread_id).await.unwrap_or(1) > 0 {
+        running.status.lock().unwrap().stopping = false;
+        return false;
+    }
+    let _ = q::set_state(&state.pool, running.worker_id, "stopping").await;
+    broadcast_state(state, running.thread_id, "stopping");
+    let folder = match topics_q::get_thread(&state.pool, running.thread_id).await {
+        Ok(Some(t)) => topics_q::get_topic(&state.pool, t.topic_id).await.ok().flatten().map(|t| std::path::PathBuf::from(t.folder)),
+        _ => None,
+    };
+    if let Some(folder) = folder {
+        let path = bootstrap::handoff_dir(&folder).join(format!("handoff-{}.md", now_ms()));
+        match state.engine.request_handoff(&running.handle, &path).await {
+            Ok(()) => {}
+            Err(EngineError::HandoffMissing) => {
+                bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} produced no handoff file", running.thread_id)).await;
+            }
+            Err(e) => tracing::warn!(error = %e, "handoff request failed"),
+        }
+    }
+    let _ = state.engine.stop(&running.handle).await;
+    mark_dead(state, running).await;
+    broadcast_state(state, running.thread_id, "cold");
+    true
+}
+
+pub async fn retire_thread(state: &AppState, thread_id: i64) {
+    if let Some(running) = state.workers.get(thread_id) {
+        swap(state, &running).await;
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct SweepReport {
+    pub died: usize,
+    pub orphans: usize,
+    pub stuck: usize,
+    pub undelivered: usize,
+    pub swapped: usize,
+}
+
+pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
+    let mut report = SweepReport::default();
+    for running in state.workers.all() {
+        if running.status.lock().unwrap().stopping {
+            continue;
+        }
+        if !state.engine.alive(&running.handle).await {
+            let was_warm = q::get(&state.pool, running.worker_id).await.ok().flatten().is_some_and(|w| w.state == "warm");
+            mark_dead(state, &running).await;
+            if was_warm {
+                bugs::report(state, BugKind::WorkerDied, None, &format!("worker {} of thread {} is gone", running.worker_id, running.thread_id)).await;
+            }
+            report.died += 1;
+            continue;
+        }
+        let stuck = {
+            let mut s = running.status.lock().unwrap();
+            let stuck = s.working && !s.stuck_reported && now - s.last_growth >= state.config.stuck_secs * 1000;
+            if stuck {
+                s.stuck_reported = true;
+            }
+            stuck
+        };
+        if stuck {
+            bugs::report(state, BugKind::WorkerStuck, None, &format!("thread {} works without transcript growth", running.thread_id)).await;
+            report.stuck += 1;
+        }
+        let cutoff = now - state.config.undelivered_secs * 1000;
+        if events_q::count_undelivered(&state.pool, running.thread_id, cutoff).await.unwrap_or(0) > 0 {
+            bugs::report(state, BugKind::MessageNotDelivered, None, &format!("a message of thread {} has no echo in the transcript", running.thread_id)).await;
+            report.undelivered += 1;
+        }
+    }
+    let live = q::all_live(&state.pool).await.unwrap_or_default();
+    for name in state.engine.live_names().await {
+        if !live.iter().any(|w| w.tmux_name == name) {
+            bugs::report(state, BugKind::WorkerOrphan, None, &format!("tmux session {name} has no worker row")).await;
+            let _ = state.engine.kill(&name).await;
+            report.orphans += 1;
+        }
+    }
+    for running in state.workers.all() {
+        let idle = now - running.status.lock().unwrap().last_activity >= state.config.idle_swap_secs * 1000;
+        if idle && swap(state, &running).await {
+            report.swapped += 1;
+        }
+    }
+    report
+}
+
+pub fn spawn_sweeper(state: AppState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(30));
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            sweep_once(&state, now_ms()).await;
+        }
+    })
+}
+
+pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
+    for row in q::all_live(&state.pool).await? {
+        let handle = WorkerHandle { name: row.tmux_name.clone() };
+        let thread = topics_q::get_thread(&state.pool, row.thread_id).await?;
+        let topic = match &thread {
+            Some(t) => topics_q::get_topic(&state.pool, t.topic_id).await?,
+            None => None,
+        };
+        let alive = state.engine.alive(&handle).await;
+        let (Some(topic), true) = (topic, alive) else {
+            let mid_turn = matches!(events_q::last_event_kind(&state.pool, row.thread_id).await?.as_deref(), Some("user_text" | "tool_call" | "tool_result"));
+            q::set_state(&state.pool, row.id, "dead").await?;
+            if mid_turn {
+                bugs::report(state, BugKind::WorkerDied, None, &format!("worker {} was mid-turn when nier restarted and is gone", row.id)).await;
+            }
+            continue;
+        };
+        let cwd = std::path::PathBuf::from(&topic.folder);
+        let handle = state.engine.attach(&row.tmux_name, &cwd, row.session_id.as_deref()).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
+        let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
+        let running = Running::new(row.id, row.thread_id, handle, now_ms(), row.session_id.is_some());
+        state.workers.insert(running.clone());
+        q::set_state(&state.pool, row.id, "warm").await?;
+        spawn_pump(state.clone(), running, rx);
+        broadcast_state(state, row.thread_id, "warm");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn user(text: &str) -> EngineEventKind {
+        EngineEventKind::UserText { text: text.into() }
+    }
+
+    fn assistant(stop: Option<&str>) -> EngineEventKind {
+        EngineEventKind::AssistantText { text: "x".into(), message_id: None, stop_reason: stop.map(String::from) }
+    }
+
+    #[test]
+    fn internal_turn_spans_marker_to_end_of_assistant_turn() {
+        let mut t = InternalTracker::default();
+        assert!(!t.observe(&user("hello")));
+        assert!(t.observe(&user(&format!("{INTERNAL_MARKER} bootstrap"))));
+        assert!(t.observe(&assistant(Some("tool_use"))));
+        assert!(t.observe(&EngineEventKind::ToolCall { id: "1".into(), name: "Write".into(), input: Value::Null }));
+        assert!(t.observe(&assistant(Some("end_turn"))));
+        assert!(!t.observe(&assistant(Some("end_turn"))));
+        assert!(!t.observe(&user("real")));
+    }
+
+    #[test]
+    fn token_hash_is_stable_hex() {
+        assert_eq!(token_hash("a"), token_hash("a"));
+        assert_ne!(token_hash("a"), token_hash("b"));
+        assert_eq!(token_hash("a").len(), 64);
+    }
+}

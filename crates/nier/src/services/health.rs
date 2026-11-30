@@ -9,5 +9,5 @@ pub struct Health {
 
 pub async fn check(state: &AppState) -> Health {
     let db_ok = db::ping(&state.pool).await;
-    Health { ok: db_ok, workers: 0, db: db_ok }
+    Health { ok: db_ok, workers: state.workers.len(), db: db_ok }
 }
