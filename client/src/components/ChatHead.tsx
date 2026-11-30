@@ -112,7 +112,7 @@ export function ChatHead() {
         <span className="amb" id="todoB">
           {bn || ""}
         </span>
-        <span id="todoL">{ln ? `${bn ? "· " : ""}${ln}` : ""}</span>
+        <span id="todoL">{ln ? `${bn ? "\u00b7 " : ""}${ln}` : ""}</span>
       </Chip>
       <button className="quiet" id="done" onClick={() => void toggleDone()}>
         {done ? "Reopen" : "Done"}

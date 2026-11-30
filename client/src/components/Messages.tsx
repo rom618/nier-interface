@@ -12,7 +12,7 @@ function ToolRow({ line, open, onToggle, detail }: { line: ToolLine; open: boole
   return (
     <li className={shown ? "open" : ""}>
       <button className="trl" onClick={onToggle}>
-        <span className="tg">{r ? r.ok ? <span className="okc">&#10003;</span> : <span className="bad">&#10005;</span> : <i className="spin" />}</span>
+        <span className="tg">{r ? r.ok ? <span className="okc">{"\u2713"}</span> : <span className="bad">{"\u2715"}</span> : <i className="spin" />}</span>
         <span className="tnm">{line.call.name}</span>
         <span className="targ">{line.call.arg}</span>
         <span className="tres">{r?.res ?? ""}</span>
@@ -60,7 +60,7 @@ function FlowBlock({ block, thread }: { block: Extract<Block, { type: "flow" }>;
     return (
       <div className="fl" data-fid={block.itemId}>
         <div className="fh bad">
-          <span className="bad">&#10005;</span> {block.line} <span className="fst">{st}</span>
+          <span className="bad">{"\u2715"}</span> {block.line} <span className="fst">{st}</span>
         </div>
         <pre className="out bad">{block.log.slice(-3).join("\n")}</pre>
       </div>
@@ -71,7 +71,7 @@ function FlowBlock({ block, thread }: { block: Extract<Block, { type: "flow" }>;
       <div className="fl" data-fid={block.itemId}>
         <details className="logd" open={detail || undefined} key={String(detail)}>
           <summary>
-            <span className="okc">&#10003;</span> {block.line} <span className="fst">{st}</span>
+            <span className="okc">{"\u2713"}</span> {block.line} <span className="fst">{st}</span>
           </summary>
           <pre>{block.log.join("\n")}</pre>
         </details>
@@ -81,7 +81,7 @@ function FlowBlock({ block, thread }: { block: Extract<Block, { type: "flow" }>;
   return (
     <div className="fl" data-fid={block.itemId}>
       <div className="fh">
-        <span className="okc">&#10003;</span> {block.line} <span className="fst">{st}</span>
+        <span className="okc">{"\u2713"}</span> {block.line} <span className="fst">{st}</span>
         {st === "pending" && <LinkBtn onClick={() => void undoFlow(block.itemId, thread)}>Undo</LinkBtn>}
       </div>
     </div>
@@ -110,7 +110,7 @@ export function ActivityBlock({ activity, now }: { activity: Activity; now: numb
           return (
             <li key={t.id} className={open ? "open" : ""}>
               <button className="trl" onClick={() => setExp((e) => ({ ...e, [t.id]: !e[t.id] }))}>
-                <span className="tg">{t.running ? <i className="spin" /> : <span className="okc">&#10003;</span>}</span>
+                <span className="tg">{t.running ? <i className="spin" /> : <span className="okc">{"\u2713"}</span>}</span>
                 <span className="tnm">{t.name}</span>
                 <span className="targ">{t.arg}</span>
                 <span className="tres">{t.background ? "in background" : t.res}</span>

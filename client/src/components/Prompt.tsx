@@ -77,7 +77,7 @@ export function Prompt() {
               {isAnswered(t, form) && (
                 <>
                   {" "}
-                  <span className="okc">&#10003;</span>
+                  <span className="okc">{"\u2713"}</span>
                 </>
               )}
             </button>

@@ -1,0 +1,45 @@
+# Nier client
+
+Desktop client (Tauri 2 around a React + TypeScript + Vite front-end) for the Nier backend.
+The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): tokens in
+`src/tokens.css`, mockup styles ported to `src/app.css`, components in `src/components/`.
+
+## Build, run, test
+
+- `npm install`, then `npm run check` (types), `npm test` (vitest, pure logic and adapters),
+  `npm run lint:colors` (no raw hex in `.tsx`), `npm run build` (type check, then `dist/`).
+- Browser development against the fake server: `npm run fake` (port 7341, `FAKE_AUTO=0` stops
+  the scripted working agent), then `VITE_API_TARGET=http://127.0.0.1:7341 npm run dev`. Against
+  the real backend: `nier serve`, then `npm run dev` (proxies `/api` to 127.0.0.1:7340).
+- `npm run e2e`: Playwright at 1440x900 and 393x852 against `dist/` served by the fake server
+  (it builds first). Scenarios carry their plan ids (`UC-nier-1`, `2`, `4`, `6`).
+- Screenshots for visual checks: `npx tsx dev/shots.ts /tmp/shots` (fake server running).
+- Desktop app: `npm run tauri build` (needs webkit2gtk-4.1) or `npm run tauri dev`. The app talks
+  to `http://127.0.0.1:7340` through the Tauri HTTP plugin (no CORS) and sends the token of
+  `$XDG_STATE_HOME/nier/client-token` (default `~/.local/state/nier/client-token`, read by the
+  `client_token` command) as the header `X-Nier-Client`.
+
+## Architecture
+
+- `src/api/`: `client.ts` (routes of `api.yaml`), `stream.ts` (SSE over fetch, reconnect),
+  `adapt.ts` (wire shapes to the client model), `pending-routes.ts` (routes the plan names that
+  are not in `api.yaml` yet: items, slots, usage, stats, activity, sub-agents, tasks, files, mode,
+  engine, workers snapshot).
+- `src/logic/`: pure, unit-tested rules (keys, slot assignment, prompt form, batching outbox,
+  event grouping, triage, thread state derivation).
+- `src/store/`: one store (`store.ts`), `actions.ts` (every write and the stream handler).
+- `src/components/`: one component per element, screens compose them; `src/keyboard.ts` is the
+  single global key handler.
+- `dev/fake-server.ts`: serves the same API with scripted data, a simulated working agent with
+  sub-agents, and `/dev/*` hooks for tests.
+
+## Conventions
+
+- Colors, sizes, fonts only through tokens (`src/tokens.css`); both themes pass the mockup's
+  contrast choices. Source Sans 3 is bundled (`@fontsource`), nothing loads from the network.
+- Thread state (needs you, working, your turn, idle) is derived on the client from open pending
+  items, the worker state of the stream and a "turn" flag set when a worker stops working.
+- A selected answer is never sent at once: blocking answers go with "Send answers", others wait in
+  the outbox and go with the next message or "Send now".
+- Wire shapes of `api.yaml` win over the plan; anything the client needs that `api.yaml` lacks is
+  declared only in `src/api/pending-routes.ts` and `src/api/types.ts` extension kinds.

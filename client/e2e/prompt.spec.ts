@@ -9,7 +9,7 @@ test.describe("blocking prompt", () => {
     await page.getByRole("tab", { name: "Permission" }).click();
     await expect(page.locator("#prompt .cmd")).toHaveText(CMD);
     await page.getByRole("radio", { name: "Allow", exact: true }).click();
-    await expect(page.locator("#prompt .ptab", { hasText: "Permission" })).toContainText("✓");
+    await expect(page.locator("#prompt .ptab", { hasText: "Permission" })).toContainText("\u2713");
     await page.getByRole("tab", { name: "Review" }).click();
     await expect(page.locator(".rvr", { hasText: "Restart the timer" })).toContainText("Allowed once");
     await page.getByRole("button", { name: /Send answers \(1\)/ }).click();
@@ -42,9 +42,9 @@ test.describe("blocking prompt", () => {
   test("Other needs text before it counts as answered", async ({ page }) => {
     await start(page);
     await page.getByRole("radio", { name: "Other" }).click();
-    await expect(page.locator("#prompt .ptab").first()).not.toContainText("✓");
+    await expect(page.locator("#prompt .ptab").first()).not.toContainText("\u2713");
     await page.locator(".pfin").fill("noon");
-    await expect(page.locator("#prompt .ptab").first()).toContainText("✓");
+    await expect(page.locator("#prompt .ptab").first()).toContainText("\u2713");
   });
 
   test("prompt keys: arrows move, Space selects, Right goes on, Ctrl+Enter sends", async ({ page, isMobile }) => {

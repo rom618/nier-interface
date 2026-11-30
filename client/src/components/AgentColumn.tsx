@@ -129,7 +129,7 @@ export function AgentView() {
               <div className="tr1" key={i}>
                 <button className="trl" data-tx={i} onClick={() => setExp((e) => ({ ...e, [i]: !e[i] }))}>
                   <span className="tg">
-                    {i === steps.length - 1 && a.state === "running" ? <i className="spin" /> : <span className="okc">&#10003;</span>}
+                    {i === steps.length - 1 && a.state === "running" ? <i className="spin" /> : <span className="okc">{"\u2713"}</span>}
                   </span>
                   <span className="tnm">{x.tool}</span>
                   <span className="targ">{x.arg}</span>

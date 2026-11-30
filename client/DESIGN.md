@@ -1,0 +1,19 @@
+# Design
+
+Tokens live in `src/tokens.css` (light, dark via `prefers-color-scheme` or `data-theme`).
+
+- Palette by role: `--bg`, `--surface`, `--surface-2`, `--text`, `--text-muted`, `--border`,
+  `--accent` (ink), `--accent-text`, `--attn` (amber: needs you), `--ok`, `--warn`, `--danger`
+  (red only for failures), model colors `--m-opus`, `--m-sonnet`, `--m-haiku`.
+- Type: `--font-body` (Source Sans 3), `--font-mono`, sizes `--text-s`, `--text-m`, `--text-l`.
+- Space `--space-1` to `--space-6`, radius `--radius-s` and `--radius-m`, shadows `--shadow-2`,
+  tap target `--tap` (44 px).
+
+Components (`src/components/`): `Primitives` (Btn, LinkBtn, IconBtn, Chip, Chev, Ind, MenuWrap,
+Modal), `Icon`, `Header`, `SlotBar`, `UsageMeter`, `ChatScreen`, `ChatHead`, `Messages` (blocks and
+live activity), `Composer` (slash, @ files, shell mode, recall), `Prompt` (select, review, send),
+`ItemRow` (rail and later rows), `Rail`, `LaterList`, `AgentColumn` (list and transcript view),
+`Switcher`, `Triage`, `Help`, `SmallModals` (history, rewind, tasks), `Stats`.
+
+One layout switch at 768 px: header slots and usage bars on desktop, slot bar at the bottom and a
+usage strip on top on the phone; the rail becomes a bottom sheet and sub-agents a full screen.

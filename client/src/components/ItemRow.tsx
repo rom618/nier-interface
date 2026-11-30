@@ -142,7 +142,7 @@ function ClosedRow({ item }: { item: Item }) {
   return (
     <li className={`ri closed${f.fail ? " blk" : ""}`} data-id={item.id}>
       <div className="rr">
-        <span className="ki">{f.fail ? <span className="bad">&#10005;</span> : <span className="okc">&#10003;</span>}</span>
+        <span className="ki">{f.fail ? <span className="bad">{"\u2715"}</span> : <span className="okc">{"\u2713"}</span>}</span>
         <span className={`rtx${f.fail ? " bad" : ""}`}>{f.line}</span>
         <span className="age">{f.fail ? "" : "sent"}</span>
       </div>

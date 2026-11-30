@@ -96,7 +96,7 @@ export function Tasks() {
           {lines && lines.length ? (
             lines.map((x, i) => (
               <div key={i} className={`tkr ${x.state}`}>
-                {x.state === "run" ? <Ind mark="working" /> : x.state === "done" ? <Ind mark="ok" /> : <span className="ind">&#9675;</span>}
+                {x.state === "run" ? <Ind mark="working" /> : x.state === "done" ? <Ind mark="ok" /> : <span className="ind">{"\u25cb"}</span>}
                 <span>{x.text}</span>
               </div>
             ))
