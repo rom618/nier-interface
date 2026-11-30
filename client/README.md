@@ -22,9 +22,8 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
 ## Architecture
 
 - `src/api/`: `client.ts` (routes of `api.yaml`), `stream.ts` (SSE over fetch, reconnect),
-  `adapt.ts` (wire shapes to the client model), `pending-routes.ts` (routes the plan names that
-  are not in `api.yaml` yet: items, slots, usage, stats, activity, sub-agents, tasks, files, mode,
-  engine, workers snapshot).
+  `adapt.ts` (wire shapes to the client model), `pending-routes.ts` (only routes the plan names
+  that `api.yaml` still lacks: agent task list, background command).
 - `src/logic/`: pure, unit-tested rules (keys, slot assignment, prompt form, batching outbox,
   event grouping, triage, thread state derivation).
 - `src/store/`: one store (`store.ts`), `actions.ts` (every write and the stream handler).
@@ -37,9 +36,11 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
 
 - Colors, sizes, fonts only through tokens (`src/tokens.css`); both themes pass the mockup's
   contrast choices. Source Sans 3 is bundled (`@fontsource`), nothing loads from the network.
-- Thread state (needs you, working, your turn, idle) is derived on the client from open pending
-  items, the worker state of the stream and a "turn" flag set when a worker stops working.
-- A selected answer is never sent at once: blocking answers go with "Send answers", others wait in
-  the outbox and go with the next message or "Send now".
+- Thread state (needs you, working, your turn, idle) is derived on the client from open blocking
+  items, the worker state of the stream and the turn flag of `GET /api/workers`.
+- Live activity (verb, elapsed, tools) is derived from the thread's events and its worker state;
+  tokens are not available from the API yet.
+- A selected answer is never sent at once: blocking answers go with "Send answers"; others are
+  selected on the server (outbox) and go with the next message or "Send now".
 - Wire shapes of `api.yaml` win over the plan; anything the client needs that `api.yaml` lacks is
   declared only in `src/api/pending-routes.ts` and `src/api/types.ts` extension kinds.
