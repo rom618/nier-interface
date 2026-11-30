@@ -15,6 +15,8 @@ pub enum EngineError {
     Failed(String),
     #[error("no such worker: {0}")]
     NoWorker(String),
+    #[error("worker produced no transcript (trust dialog or crash)")]
+    StartBlocked,
     #[error("handoff file was not written")]
     HandoffMissing,
 }

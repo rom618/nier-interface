@@ -80,7 +80,7 @@ pub async fn append(state: &AppState, a: Append) -> ServiceResult<Option<EventVi
 }
 
 pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str) -> ServiceResult<Option<i64>> {
-    Ok(q::claim_unconfirmed_user_text(&state.pool, thread_id, text, uuid).await?)
+    Ok(q::claim_unconfirmed_user_text(&state.pool, thread_id, text.trim(), uuid).await?)
 }
 
 pub async fn page(state: &AppState, thread_id: i64, before_seq: Option<i64>, limit: Option<i64>) -> ServiceResult<Vec<EventView>> {

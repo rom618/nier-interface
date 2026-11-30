@@ -28,6 +28,26 @@ fn spec(dir: &std::path::Path, bootstrap: Option<&str>) -> WorkerSpec {
     }
 }
 
+fn transcript_soon(dir: &std::path::Path, spec: &WorkerSpec) {
+    let project = nier::engine::claude_code::transcript::project_dir(&dir.join("projects"), &spec.cwd);
+    std::fs::create_dir_all(&project).unwrap();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        std::fs::write(project.join("sess-x.jsonl"), "{\"type\":\"mode\"}\n").unwrap();
+    });
+}
+
+#[tokio::test]
+async fn start_without_transcript_is_blocked_and_nothing_is_pasted() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
+    let err = engine.start(spec(dir.path(), Some("[nier-internal] boot"))).await.unwrap_err();
+    assert!(matches!(err, nier::engine::EngineError::StartBlocked));
+    assert!(tmux.calls().iter().all(|c| c.args[0] != "load-buffer" && c.args[0] != "paste-buffer" && c.args[0] != "send-keys"));
+    assert!(tmux.sessions().is_empty());
+}
+
 #[tokio::test]
 async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
     let dir = tempfile::tempdir().unwrap();
@@ -85,7 +105,9 @@ async fn send_only_pastes_then_enter_and_interrupt_is_escape() {
     let dir = tempfile::tempdir().unwrap();
     let tmux = Arc::new(FakeTmux::default());
     let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
-    let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+    let sp = spec(dir.path(), None);
+    transcript_soon(dir.path(), &sp);
+    let handle = engine.start(sp).await.unwrap();
     engine.send(&handle, "q").await.unwrap();
     engine.interrupt(&handle).await.unwrap();
     let keys: Vec<Vec<String>> = tmux.calls().into_iter().filter(|c| c.args[0] == "send-keys").map(|c| c.args).collect();
@@ -100,7 +122,9 @@ async fn alive_stop_and_orphan_listing() {
     let dir = tempfile::tempdir().unwrap();
     let tmux = Arc::new(FakeTmux::default());
     let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
-    let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+    let sp = spec(dir.path(), None);
+    transcript_soon(dir.path(), &sp);
+    let handle = engine.start(sp).await.unwrap();
     tmux.add_session("other-thing");
     assert!(engine.alive(&handle).await);
     assert_eq!(engine.live_names().await, vec!["nier-7".to_string()]);
@@ -114,7 +138,9 @@ async fn handoff_waits_for_file_or_fails() {
     let dir = tempfile::tempdir().unwrap();
     let tmux = Arc::new(FakeTmux::default());
     let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
-    let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+    let sp = spec(dir.path(), None);
+    transcript_soon(dir.path(), &sp);
+    let handle = engine.start(sp).await.unwrap();
     let path = dir.path().join("handoffs/h1.md");
     let p2 = path.clone();
     let writer = tokio::spawn(async move {

@@ -240,3 +240,18 @@ async fn interrupt_needs_a_worker() {
     let (s, _) = env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
     assert_eq!(s, 200);
 }
+
+#[tokio::test]
+async fn pasted_user_message_is_shown_once_and_internal_turns_stay_hidden() {
+    use nier::engine::EngineEventKind as K;
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.engine.set_silent(true);
+    say(&env, t, "my words").await;
+    env.engine.push("nier-1", K::UserText { text: format!("{} handoff", nier::engine::INTERNAL_MARKER) });
+    env.engine.push("nier-1", K::AssistantText { text: "saved".into(), message_id: None, stop_reason: None });
+    env.engine.push("nier-1", K::UserText { text: "next real".into() });
+    env.engine.push("nier-1", K::AssistantText { text: "visible reply".into(), message_id: None, stop_reason: None });
+    let events = env.wait_events(t, 3).await;
+    assert_eq!(kinds(&events), vec!["user_text:my words", "user_text:next real", "assistant_text:visible reply"]);
+}

@@ -17,6 +17,7 @@ pub struct FakeEngine {
     counter: AtomicU64,
     silent: std::sync::atomic::AtomicBool,
     no_handoff: std::sync::atomic::AtomicBool,
+    block_start: std::sync::atomic::AtomicBool,
 }
 
 impl FakeEngine {
@@ -30,6 +31,10 @@ impl FakeEngine {
 
     pub fn set_no_handoff(&self, v: bool) {
         self.no_handoff.store(v, Ordering::SeqCst);
+    }
+
+    pub fn set_block_start(&self, v: bool) {
+        self.block_start.store(v, Ordering::SeqCst);
     }
 
     fn next_uuid(&self) -> String {
@@ -77,6 +82,9 @@ impl FakeEngine {
 #[async_trait]
 impl Engine for FakeEngine {
     async fn start(&self, spec: WorkerSpec) -> EngineResult<WorkerHandle> {
+        if self.block_start.load(Ordering::SeqCst) {
+            return Err(EngineError::StartBlocked);
+        }
         let (tx, rx) = mpsc::channel(256);
         let name = spec.name.clone();
         let bootstrap = spec.bootstrap.clone();

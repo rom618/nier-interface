@@ -32,7 +32,7 @@ impl AdapterConfig {
             socket,
             poll: Duration::from_millis(250),
             paste_delay: Duration::from_millis(120),
-            ready_wait: Duration::from_secs(20),
+            ready_wait: Duration::from_secs(45),
             discover_wait: Duration::from_secs(300),
             stop_grace: Duration::from_secs(8),
             handoff_wait: Duration::from_secs(180),
@@ -85,6 +85,16 @@ fn jsonl_files(dir: &Path) -> HashSet<PathBuf> {
 impl ClaudeCodeEngine {
     pub fn new(tmux: Arc<dyn TmuxRunner>, cfg: AdapterConfig) -> Self {
         Self { tmux, cfg, workers: Mutex::new(HashMap::new()) }
+    }
+
+    async fn stop_now(&self, handle: &WorkerHandle) -> EngineResult<()> {
+        self.kill(&handle.name).await?;
+        if let Some(rt) = self.workers.lock().unwrap().remove(&handle.name)
+            && let Some(task) = rt.task.lock().unwrap().take()
+        {
+            task.abort();
+        }
+        Ok(())
     }
 
     fn rt(&self, handle: &WorkerHandle) -> EngineResult<Arc<WorkerRt>> {
@@ -192,6 +202,10 @@ impl Engine for ClaudeCodeEngine {
             tokio::time::sleep(self.cfg.poll).await;
         }
         let handle = WorkerHandle { name: spec.name.clone() };
+        if rt.session_id.lock().unwrap().is_none() {
+            let _ = self.stop_now(&handle).await;
+            return Err(EngineError::StartBlocked);
+        }
         if let Some(text) = &spec.bootstrap
             && let Err(e) = self.paste(&spec.name, text).await
         {
@@ -248,13 +262,7 @@ impl Engine for ClaudeCodeEngine {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
         }
-        self.kill(&handle.name).await?;
-        if let Some(rt) = self.workers.lock().unwrap().remove(&handle.name)
-            && let Some(task) = rt.task.lock().unwrap().take()
-        {
-            task.abort();
-        }
-        Ok(())
+        self.stop_now(handle).await
     }
 
     async fn alive(&self, handle: &WorkerHandle) -> bool {

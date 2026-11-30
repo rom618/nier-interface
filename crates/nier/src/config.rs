@@ -33,14 +33,15 @@ impl Config {
         let home = home();
         let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir());
         let data = home.join(".local/share/nier");
+        let db_path = env_path("NIER_DB", || data.join("nier.db"));
         Self {
-            db_path: env_path("NIER_DB", || data.join("nier.db")),
+            db_path: db_path.clone(),
             http_addr: std::env::var("NIER_HTTP").unwrap_or_else(|_| "127.0.0.1:7340".into()),
             socket_path: env_path("NIER_SOCKET", || runtime.join("nier/nier.sock")),
             issues_dir: env_path("NIER_ISSUES", || home.join("claude/issues")),
             client_token_path: env_path("NIER_CLIENT_TOKEN", || home.join(".local/state/nier/client-token")),
             claude_projects_dir: env_path("NIER_CLAUDE_PROJECTS", || home.join(".claude/projects")),
-            workers_dir: env_path("NIER_WORKERS_DIR", || data.join("workers")),
+            workers_dir: env_path("NIER_WORKERS_DIR", || db_path.parent().map(|p| p.join("workers")).unwrap_or_else(|| data.join("workers"))),
             dsn_path: env_path("NIER_CIEL_DSN", || home.join(".config/nier/ciel-dsn")),
             ciel_url: std::env::var("NIER_CIEL_URL").unwrap_or_else(|_| "https://ciel.wuling.dev".into()),
             signin_user: std::env::var("NIER_SIGNIN_USER").unwrap_or_else(|_| "rom".into()),

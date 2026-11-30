@@ -131,3 +131,16 @@ async fn failed_message_write_is_reported() {
     assert_eq!(s, 500);
     assert_eq!(env.sink.count_of(BugKind::DbWriteFailed), 1);
 }
+
+#[tokio::test]
+async fn blocked_start_reports_bug_and_marks_worker_dead() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.engine.set_block_start(true);
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    assert_eq!(s, 500);
+    assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 1);
+    let state: String = sqlx::query_scalar("SELECT state FROM workers WHERE thread_id = ?").bind(t).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(state, "dead");
+    assert!(env.state.workers.is_empty());
+}

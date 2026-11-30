@@ -23,21 +23,11 @@ pub struct InternalTracker {
 
 impl InternalTracker {
     pub fn observe(&mut self, kind: &EngineEventKind) -> bool {
-        if let EngineEventKind::UserText { text } = kind
-            && text.starts_with(INTERNAL_MARKER)
-        {
-            self.active = true;
-            return true;
+        if let EngineEventKind::UserText { text } = kind {
+            self.active = text.trim_start().starts_with(INTERNAL_MARKER);
+            return self.active;
         }
-        if !self.active {
-            return false;
-        }
-        if let EngineEventKind::AssistantText { stop_reason, .. } = kind
-            && stop_reason.as_deref() != Some("tool_use")
-        {
-            self.active = false;
-        }
-        true
+        self.active
     }
 }
 
@@ -249,6 +239,9 @@ async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> Service
         Ok(h) => h,
         Err(e) => {
             q::set_state(&state.pool, worker_id, "dead").await?;
+            if matches!(e, EngineError::StartBlocked) {
+                bugs::report(state, BugKind::WorkerStartBlocked, None, &format!("worker {worker_id} of thread {} wrote no transcript (trust dialog?)", thread.id)).await;
+            }
             return Err(ServiceError::Internal(format!("worker did not start: {e}")));
         }
     };
@@ -563,15 +556,17 @@ mod tests {
     }
 
     #[test]
-    fn internal_turn_spans_marker_to_end_of_assistant_turn() {
+    fn internal_turn_spans_marker_line_to_next_real_user_line() {
         let mut t = InternalTracker::default();
         assert!(!t.observe(&user("hello")));
-        assert!(t.observe(&user(&format!("{INTERNAL_MARKER} bootstrap"))));
-        assert!(t.observe(&assistant(Some("tool_use"))));
-        assert!(t.observe(&EngineEventKind::ToolCall { id: "1".into(), name: "Write".into(), input: Value::Null }));
+        assert!(t.observe(&user(&format!("\n{INTERNAL_MARKER} bootstrap"))));
         assert!(t.observe(&assistant(Some("end_turn"))));
-        assert!(!t.observe(&assistant(Some("end_turn"))));
+        assert!(t.observe(&assistant(None)));
+        assert!(t.observe(&EngineEventKind::ToolCall { id: "1".into(), name: "Write".into(), input: Value::Null }));
         assert!(!t.observe(&user("real")));
+        assert!(!t.observe(&assistant(Some("end_turn"))));
+        assert!(t.observe(&user(&format!("{INTERNAL_MARKER} handoff"))));
+        assert!(t.observe(&assistant(None)));
     }
 
     #[test]

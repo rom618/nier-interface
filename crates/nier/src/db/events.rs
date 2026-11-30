@@ -103,7 +103,7 @@ pub async fn last_visible_ts(pool: &Pool, thread_id: i64) -> Result<Option<i64>,
 pub async fn claim_unconfirmed_user_text(pool: &Pool, thread_id: i64, text: &str, uuid: &str) -> Result<Option<i64>, DbError> {
     let id: Option<i64> = sqlx::query_scalar(
         "SELECT id FROM events WHERE thread_id = ? AND kind = 'user_text' AND internal = 0 AND source_uuid IS NULL
-         AND json_extract(body_json, '$.text') = ? ORDER BY seq LIMIT 1",
+         AND trim(json_extract(body_json, '$.text'), ' ' || char(9) || char(10) || char(13)) = ? ORDER BY seq LIMIT 1",
     )
     .bind(thread_id)
     .bind(text)

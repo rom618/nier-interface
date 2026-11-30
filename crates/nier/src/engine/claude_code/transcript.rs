@@ -57,6 +57,15 @@ pub fn parse_timestamp_ms(s: &str) -> Option<i64> {
     Some(((days_from_civil(y, mo, d) * 24 + h) * 60 + mi) * 60_000 + sec * 1000 + ms)
 }
 
+pub fn unwrap_pasted(text: &str) -> String {
+    let mut out = text.to_string();
+    while let Some(start) = out.find("<pasted_content") {
+        let Some(end) = out[start..].find('>') else { break };
+        out.replace_range(start..start + end + 1, "");
+    }
+    out.replace("</pasted_content>", "").trim().to_string()
+}
+
 fn flatten_content(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -107,7 +116,7 @@ impl Parser {
         }
         let content = v.pointer("/message/content").unwrap_or(&Value::Null);
         match content {
-            Value::String(text) => vec![EngineEvent::new(uuid.map(str::to_string), EngineEventKind::UserText { text: text.clone() })],
+            Value::String(text) => vec![EngineEvent::new(uuid.map(str::to_string), EngineEventKind::UserText { text: unwrap_pasted(text) })],
             Value::Array(parts) => {
                 let mut out = Vec::new();
                 let mut texts = Vec::new();
@@ -134,7 +143,7 @@ impl Parser {
                     }
                 }
                 if !texts.is_empty() {
-                    out.insert(0, EngineEvent::new(uuid.map(str::to_string), EngineEventKind::UserText { text: texts.join("\n") }));
+                    out.insert(0, EngineEvent::new(uuid.map(str::to_string), EngineEventKind::UserText { text: unwrap_pasted(&texts.join("\n")) }));
                 }
                 out
             }
@@ -247,6 +256,17 @@ mod tests {
         assert_eq!(e[0].ts, Some(1_795_946_400_250));
         let e = p.parse_line(&json!({"type": "user", "uuid": "u2", "message": {"content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]}}).to_string());
         assert_eq!(e[0].kind, EngineEventKind::UserText { text: "a\nb".into() });
+    }
+
+    #[test]
+    fn pasted_content_wrapper_is_removed() {
+        let mut p = Parser::new();
+        let wrapped = "\n\n<pasted_content id=\"abc\">\nline one\nline two\n</pasted_content>\n";
+        let e = p.parse_line(&json!({"type": "user", "uuid": "u1", "message": {"content": wrapped}}).to_string());
+        assert_eq!(e[0].kind, EngineEventKind::UserText { text: "line one\nline two".into() });
+        let e = p.parse_line(&json!({"type": "user", "uuid": "u2", "message": {"content": [{"type": "text", "text": wrapped}]}}).to_string());
+        assert_eq!(e[0].kind, EngineEventKind::UserText { text: "line one\nline two".into() });
+        assert_eq!(unwrap_pasted("plain"), "plain");
     }
 
     #[test]
