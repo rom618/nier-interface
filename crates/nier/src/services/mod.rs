@@ -7,6 +7,7 @@ pub mod conversation;
 pub mod health;
 pub mod topic_ops;
 pub mod topics;
+pub mod dev;
 pub mod items;
 pub mod live;
 pub mod pending;

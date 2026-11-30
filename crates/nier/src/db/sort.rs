@@ -20,23 +20,40 @@ pub struct ProposalRow {
 #[derive(Clone, Debug, Serialize, FromRow, ToSchema)]
 pub struct RunRow {
     pub id: i64,
-    pub topic_id: i64,
+    pub topic_id: Option<i64>,
     pub state: String,
     pub folders: i64,
     pub created: i64,
     pub finished: Option<i64>,
+    pub kind: String,
 }
 
-pub async fn insert_run(pool: &Pool, topic_id: i64, folders: i64, now: i64) -> Result<i64, DbError> {
-    Ok(sqlx::query("INSERT INTO sort_runs (topic_id, folders, created) VALUES (?, ?, ?)").bind(topic_id).bind(folders).bind(now).execute(pool).await?.last_insert_rowid())
+pub async fn insert_run(pool: &Pool, topic_id: Option<i64>, folders: i64, kind: &str, now: i64) -> Result<i64, DbError> {
+    Ok(sqlx::query("INSERT INTO sort_runs (topic_id, folders, kind, created) VALUES (?, ?, ?, ?)").bind(topic_id).bind(folders).bind(kind).bind(now).execute(pool).await?.last_insert_rowid())
+}
+
+pub async fn last_run_of_kind(pool: &Pool, kind: &str) -> Result<Option<RunRow>, DbError> {
+    sqlx::query_as("SELECT id, topic_id, state, folders, created, finished, kind FROM sort_runs WHERE kind = ? ORDER BY id DESC LIMIT 1").bind(kind).fetch_optional(pool).await
+}
+
+pub async fn last_accepted_ms(pool: &Pool) -> Result<i64, DbError> {
+    Ok(sqlx::query_scalar::<_, Option<i64>>("SELECT MAX(decided) FROM sort_proposals WHERE state = 'accepted'").fetch_one(pool).await?.unwrap_or(0))
+}
+
+pub async fn topics_with_proposals(pool: &Pool) -> Result<Vec<i64>, DbError> {
+    sqlx::query_scalar("SELECT DISTINCT topic_id FROM sort_proposals").fetch_all(pool).await
+}
+
+pub async fn has_proposal(pool: &Pool, topic_id: i64, action: &str, target: Option<&str>) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sort_proposals WHERE topic_id = ? AND action = ? AND COALESCE(target, '') = COALESCE(?, '')").bind(topic_id).bind(action).bind(target).fetch_one(pool).await? > 0)
 }
 
 pub async fn run_of_topic(pool: &Pool, topic_id: i64) -> Result<Option<RunRow>, DbError> {
-    sqlx::query_as("SELECT id, topic_id, state, folders, created, finished FROM sort_runs WHERE topic_id = ? ORDER BY id DESC LIMIT 1").bind(topic_id).fetch_optional(pool).await
+    sqlx::query_as("SELECT id, topic_id, state, folders, created, finished, kind FROM sort_runs WHERE topic_id = ? ORDER BY id DESC LIMIT 1").bind(topic_id).fetch_optional(pool).await
 }
 
 pub async fn runs(pool: &Pool) -> Result<Vec<RunRow>, DbError> {
-    sqlx::query_as("SELECT id, topic_id, state, folders, created, finished FROM sort_runs ORDER BY id DESC LIMIT 20").fetch_all(pool).await
+    sqlx::query_as("SELECT id, topic_id, state, folders, created, finished, kind FROM sort_runs ORDER BY id DESC LIMIT 20").fetch_all(pool).await
 }
 
 pub async fn finish_run(pool: &Pool, id: i64, state: &str, now: i64) -> Result<(), DbError> {

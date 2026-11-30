@@ -7,6 +7,24 @@ info:
     identifier: MIT
   version: 0.1.0
 paths:
+  /api/dev/root-test:
+    post:
+      tags:
+      - http::dev
+      operationId: root_test
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RootTestIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemView'
+        '404': {}
   /api/health:
     get:
       tags:
@@ -365,6 +383,19 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/RunRow'
+  /api/sort/weekly:
+    post:
+      tags:
+      - http::sort
+      operationId: weekly
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WeeklyReport'
+        '409':
+          description: a worker run is still running
   /api/stats:
     get:
       tags:
@@ -1267,14 +1298,21 @@ components:
             - integer
             - 'null'
             format: int64
+    RootTestIn:
+      type: object
+      required:
+      - topic
+      properties:
+        topic:
+          type: string
     RunRow:
       type: object
       required:
       - id
-      - topic_id
       - state
       - folders
       - created
+      - kind
       properties:
         created:
           type: integer
@@ -1290,10 +1328,14 @@ components:
         id:
           type: integer
           format: int64
+        kind:
+          type: string
         state:
           type: string
         topic_id:
-          type: integer
+          type:
+          - integer
+          - 'null'
           format: int64
     RunView:
       type: object
@@ -1817,6 +1859,32 @@ components:
           format: int64
         ts:
           type: integer
+          format: int64
+    WeeklyReport:
+      type: object
+      required:
+      - archive
+      - merges
+      - new_folders
+      properties:
+        archive:
+          type: integer
+          minimum: 0
+        merges:
+          type: integer
+          minimum: 0
+        new_folders:
+          type: integer
+          minimum: 0
+        run_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        worker_run:
+          type:
+          - integer
+          - 'null'
           format: int64
     WorkerSnapshot:
       type: object

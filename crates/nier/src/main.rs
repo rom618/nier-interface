@@ -15,6 +15,7 @@ async fn main() -> anyhow::Result<()> {
         "mcp" => mcp().await,
         "hook" => hook().await,
         "sort" => sort().await,
+        "dev" => dev().await,
         _ => {
             eprintln!("usage: nier serve | import | mcp | hook permission");
             std::process::exit(2);
@@ -50,6 +51,9 @@ async fn serve() -> anyhow::Result<()> {
     nier::services::workers::rebuild(&state).await?;
     nier::services::workers::spawn_sweeper(state.clone());
     nier::services::warming::spawn_warmer(state.clone());
+    if state.config.sort_weekly {
+        nier::services::sort::spawn_weekly(state.clone());
+    }
     nier::services::subagents::spawn_watcher(state.clone());
     let todo_state = state.clone();
     tokio::spawn(async move {
@@ -111,6 +115,24 @@ async fn sort() -> anyhow::Result<()> {
     let token = std::fs::read_to_string(&config.client_token_path)?;
     let _ = rustls::crypto::ring::default_provider().install_default();
     let res = reqwest::Client::new().post(format!("http://{}/api/sort/propose", config.http_addr)).header("x-nier-client", token.trim()).send().await?;
+    let status = res.status();
+    println!("{status} {}", res.text().await?);
+    if !status.is_success() {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+async fn dev() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let (Some("root-test"), Some(topic)) = (args.get(2).map(String::as_str), args.get(3)) else {
+        eprintln!("usage: nier dev root-test <topic>");
+        std::process::exit(2);
+    };
+    let config = Config::from_env();
+    let token = std::fs::read_to_string(&config.client_token_path)?;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let res = reqwest::Client::new().post(format!("http://{}/api/dev/root-test", config.http_addr)).header("x-nier-client", token.trim()).json(&serde_json::json!({"topic": topic})).send().await?;
     let status = res.status();
     println!("{status} {}", res.text().await?);
     if !status.is_success() {

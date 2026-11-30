@@ -17,6 +17,11 @@ pub async fn propose(State(state): State<AppState>) -> ServiceResult<Json<RunRow
     Ok(Json(sort::propose(&state).await?))
 }
 
+#[utoipa::path(post, path = "/api/sort/weekly", responses((status = 200, body = sort::WeeklyReport), (status = 409, description = "a worker run is still running")))]
+pub async fn weekly(State(state): State<AppState>) -> ServiceResult<Json<sort::WeeklyReport>> {
+    Ok(Json(sort::weekly(&state, crate::db::now_ms()).await?))
+}
+
 #[utoipa::path(get, path = "/api/sort/runs", responses((status = 200, body = Vec<RunRow>)))]
 pub async fn runs(State(state): State<AppState>) -> ServiceResult<Json<Vec<RunRow>>> {
     Ok(Json(sort::runs(&state).await?))

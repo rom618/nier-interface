@@ -131,14 +131,14 @@ pub fn folder_input(state: &AppState, topic: &TopicRow) -> Value {
     })
 }
 
-pub async fn build_inputs(state: &AppState, dir: &Path, skip_topic: i64) -> ServiceResult<usize> {
+pub async fn build_inputs(state: &AppState, dir: &Path, skip_topic: i64, only: Option<&std::collections::HashSet<i64>>) -> ServiceResult<usize> {
     let inputs = dir.join("inputs");
     std::fs::create_dir_all(&inputs).map_err(|e| ServiceError::Internal(format!("inputs dir: {e}")))?;
     let mut index = Vec::new();
     let mut all = topics_q::list_topics(&state.pool).await?;
     all.sort_by(|a, b| a.name.cmp(&b.name));
     for topic in all {
-        if topic.id == skip_topic || topic.state == "archived" {
+        if topic.id == skip_topic || topic.state == "archived" || only.is_some_and(|o| !o.contains(&topic.id)) {
             continue;
         }
         let slug = folder_slug(&topic.name);
@@ -167,14 +167,18 @@ pub fn prompt(count: usize) -> String {
 }
 
 pub async fn propose(state: &AppState) -> ServiceResult<RunRow> {
+    propose_for(state, None, "full").await
+}
+
+pub async fn propose_for(state: &AppState, only: Option<&std::collections::HashSet<i64>>, kind: &str) -> ServiceResult<RunRow> {
     if let Some(running) = q::runs(&state.pool).await?.into_iter().find(|r| r.state == "running") {
         return Err(ServiceError::Conflict(format!("sort run {} is still running", running.id)));
     }
     let name = format!("sort-{}", now_ms());
     let view = crate::services::topics::create(state, &name, TopicKind::Task, None).await?;
     topics_q::set_model(&state.pool, view.topic.id, &state.config.sort_model).await?;
-    let count = build_inputs(state, std::path::Path::new(&view.topic.folder), view.topic.id).await?;
-    let run_id = q::insert_run(&state.pool, view.topic.id, count as i64, now_ms()).await?;
+    let count = build_inputs(state, std::path::Path::new(&view.topic.folder), view.topic.id, only).await?;
+    let run_id = q::insert_run(&state.pool, Some(view.topic.id), count as i64, kind, now_ms()).await?;
     let thread_id = view.threads[0].thread.id;
     if let Err(e) = workers::send_message(state, thread_id, &prompt(count)).await {
         q::finish_run(&state.pool, run_id, "failed", now_ms()).await?;
@@ -338,6 +342,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn names_normalize_and_near_duplicates_pair_newer_with_older() {
+        assert_eq!(normalized_name("Ciel_fix-2"), "ciel-fix");
+        assert_eq!(normalized_name("notes-v3"), "notes");
+        assert_eq!(normalized_name("dotfiles-old"), "dotfiles");
+        assert_eq!(edit_distance("kitten", "sitting"), 3);
+        assert_eq!(edit_distance("same", "same"), 0);
+        let topics = vec![(1, "aether-jekyll".to_string(), 100), (2, "aether-jekyl".to_string(), 200), (3, "ciel".to_string(), 50), (4, "ciel2".to_string(), 60), (5, "xyz".to_string(), 1), (6, "xyz1".to_string(), 2), (7, "unrelated-thing".to_string(), 5)];
+        let pairs = near_duplicates(&topics);
+        assert_eq!(pairs, vec![(2, 1, "aether-jekyll".to_string()), (4, 3, "ciel".to_string())]);
+    }
+
+    #[test]
     fn action_validation() {
         assert!(validate_action("area", None).is_ok());
         assert!(validate_action("thread_of", Some("dotfiles")).is_ok());
@@ -363,4 +379,118 @@ mod tests {
         }
         assert!(p.contains("propose-sort") && p.contains("3 folders"));
     }
+}
+
+pub const STALE_DONE_DAYS: i64 = 60;
+pub const WEEK_MS: i64 = 7 * 24 * 3600 * 1000;
+
+pub fn normalized_name(name: &str) -> String {
+    let mut n = name.to_lowercase().replace('_', "-");
+    loop {
+        let before = n.clone();
+        for suffix in ["-old", "-new", "-copy", "-wip", "-tmp", "-backup"] {
+            if let Some(s) = n.strip_suffix(suffix) {
+                n = s.to_string();
+            }
+        }
+        let digits = n.trim_end_matches(|c: char| c.is_ascii_digit());
+        if digits.len() < n.len() {
+            let t = digits.trim_end_matches(['-', 'v']);
+            n = t.to_string();
+        }
+        if n == before {
+            return n.trim_matches('-').to_string();
+        }
+    }
+}
+
+pub fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur.push((prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+pub fn near_duplicates(topics: &[(i64, String, i64)]) -> Vec<(i64, i64, String)> {
+    let mut out = Vec::new();
+    for (i, (id_a, name_a, created_a)) in topics.iter().enumerate() {
+        for (id_b, name_b, created_b) in &topics[i + 1..] {
+            let (na, nb) = (normalized_name(name_a), normalized_name(name_b));
+            if na.len() < 4 || nb.len() < 4 {
+                continue;
+            }
+            let close = na == nb || (na.len() >= 7 && nb.len() >= 7 && edit_distance(&na, &nb) <= 1);
+            if !close {
+                continue;
+            }
+            let (newer, older, older_name) = if created_a >= created_b { (*id_a, *id_b, name_b) } else { (*id_b, *id_a, name_a) };
+            out.push((newer, older, older_name.clone()));
+        }
+    }
+    out
+}
+
+#[derive(Debug, Default, PartialEq, Serialize, ToSchema)]
+pub struct WeeklyReport {
+    pub run_id: Option<i64>,
+    pub archive: usize,
+    pub merges: usize,
+    pub new_folders: usize,
+    pub worker_run: Option<i64>,
+}
+
+pub async fn weekly(state: &AppState, now: i64) -> ServiceResult<WeeklyReport> {
+    let mut report = WeeklyReport::default();
+    let topics: Vec<TopicRow> = topics_q::list_topics(&state.pool).await?.into_iter().filter(|t| t.state != "archived" && !t.name.starts_with("sort-")).collect();
+    let run_id = q::insert_run(&state.pool, None, topics.len() as i64, "weekly", now).await?;
+    report.run_id = Some(run_id);
+    for t in &topics {
+        let stale = t.state == "done" && now - t.updated >= STALE_DONE_DAYS * 86_400_000;
+        if stale && !q::has_proposal(&state.pool, t.id, "archive", None).await? {
+            let days = (now - t.updated) / 86_400_000;
+            q::upsert_proposal(&state.pool, run_id, t.id, "archive", None, &format!("done for {days} days"), now).await?;
+            report.archive += 1;
+        }
+    }
+    let named: Vec<(i64, String, i64)> = topics.iter().map(|t| (t.id, t.name.clone(), t.created)).collect();
+    for (newer, _older, older_name) in near_duplicates(&named) {
+        if !q::has_proposal(&state.pool, newer, "merge_into", Some(&older_name)).await? && !q::has_proposal(&state.pool, newer, "archive", None).await? {
+            q::upsert_proposal(&state.pool, run_id, newer, "merge_into", Some(&older_name), &format!("name nearly equals {older_name}"), now).await?;
+            report.merges += 1;
+        }
+    }
+    q::finish_run(&state.pool, run_id, "done", now).await?;
+    let threshold = q::last_accepted_ms(&state.pool).await?;
+    let sorted: std::collections::HashSet<i64> = q::topics_with_proposals(&state.pool).await?.into_iter().collect();
+    let fresh: std::collections::HashSet<i64> = topics.iter().filter(|t| t.created > threshold && !sorted.contains(&t.id)).map(|t| t.id).collect();
+    report.new_folders = fresh.len();
+    if !fresh.is_empty() {
+        let run = propose_for(state, Some(&fresh), "weekly-new").await?;
+        report.worker_run = Some(run.id);
+    }
+    Ok(report)
+}
+
+pub async fn weekly_due(state: &AppState, now: i64) -> ServiceResult<bool> {
+    Ok(q::last_run_of_kind(&state.pool, "weekly").await?.is_none_or(|r| now - r.created >= WEEK_MS))
+}
+
+pub fn spawn_weekly(state: AppState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let now = now_ms();
+            if weekly_due(&state, now).await.unwrap_or(false)
+                && let Err(e) = weekly(&state, now).await
+            {
+                tracing::warn!(error = %e, "weekly sort failed");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        }
+    })
 }
