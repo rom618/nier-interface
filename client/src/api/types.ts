@@ -229,6 +229,7 @@ export type StreamMessage =
   | { type: "button"; data: { thread_id: number; verb: string; text: string } }
   | { type: "item"; data: Item }
   | { type: "subagents"; data: { thread_id: number; agents: SubAgent[] } }
+  | { type: "activity"; data: Activity }
   | { type: "slots"; data: SlotsView };
 
 export interface SlotsView {
@@ -248,10 +249,27 @@ export interface ActivityTool {
 
 export interface Activity {
   thread_id: number;
+  running: boolean;
   verb: string;
   started: Ms;
+  elapsed_ms: number;
   tokens: number;
+  queued: number;
   tools: ActivityTool[];
+}
+
+export interface ProposalView {
+  id: number;
+  run_id: number;
+  topic_id: number;
+  topic: string;
+  action: string;
+  target?: string | null;
+  reason: string;
+  state: string;
+  applied_note?: string | null;
+  created: Ms;
+  decided?: Ms | null;
 }
 
 export interface SubAgent {

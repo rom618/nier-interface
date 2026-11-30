@@ -43,6 +43,8 @@ import { type Modal, type ThemeChoice, getState, loadLocal, saveLocal, set } fro
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 let localId = -1;
 let stream: { close(): void } | null = null;
+let streamSeen = false;
+let usageTimer: ReturnType<typeof setInterval> | undefined;
 
 function fail(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -87,7 +89,9 @@ export async function init() {
     set({ items });
     await loadWorkers();
     await loadSlots();
-    api.getUsage().then((usage) => set({ usage })).catch(() => undefined);
+    const pollUsage = () => api.getUsage().then((usage) => set({ usage })).catch(() => undefined);
+    void pollUsage();
+    usageTimer = setInterval(pollUsage, 60000);
     api.getStats().then((stats) => set({ stats })).catch(() => undefined);
     const first = pickStart(topics, getState().slots);
     set({ loaded: true, loadError: null, rail: !window.matchMedia("(max-width:767px)").matches });
@@ -99,7 +103,8 @@ export async function init() {
   stream = openStream(handleStream, (live) => {
     const was = getState().live;
     set({ live });
-    if (live && !was) void refresh();
+    if (live && (!was || !streamSeen)) void refresh();
+    if (live) streamSeen = true;
   });
 }
 
@@ -124,6 +129,7 @@ export async function refresh() {
 }
 
 export function stopStream() {
+  clearInterval(usageTimer);
   stream?.close();
   stream = null;
 }
@@ -138,6 +144,10 @@ async function loadThread(id: number, force = false) {
       toast(`Could not load the conversation: ${fail(e)}`);
     }
   }
+  api
+    .getActivity(id)
+    .then((a) => set((st) => ({ activity: { ...st.activity, [id]: a && a.running ? a : null } })))
+    .catch(() => undefined);
   api
     .listSubAgents(id)
     .then((agents) => set((st) => ({ subagents: { ...st.subagents, [id]: agents } })))
@@ -259,6 +269,9 @@ export function handleStream(m: StreamMessage) {
       set((s) => ({ buttonNote: { ...s.buttonNote, [m.data.thread_id]: m.data.text } }));
       setLastLine(m.data.thread_id, m.data.text);
       break;
+    case "activity":
+      set((s) => ({ activity: { ...s.activity, [m.data.thread_id]: m.data.running ? m.data : null } }));
+      break;
     case "subagents":
       set((s) => ({ subagents: { ...s.subagents, [m.data.thread_id]: m.data.agents } }));
       break;
@@ -269,7 +282,6 @@ export function handleStream(m: StreamMessage) {
       set((s) => ({
         workers: { ...s.workers, [m.data.thread_id]: m.data.state },
         turn: workerTurnUpdate(s.workers[m.data.thread_id], m.data.state, s.turn, m.data.thread_id),
-        workingSince: m.data.state === "working" && s.workers[m.data.thread_id] !== "working" ? { ...s.workingSince, [m.data.thread_id]: Date.now() } : s.workingSince,
       }));
       break;
   }
@@ -387,7 +399,7 @@ export function cycleMode() {
 export function interrupt(): boolean {
   const s = getState();
   const cur = currentThread(s);
-  if (!cur || s.workers[cur.thread.id] !== "working") return false;
+  if (!cur || !(s.activity[cur.thread.id]?.running || s.workers[cur.thread.id] === "working")) return false;
   void api.interruptThread(cur.thread.id).catch((e) => toast(`Interrupt failed: ${fail(e)}`));
   return true;
 }
@@ -532,6 +544,11 @@ export function toggleDetail() {
 
 export function showStats(on: boolean) {
   set({ view: on ? "stats" : "chat" });
+  if (on) api.getStats().then((stats) => set({ stats })).catch(() => undefined);
+}
+
+export function showSort() {
+  set({ view: "sort", modal: null });
 }
 
 function formOf(topic: number) {

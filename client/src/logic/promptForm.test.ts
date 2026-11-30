@@ -65,11 +65,13 @@ describe("prompt form", () => {
   });
   it("permission answers are allow or deny, and a choice answers by id", () => {
     let f = initialForm();
-    f = select(f, [perm], 1);
+    f = select(f, [perm], 2);
     expect(payloadFor(perm, readyAnswers([perm], f)[0])).toEqual({ choice: "deny" });
+    f = select(f, [perm], 1);
+    expect(payloadFor(perm, readyAnswers([perm], f)[0])).toEqual({ choice: "allow_always" });
     f = select(f, [perm], 0);
     expect(payloadFor(perm, readyAnswers([perm], f)[0])).toEqual({ choice: "allow" });
-    expect(choicesOf(perm).map((c) => c.label)).toEqual(["Allow", "Deny"]);
+    expect(choicesOf(perm).map((c) => c.label)).toEqual(["Allow", "Allow always", "Deny"]);
   });
   it("Other only shows when the item allows it", () => {
     expect(choicesOf({ ...q, allow_other: false }).map((c) => c.label)).toEqual(["04:30", "02:00"]);

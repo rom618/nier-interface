@@ -2,10 +2,12 @@ import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
 import type {
   ConversationEvent,
   HealthOut,
+  Activity,
   Item,
   ItemAnswerIn,
   NewTopicIn,
   PermMode,
+  ProposalView,
   RawEvent,
   SearchHit,
   SendMessageIn,
@@ -160,6 +162,17 @@ export const setPermMode = (thread: number, mode: PermMode) =>
 
 export const setEngine = (topic: number, engine: string) =>
   request<{ engine: string }>("POST", `/api/topics/${topic}/engine`, { engine });
+
+export const getActivity = (thread: number) => request<Activity | null>("GET", `/api/threads/${thread}/activity`);
+
+export const listProposals = (state = "pending") => request<ProposalView[]>("GET", `/api/sort/proposals?state=${state}`);
+
+export const acceptProposal = (id: number, edits: { action?: string; target?: string | null }) =>
+  request<ProposalView>("POST", `/api/sort/proposals/${id}/accept`, edits);
+
+export const refuseProposal = (id: number) => request<ProposalView>("POST", `/api/sort/proposals/${id}/refuse`);
+
+export const proposeSort = () => request<{ id: number; state: string }>("POST", "/api/sort/propose");
 
 export const archiveTopic = async (topic: number): Promise<Topic> => adaptTopic(await request<TopicView>("POST", `/api/topics/${topic}/archive`));
 

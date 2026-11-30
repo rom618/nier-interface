@@ -29,6 +29,14 @@ for (const theme of themes) {
       await shot(page, "switcher");
     });
 
+    test("sort", async ({ page }) => {
+      await start(page);
+      await page.locator("#gear").click();
+      await page.locator("#helpBtn").click();
+      await page.locator("#helpSort").click();
+      await shot(page, "sort");
+    });
+
     test("shortcuts", async ({ page }) => {
       await start(page);
       await page.locator("#gear").click();

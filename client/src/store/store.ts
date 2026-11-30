@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type {
+  Activity,
   WorkerState,
   ConversationEvent,
   Item,
@@ -32,7 +33,7 @@ export interface State {
   events: Record<number, ConversationEvent[]>;
   workers: Record<number, WorkerState>;
   turn: Record<number, boolean>;
-  workingSince: Record<number, number>;
+  activity: Record<number, Activity | null>;
   itemNote: Record<number, string>;
   pinned: boolean[];
   subagents: Record<number, SubAgent[]>;
@@ -41,7 +42,7 @@ export interface State {
   picks: Picks;
   forms: Record<number, FormState>;
   triage: TriageState | null;
-  view: "chat" | "stats";
+  view: "chat" | "stats" | "sort";
   modal: Modal;
   switcherNeeds: boolean;
   rail: boolean;
@@ -75,7 +76,7 @@ const initial: State = {
   events: {},
   workers: {},
   turn: {},
-  workingSince: {},
+  activity: {},
   itemNote: {},
   pinned: normalizePinned([]),
   subagents: {},

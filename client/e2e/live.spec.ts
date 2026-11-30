@@ -7,7 +7,7 @@ test.describe("live agent", () => {
     await post(page, "/dev/start-turn", {});
     await openTopic(page, "nier");
     await expect(page.locator("#act .av")).toBeVisible();
-    await expect(page.locator("#act .am")).toContainText("0m");
+    await expect(page.locator("#act .am")).toContainText("tokens");
     await expect(page.locator("#act .btn", { hasText: "Interrupt" })).toBeVisible();
     await expect(page.locator("#agChip")).toBeVisible({ timeout: 8000 });
     if (isMobile) await page.locator("#agChip").click();

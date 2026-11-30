@@ -36,7 +36,7 @@ describe("batching outbox", () => {
   it("row choices per kind", () => {
     expect(rowChoices(items[0]).map((c) => c.label)).toEqual(["Done"]);
     expect(rowChoices(items[1]).map((c) => c.label)).toEqual(["Yes", "No"]);
-    expect(rowChoices({ ...base, kind: "permission" }).map((c) => c.label)).toEqual(["Allow", "Deny"]);
+    expect(rowChoices({ ...base, kind: "permission" }).map((c) => c.label)).toEqual(["Allow", "Allow always", "Deny"]);
   });
   it("later items sort after the rest, oldest first", () => {
     expect(sortLater(items.slice(0, 2)).map((i) => i.id)).toEqual([2, 1]);

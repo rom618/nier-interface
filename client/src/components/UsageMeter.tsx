@@ -4,6 +4,11 @@ import { scale } from "../logic/format";
 
 const cls = (p: number) => (scale(p) === "good" ? "" : ` ${scale(p)}`);
 
+export function barRows(a: UsageAccount) {
+  const top = a.rows.filter((r) => r.l === "5h" || r.l === "7d");
+  return top.length ? top : a.rows.slice(0, 2);
+}
+
 export function UsageTip({ list, x, y }: { list: UsageAccount[]; x: number; y: number }) {
   return (
     <div className="utip" id="utip" style={{ left: x, top: y }}>
@@ -41,7 +46,7 @@ export function UsageMeter({ usage }: { usage: UsageAccount[] }) {
         >
           {a.name}
           <span className="ubars">
-            {a.rows.map((r) => (
+            {barRows(a).map((r) => (
               <span className="ubr" key={r.l}>
                 <span className={`ub${cls(r.p)}`}>
                   <i style={{ width: `${r.p}%` }} />
@@ -72,7 +77,7 @@ export function UsageStrip({ usage }: { usage: UsageAccount[] }) {
         }}
       >
         {usage.flatMap((a) =>
-          a.rows.map((r) => (
+          barRows(a).map((r) => (
             <span key={a.name + r.l} className={`ub${cls(r.p)}`}>
               <i style={{ width: `${r.p}%` }} />
             </span>

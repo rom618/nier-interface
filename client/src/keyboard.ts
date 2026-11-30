@@ -181,7 +181,7 @@ function onKeyDown(e: KeyboardEvent) {
       return;
     }
     const cur = currentThread(s);
-    if (cur && s.workers[cur.thread.id] === "working" && (!inComposer || !value)) {
+    if (cur && (s.activity[cur.thread.id]?.running || s.workers[cur.thread.id] === "working") && (!inComposer || !value)) {
       interrupt();
       return;
     }

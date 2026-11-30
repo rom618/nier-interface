@@ -3,7 +3,7 @@ import type { Topic } from "../api/types";
 import { fuzzy } from "../logic/keys";
 import { firstFree, slotOf } from "../logic/slots";
 import { type Group, flat, groupOf, markOf, topicState } from "../logic/threads";
-import { moveTopic, openTopic, pinTopic, setModal, unpinSlot } from "../store/actions";
+import { moveTopic, openTopic, pinTopic, setModal, showSort, unpinSlot } from "../store/actions";
 import { useStore } from "../store/store";
 import { Ind, Modal } from "./Primitives";
 
@@ -125,6 +125,9 @@ export function Switcher() {
             </div>
           ))}
           {!rows.length && <div className="swg">No match</div>}
+          <button className="swopen swsort" id="swSort" onClick={showSort}>
+            Sort topics
+          </button>
         </div>
       </div>
     </Modal>

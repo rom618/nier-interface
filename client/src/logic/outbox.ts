@@ -14,6 +14,7 @@ export function rowChoices(item: Item): { label: string; ans: string }[] {
   if (item.kind === "permission") {
     return [
       { label: "Allow", ans: "allow" },
+      { label: "Allow always", ans: "allow_always" },
       { label: "Deny", ans: "deny" },
     ];
   }

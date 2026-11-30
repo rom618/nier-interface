@@ -4,6 +4,7 @@ import { Header } from "./components/Header";
 import { Help } from "./components/Help";
 import { SlotBar } from "./components/SlotBar";
 import { HistorySearch, Rewind, Tasks } from "./components/SmallModals";
+import { Sort } from "./components/Sort";
 import { Stats } from "./components/Stats";
 import { Switcher } from "./components/Switcher";
 import { Triage } from "./components/Triage";
@@ -46,7 +47,7 @@ export function App() {
         </div>
       )}
       <main>
-        {view === "chat" ? <ChatScreen /> : <Stats />}
+        {view === "chat" ? <ChatScreen /> : view === "stats" ? <Stats /> : <Sort />}
       </main>
       {mobile && <SlotBar />}
       {modal === "switcher" && <Switcher />}

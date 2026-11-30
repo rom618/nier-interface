@@ -8,7 +8,10 @@ import { LaterChip } from "./LaterList";
 import { Chip, IconBtn, Ind, MenuWrap } from "./Primitives";
 import { useAgentsOpen } from "./AgentColumn";
 
-const ENGINES = ["Claude Code", "pi", "Codex"];
+const ENGINES = [
+  { id: "claude-code", label: "Claude Code" },
+  { id: "pi", label: "pi" },
+];
 
 export function ChatHead() {
   const cur = useCurrent();
@@ -150,13 +153,13 @@ export function ChatHead() {
             <span className="mh">Engine</span>
             {ENGINES.map((e) => (
               <button
-                key={e}
+                key={e.id}
                 role="menuitemradio"
-                aria-checked={topic.engine === e}
-                data-engine={e}
-                onClick={() => void setEngine(topic.id, e).then(() => set((s) => ({ topics: s.topics.map((t) => (t.id === topic.id ? { ...t, engine: e } : t)) }))).catch(() => undefined)}
+                aria-checked={topic.engine === e.id}
+                data-engine={e.id}
+                onClick={() => void setEngine(topic.id, e.id).then(() => set((s) => ({ topics: s.topics.map((t) => (t.id === topic.id ? { ...t, engine: e.id } : t)) }))).catch(() => undefined)}
               >
-                {e}
+                {e.label}
                 <IconCheck className="ck" />
               </button>
             ))}

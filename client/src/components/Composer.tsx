@@ -209,7 +209,7 @@ export function Composer() {
       <Outbox />
       <Prompt />
       <div className="cmeta">
-        <span id="modeBtn" hidden={mode === "auto"} role="button" tabIndex={0} onClick={cycleMode}>
+        <span id="modeBtn" hidden={mode === "auto" || cur?.topic.engine === "pi"} role="button" tabIndex={0} onClick={cycleMode}>
           permissions: {mode}
         </span>
         <span id="shellTag" hidden={!shell}>
@@ -217,6 +217,9 @@ export function Composer() {
         </span>
         <span id="detailTag" hidden={!detail}>
           detailed transcript
+        </span>
+        <span id="engineNote" hidden={cur?.topic.engine !== "pi"}>
+          pi, no permission prompts
         </span>
         <span className="sp" />
         <button id="agBtn" hidden={!agents.length} onClick={() => openAgents()}>

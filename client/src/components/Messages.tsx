@@ -208,7 +208,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
               return <FlowBlock key={b.key} block={b} />;
           }
         })}
-        {activity && <ActivityBlock activity={activity} now={now} />}
+        {activity?.running && <ActivityBlock activity={activity} now={now} />}
       </div>
     </div>
   );

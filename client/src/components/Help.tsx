@@ -1,4 +1,4 @@
-import { setModal } from "../store/actions";
+import { setModal, showSort } from "../store/actions";
 import { Modal } from "./Primitives";
 
 const NIER: [string, string][] = [
@@ -44,6 +44,12 @@ export function Help() {
               <span>{t}</span>
             </div>
           ))}
+          <div className="kr">
+            <button type="button" className="lnk" id="helpSort" onClick={showSort}>
+              Sort topics
+            </button>
+            <span>Review the sort proposals: areas, threads, tasks, archive, merges, renames</span>
+          </div>
           <h2>Slot marks</h2>
           <div className="kr">
             <span className="lg">

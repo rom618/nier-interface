@@ -18,6 +18,14 @@ test.describe("blocking prompt", () => {
     await expect(page.locator(".tools summary").last()).toContainText("ran 1 command");
   });
 
+  test("Allow always is offered and runs the command", async ({ page }) => {
+    await start(page);
+    await page.getByRole("tab", { name: "Permission" }).click();
+    await page.getByRole("radio", { name: "Allow always" }).click();
+    await page.keyboard.press("Control+Enter");
+    await expect(page.locator(".msg.agent").last()).toContainText("Ran it: restart the timer on roberta");
+  });
+
   test("UC-nier-4: Deny refuses it and nothing runs", async ({ page }) => {
     await start(page);
     await openTopic(page, "ciel");
