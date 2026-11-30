@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+const INTERRUPT_NOTICE: &str = "[Request interrupted by user";
 const MAX_TOOL_RESULT_BYTES: usize = 20_000;
 
 #[derive(Default)]
@@ -286,6 +287,10 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
     s.last_activity = now;
     s.last_growth = now;
     match kind {
+        EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
+            s.working = false;
+            s.open_tools.clear();
+        }
         EngineEventKind::UserText { .. } => {
             s.working = true;
             s.stuck_reported = false;

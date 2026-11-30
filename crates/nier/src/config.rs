@@ -47,7 +47,7 @@ impl Config {
             signin_user: std::env::var("NIER_SIGNIN_USER").unwrap_or_else(|_| "rom".into()),
             claude_bin: std::env::var("NIER_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
             default_model: std::env::var("NIER_MODEL").unwrap_or_else(|_| "sonnet".into()),
-            idle_swap_secs: 55 * 60,
+            idle_swap_secs: std::env::var("NIER_IDLE_SWAP_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(55 * 60),
             stuck_secs: 20 * 60,
             undelivered_secs: 30,
             bug_repeat_secs: 3600,

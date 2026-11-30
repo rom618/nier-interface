@@ -255,3 +255,16 @@ async fn pasted_user_message_is_shown_once_and_internal_turns_stay_hidden() {
     let events = env.wait_events(t, 3).await;
     assert_eq!(kinds(&events), vec!["user_text:my words", "user_text:next real", "assistant_text:visible reply"]);
 }
+
+#[tokio::test]
+async fn interrupt_notice_ends_the_turn_so_the_worker_can_be_swapped() {
+    use nier::engine::EngineEventKind as K;
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "go").await;
+    env.wait_events(t, 2).await;
+    env.engine.push("nier-1", K::ToolCall { id: "t1".into(), name: "Bash".into(), input: json!({}) });
+    env.engine.push("nier-1", K::UserText { text: "[Request interrupted by user for tool use]".into() });
+    env.wait_events(t, 4).await;
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+}
