@@ -21,11 +21,14 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn build_state() -> anyhow::Result<AppState> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let config = Arc::new(Config::from_env());
     let pool = db::connect(&config.db_path).await?;
     let adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), std::env::current_exe()?, config.socket_path.clone());
     let engine = Arc::new(ClaudeCodeEngine::new(Arc::new(RealTmux), adapter));
-    Ok(AppState::new(pool, config, engine, Arc::new(LogSink)))
+    let mut state = AppState::new(pool, config.clone(), engine, Arc::new(LogSink));
+    state.client_token = Arc::new(nier::services::auth::ensure_client_token(&config.client_token_path)?);
+    Ok(state)
 }
 
 async fn serve() -> anyhow::Result<()> {
@@ -34,6 +37,7 @@ async fn serve() -> anyhow::Result<()> {
     tracing::info!(imported, "issue folders imported");
     nier::services::workers::rebuild(&state).await?;
     nier::services::workers::spawn_sweeper(state.clone());
+    nier::services::auth::spawn_reconciler(state.clone());
     let listener = tokio::net::TcpListener::bind(&state.config.http_addr).await?;
     tracing::info!(addr = %state.config.http_addr, "nier listening");
     let internal = state.clone();

@@ -9,6 +9,8 @@ use nier::{AppState, config::Config, db};
 use std::sync::Arc;
 use tower::ServiceExt;
 
+pub const CLIENT_TOKEN: &str = "test-client-token-0123456789abcdef0123456789abcdef";
+
 pub struct Env {
     pub dir: tempfile::TempDir,
     pub state: AppState,
@@ -29,7 +31,9 @@ pub async fn env_with(tune: impl FnOnce(&mut Config)) -> Env {
     let pool = db::connect(&config.db_path).await.unwrap();
     let engine = Arc::new(FakeEngine::new());
     let sink = Arc::new(MemorySink::default());
-    Env { state: AppState::new(pool, config, engine.clone(), sink.clone()), dir, engine, sink }
+    let mut state = AppState::new(pool, config, engine.clone(), sink.clone());
+    state.client_token = Arc::new(CLIENT_TOKEN.to_string());
+    Env { state, dir, engine, sink }
 }
 
 impl Env {
@@ -38,7 +42,14 @@ impl Env {
     }
 
     pub async fn call(&self, method: &str, path: &str, body: Option<serde_json::Value>) -> (StatusCode, serde_json::Value) {
+        self.call_with(method, path, body, &[("x-nier-client", CLIENT_TOKEN)]).await
+    }
+
+    pub async fn call_with(&self, method: &str, path: &str, body: Option<serde_json::Value>, headers: &[(&str, &str)]) -> (StatusCode, serde_json::Value) {
         let mut req = Request::builder().method(method).uri(path);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
         let body = match body {
             Some(v) => {
                 req = req.header("content-type", "application/json");

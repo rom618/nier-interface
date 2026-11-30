@@ -1,6 +1,7 @@
 pub mod bugs;
 pub mod events;
 pub mod pending;
+pub mod sessions;
 pub mod topics;
 pub mod workers;
 

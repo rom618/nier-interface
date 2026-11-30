@@ -73,7 +73,7 @@ async fn claim_echo_sets_uuid_once() {
 async fn stream_delivers_visible_events_only() {
     let env = common::env().await;
     let t = thread(&env, "a").await;
-    let res = env.app().oneshot(Request::get("/api/stream").body(Body::empty()).unwrap()).await.unwrap();
+    let res = env.app().oneshot(Request::get("/api/stream").header("x-nier-client", common::CLIENT_TOKEN).body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(res.headers()["content-type"], "text/event-stream");
     let mut body = res.into_body().into_data_stream();
     conversation::append(&env.state, text(t, "user_text", "hidden", true, None)).await.unwrap();

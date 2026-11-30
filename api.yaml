@@ -18,6 +18,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthOut'
+  /api/pending:
+    get:
+      tags:
+      - http::pending
+      operationId: list
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PendingView'
+        '401': {}
+  /api/pending/{id}/answer:
+    post:
+      tags:
+      - http::pending
+      operationId: answer
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnswerIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnswerOut'
+        '401':
+          description: no session
+        '403':
+          description: worker token
+        '404': {}
+        '409':
+          description: already answered
   /api/search:
     get:
       tags:
@@ -230,8 +275,51 @@ paths:
                 $ref: '#/components/schemas/TopicView'
         '409':
           description: exists
+  /auth/ciel:
+    get:
+      tags:
+      - http::auth
+      operationId: ciel
+      parameters:
+      - name: code
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '303':
+          description: sets the session cookie, redirects to /
+        '401':
+          description: bad code
+        '403':
+          description: user not allowed
 components:
   schemas:
+    AnswerIn:
+      type: object
+      properties:
+        allow:
+          type:
+          - boolean
+          - 'null'
+        choice:
+          type:
+          - string
+          - 'null'
+        text:
+          type:
+          - string
+          - 'null'
+    AnswerOut:
+      type: object
+      required:
+      - answered
+      - delivered
+      properties:
+        answered:
+          type: boolean
+        delivered:
+          type: boolean
     CreateTopic:
       type: object
       required:
@@ -302,6 +390,30 @@ components:
       - event_id
       properties:
         event_id:
+          type: integer
+          format: int64
+    PendingView:
+      type: object
+      required:
+      - id
+      - thread_id
+      - kind
+      - payload
+      - created
+      - needs_you
+      properties:
+        created:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        needs_you:
+          type: boolean
+        payload: {}
+        thread_id:
           type: integer
           format: int64
     SearchHit:
