@@ -14,6 +14,10 @@ state: 9s `topics/nier-interface.md`. Stage 1 plan: `~/claude/issues/cc_interfac
 - Subcommands: `nier serve`, `nier import`, `nier mcp` (stdio MCP server given to workers),
   `nier hook permission` (Claude Code `PermissionRequest` hook).
 
+## Deploy
+
+`deploy/nier.service` is the user unit (not installed by this repo; the dotfiles copy it). `KillMode=process` keeps the tmux workers alive when the service restarts; `nier serve` re-attaches them. Secrets stay outside: the Ciel DSN in `~/.config/nier/ciel-dsn`, the aether key in `~/.config/aether/key`, the client token in `~/.local/state/nier/client-token`.
+
 ## Architecture
 
 - **Parts**
