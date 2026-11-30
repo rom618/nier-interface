@@ -122,9 +122,6 @@ async fn execute(state: AppState, item_id: i64, cmd: PathBuf, sudo: bool, topic_
             tracing::warn!(item_id, "script result could not be delivered to the agent");
         }
     }
-    if !ok {
-        let _ = q::mark_failed(&state.pool, item_id, &format!("failed, {note}")).await;
-    }
     if let Ok(Some(row)) = q::get(&state.pool, item_id).await {
         let _ = items::publish(&state, row).await;
     }

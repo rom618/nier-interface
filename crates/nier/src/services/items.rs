@@ -286,7 +286,7 @@ pub async fn finalize_sent(state: &AppState, rows: &[ItemRow]) -> ServiceResult<
         if let Some(Err(e)) = ticks.iter().find(|(id, _)| *id == r.id).map(|(_, res)| res.as_ref().map(|_| ()).map_err(|e| e.clone())) {
             line = format!("{line} (not written to the page: {e})");
         }
-        q::close(&state.pool, r.id, &line, false, now_ms()).await?;
+        q::close(&state.pool, r.id, &line, r.kind == "script" && r.choice.as_deref() == Some("failed"), now_ms()).await?;
         if let Some(row) = q::get(&state.pool, r.id).await? {
             publish(state, row).await?;
         }
