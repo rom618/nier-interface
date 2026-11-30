@@ -271,6 +271,21 @@ paths:
                 $ref: '#/components/schemas/SlotsView'
         '404': {}
         '409': {}
+  /api/stats:
+    get:
+      tags:
+      - http::stats
+      operationId: stats
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StatsAccount'
+        '500':
+          description: aether not reachable
   /api/stream:
     get:
       tags:
@@ -490,6 +505,27 @@ paths:
                 items:
                   $ref: '#/components/schemas/SubAgentView'
         '404': {}
+  /api/threads/{id}/warmups:
+    get:
+      tags:
+      - http::stats
+      operationId: warmups
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WarmupRow'
+        '404': {}
   /api/todo/sync:
     post:
       tags:
@@ -654,6 +690,21 @@ paths:
               schema:
                 $ref: '#/components/schemas/TopicView'
         '404': {}
+  /api/usage:
+    get:
+      tags:
+      - http::stats
+      operationId: usage
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UsageAccount'
+        '500':
+          description: aether not reachable
   /api/workers:
     get:
       tags:
@@ -1063,6 +1114,73 @@ components:
         line:
           type: integer
           format: int64
+    StatsAccount:
+      type: object
+      required:
+      - key
+      - label
+      - days
+      - counter
+      - outside
+      - bonus
+      - unused
+      - price_eur
+      - month_label
+      - topics
+      properties:
+        bonus:
+          type: number
+          format: double
+        counter:
+          type: number
+          format: double
+        days:
+          type: number
+          format: double
+        key:
+          type: string
+        label:
+          type: string
+        month_label:
+          type: string
+        outside:
+          type: number
+          format: double
+        price_eur:
+          type: number
+          format: double
+        topics:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatsTopicRow'
+        unused:
+          type: number
+          format: double
+    StatsTopicRow:
+      type: object
+      required:
+      - name
+      - points
+      - models
+      - warm_points
+      - cache_write_points
+      properties:
+        cache_write_points:
+          type: number
+          format: double
+        models:
+          type: array
+          items:
+            type: number
+            format: double
+        name:
+          type: string
+        points:
+          type: number
+          format: double
+        warm_points:
+          type: number
+          format: double
     Step:
       type: object
       properties:
@@ -1350,6 +1468,74 @@ components:
             type: array
             items:
               $ref: '#/components/schemas/ThreadView'
+    UsageAccount:
+      type: object
+      required:
+      - name
+      - rows
+      properties:
+        name:
+          type: string
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageRow'
+    UsageRow:
+      type: object
+      required:
+      - l
+      - p
+      - r
+      properties:
+        l:
+          type: string
+        p:
+          type: number
+          format: double
+        r:
+          type: string
+    WarmupRow:
+      type: object
+      required:
+      - id
+      - thread_id
+      - topic_id
+      - session_id
+      - ts
+      - ok
+      - cache_read
+      - input
+      - output
+      properties:
+        cache_read:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        input:
+          type: integer
+          format: int64
+        ok:
+          type: boolean
+        output:
+          type: integer
+          format: int64
+        reason:
+          type:
+          - string
+          - 'null'
+        session_id:
+          type: string
+        thread_id:
+          type: integer
+          format: int64
+        topic_id:
+          type: integer
+          format: int64
+        ts:
+          type: integer
+          format: int64
     WorkerSnapshot:
       type: object
       required:

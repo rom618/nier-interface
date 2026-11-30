@@ -7,5 +7,6 @@ pub mod items;
 pub mod pending;
 pub mod slots;
 pub mod subagents;
+pub mod stats;
 pub mod stream;
 pub mod workers;

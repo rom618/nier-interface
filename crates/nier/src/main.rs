@@ -36,6 +36,7 @@ async fn serve() -> anyhow::Result<()> {
     tracing::info!(imported, "issue folders imported");
     nier::services::workers::rebuild(&state).await?;
     nier::services::workers::spawn_sweeper(state.clone());
+    nier::services::warming::spawn_warmer(state.clone());
     nier::services::subagents::spawn_watcher(state.clone());
     let todo_state = state.clone();
     tokio::spawn(async move {

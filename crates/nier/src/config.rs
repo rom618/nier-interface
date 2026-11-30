@@ -22,6 +22,11 @@ pub struct Config {
     pub docs_pull: bool,
     pub commit_tool: PathBuf,
     pub polkit_agent: Option<bool>,
+    pub warm_dir: PathBuf,
+    pub rate_limits_path: PathBuf,
+    pub aether_url: String,
+    pub aether_key_path: PathBuf,
+    pub warm_wait_secs: u64,
 }
 
 fn home() -> PathBuf {
@@ -58,6 +63,11 @@ impl Config {
             docs_repos: std::env::var("NIER_DOCS_REPOS").map(|v| v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_else(|_| vec![PathBuf::from("/opt/overseer"), home.join("Playground/9s")]),
             docs_pull: true,
             polkit_agent: None,
+            warm_dir: env_path("NIER_WARM_DIR", || runtime.join("cache-keepalive-fork")),
+            rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
+            aether_url: std::env::var("NIER_AETHER_URL").unwrap_or_else(|_| "https://aether.wuling.dev".into()),
+            aether_key_path: env_path("NIER_AETHER_KEY", || home.join(".config/aether/key")),
+            warm_wait_secs: 90,
             commit_tool: env_path("NIER_COMMIT_TOOL", || PathBuf::from("/opt/nier/tools/commit-precise.sh")),
         }
     }
@@ -74,6 +84,10 @@ impl Config {
         c.docs_repos = vec![dir.join("docs")];
         c.docs_pull = false;
         c.commit_tool = dir.join("commit-tool.sh");
+        c.warm_dir = dir.join("warm");
+        c.rate_limits_path = dir.join("rate-limits.json");
+        c.aether_key_path = dir.join("aether-key");
+        c.warm_wait_secs = 3;
         c
     }
 }

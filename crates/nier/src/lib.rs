@@ -23,6 +23,7 @@ pub struct AppState {
     pub pending_waiters: Arc<services::pending::Waiters>,
     pub client_token: Arc<String>,
     pub signin: Arc<dyn services::auth::Signin>,
+    pub aether: Arc<dyn services::stats::AetherApi>,
 }
 
 impl AppState {
@@ -30,6 +31,7 @@ impl AppState {
         let signin: Arc<dyn services::auth::Signin> = Arc::new(services::auth::CielSignin::new(&config.ciel_url));
         Self {
             client_token: Arc::new(services::auth::random_token()),
+            aether: Arc::new(services::stats::HttpAether::new(&config.aether_url, config.aether_key_path.clone())),
             signin, pool, config, bus: services::stream::Bus::default(), engine, sink, workers: Arc::new(services::workers::Registry::default()), pending_waiters: Arc::new(services::pending::Waiters::default()),
         }
     }
@@ -37,8 +39,8 @@ impl AppState {
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(http::health::get, http::topics::list, http::topics::create, http::topics::pause, http::topics::done, http::topics::resume, http::conversation::events, http::conversation::search, http::stream::get, http::conversation::post_message, http::conversation::interrupt, http::pending::list, http::pending::answer, http::auth::ciel, http::workers::snapshot, http::topics::archive, http::topics::unarchive, http::items::list, http::items::answer, http::items::undo, http::items::dismiss, http::items::outbox, http::items::send, http::items::sync, http::items::run, http::slots::get, http::slots::put, http::slots::pin, http::subagents::list, http::subagents::transcript, http::topic_ops::mode, http::topic_ops::engine, http::topic_ops::files),
-    components(schemas(http::health::HealthOut, http::topics::CreateTopic, services::topics::TopicView, services::topics::TopicKind, db::topics::TopicRow, db::topics::ThreadRow, db::events::SearchHit, services::conversation::EventView, services::stream::StreamMsg, http::conversation::MessageIn, http::conversation::MessageOut, services::pending::PendingView, services::pending::AnswerIn, services::pending::AnswerOut, services::topics::ThreadView, services::live::WorkerSnapshot, services::items::ItemView, services::items::ItemAnswer, services::items::Selected, services::items::SourceRef, services::items::RunView, services::items::ClosedView, services::pending::Choice, services::slots::SlotsView, http::slots::PutSlots, http::slots::PinIn, services::subagents::SubAgentView, engine::claude_code::subagents::Step, http::topic_ops::ModeIn, http::topic_ops::EngineIn))
+    paths(http::health::get, http::topics::list, http::topics::create, http::topics::pause, http::topics::done, http::topics::resume, http::conversation::events, http::conversation::search, http::stream::get, http::conversation::post_message, http::conversation::interrupt, http::pending::list, http::pending::answer, http::auth::ciel, http::workers::snapshot, http::topics::archive, http::topics::unarchive, http::items::list, http::items::answer, http::items::undo, http::items::dismiss, http::items::outbox, http::items::send, http::items::sync, http::items::run, http::slots::get, http::slots::put, http::slots::pin, http::subagents::list, http::subagents::transcript, http::topic_ops::mode, http::topic_ops::engine, http::topic_ops::files, http::stats::usage, http::stats::stats, http::stats::warmups),
+    components(schemas(http::health::HealthOut, http::topics::CreateTopic, services::topics::TopicView, services::topics::TopicKind, db::topics::TopicRow, db::topics::ThreadRow, db::events::SearchHit, services::conversation::EventView, services::stream::StreamMsg, http::conversation::MessageIn, http::conversation::MessageOut, services::pending::PendingView, services::pending::AnswerIn, services::pending::AnswerOut, services::topics::ThreadView, services::live::WorkerSnapshot, services::items::ItemView, services::items::ItemAnswer, services::items::Selected, services::items::SourceRef, services::items::RunView, services::items::ClosedView, services::pending::Choice, services::slots::SlotsView, http::slots::PutSlots, http::slots::PinIn, services::subagents::SubAgentView, engine::claude_code::subagents::Step, http::topic_ops::ModeIn, http::topic_ops::EngineIn, services::stats::UsageAccount, services::stats::UsageRow, services::stats::StatsAccount, services::stats::StatsTopicRow, db::warmups::WarmupRow))
 )]
 pub struct ApiDoc;
 
@@ -72,6 +74,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/threads/{id}/mode", post(http::topic_ops::mode))
         .route("/api/topics/{id}/engine", post(http::topic_ops::engine))
         .route("/api/topics/{id}/files", get(http::topic_ops::files))
+        .route("/api/usage", get(http::stats::usage))
+        .route("/api/stats", get(http::stats::stats))
+        .route("/api/threads/{id}/warmups", get(http::stats::warmups))
         .route("/api/slots/{n}/pin", post(http::slots::pin))
         .route("/api/pending", get(http::pending::list))
         .route("/api/pending/{id}/answer", post(http::pending::answer))

@@ -41,6 +41,9 @@ pub struct Status {
     pub stopping: bool,
     pub stuck_reported: bool,
     pub session_saved: bool,
+    pub session_id: Option<String>,
+    pub context_tokens: i64,
+    pub last_warm: i64,
 }
 
 pub struct Running {
@@ -65,6 +68,9 @@ impl Running {
                 stopping: false,
                 stuck_reported: false,
                 session_saved,
+                session_id: None,
+                context_tokens: 0,
+                last_warm: 0,
             }),
         })
     }
@@ -263,7 +269,9 @@ async fn save_session(state: &AppState, running: &Running) {
     }
     if let Some(session) = state.engine.session_id(&running.handle).await {
         if q::set_session(&state.pool, running.worker_id, &session).await.is_ok() {
-            running.status.lock().unwrap().session_saved = true;
+            let mut s = running.status.lock().unwrap();
+            s.session_saved = true;
+            s.session_id = Some(session);
         }
     }
 }
@@ -303,6 +311,9 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         }
         EngineEventKind::ToolResult { tool_use_id, .. } => {
             s.open_tools.remove(tool_use_id);
+        }
+        EngineEventKind::Usage { input, cache_write, cache_read, .. } => {
+            s.context_tokens = input + cache_write + cache_read;
         }
         _ => {}
     }
@@ -354,7 +365,7 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
             thread_id,
             kind: "usage",
             role: "assistant",
-            body: json!({"model": model, "input": input, "cache_write": cache_write, "cache_read": cache_read, "output": output, "message_id": message_id}),
+            body: json!({"model": model, "input": input, "cache_write": cache_write, "cache_read": cache_read, "output": output, "message_id": message_id, "session_id": running.status.lock().unwrap().session_id}),
             internal: true,
             source_uuid: uuid,
             ts: event.ts,
@@ -524,7 +535,10 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
         }
     }
     for running in state.workers.all() {
-        let idle = now - running.status.lock().unwrap().last_activity >= state.config.idle_swap_secs * 1000;
+        let idle = {
+            let s = running.status.lock().unwrap();
+            now - s.last_activity >= crate::services::warming::swap_after_ms(s.context_tokens, state.config.idle_swap_secs)
+        };
         if idle && swap(state, &running).await {
             report.swapped += 1;
         }
@@ -564,6 +578,7 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
         let handle = state.engine.attach(&row.tmux_name, &cwd, row.session_id.as_deref()).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
         let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
         let running = Running::new(row.id, row.thread_id, handle, now_ms(), row.session_id.is_some());
+        running.status.lock().unwrap().session_id = row.session_id.clone();
         state.workers.insert(running.clone());
         q::set_state(&state.pool, row.id, "warm").await?;
         spawn_pump(state.clone(), running, rx);

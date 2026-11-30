@@ -1,0 +1,202 @@
+use crate::AppState;
+use crate::db::warmups as q;
+use crate::error::{ServiceError, ServiceResult};
+use async_trait::async_trait;
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::HashMap;
+use utoipa::ToSchema;
+
+#[async_trait]
+pub trait AetherApi: Send + Sync {
+    async fn get(&self, path_and_query: &str) -> Result<Value, String>;
+}
+
+pub struct HttpAether {
+    base: String,
+    key_path: std::path::PathBuf,
+    client: reqwest::Client,
+}
+
+impl HttpAether {
+    pub fn new(base: &str, key_path: std::path::PathBuf) -> Self {
+        Self { base: base.trim_end_matches('/').to_string(), key_path, client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().expect("http client") }
+    }
+}
+
+#[async_trait]
+impl AetherApi for HttpAether {
+    async fn get(&self, path_and_query: &str) -> Result<Value, String> {
+        let key = std::fs::read_to_string(&self.key_path).map_err(|_| "no aether key".to_string())?;
+        let res = self.client.get(format!("{}{path_and_query}", self.base)).bearer_auth(key.trim()).send().await.map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("aether answered {}", res.status()));
+        }
+        res.json().await.map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct UsageRow {
+    pub l: String,
+    pub p: f64,
+    pub r: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct UsageAccount {
+    pub name: String,
+    pub rows: Vec<UsageRow>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct StatsTopicRow {
+    pub name: String,
+    pub points: f64,
+    pub models: [f64; 3],
+    pub warm_points: f64,
+    pub cache_write_points: f64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct StatsAccount {
+    pub key: String,
+    pub label: String,
+    pub days: f64,
+    pub counter: f64,
+    pub outside: f64,
+    pub bonus: f64,
+    pub unused: f64,
+    pub price_eur: f64,
+    pub month_label: String,
+    pub topics: Vec<StatsTopicRow>,
+}
+
+pub fn relative(ms: f64) -> String {
+    let mins = (ms / 60_000.0).max(0.0) as i64;
+    if mins >= 1440 { format!("{}d {}h", mins / 1440, (mins % 1440) / 60) } else if mins >= 60 { format!("{}h {}m", mins / 60, mins % 60) } else { format!("{mins}m") }
+}
+
+fn f(v: &Value, path: &str) -> f64 {
+    v.pointer(path).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+async fn ledger(state: &AppState) -> ServiceResult<Value> {
+    state.aether.get("/api/agent/ledger?month=current").await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))
+}
+
+pub async fn usage(state: &AppState, now_ms: f64) -> ServiceResult<Vec<UsageAccount>> {
+    let ledger = ledger(state).await?;
+    let mut out = Vec::new();
+    for a in ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default() {
+        let capacity = f(&a, "/month/capacityPoints");
+        let used = f(&a, "/month/usedPoints");
+        let month_end = f(&a, "/month/end");
+        out.push(UsageAccount {
+            name: a.get("account").and_then(Value::as_str).unwrap_or("").to_string(),
+            rows: vec![
+                UsageRow { l: "week".into(), p: f(&a, "/runningWindow/usedPct"), r: relative(f(&a, "/runningWindow/resetAt") - now_ms) },
+                UsageRow { l: "month".into(), p: if capacity > 0.0 { (used / capacity * 1000.0).round() / 10.0 } else { 0.0 }, r: relative(month_end - now_ms) },
+            ],
+        });
+    }
+    Ok(out)
+}
+
+pub fn token_weight(input: i64, cache_write: i64, cache_read: i64, output: i64) -> f64 {
+    input as f64 + cache_write as f64 * 1.25 + cache_read as f64 * 0.1 + output as f64 * 5.0
+}
+
+pub async fn stats(state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAccount>> {
+    let ledger = ledger(state).await?;
+    let topics: HashMap<i64, String> = crate::db::topics::list_topics(&state.pool).await?.into_iter().map(|t| (t.id, t.name)).collect();
+    let by_topic = q::sessions_by_topic(&state.pool).await?;
+    let mut session_ids: Vec<String> = by_topic.iter().map(|(_, s)| s.clone()).collect();
+    session_ids.sort();
+    session_ids.dedup();
+    let real: HashMap<String, (i64, f64, f64)> = {
+        let mut m: HashMap<String, (i64, f64, f64)> = HashMap::new();
+        for r in q::real_usage_by_session(&state.pool).await? {
+            let e = m.entry(r.session_id.clone()).or_insert((r.topic_id, 0.0, 0.0));
+            e.1 += token_weight(r.input, r.cache_write, r.cache_read, r.output);
+            e.2 += token_weight(0, r.cache_write, 0, 0);
+        }
+        m
+    };
+    let warm: HashMap<String, f64> = q::warm_usage_by_session(&state.pool).await?.into_iter().map(|r| (r.session_id, token_weight(r.input, 0, r.cache_read, r.output))).collect();
+    let mut session_info: HashMap<String, Value> = HashMap::new();
+    let from = (now_ms as i64) - 35 * 86_400_000;
+    for chunk in session_ids.chunks(100) {
+        let path = format!("/api/agent/usage/sessions?ids={}&from={from}", chunk.join(","));
+        let body = state.aether.get(&path).await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))?;
+        for s in body.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default() {
+            if let Some(id) = s.get("sessionId").and_then(Value::as_str) {
+                session_info.insert(id.to_string(), s.clone());
+            }
+        }
+    }
+    let topic_of_session: HashMap<&String, i64> = by_topic.iter().map(|(t, s)| (s, *t)).collect();
+    let mut out = Vec::new();
+    for a in ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default() {
+        let label = a.get("account").and_then(Value::as_str).unwrap_or("").to_string();
+        let mut rows: HashMap<String, StatsTopicRow> = HashMap::new();
+        for (id, s) in &session_info {
+            let names: Vec<&str> = s.get("accounts").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+            if names.first() != Some(&label.as_str()) {
+                continue;
+            }
+            let points = f(s, "/points");
+            if points <= 0.0 {
+                continue;
+            }
+            let Some(topic) = topic_of_session.get(id).and_then(|t| topics.get(t)) else { continue };
+            let (_, real_w, cw_w) = real.get(id).copied().unwrap_or((0, 0.0, 0.0));
+            let warm_w = warm.get(id).copied().unwrap_or(0.0);
+            let total_w = real_w + warm_w;
+            let row = rows.entry(topic.clone()).or_insert(StatsTopicRow { name: topic.clone(), points: 0.0, models: [0.0; 3], warm_points: 0.0, cache_write_points: 0.0 });
+            row.points += points;
+            row.models[0] += f(s, "/byModel/opus/points");
+            row.models[1] += f(s, "/byModel/sonnet/points");
+            row.models[2] += f(s, "/byModel/haiku/points");
+            if total_w > 0.0 {
+                row.warm_points += points * warm_w / total_w;
+                row.cache_write_points += points * cw_w / total_w;
+            }
+        }
+        let mut topics_out: Vec<StatsTopicRow> = rows.into_values().collect();
+        topics_out.sort_by(|x, y| y.points.partial_cmp(&x.points).unwrap_or(std::cmp::Ordering::Equal));
+        out.push(StatsAccount {
+            key: label.to_lowercase().replace(' ', "-"),
+            label,
+            days: f(&a, "/month/days"),
+            counter: f(&a, "/month/usedPoints"),
+            outside: f(&a, "/month/outsidePoints"),
+            bonus: f(&a, "/month/bonusPoints"),
+            unused: f(&a, "/month/unusedPoints"),
+            price_eur: f(&a, "/billing/priceEur"),
+            month_label: a.pointer("/month/key").and_then(Value::as_str).unwrap_or("").to_string(),
+            topics: topics_out,
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_time_text() {
+        assert_eq!(relative(-5.0), "0m");
+        assert_eq!(relative(90.0 * 60_000.0), "1h 30m");
+        assert_eq!(relative((3.0 * 1440.0 + 5.0 * 60.0) * 60_000.0), "3d 5h");
+    }
+
+    #[test]
+    fn token_weights_price_cache_reads_low_and_output_high() {
+        assert_eq!(token_weight(100, 0, 0, 0), 100.0);
+        assert_eq!(token_weight(0, 100, 0, 0), 125.0);
+        assert_eq!(token_weight(0, 0, 1000, 0), 100.0);
+        assert_eq!(token_weight(0, 0, 0, 10), 50.0);
+    }
+}

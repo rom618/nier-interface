@@ -5,6 +5,7 @@ pub mod pending;
 pub mod slots;
 pub mod sessions;
 pub mod topics;
+pub mod warmups;
 pub mod workers;
 
 use sqlx::SqlitePool;

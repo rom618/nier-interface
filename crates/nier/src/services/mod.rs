@@ -12,6 +12,8 @@ pub mod pending;
 pub mod scripts;
 pub mod slots;
 pub mod subagents;
+pub mod stats;
 pub mod stream;
 pub mod todo;
+pub mod warming;
 pub mod workers;
