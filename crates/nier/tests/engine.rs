@@ -77,7 +77,7 @@ async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
     assert_eq!(calls[1].stdin.as_deref(), Some("[nier-internal] boot\nline two"));
     assert_eq!(calls[2].args[0], "paste-buffer");
     assert!(calls[2].args.contains(&"-p".to_string()));
-    assert_eq!(calls[3].args, ["send-keys", "-t", "=nier-7", "Enter"]);
+    assert_eq!(calls[3].args, ["send-keys", "-t", "=nier-7:", "Enter"]);
 }
 
 #[tokio::test]

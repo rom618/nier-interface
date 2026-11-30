@@ -59,7 +59,7 @@ impl FakeTmux {
 
 fn target_name(args: &[String]) -> Option<String> {
     let pos = args.iter().position(|a| a == "-t")?;
-    args.get(pos + 1).map(|t| t.trim_start_matches('=').to_string())
+    args.get(pos + 1).map(|t| t.trim_start_matches('=').trim_end_matches(':').to_string())
 }
 
 #[async_trait]
@@ -95,7 +95,7 @@ pub fn shell_quote(s: &str) -> String {
 }
 
 pub fn exact(name: &str) -> String {
-    format!("={name}")
+    format!("={name}:")
 }
 
 pub fn new_session(name: &str, cwd: &str, env: &[(String, String)], command: &[String]) -> Vec<String> {
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn paste_is_bracketed_and_targets_exact_session() {
-        assert_eq!(paste_buffer("b", "nier-1"), ["paste-buffer", "-p", "-d", "-b", "b", "-t", "=nier-1"]);
-        assert_eq!(press("nier-1", "Enter"), ["send-keys", "-t", "=nier-1", "Enter"]);
+        assert_eq!(paste_buffer("b", "nier-1"), ["paste-buffer", "-p", "-d", "-b", "b", "-t", "=nier-1:"]);
+        assert_eq!(press("nier-1", "Enter"), ["send-keys", "-t", "=nier-1:", "Enter"]);
     }
 }
