@@ -10,10 +10,33 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 pub fn polkit_agent_running() -> bool {
     let Ok(rd) = std::fs::read_dir("/proc") else { return false };
     rd.filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().chars().all(|c| c.is_ascii_digit())).any(|e| {
-        let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default();
-        let comm = comm.trim().to_ascii_lowercase();
-        (comm.contains("polkit") || comm.contains("policykit")) && comm != "polkitd"
+        is_agent_comm(&std::fs::read_to_string(e.path().join("comm")).unwrap_or_default())
     })
+}
+
+pub fn is_agent_comm(comm: &str) -> bool {
+    let comm = comm.trim().to_ascii_lowercase();
+    (comm.contains("polkit") || comm.contains("policykit")) && comm != "polkitd"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_names_are_told_apart_from_the_daemon() {
+        for ok in ["hyprpolkitagent\n", "polkit-gnome-au", "lxqt-policykit", "polkit-kde-auth"] {
+            assert!(is_agent_comm(ok), "{ok}");
+        }
+        for no in ["polkitd\n", "bash", "systemd", ""] {
+            assert!(!is_agent_comm(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn log_sits_beside_the_script() {
+        assert_eq!(log_path_for(Path::new("/a/b/setup.sh")), PathBuf::from("/a/b/setup.log"));
+    }
 }
 
 pub fn log_path_for(script: &Path) -> PathBuf {
