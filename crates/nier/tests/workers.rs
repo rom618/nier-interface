@@ -291,3 +291,57 @@ async fn interrupt_notice_is_a_notice_event_and_live_state_is_reported() {
     let (_, list) = env.call("GET", "/api/topics", None).await;
     assert_eq!(list[0]["threads"][0]["live"], "done");
 }
+
+#[tokio::test]
+async fn activity_shows_verb_elapsed_tokens_and_tools_of_the_live_turn() {
+    use nier::engine::EngineEventKind as K;
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let (s, v) = env.call("GET", &format!("/api/threads/{t}/activity"), None).await;
+    assert_eq!((s.as_u16(), v.is_null()), (200, true));
+    say(&env, t, "go").await;
+    env.wait_events(t, 2).await;
+    let (_, v) = env.call("GET", &format!("/api/threads/{t}/activity"), None).await;
+    assert!(v.is_null());
+    let mut rx = env.state.bus.subscribe();
+    env.engine.set_silent(true);
+    say(&env, t, "run the tests").await;
+    env.engine.push("nier-1", K::ToolCall { id: "t1".into(), name: "Bash".into(), input: json!({"command": "cargo test"}) });
+    env.engine.push("nier-1", K::Usage { model: "m".into(), input: 5, cache_write: 0, cache_read: 100, output: 1200, message_id: "m1".into() });
+    env.engine.push("nier-1", K::Usage { model: "m".into(), input: 5, cache_write: 0, cache_read: 100, output: 3000, message_id: "m2".into() });
+    for _ in 0..200 {
+        let (_, v) = env.call("GET", &format!("/api/threads/{t}/activity"), None).await;
+        if v["tokens"] == 4200 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    let (_, v) = env.call("GET", &format!("/api/threads/{t}/activity"), None).await;
+    assert_eq!(v["running"], true);
+    assert_eq!(v["verb"], "Running cargo test");
+    assert_eq!(v["tokens"], 4200);
+    assert!(v["elapsed_ms"].as_i64().unwrap() >= 60);
+    assert_eq!(v["tools"][0]["running"], true);
+    assert_eq!(v["tools"][0]["arg"], "cargo test");
+    let mut saw_stream = false;
+    while let Ok(m) = rx.try_recv() {
+        if let nier::services::stream::StreamMsg::Activity(a) = m
+            && a.verb == "Running cargo test"
+        {
+            saw_stream = true;
+        }
+    }
+    assert!(saw_stream);
+    env.engine.push("nier-1", K::ToolResult { tool_use_id: "t1".into(), content: "ok\nall passed".into(), is_error: false });
+    env.engine.push("nier-1", K::AssistantText { text: "done".into(), message_id: None, stop_reason: Some("end_turn".into()) });
+    env.wait_events(t, 6).await;
+    for _ in 0..100 {
+        let (_, v) = env.call("GET", &format!("/api/threads/{t}/activity"), None).await;
+        if v.is_null() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("activity never ended");
+}

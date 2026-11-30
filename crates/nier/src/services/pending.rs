@@ -87,6 +87,7 @@ impl From<PendingRow> for PendingView {
 
 #[derive(Debug, Clone)]
 pub struct Decision {
+    pub updated_permissions: Vec<Value>,
     pub allow: bool,
     pub message: Option<String>,
 }
@@ -170,8 +171,9 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
         return Err(ServiceError::Conflict("already answered".into()));
     }
     let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or(Value::Null);
-    if row.kind == "permission" && a.allow.is_none() {
-        return Err(ServiceError::BadRequest("allow is required for a permission".into()));
+    let permission_allow = permission_allow(&a);
+    if row.kind == "permission" && permission_allow.is_none() {
+        return Err(ServiceError::BadRequest("allow, or choice allow, allow_always or deny, is required for a permission".into()));
     }
     if row.kind == "question" && a.choice.is_none() && a.text.is_none() {
         return Err(ServiceError::BadRequest("choice or text is required for a question".into()));
@@ -184,9 +186,10 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
     let delivered = match row.kind.as_str() {
         "permission" => match state.pending_waiters.take(id) {
             Some(tx) => {
-                let allow = a.allow.unwrap_or(false);
+                let allow = permission_allow.unwrap_or(false);
                 let message = (!allow).then(|| a.text.clone().unwrap_or_else(|| "The user refused in the Nier interface.".into()));
-                tx.send(Decision { allow, message }).is_ok()
+                let updated_permissions = if allow && a.choice.as_deref() == Some(ALLOW_ALWAYS) { always_rules(&payload) } else { Vec::new() };
+                tx.send(Decision { allow, message, updated_permissions }).is_ok()
             }
             None => false,
         },
@@ -195,7 +198,8 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
             workers::send_message(state, row.thread_id, &text).await.is_ok()
         }
     };
-    let line = match (row.kind.as_str(), a.allow) {
+    let line = match (row.kind.as_str(), permission_allow) {
+        ("permission", Some(true)) if a.choice.as_deref() == Some(ALLOW_ALWAYS) => "allowed always".to_string(),
         ("permission", Some(true)) => "allowed".to_string(),
         ("permission", _) => "denied".to_string(),
         _ => a.choice.clone().or(a.text.clone()).unwrap_or_default(),
@@ -204,11 +208,38 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
     Ok(AnswerOut { answered: true, delivered })
 }
 
-pub fn decision_json(d: &Decision) -> Value {
-    match &d.message {
-        Some(m) => json!({"allow": d.allow, "message": m}),
-        None => json!({"allow": d.allow}),
+pub const ALLOW_ALWAYS: &str = "allow_always";
+
+pub fn permission_allow(a: &AnswerIn) -> Option<bool> {
+    match a.choice.as_deref() {
+        Some("allow") | Some(ALLOW_ALWAYS) => Some(true),
+        Some("deny") => Some(false),
+        _ => a.allow,
     }
+}
+
+pub fn always_rules(payload: &Value) -> Vec<Value> {
+    let suggested: Vec<Value> = payload.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default();
+    if !suggested.is_empty() {
+        return suggested;
+    }
+    let tool = payload.get("tool_name").and_then(Value::as_str);
+    let command = payload.pointer("/tool_input/command").and_then(Value::as_str);
+    match (tool, command) {
+        (Some("Bash"), Some(c)) => vec![json!({"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": c}], "behavior": "allow", "destination": "session"})],
+        _ => Vec::new(),
+    }
+}
+
+pub fn decision_json(d: &Decision) -> Value {
+    let mut v = json!({"allow": d.allow});
+    if let Some(m) = &d.message {
+        v["message"] = json!(m);
+    }
+    if !d.updated_permissions.is_empty() {
+        v["updated_permissions"] = json!(d.updated_permissions);
+    }
+    v
 }
 
 #[cfg(test)]
@@ -240,8 +271,22 @@ mod tests {
     }
 
     #[test]
+    fn allow_always_uses_the_suggestions_or_an_exact_bash_rule() {
+        let with = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}, "permission_suggestions": [{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "ls:*"}], "behavior": "allow", "destination": "session"}]});
+        assert_eq!(always_rules(&with)[0]["rules"][0]["ruleContent"], "ls:*");
+        let bash = always_rules(&json!({"tool_name": "Bash", "tool_input": {"command": "make test"}}));
+        assert_eq!(bash[0]["rules"][0]["ruleContent"], "make test");
+        assert!(always_rules(&json!({"tool_name": "Write", "tool_input": {"file_path": "/x"}})).is_empty());
+        let a = |c: &str| AnswerIn { allow: None, choice: Some(c.into()), text: None };
+        assert_eq!((permission_allow(&a("allow_always")), permission_allow(&a("deny")), permission_allow(&a("nope"))), (Some(true), Some(false), None));
+        assert_eq!(permission_allow(&AnswerIn { allow: Some(true), choice: None, text: None }), Some(true));
+    }
+
+    #[test]
     fn decision_shapes() {
-        assert_eq!(decision_json(&Decision { allow: true, message: None }), json!({"allow": true}));
-        assert_eq!(decision_json(&Decision { allow: false, message: Some("no".into()) }), json!({"allow": false, "message": "no"}));
+        assert_eq!(decision_json(&Decision { allow: true, message: None, updated_permissions: vec![] }), json!({"allow": true}));
+        assert_eq!(decision_json(&Decision { allow: false, message: Some("no".into()), updated_permissions: vec![] }), json!({"allow": false, "message": "no"}));
+        let always = decision_json(&Decision { allow: true, message: None, updated_permissions: vec![json!({"type": "setMode"})] });
+        assert_eq!(always["updated_permissions"][0]["type"], "setMode");
     }
 }

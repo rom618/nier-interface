@@ -410,6 +410,28 @@ paths:
                 items:
                   $ref: '#/components/schemas/Step'
         '404': {}
+  /api/threads/{id}/activity:
+    get:
+      tags:
+      - http::activity
+      operationId: get
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: the live turn, or null when the agent is idle
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/ActivityView'
+                - type: 'null'
+        '404': {}
   /api/threads/{id}/done:
     post:
       tags:
@@ -836,6 +858,68 @@ paths:
           description: user not allowed
 components:
   schemas:
+    ActivityTool:
+      type: object
+      required:
+      - id
+      - name
+      - arg
+      - res
+      - out
+      - running
+      - background
+      properties:
+        arg:
+          type: string
+        background:
+          type: boolean
+        id:
+          type: string
+        name:
+          type: string
+        out:
+          type: array
+          items:
+            type: string
+        res:
+          type: string
+        running:
+          type: boolean
+    ActivityView:
+      type: object
+      required:
+      - thread_id
+      - running
+      - verb
+      - started
+      - elapsed_ms
+      - tokens
+      - tools
+      - queued
+      properties:
+        elapsed_ms:
+          type: integer
+          format: int64
+        queued:
+          type: integer
+          format: int64
+        running:
+          type: boolean
+        started:
+          type: integer
+          format: int64
+        thread_id:
+          type: integer
+          format: int64
+        tokens:
+          type: integer
+          format: int64
+        tools:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActivityTool'
+        verb:
+          type: string
     AnswerIn:
       type: object
       properties:
@@ -1491,6 +1575,16 @@ components:
             type: string
             enum:
             - subagents
+      - allOf:
+        - $ref: '#/components/schemas/ActivityView'
+        - type: object
+          required:
+          - type
+          properties:
+            type:
+              type: string
+              enum:
+              - activity
       - type: object
         required:
         - slots

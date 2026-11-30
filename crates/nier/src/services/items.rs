@@ -152,7 +152,10 @@ pub async fn outbox(state: &AppState, topic_id: i64) -> ServiceResult<Vec<ItemVi
 pub async fn mirror_pending(state: &AppState, thread_id: i64, pending_id: i64, kind: &str, payload: &serde_json::Value) -> ServiceResult<()> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let text = if kind == "permission" { pending::permission_summary(payload) } else { payload.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string() };
-    let choices = pending::normalize_choices(Some(payload));
+    let mut choices = pending::normalize_choices(Some(payload));
+    if kind == "permission" {
+        choices = ["allow:Allow", "allow_always:Allow always", "deny:Deny"].iter().filter_map(|s| s.split_once(':')).map(|(id, label)| Choice { id: id.into(), label: label.into() }).collect();
+    }
     let item = NewItem {
         kind: kind.into(),
         short: short_of(&text),
@@ -188,11 +191,11 @@ pub async fn answer(state: &AppState, id: i64, a: ItemAnswer, session: &str) -> 
     if let Some(pending_id) = item.pending_id {
         let body = if item.kind == "permission" {
             let allow = match a.choice.as_deref() {
-                Some("allow") => true,
+                Some("allow") | Some("allow_always") => true,
                 Some("deny") => false,
-                _ => return Err(ServiceError::BadRequest("choice must be allow or deny".into())),
+                _ => return Err(ServiceError::BadRequest("choice must be allow, allow_always or deny".into())),
             };
-            AnswerIn { allow: Some(allow), choice: None, text: a.note.clone() }
+            AnswerIn { allow: Some(allow), choice: a.choice.clone(), text: a.note.clone() }
         } else {
             AnswerIn { allow: None, choice: a.choice.clone(), text: a.note.clone() }
         };

@@ -44,6 +44,7 @@ pub struct Status {
     pub session_id: Option<String>,
     pub context_tokens: i64,
     pub last_warm: i64,
+    pub turn: crate::services::activity::TurnState,
 }
 
 pub struct Running {
@@ -71,6 +72,7 @@ impl Running {
                 session_id: None,
                 context_tokens: 0,
                 last_warm: 0,
+                turn: Default::default(),
             }),
         })
     }
@@ -301,19 +303,25 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
             s.open_tools.clear();
         }
         EngineEventKind::UserText { .. } => {
+            if !before {
+                s.turn.start(now);
+            }
             s.working = true;
             s.stuck_reported = false;
         }
         EngineEventKind::AssistantText { stop_reason, .. } if stop_reason.as_deref() != Some("tool_use") => s.working = false,
-        EngineEventKind::ToolCall { id, .. } => {
+        EngineEventKind::ToolCall { id, name, input } => {
             s.open_tools.insert(id.clone());
+            s.turn.tool_call(id, name, input);
             s.working = true;
         }
-        EngineEventKind::ToolResult { tool_use_id, .. } => {
+        EngineEventKind::ToolResult { tool_use_id, content, .. } => {
             s.open_tools.remove(tool_use_id);
+            s.turn.tool_result(tool_use_id, content);
         }
-        EngineEventKind::Usage { input, cache_write, cache_read, .. } => {
+        EngineEventKind::Usage { input, cache_write, cache_read, output, .. } => {
             s.context_tokens = input + cache_write + cache_read;
+            s.turn.tokens += output;
         }
         _ => {}
     }
@@ -382,12 +390,18 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     if let Some(working) = observed.working_changed {
         broadcast_state(state, thread_id, if working { "working" } else { "warm" });
     }
+    if !observed.internal {
+        crate::services::activity::publish(state, running).await;
+    }
     save_session(state, running).await;
 }
 
 fn mark_working(running: &Running) {
     let mut s = running.status.lock().unwrap();
     let now = now_ms();
+    if !s.working {
+        s.turn.start(now);
+    }
     s.working = true;
     s.last_activity = now;
     s.last_growth = now;

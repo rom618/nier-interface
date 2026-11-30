@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 pub fn hook_output(answer: &Value) -> Option<Value> {
     let allow = answer.get("allow")?.as_bool()?;
     let mut decision = json!({"behavior": if allow { "allow" } else { "deny" }});
+    if allow && let Some(rules) = answer.get("updated_permissions").filter(|r| r.as_array().is_some_and(|a| !a.is_empty())) {
+        decision["updatedPermissions"] = rules.clone();
+    }
     if !allow {
         decision["message"] = answer.get("message").cloned().unwrap_or_else(|| json!("The user refused in the Nier interface."));
     }
@@ -31,5 +34,8 @@ mod tests {
         let deny = hook_output(&json!({"allow": false, "message": "no way"})).unwrap();
         assert_eq!(deny["hookSpecificOutput"]["decision"], json!({"behavior": "deny", "message": "no way"}));
         assert!(hook_output(&json!({})).is_none());
+        let always = hook_output(&json!({"allow": true, "updated_permissions": [{"type": "addRules"}]})).unwrap();
+        assert_eq!(always["hookSpecificOutput"]["decision"]["updatedPermissions"][0]["type"], "addRules");
+        assert!(allow["hookSpecificOutput"]["decision"].get("updatedPermissions").is_none());
     }
 }

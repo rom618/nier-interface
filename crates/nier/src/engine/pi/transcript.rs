@@ -108,7 +108,7 @@ fn assistant(m: &Value, id: Option<&str>) -> Vec<EngineEvent> {
     if !texts.is_empty() {
         out.push(EngineEvent::new(id.map(str::to_string), EngineEventKind::AssistantText { text: texts.join("\n\n"), message_id: id.map(str::to_string), stop_reason: reason.clone() }));
     } else if calls.is_empty() && matches!(reason.as_deref(), Some("end_turn" | "error" | "aborted" | "length")) {
-        out.push(EngineEvent::new(id.map(str::to_string), EngineEventKind::AssistantText { text: String::new(), message_id: id.map(str::to_string), stop_reason: reason.clone() }));
+        out.push(EngineEvent::new(id.map(str::to_string), EngineEventKind::AssistantText { text: format!("(the model stopped: {})", reason.clone().unwrap_or_default()), message_id: id.map(str::to_string), stop_reason: reason.clone() }));
     }
     out.extend(calls);
     if let (Some(id), Some(u)) = (id, m.get("usage")) {
@@ -158,7 +158,7 @@ mod tests {
         let e = parse(json!({"type": "message", "id": "t1", "message": {"role": "toolResult", "toolCallId": "c1", "toolName": "bash", "content": [{"type": "text", "text": "a\nb"}], "isError": true}}));
         assert_eq!(e[0].kind, EngineEventKind::ToolResult { tool_use_id: "c1".into(), content: "a\nb".into(), is_error: true });
         let empty = parse(json!({"type": "message", "id": "a3", "message": {"role": "assistant", "stopReason": "aborted", "content": []}}));
-        assert!(matches!(&empty[0].kind, EngineEventKind::AssistantText { text, stop_reason: Some(r), .. } if text.is_empty() && r == "aborted"));
+        assert!(matches!(&empty[0].kind, EngineEventKind::AssistantText { text, stop_reason: Some(r), .. } if text == "(the model stopped: aborted)" && r == "aborted"));
     }
 
     #[test]

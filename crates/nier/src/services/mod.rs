@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod auth;
 pub mod bootstrap;
 pub mod bugs;

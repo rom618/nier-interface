@@ -188,3 +188,34 @@ async fn tick_is_refused_when_the_line_changed() {
     let (_, closed) = env.call("GET", &format!("/api/items?topic={topic}&all=true"), None).await;
     assert!(closed[0]["closed"]["line"].as_str().unwrap().contains("not written to the page"));
 }
+
+#[tokio::test]
+async fn allow_always_passes_the_suggestions_to_the_hook_decision() {
+    use nier::services::pending;
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    sqlx::query("INSERT INTO workers (id, thread_id, engine, tmux_name, token_hash, state, started, last_activity) VALUES (5, ?, 'fake', 'nier-5', 'h', 'warm', 1, 1)").bind(thread).execute(&env.state.pool).await.unwrap();
+    let payload = json!({"tool_name": "Bash", "tool_input": {"command": "cargo test"}, "permission_suggestions": [{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "cargo test:*"}], "behavior": "allow", "destination": "session"}]});
+    let state = env.state.clone();
+    let held = tokio::spawn(async move { pending::hold_permission(&state, thread, 5, payload).await.unwrap() });
+    let mut item = json!(null);
+    for _ in 0..200 {
+        let (_, list) = env.call("GET", "/api/items", None).await;
+        if let Some(i) = list.as_array().and_then(|l| l.first()) {
+            item = i.clone();
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let ids: Vec<_> = item["choices"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["allow", "allow_always", "deny"]);
+    let (s, v) = env.call("POST", &format!("/api/items/{}/answer", item["id"]), Some(json!({"choice": "allow_always"}))).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["closed"]["line"], "allowed always");
+    let d = held.await.unwrap();
+    assert!(d.allow);
+    assert_eq!(d.updated_permissions[0]["rules"][0]["ruleContent"], "cargo test:*");
+    let hook = nier::cli::hook::hook_output(&pending::decision_json(&d)).unwrap();
+    assert_eq!(hook["hookSpecificOutput"]["decision"]["updatedPermissions"][0]["destination"], "session");
+}
