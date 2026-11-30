@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod conversation;
 pub mod health;
+pub mod topic_ops;
 pub mod topics;
 pub mod items;
 pub mod pending;

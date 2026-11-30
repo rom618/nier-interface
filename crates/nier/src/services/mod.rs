@@ -4,6 +4,7 @@ pub mod bugs;
 pub mod buttons;
 pub mod conversation;
 pub mod health;
+pub mod topic_ops;
 pub mod topics;
 pub mod items;
 pub mod live;

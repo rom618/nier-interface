@@ -232,7 +232,7 @@ async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> Service
         name: name.clone(),
         cwd: folder,
         model: state.config.default_model.clone(),
-        perm_mode: topic.perm_mode.clone(),
+        perm_mode: crate::services::topic_ops::claude_mode(&topic.perm_mode).to_string(),
         env: vec![("NIER_WORKER_TOKEN".into(), token)],
         settings_dir: state.config.workers_dir.join(worker_id.to_string()),
         bootstrap: Some(text),

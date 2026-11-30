@@ -404,6 +404,31 @@ paths:
         '404': {}
         '409':
           description: thread done or paused
+  /api/threads/{id}/mode:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: mode
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModeIn'
+        required: true
+      responses:
+        '200':
+          description: '{mode}; the worker restarts with the new mode on the next message'
+        '400': {}
+        '404': {}
+        '409':
+          description: worker busy
   /api/threads/{id}/pause:
     post:
       tags:
@@ -523,6 +548,57 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TopicView'
+        '404': {}
+  /api/topics/{id}/engine:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: engine
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngineIn'
+        required: true
+      responses:
+        '200':
+          description: '{engine}'
+        '400': {}
+        '404': {}
+  /api/topics/{id}/files:
+    get:
+      tags:
+      - http::topic_ops
+      operationId: files
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: q
+        in: path
+        required: true
+        schema:
+          type:
+          - string
+          - 'null'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
         '404': {}
   /api/topics/{id}/items/send:
     post:
@@ -683,6 +759,13 @@ components:
           - integer
           - 'null'
           format: int64
+    EngineIn:
+      type: object
+      required:
+      - engine
+      properties:
+        engine:
+          type: string
     EventView:
       type: object
       required:
@@ -832,6 +915,13 @@ components:
         event_id:
           type: integer
           format: int64
+    ModeIn:
+      type: object
+      required:
+      - mode
+      properties:
+        mode:
+          type: string
     PendingView:
       type: object
       required:

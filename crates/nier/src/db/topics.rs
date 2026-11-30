@@ -123,3 +123,13 @@ pub async fn last_line(pool: &Pool, topic_id: i64) -> Result<Option<String>, DbE
     .await
     .map(|o| o.flatten())
 }
+
+pub async fn set_perm_mode(pool: &Pool, id: i64, mode: &str, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE topics SET perm_mode = ?, updated = ? WHERE id = ?").bind(mode).bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn set_engine(pool: &Pool, id: i64, engine: &str, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE topics SET engine = ?, updated = ? WHERE id = ?").bind(engine).bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}

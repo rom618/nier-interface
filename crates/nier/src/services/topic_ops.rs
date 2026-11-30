@@ -1,0 +1,133 @@
+use crate::AppState;
+use crate::db::{now_ms, topics as q};
+use crate::error::{ServiceError, ServiceResult};
+use crate::services::workers;
+use std::path::{Path, PathBuf};
+
+pub const MODES: &[&str] = &["default", "accept edits", "plan", "auto"];
+pub const ENGINES: &[&str] = &["claude-code"];
+pub const FILE_LIMIT: usize = 50;
+const SCAN_LIMIT: usize = 20_000;
+
+pub fn claude_mode(mode: &str) -> &str {
+    match mode {
+        "accept edits" => "acceptEdits",
+        other => other,
+    }
+}
+
+pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceResult<String> {
+    if !MODES.contains(&mode) {
+        return Err(ServiceError::BadRequest(format!("mode must be one of {}", MODES.join(", "))));
+    }
+    let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let topic = q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
+    if topic.perm_mode == mode {
+        return Ok(mode.to_string());
+    }
+    if let Some(running) = state.workers.get(thread_id) {
+        let busy = {
+            let s = running.status.lock().unwrap();
+            s.working || !s.open_tools.is_empty() || s.stopping
+        };
+        if busy {
+            return Err(ServiceError::Conflict("the worker is busy; change the mode when it is idle".into()));
+        }
+    }
+    q::set_perm_mode(&state.pool, topic.id, mode, now_ms()).await?;
+    for t in q::threads_of_topic(&state.pool, topic.id).await? {
+        workers::retire_thread(state, t.id).await;
+    }
+    Ok(mode.to_string())
+}
+
+pub async fn set_engine(state: &AppState, topic_id: i64, engine: &str) -> ServiceResult<String> {
+    if !ENGINES.contains(&engine) {
+        return Err(ServiceError::BadRequest(format!("engine must be one of {}", ENGINES.join(", "))));
+    }
+    q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    q::set_engine(&state.pool, topic_id, engine, now_ms()).await?;
+    Ok(engine.to_string())
+}
+
+fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
+    if depth > 6 || out.len() >= SCAN_LIMIT {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = rd.filter_map(|e| e.ok()).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || matches!(name.as_str(), "node_modules" | "target" | "dist" | "__pycache__") {
+            continue;
+        }
+        let path = e.path();
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_dir() {
+            walk(root, &path, depth + 1, out);
+        } else if ft.is_file() && let Ok(rel) = path.strip_prefix(root) {
+            out.push(rel.to_string_lossy().to_string());
+        }
+    }
+}
+
+async fn all_files(folder: &Path) -> Vec<String> {
+    let git = tokio::process::Command::new("git").arg("-C").arg(folder).args(["ls-files", "-co", "--exclude-standard"]).output().await;
+    if let Ok(o) = git
+        && o.status.success()
+    {
+        return String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.is_empty()).map(str::to_string).take(SCAN_LIMIT).collect();
+    }
+    let mut out = Vec::new();
+    walk(folder, folder, 0, &mut out);
+    out
+}
+
+pub fn rank(files: Vec<String>, q: &str) -> Vec<String> {
+    let needle = q.to_lowercase();
+    let mut hits: Vec<(u8, usize, String)> = files
+        .into_iter()
+        .filter_map(|f| {
+            let lower = f.to_lowercase();
+            if !needle.is_empty() && !lower.contains(&needle) {
+                return None;
+            }
+            let base = lower.rsplit('/').next().unwrap_or("");
+            let tier = if needle.is_empty() || base.starts_with(&needle) { 0 } else if base.contains(&needle) { 1 } else { 2 };
+            Some((tier, f.len(), f))
+        })
+        .collect();
+    hits.sort();
+    hits.into_iter().take(FILE_LIMIT).map(|h| h.2).collect()
+}
+
+pub async fn files(state: &AppState, topic_id: i64, query: &str) -> ServiceResult<Vec<String>> {
+    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let folder = PathBuf::from(&topic.folder);
+    if !folder.is_dir() {
+        return Ok(Vec::new());
+    }
+    Ok(rank(all_files(&folder).await, query))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranking_prefers_basename_prefix_then_shorter_and_limits() {
+        let files = vec!["docs/readme.md".to_string(), "src/main.rs".into(), "README.md".into(), "notes/about-readme.txt".into(), "x.rs".into()];
+        assert_eq!(rank(files.clone(), "readme"), vec!["README.md", "docs/readme.md", "notes/about-readme.txt"]);
+        assert_eq!(rank(files.clone(), "").len(), 5);
+        assert!(rank(files, "zzz").is_empty());
+        let many: Vec<String> = (0..200).map(|i| format!("f{i}.txt")).collect();
+        assert_eq!(rank(many, "f").len(), FILE_LIMIT);
+    }
+
+    #[test]
+    fn mode_mapping() {
+        assert_eq!(claude_mode("accept edits"), "acceptEdits");
+        assert_eq!(claude_mode("plan"), "plan");
+    }
+}
