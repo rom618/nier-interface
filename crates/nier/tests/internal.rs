@@ -250,3 +250,33 @@ async fn question_choices_and_permission_summary_reach_the_api() {
     assert_eq!(list[0]["allow_other"], false);
     assert_eq!(list[0]["summary"], "Which db?");
 }
+
+#[tokio::test]
+async fn buttons_create_items_and_are_validated() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "propose-topic", "text": "split ciel off", "data": {"name": "ciel", "kind": "area"}}))).await.unwrap();
+    assert_eq!(s, 200);
+    let id = v["item_id"].as_i64().unwrap();
+    let (_, list) = rig.env.call("GET", "/api/items", None).await;
+    let item = list.as_array().unwrap().iter().find(|i| i["id"] == id).unwrap().clone();
+    assert_eq!(item["kind"], "proposal");
+    assert_eq!(item["blocking"], false);
+    assert_eq!(item["choices"][0]["id"], "accept");
+    assert!(item["body"].as_str().unwrap().contains("ciel"));
+    let (s, _) = c.call("POST", "/internal/button", Some(json!({"verb": "propose-topic", "text": "no name"}))).await.unwrap();
+    assert_eq!(s, 400);
+    let (s, _) = c.call("POST", "/internal/button", Some(json!({"verb": "status", "text": ""}))).await.unwrap();
+    assert_eq!(s, 400);
+    assert_eq!(rig.env.sink.count_of(BugKind::ButtonUnknown), 0);
+    let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "run-script", "text": "install deps", "data": {"cmd": "/tmp/x.sh", "sudo": true, "what": "installs"}}))).await.unwrap();
+    assert_eq!(s, 200);
+    let (_, list) = rig.env.call("GET", &format!("/api/items?blocking=true"), None).await;
+    let script = list.as_array().unwrap().iter().find(|i| i["id"] == v["item_id"]).unwrap().clone();
+    assert_eq!((script["kind"].as_str(), script["sudo"].as_bool(), script["cmd"].as_str()), (Some("script"), Some(true), Some("/tmp/x.sh")));
+    let (_, topics) = rig.env.call("GET", "/api/topics", None).await;
+    assert_eq!(topics[0]["threads"][0]["live"], "blocked_on_you");
+    let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "todo-for-you", "text": "renew the domain"}))).await.unwrap();
+    assert_eq!(s, 200);
+    assert!(v["item_id"].as_i64().is_some());
+}

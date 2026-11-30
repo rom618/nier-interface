@@ -5,18 +5,17 @@ pub async fn all(pool: &Pool) -> Result<Vec<(i64, Option<i64>, bool)>, DbError> 
 }
 
 pub async fn assign_first_free(pool: &Pool, topic_id: i64) -> Result<Option<i64>, DbError> {
-    let mut tx = pool.begin().await?;
-    let has: i64 = sqlx::query_scalar("SELECT count(*) FROM slots WHERE topic_id = ?").bind(topic_id).fetch_one(&mut *tx).await?;
-    if has > 0 {
-        tx.rollback().await?;
+    let done = sqlx::query(
+        "UPDATE slots SET topic_id = ?1 WHERE slot = (SELECT slot FROM slots WHERE topic_id IS NULL ORDER BY slot LIMIT 1)
+         AND NOT EXISTS (SELECT 1 FROM slots WHERE topic_id = ?1)",
+    )
+    .bind(topic_id)
+    .execute(pool)
+    .await?;
+    if done.rows_affected() == 0 {
         return Ok(None);
     }
-    let free: Option<i64> = sqlx::query_scalar("SELECT slot FROM slots WHERE topic_id IS NULL ORDER BY slot LIMIT 1").fetch_optional(&mut *tx).await?;
-    if let Some(slot) = free {
-        sqlx::query("UPDATE slots SET topic_id = ? WHERE slot = ?").bind(topic_id).bind(slot).execute(&mut *tx).await?;
-    }
-    tx.commit().await?;
-    Ok(free)
+    sqlx::query_scalar("SELECT slot FROM slots WHERE topic_id = ?").bind(topic_id).fetch_optional(pool).await
 }
 
 pub async fn replace(pool: &Pool, topics: &[Option<i64>]) -> Result<(), DbError> {

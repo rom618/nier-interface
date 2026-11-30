@@ -1,38 +1,77 @@
 use crate::AppState;
+use crate::db::items::NewItem;
+use crate::db::topics as topics_q;
 use crate::db::workers::WorkerRow;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugKind};
 use crate::services::conversation::{self, Append};
-use crate::services::pending;
+use crate::services::{items, pending};
 use crate::services::stream::StreamMsg;
 use serde_json::{Value, json};
 
 pub struct Verb {
     pub name: &'static str,
     pub blocking: bool,
+    pub item: Option<&'static str>,
+    pub required: &'static [&'static str],
+    pub choices: &'static [(&'static str, &'static str)],
 }
 
+const ACCEPT: &[(&str, &str)] = &[("accept", "Accept"), ("refuse", "Refuse")];
+const APPROVE: &[(&str, &str)] = &[("approve", "Approve"), ("reject", "Reject")];
+const NONE: &[&str] = &[];
+
 pub const REGISTRY: &[Verb] = &[
-    Verb { name: "propose-topic", blocking: false },
-    Verb { name: "propose-split", blocking: false },
-    Verb { name: "propose-thread", blocking: false },
-    Verb { name: "propose-merge", blocking: false },
-    Verb { name: "propose-kind", blocking: false },
-    Verb { name: "done", blocking: false },
-    Verb { name: "paused", blocking: false },
-    Verb { name: "question", blocking: true },
-    Verb { name: "approve", blocking: true },
-    Verb { name: "run-script", blocking: true },
-    Verb { name: "check-this", blocking: false },
-    Verb { name: "todo-for-you", blocking: false },
-    Verb { name: "review", blocking: false },
-    Verb { name: "status", blocking: false },
-    Verb { name: "blocked", blocking: true },
-    Verb { name: "delivered", blocking: false },
-    Verb { name: "decided", blocking: false },
-    Verb { name: "costly", blocking: false },
-    Verb { name: "problem", blocking: false },
+    Verb { name: "propose-topic", blocking: false, item: Some("proposal"), required: &["name"], choices: ACCEPT },
+    Verb { name: "propose-split", blocking: false, item: Some("proposal"), required: &["parts"], choices: ACCEPT },
+    Verb { name: "propose-thread", blocking: false, item: Some("proposal"), required: &["title"], choices: ACCEPT },
+    Verb { name: "propose-merge", blocking: false, item: Some("proposal"), required: &["into"], choices: ACCEPT },
+    Verb { name: "propose-kind", blocking: false, item: Some("proposal"), required: &["kind"], choices: ACCEPT },
+    Verb { name: "done", blocking: false, item: None, required: NONE, choices: &[] },
+    Verb { name: "paused", blocking: false, item: None, required: NONE, choices: &[] },
+    Verb { name: "question", blocking: true, item: None, required: NONE, choices: &[] },
+    Verb { name: "approve", blocking: true, item: Some("decision"), required: NONE, choices: APPROVE },
+    Verb { name: "run-script", blocking: true, item: Some("script"), required: &["cmd"], choices: &[] },
+    Verb { name: "check-this", blocking: false, item: Some("check"), required: NONE, choices: &[] },
+    Verb { name: "todo-for-you", blocking: false, item: Some("later"), required: NONE, choices: &[] },
+    Verb { name: "review", blocking: false, item: Some("check"), required: NONE, choices: &[] },
+    Verb { name: "status", blocking: false, item: None, required: NONE, choices: &[] },
+    Verb { name: "blocked", blocking: true, item: Some("decision"), required: NONE, choices: &[] },
+    Verb { name: "delivered", blocking: false, item: None, required: NONE, choices: &[] },
+    Verb { name: "decided", blocking: false, item: None, required: NONE, choices: &[] },
+    Verb { name: "costly", blocking: false, item: None, required: NONE, choices: &[] },
+    Verb { name: "problem", blocking: false, item: None, required: NONE, choices: &[] },
 ];
+
+pub const MAX_TEXT: usize = 2000;
+
+pub fn validate(verb: &Verb, text: &str, data: Option<&Value>) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Err("text is required".into());
+    }
+    if text.chars().count() > MAX_TEXT {
+        return Err(format!("text is longer than {MAX_TEXT} characters"));
+    }
+    for key in verb.required {
+        let value = data.and_then(|d| d.get(*key));
+        let present = match value {
+            Some(Value::String(s)) => !s.trim().is_empty(),
+            Some(Value::Array(a)) => !a.is_empty(),
+            Some(Value::Null) | None => false,
+            Some(_) => true,
+        };
+        if !present {
+            return Err(format!("data.{key} is required for {}", verb.name));
+        }
+    }
+    if verb.name == "propose-kind" && !matches!(data.and_then(|d| d.get("kind")).and_then(Value::as_str), Some("area" | "task" | "general")) {
+        return Err("data.kind must be area, task or general".into());
+    }
+    if verb.name == "run-script" && data.and_then(|d| d.get("cmd")).and_then(Value::as_str).is_some_and(|c| !c.starts_with('/')) {
+        return Err("data.cmd must be an absolute path".into());
+    }
+    Ok(())
+}
 
 pub fn lookup(verb: &str) -> Option<&'static Verb> {
     REGISTRY.iter().find(|v| v.name == verb)
@@ -43,16 +82,48 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
         bugs::report(state, BugKind::ButtonUnknown, Some(verb), &format!("worker {} pressed unknown button {verb}", worker.id)).await;
         return Err(ServiceError::BadRequest(format!("unknown verb {verb}")));
     };
+    validate(known, text, data.as_ref()).map_err(ServiceError::BadRequest)?;
     let choices = pending::normalize_choices(data.as_ref());
     let allow_other = data.as_ref().and_then(|d| d.get("allow_other")).and_then(Value::as_bool).unwrap_or(true);
-    let body = json!({"verb": verb, "text": text, "data": data, "blocking": known.blocking, "choices": choices, "allow_other": allow_other});
-    conversation::append(state, Append { thread_id: worker.thread_id, kind: "button", role: "assistant", body: body.clone(), internal: false, source_uuid: None, ts: None }).await?;
-    state.bus.send(StreamMsg::Button { thread_id: worker.thread_id, verb: verb.to_string(), text: text.to_string() });
+    let mut body = json!({"verb": verb, "text": text, "data": data, "blocking": known.blocking, "choices": choices, "allow_other": allow_other});
     if verb == "question" {
+        conversation::append(state, Append { thread_id: worker.thread_id, kind: "button", role: "assistant", body: body.clone(), internal: false, source_uuid: None, ts: None }).await?;
+        state.bus.send(StreamMsg::Button { thread_id: worker.thread_id, verb: verb.to_string(), text: text.to_string() });
         let id = pending::open(state, worker.thread_id, Some(worker.id), "question", &body).await?;
         return Ok(json!({"shown": true, "pending_id": id}));
     }
-    Ok(json!({"shown": true}))
+    let mut item_id = None;
+    if let Some(kind) = known.item {
+        let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
+        let offered: Vec<pending::Choice> = if !choices.is_empty() {
+            choices
+        } else {
+            known.choices.iter().map(|(id, label)| pending::Choice { id: (*id).into(), label: (*label).into() }).collect()
+        };
+        let d = data.as_ref();
+        let str_of = |k: &str| d.and_then(|d| d.get(k)).and_then(Value::as_str).map(str::to_string);
+        let n = NewItem {
+            kind: kind.into(),
+            short: items::short_of(text),
+            text: text.to_string(),
+            topic_id: Some(thread.topic_id),
+            thread_id: Some(worker.thread_id),
+            blocking: known.blocking,
+            choices_json: (!offered.is_empty()).then(|| serde_json::to_string(&offered).unwrap_or_default()),
+            allow_other: allow_other && !(kind == "proposal" || verb == "approve"),
+            cmd: str_of("cmd"),
+            name: str_of("name"),
+            what: str_of("what"),
+            sudo: d.and_then(|d| d.get("sudo")).and_then(Value::as_bool).unwrap_or(false),
+            body: (kind == "proposal").then(|| d.map(|d| d.to_string())).flatten(),
+            ..Default::default()
+        };
+        item_id = Some(items::create(state, n).await?.id);
+        body["item_id"] = json!(item_id);
+    }
+    conversation::append(state, Append { thread_id: worker.thread_id, kind: "button", role: "assistant", body, internal: false, source_uuid: None, ts: None }).await?;
+    state.bus.send(StreamMsg::Button { thread_id: worker.thread_id, verb: verb.to_string(), text: text.to_string() });
+    Ok(json!({"shown": true, "item_id": item_id}))
 }
 
 #[cfg(test)]
@@ -67,6 +138,33 @@ mod tests {
         assert!(lookup("nonsense").is_none());
         assert!(lookup("question").unwrap().blocking);
         assert!(!lookup("status").unwrap().blocking);
+    }
+
+    #[test]
+    fn validation_checks_text_and_required_data() {
+        let status = lookup("status").unwrap();
+        assert!(validate(status, "ok", None).is_ok());
+        assert!(validate(status, "  ", None).is_err());
+        assert!(validate(status, &"x".repeat(2001), None).is_err());
+        let topic = lookup("propose-topic").unwrap();
+        assert!(validate(topic, "new topic", None).is_err());
+        assert!(validate(topic, "new topic", Some(&json!({"name": " "}))).is_err());
+        assert!(validate(topic, "new topic", Some(&json!({"name": "x"}))).is_ok());
+        let kind = lookup("propose-kind").unwrap();
+        assert!(validate(kind, "k", Some(&json!({"kind": "weird"}))).is_err());
+        assert!(validate(kind, "k", Some(&json!({"kind": "area"}))).is_ok());
+        let script = lookup("run-script").unwrap();
+        assert!(validate(script, "run it", Some(&json!({"cmd": "rm -rf /"}))).is_err());
+        assert!(validate(script, "run it", Some(&json!({"cmd": "/tmp/x.sh"}))).is_ok());
+        assert!(validate(lookup("propose-split").unwrap(), "s", Some(&json!({"parts": []}))).is_err());
+    }
+
+    #[test]
+    fn registry_covers_the_plan_list() {
+        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
+            assert!(lookup(v).is_some(), "{v}");
+        }
+        assert_eq!(REGISTRY.len(), 19);
     }
 
     #[test]
