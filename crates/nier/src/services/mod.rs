@@ -10,6 +10,7 @@ pub mod live;
 pub mod pending;
 pub mod scripts;
 pub mod slots;
+pub mod subagents;
 pub mod stream;
 pub mod todo;
 pub mod workers;

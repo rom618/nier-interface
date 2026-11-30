@@ -11,6 +11,7 @@ pub enum StreamMsg {
     Pending { pending_id: i64, thread_id: i64, kind: String, open: bool },
     Button { thread_id: i64, verb: String, text: String },
     Item(crate::services::items::ItemView),
+    Subagents { thread_id: i64, agents: Vec<crate::services::subagents::SubAgentView> },
     Slots { slots: Vec<Option<i64>>, pinned: Vec<bool> },
 }
 
@@ -23,6 +24,7 @@ impl StreamMsg {
             StreamMsg::Button { .. } => "button",
             StreamMsg::Item(_) => "item",
             StreamMsg::Slots { .. } => "slots",
+            StreamMsg::Subagents { .. } => "subagents",
         }
     }
 }

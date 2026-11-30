@@ -5,5 +5,6 @@ pub mod topics;
 pub mod items;
 pub mod pending;
 pub mod slots;
+pub mod subagents;
 pub mod stream;
 pub mod workers;

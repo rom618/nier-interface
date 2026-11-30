@@ -1,0 +1,210 @@
+use super::transcript::{Parser, project_dir};
+use crate::engine::EngineEventKind;
+use serde::Serialize;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use utoipa::ToSchema;
+
+#[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
+pub struct SubAgentInfo {
+    pub agent_id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub desc: String,
+    pub prompt: String,
+    pub model: String,
+    pub state: String,
+    pub started: i64,
+    pub ended: Option<i64>,
+    pub tokens: i64,
+    pub background: bool,
+    pub now: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, ToSchema, PartialEq)]
+pub struct Step {
+    pub m: Option<String>,
+    pub tool: Option<String>,
+    pub arg: Option<String>,
+    pub res: Option<String>,
+    pub out: Option<String>,
+    pub note: Option<String>,
+}
+
+pub fn subagents_dir(projects_dir: &Path, cwd: &Path, session: &str) -> PathBuf {
+    project_dir(projects_dir, cwd).join(session).join("subagents")
+}
+
+fn agent_files(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut out: Vec<(String, PathBuf)> = rd
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .filter_map(|p| {
+            let stem = p.file_stem()?.to_str()?.strip_prefix("agent-")?.to_string();
+            Some((stem, p))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn clip(s: &str, max: usize) -> String {
+    let cut: String = s.chars().take(max).collect();
+    if s.chars().count() > max { format!("{cut}...") } else { cut }
+}
+
+fn tool_arg(input: &Value) -> String {
+    for key in ["command", "file_path", "pattern", "description", "prompt", "url", "path"] {
+        if let Some(s) = input.get(key).and_then(Value::as_str) {
+            return clip(s, 200);
+        }
+    }
+    clip(&input.to_string(), 200)
+}
+
+fn summary_of(content: &str) -> String {
+    let lines = content.lines().filter(|l| !l.is_empty()).count();
+    match lines {
+        0 => "no output".into(),
+        1 => clip(content.trim(), 40),
+        n => format!("{n} lines"),
+    }
+}
+
+pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
+    let text = std::fs::read_to_string(jsonl).ok()?;
+    let meta: Value = std::fs::read_to_string(jsonl.with_extension("meta.json")).ok().and_then(|m| serde_json::from_str(&m).ok()).unwrap_or(Value::Null);
+    let mut parser = Parser::new();
+    let mut info = SubAgentInfo {
+        agent_id: agent_id.to_string(),
+        kind: meta.get("agentType").and_then(Value::as_str).unwrap_or("agent").to_string(),
+        desc: meta.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
+        prompt: String::new(),
+        model: meta.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
+        state: "running".into(),
+        started: 0,
+        ended: None,
+        tokens: 0,
+        background: meta.get("requestNonInteractive").and_then(Value::as_bool).unwrap_or(false),
+        now: String::new(),
+    };
+    let mut last_ts = 0;
+    for line in text.lines() {
+        for e in parser.parse_line(line) {
+            if let Some(ts) = e.ts {
+                if info.started == 0 {
+                    info.started = ts;
+                }
+                last_ts = ts;
+            }
+            match e.kind {
+                EngineEventKind::UserText { text } if info.prompt.is_empty() => info.prompt = clip(&text, 2000),
+                EngineEventKind::AssistantText { text, .. } => info.now = clip(text.lines().next().unwrap_or(""), 120),
+                EngineEventKind::ToolCall { name, input, .. } => info.now = format!("{name} {}", clip(&tool_arg(&input), 80)),
+                EngineEventKind::Usage { model, input, cache_write, cache_read, output, .. } => {
+                    info.tokens += input + cache_write + cache_read + output;
+                    if info.model.is_empty() {
+                        info.model = model;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if meta.get("finished").and_then(Value::as_bool).unwrap_or(false) {
+        info.state = "done".into();
+        info.ended = Some(last_ts);
+    }
+    Some(info)
+}
+
+pub fn list(projects_dir: &Path, cwd: &Path, session: &str) -> Vec<SubAgentInfo> {
+    agent_files(&subagents_dir(projects_dir, cwd, session)).into_iter().filter_map(|(id, p)| describe(&id, &p)).collect()
+}
+
+pub fn transcript(projects_dir: &Path, cwd: &Path, session: &str, agent_id: &str) -> Option<Vec<Step>> {
+    if !agent_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return None;
+    }
+    let path = subagents_dir(projects_dir, cwd, session).join(format!("agent-{agent_id}.jsonl"));
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut parser = Parser::new();
+    let mut steps: Vec<Step> = Vec::new();
+    let mut by_tool: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for line in text.lines() {
+        for e in parser.parse_line(line) {
+            match e.kind {
+                EngineEventKind::AssistantText { text, .. } => steps.push(Step { m: Some(text), ..Default::default() }),
+                EngineEventKind::ToolCall { id, name, input } => {
+                    by_tool.insert(id, steps.len());
+                    steps.push(Step { tool: Some(name), arg: Some(tool_arg(&input)), ..Default::default() });
+                }
+                EngineEventKind::ToolResult { tool_use_id, content, .. } => {
+                    if let Some(i) = by_tool.get(&tool_use_id) {
+                        steps[*i].res = Some(summary_of(&content));
+                        steps[*i].out = Some(clip(&content, 20_000));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(steps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn fixture(dir: &Path) -> PathBuf {
+        let sub = dir.join("sess").join("subagents");
+        std::fs::create_dir_all(&sub).unwrap();
+        let lines = [
+            json!({"type": "user", "uuid": "u1", "timestamp": "2026-11-30T10:00:00.000Z", "message": {"content": "find the bug"}}),
+            json!({"type": "assistant", "uuid": "a1", "timestamp": "2026-11-30T10:00:05.000Z", "message": {"id": "m1", "model": "haiku", "content": [{"type": "text", "text": "looking"}, {"type": "tool_use", "id": "t1", "name": "Grep", "input": {"pattern": "bug"}}], "usage": {"input_tokens": 10, "cache_read_input_tokens": 100, "output_tokens": 5}}}),
+            json!({"type": "user", "uuid": "u2", "timestamp": "2026-11-30T10:00:08.000Z", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "a.rs:1\nb.rs:2"}]}}),
+        ];
+        std::fs::write(sub.join("agent-abc123.jsonl"), lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+        std::fs::write(sub.join("agent-abc123.meta.json"), json!({"agentType": "Explore", "description": "Find the bug", "model": "haiku", "finished": false}).to_string()).unwrap();
+        sub
+    }
+
+    #[test]
+    fn describe_reads_meta_and_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = fixture(dir.path());
+        let info = describe("abc123", &sub.join("agent-abc123.jsonl")).unwrap();
+        assert_eq!((info.kind.as_str(), info.desc.as_str(), info.model.as_str(), info.state.as_str()), ("Explore", "Find the bug", "haiku", "running"));
+        assert_eq!(info.prompt, "find the bug");
+        assert_eq!(info.tokens, 115);
+        assert_eq!(info.now, "Grep bug");
+        assert!(info.started > 0 && info.ended.is_none());
+        std::fs::write(sub.join("agent-abc123.meta.json"), json!({"agentType": "Explore", "finished": true}).to_string()).unwrap();
+        let done = describe("abc123", &sub.join("agent-abc123.jsonl")).unwrap();
+        assert_eq!(done.state, "done");
+        assert_eq!(done.ended, Some(done.started + 8000));
+    }
+
+    #[test]
+    fn transcript_merges_results_into_tool_steps() {
+        let dir = tempfile::tempdir().unwrap();
+        fixture(dir.path());
+        let cwd = Path::new("/w/x");
+        let proj = project_dir(dir.path(), cwd);
+        std::fs::create_dir_all(proj.parent().unwrap()).unwrap();
+        std::fs::rename(dir.path().join("sess"), {
+            std::fs::create_dir_all(&proj).unwrap();
+            proj.join("sess")
+        })
+        .unwrap();
+        let steps = transcript(dir.path(), cwd, "sess", "abc123").unwrap();
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0].m.as_deref(), Some("looking"));
+        assert_eq!((steps[1].tool.as_deref(), steps[1].arg.as_deref(), steps[1].res.as_deref()), (Some("Grep"), Some("bug"), Some("2 lines")));
+        assert!(transcript(dir.path(), cwd, "sess", "../x").is_none());
+        assert!(transcript(dir.path(), cwd, "sess", "nope").is_none());
+    }
+}

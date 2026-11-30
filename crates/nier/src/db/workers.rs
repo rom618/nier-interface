@@ -61,6 +61,10 @@ pub async fn by_token_hash(pool: &Pool, hash: &str) -> Result<Option<WorkerRow>,
     sqlx::query_as(worker_select!("WHERE token_hash = ? AND state <> 'dead'")).bind(hash).fetch_optional(pool).await
 }
 
+pub async fn sessions_for_thread(pool: &Pool, thread_id: i64) -> Result<Vec<String>, DbError> {
+    sqlx::query_scalar("SELECT session_id FROM workers WHERE thread_id = ? AND session_id IS NOT NULL ORDER BY id DESC").bind(thread_id).fetch_all(pool).await
+}
+
 pub async fn count_for_thread(pool: &Pool, thread_id: i64) -> Result<i64, DbError> {
     sqlx::query_scalar("SELECT count(*) FROM workers WHERE thread_id = ?").bind(thread_id).fetch_one(pool).await
 }

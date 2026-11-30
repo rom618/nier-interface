@@ -281,6 +281,26 @@ paths:
           description: 'SSE: events named event, worker, pending, button; data is the JSON of StreamMsg'
           content:
             text/event-stream: {}
+  /api/subagents/{id}/transcript:
+    get:
+      tags:
+      - http::subagents
+      operationId: transcript
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Step'
+        '404': {}
   /api/threads/{id}/done:
     post:
       tags:
@@ -423,6 +443,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ThreadRow'
+        '404': {}
+  /api/threads/{id}/subagents:
+    get:
+      tags:
+      - http::subagents
+      operationId: list
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SubAgentView'
         '404': {}
   /api/todo/sync:
     post:
@@ -932,6 +973,33 @@ components:
         line:
           type: integer
           format: int64
+    Step:
+      type: object
+      properties:
+        arg:
+          type:
+          - string
+          - 'null'
+        m:
+          type:
+          - string
+          - 'null'
+        note:
+          type:
+          - string
+          - 'null'
+        out:
+          type:
+          - string
+          - 'null'
+        res:
+          type:
+          - string
+          - 'null'
+        tool:
+          type:
+          - string
+          - 'null'
     StreamMsg:
       oneOf:
       - type: object
@@ -1016,6 +1084,23 @@ components:
               - item
       - type: object
         required:
+        - thread_id
+        - agents
+        - type
+        properties:
+          agents:
+            type: array
+            items:
+              $ref: '#/components/schemas/SubAgentView'
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - subagents
+      - type: object
+        required:
         - slots
         - pinned
         - type
@@ -1035,6 +1120,51 @@ components:
             type: string
             enum:
             - slots
+    SubAgentView:
+      type: object
+      required:
+      - id
+      - thread_id
+      - type
+      - desc
+      - prompt
+      - model
+      - state
+      - started
+      - tokens
+      - background
+      - now
+      properties:
+        background:
+          type: boolean
+        desc:
+          type: string
+        ended:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: string
+        model:
+          type: string
+        now:
+          type: string
+        prompt:
+          type: string
+        started:
+          type: integer
+          format: int64
+        state:
+          type: string
+        thread_id:
+          type: integer
+          format: int64
+        tokens:
+          type: integer
+          format: int64
+        type:
+          type: string
     ThreadRow:
       type: object
       required:
