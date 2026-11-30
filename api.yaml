@@ -18,8 +18,116 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthOut'
+  /api/threads/{id}/done:
+    post:
+      tags:
+      - http::topics
+      operationId: done
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThreadRow'
+        '404': {}
+        '409':
+          description: tool running
+  /api/threads/{id}/pause:
+    post:
+      tags:
+      - http::topics
+      operationId: pause
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThreadRow'
+        '404': {}
+        '409':
+          description: tool running
+  /api/threads/{id}/resume:
+    post:
+      tags:
+      - http::topics
+      operationId: resume
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThreadRow'
+        '404': {}
+  /api/topics:
+    get:
+      tags:
+      - http::topics
+      operationId: list
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TopicView'
+        '401': {}
+    post:
+      tags:
+      - http::topics
+      operationId: create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTopic'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicView'
+        '409':
+          description: exists
 components:
   schemas:
+    CreateTopic:
+      type: object
+      required:
+      - name
+      - kind
+      properties:
+        kind:
+          $ref: '#/components/schemas/TopicKind'
+        name:
+          type: string
+        parent_topic:
+          type:
+          - integer
+          - 'null'
+          format: int64
     HealthOut:
       type: object
       required:
@@ -34,3 +142,89 @@ components:
         workers:
           type: integer
           minimum: 0
+    ThreadRow:
+      type: object
+      required:
+      - id
+      - topic_id
+      - title
+      - state
+      - depth
+      - created
+      properties:
+        created:
+          type: integer
+          format: int64
+        depth:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        parent_thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        state:
+          type: string
+        title:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
+    TopicKind:
+      type: string
+      enum:
+      - area
+      - task
+      - general
+    TopicRow:
+      type: object
+      required:
+      - id
+      - name
+      - kind
+      - state
+      - folder
+      - engine
+      - perm_mode
+      - created
+      - updated
+      properties:
+        created:
+          type: integer
+          format: int64
+        engine:
+          type: string
+        folder:
+          type: string
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        name:
+          type: string
+        perm_mode:
+          type: string
+        state:
+          type: string
+        updated:
+          type: integer
+          format: int64
+    TopicView:
+      allOf:
+      - $ref: '#/components/schemas/TopicRow'
+      - type: object
+        required:
+        - threads
+        properties:
+          last_line:
+            type:
+            - string
+            - 'null'
+          threads:
+            type: array
+            items:
+              $ref: '#/components/schemas/ThreadRow'

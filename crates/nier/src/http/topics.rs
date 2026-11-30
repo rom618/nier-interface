@@ -1,0 +1,40 @@
+use crate::AppState;
+use crate::db::topics::ThreadRow;
+use crate::error::ServiceResult;
+use crate::services::topics::{self, TopicKind, TopicView};
+use axum::Json;
+use axum::extract::{Path, State};
+use serde::Deserialize;
+use utoipa::ToSchema;
+
+#[derive(Deserialize, ToSchema)]
+pub struct CreateTopic {
+    pub name: String,
+    pub kind: TopicKind,
+    pub parent_topic: Option<i64>,
+}
+
+#[utoipa::path(get, path = "/api/topics", responses((status = 200, body = Vec<TopicView>), (status = 401)))]
+pub async fn list(State(state): State<AppState>) -> ServiceResult<Json<Vec<TopicView>>> {
+    Ok(Json(topics::list(&state).await?))
+}
+
+#[utoipa::path(post, path = "/api/topics", request_body = CreateTopic, responses((status = 200, body = TopicView), (status = 409, description = "exists")))]
+pub async fn create(State(state): State<AppState>, Json(body): Json<CreateTopic>) -> ServiceResult<Json<TopicView>> {
+    Ok(Json(topics::create(&state, &body.name, body.kind, body.parent_topic).await?))
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/pause", params(("id" = i64, Path)), responses((status = 200, body = ThreadRow), (status = 404), (status = 409, description = "tool running")))]
+pub async fn pause(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<ThreadRow>> {
+    Ok(Json(topics::set_thread_state(&state, id, "paused").await?))
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/done", params(("id" = i64, Path)), responses((status = 200, body = ThreadRow), (status = 404), (status = 409, description = "tool running")))]
+pub async fn done(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<ThreadRow>> {
+    Ok(Json(topics::set_thread_state(&state, id, "done").await?))
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/resume", params(("id" = i64, Path)), responses((status = 200, body = ThreadRow), (status = 404)))]
+pub async fn resume(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<ThreadRow>> {
+    Ok(Json(topics::set_thread_state(&state, id, "active").await?))
+}

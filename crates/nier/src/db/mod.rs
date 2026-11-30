@@ -1,3 +1,5 @@
+pub mod topics;
+
 use sqlx::SqlitePool;
 
 pub type Pool = SqlitePool;
