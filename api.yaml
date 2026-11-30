@@ -271,6 +271,100 @@ paths:
                 $ref: '#/components/schemas/SlotsView'
         '404': {}
         '409': {}
+  /api/sort/proposals:
+    get:
+      tags:
+      - http::sort
+      operationId: list
+      parameters:
+      - name: state
+        in: path
+        required: true
+        schema:
+          type:
+          - string
+          - 'null'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProposalView'
+  /api/sort/proposals/{id}/accept:
+    post:
+      tags:
+      - http::sort
+      operationId: accept
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Edits'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalView'
+        '400': {}
+        '404': {}
+        '409': {}
+  /api/sort/proposals/{id}/refuse:
+    post:
+      tags:
+      - http::sort
+      operationId: refuse
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalView'
+        '404': {}
+        '409': {}
+  /api/sort/propose:
+    post:
+      tags:
+      - http::sort
+      operationId: propose
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunRow'
+        '409':
+          description: a run is still running
+  /api/sort/runs:
+    get:
+      tags:
+      - http::sort
+      operationId: runs
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RunRow'
   /api/stats:
     get:
       tags:
@@ -810,6 +904,17 @@ components:
           - integer
           - 'null'
           format: int64
+    Edits:
+      type: object
+      properties:
+        action:
+          type:
+          - string
+          - 'null'
+        target:
+          type:
+          - string
+          - 'null'
     EngineIn:
       type: object
       required:
@@ -1015,6 +1120,57 @@ components:
       properties:
         pinned:
           type: boolean
+    ProposalRow:
+      type: object
+      required:
+      - id
+      - run_id
+      - topic_id
+      - action
+      - reason
+      - state
+      - created
+      properties:
+        action:
+          type: string
+        applied_note:
+          type:
+          - string
+          - 'null'
+        created:
+          type: integer
+          format: int64
+        decided:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: integer
+          format: int64
+        reason:
+          type: string
+        run_id:
+          type: integer
+          format: int64
+        state:
+          type: string
+        target:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type: integer
+          format: int64
+    ProposalView:
+      allOf:
+      - $ref: '#/components/schemas/ProposalRow'
+      - type: object
+        required:
+        - topic
+        properties:
+          topic:
+            type: string
     PutSlots:
       type: object
       required:
@@ -1027,6 +1183,34 @@ components:
             - integer
             - 'null'
             format: int64
+    RunRow:
+      type: object
+      required:
+      - id
+      - topic_id
+      - state
+      - folders
+      - created
+      properties:
+        created:
+          type: integer
+          format: int64
+        finished:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        folders:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        state:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
     RunView:
       type: object
       required:
@@ -1444,6 +1628,10 @@ components:
           format: int64
         kind:
           type: string
+        model:
+          type:
+          - string
+          - 'null'
         name:
           type: string
         perm_mode:

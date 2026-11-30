@@ -27,6 +27,7 @@ pub struct Config {
     pub aether_url: String,
     pub aether_key_path: PathBuf,
     pub warm_wait_secs: u64,
+    pub sort_model: String,
 }
 
 fn home() -> PathBuf {
@@ -68,6 +69,7 @@ impl Config {
             aether_url: std::env::var("NIER_AETHER_URL").unwrap_or_else(|_| "https://aether.wuling.dev".into()),
             aether_key_path: env_path("NIER_AETHER_KEY", || home.join(".config/aether/key")),
             warm_wait_secs: 90,
+            sort_model: std::env::var("NIER_SORT_MODEL").unwrap_or_else(|_| "opus".into()),
             commit_tool: env_path("NIER_COMMIT_TOOL", || PathBuf::from("/opt/nier/tools/commit-precise.sh")),
         }
     }

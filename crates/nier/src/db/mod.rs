@@ -3,6 +3,7 @@ pub mod events;
 pub mod items;
 pub mod pending;
 pub mod slots;
+pub mod sort;
 pub mod sessions;
 pub mod topics;
 pub mod warmups;

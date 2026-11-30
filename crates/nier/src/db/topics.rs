@@ -14,6 +14,7 @@ pub struct TopicRow {
     pub perm_mode: String,
     pub created: i64,
     pub updated: i64,
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, ToSchema)]
@@ -29,7 +30,7 @@ pub struct ThreadRow {
 
 macro_rules! topic_select {
     ($tail:literal) => {
-        concat!("SELECT id, name, kind, state, folder, engine, perm_mode, created, updated FROM topics ", $tail)
+        concat!("SELECT id, name, kind, state, folder, engine, perm_mode, created, updated, model FROM topics ", $tail)
     };
 }
 
@@ -131,5 +132,20 @@ pub async fn set_perm_mode(pool: &Pool, id: i64, mode: &str, now: i64) -> Result
 
 pub async fn set_engine(pool: &Pool, id: i64, engine: &str, now: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE topics SET engine = ?, updated = ? WHERE id = ?").bind(engine).bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn set_model(pool: &Pool, id: i64, model: &str) -> Result<(), DbError> {
+    sqlx::query("UPDATE topics SET model = ? WHERE id = ?").bind(model).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn set_kind(pool: &Pool, id: i64, kind: &str, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE topics SET kind = ?, updated = ? WHERE id = ?").bind(kind).bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn rename(pool: &Pool, id: i64, name: &str, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE topics SET name = ?, updated = ? WHERE id = ?").bind(name).bind(now).bind(id).execute(pool).await?;
     Ok(())
 }

@@ -12,6 +12,7 @@ async fn main() -> anyhow::Result<()> {
         "import" => import().await,
         "mcp" => mcp().await,
         "hook" => hook().await,
+        "sort" => sort().await,
         _ => {
             eprintln!("usage: nier serve | import | mcp | hook permission");
             std::process::exit(2);
@@ -85,6 +86,23 @@ async fn hook() -> anyhow::Result<()> {
     let Ok(caller) = nier::cli::uclient::SocketCaller::from_env() else { return Ok(()) };
     if let Some(out) = nier::cli::hook::run(&input, &caller).await {
         println!("{out}");
+    }
+    Ok(())
+}
+
+async fn sort() -> anyhow::Result<()> {
+    if std::env::args().nth(2).as_deref() != Some("propose") {
+        eprintln!("usage: nier sort propose");
+        std::process::exit(2);
+    }
+    let config = Config::from_env();
+    let token = std::fs::read_to_string(&config.client_token_path)?;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let res = reqwest::Client::new().post(format!("http://{}/api/sort/propose", config.http_addr)).header("x-nier-client", token.trim()).send().await?;
+    let status = res.status();
+    println!("{status} {}", res.text().await?);
+    if !status.is_success() {
+        std::process::exit(1);
     }
     Ok(())
 }

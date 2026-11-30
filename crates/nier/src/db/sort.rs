@@ -1,0 +1,102 @@
+use super::{DbError, Pool};
+use serde::Serialize;
+use sqlx::FromRow;
+use utoipa::ToSchema;
+
+#[derive(Clone, Debug, Serialize, FromRow, ToSchema)]
+pub struct ProposalRow {
+    pub id: i64,
+    pub run_id: i64,
+    pub topic_id: i64,
+    pub action: String,
+    pub target: Option<String>,
+    pub reason: String,
+    pub state: String,
+    pub applied_note: Option<String>,
+    pub created: i64,
+    pub decided: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, FromRow, ToSchema)]
+pub struct RunRow {
+    pub id: i64,
+    pub topic_id: i64,
+    pub state: String,
+    pub folders: i64,
+    pub created: i64,
+    pub finished: Option<i64>,
+}
+
+pub async fn insert_run(pool: &Pool, topic_id: i64, folders: i64, now: i64) -> Result<i64, DbError> {
+    Ok(sqlx::query("INSERT INTO sort_runs (topic_id, folders, created) VALUES (?, ?, ?)").bind(topic_id).bind(folders).bind(now).execute(pool).await?.last_insert_rowid())
+}
+
+pub async fn run_of_topic(pool: &Pool, topic_id: i64) -> Result<Option<RunRow>, DbError> {
+    sqlx::query_as("SELECT id, topic_id, state, folders, created, finished FROM sort_runs WHERE topic_id = ? ORDER BY id DESC LIMIT 1").bind(topic_id).fetch_optional(pool).await
+}
+
+pub async fn runs(pool: &Pool) -> Result<Vec<RunRow>, DbError> {
+    sqlx::query_as("SELECT id, topic_id, state, folders, created, finished FROM sort_runs ORDER BY id DESC LIMIT 20").fetch_all(pool).await
+}
+
+pub async fn finish_run(pool: &Pool, id: i64, state: &str, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE sort_runs SET state = ?, finished = ? WHERE id = ?").bind(state).bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn upsert_proposal(pool: &Pool, run_id: i64, topic_id: i64, action: &str, target: Option<&str>, reason: &str, now: i64) -> Result<i64, DbError> {
+    sqlx::query(
+        "INSERT INTO sort_proposals (run_id, topic_id, action, target, reason, created) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(run_id, topic_id) DO UPDATE SET action = excluded.action, target = excluded.target, reason = excluded.reason WHERE state = 'pending'",
+    )
+    .bind(run_id)
+    .bind(topic_id)
+    .bind(action)
+    .bind(target)
+    .bind(reason)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    sqlx::query_scalar("SELECT id FROM sort_proposals WHERE run_id = ? AND topic_id = ?").bind(run_id).bind(topic_id).fetch_one(pool).await
+}
+
+pub async fn list(pool: &Pool, state: Option<&str>) -> Result<Vec<ProposalRow>, DbError> {
+    sqlx::query_as("SELECT id, run_id, topic_id, action, target, reason, state, applied_note, created, decided FROM sort_proposals WHERE (?1 IS NULL OR state = ?1) ORDER BY id").bind(state).fetch_all(pool).await
+}
+
+pub async fn get(pool: &Pool, id: i64) -> Result<Option<ProposalRow>, DbError> {
+    sqlx::query_as("SELECT id, run_id, topic_id, action, target, reason, state, applied_note, created, decided FROM sort_proposals WHERE id = ?").bind(id).fetch_optional(pool).await
+}
+
+pub async fn decide(pool: &Pool, id: i64, state: &str, action: &str, target: Option<&str>, note: Option<&str>, now: i64) -> Result<bool, DbError> {
+    Ok(sqlx::query("UPDATE sort_proposals SET state = ?, action = ?, target = ?, applied_note = ?, decided = ? WHERE id = ? AND state = 'pending'").bind(state).bind(action).bind(target).bind(note).bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
+}
+
+pub async fn move_threads(pool: &Pool, from_topic: i64, to_topic: i64) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE threads SET topic_id = ?, parent_thread_id = NULL, depth = 0 WHERE topic_id = ?").bind(to_topic).bind(from_topic).execute(&mut *tx).await?;
+    sqlx::query("UPDATE events_fts SET topic_id = ? WHERE topic_id = ?").bind(to_topic).bind(from_topic).execute(&mut *tx).await?;
+    sqlx::query("UPDATE items SET topic_id = ? WHERE topic_id = ?").bind(to_topic).bind(from_topic).execute(&mut *tx).await?;
+    tx.commit().await
+}
+
+pub async fn merge_threads(pool: &Pool, from_threads: &[i64], into_thread: i64, into_topic: i64) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    let mut ids: Vec<(i64, i64, i64)> = Vec::new();
+    for t in from_threads.iter().chain(std::iter::once(&into_thread)) {
+        let rows: Vec<(i64, i64, i64)> = sqlx::query_as("SELECT id, ts, seq FROM events WHERE thread_id = ?").bind(t).fetch_all(&mut *tx).await?;
+        ids.extend(rows);
+    }
+    ids.sort_by_key(|(id, ts, _)| (*ts, *id));
+    for (id, _, _) in &ids {
+        sqlx::query("UPDATE events SET seq = -id WHERE id = ?").bind(id).execute(&mut *tx).await?;
+    }
+    for (n, (id, _, _)) in ids.iter().enumerate() {
+        sqlx::query("UPDATE events SET thread_id = ?, seq = ? WHERE id = ?").bind(into_thread).bind(n as i64 + 1).bind(id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE events_fts SET thread_id = ?, topic_id = ? WHERE rowid = ?").bind(into_thread).bind(into_topic).bind(id).execute(&mut *tx).await?;
+    }
+    for t in from_threads {
+        sqlx::query("UPDATE threads SET state = 'done' WHERE id = ?").bind(t).execute(&mut *tx).await?;
+    }
+    tx.commit().await
+}

@@ -27,6 +27,7 @@ pub const REGISTRY: &[Verb] = &[
     Verb { name: "propose-thread", blocking: false, item: Some("proposal"), required: &["title"], choices: ACCEPT },
     Verb { name: "propose-merge", blocking: false, item: Some("proposal"), required: &["into"], choices: ACCEPT },
     Verb { name: "propose-kind", blocking: false, item: Some("proposal"), required: &["kind"], choices: ACCEPT },
+    Verb { name: "propose-sort", blocking: false, item: None, required: &["folder", "action"], choices: &[] },
     Verb { name: "done", blocking: false, item: None, required: NONE, choices: &[] },
     Verb { name: "paused", blocking: false, item: None, required: NONE, choices: &[] },
     Verb { name: "question", blocking: true, item: None, required: NONE, choices: &[] },
@@ -86,6 +87,10 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
     let choices = pending::normalize_choices(data.as_ref());
     let allow_other = data.as_ref().and_then(|d| d.get("allow_other")).and_then(Value::as_bool).unwrap_or(true);
     let mut body = json!({"verb": verb, "text": text, "data": data, "blocking": known.blocking, "choices": choices, "allow_other": allow_other});
+    if verb == "propose-sort" {
+        let r = crate::services::sort::record_proposal(state, worker.thread_id, text, data.as_ref()).await?;
+        return Ok(r);
+    }
     if verb == "question" {
         conversation::append(state, Append { thread_id: worker.thread_id, kind: "button", role: "assistant", body: body.clone(), internal: false, source_uuid: None, ts: None }).await?;
         state.bus.send(StreamMsg::Button { thread_id: worker.thread_id, verb: verb.to_string(), text: text.to_string() });
@@ -123,6 +128,9 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
     }
     conversation::append(state, Append { thread_id: worker.thread_id, kind: "button", role: "assistant", body, internal: false, source_uuid: None, ts: None }).await?;
     state.bus.send(StreamMsg::Button { thread_id: worker.thread_id, verb: verb.to_string(), text: text.to_string() });
+    if verb == "done" {
+        crate::services::sort::on_done(state, worker.thread_id).await?;
+    }
     Ok(json!({"shown": true, "item_id": item_id}))
 }
 
@@ -161,10 +169,10 @@ mod tests {
 
     #[test]
     fn registry_covers_the_plan_list() {
-        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
+        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-sort", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
             assert!(lookup(v).is_some(), "{v}");
         }
-        assert_eq!(REGISTRY.len(), 19);
+        assert_eq!(REGISTRY.len(), 20);
     }
 
     #[test]
