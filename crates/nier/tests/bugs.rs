@@ -126,6 +126,7 @@ async fn failed_message_write_is_reported() {
     let t = env.new_thread("job").await;
     let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "first"}))).await;
     assert_eq!(s, 200);
+    env.wait_events(t, 2).await;
     sqlx::query("DROP TABLE events_fts").execute(&env.state.pool).await.unwrap();
     let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "second"}))).await;
     assert_eq!(s, 500);

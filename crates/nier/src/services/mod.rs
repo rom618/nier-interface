@@ -9,4 +9,5 @@ pub mod items;
 pub mod live;
 pub mod pending;
 pub mod stream;
+pub mod todo;
 pub mod workers;

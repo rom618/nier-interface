@@ -1,0 +1,153 @@
+use super::{DbError, Pool};
+use sqlx::FromRow;
+
+#[derive(Clone, Debug, FromRow)]
+pub struct ItemRow {
+    pub id: i64,
+    pub kind: String,
+    pub text: String,
+    pub short: String,
+    pub topic_id: Option<i64>,
+    pub thread_id: Option<i64>,
+    pub blocking: bool,
+    pub state: String,
+    pub choice: Option<String>,
+    pub note: Option<String>,
+    pub choices_json: Option<String>,
+    pub allow_other: bool,
+    pub pending_id: Option<i64>,
+    pub cmd: Option<String>,
+    pub name: Option<String>,
+    pub what: Option<String>,
+    pub sudo: bool,
+    pub body: Option<String>,
+    pub source_file: Option<String>,
+    pub source_line: Option<i64>,
+    pub source_text: Option<String>,
+    pub run_state: Option<String>,
+    pub exit_code: Option<i64>,
+    pub log_path: Option<String>,
+    pub closed_line: Option<String>,
+    pub closed_fail: bool,
+    pub created: i64,
+    pub updated: i64,
+}
+
+macro_rules! item_select {
+    ($tail:literal) => {
+        concat!(
+            "SELECT id, kind, text, short, topic_id, thread_id, blocking, state, choice, note, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, \
+             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, created, updated FROM items ",
+            $tail
+        )
+    };
+}
+
+#[derive(Default, Clone)]
+pub struct NewItem {
+    pub kind: String,
+    pub text: String,
+    pub short: String,
+    pub topic_id: Option<i64>,
+    pub thread_id: Option<i64>,
+    pub blocking: bool,
+    pub choices_json: Option<String>,
+    pub allow_other: bool,
+    pub pending_id: Option<i64>,
+    pub cmd: Option<String>,
+    pub name: Option<String>,
+    pub what: Option<String>,
+    pub sudo: bool,
+    pub body: Option<String>,
+    pub source_file: Option<String>,
+    pub source_line: Option<i64>,
+    pub source_text: Option<String>,
+}
+
+pub async fn insert(pool: &Pool, n: &NewItem, now: i64) -> Result<ItemRow, DbError> {
+    let id = sqlx::query(
+        "INSERT INTO items (kind, text, short, topic_id, thread_id, blocking, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, source_file, source_line, source_text, created, updated)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&n.kind)
+    .bind(&n.text)
+    .bind(&n.short)
+    .bind(n.topic_id)
+    .bind(n.thread_id)
+    .bind(n.blocking)
+    .bind(&n.choices_json)
+    .bind(n.allow_other)
+    .bind(n.pending_id)
+    .bind(&n.cmd)
+    .bind(&n.name)
+    .bind(&n.what)
+    .bind(n.sudo)
+    .bind(&n.body)
+    .bind(&n.source_file)
+    .bind(n.source_line)
+    .bind(&n.source_text)
+    .bind(now)
+    .bind(now)
+    .execute(pool)
+    .await?
+    .last_insert_rowid();
+    get(pool, id).await?.ok_or(DbError::RowNotFound)
+}
+
+pub async fn get(pool: &Pool, id: i64) -> Result<Option<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE id = ?")).bind(id).fetch_optional(pool).await
+}
+
+pub async fn by_pending(pool: &Pool, pending_id: i64) -> Result<Option<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE pending_id = ?")).bind(pending_id).fetch_optional(pool).await
+}
+
+pub async fn list(pool: &Pool, topic_id: Option<i64>, blocking: Option<bool>, include_closed: bool) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!(
+        "WHERE (?1 IS NULL OR topic_id = ?1) AND (?2 IS NULL OR blocking = ?2) AND (?3 = 1 OR state IN ('open', 'selected')) ORDER BY id"
+    ))
+    .bind(topic_id)
+    .bind(blocking)
+    .bind(include_closed)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn outbox(pool: &Pool, topic_id: i64) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE topic_id = ? AND state = 'selected' ORDER BY id")).bind(topic_id).fetch_all(pool).await
+}
+
+pub async fn blocking_open_count(pool: &Pool, thread_id: i64) -> Result<i64, DbError> {
+    sqlx::query_scalar("SELECT count(*) FROM items WHERE thread_id = ? AND blocking = 1 AND state IN ('open', 'selected')").bind(thread_id).fetch_one(pool).await
+}
+
+pub async fn select(pool: &Pool, id: i64, choice: Option<&str>, note: Option<&str>, now: i64) -> Result<bool, DbError> {
+    Ok(sqlx::query("UPDATE items SET state = 'selected', choice = ?, note = ?, updated = ? WHERE id = ? AND state = 'open'").bind(choice).bind(note).bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
+}
+
+pub async fn undo(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
+    Ok(sqlx::query("UPDATE items SET state = 'open', choice = NULL, note = NULL, updated = ? WHERE id = ? AND state = 'selected'").bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
+}
+
+pub async fn close(pool: &Pool, id: i64, line: &str, fail: bool, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET state = 'closed', closed_line = ?, closed_fail = ?, updated = ? WHERE id = ? AND state IN ('open', 'selected')").bind(line).bind(fail).bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn dismiss(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
+    Ok(sqlx::query("UPDATE items SET state = 'dismissed', updated = ? WHERE id = ? AND state IN ('open', 'selected')").bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
+}
+
+pub async fn source_open(pool: &Pool) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE source_file IS NOT NULL AND state IN ('open', 'selected') ORDER BY id")).fetch_all(pool).await
+}
+
+pub async fn set_source_line(pool: &Pool, id: i64, line: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET source_line = ? WHERE id = ?").bind(line).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn set_run(pool: &Pool, id: i64, state: &str, exit_code: Option<i64>, log_path: Option<&str>, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET run_state = ?, exit_code = COALESCE(?, exit_code), log_path = COALESCE(?, log_path), updated = ? WHERE id = ?").bind(state).bind(exit_code).bind(log_path).bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}

@@ -18,6 +18,9 @@ pub struct Config {
     pub stuck_secs: i64,
     pub undelivered_secs: i64,
     pub bug_repeat_secs: i64,
+    pub docs_repos: Vec<PathBuf>,
+    pub docs_pull: bool,
+    pub commit_tool: PathBuf,
 }
 
 fn home() -> PathBuf {
@@ -51,6 +54,9 @@ impl Config {
             stuck_secs: 20 * 60,
             undelivered_secs: 30,
             bug_repeat_secs: 3600,
+            docs_repos: std::env::var("NIER_DOCS_REPOS").map(|v| v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_else(|_| vec![PathBuf::from("/opt/overseer"), home.join("Playground/9s")]),
+            docs_pull: true,
+            commit_tool: env_path("NIER_COMMIT_TOOL", || PathBuf::from("/opt/nier/tools/commit-precise.sh")),
         }
     }
 
@@ -63,6 +69,9 @@ impl Config {
         c.claude_projects_dir = dir.join("projects");
         c.workers_dir = dir.join("workers");
         c.dsn_path = dir.join("ciel-dsn");
+        c.docs_repos = vec![dir.join("docs")];
+        c.docs_pull = false;
+        c.commit_tool = dir.join("commit-tool.sh");
         c
     }
 }

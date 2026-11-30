@@ -1,0 +1,32 @@
+CREATE TABLE items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL CHECK (kind IN ('question', 'permission', 'script', 'check', 'decision', 'later', 'proposal')),
+  text TEXT NOT NULL,
+  short TEXT NOT NULL,
+  topic_id INTEGER REFERENCES topics(id),
+  thread_id INTEGER REFERENCES threads(id),
+  blocking INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'selected', 'closed', 'dismissed')),
+  choice TEXT,
+  note TEXT,
+  choices_json TEXT,
+  allow_other INTEGER NOT NULL DEFAULT 1,
+  pending_id INTEGER REFERENCES pending(id),
+  cmd TEXT,
+  name TEXT,
+  what TEXT,
+  sudo INTEGER NOT NULL DEFAULT 0,
+  body TEXT,
+  source_file TEXT,
+  source_line INTEGER,
+  source_text TEXT,
+  run_state TEXT,
+  exit_code INTEGER,
+  log_path TEXT,
+  closed_line TEXT,
+  closed_fail INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+);
+CREATE INDEX items_topic ON items(topic_id, state);
+CREATE UNIQUE INDEX items_source ON items(source_file, source_text) WHERE source_file IS NOT NULL AND state IN ('open', 'selected');

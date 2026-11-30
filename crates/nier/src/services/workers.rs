@@ -373,6 +373,24 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     save_session(state, running).await;
 }
 
+fn mark_working(running: &Running) {
+    let mut s = running.status.lock().unwrap();
+    let now = now_ms();
+    s.working = true;
+    s.last_activity = now;
+    s.last_growth = now;
+    s.stuck_reported = false;
+}
+
+pub async fn send_raw(state: &AppState, thread_id: i64, text: &str, event: Append) -> ServiceResult<EventView> {
+    let running = ensure(state, thread_id).await?;
+    let event = conversation::append(state, event).await?.ok_or_else(|| ServiceError::Internal("event was not stored".into()))?;
+    mark_working(&running);
+    broadcast_state(state, thread_id, "working");
+    state.engine.send(&running.handle, text).await.map_err(|e| ServiceError::Internal(format!("message not sent: {e}")))?;
+    Ok(event)
+}
+
 pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<EventView> {
     if text.trim().is_empty() {
         return Err(ServiceError::BadRequest("text is empty".into()));
@@ -381,11 +399,17 @@ pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> Servi
         return Err(ServiceError::BadRequest("text is longer than 100000 bytes".into()));
     }
     let running = ensure(state, thread_id).await?;
-    let event = conversation::append(
-        state,
-        Append { thread_id, kind: "user_text", role: "user", body: json!({"text": text}), internal: false, source_uuid: None, ts: None },
-    )
-    .await;
+    let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let outbox = crate::services::items::take_outbox_block(state, thread.topic_id).await?;
+    let (sent_text, body) = match &outbox {
+        Some((block, rows)) => {
+            conversation::append(state, crate::services::items::results_event(thread_id, block, rows, false)).await?;
+            let full = format!("{block}\n{text}");
+            (full.clone(), json!({"text": text, "sent_text": full}))
+        }
+        None => (text.to_string(), json!({"text": text})),
+    };
+    let event = conversation::append(state, Append { thread_id, kind: "user_text", role: "user", body, internal: false, source_uuid: None, ts: None }).await;
     let event = match event {
         Ok(Some(e)) => e,
         Ok(None) => return Err(ServiceError::Internal("message event was not stored".into())),
@@ -394,16 +418,12 @@ pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> Servi
             return Err(e);
         }
     };
-    {
-        let mut s = running.status.lock().unwrap();
-        let now = now_ms();
-        s.working = true;
-        s.last_activity = now;
-        s.last_growth = now;
-        s.stuck_reported = false;
-    }
+    mark_working(&running);
     broadcast_state(state, thread_id, "working");
-    state.engine.send(&running.handle, text).await.map_err(|e| ServiceError::Internal(format!("message not sent: {e}")))?;
+    state.engine.send(&running.handle, &sent_text).await.map_err(|e| ServiceError::Internal(format!("message not sent: {e}")))?;
+    if let Some((_, rows)) = outbox {
+        crate::services::items::finalize_sent(state, &rows).await?;
+    }
     Ok(event)
 }
 

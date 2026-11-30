@@ -10,6 +10,7 @@ pub enum StreamMsg {
     Worker { thread_id: i64, state: String },
     Pending { pending_id: i64, thread_id: i64, kind: String, open: bool },
     Button { thread_id: i64, verb: String, text: String },
+    Item(crate::services::items::ItemView),
 }
 
 impl StreamMsg {
@@ -19,6 +20,7 @@ impl StreamMsg {
             StreamMsg::Worker { .. } => "worker",
             StreamMsg::Pending { .. } => "pending",
             StreamMsg::Button { .. } => "button",
+            StreamMsg::Item(_) => "item",
         }
     }
 }

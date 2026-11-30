@@ -1,6 +1,6 @@
 use crate::AppState;
 use crate::db::pending::{self as q, PendingRow};
-use crate::db::{now_ms, topics as topics_q};
+use crate::db::now_ms;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugKind};
 use crate::services::stream::StreamMsg;
@@ -111,6 +111,7 @@ impl Waiters {
 pub async fn open(state: &AppState, thread_id: i64, worker_id: Option<i64>, kind: &str, payload: &Value) -> ServiceResult<i64> {
     let id = q::insert(&state.pool, thread_id, worker_id, kind, &payload.to_string(), now_ms()).await?;
     state.bus.send(StreamMsg::Pending { pending_id: id, thread_id, kind: kind.to_string(), open: true });
+    crate::services::items::mirror_pending(state, thread_id, id, kind, payload).await?;
     Ok(id)
 }
 
@@ -141,9 +142,11 @@ impl Drop for HoldGuard {
 }
 
 pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i64, payload: Value) -> ServiceResult<Decision> {
-    let id = open(state, worker_thread, Some(worker_id), "permission", &payload).await?;
+    let id = q::insert(&state.pool, worker_thread, Some(worker_id), "permission", &payload.to_string(), now_ms()).await?;
     let rx = state.pending_waiters.add(id);
     let mut guard = HoldGuard { state: state.clone(), id, thread_id: worker_thread, armed: true };
+    state.bus.send(StreamMsg::Pending { pending_id: id, thread_id: worker_thread, kind: "permission".into(), open: true });
+    crate::services::items::mirror_pending(state, worker_thread, id, "permission", &payload).await?;
     let decision = rx.await;
     guard.armed = false;
     decision.map_err(|_| ServiceError::Internal("pending was dropped".into()))
@@ -192,7 +195,12 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
             workers::send_message(state, row.thread_id, &text).await.is_ok()
         }
     };
-    let _ = topics_q::get_thread(&state.pool, row.thread_id).await?;
+    let line = match (row.kind.as_str(), a.allow) {
+        ("permission", Some(true)) => "allowed".to_string(),
+        ("permission", _) => "denied".to_string(),
+        _ => a.choice.clone().or(a.text.clone()).unwrap_or_default(),
+    };
+    crate::services::items::close_for_pending(state, id, &line).await?;
     Ok(AnswerOut { answered: true, delivered })
 }
 

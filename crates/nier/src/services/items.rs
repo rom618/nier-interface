@@ -1,6 +1,317 @@
 use crate::AppState;
-use crate::error::ServiceResult;
+use crate::db::items::{self as q, ItemRow, NewItem};
+use crate::db::{now_ms, topics as topics_q};
+use crate::error::{ServiceError, ServiceResult};
+use crate::services::conversation::Append;
+use crate::services::pending::{self, AnswerIn, Choice};
+use crate::services::stream::StreamMsg;
+use crate::services::{todo, workers};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use utoipa::ToSchema;
 
-pub async fn blocking_open(_state: &AppState, _thread_id: i64) -> ServiceResult<bool> {
-    Ok(false)
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct Selected {
+    pub choice: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct SourceRef {
+    pub file: String,
+    pub line: i64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct RunView {
+    pub state: String,
+    pub exit_code: Option<i64>,
+    pub log_path: Option<String>,
+    pub lines: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct ClosedView {
+    pub line: String,
+    pub fail: bool,
+    pub blocking: bool,
+    pub log: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct ItemView {
+    pub id: i64,
+    pub kind: String,
+    pub text: String,
+    pub short: String,
+    pub topic_id: i64,
+    pub thread_id: i64,
+    pub blocking: bool,
+    pub state: String,
+    pub created: i64,
+    pub choices: Vec<Choice>,
+    pub allow_other: bool,
+    pub cmd: Option<String>,
+    pub name: Option<String>,
+    pub what: Option<String>,
+    pub sudo: bool,
+    pub body: Option<String>,
+    pub selected: Option<Selected>,
+    pub source: Option<SourceRef>,
+    pub run: Option<RunView>,
+    pub closed: Option<ClosedView>,
+    pub topic_closed: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+pub struct ItemAnswer {
+    pub choice: Option<String>,
+    pub note: Option<String>,
+}
+
+pub fn short_of(text: &str) -> String {
+    let first = text.lines().next().unwrap_or("").trim();
+    let cut: String = first.chars().take(80).collect();
+    if first.chars().count() > 80 { format!("{cut}...") } else { cut }
+}
+
+fn read_log(path: &Option<String>) -> Vec<String> {
+    let Some(p) = path else { return Vec::new() };
+    let text = std::fs::read_to_string(p).unwrap_or_default();
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let skip = lines.len().saturating_sub(200);
+    lines.into_iter().skip(skip).collect()
+}
+
+pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
+    let choices: Vec<Choice> = r.choices_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+    let topic_closed = match r.topic_id {
+        Some(t) => topics_q::get_topic(&state.pool, t).await?.is_some_and(|t| t.state == "done" || t.state == "archived"),
+        None => false,
+    };
+    let log = read_log(&r.log_path);
+    Ok(ItemView {
+        id: r.id,
+        kind: r.kind.clone(),
+        text: r.text,
+        short: r.short,
+        topic_id: r.topic_id.unwrap_or(0),
+        thread_id: r.thread_id.unwrap_or(0),
+        blocking: r.blocking,
+        state: r.state.clone(),
+        created: r.created,
+        choices,
+        allow_other: r.allow_other,
+        cmd: r.cmd,
+        name: r.name,
+        what: r.what,
+        sudo: r.sudo,
+        body: r.body,
+        selected: (r.state == "selected").then(|| Selected { choice: r.choice.clone(), note: r.note.clone() }),
+        source: r.source_file.zip(r.source_line).map(|(file, line)| SourceRef { file, line }),
+        run: r.run_state.clone().map(|state| RunView { state, exit_code: r.exit_code, log_path: r.log_path.clone(), lines: log.clone() }),
+        closed: (r.state == "closed").then(|| ClosedView { line: r.closed_line.clone().unwrap_or_default(), fail: r.closed_fail, blocking: r.blocking, log }),
+        topic_closed,
+    })
+}
+
+pub async fn publish(state: &AppState, row: ItemRow) -> ServiceResult<ItemView> {
+    let v = view(state, row).await?;
+    state.bus.send(StreamMsg::Item(v.clone()));
+    Ok(v)
+}
+
+pub async fn create(state: &AppState, n: NewItem) -> ServiceResult<ItemView> {
+    let row = q::insert(&state.pool, &n, now_ms()).await?;
+    publish(state, row).await
+}
+
+pub async fn blocking_open(state: &AppState, thread_id: i64) -> ServiceResult<bool> {
+    Ok(q::blocking_open_count(&state.pool, thread_id).await? > 0)
+}
+
+pub async fn list(state: &AppState, topic_id: Option<i64>, blocking: Option<bool>, include_closed: bool) -> ServiceResult<Vec<ItemView>> {
+    let mut out = Vec::new();
+    for r in q::list(&state.pool, topic_id, blocking, include_closed).await? {
+        out.push(view(state, r).await?);
+    }
+    Ok(out)
+}
+
+pub async fn outbox(state: &AppState, topic_id: i64) -> ServiceResult<Vec<ItemView>> {
+    let mut out = Vec::new();
+    for r in q::outbox(&state.pool, topic_id).await? {
+        out.push(view(state, r).await?);
+    }
+    Ok(out)
+}
+
+pub async fn mirror_pending(state: &AppState, thread_id: i64, pending_id: i64, kind: &str, payload: &serde_json::Value) -> ServiceResult<()> {
+    let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let text = if kind == "permission" { pending::permission_summary(payload) } else { payload.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string() };
+    let choices = pending::normalize_choices(Some(payload));
+    let item = NewItem {
+        kind: kind.into(),
+        short: short_of(&text),
+        text,
+        topic_id: Some(thread.topic_id),
+        thread_id: Some(thread_id),
+        blocking: true,
+        choices_json: (!choices.is_empty()).then(|| serde_json::to_string(&choices).unwrap_or_default()),
+        allow_other: payload.get("allow_other").and_then(|v| v.as_bool()).unwrap_or(true),
+        pending_id: Some(pending_id),
+        cmd: (kind == "permission").then(|| payload.pointer("/tool_input/command").and_then(|c| c.as_str()).map(str::to_string)).flatten(),
+        ..Default::default()
+    };
+    create(state, item).await?;
+    Ok(())
+}
+
+pub async fn close_for_pending(state: &AppState, pending_id: i64, line: &str) -> ServiceResult<()> {
+    if let Some(item) = q::by_pending(&state.pool, pending_id).await? {
+        q::close(&state.pool, item.id, line, false, now_ms()).await?;
+        if let Some(row) = q::get(&state.pool, item.id).await? {
+            publish(state, row).await?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn answer(state: &AppState, id: i64, a: ItemAnswer, session: &str) -> ServiceResult<ItemView> {
+    let item = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    if item.state != "open" {
+        return Err(ServiceError::Conflict("item is not open; undo it first".into()));
+    }
+    if let Some(pending_id) = item.pending_id {
+        let body = if item.kind == "permission" {
+            let allow = match a.choice.as_deref() {
+                Some("allow") => true,
+                Some("deny") => false,
+                _ => return Err(ServiceError::BadRequest("choice must be allow or deny".into())),
+            };
+            AnswerIn { allow: Some(allow), choice: None, text: a.note.clone() }
+        } else {
+            AnswerIn { allow: None, choice: a.choice.clone(), text: a.note.clone() }
+        };
+        pending::answer(state, pending_id, body, session).await?;
+        let row = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+        return view(state, row).await;
+    }
+    let choices: Vec<Choice> = item.choices_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+    if let Some(c) = &a.choice
+        && !choices.is_empty()
+        && !item.allow_other
+        && !choices.iter().any(|x| &x.id == c)
+    {
+        return Err(ServiceError::BadRequest("choice is not one of the offered ones".into()));
+    }
+    if a.choice.is_none() && a.note.is_none() {
+        return Err(ServiceError::BadRequest("choice or note is required".into()));
+    }
+    if !q::select(&state.pool, id, a.choice.as_deref(), a.note.as_deref(), now_ms()).await? {
+        return Err(ServiceError::Conflict("item is not open".into()));
+    }
+    let row = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    if row.blocking && let Some(topic_id) = row.topic_id {
+        deliver_now(state, topic_id, vec![row]).await?;
+    } else {
+        let r = publish(state, row).await?;
+        return Ok(r);
+    }
+    let row = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    view(state, row).await
+}
+
+pub async fn undo(state: &AppState, id: i64) -> ServiceResult<ItemView> {
+    q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    if !q::undo(&state.pool, id, now_ms()).await? {
+        return Err(ServiceError::Conflict("item was already sent or is not selected".into()));
+    }
+    publish(state, q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?).await
+}
+
+pub async fn dismiss(state: &AppState, id: i64) -> ServiceResult<ItemView> {
+    let item = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    if item.pending_id.is_some() {
+        return Err(ServiceError::Conflict("a worker waits for this item; answer it".into()));
+    }
+    if !q::dismiss(&state.pool, id, now_ms()).await? {
+        return Err(ServiceError::Conflict("item is already closed".into()));
+    }
+    publish(state, q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?).await
+}
+
+pub fn result_line(r: &ItemRow) -> String {
+    let choice = r.choice.clone().unwrap_or_default();
+    let verb = if r.source_file.is_some() && choice == "done" { "ticked".to_string() } else { choice };
+    match (&r.note, verb.is_empty()) {
+        (Some(n), true) => format!("{}: {n}", r.short),
+        (Some(n), false) => format!("{}: {verb} (note: {n})", r.short),
+        (None, _) => format!("{}: {verb}", r.short),
+    }
+}
+
+pub fn results_block(rows: &[ItemRow]) -> String {
+    let mut out = String::from("The user handled these items in the Nier interface:\n");
+    for r in rows {
+        out.push_str(&format!("- {}\n", result_line(r)));
+    }
+    out
+}
+
+pub async fn take_outbox_block(state: &AppState, topic_id: i64) -> ServiceResult<Option<(String, Vec<ItemRow>)>> {
+    let rows: Vec<ItemRow> = q::outbox(&state.pool, topic_id).await?.into_iter().filter(|r| !r.blocking).collect();
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((results_block(&rows), rows)))
+}
+
+pub fn results_event(thread_id: i64, block: &str, rows: &[ItemRow], with_sent_text: bool) -> Append {
+    let items: Vec<_> = rows.iter().map(|r| json!({"id": r.id, "line": result_line(r)})).collect();
+    let mut body = json!({"text": block.trim_end(), "items": items});
+    if with_sent_text {
+        body["sent_text"] = json!(block);
+    }
+    Append { thread_id, kind: "results", role: "system", body, internal: false, source_uuid: None, ts: None }
+}
+
+pub async fn finalize_sent(state: &AppState, rows: &[ItemRow]) -> ServiceResult<()> {
+    let ticks = todo::write_back(state, rows).await;
+    for r in rows {
+        let mut line = result_line(r);
+        if let Some(Err(e)) = ticks.iter().find(|(id, _)| *id == r.id).map(|(_, res)| res.as_ref().map(|_| ()).map_err(|e| e.clone())) {
+            line = format!("{line} (not written to the page: {e})");
+        }
+        q::close(&state.pool, r.id, &line, false, now_ms()).await?;
+        if let Some(row) = q::get(&state.pool, r.id).await? {
+            publish(state, row).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn thread_for(state: &AppState, topic_id: i64, rows: &[ItemRow]) -> ServiceResult<i64> {
+    if let Some(t) = rows.iter().find_map(|r| r.thread_id) {
+        return Ok(t);
+    }
+    let threads = topics_q::threads_of_topic(&state.pool, topic_id).await?;
+    threads.iter().find(|t| t.state == "active").or(threads.first()).map(|t| t.id).ok_or(ServiceError::NotFound)
+}
+
+pub async fn deliver_now(state: &AppState, topic_id: i64, rows: Vec<ItemRow>) -> ServiceResult<usize> {
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let thread_id = thread_for(state, topic_id, &rows).await?;
+    let block = results_block(&rows);
+    workers::send_raw(state, thread_id, &block, results_event(thread_id, &block, &rows, true)).await?;
+    finalize_sent(state, &rows).await?;
+    Ok(rows.len())
+}
+
+pub async fn send_topic(state: &AppState, topic_id: i64) -> ServiceResult<usize> {
+    topics_q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let rows = q::outbox(&state.pool, topic_id).await?;
+    deliver_now(state, topic_id, rows).await
 }

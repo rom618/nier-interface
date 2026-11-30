@@ -18,6 +18,109 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthOut'
+  /api/items:
+    get:
+      tags:
+      - http::items
+      operationId: list
+      parameters:
+      - name: topic
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      - name: blocking
+        in: path
+        required: true
+        schema:
+          type:
+          - boolean
+          - 'null'
+      - name: all
+        in: path
+        required: true
+        schema:
+          type:
+          - boolean
+          - 'null'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ItemView'
+  /api/items/{id}/answer:
+    post:
+      tags:
+      - http::items
+      operationId: answer
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ItemAnswer'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemView'
+        '400': {}
+        '404': {}
+        '409': {}
+  /api/items/{id}/dismiss:
+    post:
+      tags:
+      - http::items
+      operationId: dismiss
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemView'
+        '404': {}
+        '409': {}
+  /api/items/{id}/undo:
+    post:
+      tags:
+      - http::items
+      operationId: undo
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemView'
+        '404': {}
+        '409': {}
   /api/pending:
     get:
       tags:
@@ -243,6 +346,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/ThreadRow'
         '404': {}
+  /api/todo/sync:
+    post:
+      tags:
+      - http::items
+      operationId: sync
+      responses:
+        '200':
+          description: '{added, closed}'
   /api/topics:
     get:
       tags:
@@ -294,6 +405,41 @@ paths:
               schema:
                 $ref: '#/components/schemas/TopicView'
         '404': {}
+  /api/topics/{id}/items/send:
+    post:
+      tags:
+      - http::items
+      operationId: send
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200': {}
+        '404': {}
+  /api/topics/{id}/outbox:
+    get:
+      tags:
+      - http::items
+      operationId: outbox
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ItemView'
   /api/topics/{id}/unarchive:
     post:
       tags:
@@ -385,6 +531,24 @@ components:
           type: string
         label:
           type: string
+    ClosedView:
+      type: object
+      required:
+      - line
+      - fail
+      - blocking
+      - log
+      properties:
+        blocking:
+          type: boolean
+        fail:
+          type: boolean
+        line:
+          type: string
+        log:
+          type: array
+          items:
+            type: string
     CreateTopic:
       type: object
       required:
@@ -442,6 +606,98 @@ components:
         workers:
           type: integer
           minimum: 0
+    ItemAnswer:
+      type: object
+      properties:
+        choice:
+          type:
+          - string
+          - 'null'
+        note:
+          type:
+          - string
+          - 'null'
+    ItemView:
+      type: object
+      required:
+      - id
+      - kind
+      - text
+      - short
+      - topic_id
+      - thread_id
+      - blocking
+      - state
+      - created
+      - choices
+      - allow_other
+      - sudo
+      - topic_closed
+      properties:
+        allow_other:
+          type: boolean
+        blocking:
+          type: boolean
+        body:
+          type:
+          - string
+          - 'null'
+        choices:
+          type: array
+          items:
+            $ref: '#/components/schemas/Choice'
+        closed:
+          oneOf:
+          - $ref: '#/components/schemas/ClosedView'
+          - type: 'null'
+        cmd:
+          type:
+          - string
+          - 'null'
+        created:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        name:
+          type:
+          - string
+          - 'null'
+        run:
+          oneOf:
+          - $ref: '#/components/schemas/RunView'
+          - type: 'null'
+        selected:
+          oneOf:
+          - $ref: '#/components/schemas/Selected'
+          - type: 'null'
+        short:
+          type: string
+        source:
+          oneOf:
+          - $ref: '#/components/schemas/SourceRef'
+          - type: 'null'
+        state:
+          type: string
+        sudo:
+          type: boolean
+        text:
+          type: string
+        thread_id:
+          type: integer
+          format: int64
+        topic_closed:
+          type: boolean
+        topic_id:
+          type: integer
+          format: int64
+        what:
+          type:
+          - string
+          - 'null'
     MessageIn:
       type: object
       required:
@@ -492,6 +748,27 @@ components:
         thread_id:
           type: integer
           format: int64
+    RunView:
+      type: object
+      required:
+      - state
+      - lines
+      properties:
+        exit_code:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        lines:
+          type: array
+          items:
+            type: string
+        log_path:
+          type:
+          - string
+          - 'null'
+        state:
+          type: string
     SearchHit:
       type: object
       required:
@@ -517,6 +794,28 @@ components:
           type: integer
           format: int64
         ts:
+          type: integer
+          format: int64
+    Selected:
+      type: object
+      properties:
+        choice:
+          type:
+          - string
+          - 'null'
+        note:
+          type:
+          - string
+          - 'null'
+    SourceRef:
+      type: object
+      required:
+      - file
+      - line
+      properties:
+        file:
+          type: string
+        line:
           type: integer
           format: int64
     StreamMsg:
@@ -591,6 +890,16 @@ components:
             - button
           verb:
             type: string
+      - allOf:
+        - $ref: '#/components/schemas/ItemView'
+        - type: object
+          required:
+          - type
+          properties:
+            type:
+              type: string
+              enum:
+              - item
     ThreadRow:
       type: object
       required:
