@@ -1,0 +1,113 @@
+import type {
+  AnswerIn,
+  AnswerOut,
+  ConversationEvent,
+  HealthOut,
+  NewTopicIn,
+  SearchHit,
+  SendMessageIn,
+  SendMessageOut,
+  Thread,
+  Topic,
+  Item,
+} from "./types";
+
+export const DESKTOP_BASE = "http://127.0.0.1:7340";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export const isDesktop = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export const apiBase = () => (isDesktop() ? DESKTOP_BASE : "");
+
+type Fetch = typeof fetch;
+let cachedFetch: Fetch | null = null;
+let cachedToken: string | null | undefined;
+
+async function transport(): Promise<Fetch> {
+  if (cachedFetch) return cachedFetch;
+  if (isDesktop()) {
+    const mod = await import("@tauri-apps/plugin-http");
+    cachedFetch = mod.fetch as Fetch;
+  } else {
+    cachedFetch = (input, init) => fetch(input, init);
+  }
+  return cachedFetch;
+}
+
+async function token(): Promise<string | null> {
+  if (cachedToken !== undefined) return cachedToken;
+  if (!isDesktop()) {
+    cachedToken = null;
+    return null;
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  cachedToken = await invoke<string>("client_token");
+  return cachedToken;
+}
+
+export async function authHeaders(): Promise<Record<string, string>> {
+  const t = await token();
+  return t ? { Authorization: `Bearer ${t}` } : {};
+}
+
+export async function rawFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const f = await transport();
+  const headers = { ...(await authHeaders()), ...((init.headers as Record<string, string>) ?? {}) };
+  return f(apiBase() + path, { ...init, headers, credentials: "include" });
+}
+
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const res = await rawFetch(path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      msg = (await res.text()) || msg;
+    } catch {
+      msg = res.statusText;
+    }
+    throw new ApiError(res.status, msg);
+  }
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+export const health = () => request<HealthOut>("GET", "/api/health");
+
+export const listTopics = () => request<Topic[]>("GET", "/api/topics");
+
+export const createTopic = (body: NewTopicIn) => request<Topic>("POST", "/api/topics", body);
+
+export const listEvents = (thread: number, before_seq?: number, limit = 200) => {
+  const q = new URLSearchParams({ limit: String(limit) });
+  if (before_seq !== undefined) q.set("before_seq", String(before_seq));
+  return request<ConversationEvent[]>("GET", `/api/threads/${thread}/events?${q}`);
+};
+
+export const sendMessage = (thread: number, body: SendMessageIn) =>
+  request<SendMessageOut>("POST", `/api/threads/${thread}/messages`, body);
+
+export const pauseThread = (thread: number) => request<Thread>("POST", `/api/threads/${thread}/pause`);
+
+export const doneThread = (thread: number) => request<Thread>("POST", `/api/threads/${thread}/done`);
+
+export const listPending = () => request<Item[]>("GET", "/api/pending");
+
+export const answerPending = (id: number, body: AnswerIn) =>
+  request<AnswerOut>("POST", `/api/pending/${id}/answer`, body);
+
+export const search = (q: string, limit = 20) =>
+  request<SearchHit[]>("GET", `/api/search?q=${encodeURIComponent(q)}&limit=${limit}`);

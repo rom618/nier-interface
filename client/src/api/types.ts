@@ -1,0 +1,266 @@
+export type Ms = number;
+
+export interface HealthOut {
+  ok: boolean;
+  workers: number;
+  db: boolean;
+}
+
+export type TopicKind = "area" | "task" | "general";
+export type TopicState = "active" | "paused" | "done" | "archived";
+export type ThreadState = "idle" | "working" | "needs-you" | "your-turn" | "paused" | "done";
+
+export interface Thread {
+  id: number;
+  topic_id: number;
+  parent_thread_id: number | null;
+  title: string;
+  state: ThreadState;
+  last_line: string;
+  action: string | null;
+}
+
+export interface Topic {
+  id: number;
+  name: string;
+  kind: TopicKind;
+  state: TopicState;
+  folder: string;
+  engine: string;
+  perm_mode: PermMode;
+  threads: Thread[];
+}
+
+export type PermMode = "default" | "accept edits" | "plan" | "auto";
+
+export interface NewTopicIn {
+  name: string;
+  kind: TopicKind;
+  parent_topic?: number;
+}
+
+export type EventKind =
+  | "user_text"
+  | "assistant_text"
+  | "tool_call"
+  | "tool_result"
+  | "chip"
+  | "link"
+  | "system"
+  | "flow";
+
+export interface UserTextBody {
+  text: string;
+  shell?: boolean;
+  queued?: boolean;
+}
+export interface AssistantTextBody {
+  text: string;
+}
+export interface ToolCallBody {
+  call_id: string;
+  name: string;
+  arg: string;
+  agent?: boolean;
+}
+export interface ToolResultBody {
+  call_id: string;
+  res: string;
+  out: string;
+  ok: boolean;
+}
+export interface ChipBody {
+  text: string;
+  link?: string;
+}
+export interface LinkBody {
+  title: string;
+  sub: string;
+}
+export interface SystemBody {
+  text: string;
+}
+export interface FlowBody {
+  item_id: number;
+  line: string;
+  state: "sent" | "pending";
+  fail?: boolean;
+  log?: string[];
+}
+
+export interface EventBodies {
+  user_text: UserTextBody;
+  assistant_text: AssistantTextBody;
+  tool_call: ToolCallBody;
+  tool_result: ToolResultBody;
+  chip: ChipBody;
+  link: LinkBody;
+  system: SystemBody;
+  flow: FlowBody;
+}
+
+export type ConversationEvent = {
+  [K in EventKind]: {
+    id: number;
+    thread_id: number;
+    seq: number;
+    ts: Ms;
+    kind: K;
+    role: "user" | "assistant" | "system";
+    body: EventBodies[K];
+  };
+}[EventKind];
+
+export interface SendMessageIn {
+  text: string;
+  shell?: boolean;
+}
+export interface SendMessageOut {
+  event_id: number;
+}
+
+export type ItemKind =
+  | "question"
+  | "permission"
+  | "script"
+  | "check"
+  | "decision"
+  | "later"
+  | "proposal";
+
+export interface Item {
+  id: number;
+  kind: ItemKind;
+  text: string;
+  short: string;
+  topic_id: number;
+  thread_id: number;
+  blocking: boolean;
+  created: Ms;
+  choices?: string[];
+  cmd?: string;
+  name?: string;
+  what?: string;
+  sudo?: boolean;
+  body?: string;
+  topic_closed?: boolean;
+  run?: ItemRun | null;
+  closed?: ItemClosed | null;
+}
+
+export interface ItemRun {
+  lines: string[];
+  state: "running" | "done" | "failed";
+}
+
+export interface ItemClosed {
+  line: string;
+  fail: boolean;
+  blocking: boolean;
+  log: string[];
+}
+
+export interface AnswerIn {
+  allow?: boolean;
+  choice?: string;
+  text?: string;
+}
+export interface AnswerOut {
+  answered: boolean;
+}
+
+export interface SearchHit {
+  thread_id: number;
+  seq: number;
+  snippet: string;
+}
+
+export type StreamMessage =
+  | { type: "event"; data: ConversationEvent }
+  | { type: "worker"; data: { thread_id: number; state: "starting" | "warm" | "stopping" | "dead" } }
+  | { type: "thread"; data: Thread }
+  | { type: "pending"; data: Item }
+  | { type: "item"; data: Item }
+  | { type: "button"; data: { thread_id: number; verb: string; text: string } }
+  | { type: "activity"; data: Activity }
+  | { type: "subagents"; data: { thread_id: number; agents: SubAgent[] } }
+  | { type: "slots"; data: { slots: (number | null)[] } }
+  | { type: "usage"; data: UsageAccount[] };
+
+export interface ActivityTool {
+  id: string;
+  name: string;
+  arg: string;
+  res: string;
+  out: string[];
+  running: boolean;
+  background: boolean;
+}
+
+export interface Activity {
+  thread_id: number;
+  running: boolean;
+  verb: string;
+  started: Ms;
+  tokens: number;
+  tools: ActivityTool[];
+  queued: number;
+}
+
+export interface SubAgent {
+  id: string;
+  thread_id: number;
+  type: string;
+  desc: string;
+  prompt: string;
+  model: string;
+  state: "running" | "done" | "failed";
+  started: Ms;
+  ended: Ms | null;
+  tokens: number;
+  background: boolean;
+  now: string;
+}
+
+export interface SubAgentStep {
+  m?: string;
+  tool?: string;
+  arg?: string;
+  res?: string;
+  out?: string;
+  note?: string;
+}
+
+export interface UsageRow {
+  l: string;
+  p: number;
+  r: string;
+}
+export interface UsageAccount {
+  name: string;
+  rows: UsageRow[];
+}
+
+export interface TaskLine {
+  state: "done" | "run" | "todo";
+  text: string;
+}
+
+export interface StatsTopicRow {
+  name: string;
+  points: number;
+  models: [number, number, number];
+  warm_points: number;
+}
+export interface StatsAccount {
+  key: string;
+  label: string;
+  days: number;
+  counter: number;
+  outside: number;
+  bonus: number;
+  unused: number;
+  price_eur: number;
+  month_label: string;
+  topics: StatsTopicRow[];
+}

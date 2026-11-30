@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { fuzzy, globalKeyAction, letterKeys, slotIndexFromCode } from "./keys";
+
+const idle = { typing: false, inComposer: false, modalOpen: false, chatView: true };
+
+describe("slot keys", () => {
+  it("maps digits 1-9 to slots 1-9 and 0 to slot 10", () => {
+    expect(slotIndexFromCode("Digit1", false)).toBe(0);
+    expect(slotIndexFromCode("Digit9", false)).toBe(8);
+    expect(slotIndexFromCode("Digit0", false)).toBe(9);
+  });
+  it("shift moves to slots 11-20", () => {
+    expect(slotIndexFromCode("Digit1", true)).toBe(10);
+    expect(slotIndexFromCode("Digit0", true)).toBe(19);
+  });
+  it("ignores non-digit codes", () => {
+    expect(slotIndexFromCode("KeyA", false)).toBeNull();
+  });
+  it("switches slots outside the composer only", () => {
+    expect(globalKeyAction({ key: "3", code: "Digit3" }, idle)).toEqual({ type: "slot", index: 2 });
+    expect(globalKeyAction({ key: "3", code: "Digit3" }, { ...idle, typing: true })).toBeNull();
+    expect(globalKeyAction({ key: "3", code: "Digit3" }, { ...idle, modalOpen: true })).toBeNull();
+    expect(globalKeyAction({ key: "3", code: "Digit3", altKey: true }, idle)).toBeNull();
+  });
+});
+
+describe("global keys", () => {
+  it("Ctrl K opens the switcher, but kills a line in the composer", () => {
+    expect(globalKeyAction({ key: "k", ctrlKey: true }, idle)).toEqual({ type: "switcher" });
+    expect(globalKeyAction({ key: "k", ctrlKey: true }, { ...idle, inComposer: true, typing: true })).toEqual({
+      type: "killLine",
+    });
+  });
+  it("maps Ctrl O, F, T, B", () => {
+    expect(globalKeyAction({ key: "o", ctrlKey: true }, idle)?.type).toBe("detail");
+    expect(globalKeyAction({ key: "f", ctrlKey: true }, idle)?.type).toBe("history");
+    expect(globalKeyAction({ key: "t", ctrlKey: true }, idle)?.type).toBe("tasks");
+    expect(globalKeyAction({ key: "b", ctrlKey: true }, idle)?.type).toBe("background");
+  });
+  it("maps plain letters outside inputs", () => {
+    expect(globalKeyAction({ key: "t" }, idle)?.type).toBe("triage");
+    expect(globalKeyAction({ key: "g" }, idle)?.type).toBe("switcher");
+    expect(globalKeyAction({ key: "?" }, idle)?.type).toBe("help");
+    expect(globalKeyAction({ key: "t" }, { ...idle, typing: true })).toBeNull();
+  });
+});
+
+describe("letter keys", () => {
+  it("picks the first unused letter and never r", () => {
+    expect(letterKeys(["Allow", "Allow always", "Deny"])).toEqual(["a", "l", "d"]);
+    expect(letterKeys(["Run"])).toEqual(["u"]);
+    expect(letterKeys(["Yes", "No"])).toEqual(["y", "n"]);
+  });
+});
+
+describe("fuzzy", () => {
+  it("matches subsequences and prefers substrings", () => {
+    expect(fuzzy("rbt", "roberta")).toBeGreaterThan(-1);
+    expect(fuzzy("zz", "roberta")).toBe(-1);
+    expect(fuzzy("rob", "roberta")).toBeLessThan(fuzzy("rbt", "roberta"));
+  });
+});

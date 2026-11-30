@@ -1,0 +1,125 @@
+import type { ConversationEvent, ToolCallBody, ToolResultBody } from "../api/types";
+
+export interface ToolLine {
+  call: ToolCallBody;
+  result: ToolResultBody | null;
+}
+
+export type AgentPart = { kind: "text"; text: string } | { kind: "tools"; tools: ToolLine[] };
+
+export type Block =
+  | { type: "day"; label: string; key: string }
+  | { type: "user"; key: string; seq: number; text: string; shell: boolean; queued: boolean }
+  | { type: "agent"; key: string; parts: AgentPart[] }
+  | { type: "chip"; key: string; text: string; link?: string }
+  | { type: "link"; key: string; title: string; sub: string }
+  | { type: "system"; key: string; text: string }
+  | { type: "flow"; key: string; itemId: number; line: string; state: "sent" | "pending"; fail: boolean; log: string[] };
+
+export function dayLabel(ts: number, now: number): string {
+  const d = new Date(ts);
+  const n = new Date(now);
+  if (d.toDateString() === n.toDateString()) return "Today";
+  const y = new Date(now - 86400000);
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+export function mergeEvent(list: ConversationEvent[], ev: ConversationEvent): ConversationEvent[] {
+  const i = list.findIndex((e) => e.id === ev.id);
+  if (i >= 0) {
+    const next = list.slice();
+    next[i] = ev;
+    return next;
+  }
+  const next = list.concat(ev);
+  next.sort((a, b) => a.seq - b.seq);
+  return next;
+}
+
+export function groupEvents(events: ConversationEvent[], now: number): Block[] {
+  const out: Block[] = [];
+  const results = new Map<string, ToolResultBody>();
+  for (const e of events) if (e.kind === "tool_result") results.set(e.body.call_id, e.body);
+  let lastDay = "";
+  let agent: Extract<Block, { type: "agent" }> | null = null;
+  let tools: ToolLine[] | null = null;
+
+  const closeAgent = () => {
+    agent = null;
+    tools = null;
+  };
+
+  for (const e of events) {
+    const day = new Date(e.ts).toDateString();
+    if (day !== lastDay && e.kind !== "tool_result") {
+      lastDay = day;
+      closeAgent();
+      out.push({ type: "day", label: dayLabel(e.ts, now), key: `d${day}` });
+    }
+    switch (e.kind) {
+      case "user_text":
+        closeAgent();
+        out.push({
+          type: "user",
+          key: `e${e.id}`,
+          seq: e.seq,
+          text: e.body.text,
+          shell: !!e.body.shell,
+          queued: !!e.body.queued,
+        });
+        break;
+      case "assistant_text":
+        if (!agent) {
+          agent = { type: "agent", key: `e${e.id}`, parts: [] };
+          out.push(agent);
+        }
+        agent.parts.push({ kind: "text", text: e.body.text });
+        tools = null;
+        break;
+      case "tool_call": {
+        if (!agent) {
+          agent = { type: "agent", key: `e${e.id}`, parts: [] };
+          out.push(agent);
+        }
+        if (!tools) {
+          tools = [];
+          agent.parts.push({ kind: "tools", tools });
+        }
+        tools.push({ call: e.body, result: results.get(e.body.call_id) ?? null });
+        break;
+      }
+      case "tool_result":
+        break;
+      case "chip":
+        closeAgent();
+        out.push({ type: "chip", key: `e${e.id}`, text: e.body.text, link: e.body.link });
+        break;
+      case "link":
+        closeAgent();
+        out.push({ type: "link", key: `e${e.id}`, title: e.body.title, sub: e.body.sub });
+        break;
+      case "system":
+        closeAgent();
+        out.push({ type: "system", key: `e${e.id}`, text: e.body.text });
+        break;
+      case "flow":
+        closeAgent();
+        out.push({
+          type: "flow",
+          key: `e${e.id}`,
+          itemId: e.body.item_id,
+          line: e.body.line,
+          state: e.body.state,
+          fail: !!e.body.fail,
+          log: e.body.log ?? [],
+        });
+        break;
+    }
+  }
+  return out;
+}
+
+export function userMessages(events: ConversationEvent[]): string[] {
+  return events.flatMap((e) => (e.kind === "user_text" ? [(e.body.shell ? "!" : "") + e.body.text] : []));
+}
