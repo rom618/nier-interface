@@ -1,4 +1,4 @@
-import type { Item, Thread, Topic } from "../api/types";
+import type { Item, Thread, ThreadState, Topic, WorkerState } from "../api/types";
 
 export interface FlatThread {
   thread: Thread;
@@ -37,9 +37,10 @@ export function topicState(topic: Topic, items: Item[]): TopicState {
 export type Group = "needs" | "working" | "recent" | "paused" | "done" | "archive";
 
 export function groupOf(topic: Topic, items: Item[]): Group {
-  if (topic.state === "paused") return "paused";
-  if (topic.state === "done") return "done";
   if (topic.state === "archived") return "archive";
+  if (topic.state === "done") return "done";
+  if (topic.state === "paused" || (topic.threads.length > 0 && topic.threads.every((t) => t.base === "paused"))) return "paused";
+  if (topic.threads.length > 0 && topic.threads.every((t) => t.base === "done")) return "done";
   const s = topicState(topic, items);
   return s.needs ? "needs" : s.working ? "working" : "recent";
 }
@@ -67,4 +68,50 @@ export function defaultThread(topic: Topic, last: number | undefined): number | 
 
 export function markLabel(m: Mark): string {
   return m === "needs" ? "blocked on you" : m === "working" ? "working" : m === "turn" ? "your turn" : "idle";
+}
+
+export function deriveThreadState(
+  thread: Thread,
+  topicItems: Item[],
+  workers: Record<number, WorkerState>,
+  turn: Record<number, boolean>,
+): ThreadState {
+  if (thread.base !== "active") return thread.base;
+  if (topicItems.some((i) => i.thread_id === thread.id && !i.closed && i.blocking)) return "needs-you";
+  if (workers[thread.id] === "working") return "working";
+  return turn[thread.id] ? "your-turn" : "idle";
+}
+
+export function deriveStates(
+  topics: Topic[],
+  items: Item[],
+  workers: Record<number, WorkerState>,
+  turn: Record<number, boolean>,
+): Topic[] {
+  let changed = false;
+  const next = topics.map((topic) => {
+    const own = items.filter((i) => i.topic_id === topic.id);
+    let tChanged = false;
+    const threads = topic.threads.map((th) => {
+      const state = deriveThreadState(th, own, workers, turn);
+      if (state === th.state) return th;
+      tChanged = true;
+      return { ...th, state };
+    });
+    if (!tChanged) return topic;
+    changed = true;
+    return { ...topic, threads };
+  });
+  return changed ? next : topics;
+}
+
+export function workerTurnUpdate(
+  prev: WorkerState | undefined,
+  next: WorkerState,
+  turn: Record<number, boolean>,
+  thread: number,
+): Record<number, boolean> {
+  if (prev === "working" && next !== "working") return { ...turn, [thread]: true };
+  if (next === "working" && turn[thread]) return { ...turn, [thread]: false };
+  return turn;
 }

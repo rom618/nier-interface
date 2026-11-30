@@ -73,13 +73,13 @@ export function isTypingTarget(el: Element | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (el as HTMLElement).isContentEditable === true;
 }
 
-export function fuzzy(q: string, s: string): number {
+export function fuzzy(q: string, s: string): number | null {
   s = s.toLowerCase();
   let last = -1;
   let score = 0;
   for (const ch of q) {
     const idx = s.indexOf(ch, last + 1);
-    if (idx < 0) return -1;
+    if (idx < 0) return null;
     score += idx === last + 1 ? 0 : idx - last;
     last = idx;
   }

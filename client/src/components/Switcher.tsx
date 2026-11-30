@@ -16,11 +16,11 @@ const LABELS: Record<Group, string> = {
   archive: "Archived",
 };
 
-function score(q: string, t: Topic): number {
+function score(q: string, t: Topic): number | null {
   const a = fuzzy(q, t.name);
   const b = fuzzy(q, `${t.name} ${flat(t).map((x) => x.thread.title).join(" ")}`);
-  if (a < 0 && b < 0) return -1;
-  return a < 0 ? b + 20 : a;
+  if (a === null && b === null) return null;
+  return a === null ? b! + 20 : a;
 }
 
 export function Switcher() {
@@ -43,9 +43,9 @@ export function Switcher() {
         if (groupOf(t, items) !== g) return false;
         if (g === "archive" && !query) return false;
         if (needsOnly && !query && slots.includes(t.id)) return false;
-        return !query || score(query, t) > -1;
+        return !query || score(query, t) !== null;
       });
-      if (query) list.sort((a, b) => score(query, a) - score(query, b));
+      if (query) list.sort((a, b) => score(query, a)! - score(query, b)!);
       if (!list.length) return [];
       rows.push(...list);
       return [{ g, list }];

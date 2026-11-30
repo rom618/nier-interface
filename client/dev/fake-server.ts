@@ -5,15 +5,17 @@ import { fileURLToPath } from "node:url";
 import type {
   Activity,
   ActivityTool,
-  ConversationEvent,
   Item,
+  PendingView,
+  RawEvent,
   StatsAccount,
   SubAgent,
   SubAgentStep,
   TaskLine,
-  Thread,
-  Topic,
+  ThreadRow,
+  TopicView,
   UsageAccount,
+  WorkerState,
 } from "../src/api/types";
 
 const PORT = Number(process.env.PORT ?? 7341);
@@ -24,9 +26,30 @@ const TURN_LEN = 21;
 const IDLE = 6;
 const WORKING_THREAD = 6;
 
+interface FThread {
+  id: number;
+  topic_id: number;
+  parent: number | null;
+  title: string;
+  state: "active" | "paused" | "done";
+  last_line: string;
+  depth: number;
+}
+
+interface FTopic {
+  id: number;
+  name: string;
+  kind: string;
+  state: string;
+  engine: string;
+  perm_mode: string;
+  threads: FThread[];
+}
+
 interface Db {
-  topics: Topic[];
-  events: Record<number, ConversationEvent[]>;
+  topics: FTopic[];
+  workers: Record<number, { state: WorkerState; turn: boolean }>;
+  events: Record<number, RawEvent[]>;
   items: Item[];
   slots: (number | null)[];
   usage: UsageAccount[];
@@ -55,17 +78,31 @@ function emit(event: string, data: unknown) {
   for (const c of clients) c.write(msg);
 }
 
-function thread(id: number, topic: number, title: string, state: Thread["state"], last: string, parent: number | null = null, action: string | null = null): Thread {
-  return { id, topic_id: topic, parent_thread_id: parent, title, state, last_line: last, action };
+function thread(id: number, topic: number, title: string, state: string, last: string, parent: number | null = null): FThread {
+  return { id, topic_id: topic, parent, title, state: state === "paused" ? "paused" : state === "done" ? "done" : "active", last_line: last, depth: parent ? 1 : 0 };
 }
 
-function topic(id: number, name: string, state: Topic["state"], threads: Thread[], kind: Topic["kind"] = "area"): Topic {
-  return { id, name, kind, state, folder: `~/claude/issues/${name}`, engine: "Claude Code", perm_mode: "auto", threads };
+function topic(id: number, name: string, state: string, threads: FThread[], kind = "area"): FTopic {
+  return { id, name, kind, state, engine: "Claude Code", perm_mode: "auto", threads };
 }
+
+const topicView = (t: FTopic): TopicView => ({
+  id: t.id,
+  name: t.name,
+  kind: t.kind,
+  state: t.state,
+  folder: `~/claude/issues/${t.name}`,
+  engine: t.engine,
+  perm_mode: t.perm_mode,
+  created: 0,
+  updated: 0,
+  last_line: t.threads.length ? t.threads[0].last_line : "",
+  threads: t.threads.map((x): ThreadRow => ({ id: x.id, topic_id: x.topic_id, parent_thread_id: x.parent, title: x.title, state: x.state, depth: x.depth, created: 0 })),
+});
 
 function seed(): Db {
   const now = Date.now();
-  const topics: Topic[] = [
+  const topics: FTopic[] = [
     topic(1, "roberta", "active", [
       thread(1, 1, "backup timer fails at night", "needs-you", "I wrote enable-linger.sh and I need to know whether the Backups page shows last night's run. Both are pinned above the composer."),
       thread(2, 1, "sudoers entry for the deploy user", "needs-you", "I wrote the script. It needs sudo, so I cannot run it myself."),
@@ -75,9 +112,9 @@ function seed(): Db {
     topic(4, "jetson", "active", [thread(5, 4, "NVMe mount needs a sudo script", "needs-you", "Everything else is ready. The mount needs sudo.")]),
     topic(5, "nier", "active", [
       thread(6, 5, "stage 0 engine spike", "your-turn", "Tests 1 to 3 pass: paste, transcript follow, one permission answered through the hook. Running 4 now."),
-      thread(7, 5, "permission hook waits for an answer", "working", "The hook blocks for up to 10 minutes. Checking what the transcript records while it waits.", 6, "Reading the transcript format"),
+      thread(7, 5, "permission hook waits for an answer", "working", "The hook blocks for up to 10 minutes. Checking what the transcript records while it waits.", 6),
     ]),
-    topic(6, "aether", "active", [thread(8, 6, "points ledger per account and month", "working", "Migration adds free resets and unused points to each month row.", null, "Writing the month migration")]),
+    topic(6, "aether", "active", [thread(8, 6, "points ledger per account and month", "working", "Migration adds free resets and unused points to each month row.")]),
     topic(7, "camille", "active", [thread(9, 7, "manga volume import", "your-turn", "4 volumes added, 1 left unmatched for you to look at.")]),
     topic(8, "mephisto", "active", [thread(10, 8, "playlist rescan", "idle", "Playlist rescan finished with no changes.")]),
     topic(9, "dotfiles", "active", [thread(11, 9, "kitty font fallback", "your-turn", "Fallback chain updated and pushed.")]),
@@ -88,22 +125,22 @@ function seed(): Db {
     topic(14, "ciel-jobs", "archived", [thread(16, 14, "ciel-jobs", "done", "Merged into ciel.")], "task"),
   ];
 
-  const events: Record<number, ConversationEvent[]> = {};
+  const events: Record<number, RawEvent[]> = {};
   let eid = 1;
-  const push = <K extends ConversationEvent["kind"]>(t: number, kind: K, body: Extract<ConversationEvent, { kind: K }>["body"], role: ConversationEvent["role"], ts: number) => {
+  const push = (t: number, kind: string, body: unknown, role: string, ts: number) => {
     const list = (events[t] ??= []);
-    list.push({ id: eid++, thread_id: t, seq: list.length + 1, ts, kind, role, body } as ConversationEvent);
+    list.push({ id: eid++, thread_id: t, seq: list.length + 1, ts, kind, role, body });
   };
 
   const t0 = now - 3600_000;
   push(1, "user_text", { text: "The backup timer failed again last night. Third time this week. Why?" }, "user", t0);
   push(1, "assistant_text", { text: "I read last night's journal and the timer unit." }, "assistant", t0 + 1000);
-  push(1, "tool_call", { call_id: "r-a", name: "Bash", arg: "journalctl --user -u backup.service --since yesterday" }, "assistant", t0 + 1100);
-  push(1, "tool_result", { call_id: "r-a", res: "1 line", out: "Nov 29 02:00:03 backup.service: Failed to acquire lock", ok: true }, "assistant", t0 + 1200);
-  push(1, "tool_call", { call_id: "r-b", name: "Bash", arg: "systemctl --user list-timers backup.timer" }, "assistant", t0 + 1300);
-  push(1, "tool_result", { call_id: "r-b", res: "1 timer", out: "backup.timer  next Tue 02:00  last Mon 02:00", ok: true }, "assistant", t0 + 1400);
-  push(1, "tool_call", { call_id: "r-c", name: "Bash", arg: "cat ~/.config/systemd/user/backup.timer" }, "assistant", t0 + 1500);
-  push(1, "tool_result", { call_id: "r-c", res: "1 line", out: "OnCalendar=*-*-* 02:00:00", ok: true }, "assistant", t0 + 1600);
+  push(1, "tool_call", { id: "r-a", name: "Bash", input: { command: "journalctl --user -u backup.service --since yesterday" } }, "assistant", t0 + 1100);
+  push(1, "tool_result", { tool_use_id: "r-a", content: "Nov 29 02:00:03 backup.service: Failed to acquire lock", is_error: false }, "assistant", t0 + 1200);
+  push(1, "tool_call", { id: "r-b", name: "Bash", input: { command: "systemctl --user list-timers backup.timer" } }, "assistant", t0 + 1300);
+  push(1, "tool_result", { tool_use_id: "r-b", content: "backup.timer  next Tue 02:00  last Mon 02:00", is_error: false }, "assistant", t0 + 1400);
+  push(1, "tool_call", { id: "r-c", name: "Bash", input: { command: "cat ~/.config/systemd/user/backup.timer" } }, "assistant", t0 + 1500);
+  push(1, "tool_result", { tool_use_id: "r-c", content: "OnCalendar=*-*-* 02:00:00", is_error: false }, "assistant", t0 + 1600);
   push(1, "assistant_text", { text: "The service fires at 02:00, while the nightly update still holds the package lock, and the timer has no `Persistent=true`, so a missed run is skipped instead of caught up. All three failures line up with the update window." }, "assistant", t0 + 2000);
   push(1, "chip", { text: "Decided: backup runs after updates, with Persistent=true", link: "roberta page" }, "system", t0 + 2500);
   push(1, "assistant_text", { text: "I changed the unit in the repo and checked that it parses. I wrote enable-linger.sh and I need to know whether the Backups page shows last night's run. Both are pinned above the composer." }, "assistant", t0 + 3000);
@@ -148,8 +185,17 @@ function seed(): Db {
 
   const slots: (number | null)[] = [1, 2, 5, 6, 7, 9, 3, 4, null, null, 10, 8, null, null, null, null, null, null, null, null];
 
+  const workers: Db["workers"] = {};
+  for (const t of topics) for (const th of t.threads) if (th.state === "active") workers[th.id] = { state: "warm", turn: false };
+  workers[6].turn = true;
+  workers[9].turn = true;
+  workers[11].turn = true;
+  workers[7].state = "working";
+  workers[8].state = "working";
+
   return {
     topics,
+    workers,
     events,
     items,
     slots,
@@ -211,7 +257,7 @@ const FILES: Record<number, string[]> = {
   5: ["src/workers.rs", "src/hook.rs", "src/transcript.rs", "Cargo.toml", "README.md"],
 };
 
-function findThread(id: number): { thread: Thread; topic: Topic } | null {
+function findThread(id: number): { thread: FThread; topic: FTopic } | null {
   for (const t of db.topics) {
     const th = t.threads.find((x) => x.id === id);
     if (th) return { thread: th, topic: t };
@@ -219,20 +265,33 @@ function findThread(id: number): { thread: Thread; topic: Topic } | null {
   return null;
 }
 
-function addEvent<K extends ConversationEvent["kind"]>(t: number, kind: K, body: Extract<ConversationEvent, { kind: K }>["body"], role: ConversationEvent["role"]): ConversationEvent {
+function addEvent(t: number, kind: string, body: unknown, role: string): RawEvent {
   const list = (db.events[t] ??= []);
-  const ev = { id: db.eventId++, thread_id: t, seq: (list.length ? list[list.length - 1].seq : 0) + 1, ts: Date.now(), kind, role, body } as ConversationEvent;
+  const ev: RawEvent = { id: db.eventId++, thread_id: t, seq: (list.length ? list[list.length - 1].seq : 0) + 1, ts: Date.now(), kind, role, body };
   list.push(ev);
-  emit("event", ev);
+  emit("event", { type: "event", thread_id: t, event: ev });
+  if (kind === "assistant_text") {
+    const f = findThread(t);
+    const text = String((body as { text: string }).text);
+    if (f && text) f.thread.last_line = text.split("\n")[0];
+  }
   return ev;
 }
 
-function setThread(id: number, patch: Partial<Thread>) {
-  const f = findThread(id);
-  if (!f) return;
-  Object.assign(f.thread, patch);
-  emit("thread", f.thread);
+function setWorker(id: number, state: WorkerState) {
+  const w = (db.workers[id] ??= { state: "warm", turn: false });
+  if (w.state === "working" && state !== "working") w.turn = true;
+  if (state === "working") w.turn = false;
+  w.state = state;
+  emit("worker", { type: "worker", thread_id: id, state });
 }
+
+function pendingView(i: Item): PendingView {
+  const payload = i.kind === "permission" ? { tool_name: "Bash", tool_input: { command: i.cmd, description: i.text }, short: i.short } : { text: i.text, choices: i.choices };
+  return { id: i.id, thread_id: i.thread_id, kind: i.kind, payload, created: i.created, needs_you: false };
+}
+
+const isPending = (i: Item) => i.kind === "permission" || i.kind === "question";
 
 function closedLine(item: Item, ans: string, note: string): string {
   const a = ans.toLowerCase();
@@ -248,21 +307,19 @@ function closeItem(item: Item, ans: string, note: string, fail = false, log: str
   item.closed = { line: line ?? closedLine(item, ans, note), fail, blocking: item.blocking, log };
   item.run = null;
   emit("item", item);
+  if (isPending(item)) emit("pending", { type: "pending", pending_id: item.id, thread_id: item.thread_id, kind: item.kind, open: false });
   addEvent(item.thread_id, "flow", { item_id: item.id, line: item.closed.line, state: "sent", fail, log }, "system");
-  const stillBlocked = db.items.some((i) => !i.closed && i.blocking && i.thread_id === item.thread_id);
-  const f = findThread(item.thread_id);
-  if (f && f.thread.state === "needs-you" && !stillBlocked) setThread(item.thread_id, { state: "your-turn" });
 }
 
 function agentReact(item: Item, ans: string) {
   const t = item.thread_id;
-  setThread(t, { state: "working", action: "Working" });
+  setWorker(t, "working");
   later(500, () => {
     if (item.kind === "permission") {
       if (ans.toLowerCase().startsWith("allow")) {
         const id = `p${item.id}`;
-        addEvent(t, "tool_call", { call_id: id, name: "Bash", arg: (item.cmd ?? "").split("\n")[0] }, "assistant");
-        addEvent(t, "tool_result", { call_id: id, res: "exit 0", out: "ran: " + (item.cmd ?? ""), ok: true }, "assistant");
+        addEvent(t, "tool_call", { id, name: "Bash", input: { command: (item.cmd ?? "").split("\n")[0] } }, "assistant");
+        addEvent(t, "tool_result", { tool_use_id: id, content: "ran: " + (item.cmd ?? ""), is_error: false }, "user");
         addEvent(t, "assistant_text", { text: `Ran it: ${item.short}.` }, "assistant");
       } else {
         addEvent(t, "assistant_text", { text: `Understood, I did not run it: ${item.short}.` }, "assistant");
@@ -270,7 +327,7 @@ function agentReact(item: Item, ans: string) {
     } else {
       addEvent(t, "assistant_text", { text: `Got it, ${closedLine(item, ans, "")}.` }, "assistant");
     }
-    setThread(t, { state: "your-turn", action: null });
+    setWorker(t, "warm");
   });
 }
 
@@ -376,7 +433,7 @@ function startTurn() {
   db.turn.start = Date.now();
   db.turn.running = true;
   db.turn.bg = [];
-  setThread(WORKING_THREAD, { state: "working", action: "Running tests" });
+  setWorker(WORKING_THREAD, "working");
   emit("activity", buildActivity());
   emit("subagents", { thread_id: WORKING_THREAD, agents: buildAgents() });
 }
@@ -389,11 +446,11 @@ function endTurn(interrupted: boolean) {
   const used = TOOLS.filter((x) => e >= x.at);
   used.forEach((x, i) => {
     const id = `T${db.turn.n}-${i}`;
-    addEvent(t, "tool_call", { call_id: id, name: x.name, arg: x.arg, agent: x.agents }, "assistant");
-    addEvent(t, "tool_result", { call_id: id, res: x.res, out: x.out.join("\n"), ok: true }, "assistant");
+    addEvent(t, "tool_call", { id, name: x.name, input: x.name === "Bash" ? { command: x.arg } : x.name === "Agent" ? { description: x.arg } : { file_path: x.arg } }, "assistant");
+    addEvent(t, "tool_result", { tool_use_id: id, content: x.out.join("\n") || x.res, is_error: false }, "user");
   });
   addEvent(t, "assistant_text", { text: interrupted ? "Interrupted. Tests 1 to 3 pass, test 4 was running." : "Test 4 passes: the hook waits and the answer comes back through it. Sub-agents found three hook call sites; the slow transcript test needs a look." }, "assistant");
-  setThread(t, { state: "your-turn", action: null });
+  setWorker(t, "warm");
   emit("activity", { thread_id: t, running: false });
   emit("subagents", { thread_id: t, agents: buildAgents() });
 }
@@ -414,12 +471,12 @@ function reply(threadId: number, text: string, shell: boolean) {
   const f = findThread(threadId);
   if (!f) return;
   if (threadId === WORKING_THREAD && db.turn.running) return;
-  setThread(threadId, { state: "working", action: "Thinking" });
+  setWorker(threadId, "working");
   later(700, () => {
     if (shell) addEvent(threadId, "system", { text: "ran in shell, exit 0" }, "system");
     else if (text.startsWith("/")) addEvent(threadId, "system", { text: `${text.split(/\s+/)[0]} done (fake engine)` }, "system");
     else addEvent(threadId, "assistant_text", { text: `Echo: ${text}` }, "assistant");
-    setThread(threadId, { state: "your-turn", action: null });
+    setWorker(threadId, "warm");
   });
 }
 
@@ -429,7 +486,7 @@ function simulate(kind?: string) {
     { topic: 1, thread: 1, kind: "later" as const, text: "Delete the old backup.service.bak when the new run passes", short: "deleted backup.service.bak", blocking: false },
     { topic: 6, thread: 8, kind: "decision" as const, text: "Should free resets count as bonus points?", short: "free resets count as bonus", blocking: false },
   ];
-  const s = kind === "here" ? sims[1] : sims[db.itemId % sims.length];
+  const s = kind === "here" ? sims[1] : kind === "other" ? sims[0] : sims[db.itemId % sims.length];
   const item: Item = { id: db.itemId++, kind: s.kind, text: s.text, short: s.short, topic_id: s.topic, thread_id: s.thread, blocking: s.blocking, created: Date.now() - 60000 };
   db.items.unshift(item);
   if (s.blocking) {
@@ -438,9 +495,9 @@ function simulate(kind?: string) {
       if (i >= 0) db.slots[i] = s.topic;
       emit("slots", { slots: db.slots });
     }
-    setThread(s.thread, { state: "needs-you" });
   }
-  emit("item", item);
+  if (isPending(item)) emit("pending", { type: "pending", pending_id: item.id, thread_id: item.thread_id, kind: item.kind, open: true });
+  else emit("item", item);
   return item;
 }
 
@@ -503,30 +560,33 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (path === "/dev/simulate") return json(res, 200, simulate(b.kind as string | undefined));
     if (path === "/dev/button") {
       const t = Number(b.thread_id);
-      setThread(t, { last_line: String(b.text) });
-      emit("button", { thread_id: t, verb: String(b.verb), text: String(b.text) });
+      const f = findThread(t);
+      if (f) f.thread.last_line = String(b.text);
+      addEvent(t, "button", { verb: String(b.verb), text: String(b.text), data: null, blocking: false }, "assistant");
+      emit("button", { type: "button", thread_id: t, verb: String(b.verb), text: String(b.text) });
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/start-turn") {
       startTurn();
       return json(res, 200, { ok: true });
     }
-    if (path === "/dev/state") return json(res, 200, { items: db.items, topics: db.topics, events: db.events });
+    if (path === "/dev/state") return json(res, 200, { items: db.items, topics: db.topics, events: db.events, workers: db.workers });
     return json(res, 404, { error: "unknown dev route" });
   }
 
   if (!path.startsWith("/api/")) return serveStatic(req, res);
 
   if (path === "/api/health" && m === "GET") return json(res, 200, { ok: true, workers: 1, db: true });
-  if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics);
+  if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics.map(topicView));
+  if (path === "/api/workers" && m === "GET") return json(res, 200, db.workers);
   if (path === "/api/topics" && m === "POST") {
     const b = await body(req);
     if (db.topics.some((t) => t.name === b.name)) return json(res, 409, { error: "exists" });
     const id = db.topics.length + 100;
-    const t = topic(id, String(b.name), "active", [], (b.kind as Topic["kind"]) ?? "task");
-    t.threads.push(thread(id + 1000, id, String(b.name), "idle", ""));
+    const t = topic(id, String(b.name), "active", [], String(b.kind ?? "task"));
+    t.threads.push(thread(id + 1000, id, String(b.name), "active", ""));
     db.topics.push(t);
-    return json(res, 200, t);
+    return json(res, 200, topicView(t));
   }
   if ((r = /^\/api\/threads\/(\d+)\/events$/.exec(path)) && m === "GET") {
     const id = Number(r[1]);
@@ -541,38 +601,36 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const id = Number(r[1]);
     const f = findThread(id);
     if (!f) return json(res, 404, { error: "no thread" });
-    if (f.thread.state === "done" || f.thread.state === "paused") return json(res, 409, { error: "thread done or paused" });
+    if (f.thread.state !== "active") return json(res, 409, { error: "thread done or paused" });
     const b = await body(req);
     const text = String(b.text ?? "");
     const queued = id === WORKING_THREAD && db.turn.running;
-    const ev = addEvent(id, "user_text", { text, shell: !!b.shell, queued }, "user");
-    if (!queued) reply(id, text, !!b.shell);
+    const shell = text.startsWith("!");
+    const ev = addEvent(id, "user_text", { text: shell ? text.slice(1) : text, shell, queued }, "user");
+    if (!queued) reply(id, shell ? text.slice(1) : text, shell);
     return json(res, 200, { event_id: ev.id });
   }
-  if ((r = /^\/api\/threads\/(\d+)\/(pause|done)$/.exec(path)) && m === "POST") {
+  if ((r = /^\/api\/threads\/(\d+)\/(pause|resume|done)$/.exec(path)) && m === "POST") {
     const id = Number(r[1]);
     const f = findThread(id);
     if (!f) return json(res, 404, { error: "no thread" });
-    const kind = r[2];
-    if (kind === "pause") f.thread.state = f.thread.state === "paused" ? "idle" : "paused";
-    else f.thread.state = f.thread.state === "done" ? "idle" : "done";
-    if (kind === "done") f.topic.state = f.topic.threads.every((t) => t.state === "done") ? "done" : "active";
-    emit("thread", f.thread);
-    return json(res, 200, f.thread);
+    f.thread.state = r[2] === "pause" ? "paused" : r[2] === "done" ? "done" : "active";
+    f.topic.state = f.topic.threads.every((t) => t.state === "done") ? "done" : "active";
+    const row: ThreadRow = { id: f.thread.id, topic_id: f.thread.topic_id, parent_thread_id: f.thread.parent, title: f.thread.title, state: f.thread.state, depth: f.thread.depth, created: 0 };
+    return json(res, 200, row);
   }
-  if (path === "/api/pending" && m === "GET") return json(res, 200, db.items.filter((i) => !i.closed && (i.kind === "permission" || i.kind === "question")));
+  if (path === "/api/pending" && m === "GET") return json(res, 200, db.items.filter((i) => !i.closed && isPending(i)).map(pendingView));
   if (path === "/api/items" && m === "GET") return json(res, 200, db.items.filter((i) => !i.closed));
   if ((r = /^\/api\/(pending|items)\/(\d+)\/answer$/.exec(path)) && m === "POST") {
     const item = db.items.find((i) => i.id === Number(r![2]));
     if (!item) return json(res, 404, { error: "no item" });
     if (item.closed) return json(res, 409, { error: "already answered" });
     const b = await body(req);
-    const ans = String(b.choice ?? b.text ?? (b.allow === false ? "Denied" : "Allowed once"));
-    const allowed = b.allow === undefined ? ans : b.allow ? "Allowed once" : "Denied";
-    const finalAns = item.kind === "permission" ? (String(b.choice ?? allowed)) : ans;
-    closeItem(item, finalAns, String(b.note ?? ""));
-    agentReact(item, finalAns);
-    return json(res, 200, { answered: true });
+    if (item.kind === "permission" && typeof b.allow !== "boolean") return json(res, 400, { error: "allow is required for a permission" });
+    const ans = item.kind === "permission" ? String(b.choice ?? (b.allow ? "Allowed once" : "Denied")) : String(b.choice ?? b.text ?? "");
+    closeItem(item, ans, String(b.note ?? ""));
+    agentReact(item, ans);
+    return json(res, 200, { answered: true, delivered: true });
   }
   if ((r = /^\/api\/items\/(\d+)\/run$/.exec(path)) && m === "POST") {
     const item = db.items.find((i) => i.id === Number(r![1]));
@@ -613,7 +671,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (path === "/api/stats") return json(res, 200, db.stats);
   if (path === "/api/search") {
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
-    const hits = Object.values(db.events).flat().filter((e) => e.kind === "user_text" && e.body.text.toLowerCase().includes(q)).map((e) => ({ thread_id: e.thread_id, seq: e.seq, snippet: (e.body as { text: string }).text }));
+    const hits = Object.values(db.events).flat().filter((e) => e.kind === "user_text" && String((e.body as { text: string }).text).toLowerCase().includes(q)).map((e) => ({ thread_id: e.thread_id, seq: e.seq, snippet: (e.body as { text: string }).text }));
     return json(res, 200, hits);
   }
   if ((r = /^\/api\/threads\/(\d+)\/activity$/.exec(path))) {
@@ -633,8 +691,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, 200, list.filter((f) => f.toLowerCase().includes(q)));
   }
   if ((r = /^\/api\/threads\/(\d+)\/interrupt$/.exec(path)) && m === "POST") {
-    if (Number(r[1]) === WORKING_THREAD && db.turn.running) endTurn(true);
-    return json(res, 204, undefined);
+    if (Number(r[1]) === WORKING_THREAD && db.turn.running) {
+      endTurn(true);
+      return json(res, 200, undefined);
+    }
+    return json(res, 409, { error: "no worker running" });
   }
   if ((r = /^\/api\/threads\/(\d+)\/background$/.exec(path)) && m === "POST") {
     if (db.turn.running) {
@@ -650,7 +711,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if ((r = /^\/api\/threads\/(\d+)\/mode$/.exec(path)) && m === "POST") {
     const f = findThread(Number(r[1]));
     const b = await body(req);
-    if (f) f.topic.perm_mode = b.mode as Topic["perm_mode"];
+    if (f) f.topic.perm_mode = String(b.mode);
     return json(res, 200, { mode: b.mode });
   }
   if ((r = /^\/api\/topics\/(\d+)\/engine$/.exec(path)) && m === "POST") {

@@ -1,5 +1,6 @@
 import type {
   Activity,
+  WorkerState,
   Item,
   PermMode,
   StatsAccount,
@@ -33,9 +34,6 @@ export const getStats = () => request<StatsAccount[]>("GET", "/api/stats");
 export const getActivity = (thread: number) =>
   request<Activity | null>("GET", `/api/threads/${thread}/activity`);
 
-export const interrupt = (thread: number) =>
-  request<void>("POST", `/api/threads/${thread}/interrupt`);
-
 export const backgroundRunning = (thread: number) =>
   request<void>("POST", `/api/threads/${thread}/background`);
 
@@ -56,3 +54,10 @@ export const listFiles = (topic: number, q: string) =>
 
 export const setEngine = (topic: number, engine: string) =>
   request<{ engine: string }>("POST", `/api/topics/${topic}/engine`, { engine });
+
+export interface WorkerSnapshot {
+  state: WorkerState;
+  turn: boolean;
+}
+
+export const getWorkers = () => request<Record<number, WorkerSnapshot>>("GET", "/api/workers");

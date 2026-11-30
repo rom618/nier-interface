@@ -1,4 +1,5 @@
 import * as api from "../api/client";
+import { adaptEvent, adaptPending } from "../api/adapt";
 import * as pr from "../api/pending-routes";
 import { openStream } from "../api/stream";
 import type {
@@ -7,6 +8,7 @@ import type {
   Item,
   PermMode,
   StreamMessage,
+  WorkerState,
   Thread,
   Topic,
 } from "../api/types";
@@ -33,10 +35,10 @@ import {
   setFree,
 } from "../logic/promptForm";
 import { ensureSlot, moveToFree, normalize, pin, swap, unpin } from "../logic/slots";
-import { defaultThread, findThread, flat } from "../logic/threads";
+import { defaultThread, findThread, workerTurnUpdate } from "../logic/threads";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
 import { blockersOf, currentThread, currentTopicId } from "./selectors";
-import { type Modal, type ThemeChoice, getState, set } from "./store";
+import { type Modal, type ThemeChoice, getState, loadLocal, saveLocal, set } from "./store";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 let localId = -1;
@@ -54,53 +56,48 @@ export function toast(text: string) {
   }, 4200);
 }
 
-type RawPending = Partial<Item> & { payload_json?: string; payload?: Record<string, unknown>; kind: string };
-
-export function fromPending(raw: RawPending): Item {
-  const payload = raw.payload ?? (raw.payload_json ? safeParse(raw.payload_json) : {});
-  const item = { blocking: true, created: Date.now(), short: "", text: "", ...raw } as Item;
-  if (raw.kind === "permission" && !item.cmd) {
-    const input = (payload.tool_input ?? payload.input ?? {}) as Record<string, unknown>;
-    item.cmd = String(input.command ?? payload.command ?? JSON.stringify(input));
-    item.text = item.text || `Allow ${String(payload.tool_name ?? payload.tool ?? "this tool")}?`;
-  }
-  if (raw.kind === "question" && !item.choices) {
-    const opts = (payload.choices ?? payload.options ?? []) as unknown[];
-    item.choices = opts.map((o) => (typeof o === "string" ? o : String((o as { label?: string }).label ?? o)));
-    item.text = item.text || String(payload.question ?? payload.text ?? "");
-  }
-  item.short = item.short || item.text;
-  return item;
-}
-
-function safeParse(s: string): Record<string, unknown> {
-  try {
-    return JSON.parse(s) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-}
-
 async function loadItems(): Promise<Item[]> {
+  const topics = getState().topics;
+  const topicOf = (thread: number) => topics.find((t) => t.threads.some((x) => x.id === thread))?.id ?? null;
   const out: Item[] = [];
   try {
-    out.push(...(await api.listPending()).map((p) => fromPending(p as RawPending)));
+    for (const p of await api.listPending()) {
+      const item = adaptPending(p, topicOf);
+      if (item) out.push(item);
+    }
   } catch {
     return out;
   }
   try {
-    const extra = await pr.getItems();
-    for (const i of extra) if (!out.some((o) => o.id === i.id && o.kind === i.kind)) out.push(i);
+    for (const i of await pr.getItems()) if (!out.some((o) => o.id === i.id)) out.push(i);
   } catch {
     return out;
   }
   return out;
 }
 
+async function loadWorkers() {
+  try {
+    const snap = await pr.getWorkers();
+    const workers: Record<number, WorkerState> = {};
+    const turn: Record<number, boolean> = {};
+    for (const [id, w] of Object.entries(snap)) {
+      workers[Number(id)] = w.state;
+      turn[Number(id)] = w.turn;
+    }
+    set({ workers, turn });
+  } catch {
+    return;
+  }
+}
+
 export async function init() {
   try {
-    const [topics, items] = await Promise.all([api.listTopics(), loadItems()]);
-    set({ topics, items });
+    const topics = await api.listTopics();
+    set({ topics });
+    const items = await loadItems();
+    set({ items });
+    await loadWorkers();
     let slots = normalize([]);
     try {
       slots = normalize((await pr.getSlots()).slots);
@@ -127,14 +124,18 @@ export async function init() {
 }
 
 function pickStart(topics: Topic[], slots: (number | null)[]): number | null {
+  const saved = Number(loadLocal("nier-thread"));
+  if (saved && findThread(topics, saved)) return saved;
   const first = topics.find((t) => t.id === slots[0]) ?? topics.find((t) => t.state === "active") ?? topics[0];
   return first ? defaultThread(first, undefined) : null;
 }
 
 export async function refresh() {
   try {
-    const [topics, items] = await Promise.all([api.listTopics(), loadItems()]);
-    set({ topics, items });
+    const topics = await api.listTopics();
+    set({ topics });
+    set({ items: await loadItems() });
+    await loadWorkers();
     const cur = getState().current;
     if (cur !== null) await loadThread(cur, true);
   } catch {
@@ -168,7 +169,9 @@ async function loadThread(id: number, force = false) {
 export async function openThread(id: number) {
   const f = findThread(getState().topics, id);
   if (!f) return;
+  saveLocal("nier-thread", String(id));
   set((s) => ({
+    turn: { ...s.turn, [id]: false },
     current: id,
     view: "chat",
     agSel: null,
@@ -199,11 +202,19 @@ function upsertTopicThread(thread: Thread) {
         ? {
             ...t,
             threads: t.threads.some((x) => x.id === thread.id)
-              ? t.threads.map((x) => (x.id === thread.id ? thread : x))
+              ? t.threads.map((x) => (x.id === thread.id ? { ...x, base: thread.base, state: thread.base === "active" ? x.state : thread.base } : x))
               : t.threads.concat(thread),
           }
         : t,
     ),
+  }));
+}
+
+function setLastLine(thread: number, text: string) {
+  const line = text.split("\n").find((l) => l.trim()) ?? "";
+  if (!line) return;
+  set((s) => ({
+    topics: s.topics.map((t) => (t.threads.some((x) => x.id === thread) ? { ...t, threads: t.threads.map((x) => (x.id === thread ? { ...x, last_line: line } : x)) } : t)),
   }));
 }
 
@@ -214,6 +225,7 @@ function applyEvent(ev: ConversationEvent) {
     );
     return { events: { ...s.events, [ev.thread_id]: mergeEvent(prev, ev) } };
   });
+  if (ev.kind === "assistant_text") setLastLine(ev.thread_id, ev.body.text);
 }
 
 export function applyItem(item: Item) {
@@ -245,20 +257,43 @@ function announceNew(item: Item) {
   }, 7000);
 }
 
+async function refreshPending() {
+  const real = await loadItems();
+  let fresh: Item[] = [];
+  const before = getState().slots;
+  set((s) => {
+    const extra = s.items.filter((i) => i.kind !== "permission" && i.kind !== "question");
+    const keep = real.filter((r) => !extra.some((e) => e.id === r.id));
+    const closedKeep = s.items.filter((i) => i.closed && !keep.some((k) => k.id === i.id) && !extra.some((e) => e.id === i.id));
+    const merged = keep.concat(extra, closedKeep);
+    const known = new Set(s.items.map((i) => i.id));
+    fresh = merged.filter((i) => !known.has(i.id) && !i.closed);
+    let slots = s.slots;
+    fresh.filter((i) => i.blocking).forEach((i) => (slots = ensureSlot(slots, i.topic_id)));
+    return { items: merged, slots };
+  });
+  const after = getState();
+  if (after.slots !== before) void pr.putSlots(after.slots).catch(() => undefined);
+  const other = fresh.find((i) => i.topic_id !== currentTopicId(after));
+  if (other) announceNew(other);
+}
+
 export function handleStream(m: StreamMessage) {
   switch (m.type) {
-    case "event":
-      applyEvent(m.data);
+    case "event": {
+      const ev = adaptEvent(m.data.event);
+      if (ev) applyEvent(ev);
       break;
-    case "thread":
-      upsertTopicThread(m.data);
-      break;
+    }
     case "pending":
+      void refreshPending();
+      break;
     case "item":
-      applyItem(m.type === "pending" ? fromPending(m.data as RawPending) : m.data);
+      applyItem(m.data);
       break;
     case "button":
       set((s) => ({ buttonNote: { ...s.buttonNote, [m.data.thread_id]: m.data.text } }));
+      setLastLine(m.data.thread_id, m.data.text);
       break;
     case "activity":
       set((s) => ({ activity: { ...s.activity, [m.data.thread_id]: m.data.running ? m.data : null } }));
@@ -273,6 +308,10 @@ export function handleStream(m: StreamMessage) {
       set({ usage: m.data });
       break;
     case "worker":
+      set((s) => ({
+        workers: { ...s.workers, [m.data.thread_id]: m.data.state },
+        turn: workerTurnUpdate(s.workers[m.data.thread_id], m.data.state, s.turn, m.data.thread_id),
+      }));
       break;
   }
 }
@@ -298,7 +337,7 @@ export async function sendComposer(text: string, shell: boolean): Promise<boolea
   if (v.startsWith("/") && !shell) return runSlash(v, cur.thread.id);
   await sendQueued(topicId);
   try {
-    const out = await api.sendMessage(cur.thread.id, { text: v, shell });
+    const out = await api.sendMessage(cur.thread.id, { text: shell ? `!${v}` : v });
     const list = getState().events[cur.thread.id] ?? [];
     const act = getState().activity[cur.thread.id];
     const seq = (list.length ? list[list.length - 1].seq : 0) + 1;
@@ -311,6 +350,7 @@ export async function sendComposer(text: string, shell: boolean): Promise<boolea
       role: "user",
       body: { text: v, shell, queued: !!act?.running },
     });
+    set((st) => ({ turn: { ...st.turn, [cur.thread.id]: false } }));
     return true;
   } catch (e) {
     toast(`Message not sent: ${fail(e)}`);
@@ -380,7 +420,7 @@ export function interrupt(): boolean {
   const s = getState();
   const cur = currentThread(s);
   if (!cur || !s.activity[cur.thread.id]?.running) return false;
-  void pr.interrupt(cur.thread.id).catch((e) => toast(`Interrupt failed: ${fail(e)}`));
+  void api.interruptThread(cur.thread.id).catch((e) => toast(`Interrupt failed: ${fail(e)}`));
   return true;
 }
 
@@ -393,10 +433,10 @@ export async function togglePause() {
   const cur = currentThread(getState());
   if (!cur) return;
   try {
-    const th = await api.pauseThread(cur.thread.id);
+    const th = cur.thread.base === "paused" ? await api.resumeThread(cur.thread.id) : await api.pauseThread(cur.thread.id);
     upsertTopicThread(th);
   } catch (e) {
-    toast(`Could not pause: ${fail(e)}`);
+    toast(`Could not change the thread: ${fail(e)}`);
   }
 }
 
@@ -404,19 +444,17 @@ export async function toggleDone() {
   const s = getState();
   const cur = currentThread(s);
   if (!cur) return;
+  const reopening = cur.thread.base === "done";
   try {
-    const th = await api.doneThread(cur.thread.id);
+    const th = reopening ? await api.resumeThread(cur.thread.id) : await api.doneThread(cur.thread.id);
     upsertTopicThread(th);
-    const single = flat(cur.topic).length === 1;
-    let slots = s.slots;
-    if (th.state === "done" && single) {
+    const allDone = !reopening && cur.topic.threads.every((t) => t.id === cur.thread.id || t.base === "done");
+    set((st) => ({ topics: st.topics.map((t) => (t.id === cur.topic.id ? { ...t, state: allDone ? "done" : "active" } : t)) }));
+    let slots = getState().slots;
+    if (allDone) {
       const i = slots.indexOf(cur.topic.id);
       if (i >= 0) slots = unpin(slots, i);
-      set((st) => ({ topics: st.topics.map((t) => (t.id === cur.topic.id ? { ...t, state: "done" } : t)) }));
-    } else if (th.state !== "done") {
-      slots = ensureSlot(slots, cur.topic.id);
-      set((st) => ({ topics: st.topics.map((t) => (t.id === cur.topic.id ? { ...t, state: "active" } : t)) }));
-    }
+    } else slots = ensureSlot(slots, cur.topic.id);
     commitSlots(slots);
   } catch (e) {
     toast(`Could not change state: ${fail(e)}`);
@@ -460,21 +498,11 @@ export function setTheme(t: ThemeChoice) {
   const root = document.documentElement;
   if (t === "auto") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", t);
-  try {
-    localStorage.setItem("nier-theme", t);
-  } catch {
-    return;
-  }
+  saveLocal("nier-theme", t);
 }
 
 export function loadTheme() {
-  let t: ThemeChoice = "auto";
-  try {
-    t = (localStorage.getItem("nier-theme") as ThemeChoice) || "auto";
-  } catch {
-    t = "auto";
-  }
-  setTheme(t);
+  setTheme((loadLocal("nier-theme") as ThemeChoice) || "auto");
 }
 
 export function toggleDetail() {

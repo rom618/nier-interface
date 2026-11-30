@@ -1,15 +1,19 @@
+import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
 import type {
   AnswerIn,
   AnswerOut,
   ConversationEvent,
   HealthOut,
   NewTopicIn,
+  PendingView,
+  RawEvent,
   SearchHit,
   SendMessageIn,
   SendMessageOut,
   Thread,
+  ThreadRow,
   Topic,
-  Item,
+  TopicView,
 } from "./types";
 
 export const DESKTOP_BASE = "http://127.0.0.1:7340";
@@ -54,7 +58,7 @@ async function token(): Promise<string | null> {
 
 export async function authHeaders(): Promise<Record<string, string>> {
   const t = await token();
-  return t ? { Authorization: `Bearer ${t}` } : {};
+  return t ? { "X-Nier-Client": t } : {};
 }
 
 export async function rawFetch(path: string, init: RequestInit = {}): Promise<Response> {
@@ -87,24 +91,30 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 
 export const health = () => request<HealthOut>("GET", "/api/health");
 
-export const listTopics = () => request<Topic[]>("GET", "/api/topics");
+export const listTopics = async (): Promise<Topic[]> => (await request<TopicView[]>("GET", "/api/topics")).map(adaptTopic);
 
-export const createTopic = (body: NewTopicIn) => request<Topic>("POST", "/api/topics", body);
+export const createTopic = async (body: NewTopicIn): Promise<Topic> => adaptTopic(await request<TopicView>("POST", "/api/topics", body));
 
-export const listEvents = (thread: number, before_seq?: number, limit = 200) => {
+export async function listEvents(thread: number, before_seq?: number, limit = 200): Promise<ConversationEvent[]> {
   const q = new URLSearchParams({ limit: String(limit) });
   if (before_seq !== undefined) q.set("before_seq", String(before_seq));
-  return request<ConversationEvent[]>("GET", `/api/threads/${thread}/events?${q}`);
-};
+  const raw = await request<RawEvent[]>("GET", `/api/threads/${thread}/events?${q}`);
+  return raw.flatMap((e) => adaptEvent(e) ?? []);
+}
 
 export const sendMessage = (thread: number, body: SendMessageIn) =>
   request<SendMessageOut>("POST", `/api/threads/${thread}/messages`, body);
 
-export const pauseThread = (thread: number) => request<Thread>("POST", `/api/threads/${thread}/pause`);
+const threadAction = (action: "pause" | "resume" | "done") => async (thread: number): Promise<Thread> =>
+  adaptThread(await request<ThreadRow>("POST", `/api/threads/${thread}/${action}`));
 
-export const doneThread = (thread: number) => request<Thread>("POST", `/api/threads/${thread}/done`);
+export const pauseThread = threadAction("pause");
+export const resumeThread = threadAction("resume");
+export const doneThread = threadAction("done");
 
-export const listPending = () => request<Item[]>("GET", "/api/pending");
+export const interruptThread = (thread: number) => request<void>("POST", `/api/threads/${thread}/interrupt`);
+
+export const listPending = () => request<PendingView[]>("GET", "/api/pending");
 
 export const answerPending = (id: number, body: AnswerIn) =>
   request<AnswerOut>("POST", `/api/pending/${id}/answer`, body);

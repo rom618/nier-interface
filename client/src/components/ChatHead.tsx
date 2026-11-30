@@ -18,6 +18,7 @@ export function ChatHead() {
   const agents = useCurrentAgents();
   const agOpen = useAgentsOpen();
   const picks = useStore((s) => s.picks);
+  const activity = useStore((s) => s.activity);
   if (!cur) return <div className="chead" />;
   const { thread, topic } = cur;
   const list = flat(topic);
@@ -25,8 +26,8 @@ export function ChatHead() {
   const others = items.filter((t) => t.topic_id !== topic.id && !t.closed);
   const bn = others.filter((t) => t.blocking && !picks[t.id]).length;
   const ln = others.length - others.filter((t) => t.blocking).length;
-  const done = thread.state === "done";
-  const paused = thread.state === "paused";
+  const done = thread.base === "done";
+  const paused = thread.base === "paused";
   const running = agents.filter((a) => a.state === "running").length;
 
   return (
@@ -82,10 +83,10 @@ export function ChatHead() {
                       }}
                     >
                       <span className="mr">
-                        <Ind mark={x.thread.state === "needs-you" ? "needs" : x.thread.action || x.thread.state === "working" ? "working" : "none"} />
+                        <Ind mark={x.thread.state === "needs-you" ? "needs" : activity[x.thread.id]?.running || x.thread.state === "working" ? "working" : "none"} />
                         <span className="mi">
                           {x.thread.title}
-                          {x.thread.action && <small>{x.thread.action}</small>}
+                          {activity[x.thread.id]?.running && <small>{activity[x.thread.id]?.verb}</small>}
                         </span>
                       </span>
                       <IconCheck className="ck" />

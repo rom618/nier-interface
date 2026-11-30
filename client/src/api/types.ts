@@ -10,14 +10,41 @@ export type TopicKind = "area" | "task" | "general";
 export type TopicState = "active" | "paused" | "done" | "archived";
 export type ThreadState = "idle" | "working" | "needs-you" | "your-turn" | "paused" | "done";
 
+export type ThreadBase = "active" | "paused" | "done";
+
+export interface ThreadRow {
+  id: number;
+  topic_id: number;
+  parent_thread_id?: number | null;
+  title: string;
+  state: string;
+  depth: number;
+  created: Ms;
+}
+
+export interface TopicView {
+  id: number;
+  name: string;
+  kind: string;
+  state: string;
+  folder: string;
+  engine: string;
+  perm_mode: string;
+  created: Ms;
+  updated: Ms;
+  last_line?: string | null;
+  threads: ThreadRow[];
+}
+
 export interface Thread {
   id: number;
   topic_id: number;
   parent_thread_id: number | null;
   title: string;
+  base: ThreadBase;
   state: ThreadState;
   last_line: string;
-  action: string | null;
+  depth: number;
 }
 
 export interface Topic {
@@ -30,6 +57,27 @@ export interface Topic {
   perm_mode: PermMode;
   threads: Thread[];
 }
+
+export interface RawEvent {
+  id: number;
+  thread_id: number;
+  seq: number;
+  ts: Ms;
+  kind: string;
+  role: string;
+  body: unknown;
+}
+
+export interface PendingView {
+  id: number;
+  thread_id: number;
+  kind: string;
+  payload: unknown;
+  created: Ms;
+  needs_you: boolean;
+}
+
+export type WorkerState = "starting" | "warm" | "working" | "stopping" | "cold" | "dead";
 
 export type PermMode = "default" | "accept edits" | "plan" | "auto";
 
@@ -113,7 +161,6 @@ export type ConversationEvent = {
 
 export interface SendMessageIn {
   text: string;
-  shell?: boolean;
 }
 export interface SendMessageOut {
   event_id: number;
@@ -167,21 +214,24 @@ export interface AnswerIn {
 }
 export interface AnswerOut {
   answered: boolean;
+  delivered: boolean;
 }
 
 export interface SearchHit {
+  event_id: number;
   thread_id: number;
+  topic_id: number;
   seq: number;
+  ts: Ms;
   snippet: string;
 }
 
 export type StreamMessage =
-  | { type: "event"; data: ConversationEvent }
-  | { type: "worker"; data: { thread_id: number; state: "starting" | "warm" | "stopping" | "dead" } }
-  | { type: "thread"; data: Thread }
-  | { type: "pending"; data: Item }
-  | { type: "item"; data: Item }
+  | { type: "event"; data: { thread_id: number; event: RawEvent } }
+  | { type: "worker"; data: { thread_id: number; state: WorkerState } }
+  | { type: "pending"; data: { pending_id: number; thread_id: number; kind: string; open: boolean } }
   | { type: "button"; data: { thread_id: number; verb: string; text: string } }
+  | { type: "item"; data: Item }
   | { type: "activity"; data: Activity }
   | { type: "subagents"; data: { thread_id: number; agents: SubAgent[] } }
   | { type: "slots"; data: { slots: (number | null)[] } }

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type {
+  WorkerState,
   Activity,
   ConversationEvent,
   Item,
@@ -12,6 +13,7 @@ import type { Picks } from "../logic/outbox";
 import type { FormState } from "../logic/promptForm";
 import type { Slots } from "../logic/slots";
 import { emptySlots } from "../logic/slots";
+import { deriveStates } from "../logic/threads";
 import type { TriageState } from "../logic/triage";
 
 export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "tasks";
@@ -28,6 +30,8 @@ export interface State {
   usage: UsageAccount[];
   stats: StatsAccount[];
   events: Record<number, ConversationEvent[]>;
+  workers: Record<number, WorkerState>;
+  turn: Record<number, boolean>;
   activity: Record<number, Activity | null>;
   subagents: Record<number, SubAgent[]>;
   current: number | null;
@@ -67,6 +71,8 @@ const initial: State = {
   usage: [],
   stats: [],
   events: {},
+  workers: {},
+  turn: {},
   activity: {},
   subagents: {},
   current: null,
@@ -104,6 +110,10 @@ export const getState = () => state;
 export function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
   const p = typeof patch === "function" ? patch(state) : patch;
   state = { ...state, ...p };
+  if ("topics" in p || "items" in p || "workers" in p || "turn" in p) {
+    const topics = deriveStates(state.topics, state.items, state.workers, state.turn);
+    if (topics !== state.topics) state = { ...state, topics };
+  }
   listeners.forEach((l) => l());
 }
 
@@ -119,4 +129,20 @@ function subscribe(l: () => void) {
 
 export function useStore<T>(selector: (s: State) => T): T {
   return useSyncExternalStore(subscribe, () => selector(state));
+}
+
+export function saveLocal(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    return;
+  }
+}
+
+export function loadLocal(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
 }
