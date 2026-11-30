@@ -203,16 +203,32 @@ impl Parser {
     }
 }
 
-pub struct Tailer {
+pub trait LineParser {
+    fn parse_line(&mut self, line: &str) -> Vec<EngineEvent>;
+}
+
+impl LineParser for Parser {
+    fn parse_line(&mut self, line: &str) -> Vec<EngineEvent> {
+        Parser::parse_line(self, line)
+    }
+}
+
+pub struct Tailer<P: LineParser = Parser> {
     pub path: PathBuf,
     offset: u64,
     partial: Vec<u8>,
-    parser: Parser,
+    parser: P,
 }
 
-impl Tailer {
+impl Tailer<Parser> {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, offset: 0, partial: Vec::new(), parser: Parser::new() }
+        Self::with_parser(path, Parser::new())
+    }
+}
+
+impl<P: LineParser> Tailer<P> {
+    pub fn with_parser(path: PathBuf, parser: P) -> Self {
+        Self { path, offset: 0, partial: Vec::new(), parser }
     }
 
     pub fn poll(&mut self) -> std::io::Result<Vec<EngineEvent>> {
@@ -233,7 +249,7 @@ impl Tailer {
         let mut events = Vec::new();
         while let Some(pos) = self.partial.iter().position(|&b| b == b'\n') {
             let line: Vec<u8> = self.partial.drain(..=pos).collect();
-            events.extend(self.parser.parse_line(&String::from_utf8_lossy(&line)));
+            events.extend(LineParser::parse_line(&mut self.parser, &String::from_utf8_lossy(&line)));
         }
         Ok(events)
     }

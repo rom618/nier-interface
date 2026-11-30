@@ -5,7 +5,7 @@ use crate::services::workers;
 use std::path::{Path, PathBuf};
 
 pub const MODES: &[&str] = &["default", "accept edits", "plan", "auto"];
-pub const ENGINES: &[&str] = &["claude-code"];
+pub const ENGINES: &[&str] = &["claude-code", "pi"];
 pub const FILE_LIMIT: usize = 50;
 const SCAN_LIMIT: usize = 20_000;
 

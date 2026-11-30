@@ -176,3 +176,78 @@ async fn session_directory_is_the_ready_signal_and_transcript_may_come_later() {
     let e = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap();
     assert!(matches!(e.kind, EngineEventKind::UserText { .. }));
 }
+
+mod pi {
+    use super::*;
+    use nier::engine::pi::{PiConfig, PiEngine};
+
+    fn pcfg(dir: &std::path::Path) -> PiConfig {
+        let mut c = PiConfig::new("pi".into(), dir.join("pi-sessions"), "/opt/nier/bin/nier".into(), dir.join("sock"));
+        c.poll = Duration::from_millis(20);
+        c.paste_delay = Duration::from_millis(0);
+        c.ready_wait = Duration::from_millis(300);
+        c.settle = Duration::from_millis(10);
+        c.stop_grace = Duration::from_millis(50);
+        c.handoff_wait = Duration::from_millis(300);
+        c
+    }
+
+    #[tokio::test]
+    async fn starts_pi_in_tmux_writes_mcp_config_and_tails_the_session_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let cfg = pcfg(dir.path());
+        let engine = PiEngine::new(tmux.clone(), cfg.clone());
+        let sp = spec(dir.path(), Some("[nier-internal] boot"));
+        std::fs::create_dir_all(&sp.cwd).unwrap();
+        let sdir = nier::engine::pi::transcript::session_dir(&cfg.sessions_root, &sp.cwd);
+        let s2 = sdir.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            std::fs::create_dir_all(&s2).unwrap();
+        });
+        let handle = engine.start(sp.clone()).await.unwrap();
+        let id = engine.session_id(&handle).await.unwrap();
+        let calls = tmux.calls();
+        let cmd = calls[0].args.last().unwrap();
+        assert!(cmd.starts_with(&format!("pi --session-id {id} --approve")), "{cmd}");
+        assert!(calls[0].args.windows(2).any(|w| w == ["-e", "NIER_WORKER_TOKEN=tok"]));
+        assert_eq!(calls[1].stdin.as_deref(), Some("[nier-internal] boot"));
+        let mcp = std::fs::read_to_string(sp.cwd.join(".pi/mcp.json")).unwrap();
+        assert!(mcp.contains("\"nier\"") && mcp.contains("NIER_WORKER_TOKEN"));
+
+        let file = sdir.join(format!("2026-11-30T22-00-00-000Z_{id}.jsonl"));
+        let lines = [
+            json!({"type": "session", "version": 3, "id": id}),
+            json!({"type": "message", "id": "u1", "timestamp": "2026-11-30T22:00:01.000Z", "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]}}),
+            json!({"type": "message", "id": "a1", "timestamp": "2026-11-30T22:00:02.000Z", "message": {"role": "assistant", "model": "qwen", "stopReason": "stop", "content": [{"type": "text", "text": "yo"}], "usage": {"input": 1, "output": 2, "cacheRead": 3, "cacheWrite": 4}}}),
+        ];
+        std::fs::write(&file, lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        let mut kinds = Vec::new();
+        for _ in 0..3 {
+            kinds.push(tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap().kind);
+        }
+        assert!(matches!(kinds[0], EngineEventKind::UserText { .. }));
+        assert!(matches!(kinds[1], EngineEventKind::AssistantText { .. }));
+        assert!(matches!(kinds[2], EngineEventKind::Usage { .. }));
+        engine.interrupt(&handle).await.unwrap();
+        assert!(tmux.calls().iter().any(|c| c.args == ["send-keys", "-t", "=nier-7:", "Escape"]));
+        engine.stop(&handle).await.unwrap();
+        assert!(tmux.calls().iter().any(|c| c.stdin.as_deref() == Some("/quit")));
+        assert!(!engine.alive(&handle).await);
+    }
+
+    #[tokio::test]
+    async fn start_without_a_session_directory_is_blocked() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let engine = PiEngine::new(tmux.clone(), pcfg(dir.path()));
+        let sp = spec(dir.path(), Some("[nier-internal] boot"));
+        std::fs::create_dir_all(&sp.cwd).unwrap();
+        let err = engine.start(sp).await.unwrap_err();
+        assert!(matches!(err, nier::engine::EngineError::StartBlocked));
+        assert!(tmux.calls().iter().all(|c| c.args[0] != "paste-buffer"));
+        assert!(tmux.sessions().is_empty());
+    }
+}

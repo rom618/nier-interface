@@ -38,13 +38,13 @@ async fn mode_change_restarts_the_worker_with_the_new_mode_when_idle() {
 }
 
 #[tokio::test]
-async fn engine_route_only_knows_claude_code() {
+async fn engine_route_knows_claude_code_and_pi_only() {
     let env = common::env().await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let id = t["id"].as_i64().unwrap();
     let (s, v) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "claude-code"}))).await;
     assert_eq!((s.as_u16(), v["engine"].as_str()), (200, Some("claude-code")));
-    let (s, _) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    let (s, _) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "codex"}))).await;
     assert_eq!(s, 400);
     let (s, _) = env.call("POST", "/api/topics/999/engine", Some(json!({"engine": "claude-code"}))).await;
     assert_eq!(s, 404);
@@ -77,4 +77,16 @@ async fn file_list_walks_folder_skips_hidden_and_respects_gitignore() {
     assert_eq!(v, json!(["public.txt"]));
     let (s, _) = env.call("GET", "/api/topics/999/files", None).await;
     assert_eq!(s, 404);
+}
+
+#[tokio::test]
+async fn a_pi_topic_starts_a_pi_named_worker_and_pi_is_a_known_engine() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let (id, thread) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
+    let (s, v) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!((s.as_u16(), v["engine"].as_str()), (200, Some("pi")));
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    assert_eq!(env.engine.names(), vec!["nier-pi-1".to_string()]);
 }

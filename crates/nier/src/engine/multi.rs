@@ -1,0 +1,95 @@
+use super::*;
+use std::sync::Arc;
+
+pub const PI_PREFIX: &str = "nier-pi-";
+
+pub struct MultiEngine {
+    claude: Arc<dyn Engine>,
+    pi: Arc<dyn Engine>,
+}
+
+impl MultiEngine {
+    pub fn new(claude: Arc<dyn Engine>, pi: Arc<dyn Engine>) -> Self {
+        Self { claude, pi }
+    }
+
+    fn route(&self, name: &str) -> &Arc<dyn Engine> {
+        if name.starts_with(PI_PREFIX) { &self.pi } else { &self.claude }
+    }
+}
+
+#[async_trait]
+impl Engine for MultiEngine {
+    async fn start(&self, spec: WorkerSpec) -> EngineResult<WorkerHandle> {
+        self.route(&spec.name).clone().start(spec).await
+    }
+
+    async fn attach(&self, name: &str, cwd: &Path, session_id: Option<&str>) -> EngineResult<WorkerHandle> {
+        self.route(name).attach(name, cwd, session_id).await
+    }
+
+    async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()> {
+        self.route(&handle.name).send(handle, text).await
+    }
+
+    async fn events(&self, handle: &WorkerHandle) -> EngineResult<mpsc::Receiver<EngineEvent>> {
+        self.route(&handle.name).events(handle).await
+    }
+
+    async fn request_handoff(&self, handle: &WorkerHandle, path: &Path) -> EngineResult<()> {
+        self.route(&handle.name).request_handoff(handle, path).await
+    }
+
+    async fn interrupt(&self, handle: &WorkerHandle) -> EngineResult<()> {
+        self.route(&handle.name).interrupt(handle).await
+    }
+
+    async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {
+        self.route(&handle.name).stop(handle).await
+    }
+
+    async fn alive(&self, handle: &WorkerHandle) -> bool {
+        self.route(&handle.name).alive(handle).await
+    }
+
+    async fn session_id(&self, handle: &WorkerHandle) -> Option<String> {
+        self.route(&handle.name).session_id(handle).await
+    }
+
+    async fn live_names(&self) -> Vec<String> {
+        let mut names = self.claude.live_names().await;
+        for n in self.pi.live_names().await {
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+        names
+    }
+
+    async fn kill(&self, name: &str) -> EngineResult<()> {
+        self.route(name).kill(name).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::fake::FakeEngine;
+
+    #[tokio::test]
+    async fn names_route_to_the_right_engine() {
+        let (a, b) = (Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()));
+        let multi = MultiEngine::new(a.clone(), b.clone());
+        let spec = |name: &str| WorkerSpec { name: name.into(), cwd: "/tmp".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/tmp/w".into(), bootstrap: None };
+        multi.start(spec("nier-1")).await.unwrap();
+        multi.start(spec("nier-pi-2")).await.unwrap();
+        assert_eq!(a.names(), vec!["nier-1".to_string()]);
+        assert_eq!(b.names(), vec!["nier-pi-2".to_string()]);
+        multi.send(&WorkerHandle { name: "nier-pi-2".into() }, "x").await.unwrap();
+        assert_eq!(b.sent("nier-pi-2"), vec!["x".to_string()]);
+        assert!(a.sent("nier-1").is_empty());
+        multi.kill("nier-pi-2").await.unwrap();
+        assert!(!multi.alive(&WorkerHandle { name: "nier-pi-2".into() }).await);
+        assert!(multi.alive(&WorkerHandle { name: "nier-1".into() }).await);
+    }
+}

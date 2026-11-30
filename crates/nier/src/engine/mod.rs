@@ -1,5 +1,7 @@
 pub mod claude_code;
 pub mod fake;
+pub mod multi;
+pub mod pi;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};

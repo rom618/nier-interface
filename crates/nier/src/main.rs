@@ -1,4 +1,6 @@
 use nier::engine::claude_code::tmux::RealTmux;
+use nier::engine::multi::MultiEngine;
+use nier::engine::pi::{PiConfig, PiEngine};
 use nier::engine::claude_code::{AdapterConfig, ClaudeCodeEngine};
 use nier::{AppState, config::Config, db};
 use std::sync::Arc;
@@ -25,7 +27,17 @@ async fn build_state() -> anyhow::Result<AppState> {
     let config = Arc::new(Config::from_env());
     let pool = db::connect(&config.db_path).await?;
     let adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), std::env::current_exe()?, config.socket_path.clone());
-    let engine = Arc::new(ClaudeCodeEngine::new(Arc::new(RealTmux), adapter));
+    let claude = Arc::new(ClaudeCodeEngine::new(Arc::new(RealTmux), adapter));
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    let mut pi_cfg = PiConfig::new(
+        std::env::var("NIER_PI_BIN").unwrap_or_else(|_| home.join(".pi/agent/bin/pi").to_string_lossy().into_owned()),
+        std::env::var_os("NIER_PI_SESSIONS").map(std::path::PathBuf::from).unwrap_or_else(|| home.join(".pi/agent/sessions")),
+        std::env::current_exe()?,
+        config.socket_path.clone(),
+    );
+    pi_cfg.model = std::env::var("NIER_PI_MODEL").ok();
+    let pi = Arc::new(PiEngine::new(Arc::new(RealTmux), pi_cfg));
+    let engine = Arc::new(MultiEngine::new(claude, pi));
     let mut state = AppState::new(pool, config.clone(), engine, nier::services::bugs::load_sink(&config.dsn_path));
     state.client_token = Arc::new(nier::services::auth::ensure_client_token(&config.client_token_path)?);
     Ok(state)

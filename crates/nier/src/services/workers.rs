@@ -233,7 +233,7 @@ async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> Service
             return Err(ServiceError::Conflict("thread already has a worker".into()));
         }
     };
-    let name = format!("nier-{worker_id}");
+    let name = if topic.engine == "pi" { format!("{}{worker_id}", crate::engine::multi::PI_PREFIX) } else { format!("nier-{worker_id}") };
     let spec = WorkerSpec {
         name: name.clone(),
         cwd: folder,
