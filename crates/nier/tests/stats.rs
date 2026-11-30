@@ -16,6 +16,11 @@ impl AetherApi for FakeAether {
         if self.fail {
             return Err("aether answered 500".into());
         }
+        if path == "/api/statusline" {
+            return Ok(json!({"pool": {"accounts": [
+                {"name": "Rom", "fiveHour": {"usedPct": 33.04, "resetAt": "2026-11-30T11:20:00.000Z"}, "sevenDay": {"usedPct": 97, "resetAt": "2026-11-30T22:00:00.000Z"}}
+            ]}}));
+        }
         if path.starts_with("/api/agent/ledger") {
             return Ok(json!({"accounts": [
                 {"account": "Rom", "billing": {"priceEur": 21.6}, "month": {"key": "2026-11-17", "start": 0, "end": 4_000_000_000_000_i64, "days": 30, "capacityPoints": 400.0, "usedPoints": 200.0, "outsidePoints": 1.5, "bonusPoints": 100.0, "unusedPoints": 2.0}, "runningWindow": {"usedPct": 80, "resetAt": 4_000_000_000_000_i64}},
@@ -50,9 +55,14 @@ async fn usage_and_stats_group_aether_points_by_topic_with_warmup_share() {
     let (s, usage) = env.call("GET", "/api/usage", None).await;
     assert_eq!(s, 200);
     assert_eq!(usage[0]["name"], "Rom");
-    assert_eq!(usage[0]["rows"][0]["l"], "week");
-    assert_eq!(usage[0]["rows"][0]["p"], 80.0);
-    assert_eq!(usage[0]["rows"][1]["p"], 50.0);
+    let labels: Vec<_> = usage[0]["rows"].as_array().unwrap().iter().map(|r| r["l"].as_str().unwrap()).collect();
+    assert_eq!(labels, ["5h", "7d", "month"]);
+    assert_eq!(usage[0]["rows"][0]["p"], 33.0);
+    assert_eq!(usage[0]["rows"][1]["p"], 97.0);
+    assert_eq!(usage[0]["rows"][2]["p"], 50.0);
+    let ciel: Vec<_> = usage[1]["rows"].as_array().unwrap().iter().map(|r| r["l"].as_str().unwrap()).collect();
+    assert_eq!(ciel, ["7d", "month"]);
+    assert_eq!(usage[1]["rows"][0]["p"], 5.0);
 
     let (s, stats) = env.call("GET", "/api/stats", None).await;
     assert_eq!(s, 200);

@@ -85,20 +85,32 @@ async fn ledger(state: &AppState) -> ServiceResult<Value> {
     state.aether.get("/api/agent/ledger?month=current").await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))
 }
 
+fn window_row(label: &str, w: Option<&Value>, now_ms: f64) -> Option<UsageRow> {
+    let w = w?;
+    let p = w.get("usedPct").and_then(Value::as_f64)?;
+    let reset = w.get("resetAt").and_then(Value::as_str).and_then(crate::engine::claude_code::transcript::parse_timestamp_ms);
+    Some(UsageRow { l: label.into(), p: (p * 10.0).round() / 10.0, r: reset.map(|r| relative(r as f64 - now_ms)).unwrap_or_default() })
+}
+
 pub async fn usage(state: &AppState, now_ms: f64) -> ServiceResult<Vec<UsageAccount>> {
     let ledger = ledger(state).await?;
+    let statusline = state.aether.get("/api/statusline").await.ok();
+    let live: Vec<Value> = statusline.as_ref().and_then(|s| s.pointer("/pool/accounts")).and_then(Value::as_array).cloned().unwrap_or_default();
     let mut out = Vec::new();
     for a in ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default() {
+        let name = a.get("account").and_then(Value::as_str).unwrap_or("").to_string();
         let capacity = f(&a, "/month/capacityPoints");
         let used = f(&a, "/month/usedPoints");
         let month_end = f(&a, "/month/end");
-        out.push(UsageAccount {
-            name: a.get("account").and_then(Value::as_str).unwrap_or("").to_string(),
-            rows: vec![
-                UsageRow { l: "week".into(), p: f(&a, "/runningWindow/usedPct"), r: relative(f(&a, "/runningWindow/resetAt") - now_ms) },
-                UsageRow { l: "month".into(), p: if capacity > 0.0 { (used / capacity * 1000.0).round() / 10.0 } else { 0.0 }, r: relative(month_end - now_ms) },
-            ],
-        });
+        let live_acc = live.iter().find(|l| l.get("name").and_then(Value::as_str) == Some(name.as_str()));
+        let mut rows = Vec::new();
+        rows.extend(window_row("5h", live_acc.and_then(|l| l.get("fiveHour")), now_ms));
+        match window_row("7d", live_acc.and_then(|l| l.get("sevenDay")), now_ms) {
+            Some(r) => rows.push(r),
+            None => rows.push(UsageRow { l: "7d".into(), p: f(&a, "/runningWindow/usedPct"), r: relative(f(&a, "/runningWindow/resetAt") - now_ms) }),
+        }
+        rows.push(UsageRow { l: "month".into(), p: if capacity > 0.0 { (used / capacity * 1000.0).round() / 10.0 } else { 0.0 }, r: relative(month_end - now_ms) });
+        out.push(UsageAccount { name, rows });
     }
     Ok(out)
 }
