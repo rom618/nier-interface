@@ -20,6 +20,9 @@
   --m-opus:#7a6bd0;
   --m-sonnet:#3f86bf;
   --m-haiku:#4fb3a9;
+  --acct-0:#b5467a;
+  --acct-1:#2e8a66;
+  --acct-2:#9a6a1f;
   --os-bg:#f6f5f4;--os-bar:#e4e2df;--os-text:#2e3436;--os-border:#c0bfbc;--os-field:#ffffff;--os-accent:#3584e4;--os-accent-text:#ffffff;
   --font-body:"Source Sans 3",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
   --font-mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
@@ -65,6 +68,9 @@
     --m-opus:#a99bf0;
     --m-sonnet:#78b4e6;
     --m-haiku:#7ed3c9;
+    --acct-0:#e58ab6;
+    --acct-1:#6fd1a8;
+    --acct-2:#e0b25f;
   --os-bg:#353535;--os-bar:#2a2a2a;--os-text:#eeeeec;--os-border:#1b1b1b;--os-field:#2a2a2a;--os-accent:#3584e4;--os-accent-text:#ffffff;
     --shadow-2:0 10px 36px rgba(0,0,0,0.55);
     color-scheme:dark;
@@ -92,6 +98,9 @@
   --m-opus:#a99bf0;
   --m-sonnet:#78b4e6;
   --m-haiku:#7ed3c9;
+  --acct-0:#e58ab6;
+  --acct-1:#6fd1a8;
+  --acct-2:#e0b25f;
   --os-bg:#353535;--os-bar:#2a2a2a;--os-text:#eeeeec;--os-border:#1b1b1b;--os-field:#2a2a2a;--os-accent:#3584e4;--os-accent-text:#ffffff;
   --shadow-2:0 10px 36px rgba(0,0,0,0.55);
   color-scheme:dark;

@@ -6,6 +6,8 @@ import { type Group, flat, groupOf, markOf, topicState } from "../logic/threads"
 import { openCount, sortTopics, topicLabel } from "../logic/topics";
 import { moveTopic, openTopic, pinTopic, setModal, showSort, unpinSlot } from "../store/actions";
 import { useStore } from "../store/store";
+import { topicAccount } from "../logic/accounts";
+import { AccountMark } from "./AccountMark";
 import { Chip, Ind, Modal } from "./Primitives";
 
 const LABELS: Record<Group, string> = {
@@ -28,6 +30,8 @@ export function Switcher() {
   const topics = useStore((s) => s.topics);
   const items = useStore((s) => s.items);
   const slots = useStore((s) => s.slots);
+  const accounts = useStore((s) => s.threadAccounts);
+  const current = useStore((s) => s.current);
   const needsOnly = useStore((s) => s.switcherNeeds);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -108,6 +112,7 @@ export function Switcher() {
                     <button className="swopen" data-open={t.name} onClick={() => open(t)}>
                       <Ind mark={markOf(topicState(t, items))} />
                       <span>{t.name}</span>
+                      <AccountMark name={topicAccount(t, accounts, current)} />
                       {label && <span className="tag">{label}</span>}
                       {count > 0 && (
                         <span className={`swc${topicState(t, items).needs ? " amb" : ""}`} title={`${count} open`}>

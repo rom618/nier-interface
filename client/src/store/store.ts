@@ -10,6 +10,7 @@ import type {
   Topic,
   UsageAccount,
 } from "../api/types";
+import type { ThreadAccounts } from "../logic/accounts";
 import type { Picks } from "../logic/outbox";
 import type { FormState } from "../logic/promptForm";
 import type { Slots } from "../logic/slots";
@@ -31,6 +32,7 @@ export interface State {
   items: Item[];
   slots: Slots;
   usage: UsageAccount[];
+  threadAccounts: ThreadAccounts;
   stats: StatsAccount[];
   events: Record<number, ConversationEvent[]>;
   workers: Record<number, WorkerState>;
@@ -76,6 +78,7 @@ const initial: State = {
   items: [],
   slots: emptySlots(),
   usage: [],
+  threadAccounts: {},
   stats: [],
   events: {},
   workers: {},

@@ -1,3 +1,4 @@
+import { accountsFromRows } from "../logic/accounts";
 import * as api from "../api/client";
 import { adaptEvent } from "../api/adapt";
 import * as pr from "../api/pending-routes";
@@ -90,7 +91,10 @@ export async function init() {
     set({ items });
     await loadWorkers();
     await loadSlots();
-    const pollUsage = () => api.getUsage().then((usage) => set({ usage })).catch(() => undefined);
+    const pollUsage = () => {
+      api.getUsage().then((usage) => set({ usage })).catch(() => undefined);
+      api.getThreadAccounts().then((rows) => set({ threadAccounts: accountsFromRows(rows) })).catch(() => undefined);
+    };
     void pollUsage();
     usageTimer = setInterval(pollUsage, 60000);
     api.getStats().then((stats) => set({ stats })).catch(() => undefined);

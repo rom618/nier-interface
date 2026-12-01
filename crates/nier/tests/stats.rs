@@ -116,3 +116,40 @@ async fn a_topic_whose_calls_aether_has_not_attributed_points_to_yet_is_listed_w
     let (_, stats) = env.call("GET", "/api/stats", None).await;
     assert!(stats[0]["topics"].as_array().unwrap().is_empty());
 }
+
+struct AccountsAether {
+    calls: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl AetherApi for AccountsAether {
+    async fn get(&self, path: &str) -> Result<Value, String> {
+        self.calls.lock().unwrap().push(path.to_string());
+        let from: i64 = path.rsplit("from=").next().unwrap().parse().unwrap();
+        let accounts = if from < chrono_now() - 3_600_000 * 24 { json!(["Rom", "Rom Ciel"]) } else { json!(["Rom Ciel"]) };
+        Ok(json!({"sessions": [{"sessionId": "session-nier-1", "points": 1.0, "requests": 4, "lastAt": chrono_now() - 5000, "accounts": accounts}]}))
+    }
+}
+
+fn chrono_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
+}
+
+#[tokio::test]
+async fn thread_accounts_name_the_account_of_the_latest_request_and_are_cached() {
+    let mut env = common::env().await;
+    let fake = Arc::new(AccountsAether { calls: Mutex::new(Vec::new()) });
+    env.state.aether = fake.clone();
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    let (s, list) = env.call("GET", "/api/accounts/threads", None).await;
+    assert_eq!(s, 200, "{list}");
+    assert_eq!(list[0]["thread_id"], thread);
+    assert_eq!(list[0]["account"], "Rom Ciel");
+    let calls = fake.calls.lock().unwrap().len();
+    assert_eq!(calls, 2);
+    env.call("GET", "/api/accounts/threads", None).await;
+    assert_eq!(fake.calls.lock().unwrap().len(), calls);
+}

@@ -608,3 +608,6 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
   .fpb iframe{height:50dvh}
   #fprev{padding-top:2vh}
 }
+.acct{display:inline-flex;align-items:center;justify-content:center;min-width:1.5em;height:1.5em;padding:0 5px;border-radius:999px;font-size:0.75rem;font-weight:600;line-height:1;flex:none;color:var(--acct-0);background:color-mix(in srgb,var(--acct-0) 16%,var(--surface))}
+.acct[data-acct="1"]{color:var(--acct-1);background:color-mix(in srgb,var(--acct-1) 16%,var(--surface))}
+.acct[data-acct="2"]{color:var(--acct-2);background:color-mix(in srgb,var(--acct-2) 16%,var(--surface))}

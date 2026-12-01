@@ -115,6 +115,83 @@ pub async fn usage(state: &AppState, now_ms: f64) -> ServiceResult<Vec<UsageAcco
     Ok(out)
 }
 
+pub const ACCOUNT_TTL_MS: i64 = 60_000;
+const ACCOUNT_WINDOW_MS: i64 = 48 * 3_600_000;
+const NARROW_MS: i64 = 60_000;
+
+#[derive(Default)]
+pub struct AccountCache {
+    map: std::sync::Mutex<HashMap<String, (i64, Option<String>, Option<i64>)>>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct ThreadAccount {
+    pub thread_id: i64,
+    pub account: Option<String>,
+    pub last_at: Option<i64>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Served {
+    One(String, Option<i64>),
+    Several(i64),
+    Nobody,
+}
+
+pub fn served_by(session: &Value) -> Served {
+    let names: Vec<&str> = session.get("accounts").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let last = session.get("lastAt").and_then(Value::as_i64);
+    match (names.as_slice(), last) {
+        ([], _) => Served::Nobody,
+        ([one], _) => Served::One((*one).to_string(), last),
+        (_, Some(at)) => Served::Several(at),
+        (many, None) => Served::One(many[0].to_string(), None),
+    }
+}
+
+async fn sessions_since(state: &AppState, ids: &[String], from: i64) -> Result<Vec<Value>, String> {
+    let body = state.aether.get(&format!("/api/agent/usage/sessions?ids={}&from={from}", ids.join(","))).await?;
+    Ok(body.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default())
+}
+
+pub async fn thread_accounts(state: &AppState, now: i64) -> ServiceResult<Vec<ThreadAccount>> {
+    let rows = crate::db::workers::latest_sessions(&state.pool).await?;
+    let stale: Vec<String> = {
+        let cache = state.accounts.map.lock().unwrap();
+        let mut ids: Vec<String> = rows.iter().filter(|(_, s)| cache.get(s).is_none_or(|(at, _, _)| now - at >= ACCOUNT_TTL_MS)).map(|(_, s)| s.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    };
+    let mut found: HashMap<String, (Option<String>, Option<i64>)> = HashMap::new();
+    for chunk in stale.chunks(100) {
+        for s in sessions_since(state, chunk, now - ACCOUNT_WINDOW_MS).await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))? {
+            let Some(id) = s.get("sessionId").and_then(Value::as_str) else { continue };
+            let result = match served_by(&s) {
+                Served::One(name, last) => (Some(name), last),
+                Served::Nobody => (None, None),
+                Served::Several(at) => {
+                    let narrow = sessions_since(state, &[id.to_string()], at - NARROW_MS).await.ok().and_then(|v| v.into_iter().next());
+                    match narrow.map(|n| served_by(&n)) {
+                        Some(Served::One(name, last)) => (Some(name), last.or(Some(at))),
+                        _ => (None, Some(at)),
+                    }
+                }
+            };
+            found.insert(id.to_string(), result);
+        }
+    }
+    let mut cache = state.accounts.map.lock().unwrap();
+    for id in &stale {
+        let (account, last) = found.get(id).cloned().unwrap_or((None, None));
+        cache.insert(id.clone(), (now, account, last));
+    }
+    Ok(rows.into_iter().map(|(thread_id, s)| {
+        let (_, account, last_at) = cache.get(&s).cloned().unwrap_or((0, None, None));
+        ThreadAccount { thread_id, account, last_at }
+    }).collect())
+}
+
 pub fn has_usage(session: &Value) -> bool {
     f(session, "/points") > 0.0 || f(session, "/requests") > 0.0
 }
@@ -222,5 +299,19 @@ mod tests {
         assert_eq!(token_weight(0, 100, 0, 0), 125.0);
         assert_eq!(token_weight(0, 0, 1000, 0), 100.0);
         assert_eq!(token_weight(0, 0, 0, 10), 50.0);
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn served_by_reads_the_account_list_and_last_request() {
+        assert_eq!(served_by(&json!({"accounts": ["Rom"], "lastAt": 5})), Served::One("Rom".into(), Some(5)));
+        assert_eq!(served_by(&json!({"accounts": ["Rom", "Rom Ciel"], "lastAt": 9})), Served::Several(9));
+        assert_eq!(served_by(&json!({"accounts": []})), Served::Nobody);
+        assert_eq!(served_by(&json!({"accounts": ["A", "B"]})), Served::One("A".into(), None));
     }
 }

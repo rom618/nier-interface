@@ -975,6 +975,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, 200, p);
   }
   if (path === "/api/usage") return json(res, 200, db.usage);
+  if (path === "/api/accounts/threads") return json(res, 200, []);
   if (path === "/api/stats") return json(res, 200, db.stats);
   if (path === "/api/search") {
     const q = (url.searchParams.get("q") ?? "").toLowerCase();

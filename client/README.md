@@ -45,6 +45,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   html previews in a sandboxed iframe without scripts, markdown and images in a viewer, all
   fetched through the same transport as the API (the iframe cannot send the client header).
   "Open on desktop" calls the folder open route and says when the Nier machine has no display.
+- Account mark: a pill with the account's initials (`AccountMark`, color by the position of the account in `/api/usage`, tokens `--acct-0..2`) next to the thread title, in the thread menu, in the switcher row and on each usage chip; data from `GET /api/accounts/threads`, polled with the usage.
 - Topic info (header "..." menu): goal, docs page, markdown notes, saved with PATCH.
 - History: "Earlier sessions (N)" above the first live message, folded; a session loads
   200 events at a time, read-only. A terminal session with no imported events yet says "Running in a terminal, shown here once it has been quiet for 10 minutes" with when it last changed (`import_state` of the history route), or that it waits for the next scan.

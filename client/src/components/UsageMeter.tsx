@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { UsageAccount } from "../api/types";
 import { scale } from "../logic/format";
+import { AccountMark } from "./AccountMark";
 
 const cls = (p: number) => (scale(p) === "good" ? "" : ` ${scale(p)}`);
 
@@ -44,6 +45,7 @@ export function UsageMeter({ usage }: { usage: UsageAccount[] }) {
           onFocus={(e) => show(e.currentTarget, [a])}
           onBlur={() => setTip(null)}
         >
+          <AccountMark name={a.name} />
           {a.name}
           <span className="ubars">
             {barRows(a).map((r) => (

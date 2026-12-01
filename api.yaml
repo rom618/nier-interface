@@ -7,6 +7,21 @@ info:
     identifier: MIT
   version: 0.1.0
 paths:
+  /api/accounts/threads:
+    get:
+      tags:
+      - http::stats
+      operationId: thread_accounts
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ThreadAccount'
+        '500':
+          description: aether not reachable
   /api/agent:
     get:
       tags:
@@ -3785,6 +3800,23 @@ components:
           type:
           - integer
           - 'null'
+          format: int64
+    ThreadAccount:
+      type: object
+      required:
+      - thread_id
+      properties:
+        account:
+          type:
+          - string
+          - 'null'
+        last_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        thread_id:
+          type: integer
           format: int64
     ThreadRow:
       type: object
