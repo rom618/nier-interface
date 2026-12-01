@@ -68,7 +68,12 @@ impl FakeEngine {
     }
 
     fn reply(&self, name: &str, text: &str) {
-        self.push(name, EngineEventKind::UserText { text: text.to_string() });
+        let echoed = if text.len() > 1000 && text.contains('\n') {
+            crate::engine::claude_code::transcript::unwrap_pasted(&format!("<pasted_content id=\"fake\">\n{text}\n</pasted_content id=\"fake\">"))
+        } else {
+            text.to_string()
+        };
+        self.push(name, EngineEventKind::UserText { text: echoed });
         if self.silent.load(Ordering::SeqCst) {
             return;
         }

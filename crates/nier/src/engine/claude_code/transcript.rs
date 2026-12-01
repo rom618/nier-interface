@@ -71,11 +71,13 @@ fn user_event(uuid: Option<&str>, text: &str, task_origin: bool) -> EngineEvent 
 
 pub fn unwrap_pasted(text: &str) -> String {
     let mut out = text.to_string();
-    while let Some(start) = out.find("<pasted_content") {
-        let Some(end) = out[start..].find('>') else { break };
-        out.replace_range(start..start + end + 1, "");
+    for tag in ["<pasted_content", "</pasted_content"] {
+        while let Some(start) = out.find(tag) {
+            let Some(end) = out[start..].find('>') else { break };
+            out.replace_range(start..start + end + 1, "");
+        }
     }
-    out.replace("</pasted_content>", "").trim().to_string()
+    out.trim().to_string()
 }
 
 fn flatten_content(v: &Value) -> String {
@@ -296,6 +298,9 @@ mod tests {
         let e = p.parse_line(&json!({"type": "user", "uuid": "u2", "message": {"content": [{"type": "text", "text": wrapped}]}}).to_string());
         assert_eq!(e[0].kind, EngineEventKind::UserText { text: "line one\nline two".into() });
         assert_eq!(unwrap_pasted("plain"), "plain");
+        let real = "<pasted_content id=\"4b9c\">\nYou sort the sessions.\n\nRead the inputs.\nWhen done reply: finished.\n</pasted_content id=\"4b9c\">";
+        assert_eq!(unwrap_pasted(real), "You sort the sessions.\n\nRead the inputs.\nWhen done reply: finished.");
+        assert_eq!(unwrap_pasted("\n\n<pasted_content id=\"x\">\nbody\n</pasted_content id=\"x\">\n"), "body");
     }
 
     #[test]

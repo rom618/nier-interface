@@ -290,6 +290,22 @@ async fn task_notification_after_the_final_reply_does_not_start_a_turn_and_is_hi
 }
 
 #[tokio::test]
+async fn a_long_multi_line_message_written_with_a_pasted_content_wrapper_is_claimed_as_its_echo() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let long = format!("You sort the sessions.\n\nRead the inputs.\n{}\nWhen every group has a proposal, reply: finished.", "line of instructions\n".repeat(80));
+    say(&env, t, &long).await;
+    let events = env.wait_events(t, 2).await;
+    assert_eq!(events.iter().map(|e| e["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["user_text", "assistant_text"]);
+    for _ in 0..40 {
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(env.events(t).await.len(), 2);
+    let unclaimed: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND kind = 'user_text' AND internal = 0 AND source_uuid IS NULL").bind(t).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(unclaimed, 0);
+}
+
+#[tokio::test]
 async fn interrupt_notice_is_a_notice_event_and_live_state_is_reported() {
     use nier::engine::EngineEventKind as K;
     let env = common::env().await;
