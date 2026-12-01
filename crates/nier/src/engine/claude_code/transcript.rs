@@ -59,6 +59,16 @@ pub fn parse_timestamp_ms(s: &str) -> Option<i64> {
     Some(((days_from_civil(y, mo, d) * 24 + h) * 60 + mi) * 60_000 + sec * 1000 + ms)
 }
 
+pub fn is_harness_text(text: &str) -> bool {
+    let t = text.trim();
+    t.starts_with("<task-notification>") || (t.starts_with("<system-reminder>") && t.ends_with("</system-reminder>"))
+}
+
+fn user_event(uuid: Option<&str>, text: &str, task_origin: bool) -> EngineEvent {
+    let kind = if task_origin || is_harness_text(text) { EngineEventKind::HarnessText { text: text.to_string() } } else { EngineEventKind::UserText { text: unwrap_pasted(text) } };
+    EngineEvent::new(uuid.map(str::to_string), kind)
+}
+
 pub fn unwrap_pasted(text: &str) -> String {
     let mut out = text.to_string();
     while let Some(start) = out.find("<pasted_content") {
@@ -117,8 +127,9 @@ impl Parser {
             return Vec::new();
         }
         let content = v.pointer("/message/content").unwrap_or(&Value::Null);
+        let task_origin = v.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification");
         match content {
-            Value::String(text) => vec![EngineEvent::new(uuid.map(str::to_string), EngineEventKind::UserText { text: unwrap_pasted(text) })],
+            Value::String(text) => vec![user_event(uuid, text, task_origin)],
             Value::Array(parts) => {
                 let mut out = Vec::new();
                 let mut texts = Vec::new();
@@ -145,7 +156,7 @@ impl Parser {
                     }
                 }
                 if !texts.is_empty() {
-                    out.insert(0, EngineEvent::new(uuid.map(str::to_string), EngineEventKind::UserText { text: unwrap_pasted(&texts.join("\n")) }));
+                    out.insert(0, user_event(uuid, &texts.join("\n"), task_origin));
                 }
                 out
             }
@@ -325,6 +336,21 @@ mod tests {
         assert_eq!(first.iter().filter(|e| matches!(e.kind, EngineEventKind::Usage { .. })).count(), 1);
         assert_eq!(second.iter().filter(|e| matches!(e.kind, EngineEventKind::Usage { .. })).count(), 0);
         assert_eq!(second.len(), 1);
+    }
+
+    #[test]
+    fn harness_injected_user_lines_are_not_user_text() {
+        let mut p = Parser::new();
+        let note = "<task-notification>\n<output-file>/tmp/x.output</output-file>\n</task-notification>";
+        let e = p.parse_line(&json!({"type": "user", "uuid": "t", "message": {"content": note}}).to_string());
+        assert_eq!(e[0].kind, EngineEventKind::HarnessText { text: note.into() });
+        let e = p.parse_line(&json!({"type": "user", "uuid": "t2", "origin": {"kind": "task-notification"}, "message": {"content": [{"type": "text", "text": "anything"}]}}).to_string());
+        assert_eq!(e[0].kind, EngineEventKind::HarnessText { text: "anything".into() });
+        let reminder = "<system-reminder>\nStop hook feedback\n</system-reminder>";
+        let e = p.parse_line(&json!({"type": "user", "uuid": "t3", "message": {"content": reminder}}).to_string());
+        assert_eq!(e[0].kind, EngineEventKind::HarnessText { text: reminder.into() });
+        let e = p.parse_line(&json!({"type": "user", "uuid": "t4", "message": {"content": "a real <system-reminder>x</system-reminder> message"}}).to_string());
+        assert_eq!(e[0].kind, EngineEventKind::UserText { text: "a real <system-reminder>x</system-reminder> message".into() });
     }
 
     #[test]

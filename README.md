@@ -51,7 +51,7 @@ state: 9s `topics/nier-interface.md`. Stage 1 plan: `~/claude/issues/cc_interfac
 - Layers: `sqlx` appears only under `src/db/` (test `tests/layers.rs` fails otherwise); handlers
   hold no SQL and no rules.
 - Topic folders are named by topic id and created by Nier only (`topics::create`); a rename moves nothing. Paths into a topic go through `topic_files::resolve`, which takes the prefixes `in out pending handoffs` (topic folder) and `work tmp scratch-out` (scratch) and nothing else (no absolute, no `..`, no hidden first segment, no symlink leaving its area); the files list route takes `dir=in|out|pending|work|scratch-out|outputs` and marks each entry `backed_up`; `in/` is written by the upload route only (the bootstrap tells the agent not to write there). Use cases: `docs/use-cases/topic-files.md`.
-- The conversation is never shown with internal events (bootstrap, handoff turns): `events.internal`.
+- The conversation is never shown with internal events (bootstrap, handoff turns): `events.internal`. Lines the harness injects as user lines (`<task-notification>`, `origin.kind` task-notification, system-reminder-only) parse to `HarnessText`: stored as internal `harness` events, never a turn start, never imported as user text.
 - Only a person answers pending items: a request with a worker token reaching `/api` is refused and
   reported as bug `AnswerFromWorker`. Same-user processes cannot be fully kept out; the nier guard
   rule plus that bug are the defence.

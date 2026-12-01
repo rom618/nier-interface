@@ -270,6 +270,26 @@ async fn interrupt_notice_ends_the_turn_so_the_worker_can_be_swapped() {
 }
 
 #[tokio::test]
+async fn task_notification_after_the_final_reply_does_not_start_a_turn_and_is_hidden() {
+    use nier::engine::EngineEventKind as K;
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "go").await;
+    env.wait_events(t, 2).await;
+    env.engine.push("nier-1", K::HarnessText { text: "<task-notification>\n<output-file>/tmp/x.output</output-file>\n</task-notification>".into() });
+    env.engine.push("nier-1", K::UserText { text: "marker".into() });
+    env.wait_events(t, 3).await;
+    env.engine.push("nier-1", K::AssistantText { text: "done".into(), message_id: None, stop_reason: None });
+    env.wait_events(t, 4).await;
+    let (_, snap) = env.call("GET", "/api/workers", None).await;
+    assert_eq!(snap[t.to_string()]["state"], "warm");
+    let events = env.events(t).await;
+    assert!(!events.iter().any(|e| e["body"]["text"].as_str().is_some_and(|x| x.contains("task-notification") || x.contains("/tmp/x.output"))), "{events:?}");
+    let internal: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND kind = 'harness' AND internal = 1").bind(t).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(internal, 1);
+}
+
+#[tokio::test]
 async fn interrupt_notice_is_a_notice_event_and_live_state_is_reported() {
     use nier::engine::EngineEventKind as K;
     let env = common::env().await;

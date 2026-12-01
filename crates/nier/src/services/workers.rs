@@ -350,6 +350,7 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
             bugs::report(state, BugKind::TranscriptUnreadable, None, message).await;
             None
         }
+        EngineEventKind::HarnessText { text } => Some(Append { thread_id, kind: "harness", role: "system", body: json!({"text": text}), internal: true, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
             Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: observed.internal, source_uuid: uuid, ts: event.ts })
         }

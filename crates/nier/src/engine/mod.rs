@@ -55,6 +55,7 @@ pub struct WorkerHandle {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EngineEventKind {
     UserText { text: String },
+    HarnessText { text: String },
     AssistantText { text: String, message_id: Option<String>, stop_reason: Option<String> },
     ToolCall { id: String, name: String, input: Value },
     ToolResult { tool_use_id: String, content: String, is_error: bool },
