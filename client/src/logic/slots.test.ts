@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptySlots, ensureSlot, moveToFree, normalize, overflowCount, pin, swap, unpin } from "./slots";
+import { emptySlots, ensureSlot, moveToFree, normalize, overflowCount, pin, place, swap, unpin } from "./slots";
 
 describe("slot assignment", () => {
   it("starts with 20 empty slots", () => {
@@ -35,5 +35,27 @@ describe("slot assignment", () => {
     const s = swap([1, 2, ...Array(18).fill(null)], 0, 5);
     expect(s[0]).toBeNull();
     expect(s[5]).toBe(1);
+  });
+});
+
+describe("place", () => {
+  const base = [1, 2, 3, ...Array(17).fill(null)];
+  it("moves a slotted topic into an empty slot and frees its old one", () => {
+    const s = place(base, 2, 12);
+    expect(s[12]).toBe(2);
+    expect(s[1]).toBeNull();
+  });
+  it("swaps with the topic that sits in the target slot", () => {
+    const s = place(base, 1, 2);
+    expect([s[0], s[2]]).toEqual([3, 1]);
+  });
+  it("puts an unslotted topic into the target and drops the displaced one", () => {
+    const s = place(base, 9, 0);
+    expect(s[0]).toBe(9);
+    expect(s).not.toContain(1);
+  });
+  it("leaves the slots alone when the topic already sits there or the index is out of range", () => {
+    expect(place(base, 1, 0)).toBe(base);
+    expect(place(base, 1, 25)).toBe(base);
   });
 });

@@ -49,6 +49,7 @@ export interface State {
   view: "chat" | "stats" | "sort";
   modal: Modal;
   switcherNeeds: boolean;
+  assignSlot: number | null;
   rail: boolean;
   agMode: AgMode;
   agPhone: boolean;
@@ -95,6 +96,7 @@ const initial: State = {
   view: "chat",
   modal: null,
   switcherNeeds: false,
+  assignSlot: null,
   rail: false,
   agMode: "auto",
   agPhone: false,

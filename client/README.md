@@ -53,7 +53,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   run first) and Applied (every applied change with Undo, dry run first). Stats has "Agent writes"
   with the same Undo.
 - Header: topic slots show one row (1 to 10); the second row (11 to 20) appears only when one of
-  those slots holds a topic.
+  those slots holds a topic. Keys: `1`..`0` open slots 1-10, `Shift+1`..`0` slots 11-20 (an empty slot opens the switcher to choose what goes there), `Alt+1`..`0` and `Alt+Shift+1`..`0` move the open topic to that slot (swap when occupied) and pin it (`logic/slots.ts` `place`, `placeTopic`); docs `docs/use-cases/slot-keys.md`. `pinSlot` takes the slot index and sends the 1-based number the backend expects.
 
 ## Architecture
 

@@ -12,11 +12,49 @@ test.describe("keyboard", () => {
     await page.keyboard.press("3");
     await expect(page.locator("#crumb .area").first()).toHaveText("nier");
     await page.keyboard.press("0");
+    await expect(page.locator("#swAssign")).toContainText("Slot 10 is empty");
+    await page.keyboard.press("Escape");
     await expect(page.locator("#crumb .area").first()).toHaveText("nier");
     await page.keyboard.press("Shift+Digit1");
     await expect(page.locator("#crumb .area").first()).toHaveText("kuro");
     await page.keyboard.press("Digit1");
     await expect(page.locator("#crumb .area").first()).toHaveText("roberta");
+  });
+
+  test("UC-slots-1: Alt digit moves the open topic to that slot, Alt Shift digit to 11-20, swapping when occupied", async ({ page }) => {
+    await start(page);
+    await page.locator('.slot[data-topic="camille"]').click();
+    await page.keyboard.press("Alt+Shift+Digit5");
+    await expect(page.locator('.slot[data-i="14"]')).toHaveAttribute("data-topic", "camille");
+    await expect(page.locator('.slot[data-i="4"]')).not.toHaveAttribute("data-topic", /.+/);
+    await page.keyboard.press("Alt+Digit1");
+    await expect(page.locator('.slot[data-i="0"]')).toHaveAttribute("data-topic", "camille");
+    await expect(page.locator('.slot[data-i="14"]')).toHaveAttribute("data-topic", "roberta");
+    await expect(page.locator("#crumb .area").first()).toHaveText("camille");
+  });
+
+  test("UC-slots-2: the key of an empty slot opens the switcher to choose what goes there", async ({ page }) => {
+    await start(page);
+    await page.locator('.slot[data-topic="camille"]').click();
+    await page.keyboard.press("Alt+Shift+Digit5");
+    await expect(page.locator('.slot[data-i="4"]')).not.toHaveAttribute("data-topic", /.+/);
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.keyboard.press("Digit5");
+    await expect(page.locator("#swAssign")).toContainText("Slot 5 is empty");
+    await page.keyboard.type("mephisto");
+    await page.keyboard.press("Enter");
+    await expect(page.locator('.slot[data-i="4"]')).toHaveAttribute("data-topic", "mephisto");
+    await expect(page.locator("#crumb .area").first()).toHaveText("mephisto");
+    await expect(page.locator("#swAssign")).toHaveCount(0);
+  });
+
+  test("UC-slots-3: Shift digit on an empty second-row slot opens the switcher for it", async ({ page }) => {
+    await start(page);
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.keyboard.press("Shift+Digit8");
+    await expect(page.locator("#swAssign")).toContainText("Slot 18 is empty");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#swAssign")).toHaveCount(0);
   });
 
   test("digits type into the composer instead of switching", async ({ page }) => {
@@ -61,6 +99,7 @@ test.describe("keyboard", () => {
     await page.locator("body").click({ position: { x: 5, y: 450 } });
     await page.keyboard.press("?");
     await expect(page.locator("#help")).toContainText("Jump to slot 1-10");
+    await expect(page.locator("#help")).toContainText("Move the open topic to slot 1-10");
     await expect(page.locator("#help")).toContainText("Same as Claude Code");
     await page.keyboard.press("Escape");
     await expect(page.locator("#help")).toHaveCount(0);

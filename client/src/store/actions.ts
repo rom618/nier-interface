@@ -36,7 +36,7 @@ import {
   select,
   setFree,
 } from "../logic/promptForm";
-import { firstFree, moveToFree, normalize, normalizePinned, swap, unpin } from "../logic/slots";
+import { firstFree, moveToFree, normalize, normalizePinned, place, slotOf, swap, unpin } from "../logic/slots";
 import { defaultThread, findThread, workerTurnUpdate } from "../logic/threads";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
 import { blockersOf, currentThread, currentTopicId } from "./selectors";
@@ -190,6 +190,28 @@ export function openTopic(topicId: number) {
 export function openSlot(index: number) {
   const t = getState().slots[index];
   if (t) openTopic(t);
+  else set({ assignSlot: index, modal: "switcher", switcherNeeds: false });
+}
+
+export async function placeTopic(topic: number, index: number) {
+  const s = getState();
+  const from = slotOf(s.slots, topic);
+  try {
+    for (const k of [index, from]) if (k >= 0 && s.pinned[k]) await api.pinSlot(k, false);
+  } catch {
+    return;
+  }
+  if (from !== index) await putSlots(place(s.slots, topic, index));
+  try {
+    applySlots(await api.pinSlot(index, true));
+  } catch {
+    return;
+  }
+}
+
+export function placeCurrent(index: number) {
+  const topic = currentTopicId(getState());
+  if (topic !== null) void placeTopic(topic, index);
 }
 
 function upsertTopicThread(thread: Thread) {
@@ -514,7 +536,7 @@ export async function swapSlots(a: number, b: number) {
 }
 
 export function setModal(modal: Modal, needs = false) {
-  set({ modal, switcherNeeds: needs });
+  set({ modal, switcherNeeds: needs, assignSlot: null });
 }
 
 export function openTriage() {

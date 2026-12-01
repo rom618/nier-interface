@@ -16,6 +16,7 @@ export interface KeyContext {
 
 export type GlobalAction =
   | { type: "slot"; index: number }
+  | { type: "placeSlot"; index: number }
   | { type: "switcher" }
   | { type: "detail" }
   | { type: "history" }
@@ -43,7 +44,12 @@ export function globalKeyAction(e: KeyLike, ctx: KeyContext): GlobalAction | nul
     if (k === "b") return { type: "background" };
     return null;
   }
-  if (ctx.modalOpen || ctx.typing || e.altKey) return null;
+  if (e.altKey) {
+    if (ctx.modalOpen || !ctx.chatView) return null;
+    const at = slotIndexFromCode(e.code, !!e.shiftKey);
+    return at === null ? null : { type: "placeSlot", index: at };
+  }
+  if (ctx.modalOpen || ctx.typing) return null;
   const idx = slotIndexFromCode(e.code, !!e.shiftKey);
   if (idx !== null) return { type: "slot", index: idx };
   if (e.key === "t") return { type: "triage" };

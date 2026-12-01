@@ -906,7 +906,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, 200, { slots: db.slots, pinned: db.pinned });
   }
   if ((r = /^\/api\/slots\/(\d+)\/pin$/.exec(path)) && m === "POST") {
-    const n = Number(r[1]);
+    const n = Number(r[1]) - 1;
     const b = await body(req);
     if (n < 0 || n > 19 || (b.pinned && db.slots[n] === null)) return json(res, 404, { error: "no slot" });
     db.pinned[n] = !!b.pinned;

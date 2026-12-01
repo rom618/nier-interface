@@ -4,7 +4,7 @@ import { fuzzy } from "../logic/keys";
 import { firstFree, slotOf } from "../logic/slots";
 import { type Group, flat, groupOf, markOf, topicState } from "../logic/threads";
 import { openCount, sortTopics, topicLabel } from "../logic/topics";
-import { moveTopic, openTopic, pinTopic, setModal, showSort, unpinSlot } from "../store/actions";
+import { moveTopic, openTopic, pinTopic, placeTopic, setModal, showSort, unpinSlot } from "../store/actions";
 import { useStore } from "../store/store";
 import { topicAccount } from "../logic/accounts";
 import { AccountMark } from "./AccountMark";
@@ -32,6 +32,7 @@ export function Switcher() {
   const slots = useStore((s) => s.slots);
   const accounts = useStore((s) => s.threadAccounts);
   const current = useStore((s) => s.current);
+  const assign = useStore((s) => s.assignSlot);
   const needsOnly = useStore((s) => s.switcherNeeds);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -62,7 +63,9 @@ export function Switcher() {
 
   const close = () => setModal(null);
   const open = (t: Topic) => {
+    const target = assign;
     close();
+    if (target !== null) void placeTopic(t.id, target);
     openTopic(t.id);
   };
   let idx = -1;
@@ -70,6 +73,11 @@ export function Switcher() {
   return (
     <Modal id="sw" onClose={close}>
       <div className="mbox">
+        {assign !== null && (
+          <div className="swg" id="swAssign">
+            Slot {assign + 1} is empty: choose the topic that goes here
+          </div>
+        )}
         <input
           ref={input}
           id="swq"

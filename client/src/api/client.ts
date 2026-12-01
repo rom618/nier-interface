@@ -179,7 +179,7 @@ export const getSlots = () => request<SlotsView>("GET", "/api/slots");
 
 export const putSlots = (slots: (number | null)[]) => request<SlotsView>("PUT", "/api/slots", { slots });
 
-export const pinSlot = (n: number, pinned: boolean) => request<SlotsView>("POST", `/api/slots/${n}/pin`, { pinned });
+export const pinSlot = (index: number, pinned: boolean) => request<SlotsView>("POST", `/api/slots/${index + 1}/pin`, { pinned });
 
 export const getThreadAccounts = () => request<{ thread_id: number; account?: string | null; last_at?: number | null }[]>("GET", "/api/accounts/threads");
 export const getUsage = () => request<UsageAccount[]>("GET", "/api/usage");

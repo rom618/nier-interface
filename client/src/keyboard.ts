@@ -7,6 +7,7 @@ import {
   interrupt,
   openAgents,
   openSlot,
+  placeCurrent,
   openTriage,
   promptCursor,
   promptGo,
@@ -198,6 +199,12 @@ function onKeyDown(e: KeyboardEvent) {
     chatView: s.view === "chat",
   });
 
+  if (action?.type === "placeSlot" && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    placeCurrent(action.index);
+    return;
+  }
+
   if (e.ctrlKey || e.metaKey) {
     if (!action) return;
     if (action.type === "killLine") return;
@@ -219,7 +226,10 @@ function onKeyDown(e: KeyboardEvent) {
   }
   if (railKey(e)) return;
   if (!action) return;
-  if (action.type === "slot") openSlot(action.index);
+  if (action.type === "slot") {
+    e.preventDefault();
+    openSlot(action.index);
+  }
   else if (action.type === "triage") openTriage();
   else if (action.type === "switcher") {
     e.preventDefault();

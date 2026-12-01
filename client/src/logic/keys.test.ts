@@ -20,7 +20,7 @@ describe("slot keys", () => {
     expect(globalKeyAction({ key: "3", code: "Digit3" }, idle)).toEqual({ type: "slot", index: 2 });
     expect(globalKeyAction({ key: "3", code: "Digit3" }, { ...idle, typing: true })).toBeNull();
     expect(globalKeyAction({ key: "3", code: "Digit3" }, { ...idle, modalOpen: true })).toBeNull();
-    expect(globalKeyAction({ key: "3", code: "Digit3", altKey: true }, idle)).toBeNull();
+    expect(globalKeyAction({ key: "3", code: "Digit3", altKey: true }, idle)?.type).toBe("placeSlot");
   });
 });
 
@@ -42,6 +42,23 @@ describe("global keys", () => {
     expect(globalKeyAction({ key: "g" }, idle)?.type).toBe("switcher");
     expect(globalKeyAction({ key: "?" }, idle)?.type).toBe("help");
     expect(globalKeyAction({ key: "t" }, { ...idle, typing: true })).toBeNull();
+  });
+});
+
+describe("slot placement keys", () => {
+  const chat = { typing: false, inComposer: false, modalOpen: false, chatView: true };
+  it("Alt digit places the open topic in slots 1-10, Alt Shift digit in 11-20", () => {
+    expect(globalKeyAction({ key: "3", code: "Digit3", altKey: true }, chat)).toEqual({ type: "placeSlot", index: 2 });
+    expect(globalKeyAction({ key: "0", code: "Digit0", altKey: true }, chat)).toEqual({ type: "placeSlot", index: 9 });
+    expect(globalKeyAction({ key: "#", code: "Digit3", altKey: true, shiftKey: true }, chat)).toEqual({ type: "placeSlot", index: 12 });
+  });
+  it("works in the composer, but not in a modal or outside the chat", () => {
+    expect(globalKeyAction({ key: "1", code: "Digit1", altKey: true }, { ...chat, typing: true, inComposer: true })?.type).toBe("placeSlot");
+    expect(globalKeyAction({ key: "1", code: "Digit1", altKey: true }, { ...chat, modalOpen: true })).toBeNull();
+    expect(globalKeyAction({ key: "1", code: "Digit1", altKey: true }, { ...chat, chatView: false })).toBeNull();
+  });
+  it("Alt with a non-digit stays free", () => {
+    expect(globalKeyAction({ key: "t", code: "KeyT", altKey: true }, chat)).toBeNull();
   });
 });
 

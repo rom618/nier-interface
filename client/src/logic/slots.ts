@@ -49,6 +49,17 @@ export function moveToFree(slots: Slots, topic: number): Slots {
   return next;
 }
 
+export function place(slots: Slots, topic: number, index: number): Slots {
+  if (index < 0 || index >= SLOT_COUNT) return slots;
+  const next = slots.slice();
+  const from = next.indexOf(topic);
+  if (from === index) return slots;
+  const displaced = next[index];
+  next[index] = topic;
+  if (from >= 0) next[from] = displaced;
+  return next;
+}
+
 export function swap(slots: Slots, a: number, b: number): Slots {
   const next = slots.slice();
   [next[a], next[b]] = [next[b], next[a]];
