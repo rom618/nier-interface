@@ -10,12 +10,27 @@ async fn warm_worker(env: &common::Env, ctx: i64) -> (i64, std::sync::Arc<nier::
     env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(t, 2).await;
     let running = env.state.workers.get(t).unwrap();
-    for _ in 0..100 {
-        if running.status.lock().unwrap().session_id.is_some() && !running.status.lock().unwrap().working {
+    let mut ready = false;
+    let mut seen = (0, 0);
+    let mut stable = 0;
+    for _ in 0..1000 {
+        {
+            let s = running.status.lock().unwrap();
+            let now = (s.last_activity, s.context_tokens);
+            if s.session_id.is_some() && !s.working && s.context_tokens > 0 && now == seen {
+                stable += 1;
+            } else {
+                stable = 0;
+            }
+            seen = now;
+        }
+        if stable >= 10 {
+            ready = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    assert!(ready, "worker never settled with a session id");
     running.status.lock().unwrap().context_tokens = ctx;
     (t, running)
 }
@@ -91,7 +106,7 @@ async fn small_busy_blocked_late_and_guarded_workers_are_not_warmed() {
 
 #[tokio::test]
 async fn failed_or_unanswered_warmups_are_recorded_as_failures() {
-    let env = common::env_with(|c| c.warm_wait_secs = 1).await;
+    let env = common::env_with(|c| c.warm_wait_secs = 3).await;
     let (t, running) = warm_worker(&env, 120_000).await;
     let now = nier::db::now_ms();
     set_idle(&running, 56 * MIN, now);
