@@ -13,6 +13,11 @@ pub fn tools() -> Value {
             "name": "history_search",
             "description": "Search the earlier conversation of this topic (before this session started). Returns matching lines with their sequence numbers.",
             "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["query"]}
+        },
+        {
+            "name": "topic_items",
+            "description": "List the open later and check items of this topic (id, kind, text). Close one you finished with signal verb item-done, data {\"id\": <id>}.",
+            "inputSchema": {"type": "object", "properties": {}}
         }
     ])
 }
@@ -46,6 +51,14 @@ pub async fn call_tool(name: &str, args: &Value, caller: &dyn InternalCaller) ->
                 Err(e) => text_result(format!("nier is not reachable: {e}"), true),
             }
         }
+        "topic_items" => match caller.call("GET", "/internal/items", None).await {
+            Ok((200, v)) => {
+                let lines: Vec<String> = v["items"].as_array().map(|items| items.iter().map(|i| format!("#{} [{}] {}", i["id"], i["kind"].as_str().unwrap_or(""), i["text"].as_str().unwrap_or(""))).collect()).unwrap_or_default();
+                text_result(if lines.is_empty() { "no open items".into() } else { lines.join("\n") }, false)
+            }
+            Ok((status, _)) => text_result(format!("listing failed ({status})"), true),
+            Err(e) => text_result(format!("nier is not reachable: {e}"), true),
+        },
         other => text_result(format!("unknown tool {other}"), true),
     }
 }

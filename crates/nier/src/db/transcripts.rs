@@ -190,10 +190,6 @@ pub async fn folder_map(pool: &Pool) -> Result<Vec<(String, i64)>, DbError> {
     sqlx::query_as("SELECT path, topic_id FROM topic_folders UNION SELECT folder, id FROM topics").fetch_all(pool).await
 }
 
-pub async fn general_topic(pool: &Pool) -> Result<Option<i64>, DbError> {
-    sqlx::query_scalar("SELECT id FROM topics WHERE kind = 'general' OR name IN ('General', '_unfiled') ORDER BY kind = 'general' DESC, id LIMIT 1").fetch_optional(pool).await
-}
-
 pub async fn first_thread(pool: &Pool, topic_id: i64) -> Result<Option<i64>, DbError> {
     sqlx::query_scalar("SELECT id FROM threads WHERE topic_id = ? ORDER BY id LIMIT 1").bind(topic_id).fetch_optional(pool).await
 }
@@ -263,7 +259,7 @@ mod tests {
         let (_d, pool) = pool().await;
         let topic = crate::db::topics::insert_topic(&pool, "t", "general", "/f", 1).await.unwrap();
         assert_eq!(folder_map(&pool).await.unwrap(), vec![("/f".to_string(), topic.id)]);
-        assert_eq!(general_topic(&pool).await.unwrap(), Some(topic.id));
+        assert_eq!(crate::db::topics::general_topic(&pool).await.unwrap().map(|t| t.id), Some(topic.id));
         assert_eq!(first_thread(&pool, topic.id).await.unwrap(), None);
     }
 }

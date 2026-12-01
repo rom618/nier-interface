@@ -54,15 +54,6 @@ async fn serve() -> anyhow::Result<()> {
     nier::services::subagents::spawn_watcher(state.clone());
     nier::services::transcripts::spawn_scanner(state.clone());
     nier::services::retention::spawn_daily(state.clone());
-    let todo_state = state.clone();
-    tokio::spawn(async move {
-        loop {
-            if let Err(e) = nier::services::todo::sync(&todo_state).await {
-                tracing::warn!(error = %e, "todo sync failed");
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
-        }
-    });
     nier::services::auth::spawn_reconciler(state.clone());
     let listener = tokio::net::TcpListener::bind(&state.config.http_addr).await?;
     tracing::info!(addr = %state.config.http_addr, "nier listening");

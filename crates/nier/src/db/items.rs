@@ -138,12 +138,12 @@ pub async fn dismiss(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
     Ok(sqlx::query("UPDATE items SET state = 'dismissed', updated = ? WHERE id = ? AND state IN ('open', 'selected')").bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
 }
 
-pub async fn source_open(pool: &Pool) -> Result<Vec<ItemRow>, DbError> {
-    sqlx::query_as(item_select!("WHERE source_file IS NOT NULL AND state IN ('open', 'selected') ORDER BY id")).fetch_all(pool).await
+pub async fn by_source(pool: &Pool, file: &str, text: &str) -> Result<Option<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE source_file = ? AND source_text = ? ORDER BY id DESC LIMIT 1")).bind(file).bind(text).fetch_optional(pool).await
 }
 
-pub async fn set_source_line(pool: &Pool, id: i64, line: i64) -> Result<(), DbError> {
-    sqlx::query("UPDATE items SET source_line = ? WHERE id = ?").bind(line).bind(id).execute(pool).await?;
+pub async fn set_topic(pool: &Pool, id: i64, topic_id: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET topic_id = ? WHERE id = ?").bind(topic_id).bind(id).execute(pool).await?;
     Ok(())
 }
 

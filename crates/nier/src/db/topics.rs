@@ -176,6 +176,10 @@ pub async fn get_topic_by_name(pool: &Pool, name: &str) -> Result<Option<TopicRo
     sqlx::query_as(topic_select!("WHERE name = ?")).bind(name).fetch_optional(pool).await
 }
 
+pub async fn general_topic(pool: &Pool) -> Result<Option<TopicRow>, DbError> {
+    sqlx::query_as(topic_select!("WHERE kind = 'general' OR name IN ('General', '_unfiled') ORDER BY kind = 'general' DESC, name = 'General' DESC, id LIMIT 1")).fetch_optional(pool).await
+}
+
 pub async fn list_topics(pool: &Pool) -> Result<Vec<TopicRow>, DbError> {
     sqlx::query_as(topic_select!("ORDER BY updated DESC, id")).fetch_all(pool).await
 }

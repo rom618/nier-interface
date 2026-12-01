@@ -5,7 +5,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::conversation::Append;
 use crate::services::pending::{self, AnswerIn, Choice};
 use crate::services::stream::StreamMsg;
-use crate::services::{todo, workers};
+use crate::services::workers;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
@@ -141,6 +141,38 @@ pub async fn list(state: &AppState, topic_id: Option<i64>, blocking: Option<bool
     Ok(out)
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct TodoItemView {
+    pub id: i64,
+    pub kind: String,
+    pub short: String,
+    pub text: String,
+}
+
+pub async fn open_todo(state: &AppState, topic_id: i64) -> ServiceResult<Vec<TodoItemView>> {
+    Ok(q::list(&state.pool, Some(topic_id), None, false)
+        .await?
+        .into_iter()
+        .filter(|r| r.state == "open" && (r.kind == "later" || r.kind == "check"))
+        .map(|r| TodoItemView { id: r.id, kind: r.kind, short: r.short, text: r.text })
+        .collect())
+}
+
+pub async fn close_by_agent(state: &AppState, topic_id: i64, item_id: i64, text: &str) -> ServiceResult<ItemView> {
+    let item = q::get(&state.pool, item_id).await?.filter(|r| r.topic_id == Some(topic_id));
+    let Some(item) = item else {
+        return Err(ServiceError::BadRequest("no such item in this topic".into()));
+    };
+    if item.kind != "later" && item.kind != "check" {
+        return Err(ServiceError::BadRequest(format!("a {} item is closed by the user, not the agent", item.kind)));
+    }
+    if item.state != "open" {
+        return Err(ServiceError::Conflict("item is not open".into()));
+    }
+    q::close(&state.pool, item_id, &format!("done by the agent: {text}"), false, now_ms()).await?;
+    publish(state, q::get(&state.pool, item_id).await?.ok_or(ServiceError::NotFound)?).await
+}
+
 pub async fn outbox(state: &AppState, topic_id: i64) -> ServiceResult<Vec<ItemView>> {
     let mut out = Vec::new();
     for r in q::outbox(&state.pool, topic_id).await? {
@@ -249,11 +281,10 @@ pub async fn dismiss(state: &AppState, id: i64) -> ServiceResult<ItemView> {
 
 pub fn result_line(r: &ItemRow) -> String {
     let choice = r.choice.clone().unwrap_or_default();
-    let verb = if r.source_file.is_some() && choice == "done" { "ticked".to_string() } else { choice };
-    match (&r.note, verb.is_empty()) {
+    match (&r.note, choice.is_empty()) {
         (Some(n), true) => format!("{}: {n}", r.short),
-        (Some(n), false) => format!("{}: {verb} (note: {n})", r.short),
-        (None, _) => format!("{}: {verb}", r.short),
+        (Some(n), false) => format!("{}: {choice} (note: {n})", r.short),
+        (None, _) => format!("{}: {choice}", r.short),
     }
 }
 
@@ -283,12 +314,8 @@ pub fn results_event(thread_id: i64, block: &str, rows: &[ItemRow], with_sent_te
 }
 
 pub async fn finalize_sent(state: &AppState, rows: &[ItemRow]) -> ServiceResult<()> {
-    let ticks = todo::write_back(state, rows).await;
     for r in rows {
-        let mut line = result_line(r);
-        if let Some(Err(e)) = ticks.iter().find(|(id, _)| *id == r.id).map(|(_, res)| res.as_ref().map(|_| ()).map_err(|e| e.clone())) {
-            line = format!("{line} (not written to the page: {e})");
-        }
+        let line = result_line(r);
         q::close(&state.pool, r.id, &line, r.kind == "script" && r.choice.as_deref() == Some("failed"), now_ms()).await?;
         if let Some(row) = q::get(&state.pool, r.id).await? {
             publish(state, row).await?;

@@ -28,6 +28,7 @@ pub const REGISTRY: &[Verb] = &[
     Verb { name: "propose-merge", blocking: false, item: Some("proposal"), required: &["into"], choices: ACCEPT },
     Verb { name: "propose-kind", blocking: false, item: Some("proposal"), required: &["kind"], choices: ACCEPT },
     Verb { name: "propose-sort", blocking: false, item: None, required: &["folder", "action"], choices: &[] },
+    Verb { name: "item-done", blocking: false, item: None, required: &["id"], choices: &[] },
     Verb { name: "done", blocking: false, item: None, required: NONE, choices: &[] },
     Verb { name: "paused", blocking: false, item: None, required: NONE, choices: &[] },
     Verb { name: "question", blocking: true, item: None, required: NONE, choices: &[] },
@@ -68,10 +69,21 @@ pub fn validate(verb: &Verb, text: &str, data: Option<&Value>) -> Result<(), Str
     if verb.name == "propose-kind" && !matches!(data.and_then(|d| d.get("kind")).and_then(Value::as_str), Some("area" | "task" | "general")) {
         return Err("data.kind must be area, task or general".into());
     }
+    if verb.name == "item-done" && item_id_of(data).is_none() {
+        return Err("data.id must be an item id".into());
+    }
     if verb.name == "run-script" && data.and_then(|d| d.get("cmd")).and_then(Value::as_str).is_some_and(|c| !c.starts_with('/')) {
         return Err("data.cmd must be an absolute path".into());
     }
     Ok(())
+}
+
+pub fn item_id_of(data: Option<&Value>) -> Option<i64> {
+    match data?.get("id")? {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
 }
 
 pub fn lookup(verb: &str) -> Option<&'static Verb> {
@@ -87,6 +99,15 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
     let choices = pending::normalize_choices(data.as_ref());
     let allow_other = data.as_ref().and_then(|d| d.get("allow_other")).and_then(Value::as_bool).unwrap_or(true);
     let mut body = json!({"verb": verb, "text": text, "data": data, "blocking": known.blocking, "choices": choices, "allow_other": allow_other});
+    if verb == "item-done" {
+        let id = item_id_of(data.as_ref()).ok_or_else(|| ServiceError::BadRequest("data.id must be an item id".into()))?;
+        let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
+        items::close_by_agent(state, thread.topic_id, id, text).await?;
+        body["item_id"] = json!(id);
+        conversation::append(state, Append { thread_id: worker.thread_id, kind: "button", role: "assistant", body, internal: false, source_uuid: None, ts: None }).await?;
+        state.bus.send(StreamMsg::Button { thread_id: worker.thread_id, verb: verb.to_string(), text: text.to_string() });
+        return Ok(json!({"shown": true, "item_id": id}));
+    }
     if verb == "propose-sort" {
         let r = crate::services::sort::record_proposal(state, worker.thread_id, text, data.as_ref()).await?;
         return Ok(r);
@@ -169,10 +190,23 @@ mod tests {
 
     #[test]
     fn registry_covers_the_plan_list() {
-        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-sort", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
+        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-sort", "item-done", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
             assert!(lookup(v).is_some(), "{v}");
         }
-        assert_eq!(REGISTRY.len(), 20);
+        assert_eq!(REGISTRY.len(), 21);
+    }
+
+    #[test]
+    fn item_done_needs_text_and_a_numeric_id() {
+        let v = lookup("item-done").unwrap();
+        assert!(!v.blocking && v.item.is_none());
+        assert!(validate(v, "shipped", None).is_err());
+        assert!(validate(v, "shipped", Some(&json!({"id": "abc"}))).is_err());
+        assert!(validate(v, "shipped", Some(&json!({"id": 4}))).is_ok());
+        assert!(validate(v, "shipped", Some(&json!({"id": "4"}))).is_ok());
+        assert!(validate(v, " ", Some(&json!({"id": 4}))).is_err());
+        assert_eq!(item_id_of(Some(&json!({"id": " 12 "}))), Some(12));
+        assert_eq!(item_id_of(Some(&json!({"id": 1.5}))), None);
     }
 
     #[test]

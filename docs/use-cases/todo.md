@@ -1,0 +1,59 @@
+# TODO in Nier
+
+Nier owns the TODO list. The `## Open` and `## Checks` lines of the docs pages and the hand part
+of `TODO.md` are imported once into items (kind `later` for Open, `check` for Checks); from then
+on the items live in the Nier DB and nothing is written back to any docs repo. Each user runs
+their own Nier instance, so the import is owner-aware (`todo_owner`, env `NIER_TODO_OWNER`,
+default `$USER`, fallback `rom`).
+
+## Stories
+
+- As rom, I want my docs TODO lines to become Nier items under the right topic, so that one list
+  shows what I must do and where.
+- As rom, I want closing an item in Nier to leave my docs untouched, so that no tool edits and
+  commits my pages behind my back.
+- As rom, I want the import to be a dry run first and repeatable, so that I can fix the mapping
+  and run it again without duplicates.
+- As the work user, I want my own Nier to import only work pages and `work:` lines, so that the two
+  lists never mix.
+- As an agent, I want to see my topic's open items and mark one done, so that finished work does
+  not stay on the list.
+
+## Use cases
+
+Actor: rom (or the work user) through the client or the agent route, unless noted. The import is
+`POST /api/todo/import {dry_run=true, map={}}`; the answer lists every line with its `file`
+(`<repo dir>/<path>`), `line`, `text`, `kind`, `target {topic_id | new_topic | general}`, `action`
+(`add`, `adopt`, `present`, `skip`) and `skipped` (`other_owner`, `map`, `duplicate`), plus the counts
+`created_topics`, `added`, `adopted`, `skipped_other_owner`. Map keys are `<file>:<line>`, values
+`<topic id>`, `<topic name>`, `new:<name>`, `general` or `skip`; a bad key or target is 400.
+
+- UC-todo-1 pages map to topics. Main: a page whose `folder:` front matter matches a folder of a
+  topic (through `topic_folders`, legacy paths included) goes to that topic; otherwise a page whose
+  `name:` equals a topic name; a machine page `<host>` goes to a topic named `<host>`.
+- UC-todo-2 a page without a topic. Main: a new topic named after the page (kind `area`; status
+  active becomes active, dormant becomes paused, done becomes done; `doc_page` set to
+  `<repo dir>/<path>`); several lines of one page share it.
+- UC-todo-3 hand-written `TODO.md` lines (above the BEGIN marker). Main: a `## Section` named like a
+  topic goes to it, any other section makes a new paused topic named after it, lines under no
+  section go to General (the `_unfiled` topic is renamed General and made kind `general`, or
+  General is created). Alternatives: a map value moves a line; `skip` drops it; for owner `rom` a
+  line starting `work:` is skipped and listed; for owner `work` only those lines are taken, with the
+  prefix stripped.
+- UC-todo-3b owner `work`. Main: only `owner: work` pages and `work:` hand lines are imported;
+  everything else is listed as skipped. For any other owner, pages with `owner: work` are skipped
+  and listed; `owner: rom`, `owner: shared` and ownerless pages are taken.
+- UC-todo-4 import twice. Main: the second run adds nothing and creates no topic. Mirrored items
+  from the old sync (same file and line text, no topic) are adopted: their topic is filled. An item
+  closed or dismissed since stays closed while its line is still in the page.
+- UC-todo-5 closing an imported item. Main: answer `done`, then send; the item closes with the line
+  `<short>: done`; no docs file changes and nothing is committed.
+- UC-todo-6 `item-done`. Trigger: the worker presses `signal` verb `item-done` with `data.id` and a
+  text. Main: its own topic's open `later` or `check` item closes with the line `done by the agent:
+  <text>`. Alternatives: an item of another topic, a missing id, or another kind answers 400; an
+  item that is not open 409. `topic_items` (MCP, `GET /internal/items`) lists the open later/check
+  items of the worker's topic.
+- UC-todo-7 the worker's bootstrap `## Topic` block lists the first 10 open later/check items with the
+  total and carries the layout paragraph (also UC-files-11).
+- UC-todo-8 (client step, e2e) the topic list shows open counts, the blocking mark, the "needs you"
+  filter and "not started".

@@ -201,6 +201,25 @@ pub async fn create(state: &AppState, name: &str, kind: TopicKind, parent_topic:
     view(state, topic).await
 }
 
+pub const GENERAL_NAME: &str = "General";
+
+pub async fn find_general(state: &AppState) -> ServiceResult<Option<q::TopicRow>> {
+    Ok(q::general_topic(&state.pool).await?)
+}
+
+pub async fn general(state: &AppState) -> ServiceResult<q::TopicRow> {
+    let Some(found) = find_general(state).await? else {
+        return Ok(create(state, GENERAL_NAME, TopicKind::General, None).await?.topic);
+    };
+    if found.name != GENERAL_NAME && q::get_topic_by_name(&state.pool, GENERAL_NAME).await?.is_none() {
+        q::rename(&state.pool, found.id, GENERAL_NAME, now_ms()).await?;
+    }
+    if found.kind != TopicKind::General.as_str() {
+        q::set_kind(&state.pool, found.id, TopicKind::General.as_str(), now_ms()).await?;
+    }
+    q::get_topic(&state.pool, found.id).await?.ok_or(ServiceError::NotFound)
+}
+
 pub async fn set_thread_state(state: &AppState, thread_id: i64, new_state: &str) -> ServiceResult<q::ThreadRow> {
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     if new_state != "active" && crate::services::workers::has_open_tool_call(state, thread_id).await {

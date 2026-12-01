@@ -1,8 +1,7 @@
 mod common;
 use nier::db::items::NewItem;
-use nier::services::{items, todo};
+use nier::services::items;
 use serde_json::json;
-use std::os::unix::fs::PermissionsExt;
 
 async fn setup() -> (common::Env, i64, i64) {
     let env = common::env().await;
@@ -126,67 +125,32 @@ async fn permission_item_answers_allow_or_deny() {
     assert_eq!((s.as_u16(), v["closed"]["line"].as_str()), (200, Some("denied")));
 }
 
-fn write_tool(env: &common::Env) -> std::path::PathBuf {
-    let log = env.dir.path().join("commit-args.txt");
-    let tool = &env.state.config.commit_tool;
-    std::fs::write(tool, format!("#!/bin/bash\nprintf '%s\\n' \"$@\" > {}\n", log.display())).unwrap();
-    std::fs::set_permissions(tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-    log
-}
-
 #[tokio::test]
-async fn todo_items_mirror_page_blocks_and_ticking_writes_back_one_commit() {
+async fn closing_an_item_with_a_source_writes_no_file_and_says_done() {
     let (env, topic, _thread) = setup().await;
     let repo = env.state.config.docs_repos[0].clone();
     std::fs::create_dir_all(repo.join("topics")).unwrap();
     let page = repo.join("topics/job.md");
-    let content = "---\nname: job\nfolder: ~/claude/issues/job\n---\n\n## Log\n\n- [ ] stays untouched\n\n## Open\n\n- [ ] ship the thing\n- [ ] write the docs\n- [x] old\n\n## Checks\n\n- [ ] look at the page\n";
+    let content = "---\nname: job\n---\n\n## Open\n\n- [ ] ship the thing\n";
     std::fs::write(&page, content).unwrap();
-    let report = todo::sync(&env.state).await.unwrap();
-    assert_eq!(report.added, 3);
-    assert_eq!(todo::sync(&env.state).await.unwrap(), todo::SyncReport::default());
-    let (_, list) = env.call("GET", &format!("/api/items?topic={topic}"), None).await;
-    let list = list.as_array().unwrap();
-    assert_eq!(list.len(), 3);
-    assert!(list.iter().any(|i| i["kind"] == "check" && i["source"]["line"] == 18));
-    let ship = list.iter().find(|i| i["short"] == "ship the thing").unwrap();
-    assert_eq!(ship["source"]["line"], 12);
-    let docs = list.iter().find(|i| i["short"] == "write the docs").unwrap();
-    let log = write_tool(&env);
-    for i in [ship, docs] {
-        let (s, _) = env.call("POST", &format!("/api/items/{}/answer", i["id"]), Some(json!({"choice": "done"}))).await;
-        assert_eq!(s, 200);
-    }
-    assert_eq!(std::fs::read_to_string(&page).unwrap(), content);
-    let (_, v) = env.call("POST", &format!("/api/topics/{topic}/items/send"), None).await;
-    assert_eq!(v["sent"], 2);
-    let after = std::fs::read_to_string(&page).unwrap();
-    assert_eq!(after, content.replace("- [ ] ship the thing", "- [x] ship the thing").replace("- [ ] write the docs", "- [x] write the docs"));
-    assert!(after.contains("- [ ] stays untouched") && after.contains("- [ ] look at the page"));
-    let args = std::fs::read_to_string(&log).unwrap();
-    assert!(args.contains("-C") && args.contains(repo.to_str().unwrap()) && args.contains("Docs: topics/job.md") && args.contains("Tick 2 item(s)"));
-    let (_, closed) = env.call("GET", &format!("/api/items?topic={topic}&all=true"), None).await;
-    assert!(closed.as_array().unwrap().iter().filter(|i| i["state"] == "closed").all(|i| i["closed"]["line"].as_str().unwrap().contains("ticked")));
-    assert_eq!(todo::sync(&env.state).await.unwrap().added, 0);
-}
-
-#[tokio::test]
-async fn tick_is_refused_when_the_line_changed() {
-    let (env, topic, _thread) = setup().await;
-    let repo = env.state.config.docs_repos[0].clone();
-    std::fs::create_dir_all(repo.join("topics")).unwrap();
-    let page = repo.join("topics/job.md");
-    std::fs::write(&page, "---\nfolder: ~/claude/issues/job\n---\n\n## Open\n\n- [ ] a task\n").unwrap();
-    todo::sync(&env.state).await.unwrap();
-    let (_, list) = env.call("GET", &format!("/api/items?topic={topic}"), None).await;
-    let id = list[0]["id"].as_i64().unwrap();
-    write_tool(&env);
-    std::fs::write(&page, "---\nfolder: ~/claude/issues/job\n---\n\n## Open\n\n- [ ] a task, edited\n").unwrap();
+    let n = NewItem {
+        kind: "later".into(),
+        short: "ship the thing".into(),
+        text: "ship the thing".into(),
+        topic_id: Some(topic),
+        allow_other: true,
+        source_file: Some(page.to_string_lossy().into_owned()),
+        source_line: Some(7),
+        source_text: Some("- [ ] ship the thing".into()),
+        ..Default::default()
+    };
+    let id = items::create(&env.state, n).await.unwrap().id;
     env.call("POST", &format!("/api/items/{id}/answer"), Some(json!({"choice": "done"}))).await;
-    env.call("POST", &format!("/api/topics/{topic}/items/send"), None).await;
-    assert!(std::fs::read_to_string(&page).unwrap().contains("- [ ] a task, edited"));
-    let (_, closed) = env.call("GET", &format!("/api/items?topic={topic}&all=true"), None).await;
-    assert!(closed[0]["closed"]["line"].as_str().unwrap().contains("not written to the page"));
+    let (_, v) = env.call("POST", &format!("/api/topics/{topic}/items/send"), None).await;
+    assert_eq!(v["sent"], 1);
+    assert_eq!(std::fs::read_to_string(&page).unwrap(), content);
+    let (_, list) = env.call("GET", &format!("/api/items?topic={topic}&all=true"), None).await;
+    assert_eq!(list[0]["closed"]["line"], "ship the thing: done");
 }
 
 #[tokio::test]

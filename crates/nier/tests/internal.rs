@@ -202,6 +202,7 @@ async fn mcp_server_talks_to_the_socket() {
         json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "signal", "arguments": {"verb": "bogus", "text": "x"}}}),
         json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "history_search", "arguments": {"query": "from mcp"}}}),
         json!({"jsonrpc": "2.0", "id": 6, "method": "nothing"}),
+        json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "topic_items", "arguments": {}}}),
     ]
     .iter()
     .map(|v| v.to_string())
@@ -215,14 +216,16 @@ async fn mcp_server_talks_to_the_socket() {
     while let Some(l) = lines.next_line().await.unwrap() {
         replies.push(serde_json::from_str::<Value>(&l).unwrap());
     }
-    assert_eq!(replies.len(), 6);
+    assert_eq!(replies.len(), 7);
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "nier");
     let names: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["signal", "history_search"]);
+    assert_eq!(names, ["signal", "history_search", "topic_items"]);
     assert_eq!(replies[2]["result"]["isError"], false);
     assert_eq!(replies[3]["result"]["isError"], true);
     assert!(replies[4]["result"]["content"][0]["text"].as_str().unwrap().contains("[from] [mcp]"), "{:?}", replies[4]);
     assert_eq!(replies[5]["error"]["code"], -32601);
+    assert_eq!(replies[6]["result"]["isError"], false);
+    assert_eq!(replies[6]["result"]["content"][0]["text"], "no open items");
 }
 
 #[tokio::test]
@@ -279,4 +282,61 @@ async fn buttons_create_items_and_are_validated() {
     let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "todo-for-you", "text": "renew the domain"}))).await.unwrap();
     assert_eq!(s, 200);
     assert!(v["item_id"].as_i64().is_some());
+}
+
+async fn todo_item(rig: &Rig, topic: i64, kind: &str, text: &str) -> i64 {
+    let n = nier::db::items::NewItem { kind: kind.into(), short: text.into(), text: text.into(), topic_id: Some(topic), allow_other: true, ..Default::default() };
+    nier::services::items::create(&rig.env.state, n).await.unwrap().id
+}
+
+#[tokio::test]
+async fn uc_todo_6_item_done_closes_own_topic_later_items_only() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let (_, topics) = rig.env.call("GET", "/api/topics", None).await;
+    let own = topics[0]["id"].as_i64().unwrap();
+    rig.env.new_thread("beta").await;
+    let (_, topics) = rig.env.call("GET", "/api/topics", None).await;
+    let other = topics.as_array().unwrap().iter().find(|t| t["name"] == "beta").unwrap()["id"].as_i64().unwrap();
+    let later = todo_item(&rig, own, "later", "renew the domain").await;
+    let check = todo_item(&rig, own, "check", "look at the page").await;
+    let foreign = todo_item(&rig, other, "later", "not mine").await;
+    let decision = todo_item(&rig, own, "decision", "pick one").await;
+
+    let (s, v) = c.call("GET", "/internal/items", None).await.unwrap();
+    assert_eq!(s, 200);
+    let ids: Vec<i64> = v["items"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
+    assert_eq!(ids, vec![later, check]);
+
+    let press = |id: Value| json!({"verb": "item-done", "text": "shipped it", "data": {"id": id}});
+    let (s, _) = c.call("POST", "/internal/button", Some(press(json!(foreign)))).await.unwrap();
+    assert_eq!(s, 400);
+    let (s, _) = c.call("POST", "/internal/button", Some(press(json!(decision)))).await.unwrap();
+    assert_eq!(s, 400);
+    let (s, _) = c.call("POST", "/internal/button", Some(press(json!(9999)))).await.unwrap();
+    assert_eq!(s, 400);
+    let (s, _) = c.call("POST", "/internal/button", Some(json!({"verb": "item-done", "text": "x"}))).await.unwrap();
+    assert_eq!(s, 400);
+    let (s, v) = c.call("POST", "/internal/button", Some(press(json!(later)))).await.unwrap();
+    assert_eq!((s, v["item_id"].as_i64()), (200, Some(later)));
+    let (s, _) = c.call("POST", "/internal/button", Some(press(json!(check.to_string())))).await.unwrap();
+    assert_eq!(s, 200);
+    let (s, _) = c.call("POST", "/internal/button", Some(press(json!(later)))).await.unwrap();
+    assert_eq!(s, 409);
+
+    let (_, all) = rig.env.call("GET", &format!("/api/items?topic={own}&all=true"), None).await;
+    let closed = all.as_array().unwrap().iter().find(|i| i["id"] == later).unwrap().clone();
+    assert_eq!(closed["state"], "closed");
+    assert_eq!(closed["closed"]["line"], "done by the agent: shipped it");
+    let (_, theirs) = rig.env.call("GET", &format!("/api/items?topic={other}"), None).await;
+    assert_eq!(theirs[0]["state"], "open");
+    let (_, v) = c.call("GET", "/internal/items", None).await.unwrap();
+    assert!(v["items"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn topic_items_needs_a_known_worker_token() {
+    let rig = rig().await;
+    let (s, _) = caller(&rig, "wrong").call("GET", "/internal/items", None).await.unwrap();
+    assert_eq!(s, 401);
 }

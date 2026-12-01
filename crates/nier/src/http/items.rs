@@ -4,9 +4,11 @@ use crate::services::auth::Person;
 use crate::services::items::{self, ItemAnswer, ItemView};
 use axum::extract::{Path, Query, State};
 use axum::{Extension, Json};
+use crate::services::todo_import::{self, ImportReport};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use utoipa::IntoParams;
+use std::collections::HashMap;
+use utoipa::{IntoParams, ToSchema};
 
 #[derive(Deserialize, IntoParams)]
 pub struct ItemsQuery {
@@ -50,8 +52,14 @@ pub async fn send(State(state): State<AppState>, Path(id): Path<i64>) -> Service
     Ok(Json(json!({"sent": items::send_topic(&state, id).await?})))
 }
 
-#[utoipa::path(post, path = "/api/todo/sync", responses((status = 200, description = "{added, closed}")))]
-pub async fn sync(State(state): State<AppState>) -> ServiceResult<Json<Value>> {
-    let r = crate::services::todo::sync(&state).await?;
-    Ok(Json(json!({"added": r.added, "closed": r.closed})))
+#[derive(Deserialize, ToSchema)]
+pub struct TodoImportIn {
+    pub dry_run: Option<bool>,
+    pub map: Option<HashMap<String, String>>,
+}
+
+#[utoipa::path(post, path = "/api/todo/import", request_body = TodoImportIn, responses((status = 200, body = ImportReport), (status = 400, description = "bad map key or target")))]
+pub async fn import(State(state): State<AppState>, body: Option<Json<TodoImportIn>>) -> ServiceResult<Json<ImportReport>> {
+    let body = body.map(|b| b.0).unwrap_or(TodoImportIn { dry_run: None, map: None });
+    Ok(Json(todo_import::run(&state, body.dry_run.unwrap_or(true), &body.map.unwrap_or_default()).await?))
 }

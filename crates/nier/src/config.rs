@@ -26,7 +26,7 @@ pub struct Config {
     pub bug_repeat_secs: i64,
     pub docs_repos: Vec<PathBuf>,
     pub docs_pull: bool,
-    pub commit_tool: PathBuf,
+    pub todo_owner: String,
     pub polkit_agent: Option<bool>,
     pub warm_dir: PathBuf,
     pub rate_limits_path: PathBuf,
@@ -84,7 +84,7 @@ impl Config {
             warm_wait_secs: 90,
             sort_weekly: std::env::var("NIER_SORT_WEEKLY").is_ok_and(|v| v == "1"),
             sort_model: std::env::var("NIER_SORT_MODEL").unwrap_or_else(|_| "opus".into()),
-            commit_tool: env_path("NIER_COMMIT_TOOL", || PathBuf::from("/opt/nier/tools/commit-precise.sh")),
+            todo_owner: std::env::var("NIER_TODO_OWNER").ok().filter(|v| !v.is_empty()).or_else(|| std::env::var("USER").ok().filter(|v| !v.is_empty())).unwrap_or_else(|| "rom".into()),
         }
     }
 
@@ -103,7 +103,7 @@ impl Config {
         c.dsn_path = dir.join("ciel-dsn");
         c.docs_repos = vec![dir.join("docs")];
         c.docs_pull = false;
-        c.commit_tool = dir.join("commit-tool.sh");
+        c.todo_owner = "rom".into();
         c.warm_dir = dir.join("warm");
         c.rate_limits_path = dir.join("rate-limits.json");
         c.aether_key_path = dir.join("aether-key");

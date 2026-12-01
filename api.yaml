@@ -673,14 +673,25 @@ paths:
                 items:
                   $ref: '#/components/schemas/WarmupRow'
         '404': {}
-  /api/todo/sync:
+  /api/todo/import:
     post:
       tags:
       - http::items
-      operationId: sync
+      operationId: import
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TodoImportIn'
+        required: true
       responses:
         '200':
-          description: '{added, closed}'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportReport'
+        '400':
+          description: bad map key or target
   /api/topics:
     get:
       tags:
@@ -988,6 +999,23 @@ paths:
               schema:
                 $ref: '#/components/schemas/TopicView'
         '404': {}
+  /api/upkeep/retention:
+    post:
+      tags:
+      - http::upkeep
+      operationId: retention
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetentionIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetentionReport'
   /api/usage:
     get:
       tags:
@@ -1186,6 +1214,21 @@ components:
         internal:
           type: integer
           format: int64
+    Deletion:
+      type: object
+      required:
+      - topic_id
+      - path
+      - age_days
+      properties:
+        age_days:
+          type: integer
+          format: int64
+        path:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
     Edits:
       type: object
       properties:
@@ -1325,6 +1368,34 @@ components:
         user_msgs:
           type: integer
           format: int64
+    ImportReport:
+      type: object
+      required:
+      - dry_run
+      - lines
+      - created_topics
+      - added
+      - adopted
+      - skipped_other_owner
+      properties:
+        added:
+          type: integer
+          minimum: 0
+        adopted:
+          type: integer
+          minimum: 0
+        created_topics:
+          type: integer
+          minimum: 0
+        dry_run:
+          type: boolean
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlanLine'
+        skipped_other_owner:
+          type: integer
+          minimum: 0
     InfoPatch:
       type: object
       properties:
@@ -1503,6 +1574,33 @@ components:
       properties:
         pinned:
           type: boolean
+    PlanLine:
+      type: object
+      required:
+      - file
+      - line
+      - text
+      - kind
+      - target
+      - action
+      properties:
+        action:
+          type: string
+        file:
+          type: string
+        kind:
+          type: string
+        line:
+          type: integer
+          format: int64
+        skipped:
+          type:
+          - string
+          - 'null'
+        target:
+          $ref: '#/components/schemas/Target'
+        text:
+          type: string
     ProposalRow:
       type: object
       required:
@@ -1566,6 +1664,25 @@ components:
             - integer
             - 'null'
             format: int64
+    RetentionIn:
+      type: object
+      properties:
+        dry_run:
+          type:
+          - boolean
+          - 'null'
+    RetentionReport:
+      type: object
+      required:
+      - dry_run
+      - deletions
+      properties:
+        deletions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Deletion'
+        dry_run:
+          type: boolean
     RootTestIn:
       type: object
       required:
@@ -2011,6 +2128,22 @@ components:
           format: int64
         type:
           type: string
+    Target:
+      type: object
+      required:
+      - general
+      properties:
+        general:
+          type: boolean
+        new_topic:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
     ThreadRow:
       type: object
       required:
@@ -2050,6 +2183,21 @@ components:
         - live
         properties:
           live:
+            type: string
+    TodoImportIn:
+      type: object
+      properties:
+        dry_run:
+          type:
+          - boolean
+          - 'null'
+        map:
+          type:
+          - object
+          - 'null'
+          additionalProperties:
+            type: string
+          propertyNames:
             type: string
     TopicKind:
       type: string

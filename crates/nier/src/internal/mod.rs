@@ -18,6 +18,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/button", post(button))
         .route("/internal/permission", post(permission))
         .route("/internal/history", get(history))
+        .route("/internal/items", get(topic_items))
         .with_state(state)
 }
 
@@ -61,6 +62,12 @@ async fn history(State(state): State<AppState>, headers: HeaderMap, Query(q): Qu
     let thread = crate::db::topics::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
     let hits = conversation::search(&state, &q.q, q.limit, Some(thread.topic_id)).await?;
     Ok(Json(json!({"hits": hits})))
+}
+
+async fn topic_items(State(state): State<AppState>, headers: HeaderMap) -> ServiceResult<Json<Value>> {
+    let worker = worker_of(&state, &headers).await?;
+    let thread = crate::db::topics::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
+    Ok(Json(json!({"items": crate::services::items::open_todo(&state, thread.topic_id).await?})))
 }
 
 pub async fn serve(state: AppState) -> anyhow::Result<()> {
