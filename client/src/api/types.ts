@@ -349,13 +349,14 @@ export interface StatsAccount {
   topics: StatsTopicRow[];
 }
 
-export type FolderDir = "in" | "out" | "work" | "pending";
+export type FolderDir = "in" | "out" | "pending" | "work" | "scratch-out" | "outputs";
 
 export interface FileEntry {
   path: string;
   size: number;
   mtime: Ms;
   dir: string;
+  backed_up: boolean;
 }
 
 export interface Saved {

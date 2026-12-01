@@ -21,10 +21,12 @@ async function drop(page: Page, name: string, text: string) {
 const names = (page: Page, dir: string) => page.locator(`#filesPanel [data-dir="${dir}"] .fr .frn`);
 
 test.describe("topic files", () => {
-  test("UC-files-9: the Files tab lists out/ newest first and in/ with a drop zone", async ({ page }) => {
+  test("UC-files-9: the Files tab lists outputs newest first and in/ with a drop zone", async ({ page }) => {
     await start(page);
     await openFiles(page);
-    await expect(names(page, "out")).toHaveText(["notes.md", "report.html", "chart.png", "data.bin"]);
+    await expect(names(page, "outputs")).toHaveText(["dump.log", "notes.md", "report.html", "chart.png", "data.bin"]);
+    await expect(page.locator('#filesPanel [data-path="scratch-out/dump.log"] .nbk')).toHaveText("not backed up");
+    await expect(page.locator('#filesPanel [data-path="out/notes.md"] .nbk')).toHaveCount(0);
     await expect(names(page, "in")).toHaveText(["brief.txt"]);
     await expect(page.locator("#fileDrop")).toContainText("Drop files here");
     await expect(page.locator('#filesPanel [data-dir="work"]')).toHaveCount(0);

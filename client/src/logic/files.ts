@@ -34,6 +34,10 @@ export function newestFirst(list: FileEntry[]): FileEntry[] {
   return list.slice().sort((a, b) => b.mtime - a.mtime || a.path.localeCompare(b.path));
 }
 
+export function notBackedUp(e: FileEntry): boolean {
+  return e.backed_up === false;
+}
+
 export function fmtSize(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;

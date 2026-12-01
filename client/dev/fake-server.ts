@@ -71,6 +71,8 @@ interface FFile {
   data: Buffer;
 }
 
+const SCRATCH = ["work", "scratch-out"];
+
 interface Db {
   topics: FTopic[];
   workers: Record<number, { state: WorkerState; turn: boolean }>;
@@ -259,6 +261,7 @@ function seed(): Db {
       file("out", "chart.png", 400, png),
       file("out", "data.bin", 2000, "\u0000\u0001"),
       file("in", "brief.txt", 600, "keep the backup nightly"),
+      file("scratch-out", "dump.log", 10, "many lines"),
       file("work", "scratch.txt", 50, "draft"),
     ],
   };
@@ -1002,8 +1005,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const id = Number(r[1]);
     if (!db.topics.some((t) => t.id === id)) return json(res, 404, { error: "no topic" });
     const dir = url.searchParams.get("dir") ?? "";
-    if (!["in", "out", "work", "pending"].includes(dir)) return json(res, 400, { error: "bad dir" });
-    const list = (db.files[id] ?? []).filter((f) => f.dir === dir).map((f) => ({ path: `${f.dir}/${f.name}`, size: f.data.length, mtime: f.mtime, dir: f.dir }));
+    if (!["in", "out", "pending", "work", "scratch-out", "outputs"].includes(dir)) return json(res, 400, { error: "bad dir" });
+    const want = dir === "outputs" ? ["out", "scratch-out"] : [dir];
+    const list = (db.files[id] ?? []).filter((f) => want.includes(f.dir)).map((f) => ({ path: `${f.dir}/${f.name}`, size: f.data.length, mtime: f.mtime, dir: f.dir, backed_up: !SCRATCH.includes(f.dir) }));
     return json(res, 200, list.sort((a, b) => b.mtime - a.mtime));
   }
   if ((r = /^\/api\/topics\/(\d+)\/folder\/raw$/.exec(path)) && m === "GET") {

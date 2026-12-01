@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "../api/client";
 import type { FileEntry, FolderDir } from "../api/types";
-import { baseName, fmtSize, imageType, newestFirst, previewKind, validUploadName } from "../logic/files";
+import { baseName, fmtSize, imageType, newestFirst, notBackedUp, previewKind, validUploadName } from "../logic/files";
 import { ageStr, minutesSince } from "../logic/format";
 import { toast } from "../store/actions";
 import { Md } from "./Md";
@@ -66,6 +66,11 @@ function Row({ topic, e, now, onOpen, onPreview }: { topic: number; e: FileEntry
       <button className="frn" title={e.path} onClick={() => (previewable ? onPreview(e) : onOpen(e))}>
         {baseName(e.path)}
       </button>
+      {notBackedUp(e) && (
+        <span className="nbk" title="Not backed up">
+          not backed up
+        </span>
+      )}
       <span className="age" title={fmtSize(e.size)}>
         {ageStr(minutesSince(e.mtime, now))}
       </span>
@@ -108,7 +113,7 @@ export function FilesPanel({ topic }: { topic: number }) {
     setConflict([]);
     setPreview(null);
     setWorkOpen(false);
-    void load("out");
+    void load("outputs");
     void load("in");
   }, [topic, load]);
 
@@ -183,7 +188,7 @@ export function FilesPanel({ topic }: { topic: number }) {
 
   return (
     <div className="files" id="filesPanel">
-      {section("out", "Out")}
+      {section("outputs", "Outputs")}
       {section(
         "in",
         "In",

@@ -37,8 +37,8 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   "not started" for a topic with no session, sort needs you first then last activity, and a
   "Needs you" filter. This is the macro TODO list; there is no To do screen. The per-topic list
   (`LaterList`) groups Later and Checks, shows "from <page>" for imported items and can dismiss.
-- Files tab (side column next to Agents, opened by the "files" chip): `out/` newest first, `in/`
-  with a drop zone and file picker (a name that exists asks before replacing), `work/` folded.
+- Files tab (side column next to Agents, opened by the "files" chip): Outputs (`dir=outputs`: `out/` and `scratch-out/` merged, newest first; entries not backed up carry a grey "not backed up" mark), `in/`
+  with a drop zone and file picker (a name that exists asks before replacing), `work/` (scratch, not backed up) folded.
   html previews in a sandboxed iframe without scripts, markdown and images in a viewer, all
   fetched through the same transport as the API (the iframe cannot send the client header).
   "Open on desktop" calls the folder open route and says when the Nier machine has no display.

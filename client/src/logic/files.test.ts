@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fmtSize, newestFirst, previewKind, rawPath, uploadPath, validUploadName } from "./files";
+import { fmtSize, newestFirst, notBackedUp, previewKind, rawPath, uploadPath, validUploadName } from "./files";
 
 describe("topic files", () => {
   it("picks the preview by extension", () => {
@@ -11,8 +11,13 @@ describe("topic files", () => {
     expect(previewKind("out/.hidden")).toBe("other");
   });
   it("lists newest first", () => {
-    const e = (path: string, mtime: number) => ({ path, mtime, size: 1, dir: "out" });
+    const e = (path: string, mtime: number) => ({ path, mtime, size: 1, dir: "out", backed_up: true });
     expect(newestFirst([e("out/a", 1), e("out/b", 3), e("out/c", 2)]).map((x) => x.path)).toEqual(["out/b", "out/c", "out/a"]);
+  });
+  it("marks entries that are not backed up", () => {
+    const e = { path: "scratch-out/x", mtime: 1, size: 1, dir: "scratch-out" };
+    expect(notBackedUp({ ...e, backed_up: false })).toBe(true);
+    expect(notBackedUp({ ...e, backed_up: true })).toBe(false);
   });
   it("rejects names the server would refuse", () => {
     expect(validUploadName("a.txt")).toBe(true);
