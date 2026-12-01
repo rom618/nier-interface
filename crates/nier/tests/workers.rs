@@ -176,6 +176,27 @@ async fn undelivered_and_stuck_are_reported() {
 }
 
 #[tokio::test]
+async fn a_worker_waiting_for_the_user_is_not_stuck() {
+    let env = common::env_with(|c| {
+        c.stuck_secs = 0;
+    })
+    .await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "boot").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_silent(true);
+    say(&env, t, "work on it").await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let pid = nier::services::pending::open(&env.state, t, None, "permission", &serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "ls"}})).await.unwrap();
+    let report = workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await;
+    assert_eq!(report.stuck, 0);
+    assert_eq!(env.sink.count_of(BugKind::WorkerStuck), 0);
+    sqlx::query("UPDATE pending SET answered = 1 WHERE id = ?").bind(pid).execute(&env.state.pool).await.unwrap();
+    let report = workers::sweep_once(&env.state, nier::db::now_ms() + 6000).await;
+    assert_eq!(report.stuck, 1);
+}
+
+#[tokio::test]
 async fn startup_rebuild_reattaches_live_worker_and_marks_gone_ones_dead() {
     let env = common::env().await;
     let t = env.new_thread("job").await;

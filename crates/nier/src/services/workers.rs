@@ -551,9 +551,13 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             report.died += 1;
             continue;
         }
+        let waiting_on_user = crate::db::pending::count_open_for_thread(&state.pool, running.thread_id).await.unwrap_or(0) > 0;
         let stuck = {
             let mut s = running.status.lock().unwrap();
-            let stuck = s.working && !s.stuck_reported && now - s.last_growth >= state.config.stuck_secs * 1000;
+            if waiting_on_user {
+                s.last_growth = now;
+            }
+            let stuck = !waiting_on_user && s.working && !s.stuck_reported && now - s.last_growth >= state.config.stuck_secs * 1000;
             if stuck {
                 s.stuck_reported = true;
             }
