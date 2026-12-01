@@ -11,6 +11,7 @@ pub const NOISE_TYPES: &[&str] = &[
     "file-history-snapshot",
     "last-prompt",
     "custom-title",
+    "ai-title",
     "agent-name",
     "mode",
     "permission-mode",
@@ -361,7 +362,7 @@ mod tests {
     #[test]
     fn noise_is_skipped_and_unknown_is_reported() {
         let mut p = Parser::new();
-        for t in ["attachment", "api-request-blob", "api-request", "file-history-snapshot", "last-prompt", "custom-title", "agent-name", "mode", "permission-mode", "atis-latch", "tools-used", "system"] {
+        for t in ["attachment", "api-request-blob", "api-request", "file-history-snapshot", "last-prompt", "custom-title", "ai-title", "agent-name", "mode", "permission-mode", "atis-latch", "tools-used", "system"] {
             assert!(p.parse_line(&json!({"type": t, "uuid": "n"}).to_string()).is_empty(), "{t}");
         }
         let e = p.parse_line(&json!({"type": "brand-new-thing", "uuid": "n"}).to_string());

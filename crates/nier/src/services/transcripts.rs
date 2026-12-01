@@ -310,6 +310,7 @@ pub fn analyze_from(path: &Path, engine: &str, private: &[String], from: u64) ->
     let mut parser = transcript_parser(engine);
     let mut a = Analysis::default();
     let mut custom_title = None;
+    let mut ai_title = None;
     let mut buf = Vec::new();
     let mut pos = 0u64;
     loop {
@@ -321,6 +322,13 @@ pub fn analyze_from(path: &Path, engine: &str, private: &[String], from: u64) ->
         let line_pos = pos;
         pos += n as u64;
         let line = String::from_utf8_lossy(&buf);
+        if ai_title.is_none()
+            && line.contains("ai-title")
+            && let Ok(v) = serde_json::from_str::<Value>(line.trim())
+            && v.get("type").and_then(Value::as_str) == Some("ai-title")
+        {
+            ai_title = v.get("aiTitle").and_then(Value::as_str).map(|t| clip_chars(&redact("title", t.trim(), private).0, 80)).filter(|t| !t.is_empty());
+        }
         if custom_title.is_none()
             && line.contains("custom-title")
             && let Ok(v) = serde_json::from_str::<Value>(line.trim())
@@ -348,7 +356,7 @@ pub fn analyze_from(path: &Path, engine: &str, private: &[String], from: u64) ->
             }
         }
     }
-    a.title = custom_title.or_else(|| a.first_user.first().map(|t| clip_chars(&first_line_of(t), 80)).filter(|t| !t.is_empty()));
+    a.title = custom_title.or(ai_title).or_else(|| a.first_user.first().map(|t| clip_chars(&first_line_of(t), 80)).filter(|t| !t.is_empty()));
     Ok(a)
 }
 
@@ -1040,6 +1048,10 @@ mod tests {
         assert_eq!(a.first_user.len(), 3);
         let p2 = write(dir.path(), "b.jsonl", &[user("first question\nmore"), assistant("x")]);
         assert_eq!(analyze(&p2, "claude-code", &[]).unwrap().title.as_deref(), Some("first question"));
+        let p4 = write(dir.path(), "d.jsonl", &[user("first question"), json!({"type": "ai-title", "aiTitle": "A generated title"}), assistant("x")]);
+        assert_eq!(analyze(&p4, "claude-code", &[]).unwrap().title.as_deref(), Some("A generated title"));
+        let p5 = write(dir.path(), "e.jsonl", &[json!({"type": "ai-title", "aiTitle": "generated"}), json!({"type": "custom-title", "customTitle": "chosen"}), user("q"), assistant("x")]);
+        assert_eq!(analyze(&p5, "claude-code", &[]).unwrap().title.as_deref(), Some("chosen"));
         let p3 = write(dir.path(), "c.jsonl", &[user("[cache-keepalive] ping"), assistant("pong")]);
         assert!(analyze(&p3, "claude-code", &[]).unwrap().first_user_internal);
     }
