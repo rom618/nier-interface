@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use tauri::Manager;
 
 fn token_path() -> Result<PathBuf, String> {
     if let Some(dir) = std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
@@ -54,6 +55,13 @@ fn client_token() -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_http::init())
         .invoke_handler(tauri::generate_handler![client_token, client_http])
         .run(tauri::generate_context!())

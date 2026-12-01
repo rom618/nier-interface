@@ -15,7 +15,9 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
 - `npm run e2e`: Playwright at 1440x900 and 393x852 against `dist/` served by the fake server
   (it builds first). Scenarios carry their plan ids (`UC-nier-1`, `2`, `4`, `6`).
 - Screenshots for visual checks: `npx tsx dev/shots.ts /tmp/shots` (fake server running).
-- Desktop app: `npm run tauri build` (needs webkit2gtk-4.1) or `npm run tauri dev`. Each user runs
+- Desktop app: `npm run tauri build` (needs webkit2gtk-4.1) or `npm run tauri dev`. One window per
+  user session: launching it again focuses the open window (`tauri-plugin-single-instance`, keyed on
+  the identifier over the user's session bus, so rom and work each get their own). Each user runs
   their own Nier, so the port is not fixed. The app resolves the backend address with the
   `client_http` command: env `NIER_HTTP` (the variable the backend uses, `host:port`), else
   `~/.config/nier/client.json` `{"http": "127.0.0.1:7341"}`, else `127.0.0.1:7340`. The CSP and the
