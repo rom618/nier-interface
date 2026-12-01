@@ -115,6 +115,10 @@ pub async fn usage(state: &AppState, now_ms: f64) -> ServiceResult<Vec<UsageAcco
     Ok(out)
 }
 
+pub fn has_usage(session: &Value) -> bool {
+    f(session, "/points") > 0.0 || f(session, "/requests") > 0.0
+}
+
 pub fn token_weight(input: i64, cache_write: i64, cache_read: i64, output: i64) -> f64 {
     input as f64 + cache_write as f64 * 1.25 + cache_read as f64 * 0.1 + output as f64 * 5.0
 }
@@ -158,7 +162,7 @@ pub async fn stats(state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAcco
                 continue;
             }
             let points = f(s, "/points");
-            if points <= 0.0 {
+            if !has_usage(s) {
                 continue;
             }
             let Some(topic) = topic_of_session.get(id).and_then(|t| topics.get(t)) else { continue };
@@ -202,6 +206,14 @@ mod tests {
         assert_eq!(relative(-5.0), "0m");
         assert_eq!(relative(90.0 * 60_000.0), "1h 30m");
         assert_eq!(relative((3.0 * 1440.0 + 5.0 * 60.0) * 60_000.0), "3d 5h");
+    }
+
+    #[test]
+    fn a_session_with_requests_counts_before_aether_attributes_points_to_it() {
+        assert!(has_usage(&serde_json::json!({"points": 0, "requests": 3})));
+        assert!(has_usage(&serde_json::json!({"points": 1.5})));
+        assert!(!has_usage(&serde_json::json!({"points": 0, "requests": 0, "accounts": []})));
+        assert!(!has_usage(&serde_json::json!({})));
     }
 
     #[test]
