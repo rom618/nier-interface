@@ -48,6 +48,7 @@ async fn build_state() -> anyhow::Result<AppState> {
 
 async fn serve() -> anyhow::Result<()> {
     let state = build_state().await?;
+    let listener = tokio::net::TcpListener::bind(&state.config.http_addr).await.map_err(|e| anyhow::anyhow!("{}: {e} (is another nier serve running?)", state.config.http_addr))?;
     nier::services::workers::rebuild(&state).await?;
     nier::services::workers::spawn_sweeper(state.clone());
     nier::services::warming::spawn_warmer(state.clone());
@@ -58,7 +59,6 @@ async fn serve() -> anyhow::Result<()> {
     nier::services::transcripts::spawn_scanner(state.clone());
     nier::services::upkeep::spawn_daily(state.clone());
     nier::services::auth::spawn_reconciler(state.clone());
-    let listener = tokio::net::TcpListener::bind(&state.config.http_addr).await?;
     tracing::info!(addr = %state.config.http_addr, "nier listening");
     let internal = state.clone();
     tokio::spawn(async move {
