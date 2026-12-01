@@ -1,0 +1,304 @@
+mod common;
+use nier::db::agent as agent_q;
+use nier::services::conversation::{self, Append};
+use nier::services::topic_change::{self, Change};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+struct T {
+    id: i64,
+    thread: i64,
+    folder: PathBuf,
+}
+
+async fn topic(env: &common::Env, name: &str, kind: &str) -> T {
+    let (s, t) = env.call("POST", "/api/topics", Some(json!({"name": name, "kind": kind}))).await;
+    assert_eq!(s, 200, "{t}");
+    T { id: t["id"].as_i64().unwrap(), thread: t["threads"][0]["id"].as_i64().unwrap(), folder: PathBuf::from(t["folder"].as_str().unwrap()) }
+}
+
+fn write(p: &Path, text: &str) {
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, text).unwrap();
+}
+
+async fn say(env: &common::Env, thread: i64, text: &str, ts: i64) {
+    conversation::append(&env.state, Append { thread_id: thread, kind: "user_text", role: "user", body: json!({"text": text}), internal: false, source_uuid: None, ts: Some(ts) }).await.unwrap();
+}
+
+async fn topic_row(env: &common::Env, id: i64) -> Value {
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    list.as_array().unwrap().iter().find(|t| t["id"] == id).unwrap().clone()
+}
+
+async fn apply(env: &common::Env, id: i64, change: Change) -> topic_change::ChangeOut {
+    topic_change::apply(&env.state, id, change, "rom", None, false).await.unwrap()
+}
+
+async fn undo(env: &common::Env, applied: i64) -> (u16, Value) {
+    let (s, v) = env.call("POST", &format!("/api/sort/applied/{applied}/undo"), Some(json!({"dry_run": false}))).await;
+    (s.as_u16(), v)
+}
+
+async fn item(env: &common::Env, topic: i64, text: &str) -> i64 {
+    nier::services::items::create(&env.state, nier::db::items::NewItem { kind: "later".into(), short: text.into(), text: text.into(), topic_id: Some(topic), allow_other: true, ..Default::default() }).await.unwrap().id
+}
+
+#[tokio::test]
+async fn undo_of_rename_kind_and_archive_puts_the_row_back_and_the_log_lists_them() {
+    let env = common::env().await;
+    let t = topic(&env, "alpha", "task").await;
+    let r = apply(&env, t.id, Change::Rename("beta".into())).await;
+    let k = apply(&env, t.id, Change::Kind("area".into())).await;
+    let a = apply(&env, t.id, Change::Archive).await;
+    assert_eq!(topic_row(&env, t.id).await["state"], "archived");
+    let (s, v) = undo(&env, r.id.unwrap()).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("stands"));
+    assert_eq!(undo(&env, a.id.unwrap()).await.0, 200);
+    assert_eq!(undo(&env, k.id.unwrap()).await.0, 200);
+    assert_eq!(undo(&env, r.id.unwrap()).await.0, 200);
+    let row = topic_row(&env, t.id).await;
+    assert_eq!((row["name"].as_str(), row["kind"].as_str(), row["state"].as_str()), (Some("alpha"), Some("task"), Some("active")));
+    let (_, list) = env.call("GET", "/api/sort/applied", None).await;
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 3);
+    assert!(list.iter().all(|e| e["actor"] == "rom" && e["undone"].is_number()));
+    assert_eq!(list[0]["action"], "archive");
+}
+
+#[tokio::test]
+async fn unarchive_is_recorded_and_undone() {
+    let env = common::env().await;
+    let t = topic(&env, "alpha", "task").await;
+    apply(&env, t.id, Change::Archive).await;
+    let u = apply(&env, t.id, Change::Unarchive).await;
+    assert_eq!(topic_row(&env, t.id).await["state"], "active");
+    assert_eq!(undo(&env, u.id.unwrap()).await.0, 200);
+    assert_eq!(topic_row(&env, t.id).await["state"], "archived");
+}
+
+#[tokio::test]
+async fn undo_dry_run_is_the_default_and_changes_nothing_and_a_second_undo_is_refused() {
+    let env = common::env().await;
+    let t = topic(&env, "alpha", "task").await;
+    let r = apply(&env, t.id, Change::Rename("beta".into())).await;
+    let id = r.id.unwrap();
+    let (s, v) = env.call("POST", &format!("/api/sort/applied/{id}/undo"), None).await;
+    assert_eq!(s, 200);
+    assert_eq!((v["dry_run"].as_bool(), v["undone"].as_bool()), (Some(true), Some(false)));
+    assert_eq!(v["changes"][0], "rename beta back to alpha");
+    assert_eq!(topic_row(&env, t.id).await["name"], "beta");
+    assert_eq!(undo(&env, id).await.0, 200);
+    assert_eq!(undo(&env, id).await.0, 409);
+    assert_eq!(undo(&env, 999).await.0, 404);
+}
+
+#[tokio::test]
+async fn no_op_changes_are_not_recorded_and_bad_changes_fail() {
+    let env = common::env().await;
+    let t = topic(&env, "alpha", "task").await;
+    let same = apply(&env, t.id, Change::Kind("task".into())).await;
+    assert!((same.id, same.changed) == (None, false));
+    let other = topic(&env, "taken", "task").await;
+    assert!(topic_change::apply(&env.state, t.id, Change::Rename("taken".into()), "rom", None, false).await.is_err());
+    assert!(topic_change::apply(&env.state, t.id, Change::ThreadOf(other.id), "rom", None, false).await.is_err());
+    assert!(topic_change::apply(&env.state, t.id, Change::MergeInto(t.id), "rom", None, false).await.is_err());
+    assert!(topic_change::apply(&env.state, t.id, Change::Kind("general".into()), "rom", None, false).await.is_err());
+    let (_, list) = env.call("GET", "/api/sort/applied", None).await;
+    assert!(list.as_array().unwrap().is_empty());
+}
+
+struct Merged {
+    a: T,
+    b: T,
+    items: [i64; 2],
+    applied: i64,
+}
+
+async fn merge_fixture(env: &common::Env) -> Merged {
+    let a = topic(env, "alpha", "task").await;
+    let b = topic(env, "beta", "task").await;
+    for (t, text, ts) in [(a.thread, "a-first", 1000), (b.thread, "b-second", 2000), (a.thread, "a-third", 3000), (b.thread, "b-fourth", 4000)] {
+        say(env, t, text, ts).await;
+    }
+    write(&b.folder.join("in/spec.pdf"), "spec");
+    write(&b.folder.join("out/report.html"), "report");
+    write(&b.folder.join("work/plan/plan.md"), "plan");
+    write(&b.folder.join("pending/run.sh"), "echo");
+    write(&b.folder.join("handoffs/handoff-1.md"), "handoff");
+    write(&b.folder.join("tmp/scratch.txt"), "tmp");
+    let items = [item(env, b.id, "beta item one").await, item(env, b.id, "beta item two").await];
+    let out = apply(env, b.id, Change::MergeInto(a.id)).await;
+    Merged { a, b, items, applied: out.id.unwrap() }
+}
+
+#[tokio::test]
+async fn merge_moves_events_items_and_files_and_writes_no_by_hand_item() {
+    let env = common::env().await;
+    let m = merge_fixture(&env).await;
+    let texts: Vec<String> = env.events(m.a.thread).await.iter().map(|e| e["body"]["text"].as_str().unwrap().to_string()).collect();
+    assert_eq!(texts, ["a-first", "b-second", "a-third", "b-fourth"]);
+    assert!(env.events(m.b.thread).await.is_empty());
+    let from = format!("from-{}", m.b.id);
+    let dst = &m.a.folder;
+    assert_eq!(std::fs::read_to_string(dst.join("in").join(&from).join("spec.pdf")).unwrap(), "spec");
+    assert_eq!(std::fs::read_to_string(dst.join("out").join(&from).join("report.html")).unwrap(), "report");
+    assert_eq!(std::fs::read_to_string(dst.join("work").join(&from).join("plan/plan.md")).unwrap(), "plan");
+    assert_eq!(std::fs::read_to_string(dst.join("pending").join(&from).join("run.sh")).unwrap(), "echo");
+    for d in ["in", "out", "work", "pending"] {
+        assert!(std::fs::read_dir(m.b.folder.join(d)).unwrap().next().is_none(), "{d} still holds entries");
+    }
+    assert!(m.b.folder.join("handoffs/handoff-1.md").exists());
+    assert!(m.b.folder.join("tmp/scratch.txt").exists());
+    let (_, items) = env.call("GET", &format!("/api/items?topic={}", m.a.id), None).await;
+    let texts: Vec<&str> = items.as_array().unwrap().iter().map(|i| i["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, ["beta item one", "beta item two"]);
+    assert!(!texts.iter().any(|t| t.contains("by hand")));
+    assert_eq!(topic_row(&env, m.b.id).await["state"], "archived");
+    let (_, hits) = env.call("GET", "/api/search?q=b-second", None).await;
+    assert_eq!(hits[0]["thread_id"], m.a.thread);
+}
+
+#[tokio::test]
+async fn undo_of_a_merge_puts_events_threads_items_and_files_back() {
+    let env = common::env().await;
+    let m = merge_fixture(&env).await;
+    let (s, v) = env.call("POST", &format!("/api/sort/applied/{}/undo", m.applied), None).await;
+    assert_eq!(s, 200);
+    assert!(v["changes"].as_array().unwrap().len() >= 4);
+    assert!(m.a.folder.join("in").join(format!("from-{}", m.b.id)).exists());
+    let (s, v) = undo(&env, m.applied).await;
+    assert_eq!(s, 200, "{v}");
+    let a: Vec<String> = env.events(m.a.thread).await.iter().map(|e| e["body"]["text"].as_str().unwrap().to_string()).collect();
+    let b: Vec<String> = env.events(m.b.thread).await.iter().map(|e| e["body"]["text"].as_str().unwrap().to_string()).collect();
+    assert_eq!((a.as_slice(), b.as_slice()), (["a-first".to_string(), "a-third".to_string()].as_slice(), ["b-second".to_string(), "b-fourth".to_string()].as_slice()));
+    let seqs: Vec<i64> = env.events(m.b.thread).await.iter().map(|e| e["seq"].as_i64().unwrap()).collect();
+    assert_eq!(seqs, [1, 2]);
+    let (_, items) = env.call("GET", &format!("/api/items?topic={}", m.b.id), None).await;
+    let ids: Vec<i64> = items.as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
+    assert_eq!(ids, m.items);
+    for (dir, name) in [("in", "spec.pdf"), ("out", "report.html"), ("work", "plan/plan.md"), ("pending", "run.sh")] {
+        assert!(m.b.folder.join(dir).join(name).exists(), "{dir}/{name}");
+        assert!(!m.a.folder.join(dir).join(format!("from-{}", m.b.id)).exists());
+    }
+    assert_eq!(topic_row(&env, m.b.id).await["state"], "active");
+    let (_, hits) = env.call("GET", "/api/search?q=b-second", None).await;
+    assert_eq!(hits[0]["thread_id"], m.b.thread);
+    assert_eq!(hits[0]["topic_id"], m.b.id);
+    let (_, hits) = env.call("GET", "/api/search?q=a-third", None).await;
+    assert_eq!(hits[0]["topic_id"], m.a.id);
+    let threads = topic_row(&env, m.b.id).await["threads"].clone();
+    assert_eq!(threads[0]["state"], "active");
+}
+
+#[tokio::test]
+async fn undo_of_a_merge_is_refused_after_new_messages_in_the_target() {
+    let env = common::env().await;
+    let m = merge_fixture(&env).await;
+    say(&env, m.a.thread, "later news", 9000).await;
+    let (s, v) = undo(&env, m.applied).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("new messages"));
+    assert_eq!(env.events(m.a.thread).await.len(), 5);
+}
+
+#[tokio::test]
+async fn undo_is_refused_while_a_later_change_on_the_same_topic_stands() {
+    let env = common::env().await;
+    let m = merge_fixture(&env).await;
+    let r = apply(&env, m.a.id, Change::Rename("alpha2".into())).await;
+    let (s, v) = undo(&env, m.applied).await;
+    assert_eq!(s, 409);
+    assert!(v["error"].as_str().unwrap().contains(&format!("change {}", r.id.unwrap())));
+    assert_eq!(undo(&env, r.id.unwrap()).await.0, 200);
+    assert_eq!(undo(&env, m.applied).await.0, 200);
+}
+
+#[tokio::test]
+async fn a_name_clash_in_the_target_aborts_the_merge_before_anything_moves() {
+    let env = common::env().await;
+    let a = topic(&env, "alpha", "task").await;
+    let b = topic(&env, "beta", "task").await;
+    write(&b.folder.join("in/x.txt"), "x");
+    write(&b.folder.join("out/y.txt"), "y");
+    write(&a.folder.join("out").join(format!("from-{}", b.id)).join("y.txt"), "taken");
+    say(&env, b.thread, "keep me", 1000).await;
+    let err = topic_change::apply(&env.state, b.id, Change::MergeInto(a.id), "rom", None, false).await.unwrap_err();
+    assert!(matches!(err, nier::error::ServiceError::Conflict(_)));
+    assert!(b.folder.join("in/x.txt").exists() && b.folder.join("out/y.txt").exists());
+    assert_eq!(env.events(b.thread).await.len(), 1);
+    assert_eq!(topic_row(&env, b.id).await["state"], "active");
+    let (_, list) = env.call("GET", "/api/sort/applied", None).await;
+    assert!(list.as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn dry_run_merge_describes_the_files_and_changes_nothing() {
+    let env = common::env().await;
+    let a = topic(&env, "alpha", "task").await;
+    let b = topic(&env, "beta", "task").await;
+    write(&b.folder.join("in/x.txt"), "x");
+    write(&b.folder.join("in/z.txt"), "z");
+    say(&env, b.thread, "hello", 1000).await;
+    let out = topic_change::apply(&env.state, b.id, Change::MergeInto(a.id), "rom", None, true).await.unwrap();
+    assert!(out.dry_run && out.id.is_none());
+    assert!(out.plan.iter().any(|l| l.contains("2 entries of in/")));
+    assert!(!out.plan.iter().any(|l| l.contains("x.txt")));
+    assert!(b.folder.join("in/x.txt").exists());
+    assert_eq!(env.events(b.thread).await.len(), 1);
+}
+
+#[tokio::test]
+async fn busy_workers_block_a_merge_even_as_a_dry_run() {
+    let env = common::env().await;
+    let a = topic(&env, "alpha", "task").await;
+    let b = topic(&env, "beta", "task").await;
+    env.call("POST", &format!("/api/threads/{}/messages", a.thread), Some(json!({"text": "hi"}))).await;
+    env.wait_events(a.thread, 2).await;
+    env.state.workers.get(a.thread).unwrap().status.lock().unwrap().working = true;
+    let err = topic_change::apply(&env.state, b.id, Change::MergeInto(a.id), "rom", None, true).await.unwrap_err();
+    assert!(matches!(err, nier::error::ServiceError::Conflict(_)));
+}
+
+#[tokio::test]
+async fn thread_of_moves_threads_items_and_files_under_an_area_and_undoes() {
+    let env = common::env().await;
+    let area = topic(&env, "dotfiles", "area").await;
+    let b = topic(&env, "kitty", "task").await;
+    say(&env, b.thread, "kitty secret", 1000).await;
+    write(&b.folder.join("work/conf.txt"), "conf");
+    write(&b.folder.join("handoffs/h.md"), "h");
+    let it = item(&env, b.id, "kitty item").await;
+    let out = apply(&env, b.id, Change::ThreadOf(area.id)).await;
+    let view = topic_row(&env, area.id).await;
+    assert_eq!(view["threads"].as_array().unwrap().len(), 2);
+    assert_eq!(topic_row(&env, b.id).await["state"], "archived");
+    assert!(area.folder.join("work").join(format!("from-{}", b.id)).join("conf.txt").exists());
+    assert!(b.folder.join("handoffs/h.md").exists());
+    let (_, items) = env.call("GET", &format!("/api/items?topic={}", area.id), None).await;
+    assert_eq!(items[0]["id"], it);
+    let (_, hits) = env.call("GET", "/api/search?q=secret", None).await;
+    assert_eq!(hits[0]["topic_id"], area.id);
+    let (s, v) = undo(&env, out.id.unwrap()).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(topic_row(&env, area.id).await["threads"].as_array().unwrap().len(), 1);
+    assert_eq!(topic_row(&env, b.id).await["threads"].as_array().unwrap().len(), 1);
+    assert_eq!(topic_row(&env, b.id).await["state"], "active");
+    assert!(b.folder.join("work/conf.txt").exists());
+    let (_, hits) = env.call("GET", "/api/search?q=secret", None).await;
+    assert_eq!(hits[0]["topic_id"], b.id);
+    let (_, items) = env.call("GET", &format!("/api/items?topic={}", b.id), None).await;
+    assert_eq!(items[0]["id"], it);
+}
+
+#[tokio::test]
+async fn applied_rows_keep_the_actor_and_the_summary() {
+    let env = common::env().await;
+    let t = topic(&env, "alpha", "task").await;
+    topic_change::apply(&env.state, t.id, Change::Rename("beta".into()), "agent:phase-b", None, false).await.unwrap();
+    let rows = agent_q::list_applied(&env.state.pool, 10).await.unwrap();
+    assert_eq!((rows[0].actor.as_str(), rows[0].action.as_str(), rows[0].target.as_deref()), ("agent:phase-b", "rename", Some("beta")));
+    let (_, list) = env.call("GET", "/api/sort/applied", None).await;
+    assert_eq!((list[0]["summary"].as_str(), list[0]["topic"].as_str()), (Some("renamed to beta"), Some("beta")));
+}

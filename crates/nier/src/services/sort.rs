@@ -1,5 +1,4 @@
 use crate::AppState;
-use crate::db::items::NewItem;
 use crate::db::sort::{self as q, ProposalRow, RunRow};
 use crate::db::topics::{self as topics_q, TopicRow};
 use crate::db::now_ms;
@@ -7,8 +6,9 @@ use crate::engine::EngineEventKind;
 use crate::engine::claude_code::transcript::{Parser, project_dir};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bootstrap::latest_handoff;
-use crate::services::topics::{TopicKind, folder_slug, valid_name};
-use crate::services::{items, workers};
+use crate::services::topics::{TopicKind, folder_slug};
+use crate::services::topic_change::{self, Change, ChangeOut};
+use crate::services::workers;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -238,81 +238,31 @@ pub async fn runs(state: &AppState) -> ServiceResult<Vec<RunRow>> {
     Ok(q::runs(&state.pool).await?)
 }
 
-fn busy(state: &AppState, thread_id: i64) -> bool {
-    state.workers.get(thread_id).is_some_and(|r| {
-        let s = r.status.lock().unwrap();
-        s.working || !s.open_tools.is_empty() || s.stopping
-    })
+pub async fn resolve_target(state: &AppState, target: Option<&str>) -> ServiceResult<TopicRow> {
+    topic_by_folder_name(state, target.unwrap_or("")).await
 }
 
-async fn quiesce(state: &AppState, topic_id: i64) -> ServiceResult<Vec<i64>> {
-    let threads = topics_q::threads_of_topic(&state.pool, topic_id).await?;
-    if threads.iter().any(|t| busy(state, t.id)) {
-        return Err(ServiceError::Conflict("a worker of that topic is busy; try again when it is idle".into()));
-    }
-    for t in &threads {
-        workers::retire_thread(state, t.id).await;
-        if state.workers.get(t.id).is_some() {
-            return Err(ServiceError::Conflict("a worker of that topic could not be stopped".into()));
-        }
-    }
-    Ok(threads.iter().map(|t| t.id).collect())
+pub async fn apply(state: &AppState, topic: &TopicRow, action: &str, target: Option<&str>, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
+    let change = match action {
+        "area" | "task" => Change::Kind(action.into()),
+        "archive" => Change::Archive,
+        "rename" => Change::Rename(target.unwrap_or("").into()),
+        "thread_of" => Change::ThreadOf(resolve_target(state, target).await?.id),
+        "merge_into" => Change::MergeInto(resolve_target(state, target).await?.id),
+        other => return Err(ServiceError::BadRequest(format!("unknown action {other}"))),
+    };
+    topic_change::apply(state, topic.id, change, actor, proposal_id, dry_run).await
 }
 
-async fn follow_up(state: &AppState, topic_id: i64, text: String) -> ServiceResult<()> {
-    items::create(state, NewItem { kind: "later".into(), short: items::short_of(&text), text, topic_id: Some(topic_id), allow_other: true, choices_json: Some(r#"[{"id":"done","label":"Done"}]"#.into()), ..Default::default() }).await?;
-    Ok(())
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct AcceptOut {
+    pub dry_run: bool,
+    pub proposal_id: i64,
+    pub state: String,
+    pub change: ChangeOut,
 }
 
-pub async fn apply(state: &AppState, topic: &TopicRow, action: &str, target: Option<&str>) -> ServiceResult<String> {
-    let now = now_ms();
-    match action {
-        "area" | "task" => {
-            topics_q::set_kind(&state.pool, topic.id, action, now).await?;
-            Ok(format!("kind set to {action}"))
-        }
-        "archive" => {
-            crate::services::topics::set_topic_archived(state, topic.id, true).await?;
-            Ok("archived".into())
-        }
-        "rename" => {
-            let new_name = valid_name(target.unwrap_or(""))?;
-            if topics_q::get_topic_by_name(&state.pool, &new_name).await?.is_some() {
-                return Err(ServiceError::Conflict("a topic with that name exists".into()));
-            }
-            topics_q::rename(&state.pool, topic.id, &new_name, now).await?;
-            Ok(format!("renamed to {new_name}"))
-        }
-        "thread_of" => {
-            let area = topic_by_folder_name(state, target.unwrap_or("")).await?;
-            if area.id == topic.id || area.kind != "area" {
-                return Err(ServiceError::BadRequest("the target must be another topic of kind area; accept its area proposal first".into()));
-            }
-            quiesce(state, topic.id).await?;
-            q::move_threads(&state.pool, topic.id, area.id).await?;
-            crate::services::topics::set_topic_archived(state, topic.id, true).await?;
-            follow_up(state, area.id, format!("Folder {} is now a thread of {}: move or remove it by hand (Nier left it where it is).", topic.folder, area.name)).await?;
-            Ok(format!("threads moved under {}", area.name))
-        }
-        "merge_into" => {
-            let into = topic_by_folder_name(state, target.unwrap_or("")).await?;
-            if into.id == topic.id {
-                return Err(ServiceError::BadRequest("a topic cannot merge into itself".into()));
-            }
-            quiesce(state, topic.id).await?;
-            let into_threads = quiesce(state, into.id).await?;
-            let into_thread = *into_threads.iter().min().ok_or(ServiceError::NotFound)?;
-            let from_threads: Vec<i64> = topics_q::threads_of_topic(&state.pool, topic.id).await?.into_iter().map(|t| t.id).collect();
-            q::merge_threads(&state.pool, &from_threads, into_thread, into.id).await?;
-            crate::services::topics::set_topic_archived(state, topic.id, true).await?;
-            follow_up(state, into.id, format!("Folder {} was merged into {}: move its files or remove it by hand (Nier left it where it is).", topic.folder, into.name)).await?;
-            Ok(format!("conversation merged into {}", into.name))
-        }
-        other => Err(ServiceError::BadRequest(format!("unknown action {other}"))),
-    }
-}
-
-pub async fn accept(state: &AppState, id: i64, edits: Edits) -> ServiceResult<ProposalView> {
+pub async fn accept_as(state: &AppState, id: i64, edits: Edits, actor: &str, dry_run: bool) -> ServiceResult<AcceptOut> {
     let p = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     if p.state != "pending" {
         return Err(ServiceError::Conflict("already decided".into()));
@@ -321,21 +271,47 @@ pub async fn accept(state: &AppState, id: i64, edits: Edits) -> ServiceResult<Pr
     let target = edits.target.clone().or(p.target.clone());
     validate_action(&action, target.as_deref()).map_err(ServiceError::BadRequest)?;
     let topic = topics_q::get_topic(&state.pool, p.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    let note = apply(state, &topic, &action, target.as_deref()).await?;
-    q::decide(&state.pool, id, "accepted", &action, target.as_deref(), Some(&note), now_ms()).await?;
+    let change = apply(state, &topic, &action, target.as_deref(), actor, Some(id), dry_run).await?;
+    if !dry_run {
+        q::decide(&state.pool, id, "accepted", &action, target.as_deref(), Some(&change.summary), now_ms()).await?;
+    }
+    let state_after = if dry_run { "pending" } else { "accepted" };
+    Ok(AcceptOut { dry_run, proposal_id: id, state: state_after.into(), change })
+}
+
+async fn view_of(state: &AppState, id: i64) -> ServiceResult<ProposalView> {
     let mut all = list(state, None).await?;
     all.retain(|v| v.proposal.id == id);
     all.pop().ok_or(ServiceError::NotFound)
 }
 
-pub async fn refuse(state: &AppState, id: i64) -> ServiceResult<ProposalView> {
+pub async fn accept(state: &AppState, id: i64, edits: Edits) -> ServiceResult<ProposalView> {
+    accept_as(state, id, edits, "rom", false).await?;
+    view_of(state, id).await
+}
+
+pub async fn refuse_with(state: &AppState, id: i64, reason: Option<&str>) -> ServiceResult<ProposalView> {
     let p = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
-    if !q::decide(&state.pool, id, "refused", &p.action, p.target.as_deref(), None, now_ms()).await? {
+    if !q::decide(&state.pool, id, "refused", &p.action, p.target.as_deref(), reason, now_ms()).await? {
         return Err(ServiceError::Conflict("already decided".into()));
     }
-    let mut all = list(state, None).await?;
-    all.retain(|v| v.proposal.id == id);
-    all.pop().ok_or(ServiceError::NotFound)
+    view_of(state, id).await
+}
+
+pub async fn refuse(state: &AppState, id: i64) -> ServiceResult<ProposalView> {
+    refuse_with(state, id, None).await
+}
+
+pub async fn input_count(state: &AppState) -> ServiceResult<usize> {
+    Ok(topics_q::list_topics(&state.pool).await?.iter().filter(|t| t.state != "archived").count())
+}
+
+pub async fn list_filtered(state: &AppState, state_filter: Option<&str>, run: Option<i64>) -> ServiceResult<Vec<ProposalView>> {
+    let mut all = list(state, state_filter).await?;
+    if let Some(run) = run {
+        all.retain(|v| v.proposal.run_id == run);
+    }
+    Ok(all)
 }
 
 #[cfg(test)]

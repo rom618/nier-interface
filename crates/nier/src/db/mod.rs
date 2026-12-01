@@ -1,3 +1,4 @@
+pub mod agent;
 pub mod bugs;
 pub mod events;
 pub mod items;

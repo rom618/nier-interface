@@ -15,8 +15,9 @@ async fn main() -> anyhow::Result<()> {
         "hook" => hook().await,
         "sort" => sort().await,
         "dev" => dev().await,
+        "agent-key" => agent_key().await,
         _ => {
-            eprintln!("usage: nier serve | mcp | hook permission");
+            eprintln!("usage: nier serve | mcp | hook permission | agent-key");
             std::process::exit(2);
         }
     }
@@ -122,4 +123,18 @@ async fn dev() -> anyhow::Result<()> {
         std::process::exit(1);
     }
     Ok(())
+}
+
+async fn agent_key() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let cmd = match nier::cli::agent_key::parse(&args) {
+        Ok(c) => c,
+        Err(usage) => {
+            eprintln!("{usage}");
+            std::process::exit(2);
+        }
+    };
+    let config = Config::from_env();
+    let pool = db::connect(&config.db_path).await?;
+    nier::cli::agent_key::run(&pool, cmd).await
 }

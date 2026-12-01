@@ -151,3 +151,20 @@ pub async fn set_run(pool: &Pool, id: i64, state: &str, exit_code: Option<i64>, 
     sqlx::query("UPDATE items SET run_state = ?, exit_code = COALESCE(?, exit_code), log_path = COALESCE(?, log_path), updated = ? WHERE id = ?").bind(state).bind(exit_code).bind(log_path).bind(now).bind(id).execute(pool).await?;
     Ok(())
 }
+
+pub async fn find_open_text(pool: &Pool, topic_id: i64, kind: &str, text: &str) -> Result<Option<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE topic_id = ? AND kind = ? AND text = ? AND state IN ('open', 'selected') ORDER BY id LIMIT 1")).bind(topic_id).bind(kind).bind(text).fetch_optional(pool).await
+}
+
+pub async fn reopen(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
+    let res = sqlx::query("UPDATE items SET state = 'open', choice = NULL, note = NULL, closed_line = NULL, closed_fail = 0, updated = ? WHERE id = ? AND state IN ('closed', 'dismissed')").bind(now).bind(id).execute(pool).await;
+    match res {
+        Ok(r) => Ok(r.rows_affected() == 1),
+        Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub async fn open_counts(pool: &Pool) -> Result<Vec<(i64, i64)>, DbError> {
+    sqlx::query_as("SELECT topic_id, count(*) FROM items WHERE topic_id IS NOT NULL AND state IN ('open', 'selected') GROUP BY topic_id").fetch_all(pool).await
+}

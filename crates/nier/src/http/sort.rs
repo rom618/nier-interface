@@ -2,9 +2,11 @@ use crate::AppState;
 use crate::db::sort::RunRow;
 use crate::error::ServiceResult;
 use crate::services::sort::{self, Edits, ProposalView};
+use crate::services::topic_change::{self, AppliedView, UndoOut};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
+use super::agent::yes;
 use utoipa::IntoParams;
 
 #[derive(Deserialize, IntoParams)]
@@ -40,4 +42,27 @@ pub async fn accept(State(state): State<AppState>, Path(id): Path<i64>, body: Op
 #[utoipa::path(post, path = "/api/sort/proposals/{id}/refuse", params(("id" = i64, Path)), responses((status = 200, body = ProposalView), (status = 404), (status = 409)))]
 pub async fn refuse(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<ProposalView>> {
     Ok(Json(sort::refuse(&state, id).await?))
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AppliedQuery {
+    pub limit: Option<i64>,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct UndoBody {
+    #[serde(default = "yes")]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(get, path = "/api/sort/applied", params(AppliedQuery), responses((status = 200, body = Vec<AppliedView>)))]
+pub async fn applied(State(state): State<AppState>, Query(q): Query<AppliedQuery>) -> ServiceResult<Json<Vec<AppliedView>>> {
+    Ok(Json(topic_change::list_applied(&state, q.limit).await?))
+}
+
+#[utoipa::path(post, path = "/api/sort/applied/{id}/undo", params(("id" = i64, Path)), request_body = UndoBody, responses((status = 200, body = UndoOut), (status = 404), (status = 409, description = "a later change depends on it, or it was undone")))]
+pub async fn undo(State(state): State<AppState>, Path(id): Path<i64>, body: Option<Json<UndoBody>>) -> ServiceResult<Json<UndoOut>> {
+    let dry_run = body.map(|b| b.0.dry_run).unwrap_or(true);
+    Ok(Json(topic_change::undo(&state, id, dry_run).await?))
 }

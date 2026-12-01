@@ -20,6 +20,7 @@ pub enum BugKind {
     AnswerFromWorker,
     DbWriteFailed,
     StreamStalled,
+    AgentRouteFailed,
 }
 
 impl BugKind {
@@ -41,6 +42,7 @@ impl BugKind {
             BugKind::AnswerFromWorker => "AnswerFromWorker",
             BugKind::DbWriteFailed => "DbWriteFailed",
             BugKind::StreamStalled => "StreamStalled",
+            BugKind::AgentRouteFailed => "AgentRouteFailed",
         }
     }
 

@@ -1,5 +1,5 @@
 use super::{DbError, Pool};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use utoipa::ToSchema;
 
@@ -87,6 +87,82 @@ pub async fn get(pool: &Pool, id: i64) -> Result<Option<ProposalRow>, DbError> {
 
 pub async fn decide(pool: &Pool, id: i64, state: &str, action: &str, target: Option<&str>, note: Option<&str>, now: i64) -> Result<bool, DbError> {
     Ok(sqlx::query("UPDATE sort_proposals SET state = ?, action = ?, target = ?, applied_note = ?, decided = ? WHERE id = ? AND state = 'pending'").bind(state).bind(action).bind(target).bind(note).bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, FromRow)]
+pub struct ThreadSnap {
+    pub id: i64,
+    pub topic_id: i64,
+    pub parent_thread_id: Option<i64>,
+    pub state: String,
+    pub depth: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, FromRow)]
+pub struct EventSnap {
+    pub id: i64,
+    pub thread_id: i64,
+    pub seq: i64,
+}
+
+pub async fn thread_snaps(pool: &Pool, topic_id: i64) -> Result<Vec<ThreadSnap>, DbError> {
+    sqlx::query_as("SELECT id, topic_id, parent_thread_id, state, depth FROM threads WHERE topic_id = ? ORDER BY id").bind(topic_id).fetch_all(pool).await
+}
+
+pub async fn event_snaps(pool: &Pool, thread_ids: &[i64]) -> Result<Vec<EventSnap>, DbError> {
+    let mut out = Vec::new();
+    for t in thread_ids {
+        out.extend(sqlx::query_as::<_, EventSnap>("SELECT id, thread_id, seq FROM events WHERE thread_id = ? ORDER BY id").bind(t).fetch_all(pool).await?);
+    }
+    Ok(out)
+}
+
+pub async fn item_ids_of_topic(pool: &Pool, topic_id: i64) -> Result<Vec<i64>, DbError> {
+    sqlx::query_scalar("SELECT id FROM items WHERE topic_id = ? ORDER BY id").bind(topic_id).fetch_all(pool).await
+}
+
+pub async fn count_events(pool: &Pool, thread_ids: &[i64]) -> Result<i64, DbError> {
+    let mut n = 0;
+    for t in thread_ids {
+        n += sqlx::query_scalar::<_, i64>("SELECT count(*) FROM events WHERE thread_id = ?").bind(t).fetch_one(pool).await?;
+    }
+    Ok(n)
+}
+
+pub async fn move_items(pool: &Pool, from_topic: i64, to_topic: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET topic_id = ? WHERE topic_id = ?").bind(to_topic).bind(from_topic).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn restore_threads(pool: &Pool, snaps: &[ThreadSnap]) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    for t in snaps {
+        sqlx::query("UPDATE threads SET topic_id = ?, parent_thread_id = ?, state = ?, depth = ? WHERE id = ?").bind(t.topic_id).bind(t.parent_thread_id).bind(&t.state).bind(t.depth).bind(t.id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE events_fts SET topic_id = ? WHERE thread_id = ?").bind(t.topic_id).bind(t.id).execute(&mut *tx).await?;
+    }
+    tx.commit().await
+}
+
+pub async fn restore_items(pool: &Pool, ids: &[i64], topic_id: i64) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    for id in ids {
+        sqlx::query("UPDATE items SET topic_id = ? WHERE id = ?").bind(topic_id).bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await
+}
+
+pub async fn restore_events(pool: &Pool, snaps: &[EventSnap], topic_of_thread: &std::collections::HashMap<i64, i64>) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    for e in snaps {
+        sqlx::query("UPDATE events SET seq = -id WHERE id = ?").bind(e.id).execute(&mut *tx).await?;
+    }
+    for e in snaps {
+        sqlx::query("UPDATE events SET thread_id = ?, seq = ? WHERE id = ?").bind(e.thread_id).bind(e.seq).bind(e.id).execute(&mut *tx).await?;
+        if let Some(topic) = topic_of_thread.get(&e.thread_id) {
+            sqlx::query("UPDATE events_fts SET thread_id = ?, topic_id = ? WHERE rowid = ?").bind(e.thread_id).bind(topic).bind(e.id).execute(&mut *tx).await?;
+        }
+    }
+    tx.commit().await
 }
 
 pub async fn move_threads(pool: &Pool, from_topic: i64, to_topic: i64) -> Result<(), DbError> {

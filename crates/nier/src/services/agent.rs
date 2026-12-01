@@ -1,0 +1,272 @@
+use crate::AppState;
+use crate::db::items::{self as iq, NewItem};
+use crate::db::topics::{self as tq, TopicRow};
+use crate::db::now_ms;
+use crate::error::{ServiceError, ServiceResult};
+use crate::services::items;
+use crate::services::topics::TopicKind;
+use serde::Serialize;
+use std::collections::HashMap;
+use utoipa::ToSchema;
+
+pub const MAX_LIST: usize = 500;
+pub const DEFAULT_LIST: usize = 100;
+pub const ITEM_TEXT_MAX: usize = 2000;
+pub const AGENT_ITEM_KINDS: &[&str] = &["later", "check"];
+const ITEM_STATES: &[&str] = &["open", "selected", "closed", "dismissed"];
+const ITEM_KINDS: &[&str] = &["question", "permission", "script", "check", "decision", "later", "proposal"];
+const CANDIDATES_MAX: usize = 10;
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct AgentThread {
+    pub id: i64,
+    pub title: String,
+    pub state: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct AgentTopic {
+    pub id: i64,
+    pub name: String,
+    pub kind: String,
+    pub state: String,
+    pub updated: i64,
+    pub open_items: i64,
+    pub threads: Vec<AgentThread>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_line: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct AgentItem {
+    pub id: i64,
+    pub kind: String,
+    pub short: String,
+    pub text: String,
+    pub topic_id: Option<i64>,
+    pub state: String,
+    pub blocking: bool,
+    pub created: i64,
+    pub closed_line: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct ItemOut {
+    pub changed: bool,
+    pub item: AgentItem,
+}
+
+pub fn clamp_limit(limit: Option<usize>) -> usize {
+    limit.unwrap_or(DEFAULT_LIST).clamp(1, MAX_LIST)
+}
+
+fn candidate(t: &TopicRow) -> String {
+    format!("{} {} ({}, {})", t.id, t.name, t.kind, t.state)
+}
+
+pub fn pick_topic(all: &[TopicRow], reference: &str) -> ServiceResult<TopicRow> {
+    let r = reference.trim();
+    if r.is_empty() {
+        return Err(ServiceError::BadRequest("a topic id or name is required".into()));
+    }
+    if let Ok(id) = r.parse::<i64>()
+        && let Some(t) = all.iter().find(|t| t.id == id)
+    {
+        return Ok(t.clone());
+    }
+    if let Some(t) = all.iter().find(|t| t.name == r) {
+        return Ok(t.clone());
+    }
+    let lower = r.to_lowercase();
+    let folded: Vec<&TopicRow> = all.iter().filter(|t| t.name.to_lowercase() == lower).collect();
+    if folded.len() == 1 {
+        return Ok(folded[0].clone());
+    }
+    let pool: Vec<&TopicRow> = if folded.len() > 1 { folded } else { all.iter().filter(|t| t.name.to_lowercase().contains(&lower)).collect() };
+    match pool.len() {
+        0 => Err(ServiceError::NotFound),
+        _ => Err(ServiceError::Ambiguous(format!("no exact topic {r}; candidates found"), pool.iter().take(CANDIDATES_MAX).map(|t| candidate(t)).collect())),
+    }
+}
+
+pub async fn resolve_topic(state: &AppState, reference: &str) -> ServiceResult<TopicRow> {
+    pick_topic(&tq::list_topics(&state.pool).await?, reference)
+}
+
+async fn threads_of(state: &AppState, topic_id: i64) -> ServiceResult<Vec<AgentThread>> {
+    Ok(tq::threads_of_topic(&state.pool, topic_id).await?.into_iter().map(|t| AgentThread { id: t.id, title: t.title, state: t.state }).collect())
+}
+
+pub async fn topic_list(state: &AppState, q: Option<&str>, state_filter: Option<&str>, limit: Option<usize>) -> ServiceResult<Vec<AgentTopic>> {
+    let counts: HashMap<i64, i64> = iq::open_counts(&state.pool).await?.into_iter().collect();
+    let needle = q.map(str::to_lowercase).filter(|s| !s.is_empty());
+    let mut out = Vec::new();
+    for t in tq::list_topics(&state.pool).await? {
+        if state_filter.is_some_and(|s| s != t.state) || needle.as_ref().is_some_and(|n| !t.name.to_lowercase().contains(n)) {
+            continue;
+        }
+        out.push(AgentTopic { open_items: counts.get(&t.id).copied().unwrap_or(0), threads: threads_of(state, t.id).await?, id: t.id, name: t.name, kind: t.kind, state: t.state, updated: t.updated, last_line: None });
+        if out.len() >= clamp_limit(limit) {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+pub async fn topic_get(state: &AppState, reference: &str) -> ServiceResult<AgentTopic> {
+    let t = resolve_topic(state, reference).await?;
+    let open_items = iq::open_counts(&state.pool).await?.into_iter().find(|(id, _)| *id == t.id).map(|(_, n)| n).unwrap_or(0);
+    Ok(AgentTopic { open_items, threads: threads_of(state, t.id).await?, last_line: tq::last_line(&state.pool, t.id).await?.map(|l| l.chars().take(300).collect()), id: t.id, name: t.name, kind: t.kind, state: t.state, updated: t.updated })
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct TopicOut {
+    pub changed: bool,
+    pub topic: AgentTopic,
+}
+
+pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_state: Option<&str>) -> ServiceResult<TopicOut> {
+    let name = crate::services::topics::valid_name(name)?;
+    let kind = match kind {
+        "area" => TopicKind::Area,
+        "task" => TopicKind::Task,
+        _ => return Err(ServiceError::BadRequest("kind must be area or task".into())),
+    };
+    if initial_state.is_some_and(|s| !matches!(s, "active" | "paused")) {
+        return Err(ServiceError::BadRequest("state must be active or paused".into()));
+    }
+    if let Some(existing) = tq::get_topic_by_name(&state.pool, &name).await? {
+        return Ok(TopicOut { changed: false, topic: topic_get(state, &existing.id.to_string()).await? });
+    }
+    let view = crate::services::topics::create(state, &name, kind, None).await?;
+    if let Some(s) = initial_state.filter(|s| *s != "active") {
+        tq::set_topic_state(&state.pool, view.topic.id, s, now_ms()).await?;
+    }
+    Ok(TopicOut { changed: true, topic: topic_get(state, &view.topic.id.to_string()).await? })
+}
+
+pub fn item_view(r: iq::ItemRow) -> AgentItem {
+    AgentItem { id: r.id, kind: r.kind, short: r.short, text: r.text, topic_id: r.topic_id, state: r.state, blocking: r.blocking, created: r.created, closed_line: r.closed_line }
+}
+
+pub async fn item_list(state: &AppState, topic: Option<&str>, state_filter: Option<&str>, kind: Option<&str>, limit: Option<usize>) -> ServiceResult<Vec<AgentItem>> {
+    if state_filter.is_some_and(|s| !ITEM_STATES.contains(&s)) {
+        return Err(ServiceError::BadRequest(format!("state must be one of {}", ITEM_STATES.join(", "))));
+    }
+    if kind.is_some_and(|k| !ITEM_KINDS.contains(&k)) {
+        return Err(ServiceError::BadRequest(format!("kind must be one of {}", ITEM_KINDS.join(", "))));
+    }
+    let topic_id = match topic {
+        Some(t) => Some(resolve_topic(state, t).await?.id),
+        None => None,
+    };
+    let rows = iq::list(&state.pool, topic_id, None, true).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|r| match state_filter {
+            Some(s) => r.state == s,
+            None => matches!(r.state.as_str(), "open" | "selected"),
+        })
+        .filter(|r| kind.is_none_or(|k| r.kind == k))
+        .take(clamp_limit(limit))
+        .map(item_view)
+        .collect())
+}
+
+pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str) -> ServiceResult<ItemOut> {
+    if !AGENT_ITEM_KINDS.contains(&kind) {
+        return Err(ServiceError::BadRequest("kind must be later or check".into()));
+    }
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > ITEM_TEXT_MAX {
+        return Err(ServiceError::BadRequest(format!("text must be 1 to {ITEM_TEXT_MAX} characters")));
+    }
+    let topic = resolve_topic(state, topic).await?;
+    if let Some(existing) = iq::find_open_text(&state.pool, topic.id, kind, text).await? {
+        return Ok(ItemOut { changed: false, item: item_view(existing) });
+    }
+    let n = NewItem { kind: kind.into(), short: items::short_of(text), text: text.into(), topic_id: Some(topic.id), allow_other: true, choices_json: Some(r#"[{"id":"done","label":"Done"}]"#.into()), ..Default::default() };
+    let view = items::create(state, n).await?;
+    let row = iq::get(&state.pool, view.id).await?.ok_or(ServiceError::NotFound)?;
+    Ok(ItemOut { changed: true, item: item_view(row) })
+}
+
+async fn own_item(state: &AppState, id: i64) -> ServiceResult<iq::ItemRow> {
+    let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    if !AGENT_ITEM_KINDS.contains(&row.kind.as_str()) {
+        return Err(ServiceError::Forbidden(format!("an agent may only handle later and check items, not {}", row.kind)));
+    }
+    Ok(row)
+}
+
+pub async fn item_close(state: &AppState, id: i64, note: Option<&str>) -> ServiceResult<ItemOut> {
+    let row = own_item(state, id).await?;
+    if !matches!(row.state.as_str(), "open" | "selected") {
+        return Ok(ItemOut { changed: false, item: item_view(row) });
+    }
+    let note = note.map(str::trim).filter(|n| !n.is_empty()).map(|n| n.chars().take(ITEM_TEXT_MAX).collect::<String>());
+    let line = format!("closed by the agent: {}", note.unwrap_or_else(|| row.short.clone()));
+    iq::close(&state.pool, id, &line, false, now_ms()).await?;
+    let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    items::publish(state, row.clone()).await?;
+    Ok(ItemOut { changed: true, item: item_view(row) })
+}
+
+pub async fn item_reopen(state: &AppState, id: i64) -> ServiceResult<ItemOut> {
+    let row = own_item(state, id).await?;
+    if matches!(row.state.as_str(), "open" | "selected") {
+        return Ok(ItemOut { changed: false, item: item_view(row) });
+    }
+    if !iq::reopen(&state.pool, id, now_ms()).await? {
+        return Err(ServiceError::Conflict("an open item with the same source exists".into()));
+    }
+    let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    items::publish(state, row.clone()).await?;
+    Ok(ItemOut { changed: true, item: item_view(row) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn topic(id: i64, name: &str) -> TopicRow {
+        TopicRow { id, name: name.into(), kind: "task".into(), state: "active".into(), folder: String::new(), engine: "claude-code".into(), perm_mode: "auto".into(), created: 0, updated: 0, model: None, goal: None, notes: None, doc_page: None, private: false }
+    }
+
+    #[test]
+    fn exact_id_and_name_win() {
+        let all = vec![topic(1, "dotfiles"), topic(2, "dotfiles-old"), topic(3, "7")];
+        assert_eq!(pick_topic(&all, "2").unwrap().name, "dotfiles-old");
+        assert_eq!(pick_topic(&all, "dotfiles").unwrap().id, 1);
+        assert_eq!(pick_topic(&all, "7").unwrap().id, 3);
+        assert_eq!(pick_topic(&all, "DOTFILES").unwrap().id, 1);
+    }
+
+    #[test]
+    fn a_partial_name_is_ambiguous_never_guessed() {
+        let all = vec![topic(1, "dotfiles"), topic(2, "dotfiles-old"), topic(3, "ciel")];
+        match pick_topic(&all, "dot") {
+            Err(ServiceError::Ambiguous(_, c)) => assert_eq!(c.len(), 2),
+            other => panic!("{other:?}"),
+        }
+        match pick_topic(&all, "cie") {
+            Err(ServiceError::Ambiguous(_, c)) => assert_eq!(c.len(), 1),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(pick_topic(&all, "zzz"), Err(ServiceError::NotFound)));
+        assert!(matches!(pick_topic(&all, " "), Err(ServiceError::BadRequest(_))));
+    }
+
+    #[test]
+    fn case_clash_is_ambiguous() {
+        let all = vec![topic(1, "Foo"), topic(2, "foO")];
+        assert!(matches!(pick_topic(&all, "foo"), Err(ServiceError::Ambiguous(..))));
+    }
+
+    #[test]
+    fn limits_are_clamped() {
+        assert_eq!(clamp_limit(None), DEFAULT_LIST);
+        assert_eq!(clamp_limit(Some(0)), 1);
+        assert_eq!(clamp_limit(Some(10_000)), MAX_LIST);
+    }
+}

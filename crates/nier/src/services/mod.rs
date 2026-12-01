@@ -1,10 +1,15 @@
 pub mod activity;
+pub mod agent;
+pub mod agent_keys;
+pub mod agent_log;
+pub mod agent_spec;
 pub mod auth;
 pub mod bootstrap;
 pub mod bugs;
 pub mod buttons;
 pub mod conversation;
 pub mod health;
+pub mod topic_change;
 pub mod topic_ops;
 pub mod topics;
 pub mod dev;

@@ -1,0 +1,1228 @@
+openapi: 3.1.0
+info:
+  title: nier agent API
+  description: 'Routes for agents, authorised by Authorization: Bearer <key>. Destructive routes default to dry_run true. Read x-agent on each operation.'
+  version: 0.1.0
+paths:
+  /api/agent:
+    get:
+      tags:
+      - agent
+      operationId: agent_spec_get
+      responses:
+        '200':
+          description: 'this spec: the agent routes, workflows and notes per route'
+      x-agent:
+        destructive: false
+        example:
+          openapi: 3.1.0
+          paths: {}
+          x-workflows: []
+        what: 'this spec: routes, inputs, errors, workflows'
+        when: first call of every session, before any other route
+  /api/agent/items:
+    get:
+      tags:
+      - agent
+      operationId: agent_items_list
+      parameters:
+      - name: topic
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: kind
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentItem'
+        '400': {}
+        '409':
+          description: ambiguous topic name
+      x-agent:
+        destructive: false
+        example:
+        - blocking: false
+          closed_line: null
+          created: 1764592000000
+          id: 40
+          kind: later
+          short: check the backup
+          state: open
+          text: check the backup
+          topic_id: 12
+        what: list items (open by default); global when no topic is given
+        when: to see what is open for rom or for a topic
+    post:
+      tags:
+      - agent
+      operationId: agent_items_create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateItemIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemOut'
+        '400': {}
+        '404': {}
+        '409': {}
+      x-agent:
+        destructive: false
+        example:
+          changed: true
+          item:
+            blocking: false
+            closed_line: null
+            created: 1764592000000
+            id: 40
+            kind: later
+            short: check the backup
+            state: open
+            text: check the backup
+            topic_id: 12
+        what: add a later or check item to a topic; the same open text answers changed false
+        when: something is left for rom to do or to check
+  /api/agent/items/{id}/close:
+    post:
+      tags:
+      - agent
+      operationId: agent_items_close
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemOut'
+        '403':
+          description: not a later or check item
+        '404': {}
+      x-agent:
+        destructive: false
+        example:
+          changed: true
+          item:
+            blocking: false
+            closed_line: null
+            created: 1764592000000
+            id: 40
+            kind: later
+            short: check the backup
+            state: open
+            text: check the backup
+            topic_id: 12
+        what: close a later or check item with a note
+        when: the item is done
+  /api/agent/items/{id}/reopen:
+    post:
+      tags:
+      - agent
+      operationId: agent_items_reopen
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReopenIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemOut'
+        '403':
+          description: not a later or check item
+        '404': {}
+        '409': {}
+      x-agent:
+        destructive: false
+        example:
+          changed: true
+          item:
+            blocking: false
+            closed_line: null
+            created: 1764592000000
+            id: 40
+            kind: later
+            short: check the backup
+            state: open
+            text: check the backup
+            topic_id: 12
+        what: reopen a closed later or check item
+        when: an item was closed by mistake
+  /api/agent/sort/applied:
+    get:
+      tags:
+      - agent
+      operationId: agent_sort_applied
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AppliedView'
+      x-agent:
+        destructive: false
+        example:
+        - action: rename
+          actor: agent:phase-b
+          applied: 1764592000000
+          id: 4
+          proposal_id: 9
+          summary: renamed to dots
+          target: dots
+          topic: dots
+          topic_id: 12
+          undone: null
+        what: changes applied by sort or by agents, newest first, with who did them and whether undone
+        when: to find the id to undo, or to report what was changed
+  /api/agent/sort/proposals:
+    get:
+      tags:
+      - agent
+      operationId: agent_sort_proposals
+      parameters:
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: run
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProposalView'
+      x-agent:
+        destructive: false
+        example:
+        - action: thread_of
+          created: 1764592000000
+          id: 9
+          reason: belongs to dotfiles
+          run_id: 3
+          state: pending
+          target: dotfiles
+          topic: kitty
+          topic_id: 5
+        what: sort proposals, filter by state (pending, accepted, refused) or run
+        when: to review what a sort run proposed
+  /api/agent/sort/proposals/{id}/accept:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_accept
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptOut'
+        '400': {}
+        '404': {}
+        '409': {}
+      x-agent:
+        destructive: true
+        dry_run: default true; send false to apply
+        example:
+          change:
+            action: rename
+            changed: true
+            dry_run: true
+            hint: nothing changed yet; send dry_run false to apply
+            id: null
+            plan:
+            - rename dotfiles to dots
+            - the folder keeps its path
+            summary: renamed to dots
+            topic_id: 12
+          dry_run: true
+          proposal_id: 9
+          state: pending
+        what: apply a pending proposal, optionally with an edited action or target; recorded for undo
+        when: after reading the topic, when the proposal is right or fixable by an edit
+  /api/agent/sort/proposals/{id}/refuse:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_refuse
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefuseIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalView'
+        '404': {}
+        '409': {}
+      x-agent:
+        destructive: false
+        example:
+          action: archive
+          created: 1764592000000
+          id: 9
+          reason: done for 60 days
+          run_id: 3
+          state: refused
+          target: null
+          topic: kitty
+          topic_id: 5
+        what: refuse a pending proposal with a reason
+        when: the proposal is wrong
+  /api/agent/sort/propose:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_propose
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposeIn'
+        required: true
+      responses:
+        '200':
+          description: 'dry run: {dry_run, inputs}; real: {dry_run, run}'
+        '409':
+          description: a run is still running
+      x-agent:
+        destructive: true
+        dry_run: default true; send false to apply
+        example:
+          dry_run: true
+          hint: nothing started; send dry_run false to start a sort run over these topics
+          inputs: 70
+        what: start a sort run over all topics (one model worker); the dry run answers the input count
+        when: topics are unsorted and rom wants a sort
+  /api/agent/sort/runs:
+    get:
+      tags:
+      - agent
+      operationId: agent_sort_runs
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RunRow'
+      x-agent:
+        destructive: false
+        example:
+        - created: 1764592000000
+          finished: null
+          folders: 70
+          id: 3
+          kind: full
+          state: running
+          topic_id: 70
+        what: recent sort runs
+        when: to wait for a run to finish
+  /api/agent/topics:
+    get:
+      tags:
+      - agent
+      operationId: agent_topics_list
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentTopic'
+        '401': {}
+        '403': {}
+      x-agent:
+        destructive: false
+        example:
+        - id: 12
+          kind: area
+          name: dotfiles
+          open_items: 2
+          state: active
+          threads:
+          - id: 12
+            state: active
+            title: dotfiles
+          updated: 1764592000000
+        what: list topics with kind, state, threads and open item counts
+        when: to find a topic or see what exists; filter by q (name part) or state
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicOut'
+        '400': {}
+        '403': {}
+      x-agent:
+        destructive: false
+        example:
+          changed: true
+          topic:
+            id: 12
+            kind: area
+            name: dotfiles
+            open_items: 2
+            state: active
+            threads:
+            - id: 12
+              state: active
+              title: dotfiles
+            updated: 1764592000000
+        what: create a topic of kind area or task; an existing name answers changed false
+        when: a new subject has no topic yet
+  /api/agent/topics/{reference}:
+    get:
+      tags:
+      - agent
+      operationId: agent_topics_get
+      parameters:
+      - name: reference
+        in: path
+        description: topic id or exact name
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentTopic'
+        '404': {}
+        '409':
+          description: ambiguous name, candidates listed
+      x-agent:
+        destructive: false
+        example:
+          id: 12
+          kind: area
+          name: dotfiles
+          open_items: 2
+          state: active
+          threads:
+          - id: 12
+            state: active
+            title: dotfiles
+          updated: 1764592000000
+        what: 'one topic: threads, open item count, last line'
+        when: before changing a topic, to read what it is
+  /api/agent/topics/{reference}/archive:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_archive
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DryRunIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '404': {}
+      x-agent:
+        destructive: true
+        dry_run: default true; send false to apply
+        example:
+          action: archive
+          changed: true
+          dry_run: true
+          hint: nothing changed yet; send dry_run false to apply
+          id: null
+          plan:
+          - archive the topic, stop its workers, release its slot
+          summary: archived
+          topic_id: 12
+        what: 'archive a topic: stops its workers, keeps files and history searchable'
+        when: the work is finished and not needed again
+  /api/agent/topics/{reference}/merge:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_merge
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MergeIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400': {}
+        '404': {}
+        '409':
+          description: busy worker, name clash or ambiguous name
+      x-agent:
+        destructive: true
+        dry_run: default true; send false to apply
+        example:
+          action: merge_into
+          changed: true
+          dry_run: true
+          hint: nothing changed yet; send dry_run false to apply
+          id: null
+          plan:
+          - merge 40 event(s) of dots-old and dotfiles by time into thread 12
+          - move 1 item(s) to dotfiles
+          - archive the source topic
+          summary: conversation merged into dotfiles
+          topic_id: 13
+        what: merge the conversation, items and in/out/work/pending files of a topic into another (files go under from-<id>/), then archive it
+        when: two topics are the same work
+  /api/agent/topics/{reference}/move:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_move_under
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400':
+          description: target is not an area
+        '409': {}
+      x-agent:
+        destructive: true
+        dry_run: default true; send false to apply
+        example:
+          action: rename
+          changed: true
+          dry_run: true
+          hint: nothing changed yet; send dry_run false to apply
+          id: null
+          plan:
+          - rename dotfiles to dots
+          - the folder keeps its path
+          summary: renamed to dots
+          topic_id: 12
+        what: move a topic's threads, items and files under an area topic, then archive the source
+        when: a topic is a piece of work inside an area
+  /api/agent/topics/{reference}/rename:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_rename
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400': {}
+        '409': {}
+      x-agent:
+        destructive: true
+        dry_run: default true; send false to apply
+        example:
+          action: rename
+          changed: true
+          dry_run: true
+          hint: nothing changed yet; send dry_run false to apply
+          id: null
+          plan:
+          - rename dotfiles to dots
+          - the folder keeps its path
+          summary: renamed to dots
+          topic_id: 12
+        what: rename a topic; its folder keeps its path
+        when: the name is misleading
+  /api/agent/undo/{id}:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_undo
+      parameters:
+      - name: id
+        in: path
+        description: sort_applied id from a change answer or GET /api/agent/sort/applied
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UndoIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UndoOut'
+        '404': {}
+        '409':
+          description: a later change depends on it, or it was undone
+      x-agent:
+        destructive: true
+        dry_run: default true; send false to apply
+        example:
+          applied_id: 4
+          changes:
+          - rename dots back to dotfiles
+          dry_run: true
+          hint: nothing changed yet; send dry_run false to undo
+          undone: false
+        what: 'undo an applied change: names, kinds, archive state, threads, items, events and moved files go back'
+        when: a change was wrong; refused (409) while a later change on the same topic stands
+  /api/agent/writes:
+    get:
+      tags:
+      - agent
+      operationId: agent_writes_list
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WriteRow'
+      x-agent:
+        destructive: false
+        example:
+        - applied_id: 4
+          id: 1
+          key_name: phase-b
+          route: POST /api/agent/topics/{reference}/rename
+          status: 200
+          summary: 'rename dotfiles (12): renamed to dots'
+          ts: 1764592000000
+        what: the log of agent writes (time, key, route, status, summary)
+        when: to report what agents did
+components:
+  schemas:
+    AcceptIn:
+      type: object
+      properties:
+        action:
+          type:
+          - string
+          - 'null'
+        dry_run:
+          type: boolean
+        target:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    AcceptOut:
+      type: object
+      required:
+      - dry_run
+      - proposal_id
+      - state
+      - change
+      properties:
+        change:
+          $ref: '#/components/schemas/ChangeOut'
+        dry_run:
+          type: boolean
+        proposal_id:
+          type: integer
+          format: int64
+        state:
+          type: string
+    AgentItem:
+      type: object
+      required:
+      - id
+      - kind
+      - short
+      - text
+      - state
+      - blocking
+      - created
+      properties:
+        blocking:
+          type: boolean
+        closed_line:
+          type:
+          - string
+          - 'null'
+        created:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        short:
+          type: string
+        state:
+          type: string
+        text:
+          type: string
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    AgentThread:
+      type: object
+      required:
+      - id
+      - title
+      - state
+      properties:
+        id:
+          type: integer
+          format: int64
+        state:
+          type: string
+        title:
+          type: string
+    AgentTopic:
+      type: object
+      required:
+      - id
+      - name
+      - kind
+      - state
+      - updated
+      - open_items
+      - threads
+      properties:
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        last_line:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+        open_items:
+          type: integer
+          format: int64
+        state:
+          type: string
+        threads:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentThread'
+        updated:
+          type: integer
+          format: int64
+    AppliedView:
+      type: object
+      required:
+      - id
+      - action
+      - actor
+      - applied
+      - summary
+      properties:
+        action:
+          type: string
+        actor:
+          type: string
+        applied:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        proposal_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        summary:
+          type: string
+        target:
+          type:
+          - string
+          - 'null'
+        topic:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        undone:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    ChangeOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      - action
+      - topic_id
+      - summary
+      - plan
+      properties:
+        action:
+          type: string
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        hint:
+          type:
+          - string
+          - 'null'
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        plan:
+          type: array
+          items:
+            type: string
+        summary:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
+    CloseIn:
+      type: object
+      properties:
+        note:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    CreateIn:
+      type: object
+      required:
+      - name
+      - kind
+      properties:
+        kind:
+          type: string
+        name:
+          type: string
+        state:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    CreateItemIn:
+      type: object
+      required:
+      - topic
+      - kind
+      - text
+      properties:
+        kind:
+          type: string
+        text:
+          type: string
+        topic:
+          type: string
+      additionalProperties: false
+    DryRunIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
+    ItemOut:
+      type: object
+      required:
+      - changed
+      - item
+      properties:
+        changed:
+          type: boolean
+        item:
+          $ref: '#/components/schemas/AgentItem'
+    MergeIn:
+      type: object
+      required:
+      - into
+      properties:
+        dry_run:
+          type: boolean
+        into:
+          type: string
+      additionalProperties: false
+    MoveIn:
+      type: object
+      required:
+      - area
+      properties:
+        area:
+          type: string
+        dry_run:
+          type: boolean
+      additionalProperties: false
+    ProposalRow:
+      type: object
+      required:
+      - id
+      - run_id
+      - topic_id
+      - action
+      - reason
+      - state
+      - created
+      properties:
+        action:
+          type: string
+        applied_note:
+          type:
+          - string
+          - 'null'
+        created:
+          type: integer
+          format: int64
+        decided:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: integer
+          format: int64
+        reason:
+          type: string
+        run_id:
+          type: integer
+          format: int64
+        state:
+          type: string
+        target:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type: integer
+          format: int64
+    ProposalView:
+      allOf:
+      - $ref: '#/components/schemas/ProposalRow'
+      - type: object
+        required:
+        - topic
+        properties:
+          topic:
+            type: string
+    ProposeIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
+    RefuseIn:
+      type: object
+      properties:
+        reason:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    RenameIn:
+      type: object
+      required:
+      - name
+      properties:
+        dry_run:
+          type: boolean
+        name:
+          type: string
+      additionalProperties: false
+    ReopenIn:
+      type: object
+      additionalProperties: false
+    RunRow:
+      type: object
+      required:
+      - id
+      - state
+      - folders
+      - created
+      - kind
+      properties:
+        created:
+          type: integer
+          format: int64
+        finished:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        folders:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        state:
+          type: string
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    TopicOut:
+      type: object
+      required:
+      - changed
+      - topic
+      properties:
+        changed:
+          type: boolean
+        topic:
+          $ref: '#/components/schemas/AgentTopic'
+    UndoIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
+    UndoOut:
+      type: object
+      required:
+      - applied_id
+      - dry_run
+      - undone
+      - changes
+      properties:
+        applied_id:
+          type: integer
+          format: int64
+        changes:
+          type: array
+          items:
+            type: string
+        dry_run:
+          type: boolean
+        hint:
+          type:
+          - string
+          - 'null'
+        undone:
+          type: boolean
+    WriteRow:
+      type: object
+      required:
+      - id
+      - ts
+      - key_name
+      - route
+      - status
+      - summary
+      properties:
+        applied_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: integer
+          format: int64
+        key_name:
+          type: string
+        route:
+          type: string
+        status:
+          type: integer
+          format: int64
+        summary:
+          type: string
+        ts:
+          type: integer
+          format: int64
+x-workflows:
+- name: auto-sort
+  steps:
+  - GET /api/agent/sort/proposals?state=pending
+  - 'for each: GET /api/agent/topics/{topic_id} and read it; never accept on the proposal text alone'
+  - POST /api/agent/sort/proposals/{id}/accept with dry_run true (add action or target to edit); show the plan
+  - same call with dry_run false, or POST .../refuse with a reason
+  - 'finish with one POST /api/agent/items kind later in the General topic: ''Auto-sort applied N changes (ids ...); undo in Sort > Applied'''
+- name: undo
+  steps:
+  - GET /api/agent/sort/applied to find the id (undone is null)
+  - POST /api/agent/undo/{id} with dry_run true and show the changes
+  - same call with dry_run false; on 409 undo the later change first or stop
+- name: sort-run
+  steps:
+  - POST /api/agent/sort/propose with dry_run true (the input count), then dry_run false
+  - poll GET /api/agent/sort/runs until the run is done
+  - continue with auto-sort

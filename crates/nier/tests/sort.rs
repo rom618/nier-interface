@@ -94,7 +94,7 @@ async fn proposals_are_recorded_validated_listed_and_the_run_ends_with_done() {
 }
 
 #[tokio::test]
-async fn accepting_applies_kind_thread_move_archive_and_records_a_folder_follow_up() {
+async fn accepting_applies_kind_thread_move_and_archive_without_by_hand_follow_ups() {
     let env = fixture().await;
     let (_, thread) = start(&env).await;
     let (_, topics) = env.call("GET", "/api/topics", None).await;
@@ -123,7 +123,7 @@ async fn accepting_applies_kind_thread_move_archive_and_records_a_folder_follow_
     let (_, hits) = env.call("GET", "/api/search?q=secret", None).await;
     assert_eq!(hits[0]["topic_id"], dot);
     let (_, items) = env.call("GET", &format!("/api/items?topic={dot}"), None).await;
-    assert!(items[0]["text"].as_str().unwrap().contains("by hand"));
+    assert!(items.as_array().unwrap().is_empty());
 
     env.call("POST", &format!("/api/sort/proposals/{}/accept", id_of("gamma")), None).await;
     let (_, topics) = env.call("GET", "/api/topics", None).await;

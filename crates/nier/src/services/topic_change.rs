@@ -1,0 +1,629 @@
+use crate::AppState;
+use crate::db::agent::{self as aq, AppliedRow};
+use crate::db::now_ms;
+use crate::db::sort::{self as sq, EventSnap, ThreadSnap};
+use crate::db::topics::{self as tq, TopicRow};
+use crate::error::{ServiceError, ServiceResult};
+use crate::services::{topics, workers};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use utoipa::ToSchema;
+
+pub const MOVE_DIRS: [&str; 4] = ["in", "out", "work", "pending"];
+pub const MAX_APPLIED_LIST: i64 = 500;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    Rename(String),
+    Kind(String),
+    Archive,
+    Unarchive,
+    ThreadOf(i64),
+    MergeInto(i64),
+}
+
+impl Change {
+    pub fn action(&self) -> &'static str {
+        match self {
+            Change::Rename(_) => "rename",
+            Change::Kind(_) => "kind",
+            Change::Archive => "archive",
+            Change::Unarchive => "unarchive",
+            Change::ThreadOf(_) => "thread_of",
+            Change::MergeInto(_) => "merge_into",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct ChangeOut {
+    pub id: Option<i64>,
+    pub dry_run: bool,
+    pub changed: bool,
+    pub action: String,
+    pub topic_id: i64,
+    pub summary: String,
+    pub plan: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct UndoOut {
+    pub applied_id: i64,
+    pub dry_run: bool,
+    pub undone: bool,
+    pub changes: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct AppliedView {
+    pub id: i64,
+    pub proposal_id: Option<i64>,
+    pub action: String,
+    pub topic_id: Option<i64>,
+    pub topic: Option<String>,
+    pub target: Option<String>,
+    pub actor: String,
+    pub applied: i64,
+    pub undone: Option<i64>,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct FileMove {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Before {
+    topic_name: String,
+    topic_kind: String,
+    topic_state: String,
+    threads: Vec<ThreadSnap>,
+    items: Vec<i64>,
+    events: Vec<EventSnap>,
+    into_topic: Option<i64>,
+    into_thread: Option<i64>,
+    files: Vec<FileMove>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct After {
+    summary: String,
+    touched: Vec<i64>,
+    name: Option<String>,
+    kind: Option<String>,
+}
+
+fn busy(state: &AppState, thread_id: i64) -> bool {
+    state.workers.get(thread_id).is_some_and(|r| {
+        let s = r.status.lock().unwrap();
+        s.working || !s.open_tools.is_empty() || s.stopping
+    })
+}
+
+async fn ensure_idle(state: &AppState, topic_id: i64) -> ServiceResult<()> {
+    let threads = tq::threads_of_topic(&state.pool, topic_id).await?;
+    if threads.iter().any(|t| busy(state, t.id)) {
+        return Err(ServiceError::Conflict("a worker of that topic is busy; try again when it is idle".into()));
+    }
+    Ok(())
+}
+
+async fn quiesce(state: &AppState, topic_id: i64) -> ServiceResult<Vec<i64>> {
+    ensure_idle(state, topic_id).await?;
+    let threads = tq::threads_of_topic(&state.pool, topic_id).await?;
+    for t in &threads {
+        workers::retire_thread(state, t.id).await;
+        if state.workers.get(t.id).is_some() {
+            return Err(ServiceError::Conflict("a worker of that topic could not be stopped".into()));
+        }
+    }
+    Ok(threads.iter().map(|t| t.id).collect())
+}
+
+pub fn plan_file_moves(src: &Path, dst: &Path, source_id: i64) -> ServiceResult<Vec<FileMove>> {
+    let mut out = Vec::new();
+    if src == dst {
+        return Ok(out);
+    }
+    for dir in MOVE_DIRS {
+        let sdir = src.join(dir);
+        if !std::fs::symlink_metadata(&sdir).is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        let Ok(rd) = std::fs::read_dir(&sdir) else { continue };
+        let mut names: Vec<std::ffi::OsString> = rd.filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
+        names.sort();
+        let target_dir = dst.join(dir).join(format!("from-{source_id}"));
+        for name in names {
+            let to = target_dir.join(&name);
+            if std::fs::symlink_metadata(&to).is_ok() {
+                return Err(ServiceError::Conflict(format!("{dir}/from-{source_id}/ already holds an entry with the same name in the target folder")));
+            }
+            out.push(FileMove { from: sdir.join(&name).to_string_lossy().into_owned(), to: to.to_string_lossy().into_owned() });
+        }
+    }
+    Ok(out)
+}
+
+fn file_plan_lines(moves: &[FileMove], source_id: i64) -> Vec<String> {
+    MOVE_DIRS
+        .iter()
+        .filter_map(|dir| {
+            let n = moves.iter().filter(|m| Path::new(&m.from).parent().and_then(|p| p.file_name()).is_some_and(|f| f == *dir)).count();
+            (n > 0).then(|| format!("move {n} entries of {dir}/ into the target's {dir}/from-{source_id}/"))
+        })
+        .collect()
+}
+
+fn do_moves(moves: &[FileMove]) -> ServiceResult<()> {
+    let mut done: Vec<&FileMove> = Vec::new();
+    for m in moves {
+        let step = (|| -> std::io::Result<()> {
+            if let Some(parent) = Path::new(&m.to).parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::rename(&m.from, &m.to)
+        })();
+        if let Err(e) = step {
+            for d in done.iter().rev() {
+                let _ = std::fs::rename(&d.to, &d.from);
+            }
+            return Err(ServiceError::Internal(format!("moving files failed: {e}")));
+        }
+        done.push(m);
+    }
+    Ok(())
+}
+
+fn revert_moves(moves: &[FileMove]) {
+    for m in moves.iter().rev() {
+        let _ = std::fs::rename(&m.to, &m.from);
+    }
+}
+
+fn check_moves_back(moves: &[FileMove]) -> ServiceResult<Vec<&FileMove>> {
+    let mut todo = Vec::new();
+    for m in moves {
+        let to_here = std::fs::symlink_metadata(&m.to).is_ok();
+        let from_here = std::fs::symlink_metadata(&m.from).is_ok();
+        match (to_here, from_here) {
+            (true, false) => todo.push(m),
+            (false, true) => {}
+            (true, true) => return Err(ServiceError::Conflict("a moved entry exists in both places; resolve it by hand before undoing".into())),
+            (false, false) => return Err(ServiceError::Conflict("a moved entry is missing; undo refused".into())),
+        }
+    }
+    Ok(todo)
+}
+
+fn move_back(todo: &[&FileMove]) -> ServiceResult<()> {
+    let mut parents = HashSet::new();
+    for m in todo {
+        if let Some(parent) = Path::new(&m.from).parent() {
+            std::fs::create_dir_all(parent).map_err(|e| ServiceError::Internal(format!("moving files back failed: {e}")))?;
+        }
+        std::fs::rename(&m.to, &m.from).map_err(|e| ServiceError::Internal(format!("moving files back failed: {e}")))?;
+        if let Some(p) = Path::new(&m.to).parent() {
+            parents.insert(p.to_path_buf());
+        }
+    }
+    for p in parents {
+        let _ = std::fs::remove_dir(p);
+    }
+    Ok(())
+}
+
+fn out(topic: &TopicRow, change: &Change, dry_run: bool, id: Option<i64>, changed: bool, summary: String, plan: Vec<String>) -> ChangeOut {
+    let hint = match (dry_run, id) {
+        (true, _) if changed => Some("nothing changed yet; send dry_run false to apply".to_string()),
+        (false, Some(id)) => Some(format!("undo with POST /api/agent/undo/{id} (dry_run false to apply)")),
+        _ => None,
+    };
+    ChangeOut { id, dry_run, changed, action: change.action().into(), topic_id: topic.id, summary, plan, hint }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn record(state: &AppState, topic: &TopicRow, change: &Change, target: Option<&str>, before: &Before, after: &After, actor: &str, proposal_id: Option<i64>) -> ServiceResult<i64> {
+    let before_json = serde_json::to_string(before).map_err(|e| ServiceError::Internal(e.to_string()))?;
+    let after_json = serde_json::to_string(after).map_err(|e| ServiceError::Internal(e.to_string()))?;
+    Ok(aq::insert_applied(&state.pool, proposal_id, change.action(), Some(topic.id), target, &before_json, &after_json, actor, now_ms()).await?)
+}
+
+fn base_before(topic: &TopicRow) -> Before {
+    Before { topic_name: topic.name.clone(), topic_kind: topic.kind.clone(), topic_state: topic.state.clone(), ..Default::default() }
+}
+
+pub async fn apply(state: &AppState, topic_id: i64, change: Change, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
+    let topic = tq::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    match change.clone() {
+        Change::Rename(name) => rename(state, &topic, &change, &name, actor, proposal_id, dry_run).await,
+        Change::Kind(kind) => set_kind(state, &topic, &change, &kind, actor, proposal_id, dry_run).await,
+        Change::Archive => archive(state, &topic, &change, true, actor, proposal_id, dry_run).await,
+        Change::Unarchive => archive(state, &topic, &change, false, actor, proposal_id, dry_run).await,
+        Change::ThreadOf(area) => thread_of(state, &topic, &change, area, actor, proposal_id, dry_run).await,
+        Change::MergeInto(into) => merge_into(state, &topic, &change, into, actor, proposal_id, dry_run).await,
+    }
+}
+
+async fn rename(state: &AppState, topic: &TopicRow, change: &Change, name: &str, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
+    let new = topics::valid_name(name)?;
+    if new == topic.name {
+        return Ok(out(topic, change, dry_run, None, false, format!("name is already {new}"), vec![]));
+    }
+    if tq::get_topic_by_name(&state.pool, &new).await?.is_some() {
+        return Err(ServiceError::Conflict("a topic with that name exists".into()));
+    }
+    let summary = format!("renamed to {new}");
+    let plan = vec![format!("rename {} to {new}", topic.name), "the folder keeps its path".into()];
+    if dry_run {
+        return Ok(out(topic, change, true, None, true, summary, plan));
+    }
+    tq::rename(&state.pool, topic.id, &new, now_ms()).await?;
+    let after = After { summary: summary.clone(), touched: vec![topic.id], name: Some(new.clone()), kind: None };
+    let id = record(state, topic, change, Some(&new), &base_before(topic), &after, actor, proposal_id).await?;
+    Ok(out(topic, change, false, Some(id), true, summary, plan))
+}
+
+async fn set_kind(state: &AppState, topic: &TopicRow, change: &Change, kind: &str, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
+    if !matches!(kind, "area" | "task") {
+        return Err(ServiceError::BadRequest("kind must be area or task".into()));
+    }
+    if topic.kind == "general" {
+        return Err(ServiceError::BadRequest("the general topic keeps its kind".into()));
+    }
+    if topic.kind == kind {
+        return Ok(out(topic, change, dry_run, None, false, format!("kind is already {kind}"), vec![]));
+    }
+    let summary = format!("kind set to {kind}");
+    let plan = vec![format!("change kind from {} to {kind}", topic.kind)];
+    if dry_run {
+        return Ok(out(topic, change, true, None, true, summary, plan));
+    }
+    tq::set_kind(&state.pool, topic.id, kind, now_ms()).await?;
+    let after = After { summary: summary.clone(), touched: vec![topic.id], name: None, kind: Some(kind.into()) };
+    let id = record(state, topic, change, Some(kind), &base_before(topic), &after, actor, proposal_id).await?;
+    Ok(out(topic, change, false, Some(id), true, summary, plan))
+}
+
+async fn archive(state: &AppState, topic: &TopicRow, change: &Change, archived: bool, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
+    let is_archived = topic.state == "archived";
+    if is_archived == archived {
+        let word = if archived { "archived" } else { "not archived" };
+        return Ok(out(topic, change, dry_run, None, false, format!("topic is already {word}"), vec![]));
+    }
+    let summary = if archived { "archived" } else { "unarchived" }.to_string();
+    let plan = if archived { vec!["archive the topic, stop its workers, release its slot".to_string()] } else { vec!["make the topic active again".to_string()] };
+    if dry_run {
+        return Ok(out(topic, change, true, None, true, summary, plan));
+    }
+    topics::set_topic_archived(state, topic.id, archived).await?;
+    let after = After { summary: summary.clone(), touched: vec![topic.id], name: None, kind: None };
+    let id = record(state, topic, change, None, &base_before(topic), &after, actor, proposal_id).await?;
+    Ok(out(topic, change, false, Some(id), true, summary, plan))
+}
+
+async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id: i64, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
+    let area = tq::get_topic(&state.pool, area_id).await?.ok_or(ServiceError::NotFound)?;
+    if area.id == topic.id || area.kind != "area" {
+        return Err(ServiceError::BadRequest("the target must be another topic of kind area; accept its area proposal first".into()));
+    }
+    ensure_idle(state, topic.id).await?;
+    let threads = sq::thread_snaps(&state.pool, topic.id).await?;
+    let items = sq::item_ids_of_topic(&state.pool, topic.id).await?;
+    let files = plan_file_moves(Path::new(&topic.folder), Path::new(&area.folder), topic.id)?;
+    let summary = format!("threads moved under {}", area.name);
+    let mut plan = vec![format!("move {} thread(s) and {} item(s) of {} under {}", threads.len(), items.len(), topic.name, area.name), "archive the source topic".to_string()];
+    plan.extend(file_plan_lines(&files, topic.id));
+    if dry_run {
+        return Ok(out(topic, change, true, None, true, summary, plan));
+    }
+    quiesce(state, topic.id).await?;
+    let before = Before { threads, items, files: files.clone(), into_topic: Some(area.id), ..base_before(topic) };
+    do_moves(&files)?;
+    let db = async {
+        sq::move_threads(&state.pool, topic.id, area.id).await?;
+        topics::set_topic_archived(state, topic.id, true).await?;
+        ServiceResult::Ok(())
+    }
+    .await;
+    if let Err(e) = db {
+        revert_moves(&files);
+        return Err(e);
+    }
+    let after = After { summary: summary.clone(), touched: vec![topic.id, area.id], name: None, kind: None };
+    let id = record(state, topic, change, Some(&area.name), &before, &after, actor, proposal_id).await?;
+    Ok(out(topic, change, false, Some(id), true, summary, plan))
+}
+
+async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id: i64, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
+    let into = tq::get_topic(&state.pool, into_id).await?.ok_or(ServiceError::NotFound)?;
+    if into.id == topic.id {
+        return Err(ServiceError::BadRequest("a topic cannot merge into itself".into()));
+    }
+    ensure_idle(state, topic.id).await?;
+    ensure_idle(state, into.id).await?;
+    let from_threads = sq::thread_snaps(&state.pool, topic.id).await?;
+    let into_thread = tq::threads_of_topic(&state.pool, into.id).await?.iter().map(|t| t.id).min().ok_or_else(|| ServiceError::BadRequest("the target topic has no thread".into()))?;
+    let from_ids: Vec<i64> = from_threads.iter().map(|t| t.id).collect();
+    let mut all_ids = from_ids.clone();
+    all_ids.push(into_thread);
+    let items = sq::item_ids_of_topic(&state.pool, topic.id).await?;
+    let files = plan_file_moves(Path::new(&topic.folder), Path::new(&into.folder), topic.id)?;
+    let summary = format!("conversation merged into {}", into.name);
+    let events = sq::count_events(&state.pool, &all_ids).await?;
+    let mut plan = vec![format!("merge {events} event(s) of {} and {} by time into thread {into_thread}", topic.name, into.name), format!("move {} item(s) to {}", items.len(), into.name), "archive the source topic".to_string()];
+    plan.extend(file_plan_lines(&files, topic.id));
+    if dry_run {
+        return Ok(out(topic, change, true, None, true, summary, plan));
+    }
+    quiesce(state, topic.id).await?;
+    quiesce(state, into.id).await?;
+    let event_snaps = sq::event_snaps(&state.pool, &all_ids).await?;
+    let before = Before { threads: from_threads, items, events: event_snaps, into_topic: Some(into.id), into_thread: Some(into_thread), files: files.clone(), ..base_before(topic) };
+    do_moves(&files)?;
+    let db = async {
+        sq::merge_threads(&state.pool, &from_ids, into_thread, into.id).await?;
+        sq::move_items(&state.pool, topic.id, into.id).await?;
+        topics::set_topic_archived(state, topic.id, true).await?;
+        ServiceResult::Ok(())
+    }
+    .await;
+    if let Err(e) = db {
+        revert_moves(&files);
+        return Err(e);
+    }
+    let after = After { summary: summary.clone(), touched: vec![topic.id, into.id], name: None, kind: None };
+    let id = record(state, topic, change, Some(&into.name), &before, &after, actor, proposal_id).await?;
+    Ok(out(topic, change, false, Some(id), true, summary, plan))
+}
+
+fn parse<T: for<'de> Deserialize<'de>>(json: &str) -> ServiceResult<T> {
+    serde_json::from_str(json).map_err(|e| ServiceError::Internal(format!("applied record unreadable: {e}")))
+}
+
+async fn ensure_nothing_stands_after(state: &AppState, row: &AppliedRow, touched: &[i64]) -> ServiceResult<()> {
+    for later in aq::standing_after(&state.pool, row.id).await? {
+        let theirs: After = parse(&later.after_json)?;
+        if theirs.touched.iter().any(|t| touched.contains(t)) {
+            return Err(ServiceError::Conflict(format!("change {} on the same topic stands; undo it first", later.id)));
+        }
+    }
+    Ok(())
+}
+
+pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceResult<UndoOut> {
+    let row = aq::get_applied(&state.pool, applied_id).await?.ok_or(ServiceError::NotFound)?;
+    if row.undone.is_some() {
+        return Err(ServiceError::Conflict("already undone".into()));
+    }
+    let after: After = parse(&row.after_json)?;
+    ensure_nothing_stands_after(state, &row, &after.touched).await?;
+    let before: Before = parse(&row.before_json)?;
+    let topic_id = row.topic_id.ok_or_else(|| ServiceError::Internal("applied record has no topic".into()))?;
+    let topic = tq::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let mut changes = Vec::new();
+    match row.action.as_str() {
+        "rename" => {
+            if Some(&topic.name) != after.name.as_ref() {
+                return Err(ServiceError::Conflict("the topic was renamed since; undo refused".into()));
+            }
+            if tq::get_topic_by_name(&state.pool, &before.topic_name).await?.is_some() {
+                return Err(ServiceError::Conflict("another topic now has the old name".into()));
+            }
+            changes.push(format!("rename {} back to {}", topic.name, before.topic_name));
+            if !dry_run {
+                tq::rename(&state.pool, topic.id, &before.topic_name, now_ms()).await?;
+            }
+        }
+        "kind" => {
+            if Some(&topic.kind) != after.kind.as_ref() {
+                return Err(ServiceError::Conflict("the kind was changed since; undo refused".into()));
+            }
+            changes.push(format!("set kind back to {}", before.topic_kind));
+            if !dry_run {
+                tq::set_kind(&state.pool, topic.id, &before.topic_kind, now_ms()).await?;
+            }
+        }
+        "archive" => {
+            if topic.state != "archived" {
+                return Err(ServiceError::Conflict("the topic is no longer archived; undo refused".into()));
+            }
+            changes.push(format!("set the topic state back to {}", before.topic_state));
+            if !dry_run {
+                tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
+            }
+        }
+        "unarchive" => {
+            if topic.state == "archived" {
+                return Err(ServiceError::Conflict("the topic is archived again; undo refused".into()));
+            }
+            changes.push("archive the topic again".to_string());
+            if !dry_run {
+                topics::set_topic_archived(state, topic.id, true).await?;
+            }
+        }
+        "thread_of" => undo_thread_of(state, &topic, &before, dry_run, &mut changes).await?,
+        "merge_into" => undo_merge(state, &topic, &before, dry_run, &mut changes).await?,
+        other => return Err(ServiceError::Internal(format!("unknown applied action {other}"))),
+    }
+    if !dry_run {
+        aq::mark_undone(&state.pool, applied_id, now_ms()).await?;
+    }
+    let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());
+    Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes, hint })
+}
+
+async fn undo_thread_of(state: &AppState, topic: &TopicRow, before: &Before, dry_run: bool, changes: &mut Vec<String>) -> ServiceResult<()> {
+    let todo = check_moves_back(&before.files)?;
+    for t in &before.threads {
+        if busy(state, t.id) {
+            return Err(ServiceError::Conflict("a worker of a moved thread is busy; try again when it is idle".into()));
+        }
+    }
+    changes.push(format!("move {} thread(s) and {} item(s) back to {}", before.threads.len(), before.items.len(), topic.name));
+    changes.push(format!("set the topic state back to {}", before.topic_state));
+    if !todo.is_empty() {
+        changes.push(format!("move {} file entries back", todo.len()));
+    }
+    if dry_run {
+        return Ok(());
+    }
+    for t in &before.threads {
+        workers::retire_thread(state, t.id).await;
+    }
+    sq::restore_threads(&state.pool, &before.threads).await?;
+    sq::restore_items(&state.pool, &before.items, topic.id).await?;
+    tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
+    move_back(&todo)
+}
+
+async fn undo_merge(state: &AppState, topic: &TopicRow, before: &Before, dry_run: bool, changes: &mut Vec<String>) -> ServiceResult<()> {
+    let (Some(into_topic), Some(into_thread)) = (before.into_topic, before.into_thread) else {
+        return Err(ServiceError::Internal("merge record has no target".into()));
+    };
+    let known: HashSet<i64> = before.events.iter().map(|e| e.id).collect();
+    if sq::event_snaps(&state.pool, &[into_thread]).await?.iter().any(|e| !known.contains(&e.id)) {
+        return Err(ServiceError::Conflict("the target topic has new messages since the merge; undo refused".into()));
+    }
+    let todo = check_moves_back(&before.files)?;
+    ensure_idle(state, into_topic).await?;
+    for t in &before.threads {
+        if busy(state, t.id) {
+            return Err(ServiceError::Conflict("a worker of a merged thread is busy; try again when it is idle".into()));
+        }
+    }
+    changes.push(format!("move {} event(s) back to their threads in original order", before.events.len()));
+    changes.push(format!("move {} item(s) back to {}", before.items.len(), topic.name));
+    changes.push(format!("set the topic state back to {}", before.topic_state));
+    if !todo.is_empty() {
+        changes.push(format!("move {} file entries back", todo.len()));
+    }
+    if dry_run {
+        return Ok(());
+    }
+    quiesce(state, into_topic).await?;
+    for t in &before.threads {
+        workers::retire_thread(state, t.id).await;
+    }
+    let mut topic_of_thread: HashMap<i64, i64> = before.threads.iter().map(|t| (t.id, t.topic_id)).collect();
+    topic_of_thread.insert(into_thread, into_topic);
+    sq::restore_events(&state.pool, &before.events, &topic_of_thread).await?;
+    sq::restore_threads(&state.pool, &before.threads).await?;
+    sq::restore_items(&state.pool, &before.items, topic.id).await?;
+    tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
+    move_back(&todo)
+}
+
+pub async fn list_applied(state: &AppState, limit: Option<i64>) -> ServiceResult<Vec<AppliedView>> {
+    let names: HashMap<i64, String> = tq::list_topics(&state.pool).await?.into_iter().map(|t| (t.id, t.name)).collect();
+    let rows = aq::list_applied(&state.pool, limit.unwrap_or(100).clamp(1, MAX_APPLIED_LIST)).await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let summary = serde_json::from_str::<After>(&r.after_json).map(|a| a.summary).unwrap_or_default();
+            AppliedView { topic: r.topic_id.and_then(|t| names.get(&t).cloned()), id: r.id, proposal_id: r.proposal_id, action: r.action, topic_id: r.topic_id, target: r.target, actor: r.actor, applied: r.applied, undone: r.undone, summary }
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(p: &Path, text: &str) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    #[test]
+    fn actions_are_named() {
+        assert_eq!(Change::Rename("x".into()).action(), "rename");
+        assert_eq!(Change::MergeInto(1).action(), "merge_into");
+        assert_eq!(Change::ThreadOf(1).action(), "thread_of");
+    }
+
+    #[test]
+    fn file_plan_covers_the_four_dirs_and_leaves_handoffs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        write(&src.join("in/a.txt"), "a");
+        write(&src.join("out/b.txt"), "b");
+        write(&src.join("out/c.txt"), "c");
+        write(&src.join("work/w/d.txt"), "d");
+        write(&src.join("handoffs/h.md"), "h");
+        write(&src.join("tmp/t.txt"), "t");
+        std::fs::create_dir_all(src.join("pending")).unwrap();
+        let moves = plan_file_moves(&src, &dst, 7).unwrap();
+        assert_eq!(moves.len(), 4);
+        assert!(moves.iter().all(|m| m.to.contains("/from-7/")));
+        assert!(!moves.iter().any(|m| {
+            let rel = Path::new(&m.from).strip_prefix(&src).unwrap();
+            rel.starts_with("handoffs") || rel.starts_with("tmp")
+        }));
+        let lines = file_plan_lines(&moves, 7);
+        assert_eq!(lines.len(), 3);
+        assert!(lines[1].contains("2 entries of out/"));
+    }
+
+    #[test]
+    fn file_plan_refuses_a_name_clash_and_ignores_the_same_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        write(&src.join("in/a.txt"), "a");
+        write(&dst.join("in/from-3/a.txt"), "x");
+        assert!(plan_file_moves(&src, &dst, 3).is_err());
+        assert!(plan_file_moves(&src, &src, 3).unwrap().is_empty());
+    }
+
+    #[test]
+    fn moves_and_moving_back_roundtrip_and_clean_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        write(&src.join("in/a.txt"), "a");
+        write(&src.join("work/w/d.txt"), "d");
+        let moves = plan_file_moves(&src, &dst, 5).unwrap();
+        do_moves(&moves).unwrap();
+        assert!(!src.join("in/a.txt").exists());
+        assert_eq!(std::fs::read_to_string(dst.join("in/from-5/a.txt")).unwrap(), "a");
+        assert_eq!(std::fs::read_to_string(dst.join("work/from-5/w/d.txt")).unwrap(), "d");
+        let todo = check_moves_back(&moves).unwrap();
+        assert_eq!(todo.len(), 2);
+        move_back(&todo).unwrap();
+        assert_eq!(std::fs::read_to_string(src.join("in/a.txt")).unwrap(), "a");
+        assert!(!dst.join("in/from-5").exists());
+    }
+
+    #[test]
+    fn moving_back_refuses_missing_or_doubled_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        write(&src.join("in/a.txt"), "a");
+        let moves = plan_file_moves(&src, &dst, 5).unwrap();
+        do_moves(&moves).unwrap();
+        std::fs::remove_file(dst.join("in/from-5/a.txt")).unwrap();
+        assert!(check_moves_back(&moves).is_err());
+        write(&dst.join("in/from-5/a.txt"), "x");
+        write(&src.join("in/a.txt"), "y");
+        assert!(check_moves_back(&moves).is_err());
+    }
+
+    #[test]
+    fn a_failed_move_puts_back_what_was_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        write(&dir.path().join("a/in/one.txt"), "1");
+        let moves = vec![
+            FileMove { from: dir.path().join("a/in/one.txt").to_string_lossy().into_owned(), to: dir.path().join("b/in/one.txt").to_string_lossy().into_owned() },
+            FileMove { from: dir.path().join("a/in/missing.txt").to_string_lossy().into_owned(), to: dir.path().join("b/in/missing.txt").to_string_lossy().into_owned() },
+        ];
+        assert!(do_moves(&moves).is_err());
+        assert!(dir.path().join("a/in/one.txt").exists());
+        assert!(!dir.path().join("b/in/one.txt").exists());
+    }
+}

@@ -1,0 +1,337 @@
+mod common;
+use nier::cli::agent_key;
+use nier::db::workers as workers_q;
+use nier::services::agent_keys;
+use nier::services::bugs::BugKind;
+use nier::services::buttons;
+use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
+
+async fn keys(env: &common::Env) -> (String, String) {
+    let w = agent_keys::create(&env.state.pool, "writer", "write").await.unwrap();
+    let r = agent_keys::create(&env.state.pool, "reader", "read").await.unwrap();
+    (w, r)
+}
+
+async fn call(env: &common::Env, key: &str, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    let auth = format!("Bearer {key}");
+    let (s, v) = env.call_with(method, path, body, &[("authorization", auth.as_str())]).await;
+    (s.as_u16(), v)
+}
+
+async fn topic(env: &common::Env, name: &str, kind: &str) -> i64 {
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": name, "kind": kind}))).await;
+    t["id"].as_i64().unwrap()
+}
+
+async fn writes(env: &common::Env) -> Vec<Value> {
+    let (s, v) = env.call("GET", "/api/agent-writes", None).await;
+    assert_eq!(s, 200);
+    v.as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn uc_agent_1_keys_are_required_scoped_and_revocable() {
+    let env = common::env().await;
+    let (w, r) = keys(&env).await;
+    let (s, v) = env.call_with("GET", "/api/agent/topics", None, &[]).await;
+    assert_eq!(s, 401);
+    assert!(v["hint"].as_str().unwrap().contains("Bearer"));
+    assert_eq!(call(&env, "wrong", "GET", "/api/agent/topics", None).await.0, 401);
+    let (s, _) = env.call("GET", "/api/agent/topics", None).await;
+    assert_eq!(s, 401);
+    assert_eq!(call(&env, &r, "GET", "/api/agent/topics", None).await.0, 200);
+    let (s, v) = call(&env, &r, "POST", "/api/agent/topics", Some(json!({"name": "x", "kind": "task"}))).await;
+    assert_eq!(s, 403);
+    assert!(v["hint"].as_str().unwrap().contains("consent"));
+    assert_eq!(call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "x", "kind": "task"}))).await.0, 200);
+    agent_keys::revoke(&env.state.pool, "writer").await.unwrap();
+    assert_eq!(call(&env, &w, "GET", "/api/agent/topics", None).await.0, 401);
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let (s, _) = env.call_with("GET", "/api/topics", None, &[("authorization", &format!("Bearer {r}"))]).await;
+    assert_eq!(s, 401);
+}
+
+#[tokio::test]
+async fn uc_agent_2_destructive_routes_plan_without_dry_run_false() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let a = topic(&env, "alpha", "task").await;
+    let b = topic(&env, "beta", "task").await;
+    let area = topic(&env, "dots", "area").await;
+    for (path, body) in [
+        (format!("/api/agent/topics/{a}/rename"), json!({"name": "renamed"})),
+        (format!("/api/agent/topics/{a}/archive"), json!({})),
+        (format!("/api/agent/topics/{a}/merge"), json!({"into": "beta"})),
+        (format!("/api/agent/topics/{b}/move"), json!({"area": "dots"})),
+        (format!("/api/agent/topics/{a}/rename"), json!({"name": "renamed", "dry_run": true})),
+    ] {
+        let (s, v) = call(&env, &w, "POST", &path, Some(body)).await;
+        assert_eq!(s, 200, "{path} {v}");
+        assert_eq!((v["dry_run"].as_bool(), v["changed"].as_bool()), (Some(true), Some(true)), "{path}");
+        assert!(v["hint"].as_str().unwrap().contains("dry_run false"));
+        assert!(!v["plan"].as_array().unwrap().is_empty());
+    }
+    let (s, v) = call(&env, &w, "POST", "/api/agent/sort/propose", None).await;
+    assert_eq!((s, v["dry_run"].as_bool(), v["inputs"].as_i64()), (200, Some(true), Some(3)));
+    let (_, runs) = call(&env, &w, "GET", "/api/agent/sort/runs", None).await;
+    assert!(runs.as_array().unwrap().is_empty());
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    let names: Vec<&str> = list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"alpha") && names.contains(&"beta"));
+    assert!(list.as_array().unwrap().iter().all(|t| t["state"] == "active"));
+    assert!(writes(&env).await.is_empty());
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/topics/{a}/rename"), Some(json!({"name": "x", "dry-run": false}))).await;
+    assert_eq!(s, 400);
+    assert!(v["error"].as_str().unwrap().contains("dry-run"));
+    let (s, _) = call(&env, &w, "POST", &format!("/api/agent/topics/{a}/rename"), Some(json!({"name": "x", "dry_run": "no"}))).await;
+    assert_eq!(s, 400);
+    let (s, _) = call(&env, &w, "POST", &format!("/api/agent/topics/{b}/move"), Some(json!({"area": "alpha", "dry_run": false}))).await;
+    assert_eq!(s, 400);
+    let _ = area;
+}
+
+#[tokio::test]
+async fn uc_agent_3_real_writes_and_failures_are_logged_with_key_and_summary() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let a = topic(&env, "alpha", "task").await;
+    topic(&env, "taken", "task").await;
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/topics/{a}/rename"), Some(json!({"name": "renamed", "dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    let applied = v["id"].as_i64().unwrap();
+    assert!(v["hint"].as_str().unwrap().contains(&format!("/api/agent/undo/{applied}")));
+    let (s, _) = call(&env, &w, "POST", &format!("/api/agent/topics/{a}/rename"), Some(json!({"name": "taken", "dry_run": false}))).await;
+    assert_eq!(s, 409);
+    call(&env, &w, "POST", &format!("/api/agent/topics/{a}/rename"), Some(json!({"name": "again"}))).await;
+    let log = writes(&env).await;
+    assert_eq!(log.len(), 2);
+    assert_eq!((log[0]["status"].as_i64(), log[0]["key_name"].as_str()), (Some(409), Some("writer")));
+    assert!(log[0]["summary"].as_str().unwrap().starts_with("failed:"));
+    assert_eq!((log[1]["status"].as_i64(), log[1]["applied_id"].as_i64()), (Some(200), Some(applied)));
+    assert!(log[1]["summary"].as_str().unwrap().contains("renamed to renamed"));
+    assert_eq!(log[1]["route"], "POST /api/agent/topics/{reference}/rename");
+    let (_, via_agent) = call(&env, &w, "GET", "/api/agent/writes?limit=1", None).await;
+    assert_eq!(via_agent.as_array().unwrap().len(), 1);
+    let (_, applied_list) = call(&env, &w, "GET", "/api/agent/sort/applied", None).await;
+    assert_eq!(applied_list[0]["actor"], "agent:writer");
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/undo/{applied}"), Some(json!({"dry_run": false}))).await;
+    assert_eq!((s, v["undone"].as_bool()), (200, Some(true)));
+    let (_, t) = call(&env, &w, "GET", &format!("/api/agent/topics/{a}"), None).await;
+    assert_eq!(t["name"], "alpha");
+}
+
+#[tokio::test]
+async fn uc_agent_4_no_route_answers_pending_items_or_runs_scripts() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let t = topic(&env, "alpha", "task").await;
+    let mk = |kind: &str| nier::db::items::NewItem { kind: kind.into(), short: kind.into(), text: kind.into(), topic_id: Some(t), allow_other: true, cmd: (kind == "script").then(|| "/bin/true".into()), ..Default::default() };
+    let mut ids = Vec::new();
+    for kind in ["question", "permission", "script", "decision", "proposal"] {
+        ids.push((kind, nier::services::items::create(&env.state, mk(kind)).await.unwrap().id));
+    }
+    for (kind, id) in &ids {
+        for (method, path) in [("POST", format!("/api/agent/items/{id}/answer")), ("POST", format!("/api/agent/items/{id}/run")), ("POST", format!("/api/agent/items/{id}/dismiss")), ("PUT", format!("/api/agent/items/{id}"))] {
+            let (s, _) = call(&env, &w, method, &path, Some(json!({"choice": "allow"}))).await;
+            assert!(s == 404 || s == 405, "{kind} {method} {path} answered {s}");
+        }
+        let (s, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({}))).await;
+        assert_eq!(s, 403, "{kind}");
+        assert!(v["hint"].as_str().unwrap().contains("consent"));
+        let (s, _) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/reopen"), Some(json!({}))).await;
+        assert_eq!(s, 403, "{kind}");
+    }
+    for path in ["/api/agent/pending", "/api/agent/pending/1/answer", "/api/agent/retention", "/api/agent/migrate"] {
+        for method in ["GET", "POST"] {
+            let (s, _) = call(&env, &w, method, path, Some(json!({}))).await;
+            assert!(s == 404 || s == 405, "{method} {path} answered {s}");
+        }
+    }
+    let (_, open) = env.call("GET", &format!("/api/items?topic={t}"), None).await;
+    assert_eq!(open.as_array().unwrap().iter().filter(|i| i["state"] == "open").count(), 5);
+}
+
+#[tokio::test]
+async fn items_create_close_and_reopen_for_later_and_check_only() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let t = topic(&env, "alpha", "task").await;
+    let (s, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "check the backup"}))).await;
+    assert_eq!((s, v["changed"].as_bool()), (200, Some(true)), "{v}");
+    let id = v["item"]["id"].as_i64().unwrap();
+    let (_, again) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": " check the backup "}))).await;
+    assert_eq!((again["changed"].as_bool(), again["item"]["id"].as_i64()), (Some(false), Some(id)));
+    let (_, check) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": t.to_string(), "kind": "check", "text": "check the backup"}))).await;
+    assert_eq!(check["changed"], true);
+    for bad in [json!({"topic": "alpha", "kind": "question", "text": "x"}), json!({"topic": "alpha", "kind": "later", "text": " "}), json!({"topic": "alpha", "kind": "later", "text": "x".repeat(2001)})] {
+        assert_eq!(call(&env, &w, "POST", "/api/agent/items", Some(bad)).await.0, 400);
+    }
+    assert_eq!(call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "nope", "kind": "later", "text": "x"}))).await.0, 404);
+    let (_, listed) = call(&env, &w, "GET", &format!("/api/agent/items?topic=alpha&kind=later"), None).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    let (_, global) = call(&env, &w, "GET", "/api/agent/items", None).await;
+    assert_eq!(global.as_array().unwrap().len(), 2);
+    assert_eq!(call(&env, &w, "GET", "/api/agent/items?state=weird", None).await.0, 400);
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({"note": "verified"}))).await;
+    assert_eq!((s, v["changed"].as_bool(), v["item"]["state"].as_str()), (200, Some(true), Some("closed")));
+    assert_eq!(v["item"]["closed_line"], "closed by the agent: verified");
+    let (_, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({}))).await;
+    assert_eq!(v["changed"], false);
+    let (_, closed) = call(&env, &w, "GET", "/api/agent/items?state=closed", None).await;
+    assert_eq!(closed.as_array().unwrap().len(), 1);
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/reopen"), None).await;
+    assert_eq!((s, v["changed"].as_bool(), v["item"]["state"].as_str()), (200, Some(true), Some("open")));
+    let (_, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/reopen"), None).await;
+    assert_eq!(v["changed"], false);
+    assert_eq!(call(&env, &w, "POST", "/api/agent/items/999/close", Some(json!({}))).await.0, 404);
+    assert_eq!(writes(&env).await.len(), 12);
+}
+
+#[tokio::test]
+async fn topics_create_is_idempotent_and_lists_filter() {
+    let env = common::env().await;
+    let (w, r) = keys(&env).await;
+    let (_, v) = call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "ciel-fixes", "kind": "task", "state": "paused"}))).await;
+    assert_eq!((v["changed"].as_bool(), v["topic"]["state"].as_str()), (Some(true), Some("paused")));
+    let (_, again) = call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "ciel-fixes", "kind": "area"}))).await;
+    assert_eq!((again["changed"].as_bool(), again["topic"]["kind"].as_str()), (Some(false), Some("task")));
+    assert_eq!(call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "x", "kind": "weird"}))).await.0, 400);
+    assert_eq!(call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "x", "kind": "task", "goal": "g"}))).await.0, 400);
+    topic(&env, "dotfiles", "area").await;
+    let (_, by_q) = call(&env, &r, "GET", "/api/agent/topics?q=dot", None).await;
+    assert_eq!(by_q.as_array().unwrap().len(), 1);
+    let (_, by_state) = call(&env, &r, "GET", "/api/agent/topics?state=paused", None).await;
+    assert_eq!(by_state[0]["name"], "ciel-fixes");
+    let (_, limited) = call(&env, &r, "GET", "/api/agent/topics?limit=1", None).await;
+    assert_eq!(limited.as_array().unwrap().len(), 1);
+    let (s, one) = call(&env, &r, "GET", "/api/agent/topics/dotfiles", None).await;
+    assert_eq!((s, one["threads"].as_array().unwrap().len()), (200, 1));
+}
+
+#[tokio::test]
+async fn uc_agent_5_an_ambiguous_name_answers_409_with_candidates() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    topic(&env, "dotfiles", "area").await;
+    topic(&env, "dotfiles-old", "task").await;
+    let (s, v) = call(&env, &w, "GET", "/api/agent/topics/dot", None).await;
+    assert_eq!(s, 409);
+    assert_eq!(v["candidates"].as_array().unwrap().len(), 2);
+    assert!(v["hint"].as_str().unwrap().contains("candidate"));
+    let (s, v) = call(&env, &w, "POST", "/api/agent/topics/dot/archive", Some(json!({"dry_run": false}))).await;
+    assert_eq!(s, 409, "{v}");
+    let (_, t) = call(&env, &w, "GET", "/api/agent/topics/dotfiles", None).await;
+    assert_eq!(t["state"], "active");
+    assert_eq!(call(&env, &w, "GET", "/api/agent/topics/zzz", None).await.0, 404);
+    let (s, _) = call(&env, &w, "POST", "/api/agent/topics/dotfiles/merge", Some(json!({"into": "dot"}))).await;
+    assert_eq!(s, 409);
+    let log = writes(&env).await;
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0]["status"], 409);
+}
+
+#[tokio::test]
+async fn uc_agent_6_the_spec_route_equals_the_generated_spec() {
+    let env = common::env().await;
+    let (_, r) = keys(&env).await;
+    let (s, v) = call(&env, &r, "GET", "/api/agent", None).await;
+    assert_eq!(s, 200);
+    assert_eq!(v, nier::services::agent_spec::spec_value());
+    let names: Vec<&str> = v["x-workflows"].as_array().unwrap().iter().map(|w| w["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"auto-sort") && names.contains(&"undo"));
+    assert!(v["paths"]["/api/agent/topics/{reference}/merge"]["post"]["x-agent"]["destructive"].as_bool().unwrap());
+    assert_eq!(env.call("GET", "/api/agent", None).await.0, 401);
+}
+
+#[tokio::test]
+async fn uc_agent_7_cli_writes_a_0600_file_refuses_overwrite_and_stores_only_the_hash() {
+    let env = common::env().await;
+    let file = env.dir.path().join("cfg/agent-key");
+    let written = agent_key::create(&env.state.pool, "phase-b", "write", &file, false).await.unwrap();
+    assert_eq!(written, file);
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    let token = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(token.len(), 64);
+    let err = agent_key::create(&env.state.pool, "second", "read", &file, false).await.unwrap_err();
+    assert!(err.to_string().contains("--force"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), token);
+    assert!(agent_keys::list(&env.state.pool).await.unwrap().iter().all(|k| k.name != "second"));
+    let rows = agent_keys::list(&env.state.pool).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_ne!(rows[0].hash, token);
+    assert_eq!(call(&env, &token, "POST", "/api/agent/topics", Some(json!({"name": "viakey", "kind": "task"}))).await.0, 200);
+    agent_key::create(&env.state.pool, "second", "read", &file, true).await.unwrap();
+    assert_ne!(std::fs::read_to_string(&file).unwrap(), token);
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    let lines = agent_key::list_lines(&env.state.pool).await.unwrap();
+    assert_eq!(lines.len(), 2);
+    assert!(lines.iter().all(|l| !l.contains(&token)));
+    agent_keys::revoke(&env.state.pool, "phase-b").await.unwrap();
+    assert_eq!(call(&env, &token, "GET", "/api/agent/topics", None).await.0, 401);
+    assert!(agent_key::create(&env.state.pool, "second", "read", &env.dir.path().join("other"), false).await.is_err());
+    assert!(!env.dir.path().join("other").exists());
+}
+
+async fn press(env: &common::Env, thread: i64, folder: &str, action: &str, target: Option<&str>) {
+    let worker = workers_q::live_for_thread(&env.state.pool, thread).await.unwrap().unwrap();
+    let mut data = json!({"folder": folder, "action": action});
+    if let Some(t) = target {
+        data["target"] = json!(t);
+    }
+    buttons::press(&env.state, &worker, "propose-sort", "because", Some(data)).await.unwrap();
+}
+
+#[tokio::test]
+async fn sort_runs_proposals_accept_and_refuse_through_the_agent_routes() {
+    let env = common::env().await;
+    let (w, r) = keys(&env).await;
+    topic(&env, "dotfiles", "area").await;
+    topic(&env, "kitty", "task").await;
+    topic(&env, "old-stuff", "task").await;
+    let (s, run) = call(&env, &w, "POST", "/api/agent/sort/propose", Some(json!({"dry_run": false}))).await;
+    assert_eq!(s, 200, "{run}");
+    assert!(run["hint"].as_str().unwrap().contains("poll"));
+    assert_eq!(call(&env, &w, "POST", "/api/agent/sort/propose", Some(json!({"dry_run": false}))).await.0, 409);
+    let (_, runs) = call(&env, &r, "GET", "/api/agent/sort/runs", None).await;
+    assert_eq!(runs[0]["state"], "running");
+    let scratch = run["run"]["topic_id"].as_i64().unwrap();
+    let (_, st) = call(&env, &r, "GET", &format!("/api/agent/topics/{scratch}"), None).await;
+    let thread = st["threads"][0]["id"].as_i64().unwrap();
+    press(&env, thread, "kitty", "thread_of", Some("dotfiles")).await;
+    press(&env, thread, "old-stuff", "archive", None).await;
+    let (_, pending) = call(&env, &r, "GET", "/api/agent/sort/proposals?state=pending", None).await;
+    assert_eq!(pending.as_array().unwrap().len(), 2);
+    let run_id = runs[0]["id"].as_i64().unwrap();
+    let (_, by_run) = call(&env, &r, "GET", &format!("/api/agent/sort/proposals?run={}", run_id + 100), None).await;
+    assert!(by_run.as_array().unwrap().is_empty());
+    let kitty = pending.as_array().unwrap().iter().find(|p| p["topic"] == "kitty").unwrap()["id"].as_i64().unwrap();
+    let old = pending.as_array().unwrap().iter().find(|p| p["topic"] == "old-stuff").unwrap()["id"].as_i64().unwrap();
+
+    let (s, plan) = call(&env, &w, "POST", &format!("/api/agent/sort/proposals/{kitty}/accept"), Some(json!({}))).await;
+    assert_eq!((s, plan["dry_run"].as_bool(), plan["state"].as_str()), (200, Some(true), Some("pending")), "{plan}");
+    assert!(plan["change"]["plan"][0].as_str().unwrap().contains("dotfiles"));
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/sort/proposals/{kitty}/accept"), Some(json!({"dry_run": false, "action": "archive"}))).await;
+    assert_eq!((s, v["state"].as_str(), v["change"]["action"].as_str()), (200, Some("accepted"), Some("archive")), "{v}");
+    assert_eq!(call(&env, &w, "POST", &format!("/api/agent/sort/proposals/{kitty}/accept"), Some(json!({"dry_run": false}))).await.0, 409);
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/sort/proposals/{old}/refuse"), Some(json!({"reason": "still used"}))).await;
+    assert_eq!((s, v["state"].as_str(), v["applied_note"].as_str()), (200, Some("refused"), Some("still used")));
+    assert_eq!(call(&env, &w, "POST", "/api/agent/sort/proposals/999/refuse", Some(json!({}))).await.0, 404);
+    let (_, applied) = call(&env, &r, "GET", "/api/agent/sort/applied", None).await;
+    assert_eq!((applied[0]["actor"].as_str(), applied[0]["action"].as_str(), applied[0]["proposal_id"].as_i64()), (Some("agent:writer"), Some("archive"), Some(kitty)));
+    let log = writes(&env).await;
+    assert!(log.iter().any(|l| l["route"] == "POST /api/agent/sort/proposals/{id}/accept" && l["applied_id"].is_number()));
+}
+
+#[tokio::test]
+async fn a_server_fault_on_an_agent_route_is_reported_as_a_bug_with_a_generic_error() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    sqlx::query("DROP TABLE agent_writes").execute(&env.state.pool).await.unwrap();
+    let (s, v) = call(&env, &w, "GET", "/api/agent/writes", None).await;
+    assert_eq!(s, 500);
+    assert_eq!(v["error"], "internal error");
+    assert!(v["hint"].is_string());
+    assert_eq!(env.sink.count_of(BugKind::AgentRouteFailed), 1);
+}
