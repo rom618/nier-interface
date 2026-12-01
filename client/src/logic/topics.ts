@@ -1,6 +1,10 @@
 import type { Item, Topic } from "../api/types";
 import { topicState } from "./threads";
 
+export function isRunTopic(topic: Topic): boolean {
+  return /^sort-\d+$/.test(topic.name);
+}
+
 export function openCount(topic: Topic, items: Item[]): number {
   return items.filter((i) => i.topic_id === topic.id && !i.closed).length;
 }

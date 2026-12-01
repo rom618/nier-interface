@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, Topic } from "../api/types";
-import { filterNeeds, openCount, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
+import { filterNeeds, isRunTopic, openCount, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
 
 const t = (id: number, last: number, started = true): Topic => ({
   id,
@@ -57,5 +57,13 @@ describe("topic list", () => {
     const g = todoGroups([item(1, 1, false), { ...item(2, 1, false), kind: "check" }, { ...item(3, 1, false), kind: "decision" }]);
     expect(g.map((x) => [x.label, x.items.length])).toEqual([["Later", 2], ["Checks", 1]]);
     expect(todoGroups([])).toEqual([]);
+  });
+});
+
+describe("isRunTopic", () => {
+  it("is true for the internal sort run topics only", () => {
+    expect(isRunTopic({ ...t(1, 0), name: "sort-1764000000000" })).toBe(true);
+    expect(isRunTopic({ ...t(2, 0), name: "sorting-notes" })).toBe(false);
+    expect(isRunTopic({ ...t(3, 0), name: "sort-docs" })).toBe(false);
   });
 });

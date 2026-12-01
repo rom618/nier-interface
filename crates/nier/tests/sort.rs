@@ -683,3 +683,19 @@ async fn migration_0011_keeps_every_proposal_and_the_applied_links() {
     assert!(pool.execute("INSERT INTO sort_proposals (run_id, topic_id, action, reason, created) VALUES (1, 1, 'rename', 'dup', 1)").await.is_err());
     assert!(pool.execute("INSERT INTO sort_proposals (run_id, action, reason, created) VALUES (1, 'cull', 'no subject', 1)").await.is_err());
 }
+
+#[tokio::test]
+async fn a_sort_run_topic_takes_no_slot_and_is_archived_with_its_worker_stopped_when_the_run_ends() {
+    let env = fixture().await;
+    let (_, thread) = start(&env).await;
+    let topic = nier::db::topics::get_thread(&env.state.pool, thread).await.unwrap().unwrap().topic_id;
+    let (_, slots) = env.call("GET", "/api/slots", None).await;
+    assert!(!slots["slots"].as_array().unwrap().iter().any(|s| *s == json!(topic)));
+    let worker = workers_q::live_for_thread(&env.state.pool, thread).await.unwrap().unwrap();
+    buttons::press(&env.state, &worker, "done", "all sorted", None).await.unwrap();
+    let t = nier::db::topics::get_topic(&env.state.pool, topic).await.unwrap().unwrap();
+    assert_eq!(t.state, "archived");
+    assert!(workers_q::live_for_thread(&env.state.pool, thread).await.unwrap().is_none());
+    let (_, slots) = env.call("GET", "/api/slots", None).await;
+    assert!(!slots["slots"].as_array().unwrap().iter().any(|s| *s == json!(topic)));
+}

@@ -161,6 +161,7 @@ pub async fn propose_for(state: &AppState, only: Option<&std::collections::HashS
     let thread_id = view.threads[0].thread.id;
     if let Err(e) = workers::send_message(state, thread_id, &prompt(count, &scratch.to_string_lossy())).await {
         q::finish_run(&state.pool, run_id, "failed", now_ms()).await?;
+        retire_run_topic(state, view.topic.id).await;
         return Err(e);
     }
     q::run_of_topic(&state.pool, view.topic.id).await?.ok_or(ServiceError::NotFound)
@@ -202,8 +203,19 @@ pub async fn on_done(state: &AppState, worker_thread: i64) -> ServiceResult<()> 
     let Some(thread) = topics_q::get_thread(&state.pool, worker_thread).await? else { return Ok(()) };
     if let Some(run) = q::run_of_topic(&state.pool, thread.topic_id).await?.filter(|r| r.state == "running") {
         q::finish_run(&state.pool, run.id, "done", now_ms()).await?;
+        retire_run_topic(state, thread.topic_id).await;
     }
     Ok(())
+}
+
+pub async fn is_run_topic(state: &AppState, topic_id: i64) -> bool {
+    matches!(q::run_of_topic(&state.pool, topic_id).await, Ok(Some(_)))
+}
+
+pub async fn retire_run_topic(state: &AppState, topic_id: i64) {
+    if let Err(e) = crate::services::topics::set_topic_archived(state, topic_id, true).await {
+        tracing::warn!("archiving sort run topic {topic_id}: {e}");
+    }
 }
 
 pub async fn list(state: &AppState, state_filter: Option<&str>) -> ServiceResult<Vec<ProposalView>> {

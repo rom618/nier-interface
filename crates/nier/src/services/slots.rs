@@ -26,6 +26,9 @@ async fn publish(state: &AppState) -> ServiceResult<SlotsView> {
 }
 
 pub async fn ensure_slot(state: &AppState, topic_id: i64) -> ServiceResult<()> {
+    if crate::services::sort::is_run_topic(state, topic_id).await {
+        return Ok(());
+    }
     if q::assign_first_free(&state.pool, topic_id).await?.is_some() {
         publish(state).await?;
     }

@@ -1,4 +1,5 @@
 import { normalizeBase } from "../logic/base";
+import { isRunTopic } from "../logic/topics";
 import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
 import type {
   AcceptAllLine,
@@ -136,7 +137,7 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 
 export const health = () => request<HealthOut>("GET", "/api/health");
 
-export const listTopics = async (): Promise<Topic[]> => (await request<TopicView[]>("GET", "/api/topics")).map(adaptTopic);
+export const listTopics = async (): Promise<Topic[]> => (await request<TopicView[]>("GET", "/api/topics")).map(adaptTopic).filter((t) => !isRunTopic(t));
 
 export const createTopic = async (body: NewTopicIn): Promise<Topic> => adaptTopic(await request<TopicView>("POST", "/api/topics", body));
 

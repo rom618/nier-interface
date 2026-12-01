@@ -137,6 +137,7 @@ pub async fn propose_sessions(state: &AppState) -> ServiceResult<RunRow> {
     let thread_id = view.threads[0].thread.id;
     if let Err(e) = workers::send_message(state, thread_id, &prompt(count, &scratch.to_string_lossy())).await {
         q::finish_run(&state.pool, run_id, "failed", now_ms()).await?;
+        crate::services::sort::retire_run_topic(state, view.topic.id).await;
         return Err(e);
     }
     q::run_of_topic(&state.pool, view.topic.id).await?.ok_or(ServiceError::NotFound)
