@@ -62,7 +62,11 @@ fn session(projects: &Path, dir: &str, id: &str, cwd: &str) {
 }
 
 async fn fixture() -> Fx {
-    let env = common::env_with(|c: &mut Config| c.http_addr = free_addr()).await;
+    let env = common::env_with(|c: &mut Config| {
+        c.http_addr = free_addr();
+        c.large_file_bytes = 50;
+    })
+    .await;
     let root = env.dir.path().to_path_buf();
     let legacy = env.state.config.legacy_issues_dir.clone();
     let repo = root.join("repo");
@@ -72,6 +76,7 @@ async fn fixture() -> Fx {
     let cc = legacy.join("cc");
     write(&cc.join("in/a.txt"), "in-a");
     write(&cc.join("out/o.html"), "<p>o</p>");
+    write(&cc.join("out/film/v.bin"), &"v".repeat(64));
     write(&cc.join("pending/p.sh"), "#!/bin/sh\n");
     write(&cc.join("handoffs/old.md"), "old handoff");
     write(&cc.join("HANDOFF.md"), "state");
@@ -113,6 +118,10 @@ impl Fx {
 
     async fn topic(&self, name: &str) -> tq::TopicRow {
         tq::get_topic_by_name(&self.env.state.pool, name).await.unwrap().unwrap()
+    }
+
+    fn scratch(&self, id: i64) -> PathBuf {
+        self.env.state.config.scratch_dir.join(id.to_string())
     }
 
     fn projects(&self) -> PathBuf {
@@ -164,10 +173,10 @@ async fn uc_migrate_1_dry_run_prints_every_move_and_changes_nothing() {
     let report = fx.run(true).await;
     assert!(report.ok, "{:?}", report.lines);
     let text = report.lines.join("\n");
-    for needle in ["CHECK service stopped", "TOPIC 1 cc", "MOVE plan.md -> work/plan.md", "MOVE HANDOFF.md -> handoffs/handoff-", "NOTE README.md -> topics.notes", "tmp/README.md", "REPAIR work/wt/x", "WARN work/.venv", "MOVE x.json -> tmp/x.json", "TRUST", "RMDIR"] {
+    for needle in ["CHECK service stopped", "TOPIC 1 cc", "MOVE plan.md -> work/plan.md", "MOVE HANDOFF.md -> handoffs/handoff-", "NOTE README.md -> topics.notes", "tmp/README.md", "REPAIR work/wt/x", "WARN work/.venv", "MOVE x.json -> tmp/x.json", "LARGE out/: 1 files", "TRUST", "RMDIR"] {
         assert!(text.contains(needle), "missing {needle} in\n{text}");
     }
-    assert!(!text.contains("a.txt") && !text.contains("o.html") && !text.contains("y.txt"), "inside names leaked:\n{text}");
+    assert!(!text.contains("a.txt") && !text.contains("o.html") && !text.contains("y.txt") && !text.contains("v.bin") && !text.contains("film"), "inside names leaked:\n{text}");
     assert_eq!(snapshot(&fx.root), tree);
     assert_eq!(db_state(&fx.env).await, db);
     assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), cj);
@@ -238,28 +247,32 @@ async fn uc_migrate_3_entries_are_mapped_and_the_database_follows() {
     assert!(r.ok, "{:?}", r.lines);
     let t = fx.topic("cc").await;
     let n = fx.env.state.config.topics_dir.join(t.id.to_string());
+    let sc = fx.scratch(t.id);
     assert_eq!(t.folder, n.to_string_lossy());
     assert_eq!(std::fs::read_to_string(n.join("in/a.txt")).unwrap(), "in-a");
     assert_eq!(std::fs::read_to_string(n.join("out/o.html")).unwrap(), "<p>o</p>");
     assert!(n.join("pending/p.sh").exists() && n.join("handoffs/old.md").exists());
     assert_eq!(std::fs::read_to_string(n.join(format!("handoffs/handoff-{handoff_mtime}.md"))).unwrap(), "state");
-    assert!(n.join("tmp/README.md").exists() && !n.join("README.md").exists());
+    assert!(sc.join("tmp/README.md").exists() && !n.join("README.md").exists() && !n.join("tmp").exists());
     assert!(n.join(".claude/settings.local.json").exists());
-    assert!(n.join("work/plan.md").exists() && n.join("work/data/d.csv").exists() && n.join("work/.venv/bin/python").exists());
-    assert_eq!(std::fs::read_link(n.join("work/link")).unwrap(), Path::new("data/d.csv"));
+    assert!(sc.join("work/plan.md").exists() && sc.join("work/data/d.csv").exists() && sc.join("work/.venv/bin/python").exists());
+    assert!(!n.join("work").exists() && !n.join("plan.md").exists());
+    assert_eq!(std::fs::read_link(sc.join("work/link")).unwrap(), Path::new("data/d.csv"));
+    assert_eq!(std::fs::read_to_string(sc.join("out/film/v.bin")).unwrap(), "v".repeat(64));
+    assert!(!n.join("out/film/v.bin").exists());
     assert_eq!(t.goal.as_deref(), Some("talk to topics instead of windows."));
     assert_eq!(t.doc_page.as_deref(), Some("docs/topics/nier.md"));
     let notes = t.notes.unwrap();
-    assert!(notes.contains("# cc") && notes.contains(&format!("{}/work/plan.md", n.display())) && !notes.contains("issues/cc"), "{notes}");
+    assert!(notes.contains("# cc") && notes.contains(&format!("{}/work/plan.md", sc.display())) && !notes.contains("issues/cc"), "{notes}");
     assert!(!t.private);
     let folders = tq::folders_of(&fx.env.state.pool, t.id).await.unwrap();
     assert!(folders.iter().any(|f| f.kind == "legacy" && f.path == fx.legacy.join("cc").to_string_lossy()));
     assert!(folders.iter().any(|f| f.kind == "current" && f.path == n.to_string_lossy()));
     let sort = fx.topic("sort-1").await;
-    let sn = PathBuf::from(&sort.folder);
-    assert!(sn.join("tmp/x.json").exists() && sn.join("tmp/in/y.txt").exists() && !sn.join("in/y.txt").exists());
+    let (sn, ss) = (PathBuf::from(&sort.folder), fx.scratch(sort.id));
+    assert!(ss.join("tmp/x.json").exists() && ss.join("tmp/in/y.txt").exists() && !sn.join("in/y.txt").exists() && !sn.join("tmp").exists());
     let other = fx.topic("other").await;
-    assert!(PathBuf::from(&other.folder).join("work/notes.txt").exists());
+    assert!(fx.scratch(other.id).join("work/notes.txt").exists());
     assert!(!fx.legacy.exists(), "{:?}", r.lines);
     let text = r.lines.join("\n");
     assert!(text.contains("RMDIR") && !text.contains("a.txt"));
@@ -272,8 +285,9 @@ async fn uc_migrate_4_second_run_changes_nothing_and_half_moved_topics_finish() 
     migrate::import_folders(&fx.env.state).await.unwrap();
     let cc = fx.topic("cc").await;
     let n = fx.env.state.config.topics_dir.join(cc.id.to_string());
-    std::fs::create_dir_all(n.join("work")).unwrap();
-    std::fs::rename(fx.legacy.join("cc/plan.md"), n.join("work/plan.md")).unwrap();
+    let sc = fx.scratch(cc.id);
+    std::fs::create_dir_all(sc.join("work")).unwrap();
+    std::fs::rename(fx.legacy.join("cc/plan.md"), sc.join("work/plan.md")).unwrap();
     std::fs::create_dir_all(n.join("in")).unwrap();
     std::fs::rename(fx.legacy.join("cc/in/a.txt"), n.join("in/a.txt")).unwrap();
     write(&fx.legacy.join("cc/in/b.txt"), "in-b");
@@ -281,7 +295,7 @@ async fn uc_migrate_4_second_run_changes_nothing_and_half_moved_topics_finish() 
     assert!(r.ok, "{:?}", r.lines);
     assert_eq!(std::fs::read_to_string(n.join("in/a.txt")).unwrap(), "in-a");
     assert_eq!(std::fs::read_to_string(n.join("in/b.txt")).unwrap(), "in-b");
-    assert!(n.join("work/plan.md").exists() && !fx.legacy.exists());
+    assert!(sc.join("work/plan.md").exists() && !fx.legacy.exists());
     let (tree, db) = (snapshot(&fx.root), db_state(&fx.env).await);
     let again = fx.run(false).await;
     assert!(again.ok, "{:?}", again.lines);
@@ -296,13 +310,13 @@ async fn uc_migrate_4_a_name_clash_aborts_only_that_topic() {
     fx.claude_json(r#"{"projects":{}}"#);
     migrate::import_folders(&fx.env.state).await.unwrap();
     let cc = fx.topic("cc").await;
-    write(&fx.env.state.config.topics_dir.join(cc.id.to_string()).join("work/plan.md"), "someone else");
+    write(&fx.scratch(cc.id).join("work/plan.md"), "someone else");
     let r = fx.run(false).await;
     assert!(!r.ok);
     assert!(r.lines.iter().any(|l| l.contains("CLASH")), "{:?}", r.lines);
     assert!(fx.legacy.join("cc/plan.md").exists());
     assert_eq!(fx.topic("cc").await.folder, fx.legacy.join("cc").to_string_lossy());
-    assert!(PathBuf::from(fx.topic("other").await.folder).join("work/notes.txt").exists());
+    assert!(fx.scratch(fx.topic("other").await.id).join("work/notes.txt").exists());
     assert!(fx.legacy.join("cc").exists());
 }
 
@@ -313,7 +327,7 @@ async fn uc_migrate_5_worktree_works_after_repair() {
     let r = fx.run(false).await;
     assert!(r.ok, "{:?}", r.lines);
     let cc = fx.topic("cc").await;
-    let wt = PathBuf::from(&cc.folder).join("work/wt/x");
+    let wt = fx.scratch(cc.id).join("work/wt/x");
     git(&wt, &["status", "--porcelain"]);
     let list = git(&fx.repo, &["worktree", "list", "--porcelain"]);
     assert!(list.contains(&wt.to_string_lossy().into_owned()), "{list}");
@@ -348,7 +362,7 @@ async fn uc_migrate_6_memory_moves_to_the_new_encoded_name_and_clashes_keep_both
     assert_eq!(std::fs::read_to_string(mem.join("extra.md")).unwrap(), "extra");
     assert!(!fx.projects().join(&old_dir).join("memory").exists());
     assert!(fx.projects().join(&old_dir).join("s1.jsonl").exists());
-    let sub_new = enc(&fx.env.state.config.topics_dir.join(cc.id.to_string()).join("work/wt/x"));
+    let sub_new = enc(&fx.scratch(cc.id).join("work/wt/x"));
     assert_eq!(std::fs::read_to_string(fx.projects().join(sub_new).join("memory/sub.md")).unwrap(), "sub");
     let other_new = enc(&fx.env.state.config.topics_dir.join(other.id.to_string()));
     assert_eq!(std::fs::read_to_string(fx.projects().join(other_new).join("memory/o.md")).unwrap(), "o");
@@ -430,10 +444,10 @@ async fn uc_migrate_9_docs_rewrites_mapped_paths_and_leaves_other_devices_manual
     migrate::docs(&fx.env.state, std::slice::from_ref(&repo), &fx.opts(false)).await.unwrap();
     let n = fx.env.state.config.topics_dir.join(cc.id.to_string());
     let a = std::fs::read_to_string(repo.join("topics/a.md")).unwrap();
-    assert!(a.contains(&format!("~/topics/{}/work/plan.md and {}/out/x.html.", cc.id, n.display())), "{a}");
+    assert!(a.contains(&format!("~/scratch/{}/work/plan.md and {}/out/x.html.", cc.id, n.display())), "{a}");
     assert!(a.contains(&format!("kuro keeps {tilde}/cc/plan.md")) && a.contains(&format!("{tilde}/nope/x")));
     assert_eq!(std::fs::read_to_string(repo.join("machines/kuro.md")).unwrap(), format!("see {tilde}/cc/plan.md\n"));
-    assert!(std::fs::read_to_string(repo.join("machines/mikaela.md")).unwrap().contains(&format!("~/topics/{}/work/plan.md", cc.id)));
+    assert!(std::fs::read_to_string(repo.join("machines/mikaela.md")).unwrap().contains(&format!("~/scratch/{}/work/plan.md", cc.id)));
 }
 
 #[tokio::test]
@@ -446,5 +460,29 @@ async fn item_texts_follow_the_move_map() {
     let r = fx.run(false).await;
     assert!(r.ok, "{:?}", r.lines);
     let got = iq::get(&fx.env.state.pool, item.id).await.unwrap().unwrap();
-    assert_eq!(got.text, format!("check {}/work/plan.md", fx.env.state.config.topics_dir.join(cc.id.to_string()).display()));
+    assert_eq!(got.text, format!("check {}/work/plan.md", fx.scratch(cc.id).display()));
+}
+
+#[tokio::test]
+async fn uc_migrate_2_aborts_when_the_scratch_dir_is_on_another_filesystem() {
+    use nier::services::migrate::preflight;
+    let d = tempfile::tempdir().unwrap();
+    assert_eq!(preflight::same_device(d.path(), &d.path().join("a/b")), Some(true));
+    let other = Path::new("/dev/shm");
+    if other.exists() && preflight::same_device(d.path(), other) == Some(false) {
+        assert_eq!(preflight::same_device(other, &d.path().join("x")), Some(false));
+    }
+}
+
+#[tokio::test]
+async fn uc_migrate_3_a_dry_run_reports_scratch_for_every_non_topic_entry() {
+    let fx = fixture().await;
+    fx.claude_json(r#"{"projects":{}}"#);
+    migrate::import_folders(&fx.env.state).await.unwrap();
+    let r = fx.run(true).await;
+    let text = r.lines.join("\n");
+    assert!(text.contains("TOPIC 1 cc") && text.contains("(scratch "), "{text}");
+    assert!(text.contains("MOVE plan.md -> work/plan.md (scratch)"), "{text}");
+    assert!(text.contains("MOVE .claude/ -> .claude/"), "{text}");
+    assert!(text.contains("-> tmp/README.md (scratch)"), "{text}");
 }

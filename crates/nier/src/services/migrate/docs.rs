@@ -112,7 +112,7 @@ mod tests {
     use crate::services::migrate::entries::Target;
 
     fn resolver(name: &str) -> Option<Target> {
-        (name == "a").then(|| Target { new_root: PathBuf::from("/n/1"), sort: false })
+        (name == "a").then(|| Target { new_root: PathBuf::from("/n/1"), scratch_root: PathBuf::from("/s/1"), sort: false })
     }
 
     #[test]
@@ -137,7 +137,7 @@ mod tests {
         let mut log = Log::new(false);
         let text = "see ~/claude/issues/a/plan.md\non kuro ~/claude/issues/a/x\nplain\n";
         let r = rewrite_file("r/t.md", text, Path::new("/r/t.md"), "mikaela", &rw, &mut log);
-        assert_eq!(r.text, "see /n/1/work/plan.md\non kuro ~/claude/issues/a/x\nplain\n");
+        assert_eq!(r.text, "see /s/1/work/plan.md\non kuro ~/claude/issues/a/x\nplain\n");
         assert_eq!((r.changed, r.manual), (1, 1));
         assert!(log.lines.iter().any(|l| l.starts_with("MANUAL r/t.md:2")));
     }

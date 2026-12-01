@@ -41,7 +41,7 @@ async fn weekly_proposes_archive_merge_and_a_worker_run_for_new_folders_only() {
     assert!(sent[1].contains("1 folders"));
     let (_, topics) = env.call("GET", "/api/topics", None).await;
     let scratch = topics.as_array().unwrap().iter().find(|t| t["name"].as_str().unwrap().starts_with("sort-")).unwrap();
-    let index = std::fs::read_to_string(std::path::Path::new(scratch["folder"].as_str().unwrap()).join("tmp/inputs/index.json")).unwrap();
+    let index = std::fs::read_to_string(nier::services::topic_files::scratch_dir(&env.state.config, scratch["id"].as_i64().unwrap()).join("tmp/inputs/index.json")).unwrap();
     assert!(index.contains("brand-new") && !index.contains("old-job") && !index.contains("aether"));
     assert!(!sort::weekly_due(&env.state, now).await.unwrap());
     assert!(sort::weekly_due(&env.state, now + 8 * DAY).await.unwrap());

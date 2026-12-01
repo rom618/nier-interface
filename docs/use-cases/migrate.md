@@ -21,19 +21,25 @@ own Nier and their own folders.
 ## Safety
 
 Only top-level names of a legacy folder are printed. Nothing inside `in/`, `out/` or any directory moved
-whole is listed in the output. Worktree discovery reads `.git` files under entries that go to `work/`
-(three levels), never inside `in/`, `out/`, `pending/` or `handoffs/`.
+whole is listed in the output; large files of `out/` are only counted (`LARGE out/: n files, x MB`).
+Worktree discovery reads `.git` files under entries that go to scratch `work/` (three levels), never
+inside `in/`, `out/`, `pending/` or `handoffs/`.
 
 ## Entry mapping
 
 | Old entry | New place |
 |---|---|
-| `in/ out/ pending/ handoffs/` | same name (merged entry by entry when the target is not empty) |
-| `HANDOFF.md` | `handoffs/handoff-<mtime ms>.md` |
-| `README.md` | text to `topics.notes` (goal and doc page parsed), file to `tmp/README.md` |
+| `in/ out/ pending/ handoffs/` | same name in the topic folder (merged entry by entry when the target is not empty) |
+| a file of 50 MB or more inside the legacy `out/` | scratch `out/<same path>` (shown as `scratch-out/`) |
+| `HANDOFF.md` | topic folder `handoffs/handoff-<mtime ms>.md` |
+| `README.md` | text to `topics.notes` (goal and doc page parsed), file to scratch `tmp/README.md` |
 | `.claude/ .pi/` | same name at the topic root |
-| anything else | `work/<name>` |
-| topics named `sort-*` | everything under `tmp/` |
+| anything else | scratch `work/<name>` (`<scratch_dir>/<id>/work`) |
+| topics named `sort-*` | everything under scratch `tmp/` |
+
+Scratch is `<scratch_dir>/<id>` (`NIER_SCRATCH`, default `~/.cache/nier/topics`). The preflight also
+checks that scratch is on the same filesystem as the legacy dir (`st_dev`), because the moves are
+renames. Nothing already migrated is relocated: a topic whose folder is the id path is skipped.
 
 ## UC-migrate
 
@@ -48,11 +54,13 @@ Actor: rom in a terminal, service stopped.
 - UC-migrate-3: entries are mapped as in the table; `topics.folder` becomes the id path, the old path
   stays as a `legacy` row, the new one is `current`; goal, notes and doc page are stored when the topic had
   none; item texts and notes with old paths are rewritten; the emptied legacy dir is removed. No topic is
-  marked private.
+  marked private. Files of 50 MB or more in the legacy `out/` land in scratch `out/`; the dry run prints
+  only their count and size.
 - UC-migrate-4: a second run changes nothing. A half-moved topic (both folders exist) resumes entry by
   entry. A name clash in the target aborts that topic only, untouched, and the run ends with a failure
   exit code.
-- UC-migrate-5: git worktrees found under `work/` get `git worktree repair` and `git status` works there.
+- UC-migrate-5: git worktrees found under the scratch `work/` get `git worktree repair` and `git status`
+  works there.
 - UC-migrate-6: Claude Code `memory/` of a project dir whose sessions started in a legacy folder (or a
   subfolder) moves to the project dir named for the new path; a file that exists on both sides stays as
   `<name>.legacy.md`, identical files are dropped.
@@ -63,7 +71,9 @@ Actor: rom in a terminal, service stopped.
   folder (`orphan` folder row); its memory moves; the next transcript scan links its sessions.
 - UC-migrate-9: `nier migrate docs [--dry-run] <repo>...` rewrites mapped paths line by line; lines that
   name another device (kuro, roberta, jekyll, hyde, pi2, pihole, work) and `machines/<other host>.md`
-  pages are printed as `MANUAL` and left alone. Nothing is committed.
+  pages are printed as `MANUAL` and left alone. Nothing is committed. A path of an entry that goes to
+  scratch (for example `<name>/plan.md`) is rewritten to the scratch work path, written `~/.cache/nier/topics/<id>/work/plan.md`
+  in the tilde form.
 
 ## nier open and nier topics
 

@@ -1730,6 +1730,7 @@ paths:
           type: string
       responses:
         '200':
+          description: dir is in, out, pending, work, scratch-out or outputs (out and scratch-out together); each entry says backed_up
           content:
             application/json:
               schema:
@@ -1889,6 +1890,40 @@ paths:
               schema:
                 $ref: '#/components/schemas/TopicView'
         '404': {}
+  /api/upkeep/culled:
+    post:
+      tags:
+      - http::upkeep
+      operationId: culled
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetentionIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CulledReport'
+  /api/upkeep/large:
+    post:
+      tags:
+      - http::upkeep
+      operationId: large
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetentionIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LargeReport'
   /api/upkeep/retention:
     post:
       tags:
@@ -2494,6 +2529,29 @@ components:
         internal:
           type: integer
           format: int64
+    CulledReport:
+      type: object
+      required:
+      - dry_run
+      - sessions
+      - files
+      - bytes
+      - skipped
+      properties:
+        bytes:
+          type: integer
+          format: int64
+        dry_run:
+          type: boolean
+        files:
+          type: integer
+          minimum: 0
+        sessions:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
     Deletion:
       type: object
       required:
@@ -2568,7 +2626,10 @@ components:
       - size
       - mtime
       - dir
+      - backed_up
       properties:
+        backed_up:
+          type: boolean
         dir:
           type: string
         mtime:
@@ -2840,6 +2901,47 @@ components:
           type:
           - string
           - 'null'
+    LargeMove:
+      type: object
+      required:
+      - topic_id
+      - path
+      - size
+      - to
+      - status
+      properties:
+        path:
+          type: string
+        size:
+          type: integer
+          format: int64
+        status:
+          type: string
+        to:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
+    LargeReport:
+      type: object
+      required:
+      - dry_run
+      - moves
+      - moved
+      - bytes
+      properties:
+        bytes:
+          type: integer
+          format: int64
+        dry_run:
+          type: boolean
+        moved:
+          type: integer
+          minimum: 0
+        moves:
+          type: array
+          items:
+            $ref: '#/components/schemas/LargeMove'
     MergeIn:
       type: object
       required:

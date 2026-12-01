@@ -82,7 +82,7 @@ pub async fn set_topic_archived(state: &AppState, topic_id: i64, archived: bool)
             for t in q::threads_of_topic(&state.pool, topic_id).await? {
                 crate::services::workers::retire_thread(state, t.id).await;
             }
-            crate::services::retention::empty_tmp(std::path::Path::new(&topic.folder));
+            crate::services::retention::empty_tmp(&crate::services::topic_files::scratch_dir(&state.config, topic.id));
         }
     }
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
@@ -172,6 +172,8 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow) -> ServiceResult
         notes: topic.notes.clone(),
         open_items: items.into_iter().map(|i| (i.id, i.short)).collect(),
         open_total,
+        folder: topic.folder.clone(),
+        scratch: crate::services::topic_files::scratch_dir(&state.config, topic.id).to_string_lossy().into_owned(),
     })
 }
 
@@ -204,7 +206,7 @@ pub async fn create(state: &AppState, name: &str, kind: TopicKind, parent_topic:
         return Err(ServiceError::Conflict("topic exists".into()));
     }
     let topic = q::create_in(&state.pool, &name, kind.as_str(), &state.config.topics_dir, now).await?;
-    crate::services::topic_files::ensure_layout(std::path::Path::new(&topic.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
+    crate::services::topic_files::ensure_layout(&crate::services::topic_files::Areas::of(&state.config, topic.id, &topic.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
     q::insert_thread(&state.pool, topic.id, None, &name, 0, now).await?;
     view(state, topic).await
 }
@@ -261,7 +263,7 @@ pub async fn open(state: &AppState, name: &str, create_missing: bool) -> Service
         }
     };
     if std::path::Path::new(&topic.folder).starts_with(&state.config.topics_dir) {
-        crate::services::topic_files::ensure_layout(std::path::Path::new(&topic.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
+        crate::services::topic_files::ensure_layout(&crate::services::topic_files::Areas::of(&state.config, topic.id, &topic.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
     }
     let mut live_worker = false;
     for t in q::threads_of_topic(&state.pool, topic.id).await? {

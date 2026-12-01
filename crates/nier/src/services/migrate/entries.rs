@@ -14,28 +14,44 @@ pub fn handoff_name(mtime_ms: i64) -> String {
     format!("handoff-{mtime_ms}.md")
 }
 
-pub fn map_rel(rel: &str, sort: bool, handoff_mtime: Option<i64>) -> String {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dest {
+    pub scratch: bool,
+    pub rel: String,
+}
+
+impl Dest {
+    fn topic(rel: impl Into<String>) -> Self {
+        Self { scratch: false, rel: rel.into() }
+    }
+
+    fn scratch(rel: impl Into<String>) -> Self {
+        Self { scratch: true, rel: rel.into() }
+    }
+}
+
+pub fn map_rel(rel: &str, sort: bool, handoff_mtime: Option<i64>) -> Dest {
     let rel = rel.trim_matches('/');
     if rel.is_empty() {
-        return String::new();
+        return Dest::topic("");
     }
     if sort {
-        return format!("tmp/{rel}");
+        return Dest::scratch(format!("tmp/{rel}"));
     }
     let first = rel.split('/').next().unwrap_or("");
     if KEPT_DIRS.contains(&first) || ROOT_DIRS.contains(&first) {
-        return rel.to_string();
+        return Dest::topic(rel);
     }
     if rel == HANDOFF {
-        return match handoff_mtime {
+        return Dest::topic(match handoff_mtime {
             Some(ms) => format!("handoffs/{}", handoff_name(ms)),
             None => "handoffs".to_string(),
-        };
+        });
     }
     if rel == README {
-        return "tmp/README.md".to_string();
+        return Dest::scratch("tmp/README.md");
     }
-    format!("work/{rel}")
+    Dest::scratch(format!("work/{rel}"))
 }
 
 pub fn is_merge_dir(name: &str) -> bool {
@@ -45,7 +61,15 @@ pub fn is_merge_dir(name: &str) -> bool {
 #[derive(Clone, Debug)]
 pub struct Target {
     pub new_root: PathBuf,
+    pub scratch_root: PathBuf,
     pub sort: bool,
+}
+
+impl Target {
+    pub fn path(&self, d: &Dest) -> PathBuf {
+        let root = if d.scratch { &self.scratch_root } else { &self.new_root };
+        if d.rel.is_empty() { root.clone() } else { root.join(&d.rel) }
+    }
 }
 
 pub struct Rewriter<'a> {
@@ -105,7 +129,7 @@ impl Rewriter<'_> {
             match target {
                 Some(t) => {
                     let mapped = map_rel(sub, t.sort, None);
-                    let new_path = if mapped.is_empty() { t.new_root.clone() } else { t.new_root.join(&mapped) };
+                    let new_path = t.path(&mapped);
                     let mut new_text = display(&new_path, tilde, &self.home);
                     if trailing_slash {
                         new_text.push('/');
@@ -199,18 +223,20 @@ mod tests {
 
     #[test]
     fn maps_entries_by_rule() {
-        assert_eq!(map_rel("in", false, None), "in");
-        assert_eq!(map_rel("out/a.html", false, None), "out/a.html");
-        assert_eq!(map_rel("pending/x.sh", false, None), "pending/x.sh");
-        assert_eq!(map_rel("plan.md", false, None), "work/plan.md");
-        assert_eq!(map_rel(".venv/bin", false, None), "work/.venv/bin");
-        assert_eq!(map_rel(".claude/settings.local.json", false, None), ".claude/settings.local.json");
-        assert_eq!(map_rel("README.md", false, None), "tmp/README.md");
-        assert_eq!(map_rel("HANDOFF.md", false, Some(42)), "handoffs/handoff-42.md");
-        assert_eq!(map_rel("HANDOFF.md", false, None), "handoffs");
-        assert_eq!(map_rel("README.md", true, None), "tmp/README.md");
-        assert_eq!(map_rel("in/a", true, None), "tmp/in/a");
-        assert_eq!(map_rel("", false, None), "");
+        let topic = |r: &str| Dest { scratch: false, rel: r.into() };
+        let scratch = |r: &str| Dest { scratch: true, rel: r.into() };
+        assert_eq!(map_rel("in", false, None), topic("in"));
+        assert_eq!(map_rel("out/a.html", false, None), topic("out/a.html"));
+        assert_eq!(map_rel("pending/x.sh", false, None), topic("pending/x.sh"));
+        assert_eq!(map_rel("plan.md", false, None), scratch("work/plan.md"));
+        assert_eq!(map_rel(".venv/bin", false, None), scratch("work/.venv/bin"));
+        assert_eq!(map_rel(".claude/settings.local.json", false, None), topic(".claude/settings.local.json"));
+        assert_eq!(map_rel("README.md", false, None), scratch("tmp/README.md"));
+        assert_eq!(map_rel("HANDOFF.md", false, Some(42)), topic("handoffs/handoff-42.md"));
+        assert_eq!(map_rel("HANDOFF.md", false, None), topic("handoffs"));
+        assert_eq!(map_rel("README.md", true, None), scratch("tmp/README.md"));
+        assert_eq!(map_rel("in/a", true, None), scratch("tmp/in/a"));
+        assert_eq!(map_rel("", false, None), topic(""));
     }
 
     #[test]
@@ -228,8 +254,8 @@ mod tests {
 
     fn resolver(name: &str) -> Option<Target> {
         match name {
-            "cc_interface" => Some(Target { new_root: PathBuf::from("/h/.local/share/nier/topics/12"), sort: false }),
-            "sort-1" => Some(Target { new_root: PathBuf::from("/h/.local/share/nier/topics/9"), sort: true }),
+            "cc_interface" => Some(Target { new_root: PathBuf::from("/h/.local/share/nier/topics/12"), scratch_root: PathBuf::from("/h/.cache/nier/topics/12"), sort: false }),
+            "sort-1" => Some(Target { new_root: PathBuf::from("/h/.local/share/nier/topics/9"), scratch_root: PathBuf::from("/h/.cache/nier/topics/9"), sort: true }),
             _ => None,
         }
     }
@@ -243,7 +269,7 @@ mod tests {
         let (t, c) = rw().rewrite("see ~/claude/issues/cc_interface/plan.md, and /h/claude/issues/cc_interface/out/x.html.\nalso ~/claude/issues/cc_interface/ and ~/claude/issues/sort-1/a");
         assert_eq!(
             t,
-            "see ~/.local/share/nier/topics/12/work/plan.md, and /h/.local/share/nier/topics/12/out/x.html.\nalso ~/.local/share/nier/topics/12/ and ~/.local/share/nier/topics/9/tmp/a"
+            "see ~/.cache/nier/topics/12/work/plan.md, and /h/.local/share/nier/topics/12/out/x.html.\nalso ~/.local/share/nier/topics/12/ and ~/.cache/nier/topics/9/tmp/a"
         );
         assert_eq!(c.len(), 4);
     }

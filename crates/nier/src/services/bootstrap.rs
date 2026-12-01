@@ -73,9 +73,15 @@ pub struct TopicBlock {
     pub notes: Option<String>,
     pub open_items: Vec<(i64, String)>,
     pub open_total: i64,
+    pub folder: String,
+    pub scratch: String,
 }
 
-pub const LAYOUT_PARAGRAPH: &str = "Your working directory is the topic folder. Files for the user go to out/, your working files (plans, scripts, data, worktrees) to work/, scratch to tmp/ (deleted after 30 days), scripts the user must run to pending/ (through the run-script button). Never write into in/: it holds the user's files. handoffs/ is Nier's.";
+pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
+    format!(
+        "Your working directory is the topic folder {folder}. Documents, pages, images and small files for the user go to {folder}/out/. Large media or archives go to {scratch}/out/ (never backed up); name them in your reply. Working files, builds, clones, venvs and data sets go to {scratch}/work/. Throwaway files go to {scratch}/tmp/ (deleted after 30 days). Scripts the user must run go to {folder}/pending/ (through the run-script button). Never write into {folder}/in/: it holds the user's files. {folder}/handoffs/ is Nier's."
+    )
+}
 
 pub fn tool_notes() -> &'static str {
     "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, check-this and item-done among them), \
@@ -87,7 +93,7 @@ fn topic_section(t: &TopicBlock) -> String {
     let mut out = format!("## Topic\n{} (id {})\n", t.name, t.id);
     out.push_str(&format!("Goal: {}\n", t.goal.as_deref().unwrap_or("none")));
     out.push_str(&format!("Docs page: {}\n", t.doc_page.as_deref().unwrap_or("none")));
-    out.push_str(LAYOUT_PARAGRAPH);
+    out.push_str(&layout_paragraph(&t.folder, &t.scratch));
     out.push('\n');
     if t.open_items.is_empty() {
         out.push_str("Open items: none\n");
@@ -170,6 +176,8 @@ mod tests {
             notes: Some("the notes".into()),
             open_items: vec![(5, "check the build".into()), (7, "send the report".into())],
             open_total: 14,
+            folder: "/t/topics/12".into(),
+            scratch: "/c/scratch/12".into(),
         }
     }
 
@@ -178,7 +186,8 @@ mod tests {
         let text = build(&block(), &HandoffState::Missing, &[]);
         assert!(text.contains("## Topic\ncc_interface (id 12)"));
         assert!(text.contains("Goal: ship the interface") && text.contains("Docs page: 9s/topics/nier-interface.md"));
-        assert!(text.contains("out/") && text.contains("work/") && text.contains("tmp/ (deleted after 30 days)") && text.contains("Never write into in/"));
+        assert!(text.contains("/t/topics/12/out/") && text.contains("/c/scratch/12/out/ (never backed up)") && text.contains("/c/scratch/12/work/") && text.contains("/c/scratch/12/tmp/ (deleted after 30 days)"));
+        assert!(text.contains("Never write into /t/topics/12/in/") && text.contains("name them in your reply"));
         assert!(text.contains("14 in all, first 2") && text.contains("- #5 check the build") && text.contains("- #7 send the report"));
         assert!(text.contains("Notes:\nthe notes"));
         assert!(text.find("## Topic").unwrap() < text.find("## Latest handoff").unwrap());

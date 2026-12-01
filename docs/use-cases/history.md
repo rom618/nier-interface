@@ -59,3 +59,12 @@ Actor for all: the scan task (every 10 minutes in `serve`) or a person calling
   never read into events.
 - UC-history-10 Unsorted. A session with no matching folder stays `unsorted`; the scan report counts
   the groups so the sort can propose a topic.
+- UC-history-11 Culled sessions lose their raw files. Setting a row `culled` sets `culled_at`
+  (migration 0012 backfilled the rows already culled); un-culling clears it. Trigger: the daily
+  task or `POST /api/upkeep/culled {dry_run=true}`. Main: a culled main row with `culled_at` 30 days
+  old or more and `raw_deleted` empty has its raw files deleted and `raw_deleted` set (its subagent
+  rows follow): claude-code the `.jsonl` and the sibling `<session>/` directory (subagents,
+  tool-results) under `claude_projects_dir`; pi the `.jsonl` under `pi_sessions_dir`; codex the file
+  under one of `codex_sessions_dirs`. Symlinks are never followed and nothing outside those roots is
+  deleted. The report holds counts and bytes (`sessions`, `files`, `bytes`, `skipped`), never paths.
+  Failure: undo of a cull whose raw files are deleted answers 409 with a hint.

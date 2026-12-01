@@ -8,6 +8,7 @@ ExecStart=%h/Playground/nier-interface/target/release/nier serve
 Environment=PATH=%h/.local/bin:%h/.pi/agent/bin:/usr/local/bin:/usr/bin
 Environment=NIER_HTTP=127.0.0.1:7340
 Environment=NIER_TOPICS=%h/.local/share/nier/topics
+Environment=NIER_SCRATCH=%h/.cache/nier/topics
 Environment=NIER_LEGACY_ISSUES=%h/claude/issues
 Environment=NIER_DOCS_REPOS=/opt/overseer:%h/Playground/9s
 Environment=NIER_AETHER_KEY=%h/.config/aether/key

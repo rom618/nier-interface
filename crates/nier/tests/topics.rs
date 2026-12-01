@@ -10,9 +10,13 @@ async fn create_list_and_conflict() {
     assert_eq!(t["threads"].as_array().unwrap().len(), 1);
     let id = t["id"].as_i64().unwrap();
     assert_eq!(t["folder"], env.state.config.topics_dir.join(id.to_string()).to_string_lossy().as_ref());
-    for d in ["in", "out", "work", "tmp", "pending", "handoffs"] {
+    for d in ["in", "out", "pending", "handoffs"] {
         assert!(env.state.config.topics_dir.join(id.to_string()).join(d).is_dir(), "{d}");
     }
+    for d in ["work", "tmp", "out"] {
+        assert!(env.state.config.scratch_dir.join(id.to_string()).join(d).is_dir(), "scratch {d}");
+    }
+    assert!(!env.state.config.topics_dir.join(id.to_string()).join("work").exists());
     assert!(!env.state.config.topics_dir.join("dotfiles").exists());
     let folders = nier::db::topics::folders_of(&env.state.pool, id).await.unwrap();
     assert_eq!(folders.len(), 1);
@@ -212,7 +216,8 @@ async fn bootstrap_of_a_started_worker_carries_the_topic_block() {
     let boot = env.engine.sent("nier-1")[0].clone();
     assert!(boot.contains(&format!("## Topic\nblocky (id {id})")) && boot.contains("Goal: reach the goal") && boot.contains("remember the milk"));
     assert!(boot.contains("12 in all, first 10") && boot.contains("todo number 9") && !boot.contains("todo number 10"));
-    assert!(boot.contains("Never write into in/"));
+    let (folder, scratch) = (t["folder"].as_str().unwrap(), env.state.config.scratch_dir.join(id.to_string()).display().to_string());
+    assert!(boot.contains(&format!("Never write into {folder}/in/")) && boot.contains(&format!("{scratch}/work/")) && boot.contains(&format!("{scratch}/out/")) && boot.contains(&format!("{scratch}/tmp/ (deleted after 30 days)")));
 }
 
 #[tokio::test]

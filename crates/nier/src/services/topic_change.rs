@@ -10,7 +10,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use utoipa::ToSchema;
 
-pub const MOVE_DIRS: [&str; 4] = topic_files::LISTABLE;
+pub const MOVE_FOLDER_DIRS: [&str; 3] = [topic_files::IN, topic_files::OUT, topic_files::PENDING];
+pub const MOVE_SCRATCH_DIRS: [&str; 2] = [topic_files::WORK, topic_files::OUT];
 pub const MAX_APPLIED_LIST: i64 = 500;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -129,39 +130,46 @@ async fn quiesce(state: &AppState, topic_id: i64) -> ServiceResult<Vec<i64>> {
     Ok(threads.iter().map(|t| t.id).collect())
 }
 
-pub fn plan_file_moves(src: &Path, dst: &Path, source_id: i64) -> ServiceResult<Vec<FileMove>> {
+pub fn plan_file_moves(src: &topic_files::Areas, dst: &topic_files::Areas, source_id: i64) -> ServiceResult<Vec<FileMove>> {
     let mut out = Vec::new();
-    if src == dst {
+    if src.folder == dst.folder && src.scratch == dst.scratch {
         return Ok(out);
     }
-    for dir in MOVE_DIRS {
-        let sdir = src.join(dir);
-        if !std::fs::symlink_metadata(&sdir).is_ok_and(|m| m.is_dir()) {
-            continue;
-        }
-        let Ok(rd) = std::fs::read_dir(&sdir) else { continue };
-        let mut names: Vec<std::ffi::OsString> = rd.filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
-        names.sort();
-        let target_dir = dst.join(dir).join(format!("from-{source_id}"));
-        for name in names {
-            let to = target_dir.join(&name);
-            if std::fs::symlink_metadata(&to).is_ok() {
-                return Err(ServiceError::Conflict(format!("{dir}/from-{source_id}/ already holds an entry with the same name in the target folder")));
+    let groups: [(&Path, &Path, &[&str]); 2] = [(&src.folder, &dst.folder, &MOVE_FOLDER_DIRS), (&src.scratch, &dst.scratch, &MOVE_SCRATCH_DIRS)];
+    for (sbase, dbase, dirs) in groups {
+        for dir in dirs {
+            let sdir = sbase.join(dir);
+            if !std::fs::symlink_metadata(&sdir).is_ok_and(|m| m.is_dir()) {
+                continue;
             }
-            out.push(FileMove { from: sdir.join(&name).to_string_lossy().into_owned(), to: to.to_string_lossy().into_owned() });
+            let Ok(rd) = std::fs::read_dir(&sdir) else { continue };
+            let mut names: Vec<std::ffi::OsString> = rd.filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
+            names.sort();
+            let target_dir = dbase.join(dir).join(format!("from-{source_id}"));
+            for name in names {
+                let to = target_dir.join(&name);
+                if std::fs::symlink_metadata(&to).is_ok() {
+                    return Err(ServiceError::Conflict(format!("{dir}/from-{source_id}/ already holds an entry with the same name in the target folder")));
+                }
+                out.push(FileMove { from: sdir.join(&name).to_string_lossy().into_owned(), to: to.to_string_lossy().into_owned() });
+            }
         }
     }
     Ok(out)
 }
 
-fn file_plan_lines(moves: &[FileMove], source_id: i64) -> Vec<String> {
-    MOVE_DIRS
-        .iter()
-        .filter_map(|dir| {
-            let n = moves.iter().filter(|m| Path::new(&m.from).parent().and_then(|p| p.file_name()).is_some_and(|f| f == *dir)).count();
-            (n > 0).then(|| format!("move {n} entries of {dir}/ into the target's {dir}/from-{source_id}/"))
-        })
-        .collect()
+fn file_plan_lines(src: &topic_files::Areas, moves: &[FileMove], source_id: i64) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (base, dirs, label) in [(&src.folder, &MOVE_FOLDER_DIRS[..], ""), (&src.scratch, &MOVE_SCRATCH_DIRS[..], "scratch ")] {
+        for dir in dirs {
+            let sdir = base.join(dir);
+            let n = moves.iter().filter(|m| Path::new(&m.from).parent().is_some_and(|p| p == sdir)).count();
+            if n > 0 {
+                lines.push(format!("move {n} entries of {label}{dir}/ into the target's {label}{dir}/from-{source_id}/"));
+            }
+        }
+    }
+    lines
 }
 
 fn do_moves(moves: &[FileMove]) -> ServiceResult<()> {
@@ -327,10 +335,11 @@ async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id:
     ensure_idle(state, topic.id).await?;
     let threads = sq::thread_snaps(&state.pool, topic.id).await?;
     let items = sq::item_ids_of_topic(&state.pool, topic.id).await?;
-    let files = plan_file_moves(Path::new(&topic.folder), Path::new(&area.folder), topic.id)?;
+    let src_areas = topic_files::Areas::of(&state.config, topic.id, &topic.folder);
+    let files = plan_file_moves(&src_areas, &topic_files::Areas::of(&state.config, area.id, &area.folder), topic.id)?;
     let summary = format!("threads moved under {}", area.name);
     let mut plan = vec![format!("move {} thread(s) and {} item(s) of {} under {}", threads.len(), items.len(), topic.name, area.name), "archive the source topic".to_string()];
-    plan.extend(file_plan_lines(&files, topic.id));
+    plan.extend(file_plan_lines(&src_areas, &files, topic.id));
     if dry_run {
         return Ok(out(topic, change, true, None, true, summary, plan));
     }
@@ -365,11 +374,12 @@ async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id
     let mut all_ids = from_ids.clone();
     all_ids.push(into_thread);
     let items = sq::item_ids_of_topic(&state.pool, topic.id).await?;
-    let files = plan_file_moves(Path::new(&topic.folder), Path::new(&into.folder), topic.id)?;
+    let src_areas = topic_files::Areas::of(&state.config, topic.id, &topic.folder);
+    let files = plan_file_moves(&src_areas, &topic_files::Areas::of(&state.config, into.id, &into.folder), topic.id)?;
     let summary = format!("conversation merged into {}", into.name);
     let events = sq::count_events(&state.pool, &all_ids).await?;
     let mut plan = vec![format!("merge {events} event(s) of {} and {} by time into thread {into_thread}", topic.name, into.name), format!("move {} item(s) to {}", items.len(), into.name), "archive the source topic".to_string()];
-    plan.extend(file_plan_lines(&files, topic.id));
+    plan.extend(file_plan_lines(&src_areas, &files, topic.id));
     if dry_run {
         return Ok(out(topic, change, true, None, true, summary, plan));
     }
@@ -568,68 +578,77 @@ mod tests {
         assert_eq!(Change::ThreadOf(1).action(), "thread_of");
     }
 
+    fn areas(root: &Path, name: &str) -> topic_files::Areas {
+        topic_files::Areas::new(root.join(name), root.join(format!("{name}-scratch")))
+    }
+
     #[test]
-    fn file_plan_covers_the_four_dirs_and_leaves_handoffs() {
+    fn file_plan_covers_both_areas_and_leaves_handoffs_and_tmp() {
         let dir = tempfile::tempdir().unwrap();
-        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
-        write(&src.join("in/a.txt"), "a");
-        write(&src.join("out/b.txt"), "b");
-        write(&src.join("out/c.txt"), "c");
-        write(&src.join("work/w/d.txt"), "d");
-        write(&src.join("handoffs/h.md"), "h");
-        write(&src.join("tmp/t.txt"), "t");
-        std::fs::create_dir_all(src.join("pending")).unwrap();
+        let (src, dst) = (areas(dir.path(), "src"), areas(dir.path(), "dst"));
+        write(&src.folder.join("in/a.txt"), "a");
+        write(&src.folder.join("out/b.txt"), "b");
+        write(&src.folder.join("out/c.txt"), "c");
+        write(&src.folder.join("handoffs/h.md"), "h");
+        write(&src.scratch.join("work/w/d.txt"), "d");
+        write(&src.scratch.join("out/big.bin"), "e");
+        write(&src.scratch.join("tmp/t.txt"), "t");
+        std::fs::create_dir_all(src.folder.join("pending")).unwrap();
         let moves = plan_file_moves(&src, &dst, 7).unwrap();
-        assert_eq!(moves.len(), 4);
+        assert_eq!(moves.len(), 5);
         assert!(moves.iter().all(|m| m.to.contains("/from-7/")));
-        assert!(!moves.iter().any(|m| {
-            let rel = Path::new(&m.from).strip_prefix(&src).unwrap();
-            rel.starts_with("handoffs") || rel.starts_with("tmp")
-        }));
-        let lines = file_plan_lines(&moves, 7);
-        assert_eq!(lines.len(), 3);
+        assert!(!moves.iter().any(|m| m.from.contains("/handoffs/") || m.from.contains("/scratch/tmp/") || m.from.contains("src-scratch/tmp")));
+        let lines = file_plan_lines(&src, &moves, 7);
+        assert_eq!(lines.len(), 4);
         assert!(lines[1].contains("2 entries of out/"));
+        assert!(lines.iter().any(|l| l.contains("1 entries of scratch work/")));
+        assert!(lines.iter().any(|l| l.contains("1 entries of scratch out/")));
     }
 
     #[test]
     fn file_plan_refuses_a_name_clash_and_ignores_the_same_folder() {
         let dir = tempfile::tempdir().unwrap();
-        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
-        write(&src.join("in/a.txt"), "a");
-        write(&dst.join("in/from-3/a.txt"), "x");
+        let (src, dst) = (areas(dir.path(), "src"), areas(dir.path(), "dst"));
+        write(&src.folder.join("in/a.txt"), "a");
+        write(&dst.folder.join("in/from-3/a.txt"), "x");
         assert!(plan_file_moves(&src, &dst, 3).is_err());
         assert!(plan_file_moves(&src, &src, 3).unwrap().is_empty());
+        write(&src.scratch.join("work/a.txt"), "a");
+        write(&dst.scratch.join("work/from-4/a.txt"), "x");
+        std::fs::remove_file(dst.folder.join("in/from-3/a.txt")).unwrap();
+        assert!(plan_file_moves(&src, &dst, 4).is_err());
     }
 
     #[test]
     fn moves_and_moving_back_roundtrip_and_clean_up() {
         let dir = tempfile::tempdir().unwrap();
-        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
-        write(&src.join("in/a.txt"), "a");
-        write(&src.join("work/w/d.txt"), "d");
+        let (src, dst) = (areas(dir.path(), "src"), areas(dir.path(), "dst"));
+        write(&src.folder.join("in/a.txt"), "a");
+        write(&src.scratch.join("work/w/d.txt"), "d");
         let moves = plan_file_moves(&src, &dst, 5).unwrap();
         do_moves(&moves).unwrap();
-        assert!(!src.join("in/a.txt").exists());
-        assert_eq!(std::fs::read_to_string(dst.join("in/from-5/a.txt")).unwrap(), "a");
-        assert_eq!(std::fs::read_to_string(dst.join("work/from-5/w/d.txt")).unwrap(), "d");
+        assert!(!src.folder.join("in/a.txt").exists());
+        assert_eq!(std::fs::read_to_string(dst.folder.join("in/from-5/a.txt")).unwrap(), "a");
+        assert_eq!(std::fs::read_to_string(dst.scratch.join("work/from-5/w/d.txt")).unwrap(), "d");
         let todo = check_moves_back(&moves).unwrap();
         assert_eq!(todo.len(), 2);
         move_back(&todo).unwrap();
-        assert_eq!(std::fs::read_to_string(src.join("in/a.txt")).unwrap(), "a");
-        assert!(!dst.join("in/from-5").exists());
+        assert_eq!(std::fs::read_to_string(src.folder.join("in/a.txt")).unwrap(), "a");
+        assert_eq!(std::fs::read_to_string(src.scratch.join("work/w/d.txt")).unwrap(), "d");
+        assert!(!dst.folder.join("in/from-5").exists() && !dst.scratch.join("work/from-5").exists());
     }
 
     #[test]
     fn moving_back_refuses_missing_or_doubled_entries() {
         let dir = tempfile::tempdir().unwrap();
-        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
-        write(&src.join("in/a.txt"), "a");
+        let (src, dst) = (areas(dir.path(), "src"), areas(dir.path(), "dst"));
+        write(&src.folder.join("in/a.txt"), "a");
         let moves = plan_file_moves(&src, &dst, 5).unwrap();
         do_moves(&moves).unwrap();
-        std::fs::remove_file(dst.join("in/from-5/a.txt")).unwrap();
+        std::fs::remove_file(dst.folder.join("in/from-5/a.txt")).unwrap();
         assert!(check_moves_back(&moves).is_err());
-        write(&dst.join("in/from-5/a.txt"), "x");
-        write(&src.join("in/a.txt"), "y");
+        write(&dst.folder.join("in/from-5/a.txt"), "x");
+        write(&src.folder.join("in/a.txt"), "y");
         assert!(check_moves_back(&moves).is_err());
     }
 

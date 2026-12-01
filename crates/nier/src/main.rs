@@ -56,7 +56,7 @@ async fn serve() -> anyhow::Result<()> {
     }
     nier::services::subagents::spawn_watcher(state.clone());
     nier::services::transcripts::spawn_scanner(state.clone());
-    nier::services::retention::spawn_daily(state.clone());
+    nier::services::upkeep::spawn_daily(state.clone());
     nier::services::auth::spawn_reconciler(state.clone());
     let listener = tokio::net::TcpListener::bind(&state.config.http_addr).await?;
     tracing::info!(addr = %state.config.http_addr, "nier listening");

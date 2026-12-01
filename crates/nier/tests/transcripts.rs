@@ -188,6 +188,7 @@ async fn uc_history_4_empty_aborted_and_keepalive_sessions_are_culled_not_import
         let row = fx.row("claude-code", session, "").await;
         assert_eq!((row.state.as_str(), row.cull_reason.as_deref(), row.topic_id), ("culled", Some(reason), None), "{session}");
         assert!(fx.events_of(row.id).await.is_empty());
+        assert!(tq::culled_at(&fx.env.state.pool, row.id).await.unwrap().is_some(), "{session} has no culled_at");
     }
 }
 
@@ -203,6 +204,7 @@ async fn uc_history_4_a_culled_session_that_grows_is_judged_again() {
     fx.scan(false).await;
     let row = fx.row("claude-code", "c-aborted", "").await;
     assert_eq!((row.state.as_str(), row.topic_id), ("linked", Some(ids.alpha.0)));
+    assert!(tq::culled_at(&fx.env.state.pool, row.id).await.unwrap().is_none());
     assert_eq!(fx.events_of(row.id).await.len(), 2);
 }
 

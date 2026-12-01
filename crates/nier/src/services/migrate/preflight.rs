@@ -102,6 +102,8 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, own_pid: u32) -> S
     checks.push(c);
     let same = if cfg.legacy_issues_dir.exists() { same_device(&cfg.legacy_issues_dir, &cfg.topics_dir) } else { Some(true) };
     checks.push(Check::new("same filesystem", match same { Some(true) => "ok", Some(false) => "legacy dir and topics dir are on different filesystems", None => "cannot stat" }, same == Some(true)));
+    let scratch_same = if cfg.legacy_issues_dir.exists() { same_device(&cfg.legacy_issues_dir, &cfg.scratch_dir).zip(same_device(&cfg.topics_dir, &cfg.scratch_dir)).map(|(a, b)| a && b) } else { Some(true) };
+    checks.push(Check::new("same filesystem (scratch)", match scratch_same { Some(true) => "ok", Some(false) => "the scratch dir and the legacy or topics dir are on different filesystems", None => "cannot stat" }, scratch_same == Some(true)));
     Ok(checks)
 }
 

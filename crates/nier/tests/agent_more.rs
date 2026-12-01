@@ -239,7 +239,7 @@ async fn folders_info_goal_and_needs_you_through_agent_routes() {
     let dir = std::path::PathBuf::from(&topic.folder);
     std::fs::write(dir.join("out/report.html"), "<p>r</p>").unwrap();
     std::fs::write(dir.join("in/spec.txt"), "spec").unwrap();
-    std::fs::write(dir.join("work/plan.md"), "plan").unwrap();
+    std::fs::write(nier::services::topic_files::scratch_dir(&fx.env.state.config, id).join("work/plan.md"), "plan").unwrap();
     let (s, files) = fx.call(&key, "GET", "/api/agent/topics/fresh/folder?dir=out", None).await;
     assert_eq!((s, files[0]["path"].as_str()), (200, Some("out/report.html")));
     assert_eq!(fx.call(&key, "GET", "/api/agent/topics/fresh/folder?dir=work", None).await.0, 400);

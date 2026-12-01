@@ -835,7 +835,7 @@ paths:
         '409':
           description: busy worker, name clash or ambiguous name
       x-agent:
-        what: merge the conversation, items and in/out/work/pending files of a topic into another (files go under from-<id>/), then archive it
+        what: merge the conversation, items and in/out/pending files plus the scratch work and out files of a topic into another (files go under from-<id>/), then archive it
         when: two topics are the same work
         destructive: true
         example:
@@ -1665,7 +1665,10 @@ components:
       - size
       - mtime
       - dir
+      - backed_up
       properties:
+        backed_up:
+          type: boolean
         dir:
           type: string
         mtime:

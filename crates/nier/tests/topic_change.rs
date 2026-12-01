@@ -116,6 +116,10 @@ struct Merged {
     applied: i64,
 }
 
+fn scratch(env: &common::Env, t: &T) -> std::path::PathBuf {
+    nier::services::topic_files::scratch_dir(&env.state.config, t.id)
+}
+
 async fn merge_fixture(env: &common::Env) -> Merged {
     let a = topic(env, "alpha", "task").await;
     let b = topic(env, "beta", "task").await;
@@ -124,10 +128,11 @@ async fn merge_fixture(env: &common::Env) -> Merged {
     }
     write(&b.folder.join("in/spec.pdf"), "spec");
     write(&b.folder.join("out/report.html"), "report");
-    write(&b.folder.join("work/plan/plan.md"), "plan");
+    write(&scratch(env, &b).join("work/plan/plan.md"), "plan");
+    write(&scratch(env, &b).join("out/video.mp4"), "video");
     write(&b.folder.join("pending/run.sh"), "echo");
     write(&b.folder.join("handoffs/handoff-1.md"), "handoff");
-    write(&b.folder.join("tmp/scratch.txt"), "tmp");
+    write(&scratch(env, &b).join("tmp/scratch.txt"), "tmp");
     let items = [item(env, b.id, "beta item one").await, item(env, b.id, "beta item two").await];
     let out = apply(env, b.id, Change::MergeInto(a.id)).await;
     Merged { a, b, items, applied: out.id.unwrap() }
@@ -144,10 +149,15 @@ async fn merge_moves_events_items_and_files_and_writes_no_by_hand_item() {
     let dst = &m.a.folder;
     assert_eq!(std::fs::read_to_string(dst.join("in").join(&from).join("spec.pdf")).unwrap(), "spec");
     assert_eq!(std::fs::read_to_string(dst.join("out").join(&from).join("report.html")).unwrap(), "report");
-    assert_eq!(std::fs::read_to_string(dst.join("work").join(&from).join("plan/plan.md")).unwrap(), "plan");
+    let dst_s = scratch(&env, &m.a);
+    assert_eq!(std::fs::read_to_string(dst_s.join("work").join(&from).join("plan/plan.md")).unwrap(), "plan");
+    assert_eq!(std::fs::read_to_string(dst_s.join("out").join(&from).join("video.mp4")).unwrap(), "video");
     assert_eq!(std::fs::read_to_string(dst.join("pending").join(&from).join("run.sh")).unwrap(), "echo");
-    for d in ["in", "out", "work", "pending"] {
+    for d in ["in", "out", "pending"] {
         assert!(std::fs::read_dir(m.b.folder.join(d)).unwrap().next().is_none(), "{d} still holds entries");
+    }
+    for d in ["work", "out"] {
+        assert!(std::fs::read_dir(scratch(&env, &m.b).join(d)).unwrap().next().is_none(), "scratch {d} still holds entries");
     }
     assert!(m.b.folder.join("handoffs/handoff-1.md").exists());
     let (_, items) = env.call("GET", &format!("/api/items?topic={}", m.a.id), None).await;
@@ -177,9 +187,13 @@ async fn undo_of_a_merge_puts_events_threads_items_and_files_back() {
     let (_, items) = env.call("GET", &format!("/api/items?topic={}", m.b.id), None).await;
     let ids: Vec<i64> = items.as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
     assert_eq!(ids, m.items);
-    for (dir, name) in [("in", "spec.pdf"), ("out", "report.html"), ("work", "plan/plan.md"), ("pending", "run.sh")] {
+    for (dir, name) in [("in", "spec.pdf"), ("out", "report.html"), ("pending", "run.sh")] {
         assert!(m.b.folder.join(dir).join(name).exists(), "{dir}/{name}");
         assert!(!m.a.folder.join(dir).join(format!("from-{}", m.b.id)).exists());
+    }
+    for (dir, name) in [("work", "plan/plan.md"), ("out", "video.mp4")] {
+        assert!(scratch(&env, &m.b).join(dir).join(name).exists(), "scratch {dir}/{name}");
+        assert!(!scratch(&env, &m.a).join(dir).join(format!("from-{}", m.b.id)).exists());
     }
     assert_eq!(topic_row(&env, m.b.id).await["state"], "active");
     let (_, hits) = env.call("GET", "/api/search?q=b-second", None).await;
@@ -266,14 +280,14 @@ async fn thread_of_moves_threads_items_and_files_under_an_area_and_undoes() {
     let area = topic(&env, "dotfiles", "area").await;
     let b = topic(&env, "kitty", "task").await;
     say(&env, b.thread, "kitty secret", 1000).await;
-    write(&b.folder.join("work/conf.txt"), "conf");
+    write(&scratch(&env, &b).join("work/conf.txt"), "conf");
     write(&b.folder.join("handoffs/h.md"), "h");
     let it = item(&env, b.id, "kitty item").await;
     let out = apply(&env, b.id, Change::ThreadOf(area.id)).await;
     let view = topic_row(&env, area.id).await;
     assert_eq!(view["threads"].as_array().unwrap().len(), 2);
     assert_eq!(topic_row(&env, b.id).await["state"], "archived");
-    assert!(area.folder.join("work").join(format!("from-{}", b.id)).join("conf.txt").exists());
+    assert!(scratch(&env, &area).join("work").join(format!("from-{}", b.id)).join("conf.txt").exists());
     assert!(b.folder.join("handoffs/h.md").exists());
     let (_, items) = env.call("GET", &format!("/api/items?topic={}", area.id), None).await;
     assert_eq!(items[0]["id"], it);
@@ -284,7 +298,7 @@ async fn thread_of_moves_threads_items_and_files_under_an_area_and_undoes() {
     assert_eq!(topic_row(&env, area.id).await["threads"].as_array().unwrap().len(), 1);
     assert_eq!(topic_row(&env, b.id).await["threads"].as_array().unwrap().len(), 1);
     assert_eq!(topic_row(&env, b.id).await["state"], "active");
-    assert!(b.folder.join("work/conf.txt").exists());
+    assert!(scratch(&env, &b).join("work/conf.txt").exists());
     let (_, hits) = env.call("GET", "/api/search?q=secret", None).await;
     assert_eq!(hits[0]["topic_id"], b.id);
     let (_, items) = env.call("GET", &format!("/api/items?topic={}", b.id), None).await;

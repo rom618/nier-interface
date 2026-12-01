@@ -135,9 +135,33 @@ fn child_names(path: &Path) -> Vec<String> {
 struct Step {
     from: String,
     to: String,
+    scratch: bool,
     is_dir: bool,
     merge: bool,
     note_readme: bool,
+    large: Vec<(String, u64)>,
+}
+
+impl Step {
+    fn dest(&self, areas: &topic_files::Areas) -> PathBuf {
+        if self.scratch { areas.scratch.join(&self.to) } else { areas.folder.join(&self.to) }
+    }
+
+    fn to_label(&self) -> String {
+        if self.scratch { format!("{} (scratch)", self.to) } else { self.to.clone() }
+    }
+}
+
+fn find_large(dir: &Path, base: &Path, min: u64, out: &mut Vec<(String, u64)>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.filter_map(|e| e.ok()) {
+        let Ok(meta) = e.path().symlink_metadata() else { continue };
+        if meta.is_dir() {
+            find_large(&e.path(), base, min, out);
+        } else if meta.is_file() && meta.len() >= min {
+            out.push((e.path().strip_prefix(base).unwrap_or(&e.path()).to_string_lossy().into_owned(), meta.len()));
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -146,23 +170,30 @@ struct TopicPlan {
     clashes: Vec<String>,
 }
 
-fn plan_topic(old: &Path, new: &Path, sort: bool) -> TopicPlan {
+fn plan_topic(old: &Path, areas: &topic_files::Areas, sort: bool, large_bytes: u64) -> TopicPlan {
     let mut steps = Vec::new();
     let mut clashes = Vec::new();
     for name in child_names(old) {
         let src = old.join(&name);
         let is_dir = is_real_dir(&src);
-        let mut to = if sort { format!("tmp/{name}") } else { entries::map_rel(&name, false, Some(mtime_ms(&src))) };
+        let mapped = entries::map_rel(&name, sort, Some(mtime_ms(&src)));
+        let (mut to, mut scratch) = (mapped.rel, mapped.scratch);
         let mut merge = false;
         if !sort && entries::is_merge_dir(&name) {
             if is_dir {
                 merge = true;
             } else {
                 to = format!("work/{name}");
+                scratch = true;
             }
         }
         let note_readme = !sort && name == entries::README && src.is_file();
-        let dest = new.join(&to);
+        let mut step = Step { from: name.clone(), to, scratch, is_dir, merge, note_readme, large: Vec::new() };
+        if merge && name == topic_files::OUT {
+            find_large(&src, &src, large_bytes, &mut step.large);
+            step.large.sort();
+        }
+        let dest = step.dest(areas);
         if merge {
             if exists(&dest) {
                 if !is_real_dir(&dest) {
@@ -175,19 +206,31 @@ fn plan_topic(old: &Path, new: &Path, sort: bool) -> TopicPlan {
                 }
             }
         } else if exists(&dest) {
-            clashes.push(format!("{name}: {to} exists in the target"));
+            clashes.push(format!("{name}: {} exists in the target", step.to));
         }
-        steps.push(Step { from: name, to, is_dir, merge, note_readme });
+        for (rel, _) in &step.large {
+            if exists(&areas.scratch.join(topic_files::OUT).join(rel)) {
+                clashes.push(format!("{name}/: a large file has a namesake in the scratch out/"));
+            }
+        }
+        steps.push(step);
     }
     TopicPlan { steps, clashes }
 }
 
-fn exec_step(old: &Path, new: &Path, step: &Step) -> ServiceResult<()> {
+fn exec_step(old: &Path, areas: &topic_files::Areas, step: &Step) -> ServiceResult<()> {
     let io = |what: &str, e: std::io::Error| ServiceError::Internal(format!("{what}: {e}"));
     let src = old.join(&step.from);
-    let dest = new.join(&step.to);
+    let dest = step.dest(areas);
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| io("create folder", e))?;
+    }
+    for (rel, _) in &step.large {
+        let to = areas.scratch.join(topic_files::OUT).join(rel);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| io("create folder", e))?;
+        }
+        std::fs::rename(src.join(rel), &to).map_err(|e| io("move large file", e))?;
     }
     if step.merge && exists(&dest) && !dir_is_empty(&dest) {
         for child in child_names(&src) {
@@ -198,18 +241,23 @@ fn exec_step(old: &Path, new: &Path, step: &Step) -> ServiceResult<()> {
     std::fs::rename(&src, &dest).map_err(|e| io(&format!("move {}", step.from), e))
 }
 
-fn describe_step(old: &Path, new: &Path, step: &Step, readme_note: &str) -> String {
+fn describe_step(old: &Path, areas: &topic_files::Areas, step: &Step, readme_note: &str) -> String {
     let slash = if step.is_dir { "/" } else { "" };
     if step.note_readme {
-        return format!("  NOTE {} -> topics.notes ({readme_note}), file -> {}", step.from, step.to);
+        return format!("  NOTE {} -> topics.notes ({readme_note}), file -> {}", step.from, step.to_label());
     }
-    if step.merge && exists(&new.join(&step.to)) && !dir_is_empty(&new.join(&step.to)) {
+    let dest = step.dest(areas);
+    if step.merge && exists(&dest) && !dir_is_empty(&dest) {
         return format!("  MERGE {}{slash} -> {}{slash} ({} entries)", step.from, step.to, child_names(&old.join(&step.from)).len());
     }
-    format!("  MOVE {}{slash} -> {}{slash}", step.from, step.to)
+    let label = step.to_label();
+    match label.split_once(' ') {
+        Some((to, tag)) => format!("  MOVE {}{slash} -> {to}{slash} {tag}", step.from),
+        None => format!("  MOVE {}{slash} -> {label}{slash}", step.from),
+    }
 }
 
-fn legacy_target_map(rows: &[mq::LegacyFolder], legacy_dir: &Path) -> HashMap<String, Target> {
+fn legacy_target_map(rows: &[mq::LegacyFolder], legacy_dir: &Path, cfg: &crate::config::Config) -> HashMap<String, Target> {
     let mut m = HashMap::new();
     for r in rows {
         let p = Path::new(&r.path);
@@ -217,7 +265,7 @@ fn legacy_target_map(rows: &[mq::LegacyFolder], legacy_dir: &Path) -> HashMap<St
             continue;
         }
         let Some(name) = p.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
-        m.insert(name.clone(), Target { new_root: PathBuf::from(&r.topic_folder), sort: entries::is_sort_folder(&name) });
+        m.insert(name.clone(), Target { new_root: PathBuf::from(&r.topic_folder), scratch_root: topic_files::scratch_dir(cfg, r.topic_id), sort: entries::is_sort_folder(&name) });
     }
     m
 }
@@ -228,7 +276,7 @@ fn make_rewriter<'a>(state: &AppState, home: &Path, resolve: &'a dyn Fn(&str) ->
 }
 
 async fn full_map(state: &AppState) -> ServiceResult<HashMap<String, Target>> {
-    Ok(legacy_target_map(&mq::legacy_folders(&state.pool).await?, &state.config.legacy_issues_dir))
+    Ok(legacy_target_map(&mq::legacy_folders(&state.pool).await?, &state.config.legacy_issues_dir, &state.config))
 }
 
 enum TopicResult {
@@ -239,14 +287,15 @@ enum TopicResult {
 
 async fn migrate_topic(state: &AppState, opts: &Opts, log: &mut Log, t: &q::TopicRow) -> ServiceResult<TopicResult> {
     let old = PathBuf::from(&t.folder);
-    let new = topic_files::topic_dir(&state.config, t.id);
+    let areas = topic_files::Areas::of_default(&state.config, t.id);
+    let new = areas.folder.clone();
     if t.folder == new.to_string_lossy() {
         return Ok(TopicResult::Skipped);
     }
     let base = old.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let sort = entries::is_sort_folder(&base);
-    log.push(format!("TOPIC {} {}  {} -> {}", t.id, t.name, short(&old, &opts.home), short(&new, &opts.home)));
-    let plan = if old.exists() { plan_topic(&old, &new, sort) } else { TopicPlan { steps: Vec::new(), clashes: Vec::new() } };
+    log.push(format!("TOPIC {} {}  {} -> {} (scratch {})", t.id, t.name, short(&old, &opts.home), short(&new, &opts.home), short(&areas.scratch, &opts.home)));
+    let plan = if old.exists() { plan_topic(&old, &areas, sort, state.config.large_file_bytes) } else { TopicPlan { steps: Vec::new(), clashes: Vec::new() } };
     if !old.exists() {
         log.push("  legacy folder is gone; only the database moves");
     }
@@ -260,16 +309,20 @@ async fn migrate_topic(state: &AppState, opts: &Opts, log: &mut Log, t: &q::Topi
     let readme_text = if sort {
         None
     } else {
-        std::fs::read(old.join(entries::README)).or_else(|_| std::fs::read(new.join("tmp").join(entries::README))).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+        std::fs::read(old.join(entries::README)).or_else(|_| std::fs::read(areas.scratch.join(topic_files::TMP).join(entries::README))).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
     };
     let parsed = readme_text.as_deref().map(entries::parse_readme);
     let doc_page = parsed.as_ref().and_then(|p| p.doc_page.clone()).filter(|d| crate::services::topics::valid_doc_page(d, &state.config.docs_repos));
     let goal = parsed.as_ref().and_then(|p| p.goal.clone());
     let readme_note = format!("goal: {}; doc_page: {}", goal.as_deref().map(|g| format!("{g:?}")).unwrap_or_else(|| "none".into()), doc_page.as_deref().unwrap_or("none"));
     for step in &plan.steps {
-        log.push(describe_step(&old, &new, step, &readme_note));
+        log.push(describe_step(&old, &areas, step, &readme_note));
+        if !step.large.is_empty() {
+            let mb = step.large.iter().map(|(_, n)| n).sum::<u64>() / (1024 * 1024);
+            log.push(format!("  LARGE {}/: {} files, {mb} MB -> scratch out/", step.from, step.large.len()));
+        }
     }
-    for step in plan.steps.iter().filter(|s| s.to.starts_with("work/") && s.is_dir) {
+    for step in plan.steps.iter().filter(|s| s.scratch && s.to.starts_with("work/") && s.is_dir) {
         for wt in worktrees::find(&old.join(&step.from), 1) {
             let rel = wt.strip_prefix(old.join(&step.from)).unwrap_or(Path::new(""));
             log.push(format!("  REPAIR {} (git worktree repair)", Path::new(&step.to).join(rel).display()));
@@ -278,7 +331,7 @@ async fn migrate_topic(state: &AppState, opts: &Opts, log: &mut Log, t: &q::Topi
     for step in plan.steps.iter().filter(|s| s.from == ".venv") {
         log.push(format!("  WARN {} has absolute paths; recreate it when needed", step.to));
     }
-    for step in plan.steps.iter().filter(|s| s.to.starts_with("work/") && !s.is_dir) {
+    for step in plan.steps.iter().filter(|s| s.scratch && s.to.starts_with("work/") && !s.is_dir) {
         if let Ok(target) = std::fs::read_link(old.join(&step.from)) {
             if target.starts_with(&state.config.legacy_issues_dir) {
                 log.push(format!("  WARN {} is a symlink into the legacy folder", step.to));
@@ -288,14 +341,14 @@ async fn migrate_topic(state: &AppState, opts: &Opts, log: &mut Log, t: &q::Topi
     if opts.dry_run {
         return Ok(TopicResult::Moved);
     }
-    topic_files::ensure_layout(&new).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
+    topic_files::ensure_layout(&areas).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
     for step in &plan.steps {
-        exec_step(&old, &new, step)?;
+        exec_step(&old, &areas, step)?;
     }
-    for wt in worktrees::all_in(&new.join(topic_files::WORK)) {
+    for wt in worktrees::all_in(&areas.scratch.join(topic_files::WORK)) {
         match worktrees::repair(&wt) {
-            Ok(()) => log.push(format!("  REPAIRED {}", wt.strip_prefix(&new).unwrap_or(&wt).display())),
-            Err(e) => log.push(format!("  WARN worktree {}: {e}", wt.strip_prefix(&new).unwrap_or(&wt).display())),
+            Ok(()) => log.push(format!("  REPAIRED {}", wt.strip_prefix(&areas.scratch).unwrap_or(&wt).display())),
+            Err(e) => log.push(format!("  WARN worktree {}: {e}", wt.strip_prefix(&areas.scratch).unwrap_or(&wt).display())),
         }
     }
     let notes = readme_text.as_deref().map(|r| entries::clip_notes(r, crate::services::topics::NOTES_MAX_BYTES)).filter(|n| !n.is_empty());
@@ -345,8 +398,7 @@ fn map_cwd(cwd: &Path, legacy: &Path, map: &HashMap<String, Target>) -> Option<P
     let name = comps.next()?.as_os_str().to_string_lossy().into_owned();
     let t = map.get(&name)?;
     let sub = comps.as_path().to_string_lossy().into_owned();
-    let mapped = entries::map_rel(&sub, t.sort, None);
-    Some(if mapped.is_empty() { t.new_root.clone() } else { t.new_root.join(mapped) })
+    Some(t.path(&entries::map_rel(&sub, t.sort, None)))
 }
 
 fn memory_moves(state: &AppState, map: &HashMap<String, Target>, found: &[crate::services::transcripts::Found]) -> Vec<(String, String)> {
@@ -398,7 +450,7 @@ async fn orphans(state: &AppState, opts: &Opts, log: &mut Log, found: &[crate::s
         let old = legacy.join(&name);
         if opts.dry_run {
             log.push(format!("ORPHAN {name}: would create an archived topic, {sessions} sessions"));
-            map.insert(name.clone(), Target { new_root: state.config.topics_dir.join("<new>"), sort: entries::is_sort_folder(&name) });
+            map.insert(name.clone(), Target { new_root: state.config.topics_dir.join("<new>"), scratch_root: state.config.scratch_dir.join("<new>"), sort: entries::is_sort_folder(&name) });
             continue;
         }
         let now = now_ms();
@@ -406,14 +458,14 @@ async fn orphans(state: &AppState, opts: &Opts, log: &mut Log, found: &[crate::s
             Some(t) => t,
             None => {
                 let t = q::create_in(&state.pool, &name, TopicKind::Task.as_str(), &state.config.topics_dir, now).await?;
-                topic_files::ensure_layout(Path::new(&t.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
+                topic_files::ensure_layout(&topic_files::Areas::of(&state.config, t.id, &t.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
                 q::insert_thread(&state.pool, t.id, None, &name, 0, now).await?;
                 q::set_topic_state(&state.pool, t.id, "archived", now).await?;
                 t
             }
         };
         q::insert_folder(&state.pool, topic.id, &old.to_string_lossy(), "orphan", Some(now)).await?;
-        map.insert(name.clone(), Target { new_root: PathBuf::from(&topic.folder), sort: entries::is_sort_folder(&name) });
+        map.insert(name.clone(), Target { new_root: PathBuf::from(&topic.folder), scratch_root: topic_files::scratch_dir(&state.config, topic.id), sort: entries::is_sort_folder(&name) });
         log.push(format!("ORPHAN {name}: archived topic {}, {sessions} sessions", topic.id));
     }
     Ok(())
@@ -494,7 +546,7 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> Se
     let mut map = full_map(state).await?;
     for t in moved {
         if let Some(name) = Path::new(&t.folder).file_name().map(|n| n.to_string_lossy().into_owned()) {
-            map.entry(name.clone()).or_insert(Target { new_root: topic_files::topic_dir(&state.config, t.id), sort: entries::is_sort_folder(&name) });
+            map.entry(name.clone()).or_insert(Target { new_root: topic_files::topic_dir(&state.config, t.id), scratch_root: topic_files::scratch_dir(&state.config, t.id), sort: entries::is_sort_folder(&name) });
         }
     }
     let found = crate::services::transcripts::discover(&state.config);
@@ -574,42 +626,66 @@ mod tests {
         }
     }
 
+    fn areas(d: &Path) -> topic_files::Areas {
+        topic_files::Areas::new(d.join("new"), d.join("scratch"))
+    }
+
     #[test]
     fn plan_maps_every_entry_kind_and_finds_clashes() {
         let d = tempfile::tempdir().unwrap();
-        let (old, new) = (d.path().join("old"), d.path().join("new"));
+        let old = d.path().join("old");
+        let a = areas(d.path());
         tree(&old, &["in/a.txt", "out/b.html", "HANDOFF.md", "README.md", "plan.md", ".claude/s.json", "data/x.csv", ".venv/bin/p"]);
-        tree(&new, &["in/z.txt", "work/plan.md"]);
-        let plan = plan_topic(&old, &new, false);
+        tree(&a.folder, &["in/z.txt"]);
+        tree(&a.scratch, &["work/plan.md"]);
+        let plan = plan_topic(&old, &a, false, u64::MAX);
         let by: HashMap<&str, &Step> = plan.steps.iter().map(|s| (s.from.as_str(), s)).collect();
-        assert!(by["in"].merge && by["out"].merge);
-        assert!(by["HANDOFF.md"].to.starts_with("handoffs/handoff-"));
-        assert_eq!(by["README.md"].to, "tmp/README.md");
+        assert!(by["in"].merge && by["out"].merge && !by["in"].scratch);
+        assert!(by["HANDOFF.md"].to.starts_with("handoffs/handoff-") && !by["HANDOFF.md"].scratch);
+        assert_eq!((by["README.md"].to.as_str(), by["README.md"].scratch), ("tmp/README.md", true));
         assert!(by["README.md"].note_readme);
-        assert_eq!(by[".claude"].to, ".claude");
-        assert_eq!(by["data"].to, "work/data");
-        assert_eq!(by[".venv"].to, "work/.venv");
+        assert_eq!((by[".claude"].to.as_str(), by[".claude"].scratch), (".claude", false));
+        assert_eq!((by["data"].to.as_str(), by["data"].scratch), ("work/data", true));
+        assert_eq!((by[".venv"].to.as_str(), by[".venv"].scratch), ("work/.venv", true));
         assert_eq!(plan.clashes, vec!["plan.md: work/plan.md exists in the target"]);
     }
 
     #[test]
-    fn sort_topics_go_to_tmp() {
+    fn large_files_of_out_are_planned_for_scratch_out() {
         let d = tempfile::tempdir().unwrap();
-        let (old, new) = (d.path().join("sort-1"), d.path().join("new"));
+        let old = d.path().join("old");
+        let a = areas(d.path());
+        tree(&old, &["out/small.txt", "out/sub/big.bin"]);
+        std::fs::write(old.join("out/sub/big.bin"), vec![0u8; 100]).unwrap();
+        std::os::unix::fs::symlink(old.join("out/sub/big.bin"), old.join("out/link.bin")).unwrap();
+        let plan = plan_topic(&old, &a, false, 100);
+        let out = plan.steps.iter().find(|s| s.from == "out").unwrap();
+        assert_eq!(out.large, vec![("sub/big.bin".to_string(), 100)]);
+        exec_step(&old, &a, out).unwrap();
+        assert!(a.scratch.join("out/sub/big.bin").exists() && a.folder.join("out/small.txt").exists());
+        assert!(!a.folder.join("out/sub/big.bin").exists());
+    }
+
+    #[test]
+    fn sort_topics_go_to_scratch_tmp() {
+        let d = tempfile::tempdir().unwrap();
+        let old = d.path().join("sort-1");
+        let a = areas(d.path());
         tree(&old, &["in/a", "README.md", "x.json"]);
-        let plan = plan_topic(&old, &new, true);
-        assert!(plan.steps.iter().all(|s| s.to.starts_with("tmp/") && !s.merge));
+        let plan = plan_topic(&old, &a, true, u64::MAX);
+        assert!(plan.steps.iter().all(|s| s.to.starts_with("tmp/") && s.scratch && !s.merge));
     }
 
     #[test]
     fn exec_merges_into_a_non_empty_target_entry_by_entry() {
         let d = tempfile::tempdir().unwrap();
-        let (old, new) = (d.path().join("old"), d.path().join("new"));
+        let old = d.path().join("old");
+        let a = areas(d.path());
         tree(&old, &["in/a.txt", "in/b.txt"]);
-        tree(&new, &["in/c.txt"]);
-        let plan = plan_topic(&old, &new, false);
-        exec_step(&old, &new, &plan.steps[0]).unwrap();
-        assert_eq!(child_names(&new.join("in")), vec!["a.txt", "b.txt", "c.txt"]);
+        tree(&a.folder, &["in/c.txt"]);
+        let plan = plan_topic(&old, &a, false, u64::MAX);
+        exec_step(&old, &a, &plan.steps[0]).unwrap();
+        assert_eq!(child_names(&a.folder.join("in")), vec!["a.txt", "b.txt", "c.txt"]);
         assert!(!old.join("in").exists());
     }
 
@@ -633,10 +709,11 @@ mod tests {
     #[test]
     fn cwd_mapping_uses_entry_rules() {
         let mut map = HashMap::new();
-        map.insert("a".to_string(), Target { new_root: PathBuf::from("/n/1"), sort: false });
+        map.insert("a".to_string(), Target { new_root: PathBuf::from("/n/1"), scratch_root: PathBuf::from("/s/1"), sort: false });
         let legacy = Path::new("/h/issues");
         assert_eq!(map_cwd(Path::new("/h/issues/a"), legacy, &map), Some(PathBuf::from("/n/1")));
-        assert_eq!(map_cwd(Path::new("/h/issues/a/wt/x"), legacy, &map), Some(PathBuf::from("/n/1/work/wt/x")));
+        assert_eq!(map_cwd(Path::new("/h/issues/a/wt/x"), legacy, &map), Some(PathBuf::from("/s/1/work/wt/x")));
+        assert_eq!(map_cwd(Path::new("/h/issues/a/in"), legacy, &map), Some(PathBuf::from("/n/1/in")));
         assert_eq!(map_cwd(Path::new("/h/issues/b"), legacy, &map), None);
         assert_eq!(map_cwd(Path::new("/elsewhere"), legacy, &map), None);
     }

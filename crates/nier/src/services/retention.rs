@@ -39,14 +39,14 @@ pub fn newest_mtime(path: &Path) -> i64 {
     newest
 }
 
-fn tmp_dir(folder: &Path) -> Option<std::path::PathBuf> {
-    let tmp = folder.join(TMP);
+fn tmp_dir(scratch: &Path) -> Option<std::path::PathBuf> {
+    let tmp = scratch.join(TMP);
     let meta = tmp.symlink_metadata().ok()?;
     (meta.is_dir() && !meta.file_type().is_symlink()).then_some(tmp)
 }
 
-pub fn plan_topic(topic_id: i64, folder: &Path, archived: bool, now: i64) -> Vec<Deletion> {
-    let Some(tmp) = tmp_dir(folder) else { return Vec::new() };
+pub fn plan_topic(topic_id: i64, scratch: &Path, archived: bool, now: i64) -> Vec<Deletion> {
+    let Some(tmp) = tmp_dir(scratch) else { return Vec::new() };
     let Ok(rd) = std::fs::read_dir(&tmp) else { return Vec::new() };
     let mut out = Vec::new();
     for e in rd.filter_map(|e| e.ok()) {
@@ -62,7 +62,7 @@ pub fn plan_topic(topic_id: i64, folder: &Path, archived: bool, now: i64) -> Vec
 pub async fn plan(state: &AppState, now: i64) -> ServiceResult<Vec<Deletion>> {
     let mut out = Vec::new();
     for t in q::list_topics(&state.pool).await? {
-        out.extend(plan_topic(t.id, Path::new(&t.folder), t.state == "archived", now));
+        out.extend(plan_topic(t.id, &crate::services::topic_files::scratch_dir(&state.config, t.id), t.state == "archived", now));
     }
     Ok(out)
 }
@@ -72,8 +72,8 @@ fn remove_entry(path: &Path) -> std::io::Result<()> {
     if meta.is_dir() && !meta.file_type().is_symlink() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) }
 }
 
-pub fn apply_topic(folder: &Path, deletions: &[Deletion]) -> usize {
-    let Some(tmp) = tmp_dir(folder) else { return 0 };
+pub fn apply_topic(scratch: &Path, deletions: &[Deletion]) -> usize {
+    let Some(tmp) = tmp_dir(scratch) else { return 0 };
     let mut done = 0;
     for d in deletions {
         let Some(name) = d.path.strip_prefix(&format!("{TMP}/")) else { continue };
@@ -88,9 +88,9 @@ pub fn apply_topic(folder: &Path, deletions: &[Deletion]) -> usize {
     done
 }
 
-pub fn empty_tmp(folder: &Path) -> usize {
-    let all = plan_topic(0, folder, true, crate::db::now_ms());
-    apply_topic(folder, &all)
+pub fn empty_tmp(scratch: &Path) -> usize {
+    let all = plan_topic(0, scratch, true, crate::db::now_ms());
+    apply_topic(scratch, &all)
 }
 
 pub async fn apply(state: &AppState, deletions: &[Deletion]) -> ServiceResult<usize> {
@@ -101,7 +101,7 @@ pub async fn apply(state: &AppState, deletions: &[Deletion]) -> ServiceResult<us
     for id in ids {
         let Some(topic) = q::get_topic(&state.pool, id).await? else { continue };
         let mine: Vec<Deletion> = deletions.iter().filter(|d| d.topic_id == id).cloned().collect();
-        done += apply_topic(Path::new(&topic.folder), &mine);
+        done += apply_topic(&crate::services::topic_files::scratch_dir(&state.config, topic.id), &mine);
     }
     Ok(done)
 }
@@ -112,17 +112,6 @@ pub async fn run(state: &AppState, dry_run: bool, now: i64) -> ServiceResult<Ret
         apply(state, &deletions).await?;
     }
     Ok(RetentionReport { dry_run, deletions })
-}
-
-pub fn spawn_daily(state: AppState) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        loop {
-            if let Err(e) = run(&state, false, crate::db::now_ms()).await {
-                tracing::warn!(error = %e, "retention failed");
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(24 * 3600)).await;
-        }
-    })
 }
 
 #[cfg(test)]

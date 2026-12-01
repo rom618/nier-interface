@@ -213,6 +213,13 @@ pub async fn cull_many(state: &AppState, ids: &[i64], reason: &str, actor: &str,
 pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &mut Vec<String>) -> ServiceResult<()> {
     let before: Before = serde_json::from_str(&row.before_json).map_err(|e| ServiceError::Internal(format!("applied record unreadable: {e}")))?;
     let attach = row.action == "attach_session";
+    if !attach {
+        for s in &before.rows {
+            if q::raw_deleted(&state.pool, s.id).await? {
+                return Err(ServiceError::Conflict("undo refused: the raw files of a culled session were deleted after 30 days; the session cannot come back".into()));
+            }
+        }
+    }
     for s in &before.rows {
         let cur = q::get(&state.pool, s.id).await?.ok_or(ServiceError::NotFound)?;
         let still = if attach { cur.state == "linked" && cur.topic_id == row.topic_id } else { cur.state == "culled" };

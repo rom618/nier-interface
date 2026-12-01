@@ -1,18 +1,31 @@
 # Topic files
 
-Each topic owns one folder, `<topics_dir>/<id>` (default `~/.local/share/nier/topics/<id>`),
-created by Nier only. The folder name never changes, so renames, merges and moves do not touch
-the disk.
+Each topic owns two areas, both created by Nier only and named by the topic id (a rename never
+touches the disk). The rule: the topic folder holds only the files exchanged between rom and the
+agents; builds, temporary work, venvs, data sets and large media live in scratch and are never
+backed up.
+
+Topic folder `<topics_dir>/<id>` (default `~/.local/share/nier/topics/<id>`, backed up; the worker's
+cwd):
 
 | Path | Holds |
 |---|---|
 | `in/` | files rom gives (uploads) |
-| `out/` | deliveries for rom |
+| `out/` | documents, pages, images and small files for rom |
 | `pending/` | scripts run only through Nier script items |
 | `handoffs/` | Nier's handoffs |
-| `work/` | the agent's working files |
-| `tmp/` | scratch, deleted 30 days after its newest mtime |
 | `.claude/`, `.pi/` | engine project settings |
+
+Scratch `<scratch_dir>/<id>` (`NIER_SCRATCH`, default `~/.cache/nier/topics/<id>`, never backed up):
+
+| Path | Rel prefix | Holds |
+|---|---|---|
+| `work/` | `work/` | builds, worktrees, venvs, data sets, scripts and plans the agent keeps; lives with the topic |
+| `tmp/` | `tmp/` | throwaway files, deleted 30 days after their newest mtime, emptied on archive |
+| `out/` | `scratch-out/` | large outputs for rom (videos, big images, archives) |
+
+`topic_files.rs` owns both areas: `resolve` maps the prefixes `in out pending handoffs` into the
+topic folder and `work tmp scratch-out` into scratch, with the same safety checks.
 
 ## Stories
 
@@ -30,7 +43,8 @@ the disk.
 Actor: rom through the client (person auth), unless noted.
 
 - UC-files-1 create a topic. Trigger: `POST /api/topics`. Result: folder `<topics_dir>/<id>` with
-  `in out work tmp pending handoffs`, one `current` row in `topic_folders`.
+  `in out pending handoffs`, scratch `<scratch_dir>/<id>` with `work tmp out`, one `current` row in
+  `topic_folders`.
 - UC-files-2 rename a topic. Result: the name changes, `topics.folder` and the disk stay.
 - UC-files-3 upload into `in/`. Trigger: `PUT /api/topics/{id}/folder/in/{name}`. Main: 201 with
   `{path, size}`. Alternatives: same name 409; `replace=true` overwrites; bad name (slash,
@@ -38,23 +52,38 @@ Actor: rom through the client (person auth), unless noted.
 - UC-files-4 unsafe path. Trigger: `GET .../folder/raw?path=` or `POST .../folder/open` with
   `../x`, `/etc/passwd`, a hidden first segment, or a symlink leaving the topic. Result: 400,
   nothing read or opened.
-- UC-files-5 browse `out/`. Trigger: `GET .../folder?dir=out`. Result: files newest first (depth
-  3, at most 2000, hidden and symlinks skipped); `raw` answers the bytes with the type from the
-  extension, inline, with `Content-Security-Policy: sandbox`; over `raw_max_bytes` 413.
+- UC-files-5 browse. Trigger: `GET .../folder?dir=` one of `in out pending work scratch-out
+  outputs` (`outputs` is `out` and `scratch-out` together). Result: files newest first (depth 3, at
+  most 2000, hidden and symlinks skipped), each with `backed_up` (false for scratch); `raw` and
+  `open` take the same rel paths and answer the bytes with the type from the extension, inline,
+  with `Content-Security-Policy: sandbox`; over `raw_max_bytes` 413; any other prefix 400.
 - UC-files-6 open on the host. Trigger: `POST .../folder/open {path}`. Main: `xdg-open` runs.
   Alternative: no `WAYLAND_DISPLAY` or `DISPLAY` 409; missing file 404.
 - UC-files-7 retention. Trigger: the daily task or `POST /api/upkeep/retention {dry_run=true}`.
-  Main: each top-level `tmp/` entry whose newest mtime (recursive) is over 30 days old is deleted
-  (31 days gone, 29 kept); a dry run lists `{topic_id, path, age_days}` and deletes nothing.
-  Symlinks are never followed and nothing outside `tmp/` is touched.
-- UC-files-8 archiving a topic empties `tmp/` at once and keeps `in/` and `out/`; the daily run
-  also empties `tmp/` of archived topics.
+  Main: each top-level entry of the scratch `tmp/` whose newest mtime (recursive) is over 30 days
+  old is deleted (31 days gone, 29 kept); a dry run lists `{topic_id, path, age_days}` and deletes
+  nothing. Symlinks are never followed and nothing outside scratch `tmp/` is touched.
+- UC-files-8 archiving a topic empties the scratch `tmp/` at once and keeps `in/`, `out/`, `work/`
+  and `scratch-out/`; the daily run also empties `tmp/` of archived topics.
 - UC-files-9 (client step, e2e) dropping a file on the Files panel shows it in `in/`; an `out/`
-  html file opens in a preview.
+  html file opens in a preview; `out/` and `scratch-out/` show together with a "not backed up"
+  mark on the scratch ones.
 - UC-files-10 topic info. Trigger: `PATCH /api/topics/{id} {goal?, notes?, doc_page?}`. Main:
   fields set, an empty string clears one, absent ones stay. Alternatives: goal over 300
   characters or with a newline, notes over 20 KB, `doc_page` not `<repo>/topics/...md` of a docs
   repo: 400.
 - UC-files-11 the worker's bootstrap carries a `## Topic` block: name and id, goal, docs page,
   the layout paragraph, the first 10 open later/check items with the total, notes clipped to
-  1500 bytes.
+  1500 bytes. The layout paragraph names absolute paths: documents, pages, images and small
+  files to `<folder>/out/`; large media or archives to `<scratch>/out/` (named in the reply);
+  working files to `<scratch>/work/`; throwaway files to `<scratch>/tmp/` (30 days); never into
+  `in/`.
+- UC-files-12 merge or thread_of. Main: besides `in out pending`, the scratch `work/` and `out/`
+  entries move under `from-<id>/` of the target's scratch; undo moves everything back. `tmp/` and
+  `handoffs/` stay.
+- UC-files-13 large-file safety net. Trigger: the daily task or `POST /api/upkeep/large
+  {dry_run=true}`. Main: any regular file of `large_file_bytes` (50 MB) or more in a topic folder
+  except under `in/` and the engine dirs moves to scratch: under `out/` to `scratch-out/<same
+  path>`, anywhere else to `work/<same rel path>`. Symlinks are never followed; an existing target
+  is never overwritten (status `skipped: target exists`). The report lists `{topic_id, path, size,
+  to, status}`.

@@ -31,8 +31,15 @@ async fn uc_files_1_create_makes_the_id_folder_with_the_layout() {
     let env = common::env().await;
     let (id, folder) = topic(&env, "Fresh One").await;
     assert_eq!(folder, env.state.config.topics_dir.join(id.to_string()));
-    for d in ["in", "out", "work", "tmp", "pending", "handoffs"] {
+    for d in ["in", "out", "pending", "handoffs"] {
         assert!(folder.join(d).is_dir(), "{d}");
+    }
+    for d in ["work", "tmp"] {
+        assert!(!folder.join(d).exists(), "{d}");
+    }
+    let scratch = env.state.config.scratch_dir.join(id.to_string());
+    for d in ["work", "tmp", "out"] {
+        assert!(scratch.join(d).is_dir(), "scratch {d}");
     }
 }
 
@@ -80,7 +87,7 @@ async fn uc_files_4_paths_outside_the_topic_are_refused() {
     std::fs::write(outside.path().join("x"), "secret").unwrap();
     std::os::unix::fs::symlink(outside.path().join("x"), folder.join("out/link")).unwrap();
     std::fs::write(folder.join(".hidden"), "h").unwrap();
-    for path in ["../x", "out/../../x", "/etc/passwd", "out/link", ".hidden", ".claude/settings.json"] {
+    for path in ["../x", "out/../../x", "/etc/passwd", "out/link", ".hidden", ".claude/settings.json", "README.md", "scratch-out/../../x", "work/../../x"] {
         let enc = path.replace('/', "%2F");
         let r = raw_call(&env, "GET", &format!("/api/topics/{id}/folder/raw?path={enc}"), vec![]).await;
         assert_eq!(r.status, 400, "{path}");
@@ -97,15 +104,28 @@ async fn uc_files_5_list_newest_first_and_raw_serves_bytes_with_type() {
     std::fs::File::options().write(true).open(folder.join("out/old.md")).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(500)).unwrap();
     std::fs::write(folder.join("out/page.html"), "<h1>hi</h1>").unwrap();
     std::fs::write(folder.join("out/.hidden"), "x").unwrap();
-    std::fs::write(folder.join("work/w.txt"), "w").unwrap();
+    let scratch = env.state.config.scratch_dir.join(id.to_string());
+    std::fs::write(scratch.join("work/w.txt"), "w").unwrap();
+    std::fs::write(scratch.join("out/video.mp4"), "vvv").unwrap();
     let (s, list) = env.call("GET", &format!("/api/topics/{id}/folder?dir=out"), None).await;
     assert_eq!(s, 200);
     let paths: Vec<&str> = list.as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap()).collect();
     assert_eq!(paths, vec!["out/page.html", "out/old.md"]);
-    assert_eq!((list[0]["size"].as_i64(), list[0]["dir"].as_str()), (Some(11), Some("out")));
+    assert_eq!((list[0]["size"].as_i64(), list[0]["dir"].as_str(), list[0]["backed_up"].as_bool()), (Some(11), Some("out"), Some(true)));
     assert!(list[0]["mtime"].as_i64().unwrap() > list[1]["mtime"].as_i64().unwrap());
     let (_, work) = env.call("GET", &format!("/api/topics/{id}/folder?dir=work"), None).await;
-    assert_eq!(work[0]["path"], "work/w.txt");
+    assert_eq!((work[0]["path"].as_str(), work[0]["backed_up"].as_bool()), (Some("work/w.txt"), Some(false)));
+    let (_, so) = env.call("GET", &format!("/api/topics/{id}/folder?dir=scratch-out"), None).await;
+    assert_eq!((so[0]["path"].as_str(), so[0]["dir"].as_str(), so[0]["backed_up"].as_bool()), (Some("scratch-out/video.mp4"), Some("scratch-out"), Some(false)));
+    let (s, all) = env.call("GET", &format!("/api/topics/{id}/folder?dir=outputs"), None).await;
+    assert_eq!(s, 200);
+    let mut got: Vec<(&str, bool)> = all.as_array().unwrap().iter().map(|e| (e["path"].as_str().unwrap(), e["backed_up"].as_bool().unwrap())).collect();
+    got.sort();
+    assert_eq!(got, vec![("out/old.md", true), ("out/page.html", true), ("scratch-out/video.mp4", false)]);
+    let r = raw_call(&env, "GET", &format!("/api/topics/{id}/folder/raw?path=scratch-out/video.mp4"), vec![]).await;
+    assert_eq!((r.status, r.body.as_slice()), (200, b"vvv".as_slice()));
+    let r = raw_call(&env, "GET", &format!("/api/topics/{id}/folder/raw?path=work%2Fw.txt"), vec![]).await;
+    assert_eq!((r.status, r.body.as_slice()), (200, b"w".as_slice()));
     let (s, _) = env.call("GET", &format!("/api/topics/{id}/folder?dir=tmp"), None).await;
     assert_eq!(s, 400);
     let (s, _) = env.call("GET", "/api/topics/999/folder?dir=out", None).await;
@@ -156,4 +176,25 @@ async fn folder_routes_need_the_client_token() {
     assert_eq!(s, 401);
     let (s, _) = env.call_with("PATCH", &format!("/api/topics/{id}"), Some(json!({"goal": "x"})), &[]).await;
     assert_eq!(s, 401);
+}
+
+#[tokio::test]
+async fn open_works_for_scratch_files_and_refuses_a_scratch_symlink_out() {
+    unsafe {
+        std::env::remove_var("WAYLAND_DISPLAY");
+        std::env::remove_var("DISPLAY");
+    }
+    let env = common::env().await;
+    let (id, _) = topic(&env, "opn2").await;
+    let scratch = env.state.config.scratch_dir.join(id.to_string());
+    std::fs::write(scratch.join("out/big.mp4"), "x").unwrap();
+    let (s, _) = env.call("POST", &format!("/api/topics/{id}/folder/open"), Some(json!({"path": "scratch-out/big.mp4"}))).await;
+    assert_eq!(s, 409);
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("x"), "secret").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("x"), scratch.join("work/link")).unwrap();
+    let (s, _) = env.call("POST", &format!("/api/topics/{id}/folder/open"), Some(json!({"path": "work/link"}))).await;
+    assert_eq!(s, 400);
+    let r = raw_call(&env, "GET", &format!("/api/topics/{id}/folder/raw?path=work/link"), vec![]).await;
+    assert_eq!(r.status, 400);
 }

@@ -53,7 +53,7 @@ async fn propose_builds_inputs_and_starts_one_opus_worker_in_a_scratch_topic() {
     let (run, thread) = start(&env).await;
     let (_, topics) = env.call("GET", "/api/topics", None).await;
     let scratch = topics.as_array().unwrap().iter().find(|t| t["name"].as_str().unwrap().starts_with("sort-")).unwrap();
-    let folder = std::path::PathBuf::from(scratch["folder"].as_str().unwrap());
+    let folder = nier::services::topic_files::scratch_dir(&env.state.config, scratch["id"].as_i64().unwrap());
     let index: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("tmp/inputs/index.json")).unwrap()).unwrap();
     let names: Vec<_> = index.as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["alpha", "beta", "dotfiles", "gamma"]);
@@ -331,7 +331,8 @@ async fn uc_sort_1_inputs_group_by_repo_top_level_and_hide_private_and_job_rows(
     let (_, runs) = sx.env.call("GET", "/api/sort/runs", None).await;
     assert_eq!((runs[0]["id"].as_i64().unwrap(), runs[0]["kind"].as_str(), runs[0]["folders"].as_i64()), (run, Some("sessions"), Some(4)));
     let (_, all_topics) = sx.env.call("GET", "/api/topics", None).await;
-    let scratch = PathBuf::from(all_topics.as_array().unwrap().iter().find(|t| t["id"] == runs[0]["topic_id"]).unwrap()["folder"].as_str().unwrap());
+    let scratch = nier::services::topic_files::scratch_dir(&sx.env.state.config, runs[0]["topic_id"].as_i64().unwrap());
+    let _ = &all_topics;
     let inputs = scratch.join("tmp/inputs");
     let index = read_json(inputs.join("index.json"));
     let groups: Vec<&str> = index.as_array().unwrap().iter().map(|g| g["group"].as_str().unwrap()).collect();
@@ -539,9 +540,10 @@ async fn uc_sort_8_an_accepted_merge_moves_in_out_work_into_from_id_without_a_by
     let (_, topics) = env.call("GET", "/api/topics", None).await;
     let (alpha, beta) = (topic_id(&topics, "alpha"), topic_id(&topics, "beta"));
     let (alpha_dir, beta_dir) = (env.topic_folder("alpha").await, env.topic_folder("beta").await);
-    for (dir, name) in [("in", "spec.pdf"), ("out", "report.html"), ("work", "plan.md")] {
-        std::fs::create_dir_all(beta_dir.join(dir)).unwrap();
-        std::fs::write(beta_dir.join(dir).join(name), name).unwrap();
+    let (alpha_s, beta_s) = (nier::services::topic_files::scratch_dir(&env.state.config, alpha), nier::services::topic_files::scratch_dir(&env.state.config, beta));
+    for (base, dir, name) in [(&beta_dir, "in", "spec.pdf"), (&beta_dir, "out", "report.html"), (&beta_s, "work", "plan.md")] {
+        std::fs::create_dir_all(base.join(dir)).unwrap();
+        std::fs::write(base.join(dir).join(name), name).unwrap();
     }
     press(&env, thread, "beta", "merge_into", Some("alpha"), "same work").await.unwrap();
     let (_, props) = env.call("GET", "/api/sort/proposals", None).await;
@@ -549,9 +551,9 @@ async fn uc_sort_8_an_accepted_merge_moves_in_out_work_into_from_id_without_a_by
     let (s, v) = env.call("POST", &format!("/api/sort/proposals/{id}/accept"), None).await;
     assert_eq!(s, 200, "{v}");
     let from = format!("from-{beta}");
-    for (dir, name) in [("in", "spec.pdf"), ("out", "report.html"), ("work", "plan.md")] {
-        assert_eq!(std::fs::read_to_string(alpha_dir.join(dir).join(&from).join(name)).unwrap(), name);
-        assert!(!beta_dir.join(dir).join(name).exists());
+    for (to, src, dir, name) in [(&alpha_dir, &beta_dir, "in", "spec.pdf"), (&alpha_dir, &beta_dir, "out", "report.html"), (&alpha_s, &beta_s, "work", "plan.md")] {
+        assert_eq!(std::fs::read_to_string(to.join(dir).join(&from).join(name)).unwrap(), name);
+        assert!(!src.join(dir).join(name).exists());
     }
     let (_, items) = env.call("GET", &format!("/api/items?topic={alpha}"), None).await;
     assert!(items.as_array().unwrap().iter().all(|i| !i["text"].as_str().unwrap().contains("by hand")));
@@ -570,7 +572,7 @@ async fn first_user_messages_come_from_transcripts_by_topic_or_topic_folder_and_
     let (_, _) = start(&env).await;
     let (_, topics) = env.call("GET", "/api/topics", None).await;
     let scratch = topics.as_array().unwrap().iter().find(|t| t["name"].as_str().unwrap().starts_with("sort-")).unwrap();
-    let file = read_json(PathBuf::from(scratch["folder"].as_str().unwrap()).join("tmp/inputs/gamma.json"));
+    let file = read_json(nier::services::topic_files::scratch_dir(&env.state.config, scratch["id"].as_i64().unwrap()).join("tmp/inputs/gamma.json"));
     assert_eq!(file["first_user_messages"], json!(["newer gamma question", "older gamma question"]));
 }
 

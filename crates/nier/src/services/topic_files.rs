@@ -13,9 +13,13 @@ pub const WORK: &str = "work";
 pub const TMP: &str = "tmp";
 pub const PENDING: &str = "pending";
 pub const HANDOFFS: &str = "handoffs";
+pub const SCRATCH_OUT: &str = "scratch-out";
+pub const OUTPUTS: &str = "outputs";
 
-pub const LAYOUT: [&str; 6] = [IN, OUT, WORK, TMP, PENDING, HANDOFFS];
-pub const LISTABLE: [&str; 4] = [IN, OUT, WORK, PENDING];
+pub const TOPIC_LAYOUT: [&str; 4] = [IN, OUT, PENDING, HANDOFFS];
+pub const SCRATCH_LAYOUT: [&str; 3] = [WORK, TMP, OUT];
+pub const LISTABLE: [&str; 6] = [IN, OUT, PENDING, WORK, SCRATCH_OUT, OUTPUTS];
+pub const ENGINE_DIRS: [&str; 2] = [".claude", ".pi"];
 
 const LIST_DEPTH: usize = 3;
 const LIST_MAX: usize = 2000;
@@ -27,6 +31,7 @@ pub struct FileEntry {
     pub size: i64,
     pub mtime: i64,
     pub dir: String,
+    pub backed_up: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
@@ -44,15 +49,42 @@ pub fn topic_dir(cfg: &Config, id: i64) -> PathBuf {
     cfg.topics_dir.join(id.to_string())
 }
 
-pub fn ensure_layout(dir: &Path) -> std::io::Result<()> {
-    for name in LAYOUT {
-        std::fs::create_dir_all(dir.join(name))?;
+pub fn scratch_dir(cfg: &Config, id: i64) -> PathBuf {
+    cfg.scratch_dir.join(id.to_string())
+}
+
+#[derive(Clone, Debug)]
+pub struct Areas {
+    pub folder: PathBuf,
+    pub scratch: PathBuf,
+}
+
+impl Areas {
+    pub fn new(folder: impl Into<PathBuf>, scratch: impl Into<PathBuf>) -> Self {
+        Self { folder: folder.into(), scratch: scratch.into() }
+    }
+
+    pub fn of(cfg: &Config, id: i64, folder: &str) -> Self {
+        Self::new(folder, scratch_dir(cfg, id))
+    }
+
+    pub fn of_default(cfg: &Config, id: i64) -> Self {
+        Self::new(topic_dir(cfg, id), scratch_dir(cfg, id))
+    }
+}
+
+pub fn ensure_layout(areas: &Areas) -> std::io::Result<()> {
+    for name in TOPIC_LAYOUT {
+        std::fs::create_dir_all(areas.folder.join(name))?;
+    }
+    for name in SCRATCH_LAYOUT {
+        std::fs::create_dir_all(areas.scratch.join(name))?;
     }
     Ok(())
 }
 
-pub fn resolve(folder: &Path, rel: &str) -> ServiceResult<PathBuf> {
-    let bad = || ServiceError::BadRequest("path must stay inside the topic folder and not be hidden".into());
+pub fn resolve(areas: &Areas, rel: &str) -> ServiceResult<PathBuf> {
+    let bad = || ServiceError::BadRequest("path must start with in/, out/, pending/, handoffs/, work/, tmp/ or scratch-out/, stay inside its area and not be hidden".into());
     if rel.is_empty() || rel.contains('\0') {
         return Err(bad());
     }
@@ -68,8 +100,14 @@ pub fn resolve(folder: &Path, rel: &str) -> ServiceResult<PathBuf> {
             _ => return Err(bad()),
         }
     }
-    let joined = folder.join(rel);
-    let root = folder.canonicalize().map_err(|_| ServiceError::NotFound)?;
+    let (head, tail) = rel.split_once('/').unwrap_or((rel, ""));
+    let (base, joined) = match head {
+        IN | OUT | PENDING | HANDOFFS => (&areas.folder, areas.folder.join(rel)),
+        WORK | TMP => (&areas.scratch, areas.scratch.join(rel)),
+        SCRATCH_OUT => (&areas.scratch, areas.scratch.join(OUT).join(tail)),
+        _ => return Err(bad()),
+    };
+    let root = base.canonicalize().map_err(|_| ServiceError::NotFound)?;
     let real = joined.canonicalize().map_err(|_| ServiceError::NotFound)?;
     if !real.starts_with(&root) {
         return Err(bad());
@@ -107,7 +145,7 @@ fn mtime_ms(meta: &std::fs::Metadata) -> i64 {
     meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-fn walk(base: &Path, dir: &Path, depth: usize, top: &str, out: &mut Vec<FileEntry>) {
+fn walk(base: &Path, dir: &Path, depth: usize, label: &str, backed_up: bool, out: &mut Vec<FileEntry>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for entry in rd.filter_map(|e| e.ok()) {
         if out.len() >= LIST_MAX {
@@ -120,41 +158,53 @@ fn walk(base: &Path, dir: &Path, depth: usize, top: &str, out: &mut Vec<FileEntr
         let path = entry.path();
         if meta.is_dir() {
             if depth < LIST_DEPTH {
-                walk(base, &path, depth + 1, top, out);
+                walk(base, &path, depth + 1, label, backed_up, out);
             }
         } else if meta.is_file() {
             let rel = path.strip_prefix(base).unwrap_or(&path).to_string_lossy().into_owned();
-            out.push(FileEntry { path: rel, size: meta.len() as i64, mtime: mtime_ms(&meta), dir: top.to_string() });
+            out.push(FileEntry { path: format!("{label}/{rel}"), size: meta.len() as i64, mtime: mtime_ms(&meta), dir: label.to_string(), backed_up });
         }
     }
 }
 
-pub fn list_dir(folder: &Path, dir: &str) -> ServiceResult<Vec<FileEntry>> {
+fn walk_area(root: &Path, label: &str, backed_up: bool, out: &mut Vec<FileEntry>) {
+    if root.is_dir() && !root.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+        walk(root, root, 1, label, backed_up, out);
+    }
+}
+
+pub fn list_dir(areas: &Areas, dir: &str) -> ServiceResult<Vec<FileEntry>> {
     if !LISTABLE.contains(&dir) {
         return Err(ServiceError::BadRequest(format!("dir must be one of {}", LISTABLE.join(", "))));
     }
     let mut out = Vec::new();
-    let root = folder.join(dir);
-    if root.is_dir() && !root.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
-        walk(folder, &root, 1, dir, &mut out);
+    match dir {
+        IN | OUT | PENDING => walk_area(&areas.folder.join(dir), dir, true, &mut out),
+        WORK => walk_area(&areas.scratch.join(WORK), WORK, false, &mut out),
+        SCRATCH_OUT => walk_area(&areas.scratch.join(OUT), SCRATCH_OUT, false, &mut out),
+        _ => {
+            walk_area(&areas.folder.join(OUT), OUT, true, &mut out);
+            walk_area(&areas.scratch.join(OUT), SCRATCH_OUT, false, &mut out);
+        }
     }
     out.sort_by(|a, b| b.mtime.cmp(&a.mtime).then_with(|| a.path.cmp(&b.path)));
+    out.truncate(LIST_MAX);
     Ok(out)
 }
 
-async fn folder_of(state: &AppState, id: i64) -> ServiceResult<PathBuf> {
+pub async fn areas_of(state: &AppState, id: i64) -> ServiceResult<Areas> {
     let topic = q::get_topic(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
-    Ok(PathBuf::from(topic.folder))
+    Ok(Areas::of(&state.config, id, &topic.folder))
 }
 
 pub async fn list(state: &AppState, topic_id: i64, dir: &str) -> ServiceResult<Vec<FileEntry>> {
-    let folder = folder_of(state, topic_id).await?;
-    list_dir(&folder, dir)
+    let areas = areas_of(state, topic_id).await?;
+    list_dir(&areas, dir)
 }
 
 pub async fn read_raw(state: &AppState, topic_id: i64, rel: &str) -> ServiceResult<RawFile> {
-    let folder = folder_of(state, topic_id).await?;
-    let path = resolve(&folder, rel)?;
+    let areas = areas_of(state, topic_id).await?;
+    let path = resolve(&areas, rel)?;
     let meta = tokio::fs::metadata(&path).await.map_err(|_| ServiceError::NotFound)?;
     if !meta.is_file() {
         return Err(ServiceError::NotFound);
@@ -171,9 +221,9 @@ pub async fn save_upload(state: &AppState, topic_id: i64, name: &str, bytes: &[u
     if bytes.len() as u64 > state.config.upload_max_bytes {
         return Err(ServiceError::TooLarge(format!("upload is over {} bytes", state.config.upload_max_bytes)));
     }
-    let folder = folder_of(state, topic_id).await?;
-    tokio::fs::create_dir_all(folder.join(IN)).await.map_err(|e| ServiceError::Internal(format!("create in/: {e}")))?;
-    let dir = resolve(&folder, IN)?;
+    let areas = areas_of(state, topic_id).await?;
+    tokio::fs::create_dir_all(areas.folder.join(IN)).await.map_err(|e| ServiceError::Internal(format!("create in/: {e}")))?;
+    let dir = resolve(&areas, IN)?;
     let target = dir.join(name);
     let io = |e: std::io::Error| ServiceError::Internal(format!("write upload: {e}"));
     if replace {
@@ -212,8 +262,8 @@ pub fn display_available() -> bool {
 }
 
 pub async fn open_on_host(state: &AppState, topic_id: i64, rel: &str) -> ServiceResult<()> {
-    let folder = folder_of(state, topic_id).await?;
-    let path = resolve(&folder, rel)?;
+    let areas = areas_of(state, topic_id).await?;
+    let path = resolve(&areas, rel)?;
     if !display_available() {
         return Err(ServiceError::Conflict("no display on this host".into()));
     }
@@ -232,51 +282,84 @@ fn spawn_opener(path: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    fn fixture() -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        ensure_layout(dir.path()).unwrap();
-        dir
+    struct Fx {
+        _d: tempfile::TempDir,
+        areas: Areas,
+    }
+
+    fn fixture() -> Fx {
+        let d = tempfile::tempdir().unwrap();
+        let areas = Areas::new(d.path().join("topic"), d.path().join("scratch"));
+        ensure_layout(&areas).unwrap();
+        Fx { _d: d, areas }
     }
 
     #[test]
-    fn layout_creates_every_dir_and_is_idempotent() {
-        let dir = fixture();
-        ensure_layout(dir.path()).unwrap();
-        for name in LAYOUT {
-            assert!(dir.path().join(name).is_dir(), "{name}");
+    fn layout_creates_both_areas_and_is_idempotent() {
+        let fx = fixture();
+        ensure_layout(&fx.areas).unwrap();
+        for name in TOPIC_LAYOUT {
+            assert!(fx.areas.folder.join(name).is_dir(), "{name}");
+        }
+        for name in SCRATCH_LAYOUT {
+            assert!(fx.areas.scratch.join(name).is_dir(), "{name}");
+        }
+        assert!(!fx.areas.folder.join(WORK).exists() && !fx.areas.folder.join(TMP).exists());
+    }
+
+    #[test]
+    fn resolve_maps_prefixes_to_their_area() {
+        let fx = fixture();
+        std::fs::write(fx.areas.folder.join("out/a.txt"), "x").unwrap();
+        std::fs::write(fx.areas.scratch.join("work/w.txt"), "x").unwrap();
+        std::fs::write(fx.areas.scratch.join("tmp/t.txt"), "x").unwrap();
+        std::fs::write(fx.areas.scratch.join("out/big.bin"), "x").unwrap();
+        assert!(resolve(&fx.areas, "out/a.txt").unwrap().starts_with(fx.areas.folder.canonicalize().unwrap()));
+        for rel in ["work/w.txt", "tmp/t.txt", "scratch-out/big.bin"] {
+            assert!(resolve(&fx.areas, rel).unwrap().starts_with(fx.areas.scratch.canonicalize().unwrap()), "{rel}");
+        }
+        assert!(resolve(&fx.areas, "scratch-out/big.bin").unwrap().ends_with("out/big.bin"));
+        assert!(matches!(resolve(&fx.areas, "work/missing"), Err(ServiceError::NotFound)));
+    }
+
+    #[test]
+    fn resolve_rejects_escapes_hidden_and_unknown_prefixes() {
+        let fx = fixture();
+        std::fs::write(fx.areas.folder.join("out/a.txt"), "x").unwrap();
+        std::fs::write(fx.areas.folder.join(".secret"), "x").unwrap();
+        std::fs::write(fx.areas.folder.join("README.md"), "x").unwrap();
+        for bad in ["", "../x", "out/../../x", "/etc/passwd", ".secret", ".claude/settings.json", "out/\0", "README.md", "scratch/x", "outputs/x", "out/../README.md"] {
+            assert!(matches!(resolve(&fx.areas, bad), Err(ServiceError::BadRequest(_)) | Err(ServiceError::NotFound)), "{bad}");
+        }
+        for bad in ["", "../x", "/etc/passwd", ".secret", "README.md", "out/\0"] {
+            assert!(matches!(resolve(&fx.areas, bad), Err(ServiceError::BadRequest(_))), "{bad}");
         }
     }
 
     #[test]
-    fn resolve_rejects_escapes_and_hidden() {
-        let dir = fixture();
-        std::fs::write(dir.path().join("out/a.txt"), "x").unwrap();
-        std::fs::write(dir.path().join(".secret"), "x").unwrap();
-        assert!(resolve(dir.path(), "out/a.txt").is_ok());
-        for bad in ["", "../x", "out/../../x", "/etc/passwd", ".secret", ".claude/settings.json", "out/\0"] {
-            assert!(matches!(resolve(dir.path(), bad), Err(ServiceError::BadRequest(_))), "{bad}");
-        }
-        assert!(matches!(resolve(dir.path(), "out/missing"), Err(ServiceError::NotFound)));
-    }
-
-    #[test]
-    fn resolve_rejects_symlink_leaving_the_topic() {
-        let dir = fixture();
+    fn resolve_rejects_symlink_leaving_its_area() {
+        let fx = fixture();
         let outside = tempfile::tempdir().unwrap();
         std::fs::write(outside.path().join("x"), "secret").unwrap();
-        std::os::unix::fs::symlink(outside.path().join("x"), dir.path().join("out/link")).unwrap();
-        std::os::unix::fs::symlink(outside.path(), dir.path().join("out/dirlink")).unwrap();
-        assert!(matches!(resolve(dir.path(), "out/link"), Err(ServiceError::BadRequest(_))));
-        assert!(matches!(resolve(dir.path(), "out/dirlink/x"), Err(ServiceError::BadRequest(_))));
-        std::fs::write(dir.path().join("work/real"), "x").unwrap();
-        std::os::unix::fs::symlink(dir.path().join("work/real"), dir.path().join("out/inside")).unwrap();
-        assert!(resolve(dir.path(), "out/inside").is_ok());
+        std::os::unix::fs::symlink(outside.path().join("x"), fx.areas.folder.join("out/link")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), fx.areas.folder.join("out/dirlink")).unwrap();
+        assert!(matches!(resolve(&fx.areas, "out/link"), Err(ServiceError::BadRequest(_))));
+        assert!(matches!(resolve(&fx.areas, "out/dirlink/x"), Err(ServiceError::BadRequest(_))));
+        std::os::unix::fs::symlink(fx.areas.folder.join("in"), fx.areas.scratch.join("work/to-topic")).unwrap();
+        std::fs::write(fx.areas.folder.join("in/f"), "x").unwrap();
+        assert!(matches!(resolve(&fx.areas, "work/to-topic/f"), Err(ServiceError::BadRequest(_))));
+        std::os::unix::fs::symlink(fx.areas.scratch.join("work"), fx.areas.scratch.join("out/to-work")).unwrap();
+        std::fs::write(fx.areas.scratch.join("work/real"), "x").unwrap();
+        assert!(resolve(&fx.areas, "scratch-out/to-work/real").is_ok());
+        std::fs::write(fx.areas.folder.join("out/real"), "x").unwrap();
+        std::os::unix::fs::symlink(fx.areas.folder.join("out/real"), fx.areas.folder.join("out/inside")).unwrap();
+        assert!(resolve(&fx.areas, "out/inside").is_ok());
     }
 
     #[test]
     fn list_skips_hidden_symlinks_and_depth_and_sorts_newest_first() {
-        let dir = fixture();
-        let out = dir.path().join("out");
+        let fx = fixture();
+        let out = fx.areas.folder.join("out");
         std::fs::write(out.join("old.txt"), "o").unwrap();
         std::fs::File::options().write(true).open(out.join("old.txt")).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(100)).unwrap();
         std::fs::write(out.join("new.txt"), "nn").unwrap();
@@ -286,8 +369,8 @@ mod tests {
         std::fs::create_dir_all(out.join("a/b/c")).unwrap();
         std::fs::write(out.join("a/b/ok.txt"), "x").unwrap();
         std::fs::write(out.join("a/b/c/too-deep.txt"), "x").unwrap();
-        std::os::unix::fs::symlink(dir.path().join("in"), out.join("dirlink")).unwrap();
-        let list = list_dir(dir.path(), OUT).unwrap();
+        std::os::unix::fs::symlink(fx.areas.folder.join("in"), out.join("dirlink")).unwrap();
+        let list = list_dir(&fx.areas, OUT).unwrap();
         let paths: Vec<&str> = list.iter().map(|e| e.path.as_str()).collect();
         assert!(paths.contains(&"out/a/b/ok.txt") && !paths.iter().any(|p| p.contains("too-deep") || p.contains(".hidden") || p.contains(".git") || p.contains("dirlink")));
         let new = list.iter().position(|e| e.path == "out/new.txt").unwrap();
@@ -295,16 +378,35 @@ mod tests {
         assert!(new < old);
         assert_eq!(list[new].size, 2);
         assert_eq!(list[new].dir, "out");
-        assert!(matches!(list_dir(dir.path(), "tmp"), Err(ServiceError::BadRequest(_))));
+        assert!(list[new].backed_up);
+        assert!(matches!(list_dir(&fx.areas, "tmp"), Err(ServiceError::BadRequest(_))));
+    }
+
+    #[test]
+    fn scratch_lists_are_marked_not_backed_up_and_outputs_combines_both() {
+        let fx = fixture();
+        std::fs::write(fx.areas.folder.join("out/doc.md"), "d").unwrap();
+        std::fs::write(fx.areas.scratch.join("out/video.mp4"), "vv").unwrap();
+        std::fs::write(fx.areas.scratch.join("work/plan.md"), "p").unwrap();
+        let so = list_dir(&fx.areas, SCRATCH_OUT).unwrap();
+        assert_eq!(so.len(), 1);
+        assert_eq!((so[0].path.as_str(), so[0].dir.as_str(), so[0].backed_up), ("scratch-out/video.mp4", "scratch-out", false));
+        let work = list_dir(&fx.areas, WORK).unwrap();
+        assert_eq!((work[0].path.as_str(), work[0].backed_up), ("work/plan.md", false));
+        let all = list_dir(&fx.areas, OUTPUTS).unwrap();
+        let mut got: Vec<(&str, bool)> = all.iter().map(|e| (e.path.as_str(), e.backed_up)).collect();
+        got.sort();
+        assert_eq!(got, vec![("out/doc.md", true), ("scratch-out/video.mp4", false)]);
+        assert!(list_dir(&fx.areas, IN).unwrap().is_empty());
     }
 
     #[test]
     fn list_caps_entries() {
-        let dir = fixture();
+        let fx = fixture();
         for i in 0..(LIST_MAX + 50) {
-            std::fs::write(dir.path().join(format!("work/f{i}")), "").unwrap();
+            std::fs::write(fx.areas.scratch.join(format!("work/f{i}")), "").unwrap();
         }
-        assert_eq!(list_dir(dir.path(), WORK).unwrap().len(), LIST_MAX);
+        assert_eq!(list_dir(&fx.areas, WORK).unwrap().len(), LIST_MAX);
     }
 
     #[test]
@@ -326,8 +428,9 @@ mod tests {
     }
 
     #[test]
-    fn topic_dir_is_by_id() {
+    fn topic_and_scratch_dirs_are_by_id() {
         let cfg = Config::for_dir(Path::new("/tmp/x"));
         assert_eq!(topic_dir(&cfg, 12), Path::new("/tmp/x/topics/12"));
+        assert_eq!(scratch_dir(&cfg, 12), Path::new("/tmp/x/scratch/12"));
     }
 }

@@ -76,8 +76,8 @@ pub async fn find(pool: &Pool, engine: &str, session_id: &str, agent_id: &str) -
 
 pub async fn upsert(pool: &Pool, n: &NewTranscript) -> Result<TranscriptRow, DbError> {
     sqlx::query(
-        "INSERT INTO transcripts (engine, session_id, agent_id, parent_id, path, start_cwd, origin, state, cull_reason, topic_id, thread_id, started, ended, title, user_msgs, bytes, first_user, scanned)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO transcripts (engine, session_id, agent_id, parent_id, path, start_cwd, origin, state, cull_reason, topic_id, thread_id, started, ended, title, user_msgs, bytes, first_user, scanned, culled_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(engine, session_id, agent_id) DO UPDATE SET
            path = excluded.path, ended = excluded.ended, bytes = excluded.bytes, scanned = excluded.scanned,
            parent_id = COALESCE(transcripts.parent_id, excluded.parent_id),
@@ -104,6 +104,7 @@ pub async fn upsert(pool: &Pool, n: &NewTranscript) -> Result<TranscriptRow, DbE
     .bind(n.bytes)
     .bind(&n.first_user)
     .bind(n.scanned)
+    .bind(if n.state == "culled" { Some(n.scanned) } else { None })
     .execute(pool)
     .await?;
     find(pool, &n.engine, &n.session_id, &n.agent_id).await?.ok_or(DbError::RowNotFound)
@@ -114,7 +115,7 @@ pub async fn upsert_nier(pool: &Pool, engine: &str, session_id: &str, topic_id: 
         "INSERT INTO transcripts (engine, session_id, agent_id, path, start_cwd, origin, state, topic_id, thread_id, started, scanned)
          VALUES (?, ?, '', '', ?, 'nier', 'linked', ?, ?, ?, ?)
          ON CONFLICT(engine, session_id, agent_id) DO UPDATE SET
-           origin = 'nier', state = 'linked', cull_reason = NULL, topic_id = excluded.topic_id, thread_id = excluded.thread_id,
+           origin = 'nier', state = 'linked', cull_reason = NULL, culled_at = NULL, topic_id = excluded.topic_id, thread_id = excluded.thread_id,
            start_cwd = COALESCE(transcripts.start_cwd, excluded.start_cwd)",
     )
     .bind(engine)
@@ -135,7 +136,39 @@ pub async fn touch_seen(pool: &Pool, id: i64, path: &str, bytes: i64, ended: Opt
 }
 
 pub async fn set_state(pool: &Pool, id: i64, state: &str, cull_reason: Option<&str>, topic_id: Option<i64>, thread_id: Option<i64>) -> Result<(), DbError> {
-    sqlx::query("UPDATE transcripts SET state = ?, cull_reason = ?, topic_id = ?, thread_id = ? WHERE id = ?").bind(state).bind(cull_reason).bind(topic_id).bind(thread_id).bind(id).execute(pool).await?;
+    sqlx::query("UPDATE transcripts SET state = ?1, cull_reason = ?2, topic_id = ?3, thread_id = ?4, culled_at = CASE WHEN ?1 = 'culled' THEN COALESCE(culled_at, ?6) ELSE NULL END WHERE id = ?5")
+        .bind(state)
+        .bind(cull_reason)
+        .bind(topic_id)
+        .bind(thread_id)
+        .bind(id)
+        .bind(super::now_ms())
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn culled_due(pool: &Pool, cutoff: i64) -> Result<Vec<TranscriptRow>, DbError> {
+    sqlx::query_as(transcript_select!("WHERE state = 'culled' AND parent_id IS NULL AND culled_at IS NOT NULL AND culled_at <= ? AND raw_deleted IS NULL ORDER BY id")).bind(cutoff).fetch_all(pool).await
+}
+
+pub async fn mark_raw_deleted(pool: &Pool, id: i64, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE transcripts SET raw_deleted = ?, path = '' WHERE id = ? OR parent_id = ?").bind(now).bind(id).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn raw_deleted(pool: &Pool, id: i64) -> Result<bool, DbError> {
+    let v: Option<Option<i64>> = sqlx::query_scalar("SELECT raw_deleted FROM transcripts WHERE id = ?").bind(id).fetch_optional(pool).await?;
+    Ok(v.flatten().is_some())
+}
+
+pub async fn culled_at(pool: &Pool, id: i64) -> Result<Option<i64>, DbError> {
+    let v: Option<Option<i64>> = sqlx::query_scalar("SELECT culled_at FROM transcripts WHERE id = ?").bind(id).fetch_optional(pool).await?;
+    Ok(v.flatten())
+}
+
+pub async fn set_culled_at(pool: &Pool, id: i64, at: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE transcripts SET culled_at = ? WHERE id = ?").bind(at).bind(id).execute(pool).await?;
     Ok(())
 }
 

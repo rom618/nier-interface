@@ -7,27 +7,30 @@ fn age(path: &std::path::Path, days: u64) {
     f.set_modified(SystemTime::now() - Duration::from_secs(days * 86_400)).unwrap();
 }
 
-async fn topic(env: &common::Env, name: &str) -> (i64, std::path::PathBuf) {
+async fn topic(env: &common::Env, name: &str) -> (i64, std::path::PathBuf, std::path::PathBuf) {
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": name, "kind": "task"}))).await;
-    (t["id"].as_i64().unwrap(), std::path::PathBuf::from(t["folder"].as_str().unwrap()))
+    let id = t["id"].as_i64().unwrap();
+    (id, std::path::PathBuf::from(t["folder"].as_str().unwrap()), nier::services::topic_files::scratch_dir(&env.state.config, id))
 }
 
 #[tokio::test]
 async fn uc_files_7_old_tmp_entries_go_young_stay_dry_run_deletes_nothing() {
     let env = common::env().await;
-    let (id, folder) = topic(&env, "scratchy").await;
-    let tmp = folder.join("tmp");
+    let (id, folder, scratch) = topic(&env, "scratchy").await;
+    let tmp = scratch.join("tmp");
     std::fs::write(tmp.join("old.txt"), "x").unwrap();
     std::fs::create_dir_all(tmp.join("dir")).unwrap();
     std::fs::write(tmp.join("dir/inner.txt"), "x").unwrap();
     std::fs::write(tmp.join("young.txt"), "x").unwrap();
-    std::fs::write(folder.join("work/w.txt"), "x").unwrap();
+    std::fs::write(scratch.join("work/w.txt"), "x").unwrap();
+    std::fs::write(scratch.join("out/big.bin"), "x").unwrap();
     std::fs::write(folder.join("out/o.txt"), "x").unwrap();
     age(&tmp.join("old.txt"), 31);
     age(&tmp.join("young.txt"), 29);
     age(&tmp.join("dir/inner.txt"), 40);
     age(&tmp.join("dir"), 40);
-    age(&folder.join("work/w.txt"), 90);
+    age(&scratch.join("work/w.txt"), 90);
+    age(&scratch.join("out/big.bin"), 90);
     age(&folder.join("out/o.txt"), 90);
 
     let (s, v) = env.call("POST", "/api/upkeep/retention", None).await;
@@ -41,7 +44,7 @@ async fn uc_files_7_old_tmp_entries_go_young_stay_dry_run_deletes_nothing() {
     assert_eq!(v["deletions"].as_array().unwrap().len(), 2);
     assert!(!tmp.join("old.txt").exists() && !tmp.join("dir").exists());
     assert!(tmp.join("young.txt").exists());
-    assert!(folder.join("work/w.txt").exists() && folder.join("out/o.txt").exists());
+    assert!(scratch.join("work/w.txt").exists() && scratch.join("out/big.bin").exists() && folder.join("out/o.txt").exists());
     let (_, v) = env.call("POST", "/api/upkeep/retention", Some(json!({"dry_run": false}))).await;
     assert!(v["deletions"].as_array().unwrap().is_empty());
 }
@@ -49,8 +52,8 @@ async fn uc_files_7_old_tmp_entries_go_young_stay_dry_run_deletes_nothing() {
 #[tokio::test]
 async fn a_new_file_inside_an_old_directory_keeps_the_directory() {
     let env = common::env().await;
-    let (_, folder) = topic(&env, "busy").await;
-    let dir = folder.join("tmp/run");
+    let (_, _folder, scratch) = topic(&env, "busy").await;
+    let dir = scratch.join("tmp/run");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("old"), "x").unwrap();
     std::fs::write(dir.join("fresh"), "x").unwrap();
@@ -63,11 +66,11 @@ async fn a_new_file_inside_an_old_directory_keeps_the_directory() {
 #[tokio::test]
 async fn retention_never_follows_a_symlink_out_of_tmp() {
     let env = common::env().await;
-    let (_, folder) = topic(&env, "links").await;
+    let (_, _folder, scratch) = topic(&env, "links").await;
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("keep.txt"), "x").unwrap();
     age(&outside.path().join("keep.txt"), 90);
-    std::os::unix::fs::symlink(outside.path(), folder.join("tmp/link")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), scratch.join("tmp/link")).unwrap();
     env.call("POST", "/api/upkeep/retention", Some(json!({"dry_run": false}))).await;
     assert!(outside.path().join("keep.txt").exists());
 }
@@ -75,26 +78,27 @@ async fn retention_never_follows_a_symlink_out_of_tmp() {
 #[tokio::test]
 async fn uc_files_8_archive_empties_tmp_and_keeps_in_and_out() {
     let env = common::env().await;
-    let (id, folder) = topic(&env, "shelved").await;
-    std::fs::write(folder.join("tmp/scratch.txt"), "x").unwrap();
-    std::fs::create_dir_all(folder.join("tmp/d")).unwrap();
-    std::fs::write(folder.join("tmp/d/a"), "x").unwrap();
+    let (id, folder, scratch) = topic(&env, "shelved").await;
+    std::fs::write(scratch.join("tmp/scratch.txt"), "x").unwrap();
+    std::fs::create_dir_all(scratch.join("tmp/d")).unwrap();
+    std::fs::write(scratch.join("tmp/d/a"), "x").unwrap();
+    std::fs::write(scratch.join("work/keep.txt"), "x").unwrap();
     std::fs::write(folder.join("in/given.txt"), "x").unwrap();
     std::fs::write(folder.join("out/delivered.txt"), "x").unwrap();
     let (s, _) = env.call("POST", &format!("/api/topics/{id}/archive"), None).await;
     assert_eq!(s, 200);
-    assert_eq!(std::fs::read_dir(folder.join("tmp")).unwrap().count(), 0);
-    assert!(folder.join("tmp").is_dir());
+    assert_eq!(std::fs::read_dir(scratch.join("tmp")).unwrap().count(), 0);
+    assert!(scratch.join("tmp").is_dir() && scratch.join("work/keep.txt").exists());
     assert!(folder.join("in/given.txt").exists() && folder.join("out/delivered.txt").exists());
 }
 
 #[tokio::test]
 async fn an_archived_topic_with_late_tmp_files_is_cleaned_by_the_daily_run() {
     let env = common::env().await;
-    let (id, folder) = topic(&env, "late").await;
+    let (id, _folder, scratch) = topic(&env, "late").await;
     env.call("POST", &format!("/api/topics/{id}/archive"), None).await;
-    std::fs::write(folder.join("tmp/late.txt"), "x").unwrap();
+    std::fs::write(scratch.join("tmp/late.txt"), "x").unwrap();
     let (_, v) = env.call("POST", "/api/upkeep/retention", Some(json!({"dry_run": false}))).await;
     assert_eq!(v["deletions"][0]["path"], "tmp/late.txt");
-    assert!(!folder.join("tmp/late.txt").exists());
+    assert!(!scratch.join("tmp/late.txt").exists());
 }

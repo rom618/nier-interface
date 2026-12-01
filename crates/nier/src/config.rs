@@ -6,6 +6,8 @@ pub struct Config {
     pub http_addr: String,
     pub socket_path: PathBuf,
     pub topics_dir: PathBuf,
+    pub scratch_dir: PathBuf,
+    pub large_file_bytes: u64,
     pub legacy_issues_dir: PathBuf,
     pub upload_max_bytes: u64,
     pub raw_max_bytes: u64,
@@ -57,6 +59,8 @@ impl Config {
             http_addr: std::env::var("NIER_HTTP").unwrap_or_else(|_| "127.0.0.1:7340".into()),
             socket_path: env_path("NIER_SOCKET", || runtime.join("nier/nier.sock")),
             topics_dir: env_path("NIER_TOPICS", || data.join("topics")),
+            scratch_dir: env_path("NIER_SCRATCH", || home.join(".cache/nier/topics")),
+            large_file_bytes: 50 * 1024 * 1024,
             legacy_issues_dir: env_path("NIER_LEGACY_ISSUES", || home.join("claude/issues")),
             upload_max_bytes: 500 * 1024 * 1024,
             raw_max_bytes: 50 * 1024 * 1024,
@@ -95,6 +99,7 @@ impl Config {
         c.db_path = dir.join("nier.db");
         c.socket_path = dir.join("run/nier.sock");
         c.topics_dir = dir.join("topics");
+        c.scratch_dir = dir.join("scratch");
         c.legacy_issues_dir = dir.join("issues");
         c.client_token_path = dir.join("state/client-token");
         c.claude_projects_dir = dir.join("projects");

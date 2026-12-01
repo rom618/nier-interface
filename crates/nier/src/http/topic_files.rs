@@ -32,7 +32,7 @@ pub struct OpenIn {
     pub path: String,
 }
 
-#[utoipa::path(get, path = "/api/topics/{id}/folder", params(("id" = i64, Path), DirQuery), responses((status = 200, body = Vec<FileEntry>), (status = 400, description = "bad dir"), (status = 404)))]
+#[utoipa::path(get, path = "/api/topics/{id}/folder", params(("id" = i64, Path), DirQuery), responses((status = 200, body = Vec<FileEntry>, description = "dir is in, out, pending, work, scratch-out or outputs (out and scratch-out together); each entry says backed_up"), (status = 400, description = "bad dir"), (status = 404)))]
 pub async fn list(State(state): State<AppState>, Path(id): Path<i64>, Query(q): Query<DirQuery>) -> ServiceResult<Json<Vec<FileEntry>>> {
     Ok(Json(topic_files::list(&state, id, &q.dir).await?))
 }

@@ -128,10 +128,10 @@ pub async fn build_inputs(state: &AppState, dir: &Path, skip_topic: i64, only: O
     Ok(index.len())
 }
 
-pub fn prompt(count: usize) -> String {
+pub fn prompt(count: usize, scratch: &str) -> String {
     format!(
         "You sort the user's issue folders into Nier topics. Nothing is moved on disk: you only propose.\n\n\
-         Read tmp/inputs/index.json ({count} folders), then each file it lists. Each file holds the topic's notes (its former README), HANDOFF, last handoff, the first user messages of its sessions and the docs topic pages that name it.\n\n\
+         Read {scratch}/tmp/inputs/index.json ({count} folders), then each file it lists. Each file holds the topic's notes (its former README), HANDOFF, last handoff, the first user messages of its sessions and the docs topic pages that name it.\n\n\
          For every folder decide ONE thing and report it with the tool mcp__nier__signal (load it with ToolSearch first), verb propose-sort, text = one line giving the reason, data = {{\"folder\": <name from the index>, \"action\": <action>, \"target\": <target>}}.\n\
          Actions:\n\
          - area: a recurring topic that never ends (dotfiles, a machine, an app); it holds threads.\n\
@@ -155,10 +155,11 @@ pub async fn propose_for(state: &AppState, only: Option<&std::collections::HashS
     let name = format!("sort-{}", now_ms());
     let view = crate::services::topics::create(state, &name, TopicKind::Task, None).await?;
     topics_q::set_model(&state.pool, view.topic.id, &state.config.sort_model).await?;
-    let count = build_inputs(state, std::path::Path::new(&view.topic.folder), view.topic.id, only).await?;
+    let scratch = crate::services::topic_files::scratch_dir(&state.config, view.topic.id);
+    let count = build_inputs(state, &scratch, view.topic.id, only).await?;
     let run_id = q::insert_run(&state.pool, Some(view.topic.id), count as i64, kind, now_ms()).await?;
     let thread_id = view.threads[0].thread.id;
-    if let Err(e) = workers::send_message(state, thread_id, &prompt(count)).await {
+    if let Err(e) = workers::send_message(state, thread_id, &prompt(count, &scratch.to_string_lossy())).await {
         q::finish_run(&state.pool, run_id, "failed", now_ms()).await?;
         return Err(e);
     }
@@ -352,7 +353,7 @@ mod tests {
 
     #[test]
     fn prompt_names_the_button_and_every_action() {
-        let p = prompt(3);
+        let p = prompt(3, "/s/1");
         for a in ACTIONS {
             assert!(p.contains(a));
         }

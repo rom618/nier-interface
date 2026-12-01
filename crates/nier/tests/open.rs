@@ -10,7 +10,9 @@ async fn uc_open_1_create_makes_the_topic_and_returns_its_folder() {
     assert_eq!(v["live_worker"], false);
     let folder = std::path::PathBuf::from(v["folder"].as_str().unwrap());
     assert_eq!(folder, env.state.config.topics_dir.join(v["id"].to_string()));
-    assert!(folder.join("in").is_dir() && folder.join("work").is_dir());
+    assert!(folder.join("in").is_dir() && !folder.join("work").exists());
+    let scratch = env.state.config.scratch_dir.join(v["id"].to_string());
+    assert!(scratch.join("work").is_dir() && scratch.join("tmp").is_dir() && scratch.join("out").is_dir());
     let (s, again) = env.call("POST", "/api/topics/open", Some(json!({"name": "brand new", "create": true}))).await;
     assert_eq!(s, 200);
     assert_eq!(again["created"], false);
