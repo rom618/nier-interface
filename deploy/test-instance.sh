@@ -1,0 +1,41 @@
+#!/bin/bash
+set -euo pipefail
+T="${NIER_TEST_DIR:-$HOME/.cache/nier-test}"
+BIN="$(cd "$(dirname "$0")/.." && pwd)/target/release/nier"
+mkdir -p "$T/data" "$T/topics" "$T/scratch" "$T/state" "$T/tmux" "$T/warm" "$T/docs" "$T/legacy-none"
+chmod 700 "$T/tmux"
+ENV=(
+  NIER_HTTP=127.0.0.1:7349
+  NIER_DB="$T/data/nier.db"
+  NIER_SOCKET="$T/state/nier.sock"
+  NIER_TOPICS="$T/topics"
+  NIER_SCRATCH="$T/scratch"
+  NIER_LEGACY_ISSUES="$T/legacy-none"
+  NIER_CLIENT_TOKEN="$T/state/test-token"
+  NIER_CIEL_DSN="$T/state/no-dsn"
+  NIER_WARM_DIR="$T/warm"
+  NIER_DOCS_REPOS="$T/docs"
+  NIER_MODEL=haiku
+  NIER_SORT_MODEL=haiku
+  NIER_AETHER_KEY="$HOME/.config/aether/key"
+  NIER_PI_BIN="$HOME/.pi/agent/bin/pi"
+  TMUX_TMPDIR="$T/tmux"
+  PATH="$HOME/.local/bin:$HOME/.pi/agent/bin:/usr/local/bin:/usr/bin"
+)
+case "${1:-start}" in
+  trust)
+    env "${ENV[@]}" "$BIN" migrate trust
+    ;;
+  key)
+    env "${ENV[@]}" "$BIN" agent-key create test --scope write --file "$T/state/agent-key" --force
+    ;;
+  start)
+    args=()
+    for e in "${ENV[@]}"; do args+=(--setenv="$e"); done
+    systemd-run --user --unit nier-test -p KillMode=process "${args[@]}" "$BIN" serve
+    ;;
+  stop)
+    systemctl --user stop nier-test || true
+    TMUX_TMPDIR="$T/tmux" tmux kill-server 2>/dev/null || true
+    ;;
+esac
