@@ -8,6 +8,7 @@ import { dismissItem, pickItem, runScript, toggleOpenItem, unpick } from "../sto
 import { set, useStore } from "../store/store";
 import { Chev, LinkBtn } from "./Primitives";
 import { KindIcon } from "./Icon";
+import { ScriptText } from "./ScriptText";
 
 const INLINE = ["check", "decision", "proposal", "later"];
 const inlineOk = (t: Item) => INLINE.includes(t.kind) && (t.text || "").length <= 34;
@@ -112,9 +113,10 @@ function Controls({ item, short, note, toggleNote, commit }: { item: Item; short
   if (item.kind === "script") {
     return (
       <div className="rx">
-        {view && <pre className="cmd">{item.body}</pre>}
+        {view && <ScriptText item={item} />}
         <div className="acts">
           <LinkBtn onClick={() => set((s) => ({ viewScriptId: s.viewScriptId === item.id ? null : item.id }))}>view script</LinkBtn>
+          <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>Not now</LinkBtn>
           <button type="button" className="btn sm" data-act="run" data-k="r" onClick={() => void runScript(item)}>
             {item.sudo ? "Run, asks your password" : "Run"}
           </button>

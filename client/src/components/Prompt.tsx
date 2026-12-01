@@ -16,12 +16,14 @@ import {
   promptGo,
   promptSelect,
   promptTab,
+  dismissItem,
   runScript,
   sendAnswers,
 } from "../store/actions";
 import { blockersOf, currentTopicId } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
 import { Btn, LinkBtn, useNow } from "./Primitives";
+import { ScriptText } from "./ScriptText";
 
 const TABN: Record<string, string> = {
   question: "Question",
@@ -114,7 +116,7 @@ export function Prompt() {
             )}{" "}
             <span className="prw">waiting {ageStr(minutesSince(item.created, now))}</span>
           </p>
-          {item.kind === "permission" && <pre className="cmd">{item.cmd}</pre>}
+          {item.kind === "permission" && item.cmd?.trim() && <pre className="cmd">{item.cmd}</pre>}
           {item.kind === "script" ? (
             item.run ? (
               <pre className="out">{item.run.lines.slice(-4).join("\n") || "starting..."}</pre>
@@ -125,9 +127,10 @@ export function Prompt() {
                     {item.sudo ? "Run, asks your password" : "Run"}
                   </Btn>
                   <LinkBtn onClick={() => set({ viewScriptId: viewScript === item.id ? null : item.id })}>view script</LinkBtn>
+                  <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>Not now</LinkBtn>
                 </div>
                 {itemNote[item.id] && <div className="fst">{itemNote[item.id]}</div>}
-                {viewScript === item.id && <pre className="cmd">{item.body}</pre>}
+                {viewScript === item.id && <ScriptText item={item} />}
               </>
             )
           ) : (

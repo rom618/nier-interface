@@ -8,10 +8,25 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 pub fn polkit_agent_running() -> bool {
+    use std::os::unix::fs::MetadataExt;
     let Ok(rd) = std::fs::read_dir("/proc") else { return false };
+    let me = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();
     rd.filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().chars().all(|c| c.is_ascii_digit())).any(|e| {
-        is_agent_comm(&std::fs::read_to_string(e.path().join("comm")).unwrap_or_default())
+        let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default();
+        if is_agent_comm(&comm) {
+            return true;
+        }
+        let mine = std::fs::metadata(e.path()).map(|m| Some(m.uid()) == me).unwrap_or(false);
+        mine && !is_helper_comm(&comm) && has_agent_library(&std::fs::read_to_string(e.path().join("maps")).unwrap_or_default())
     })
+}
+
+pub fn is_helper_comm(comm: &str) -> bool {
+    matches!(comm.trim(), "pkexec" | "polkitd" | "pkcheck" | "pkaction" | "pkttyagent")
+}
+
+pub fn has_agent_library(maps: &str) -> bool {
+    maps.lines().any(|l| l.contains("libpolkit-agent-1"))
 }
 
 pub fn is_agent_comm(comm: &str) -> bool {
@@ -31,6 +46,14 @@ mod tests {
         for no in ["polkitd\n", "bash", "systemd", ""] {
             assert!(!is_agent_comm(no), "{no}");
         }
+    }
+
+    #[test]
+    fn a_shell_that_maps_the_polkit_agent_library_counts_as_an_agent_but_pkexec_does_not() {
+        let maps = "7f00-7f01 r--p 0 00:00 0 /usr/lib/libpolkit-agent-1.so.0.0.0\n7f02-7f03 r--p 0 00:00 0 /usr/lib/libc.so.6\n";
+        assert!(has_agent_library(maps));
+        assert!(!has_agent_library("7f02-7f03 r--p 0 00:00 0 /usr/lib/libpolkit-gobject-1.so.0.0.0\n"));
+        assert!(is_helper_comm("pkexec\n") && is_helper_comm("pkttyagent") && !is_helper_comm("qs\n"));
     }
 
     #[test]

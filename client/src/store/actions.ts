@@ -761,6 +761,15 @@ export async function triSend() {
   await commitPicks(sends);
 }
 
+export function triDismiss() {
+  const s = getState();
+  if (!s.triage) return;
+  const id = s.triage.queue[s.triage.i];
+  const item = s.items.find((t) => t.id === id);
+  if (item) dismissItem(item.id);
+  set((st) => ({ triage: st.triage ? advance(st.triage) : null }));
+}
+
 export async function triRun() {
   const s = getState();
   if (!s.triage) return;

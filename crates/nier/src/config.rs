@@ -84,7 +84,11 @@ impl Config {
             bug_repeat_secs: 3600,
             docs_repos: std::env::var("NIER_DOCS_REPOS").map(|v| v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_else(|_| vec![PathBuf::from("/opt/overseer"), home.join("Playground/9s")]),
             docs_pull: true,
-            polkit_agent: None,
+            polkit_agent: std::env::var("NIER_POLKIT_AGENT").ok().and_then(|v| match v.trim() {
+                "1" | "true" | "yes" => Some(true),
+                "0" | "false" | "no" => Some(false),
+                _ => None,
+            }),
             warm_dir: env_path("NIER_WARM_DIR", || runtime.join("cache-keepalive-fork")),
             rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
             aether_url: std::env::var("NIER_AETHER_URL").unwrap_or_else(|_| "https://aether.wuling.dev".into()),

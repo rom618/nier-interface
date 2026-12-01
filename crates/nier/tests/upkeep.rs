@@ -60,6 +60,7 @@ async fn root_test_makes_a_blocking_sudo_script_item_once() {
     assert_eq!((item["kind"].as_str(), item["blocking"].as_bool(), item["sudo"].as_bool()), (Some("script"), Some(true), Some(true)));
     let script = env.topic_folder("job").await.join("pending/root-test.sh");
     assert_eq!(item["cmd"], script.to_string_lossy().as_ref());
+    assert_eq!(item["body"], "#!/bin/bash\nid -u\n");
     assert_eq!(std::fs::read_to_string(&script).unwrap(), "#!/bin/bash\nid -u\n");
     assert_eq!(std::fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755);
     let (_, again) = env.call("POST", "/api/dev/root-test", Some(json!({"topic": id.to_string()}))).await;

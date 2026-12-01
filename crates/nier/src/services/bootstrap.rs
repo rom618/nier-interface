@@ -84,7 +84,7 @@ pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
 }
 
 pub fn tool_notes() -> &'static str {
-    "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, check-this and item-done among them), \
+    "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, check-this and item-done among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script), \
      mcp__nier__history_search (search this topic's earlier conversation; it returns whole messages to quote), mcp__nier__history_event (read one message in full) and mcp__nier__topic_items (the open items of this topic). \
      They are deferred: load them with ToolSearch before first use."
 }

@@ -312,7 +312,7 @@ async fn buttons_create_items_and_are_validated() {
     let (s, _) = c.call("POST", "/internal/button", Some(json!({"verb": "status", "text": ""}))).await.unwrap();
     assert_eq!(s, 400);
     assert_eq!(rig.env.sink.count_of(BugKind::ButtonUnknown), 0);
-    let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "run-script", "text": "install deps", "data": {"cmd": "/tmp/x.sh", "sudo": true, "what": "installs"}}))).await.unwrap();
+    let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "run-script", "text": "install deps", "data": {"cmd": "/tmp/x.sh", "sudo": true, "what": "installs", "blocking": true}}))).await.unwrap();
     assert_eq!(s, 200);
     let (_, list) = rig.env.call("GET", &format!("/api/items?blocking=true"), None).await;
     let script = list.as_array().unwrap().iter().find(|i| i["id"] == v["item_id"]).unwrap().clone();

@@ -101,3 +101,37 @@ async fn refuses_missing_scripts_non_scripts_and_sudo_without_agent() {
     let (s, _) = env.call("POST", "/api/items/999/run", None).await;
     assert_eq!(s, 404);
 }
+
+#[tokio::test]
+async fn dismissing_a_script_closes_it_and_tells_the_agent_not_to_run_it() {
+    let env = common::env().await;
+    let sdir = tempfile::tempdir().unwrap();
+    let cmd = script(sdir.path(), "later.sh", "echo no");
+    let (id, thread) = script_item(&env, &cmd, true).await;
+    let (s, v) = env.call("POST", &format!("/api/items/{id}/dismiss"), None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["state"], "closed");
+    let events = env.wait_events(thread, 1).await;
+    let results = events.iter().find(|e| e["kind"] == "results").unwrap();
+    assert!(results["body"]["text"].as_str().unwrap().contains("not run"));
+    assert!(!sdir.path().join("later.log").exists());
+    let (s, _) = env.call("POST", &format!("/api/items/{id}/dismiss"), None).await;
+    assert_eq!(s, 409);
+}
+
+#[tokio::test]
+async fn run_script_button_is_non_blocking_unless_the_worker_says_it_cannot_continue() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    let worker = nier::db::workers::live_for_thread(&env.state.pool, thread).await.unwrap().unwrap();
+    let sdir = tempfile::tempdir().unwrap();
+    let cmd = script(sdir.path(), "a.sh", "true");
+    let a = nier::services::buttons::press(&env.state, &worker, "run-script", "optional", Some(json!({"cmd": cmd}))).await.unwrap();
+    let b = nier::services::buttons::press(&env.state, &worker, "run-script", "needed", Some(json!({"cmd": cmd, "blocking": true}))).await.unwrap();
+    let (_, list) = env.call("GET", "/api/items", None).await;
+    let find = |r: &serde_json::Value| list.as_array().unwrap().iter().find(|i| i["id"] == r["item_id"]).unwrap().clone();
+    assert_eq!(find(&a)["blocking"], false);
+    assert_eq!(find(&b)["blocking"], true);
+}

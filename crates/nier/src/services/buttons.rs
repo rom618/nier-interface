@@ -34,7 +34,7 @@ pub const REGISTRY: &[Verb] = &[
     Verb { name: "paused", blocking: false, item: None, required: NONE, choices: &[] },
     Verb { name: "question", blocking: true, item: None, required: NONE, choices: &[] },
     Verb { name: "approve", blocking: true, item: Some("decision"), required: NONE, choices: APPROVE },
-    Verb { name: "run-script", blocking: true, item: Some("script"), required: &["cmd"], choices: &[] },
+    Verb { name: "run-script", blocking: false, item: Some("script"), required: &["cmd"], choices: &[] },
     Verb { name: "check-this", blocking: false, item: Some("check"), required: NONE, choices: &[] },
     Verb { name: "todo-for-you", blocking: false, item: Some("later"), required: NONE, choices: &[] },
     Verb { name: "review", blocking: false, item: Some("check"), required: NONE, choices: &[] },
@@ -104,7 +104,8 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
     validate(known, text, data.as_ref()).map_err(ServiceError::BadRequest)?;
     let choices = pending::normalize_choices(data.as_ref());
     let allow_other = data.as_ref().and_then(|d| d.get("allow_other")).and_then(Value::as_bool).unwrap_or(true);
-    let mut body = json!({"verb": verb, "text": text, "data": data, "blocking": known.blocking, "choices": choices, "allow_other": allow_other});
+    let blocking = known.blocking || (verb == "run-script" && data.as_ref().and_then(|d| d.get("blocking")).and_then(Value::as_bool) == Some(true));
+    let mut body = json!({"verb": verb, "text": text, "data": data, "blocking": blocking, "choices": choices, "allow_other": allow_other});
     if verb == "item-done" {
         let id = item_id_of(data.as_ref()).ok_or_else(|| ServiceError::BadRequest("data.id must be an item id".into()))?;
         let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
@@ -144,7 +145,7 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
             text: text.to_string(),
             topic_id: Some(thread.topic_id),
             thread_id: Some(worker.thread_id),
-            blocking: known.blocking,
+            blocking,
             choices_json: (!offered.is_empty()).then(|| serde_json::to_string(&offered).unwrap_or_default()),
             allow_other: allow_other && !(kind == "proposal" || verb == "approve"),
             cmd: str_of("cmd"),

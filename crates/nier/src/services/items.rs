@@ -8,6 +8,7 @@ use crate::services::stream::StreamMsg;
 use crate::services::workers;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::path::Path;
 use utoipa::ToSchema;
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -83,6 +84,18 @@ fn read_log(path: &Option<String>) -> Vec<String> {
     lines.into_iter().skip(skip).collect()
 }
 
+const SCRIPT_TEXT_MAX: u64 = 65_536;
+
+pub fn script_text(folder: &Path, cmd: &str) -> Option<String> {
+    let path = Path::new(cmd).canonicalize().ok()?;
+    let root = folder.canonicalize().ok()?;
+    if !path.starts_with(&root) || !path.is_file() || std::fs::metadata(&path).ok()?.len() > SCRIPT_TEXT_MAX {
+        return None;
+    }
+    let text = std::fs::read_to_string(&path).ok()?;
+    (!text.trim().is_empty()).then_some(text)
+}
+
 pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
     let choices: Vec<Choice> = r.choices_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
     let topic_closed = match r.topic_id {
@@ -90,6 +103,12 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         None => false,
     };
     let log = read_log(&r.log_path);
+    let mut body = r.body.clone().filter(|b| !b.trim().is_empty());
+    if body.is_none() && r.kind == "script" && let (Some(cmd), Some(t)) = (r.cmd.as_deref(), r.topic_id) {
+        if let Some(topic) = topics_q::get_topic(&state.pool, t).await? {
+            body = script_text(Path::new(&topic.folder), cmd);
+        }
+    }
     Ok(ItemView {
         id: r.id,
         kind: r.kind.clone(),
@@ -106,7 +125,7 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         name: r.name,
         what: r.what,
         sudo: r.sudo,
-        body: r.body,
+        body,
         selected: (r.state == "selected").then(|| Selected { choice: r.choice.clone(), note: r.note.clone() }),
         source: r.source_file.zip(r.source_line).map(|(file, line)| SourceRef { file, line }),
         run: r.run_state.clone().map(|state| RunView { state, exit_code: r.exit_code, log_path: r.log_path.clone(), lines: log.clone() }),
@@ -273,10 +292,33 @@ pub async fn dismiss(state: &AppState, id: i64) -> ServiceResult<ItemView> {
     if item.pending_id.is_some() {
         return Err(ServiceError::Conflict("a worker waits for this item; answer it".into()));
     }
+    if item.kind == "script" && item.state == "open" {
+        return dismiss_script(state, item).await;
+    }
     if !q::dismiss(&state.pool, id, now_ms()).await? {
         return Err(ServiceError::Conflict("item is already closed".into()));
     }
     publish(state, q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?).await
+}
+
+async fn dismiss_script(state: &AppState, item: ItemRow) -> ServiceResult<ItemView> {
+    if item.run_state.is_some() {
+        return Err(ServiceError::Conflict("the script ran or is running".into()));
+    }
+    let note = "the user chose not to run it now; do not run it yourself";
+    if !q::select(&state.pool, item.id, Some("not run"), Some(note), now_ms()).await? {
+        return Err(ServiceError::Conflict("item is already closed".into()));
+    }
+    let row = q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?;
+    let delivered = match row.topic_id {
+        Some(t) => deliver_now(state, t, vec![row]).await.is_ok(),
+        None => false,
+    };
+    if !delivered {
+        q::dismiss(&state.pool, item.id, now_ms()).await?;
+        tracing::warn!(item_id = item.id, "script dismissal could not be delivered to the agent");
+    }
+    publish(state, q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?).await
 }
 
 pub fn result_line(r: &ItemRow) -> String {
@@ -347,4 +389,24 @@ pub async fn send_topic(state: &AppState, topic_id: i64) -> ServiceResult<usize>
     topics_q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
     let rows = q::outbox(&state.pool, topic_id).await?;
     deliver_now(state, topic_id, rows).await
+}
+
+#[cfg(test)]
+mod script_text_tests {
+    use super::*;
+
+    #[test]
+    fn script_text_is_read_only_from_inside_the_topic_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("12");
+        std::fs::create_dir_all(folder.join("pending")).unwrap();
+        std::fs::write(folder.join("pending/a.sh"), "#!/bin/bash\nid -u\n").unwrap();
+        std::fs::write(folder.join("pending/empty.sh"), "  \n").unwrap();
+        std::fs::write(d.path().join("outside.sh"), "echo hi").unwrap();
+        assert_eq!(script_text(&folder, folder.join("pending/a.sh").to_str().unwrap()).as_deref(), Some("#!/bin/bash\nid -u\n"));
+        assert_eq!(script_text(&folder, folder.join("pending/empty.sh").to_str().unwrap()), None);
+        assert_eq!(script_text(&folder, d.path().join("outside.sh").to_str().unwrap()), None);
+        assert_eq!(script_text(&folder, folder.join("pending/../../outside.sh").to_str().unwrap()), None);
+        assert_eq!(script_text(&folder, folder.join("pending/missing.sh").to_str().unwrap()), None);
+    }
 }

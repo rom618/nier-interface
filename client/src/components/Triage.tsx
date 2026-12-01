@@ -3,9 +3,10 @@ import { letterKeys } from "../logic/keys";
 import { pickText, rowChoices } from "../logic/outbox";
 import { findThread } from "../logic/threads";
 import { pickedCount } from "../logic/triage";
-import { openTopic, setModal, triBack, triPick, triRun, triSend, triSkip } from "../store/actions";
+import { openTopic, setModal, triBack, triDismiss, triPick, triRun, triSend, triSkip } from "../store/actions";
 import { set, useStore } from "../store/store";
 import { KindIcon } from "./Icon";
+import { ScriptText } from "./ScriptText";
 import { Btn, LinkBtn, Modal, useNow } from "./Primitives";
 
 const inlineKinds = ["check", "decision", "proposal", "later"];
@@ -103,7 +104,7 @@ export function Triage() {
               </span>
             )}
           </p>
-          {script && viewId === t.id && <pre className="cmd">{t.body}</pre>}
+          {script && viewId === t.id && <ScriptText item={t} />}
           {t.kind === "permission" && <pre className="cmd">{t.cmd}</pre>}
           {!short && (
             <div className="actions">
@@ -113,6 +114,7 @@ export function Triage() {
                     {t.sudo ? "Run, asks your password" : "Run"} <kbd>r</kbd>
                   </Btn>
                   <LinkBtn onClick={() => set({ viewScriptId: viewId === t.id ? null : t.id })}>view script</LinkBtn>
+                  <LinkBtn data-act="dismiss" onClick={triDismiss}>Not now</LinkBtn>
                 </>
               ) : (
                 ch.map((c, i) => (

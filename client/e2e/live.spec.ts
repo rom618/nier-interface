@@ -40,6 +40,36 @@ test.describe("live agent", () => {
     await expect(sudo).toContainText("not available yet");
   });
 
+  test("UC-todo-script-view: view script shows the text, and says so when the script text is empty", async ({ page, isMobile }) => {
+    await page.route("**/api/items*", async (route) => {
+      const res = await route.fetch();
+      const list = (await res.json()) as { id: number; body?: string | null }[];
+      await route.fulfill({ response: res, json: list.map((i) => (i.id === 5 ? { ...i, body: "" } : i)) });
+    });
+    await start(page);
+    await openTopic(page, "camille");
+    if (isMobile) await page.locator("#needChip").click();
+    const withText = page.locator('#rb .ri[data-id="20"]');
+    await withText.locator(".rr").click();
+    await withText.getByText("view script").click();
+    await expect(withText.locator("pre.cmd")).toContainText("rescan --all");
+    const empty = page.locator('#rb .ri[data-id="5"]');
+    await empty.locator(".rr").click();
+    await empty.getByText("view script").click();
+    await expect(empty.locator("pre.cmd")).toHaveCount(0);
+    await expect(empty).toContainText("The script text is not available here");
+  });
+
+  test("UC-todo-script-dismiss: Not now on a script card removes it without running it", async ({ page, isMobile }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    if (isMobile) await page.locator("#needChip").click();
+    const row = page.locator('#rb .ri[data-id="20"]');
+    await row.locator(".rr").click();
+    await row.getByText("Not now").click();
+    await expect(page.locator('#rb .ri[data-id="20"]')).toHaveCount(0);
+  });
+
   test("a selected non-blocking answer waits in the outbox, Send now delivers it as results", async ({ page }) => {
     await start(page);
     await page.locator("#laterChip").click();
