@@ -11,8 +11,13 @@ pub fn tools() -> Value {
         },
         {
             "name": "history_search",
-            "description": "Search the earlier conversation of this topic (before this session started). Returns matching lines with their sequence numbers.",
+            "description": "Search the earlier conversation of this topic. Returns the matching messages in time order, each as #<event id> (seq <seq>, <UTC time>, <kind>) followed by its full text (clipped at 2000 characters and ending in ... when longer). Quote from it directly. Use history_event with the event id to read one message in full (up to 8000 characters).",
             "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["query"]}
+        },
+        {
+            "name": "history_event",
+            "description": "Read one message of this topic's conversation in full (up to 8000 characters) by the event id that history_search printed after the #.",
+            "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
         },
         {
             "name": "topic_items",
@@ -20,6 +25,10 @@ pub fn tools() -> Value {
             "inputSchema": {"type": "object", "properties": {}}
         }
     ])
+}
+
+fn hit_text(h: &Value) -> String {
+    format!("#{} (seq {}, {}, {})\n{}", h["event_id"], h["seq"], h["when"].as_str().unwrap_or(""), h["kind"].as_str().unwrap_or(""), h["text"].as_str().unwrap_or(""))
 }
 
 fn text_result(text: String, is_error: bool) -> Value {
@@ -44,10 +53,19 @@ pub async fn call_tool(name: &str, args: &Value, caller: &dyn InternalCaller) ->
             }
             match caller.call("GET", &path, None).await {
                 Ok((200, v)) => {
-                    let lines: Vec<String> = v["hits"].as_array().map(|hits| hits.iter().map(|h| format!("#{}: {}", h["seq"], h["snippet"].as_str().unwrap_or(""))).collect()).unwrap_or_default();
-                    text_result(if lines.is_empty() { "no matches".into() } else { lines.join("\n") }, false)
+                    let lines: Vec<String> = v["hits"].as_array().map(|hits| hits.iter().map(hit_text).collect()).unwrap_or_default();
+                    text_result(if lines.is_empty() { "no matches".into() } else { lines.join("\n\n") }, false)
                 }
                 Ok((status, _)) => text_result(format!("search failed ({status})"), true),
+                Err(e) => text_result(format!("nier is not reachable: {e}"), true),
+            }
+        }
+        "history_event" => {
+            let Some(id) = args.get("id").and_then(Value::as_i64) else { return text_result("id is required".into(), true) };
+            match caller.call("GET", &format!("/internal/history/event?id={id}"), None).await {
+                Ok((200, v)) => text_result(hit_text(&v["event"]), false),
+                Ok((404, _)) => text_result("no such message in this topic".into(), true),
+                Ok((status, _)) => text_result(format!("read failed ({status})"), true),
                 Err(e) => text_result(format!("nier is not reachable: {e}"), true),
             }
         }

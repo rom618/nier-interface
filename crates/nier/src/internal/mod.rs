@@ -18,6 +18,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/button", post(button))
         .route("/internal/permission", post(permission))
         .route("/internal/history", get(history))
+        .route("/internal/history/event", get(history_event))
         .route("/internal/items", get(topic_items))
         .with_state(state)
 }
@@ -60,8 +61,19 @@ struct HistoryQuery {
 async fn history(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<HistoryQuery>) -> ServiceResult<Json<Value>> {
     let worker = worker_of(&state, &headers).await?;
     let thread = crate::db::topics::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
-    let hits = conversation::search(&state, &q.q, q.limit, Some(thread.topic_id)).await?;
+    let hits = conversation::history_search(&state, &q.q, q.limit, thread.topic_id).await?;
     Ok(Json(json!({"hits": hits})))
+}
+
+#[derive(Deserialize)]
+struct EventQuery {
+    id: i64,
+}
+
+async fn history_event(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<EventQuery>) -> ServiceResult<Json<Value>> {
+    let worker = worker_of(&state, &headers).await?;
+    let thread = crate::db::topics::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
+    Ok(Json(json!({"event": conversation::history_event(&state, q.id, thread.topic_id).await?})))
 }
 
 async fn topic_items(State(state): State<AppState>, headers: HeaderMap) -> ServiceResult<Json<Value>> {

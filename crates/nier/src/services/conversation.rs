@@ -86,6 +86,61 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
     Ok(q::claim_unconfirmed_user_text(&state.pool, thread_id, text.trim(), uuid).await?)
 }
 
+pub const HISTORY_HIT_CHARS: usize = 2000;
+pub const HISTORY_EVENT_CHARS: usize = 8000;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct HistoryHit {
+    pub event_id: i64,
+    pub seq: i64,
+    pub ts: i64,
+    pub when: String,
+    pub kind: String,
+    pub text: String,
+}
+
+pub fn format_utc(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02} UTC", rem / 3600, (rem % 3600) / 60)
+}
+
+fn hit_of(row: EventRow, max_chars: usize) -> HistoryHit {
+    let body: Value = serde_json::from_str(&row.body_json).unwrap_or(Value::Null);
+    let text = searchable_text(&row.kind, &body).unwrap_or_default();
+    HistoryHit { event_id: row.id, seq: row.seq, ts: row.ts, when: format_utc(row.ts), kind: row.kind, text: crate::services::transcripts::clip_chars(&text, max_chars) }
+}
+
+pub async fn history_search(state: &AppState, query: &str, limit: Option<i64>, topic_id: i64) -> ServiceResult<Vec<HistoryHit>> {
+    let mut out = Vec::new();
+    for hit in search(state, query, limit, Some(topic_id)).await? {
+        if let Some(row) = q::get(&state.pool, hit.event_id).await? {
+            out.push(hit_of(row, HISTORY_HIT_CHARS));
+        }
+    }
+    out.sort_by_key(|h| (h.ts, h.event_id));
+    Ok(out)
+}
+
+pub async fn history_event(state: &AppState, event_id: i64, topic_id: i64) -> ServiceResult<HistoryHit> {
+    let row = q::get(&state.pool, event_id).await?.ok_or(ServiceError::NotFound)?;
+    let thread = topics::get_thread(&state.pool, row.thread_id).await?.ok_or(ServiceError::NotFound)?;
+    if thread.topic_id != topic_id || row.internal {
+        return Err(ServiceError::NotFound);
+    }
+    Ok(hit_of(row, HISTORY_EVENT_CHARS))
+}
+
 pub async fn page(state: &AppState, thread_id: i64, before_seq: Option<i64>, limit: Option<i64>) -> ServiceResult<Vec<EventView>> {
     topics::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let limit = limit.unwrap_or(50).clamp(1, 200);
@@ -107,6 +162,13 @@ mod tests {
         assert_eq!(match_expression("foo bar").unwrap(), "\"foo\" \"bar\"");
         assert_eq!(match_expression("a\"b").unwrap(), "\"a\"\"b\"");
         assert!(match_expression("   ").is_none());
+    }
+
+    #[test]
+    fn utc_text_of_a_unix_millisecond_time() {
+        assert_eq!(format_utc(0), "1970-01-01 00:00 UTC");
+        assert_eq!(format_utc(1_796_032_800_000), "2026-11-30 10:00 UTC");
+        assert_eq!(format_utc(1_709_251_199_999), "2024-02-29 23:59 UTC");
     }
 
     #[test]

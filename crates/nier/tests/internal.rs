@@ -117,11 +117,50 @@ async fn history_is_scoped_to_the_workers_topic() {
     assert_eq!(s, 200);
     let hits = v["hits"].as_array().unwrap();
     assert_eq!(hits.len(), 1);
-    assert!(hits[0]["snippet"].as_str().unwrap().contains("sqlite"));
+    assert!(hits[0]["text"].as_str().unwrap().contains("sqlite"));
     let (_, v) = c.call("GET", "/internal/history?q=postgres", None).await.unwrap();
     assert!(v["hits"].as_array().unwrap().is_empty());
     let (s, _) = caller(&rig, "nope").call("GET", "/internal/history?q=storage", None).await.unwrap();
     assert_eq!(s, 401);
+}
+
+#[tokio::test]
+async fn history_returns_whole_messages_in_time_order_and_one_event_by_id_inside_the_topic() {
+    let rig = rig().await;
+    let other = rig.env.new_thread("beta").await;
+    let long = format!("the decision was sqlite {} and that is final", "because of reasons ".repeat(40));
+    let secret = "postgres decision elsewhere";
+    for (t, text, ts) in [(rig.thread, long.as_str(), 2_000_000_000_000_i64), (rig.thread, "an earlier sqlite remark", 1_000_000_000_000), (other, secret, 1_500_000_000_000)] {
+        nier::services::conversation::append(&rig.env.state, nier::services::conversation::Append { thread_id: t, kind: "user_text", role: "user", body: json!({"text": text}), internal: false, source_uuid: None, ts: Some(ts) }).await.unwrap();
+    }
+    let c = caller(&rig, "tok-alpha");
+    let (_, v) = c.call("GET", "/internal/history?q=sqlite", None).await.unwrap();
+    let hits = v["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0]["text"], "an earlier sqlite remark");
+    assert_eq!(hits[0]["when"], "2001-09-09 01:46 UTC");
+    assert_eq!(hits[1]["text"].as_str().unwrap(), long);
+    assert!(hits[1]["seq"].as_i64().unwrap() > 0);
+    let id = hits[1]["event_id"].as_i64().unwrap();
+    let (s, v) = c.call("GET", &format!("/internal/history/event?id={id}"), None).await.unwrap();
+    assert_eq!((s, v["event"]["text"].as_str().unwrap()), (200, long.as_str()));
+    let tool = mcp::call_tool("history_event", &json!({"id": id}), &c).await;
+    assert_eq!(tool["isError"], false);
+    assert!(tool["content"][0]["text"].as_str().unwrap().ends_with(long.as_str()));
+    assert_eq!(mcp::call_tool("history_event", &json!({}), &c).await["isError"], true);
+    let (_, v) = c.call("GET", "/internal/history?q=postgres", None).await.unwrap();
+    assert!(v["hits"].as_array().unwrap().is_empty());
+    let foreign: i64 = sqlx::query_scalar("SELECT id FROM events WHERE body_json LIKE '%postgres%'").fetch_one(&rig.env.state.pool).await.unwrap();
+    let (s, _) = c.call("GET", &format!("/internal/history/event?id={foreign}"), None).await.unwrap();
+    assert_eq!(s, 404);
+    let (s, _) = caller(&rig, "nope").call("GET", &format!("/internal/history/event?id={id}"), None).await.unwrap();
+    assert_eq!(s, 401);
+    let huge = "x".repeat(3000);
+    nier::services::conversation::append(&rig.env.state, nier::services::conversation::Append { thread_id: rig.thread, kind: "assistant_text", role: "assistant", body: json!({"text": format!("hugeword {huge}")}), internal: false, source_uuid: None, ts: None }).await.unwrap();
+    let (_, v) = c.call("GET", "/internal/history?q=hugeword", None).await.unwrap();
+    let t = v["hits"][0]["text"].as_str().unwrap();
+    assert_eq!(t.chars().count(), 2003);
+    assert!(t.ends_with("..."));
 }
 
 #[tokio::test]
@@ -219,10 +258,11 @@ async fn mcp_server_talks_to_the_socket() {
     assert_eq!(replies.len(), 7);
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "nier");
     let names: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["signal", "history_search", "topic_items"]);
+    assert_eq!(names, ["signal", "history_search", "history_event", "topic_items"]);
     assert_eq!(replies[2]["result"]["isError"], false);
     assert_eq!(replies[3]["result"]["isError"], true);
-    assert!(replies[4]["result"]["content"][0]["text"].as_str().unwrap().contains("[from] [mcp]"), "{:?}", replies[4]);
+    assert!(replies[4]["result"]["content"][0]["text"].as_str().unwrap().contains("(seq 1, "), "{:?}", replies[4]);
+    assert!(replies[4]["result"]["content"][0]["text"].as_str().unwrap().ends_with("from mcp"), "{:?}", replies[4]);
     assert_eq!(replies[5]["error"]["code"], -32601);
     assert_eq!(replies[6]["result"]["isError"], false);
     assert_eq!(replies[6]["result"]["content"][0]["text"], "no open items");
