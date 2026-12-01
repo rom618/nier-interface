@@ -4,13 +4,13 @@ use crate::db::now_ms;
 use crate::db::sort::{self as sq, EventSnap, ThreadSnap};
 use crate::db::topics::{self as tq, TopicRow};
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::{topics, workers};
+use crate::services::{topic_files, topics, workers};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use utoipa::ToSchema;
 
-pub const MOVE_DIRS: [&str; 4] = ["in", "out", "work", "pending"];
+pub const MOVE_DIRS: [&str; 4] = topic_files::LISTABLE;
 pub const MAX_APPLIED_LIST: i64 = 500;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -236,6 +236,14 @@ async fn record(state: &AppState, topic: &TopicRow, change: &Change, target: Opt
     Ok(aq::insert_applied(&state.pool, proposal_id, change.action(), Some(topic.id), target, &before_json, &after_json, actor, now_ms()).await?)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub async fn record_external<B: Serialize>(state: &AppState, topic_id: Option<i64>, action: &str, target: Option<&str>, before: &B, summary: &str, touched: Vec<i64>, actor: &str, proposal_id: Option<i64>) -> ServiceResult<i64> {
+    let before_json = serde_json::to_string(before).map_err(|e| ServiceError::Internal(e.to_string()))?;
+    let after = After { summary: summary.into(), touched, name: None, kind: None };
+    let after_json = serde_json::to_string(&after).map_err(|e| ServiceError::Internal(e.to_string()))?;
+    Ok(aq::insert_applied(&state.pool, proposal_id, action, topic_id, target, &before_json, &after_json, actor, now_ms()).await?)
+}
+
 fn base_before(topic: &TopicRow) -> Before {
     Before { topic_name: topic.name.clone(), topic_kind: topic.kind.clone(), topic_state: topic.state.clone(), ..Default::default() }
 }
@@ -405,6 +413,15 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
     }
     let after: After = parse(&row.after_json)?;
     ensure_nothing_stands_after(state, &row, &after.touched).await?;
+    if matches!(row.action.as_str(), "attach_session" | "cull_session") {
+        let mut changes = Vec::new();
+        crate::services::transcript_change::undo(state, &row, dry_run, &mut changes).await?;
+        if !dry_run {
+            aq::mark_undone(&state.pool, applied_id, now_ms()).await?;
+        }
+        let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());
+        return Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes, hint });
+    }
     let before: Before = parse(&row.before_json)?;
     let topic_id = row.topic_id.ok_or_else(|| ServiceError::Internal("applied record has no topic".into()))?;
     let topic = tq::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;

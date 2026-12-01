@@ -10,6 +10,7 @@ pub mod buttons;
 pub mod conversation;
 pub mod health;
 pub mod topic_change;
+pub mod transcript_change;
 pub mod topic_ops;
 pub mod topics;
 pub mod dev;

@@ -39,8 +39,8 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   0600 file at `~/.config/nier/agent-key` (or `--file`), the path printed, never the key; an
   existing file is refused without `--force`; the database holds only the hash; `list` and
   `revoke` work.
-- UC-agent-8 Private topics. Trigger: folder routes of a private topic. Result: 403. Needs the
-  folder routes and the `private` flag of the topic-folder step; covered when it merges.
+- UC-agent-8 removed (rom, 2026-12-01): no topic is private inside a user's Nier, the user
+  account is the boundary, so the agent folder routes have no private-topic 403.
 - UC-agent-9 (client, e2e) The Stats screen shows agent writes; Undo on one reverts it. Covered
   by the client step.
 - UC-sort-4 Undo of rename, archive and kind puts the topic row back as it was. Each applied
@@ -57,5 +57,9 @@ Alternative and failure scenarios: a busy worker of either topic answers 409 (al
 a target that is not an area for a move answers 400; an item reopen that would duplicate an open
 source line answers 409; a 5xx on an agent route is reported as bug `AgentRouteFailed`.
 
-Not covered here (later steps): topic info with goal and notes, `/topics/{id}/folder*`,
-`/transcripts*`, `/todo/import`, `/sort/sessions/propose`, `/sort/accept-all`.
+Also covered: topic goal, notes and doc_page (`/topics/{ref}/info`, create with goal), the
+`needs_you` filter, `in/` and `out/` folder listing and raw read, thread events by cursor, and
+transcripts (list, scan, attach, cull, group attach by start cwd) with undo through
+`sort_applied` (detach deletes the imported events and returns the session to unsorted).
+
+Not covered here (later steps): `/todo/import`, `/sort/sessions/propose`, `/sort/accept-all`.

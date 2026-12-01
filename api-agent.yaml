@@ -405,6 +405,52 @@ paths:
           topic_id: 70
         what: recent sort runs
         when: to wait for a run to finish
+  /api/agent/threads/{id}/events:
+    get:
+      tags:
+      - agent
+      operationId: agent_threads_events
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: after
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventView'
+        '404': {}
+      x-agent:
+        destructive: false
+        example:
+        - body:
+            text: hello
+          id: 5
+          kind: user_text
+          role: user
+          seq: 3
+          thread_id: 12
+          ts: 1764592000000
+        what: visible messages of a thread in id order after a cursor
+        when: 'to read a conversation page by page: pass the last id as after'
   /api/agent/topics:
     get:
       tags:
@@ -421,6 +467,11 @@ paths:
         required: false
         schema:
           type: string
+      - name: needs_you
+        in: query
+        required: false
+        schema:
+          type: boolean
       - name: limit
         in: query
         required: false
@@ -562,6 +613,113 @@ paths:
           topic_id: 12
         what: 'archive a topic: stops its workers, keeps files and history searchable'
         when: the work is finished and not needed again
+  /api/agent/topics/{reference}/folder:
+    get:
+      tags:
+      - agent
+      operationId: agent_topics_folder
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: dir
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FileEntry'
+        '400':
+          description: dir is not in or out
+        '404': {}
+      x-agent:
+        destructive: false
+        example:
+        - dir: out
+          mtime: 1764592000000
+          path: report.html
+          size: 1200
+        what: list files of the topic's in/ or out/ folder, newest first (no paths outside those two)
+        when: to see what rom gave (in) or what was delivered (out)
+  /api/agent/topics/{reference}/folder/raw:
+    get:
+      tags:
+      - agent
+      operationId: agent_topics_folder_raw
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: file bytes, content type by extension (not JSON)
+        '400':
+          description: path outside in/ or out/, or hidden
+        '404': {}
+        '413':
+          description: over raw_max_bytes
+      x-agent:
+        destructive: false
+        example: file bytes, not JSON
+        what: bytes of one file under in/ or out/, type by extension
+        when: to read a file listed by the folder route
+  /api/agent/topics/{reference}/info:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_info
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InfoIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicOut'
+        '400':
+          description: goal over 300 chars or not one line, notes over 20 KB, doc_page not <repo>/topics/...md of a docs repo
+      x-agent:
+        destructive: false
+        example:
+          changed: true
+          topic:
+            id: 12
+            kind: area
+            name: dotfiles
+            open_items: 2
+            state: active
+            threads:
+            - id: 12
+              state: active
+              title: dotfiles
+            updated: 1764592000000
+        what: set goal (one line, 300 chars), notes (markdown, 20 KB) and doc_page (<repo>/topics/...md); an empty string clears a field
+        when: a topic needs its goal, its docs page or its notes written
   /api/agent/topics/{reference}/merge:
     post:
       tags:
@@ -689,6 +847,224 @@ paths:
           topic_id: 12
         what: rename a topic; its folder keeps its path
         when: the name is misleading
+  /api/agent/transcripts:
+    get:
+      tags:
+      - agent
+      operationId: agent_transcripts_list
+      parameters:
+      - name: topic
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: group
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentTranscript'
+        '400': {}
+        '409':
+          description: ambiguous topic name
+      x-agent:
+        destructive: false
+        example:
+        - bytes: 20000
+          cull_reason: null
+          ended: null
+          engine: claude-code
+          first_user:
+          - fix the build
+          id: 3
+          origin: terminal
+          session_id: abc
+          start_cwd: /home/u/proj
+          started: 1764592000000
+          state: unsorted
+          thread_id: null
+          title: null
+          topic_id: null
+          user_msgs: 4
+        what: terminal and Nier sessions the inventory knows, filter by topic, state or group (start cwd)
+        when: to see unsorted sessions before attaching or culling them
+  /api/agent/transcripts/groups/attach:
+    post:
+      tags:
+      - agent
+      operationId: agent_transcripts_groups_attach
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupAttachIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TranscriptChangeOut'
+        '404':
+          description: no unsorted session has that start cwd
+        '409': {}
+      x-agent:
+        destructive: true
+        dry_run: default true; send false to apply
+        example:
+          action: attach_session
+          changed: true
+          dry_run: true
+          hint: nothing changed yet; send dry_run false to apply
+          id: null
+          plan: []
+          summary: attached 2 session(s) to dotfiles
+          transcript_ids:
+          - 3
+          - 4
+        what: attach every unsorted session whose start cwd equals group to a topic, as one undoable change
+        when: a whole folder's sessions belong to one topic
+  /api/agent/transcripts/scan:
+    post:
+      tags:
+      - agent
+      operationId: agent_transcripts_scan
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScanBody'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanReport'
+        '400':
+          description: 'private paths file missing: the scan refuses to run'
+      x-agent:
+        destructive: true
+        dry_run: default true; send false to apply
+        example:
+          culled:
+            aborted: 1
+            empty: 2
+            internal: 3
+          dry_run: true
+          found: 40
+          imported_events: 0
+          job: 0
+          linked: 30
+          private: 1
+          unsorted_groups: 4
+        what: discover session files, classify, auto-cull and import linked ones; the dry run reports without writing
+        when: before sorting sessions, to refresh the inventory
+  /api/agent/transcripts/{id}/attach:
+    post:
+      tags:
+      - agent
+      operationId: agent_transcripts_attach
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AttachIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TranscriptChangeOut'
+        '400': {}
+        '404': {}
+        '409': {}
+      x-agent:
+        destructive: true
+        dry_run: default true; send false to apply
+        example:
+          action: attach_session
+          changed: true
+          dry_run: true
+          hint: nothing changed yet; send dry_run false to apply
+          id: null
+          plan:
+          - link 1 session(s) (and their subagents) to the first thread of dotfiles
+          - import their events once the files are 10 minutes old
+          summary: attached 1 session(s) to dotfiles
+          transcript_ids:
+          - 3
+        what: link a terminal session (and its subagents) to a topic and import its events; recorded for undo
+        when: an unsorted session belongs to a topic
+  /api/agent/transcripts/{id}/cull:
+    post:
+      tags:
+      - agent
+      operationId: agent_transcripts_cull
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CullIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TranscriptChangeOut'
+        '400': {}
+        '404': {}
+        '409': {}
+      x-agent:
+        destructive: true
+        dry_run: default true; send false to apply
+        example:
+          action: cull_session
+          changed: true
+          dry_run: true
+          hint: nothing changed yet; send dry_run false to apply
+          id: null
+          plan:
+          - mark 1 transcript row(s) culled and delete their imported events
+          summary: 'culled session 3: quick question'
+          transcript_ids:
+          - 3
+        what: mark a session culled with a reason and delete its imported events; recorded for undo
+        when: a session is throwaway work tied to no subject
   /api/agent/undo/{id}:
     post:
       tags:
@@ -853,22 +1229,49 @@ components:
       - state
       - updated
       - open_items
+      - blocking_items
+      - needs_you
+      - started
       - threads
       properties:
+        blocking_items:
+          type: integer
+          format: int64
+        doc_page:
+          type:
+          - string
+          - 'null'
+        goal:
+          type:
+          - string
+          - 'null'
         id:
           type: integer
           format: int64
         kind:
           type: string
+        last_activity:
+          type:
+          - integer
+          - 'null'
+          format: int64
         last_line:
           type:
           - string
           - 'null'
         name:
           type: string
+        needs_you:
+          type: boolean
+        notes:
+          type:
+          - string
+          - 'null'
         open_items:
           type: integer
           format: int64
+        started:
+          type: boolean
         state:
           type: string
         threads:
@@ -876,6 +1279,70 @@ components:
           items:
             $ref: '#/components/schemas/AgentThread'
         updated:
+          type: integer
+          format: int64
+    AgentTranscript:
+      type: object
+      required:
+      - id
+      - engine
+      - session_id
+      - origin
+      - state
+      - started
+      - user_msgs
+      - bytes
+      - first_user
+      properties:
+        bytes:
+          type: integer
+          format: int64
+        cull_reason:
+          type:
+          - string
+          - 'null'
+        ended:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        engine:
+          type: string
+        first_user:
+          type: array
+          items:
+            type: string
+        id:
+          type: integer
+          format: int64
+        origin:
+          type: string
+        session_id:
+          type: string
+        start_cwd:
+          type:
+          - string
+          - 'null'
+        started:
+          type: integer
+          format: int64
+        state:
+          type: string
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        title:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        user_msgs:
           type: integer
           format: int64
     AppliedView:
@@ -922,6 +1389,16 @@ components:
           - integer
           - 'null'
           format: int64
+    AttachIn:
+      type: object
+      required:
+      - topic
+      properties:
+        dry_run:
+          type: boolean
+        topic:
+          type: string
+      additionalProperties: false
     ChangeOut:
       type: object
       required:
@@ -970,6 +1447,10 @@ components:
       - name
       - kind
       properties:
+        goal:
+          type:
+          - string
+          - 'null'
         kind:
           type: string
         name:
@@ -993,11 +1474,114 @@ components:
         topic:
           type: string
       additionalProperties: false
+    CullIn:
+      type: object
+      required:
+      - reason
+      properties:
+        dry_run:
+          type: boolean
+        reason:
+          type: string
+      additionalProperties: false
+    Culled:
+      type: object
+      required:
+      - empty
+      - aborted
+      - internal
+      properties:
+        aborted:
+          type: integer
+          format: int64
+        empty:
+          type: integer
+          format: int64
+        internal:
+          type: integer
+          format: int64
     DryRunIn:
       type: object
       properties:
         dry_run:
           type: boolean
+      additionalProperties: false
+    EventView:
+      type: object
+      required:
+      - id
+      - thread_id
+      - seq
+      - ts
+      - kind
+      - role
+      - body
+      properties:
+        body:
+          type: object
+          description: any JSON value
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        role:
+          type: string
+        seq:
+          type: integer
+          format: int64
+        thread_id:
+          type: integer
+          format: int64
+        ts:
+          type: integer
+          format: int64
+    FileEntry:
+      type: object
+      required:
+      - path
+      - size
+      - mtime
+      - dir
+      properties:
+        dir:
+          type: string
+        mtime:
+          type: integer
+          format: int64
+        path:
+          type: string
+        size:
+          type: integer
+          format: int64
+    GroupAttachIn:
+      type: object
+      required:
+      - group
+      - topic
+      properties:
+        dry_run:
+          type: boolean
+        group:
+          type: string
+        topic:
+          type: string
+      additionalProperties: false
+    InfoIn:
+      type: object
+      properties:
+        doc_page:
+          type:
+          - string
+          - 'null'
+        goal:
+          type:
+          - string
+          - 'null'
+        notes:
+          type:
+          - string
+          - 'null'
       additionalProperties: false
     ItemOut:
       type: object
@@ -1139,6 +1723,46 @@ components:
           - integer
           - 'null'
           format: int64
+    ScanBody:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
+    ScanReport:
+      type: object
+      required:
+      - dry_run
+      - found
+      - linked
+      - imported_events
+      - culled
+      - private
+      - job
+      - unsorted_groups
+      properties:
+        culled:
+          $ref: '#/components/schemas/Culled'
+        dry_run:
+          type: boolean
+        found:
+          type: integer
+          format: int64
+        imported_events:
+          type: integer
+          format: int64
+        job:
+          type: integer
+          format: int64
+        linked:
+          type: integer
+          format: int64
+        private:
+          type: integer
+          format: int64
+        unsorted_groups:
+          type: integer
+          format: int64
     TopicOut:
       type: object
       required:
@@ -1149,6 +1773,42 @@ components:
           type: boolean
         topic:
           $ref: '#/components/schemas/AgentTopic'
+    TranscriptChangeOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      - action
+      - transcript_ids
+      - summary
+      - plan
+      properties:
+        action:
+          type: string
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        hint:
+          type:
+          - string
+          - 'null'
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        plan:
+          type: array
+          items:
+            type: string
+        summary:
+          type: string
+        transcript_ids:
+          type: array
+          items:
+            type: integer
+            format: int64
     UndoIn:
       type: object
       properties:

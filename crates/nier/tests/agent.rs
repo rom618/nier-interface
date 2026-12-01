@@ -198,7 +198,7 @@ async fn topics_create_is_idempotent_and_lists_filter() {
     let (_, again) = call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "ciel-fixes", "kind": "area"}))).await;
     assert_eq!((again["changed"].as_bool(), again["topic"]["kind"].as_str()), (Some(false), Some("task")));
     assert_eq!(call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "x", "kind": "weird"}))).await.0, 400);
-    assert_eq!(call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "x", "kind": "task", "goal": "g"}))).await.0, 400);
+    assert_eq!(call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "x", "kind": "task", "bogus": "g"}))).await.0, 400);
     topic(&env, "dotfiles", "area").await;
     let (_, by_q) = call(&env, &r, "GET", "/api/agent/topics?q=dot", None).await;
     assert_eq!(by_q.as_array().unwrap().len(), 1);

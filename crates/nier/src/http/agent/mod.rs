@@ -2,6 +2,7 @@ pub mod items;
 pub mod sort;
 pub mod spec;
 pub mod topics;
+pub mod transcripts;
 pub mod writes;
 
 use crate::AppState;
@@ -114,6 +115,15 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api/agent/topics/{reference}/archive", post(topics::archive))
         .route("/api/agent/topics/{reference}/merge", post(topics::merge))
         .route("/api/agent/topics/{reference}/move", post(topics::move_under))
+        .route("/api/agent/topics/{reference}/info", post(topics::info))
+        .route("/api/agent/topics/{reference}/folder", get(topics::folder))
+        .route("/api/agent/topics/{reference}/folder/raw", get(topics::folder_raw))
+        .route("/api/agent/threads/{id}/events", get(topics::thread_events))
+        .route("/api/agent/transcripts", get(transcripts::list))
+        .route("/api/agent/transcripts/scan", post(transcripts::scan))
+        .route("/api/agent/transcripts/groups/attach", post(transcripts::groups_attach))
+        .route("/api/agent/transcripts/{id}/attach", post(transcripts::attach))
+        .route("/api/agent/transcripts/{id}/cull", post(transcripts::cull))
         .route("/api/agent/items", get(items::list).post(items::create))
         .route("/api/agent/items/{id}/close", post(items::close))
         .route("/api/agent/items/{id}/reopen", post(items::reopen))

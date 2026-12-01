@@ -34,6 +34,15 @@ pub const NOTES: &[Note] = &[
     Note { method: "post", path: "/api/agent/topics/{reference}/archive", what: "archive a topic: stops its workers, keeps files and history searchable", when: "the work is finished and not needed again", destructive: true, example: || json!({"id": null, "dry_run": true, "changed": true, "action": "archive", "topic_id": 12, "summary": "archived", "plan": ["archive the topic, stop its workers, release its slot"], "hint": "nothing changed yet; send dry_run false to apply"}) },
     Note { method: "post", path: "/api/agent/topics/{reference}/merge", what: "merge the conversation, items and in/out/work/pending files of a topic into another (files go under from-<id>/), then archive it", when: "two topics are the same work", destructive: true, example: || json!({"id": null, "dry_run": true, "changed": true, "action": "merge_into", "topic_id": 13, "summary": "conversation merged into dotfiles", "plan": ["merge 40 event(s) of dots-old and dotfiles by time into thread 12", "move 1 item(s) to dotfiles", "archive the source topic"], "hint": "nothing changed yet; send dry_run false to apply"}) },
     Note { method: "post", path: "/api/agent/topics/{reference}/move", what: "move a topic's threads, items and files under an area topic, then archive the source", when: "a topic is a piece of work inside an area", destructive: true, example: change_example },
+    Note { method: "post", path: "/api/agent/topics/{reference}/info", what: "set goal (one line, 300 chars), notes (markdown, 20 KB) and doc_page (<repo>/topics/...md); an empty string clears a field", when: "a topic needs its goal, its docs page or its notes written", destructive: false, example: || json!({"changed": true, "topic": topic_example()}) },
+    Note { method: "get", path: "/api/agent/topics/{reference}/folder", what: "list files of the topic's in/ or out/ folder, newest first (no paths outside those two)", when: "to see what rom gave (in) or what was delivered (out)", destructive: false, example: || json!([{"path": "report.html", "size": 1200, "mtime": 1764592000000i64, "dir": "out"}]) },
+    Note { method: "get", path: "/api/agent/topics/{reference}/folder/raw", what: "bytes of one file under in/ or out/, type by extension", when: "to read a file listed by the folder route", destructive: false, example: || json!("file bytes, not JSON") },
+    Note { method: "get", path: "/api/agent/threads/{id}/events", what: "visible messages of a thread in id order after a cursor", when: "to read a conversation page by page: pass the last id as after", destructive: false, example: || json!([{"id": 5, "thread_id": 12, "seq": 3, "ts": 1764592000000i64, "kind": "user_text", "role": "user", "body": {"text": "hello"}}]) },
+    Note { method: "get", path: "/api/agent/transcripts", what: "terminal and Nier sessions the inventory knows, filter by topic, state or group (start cwd)", when: "to see unsorted sessions before attaching or culling them", destructive: false, example: || json!([{"id": 3, "engine": "claude-code", "session_id": "abc", "origin": "terminal", "state": "unsorted", "cull_reason": null, "topic_id": null, "thread_id": null, "start_cwd": "/home/u/proj", "started": 1764592000000i64, "ended": null, "title": null, "user_msgs": 4, "bytes": 20000, "first_user": ["fix the build"]}]) },
+    Note { method: "post", path: "/api/agent/transcripts/scan", what: "discover session files, classify, auto-cull and import linked ones; the dry run reports without writing", when: "before sorting sessions, to refresh the inventory", destructive: true, example: || json!({"dry_run": true, "found": 40, "linked": 30, "imported_events": 0, "culled": {"empty": 2, "aborted": 1, "internal": 3}, "private": 1, "job": 0, "unsorted_groups": 4}) },
+    Note { method: "post", path: "/api/agent/transcripts/{id}/attach", what: "link a terminal session (and its subagents) to a topic and import its events; recorded for undo", when: "an unsorted session belongs to a topic", destructive: true, example: || json!({"id": null, "dry_run": true, "changed": true, "transcript_ids": [3], "action": "attach_session", "summary": "attached 1 session(s) to dotfiles", "plan": ["link 1 session(s) (and their subagents) to the first thread of dotfiles", "import their events once the files are 10 minutes old"], "hint": "nothing changed yet; send dry_run false to apply"}) },
+    Note { method: "post", path: "/api/agent/transcripts/{id}/cull", what: "mark a session culled with a reason and delete its imported events; recorded for undo", when: "a session is throwaway work tied to no subject", destructive: true, example: || json!({"id": null, "dry_run": true, "changed": true, "transcript_ids": [3], "action": "cull_session", "summary": "culled session 3: quick question", "plan": ["mark 1 transcript row(s) culled and delete their imported events"], "hint": "nothing changed yet; send dry_run false to apply"}) },
+    Note { method: "post", path: "/api/agent/transcripts/groups/attach", what: "attach every unsorted session whose start cwd equals group to a topic, as one undoable change", when: "a whole folder's sessions belong to one topic", destructive: true, example: || json!({"id": null, "dry_run": true, "changed": true, "transcript_ids": [3, 4], "action": "attach_session", "summary": "attached 2 session(s) to dotfiles", "plan": [], "hint": "nothing changed yet; send dry_run false to apply"}) },
     Note { method: "get", path: "/api/agent/items", what: "list items (open by default); global when no topic is given", when: "to see what is open for rom or for a topic", destructive: false, example: || json!([item_example()["item"].clone()]) },
     Note { method: "post", path: "/api/agent/items", what: "add a later or check item to a topic; the same open text answers changed false", when: "something is left for rom to do or to check", destructive: false, example: item_example },
     Note { method: "post", path: "/api/agent/items/{id}/close", what: "close a later or check item with a note", when: "the item is done", destructive: false, example: item_example },
@@ -88,6 +97,21 @@ fn collect_refs(v: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
+fn fill_any(v: &mut Value) {
+    if let Some(props) = v.get_mut("properties").and_then(Value::as_object_mut) {
+        for p in props.values_mut() {
+            if p.as_object().is_some_and(|m| m.is_empty()) {
+                *p = json!({"type": "object", "description": "any JSON value"});
+            } else {
+                fill_any(p);
+            }
+        }
+    }
+    if let Some(items) = v.get_mut("items") {
+        fill_any(items);
+    }
+}
+
 pub fn agent_operations(doc: &Value) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if let Some(paths) = doc.get("paths").and_then(Value::as_object) {
@@ -132,7 +156,8 @@ pub fn filter(doc: &Value) -> Value {
             break;
         }
     }
-    let schemas: serde_json::Map<String, Value> = all.into_iter().filter(|(k, _)| wanted.contains(k)).collect();
+    let mut schemas: serde_json::Map<String, Value> = all.into_iter().filter(|(k, _)| wanted.contains(k)).collect();
+    schemas.values_mut().for_each(fill_any);
     json!({
         "openapi": doc["openapi"],
         "info": {"title": "nier agent API", "version": doc["info"]["version"], "description": "Routes for agents, authorised by Authorization: Bearer <key>. Destructive routes default to dry_run true. Read x-agent on each operation."},
@@ -190,7 +215,7 @@ mod tests {
     #[test]
     fn destructive_routes_are_the_ones_taking_dry_run() {
         for n in NOTES {
-            let dry = ["rename", "archive", "merge", "move", "propose", "accept"].iter().any(|w| n.path.ends_with(w)) || n.path.contains("/undo/");
+            let dry = ["rename", "archive", "merge", "move", "propose", "accept", "scan", "attach", "cull"].iter().any(|w| n.path.ends_with(w)) || n.path.contains("/undo/");
             assert_eq!(n.destructive, dry, "{}", n.path);
         }
     }

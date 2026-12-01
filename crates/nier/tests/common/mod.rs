@@ -68,6 +68,14 @@ impl Env {
         std::path::PathBuf::from(topic.folder)
     }
 
+    pub async fn app_get(&self, path: &str, authorization: &str) -> (u16, String) {
+        let req = Request::builder().method("GET").uri(path).header("authorization", authorization).body(Body::empty()).unwrap();
+        let res = self.app().oneshot(req).await.unwrap();
+        let status = res.status().as_u16();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
     pub async fn new_thread(&self, name: &str) -> i64 {
         let (_, t) = self.call("POST", "/api/topics", Some(serde_json::json!({"name": name, "kind": "task"}))).await;
         t["threads"][0]["id"].as_i64().unwrap()

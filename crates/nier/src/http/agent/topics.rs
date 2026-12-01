@@ -2,6 +2,11 @@ use super::{AgentJson, WriteKey, actor, done, write, yes};
 use crate::AppState;
 use crate::error::{AgentError, ServiceError};
 use crate::services::agent::{self, AgentTopic, TopicOut};
+use crate::services::conversation::EventView;
+use crate::services::topic_files::{FileEntry};
+use crate::services::topics::InfoPatch;
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
 use crate::services::topic_change::{self, Change, ChangeOut};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -14,6 +19,7 @@ use utoipa::{IntoParams, ToSchema};
 pub struct TopicsQuery {
     pub q: Option<String>,
     pub state: Option<String>,
+    pub needs_you: Option<bool>,
     pub limit: Option<usize>,
 }
 
@@ -23,6 +29,7 @@ pub struct CreateIn {
     pub name: String,
     pub kind: String,
     pub state: Option<String>,
+    pub goal: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -58,7 +65,7 @@ pub struct MoveIn {
 
 #[utoipa::path(get, path = "/api/agent/topics", tag = "agent", operation_id = "agent_topics_list", params(TopicsQuery), responses((status = 200, body = Vec<AgentTopic>), (status = 401), (status = 403)))]
 pub async fn list(State(state): State<AppState>, Query(q): Query<TopicsQuery>) -> Result<Json<Vec<AgentTopic>>, AgentError> {
-    Ok(Json(agent::topic_list(&state, q.q.as_deref(), q.state.as_deref(), q.limit).await?))
+    Ok(Json(agent::topic_list(&state, q.q.as_deref(), q.state.as_deref(), q.needs_you, q.limit).await?))
 }
 
 #[utoipa::path(get, path = "/api/agent/topics/{reference}", tag = "agent", operation_id = "agent_topics_get", params(("reference" = String, Path, description = "topic id or exact name")), responses((status = 200, body = AgentTopic), (status = 404), (status = 409, description = "ambiguous name, candidates listed")))]
@@ -69,7 +76,7 @@ pub async fn get(State(state): State<AppState>, Path(reference): Path<String>) -
 #[utoipa::path(post, path = "/api/agent/topics", tag = "agent", operation_id = "agent_topics_create", request_body = CreateIn, responses((status = 200, body = TopicOut), (status = 400), (status = 403)))]
 pub async fn create(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<CreateIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/topics", false, async {
-        let out = agent::topic_create(&state, &body.name, &body.kind, body.state.as_deref()).await?;
+        let out = agent::topic_create(&state, &body.name, &body.kind, body.state.as_deref(), body.goal.as_deref()).await?;
         let summary = if out.changed { format!("created topic {} ({})", out.topic.name, out.topic.id) } else { format!("topic {} exists", out.topic.name) };
         done(&out, summary, None)
     })
@@ -105,4 +112,57 @@ pub async fn merge(State(state): State<AppState>, WriteKey(key): WriteKey, Path(
 #[utoipa::path(post, path = "/api/agent/topics/{reference}/move", tag = "agent", operation_id = "agent_topics_move_under", params(("reference" = String, Path)), request_body = MoveIn, responses((status = 200, body = ChangeOut), (status = 400, description = "target is not an area"), (status = 409)))]
 pub async fn move_under(State(state): State<AppState>, WriteKey(key): WriteKey, Path(reference): Path<String>, AgentJson(body): AgentJson<MoveIn>) -> Result<Json<Value>, AgentError> {
     change(&state, &key, "POST /api/agent/topics/{reference}/move", &reference, body.dry_run, async |s| Ok(Change::ThreadOf(agent::resolve_topic(s, &body.area).await?.id))).await
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InfoIn {
+    pub goal: Option<String>,
+    pub notes: Option<String>,
+    pub doc_page: Option<String>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DirQuery {
+    pub dir: String,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RawQuery {
+    pub path: String,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct EventsQuery {
+    pub after: Option<i64>,
+    pub limit: Option<usize>,
+}
+
+#[utoipa::path(post, path = "/api/agent/topics/{reference}/info", tag = "agent", operation_id = "agent_topics_info", params(("reference" = String, Path)), request_body = InfoIn, responses((status = 200, body = TopicOut), (status = 400, description = "goal over 300 chars or not one line, notes over 20 KB, doc_page not <repo>/topics/...md of a docs repo")))]
+pub async fn info(State(state): State<AppState>, WriteKey(key): WriteKey, Path(reference): Path<String>, AgentJson(body): AgentJson<InfoIn>) -> Result<Json<Value>, AgentError> {
+    write(&state, &key, "POST /api/agent/topics/{reference}/info", false, async {
+        let out = agent::topic_info(&state, &reference, InfoPatch { goal: body.goal, notes: body.notes, doc_page: body.doc_page }).await?;
+        let summary = if out.changed { format!("updated info of {} ({})", out.topic.name, out.topic.id) } else { format!("info of {} unchanged", out.topic.name) };
+        done(&out, summary, None)
+    })
+    .await
+}
+
+#[utoipa::path(get, path = "/api/agent/topics/{reference}/folder", tag = "agent", operation_id = "agent_topics_folder", params(("reference" = String, Path), DirQuery), responses((status = 200, body = Vec<FileEntry>), (status = 400, description = "dir is not in or out"), (status = 404)))]
+pub async fn folder(State(state): State<AppState>, Path(reference): Path<String>, Query(q): Query<DirQuery>) -> Result<Json<Vec<FileEntry>>, AgentError> {
+    Ok(Json(agent::folder_list(&state, &reference, &q.dir).await?))
+}
+
+#[utoipa::path(get, path = "/api/agent/topics/{reference}/folder/raw", tag = "agent", operation_id = "agent_topics_folder_raw", params(("reference" = String, Path), RawQuery), responses((status = 200, description = "file bytes, content type by extension (not JSON)"), (status = 400, description = "path outside in/ or out/, or hidden"), (status = 404), (status = 413, description = "over raw_max_bytes")))]
+pub async fn folder_raw(State(state): State<AppState>, Path(reference): Path<String>, Query(q): Query<RawQuery>) -> Result<Response, AgentError> {
+    let file = agent::folder_raw(&state, &reference, &q.path).await?;
+    Ok(([(header::CONTENT_TYPE, file.content_type), (header::CONTENT_DISPOSITION, "inline"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"), (header::CONTENT_SECURITY_POLICY, "sandbox")], file.bytes).into_response())
+}
+
+#[utoipa::path(get, path = "/api/agent/threads/{id}/events", tag = "agent", operation_id = "agent_threads_events", params(("id" = i64, Path), EventsQuery), responses((status = 200, body = Vec<EventView>), (status = 404)))]
+pub async fn thread_events(State(state): State<AppState>, Path(id): Path<i64>, Query(q): Query<EventsQuery>) -> Result<Json<Vec<EventView>>, AgentError> {
+    Ok(Json(agent::thread_events(&state, id, q.after, q.limit).await?))
 }

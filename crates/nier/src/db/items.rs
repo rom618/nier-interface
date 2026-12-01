@@ -164,7 +164,3 @@ pub async fn reopen(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
         Err(e) => Err(e),
     }
 }
-
-pub async fn open_counts(pool: &Pool) -> Result<Vec<(i64, i64)>, DbError> {
-    sqlx::query_as("SELECT topic_id, count(*) FROM items WHERE topic_id IS NOT NULL AND state IN ('open', 'selected') GROUP BY topic_id").fetch_all(pool).await
-}

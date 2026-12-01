@@ -147,6 +147,10 @@ pub async fn visible_page(pool: &Pool, thread_id: i64, before_seq: Option<i64>, 
     Ok(rows)
 }
 
+pub async fn visible_after(pool: &Pool, thread_id: i64, after_id: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
+    sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND id > ? ORDER BY id LIMIT ?")).bind(thread_id).bind(after_id).bind(limit).fetch_all(pool).await
+}
+
 pub async fn last_visible(pool: &Pool, thread_id: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
     visible_page(pool, thread_id, None, limit).await
 }

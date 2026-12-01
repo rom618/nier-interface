@@ -4,9 +4,9 @@ use crate::db::topics::{self as tq, TopicRow};
 use crate::db::now_ms;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::items;
-use crate::services::topics::TopicKind;
+use crate::services::topic_files::{self, FileEntry, RawFile};
+use crate::services::topics::{self, InfoPatch, TopicKind, TopicView};
 use serde::Serialize;
-use std::collections::HashMap;
 use utoipa::ToSchema;
 
 pub const MAX_LIST: usize = 500;
@@ -16,6 +16,8 @@ pub const AGENT_ITEM_KINDS: &[&str] = &["later", "check"];
 const ITEM_STATES: &[&str] = &["open", "selected", "closed", "dismissed"];
 const ITEM_KINDS: &[&str] = &["question", "permission", "script", "check", "decision", "later", "proposal"];
 const CANDIDATES_MAX: usize = 10;
+const NOTES_CLIP_CHARS: usize = 1500;
+const AGENT_DIRS: [&str; 2] = [topic_files::IN, topic_files::OUT];
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct AgentThread {
@@ -32,6 +34,14 @@ pub struct AgentTopic {
     pub state: String,
     pub updated: i64,
     pub open_items: i64,
+    pub blocking_items: i64,
+    pub needs_you: bool,
+    pub started: bool,
+    pub last_activity: Option<i64>,
+    pub goal: Option<String>,
+    pub doc_page: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
     pub threads: Vec<AgentThread>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_line: Option<String>,
@@ -93,19 +103,44 @@ pub async fn resolve_topic(state: &AppState, reference: &str) -> ServiceResult<T
     pick_topic(&tq::list_topics(&state.pool).await?, reference)
 }
 
-async fn threads_of(state: &AppState, topic_id: i64) -> ServiceResult<Vec<AgentThread>> {
-    Ok(tq::threads_of_topic(&state.pool, topic_id).await?.into_iter().map(|t| AgentThread { id: t.id, title: t.title, state: t.state }).collect())
+fn agent_topic(v: TopicView, with_detail: bool) -> AgentTopic {
+    let t = v.topic;
+    AgentTopic {
+        id: t.id,
+        name: t.name,
+        kind: t.kind,
+        state: t.state,
+        updated: t.updated,
+        open_items: v.open_items,
+        blocking_items: v.blocking_items,
+        needs_you: v.needs_you,
+        started: v.started,
+        last_activity: v.last_activity,
+        goal: t.goal,
+        doc_page: t.doc_page,
+        notes: if with_detail { t.notes.map(|n| clip_notes(&n)) } else { None },
+        threads: v.threads.into_iter().map(|th| AgentThread { id: th.thread.id, title: th.thread.title, state: th.thread.state }).collect(),
+        last_line: if with_detail { v.last_line.map(|l| l.chars().take(300).collect()) } else { None },
+    }
 }
 
-pub async fn topic_list(state: &AppState, q: Option<&str>, state_filter: Option<&str>, limit: Option<usize>) -> ServiceResult<Vec<AgentTopic>> {
-    let counts: HashMap<i64, i64> = iq::open_counts(&state.pool).await?.into_iter().collect();
+fn clip_notes(n: &str) -> String {
+    let cut: String = n.chars().take(NOTES_CLIP_CHARS).collect();
+    if n.chars().count() > NOTES_CLIP_CHARS { format!("{cut}...") } else { cut }
+}
+
+pub async fn topic_list(state: &AppState, q: Option<&str>, state_filter: Option<&str>, needs_you: Option<bool>, limit: Option<usize>) -> ServiceResult<Vec<AgentTopic>> {
     let needle = q.map(str::to_lowercase).filter(|s| !s.is_empty());
     let mut out = Vec::new();
     for t in tq::list_topics(&state.pool).await? {
         if state_filter.is_some_and(|s| s != t.state) || needle.as_ref().is_some_and(|n| !t.name.to_lowercase().contains(n)) {
             continue;
         }
-        out.push(AgentTopic { open_items: counts.get(&t.id).copied().unwrap_or(0), threads: threads_of(state, t.id).await?, id: t.id, name: t.name, kind: t.kind, state: t.state, updated: t.updated, last_line: None });
+        let v = agent_topic(topics::view(state, t).await?, false);
+        if needs_you.is_some_and(|n| n != v.needs_you) {
+            continue;
+        }
+        out.push(v);
         if out.len() >= clamp_limit(limit) {
             break;
         }
@@ -115,8 +150,32 @@ pub async fn topic_list(state: &AppState, q: Option<&str>, state_filter: Option<
 
 pub async fn topic_get(state: &AppState, reference: &str) -> ServiceResult<AgentTopic> {
     let t = resolve_topic(state, reference).await?;
-    let open_items = iq::open_counts(&state.pool).await?.into_iter().find(|(id, _)| *id == t.id).map(|(_, n)| n).unwrap_or(0);
-    Ok(AgentTopic { open_items, threads: threads_of(state, t.id).await?, last_line: tq::last_line(&state.pool, t.id).await?.map(|l| l.chars().take(300).collect()), id: t.id, name: t.name, kind: t.kind, state: t.state, updated: t.updated })
+    Ok(agent_topic(topics::view(state, t).await?, true))
+}
+
+pub async fn topic_info(state: &AppState, reference: &str, patch: InfoPatch) -> ServiceResult<TopicOut> {
+    let t = resolve_topic(state, reference).await?;
+    let before = (t.goal.clone(), t.notes.clone(), t.doc_page.clone());
+    let v = topics::set_info(state, t.id, patch).await?;
+    let changed = before != (v.topic.goal.clone(), v.topic.notes.clone(), v.topic.doc_page.clone());
+    Ok(TopicOut { changed, topic: agent_topic(v, true) })
+}
+
+pub async fn folder_list(state: &AppState, reference: &str, dir: &str) -> ServiceResult<Vec<FileEntry>> {
+    if !AGENT_DIRS.contains(&dir) {
+        return Err(ServiceError::BadRequest(format!("dir must be one of {}", AGENT_DIRS.join(", "))));
+    }
+    let t = resolve_topic(state, reference).await?;
+    topic_files::list(state, t.id, dir).await
+}
+
+pub async fn folder_raw(state: &AppState, reference: &str, path: &str) -> ServiceResult<RawFile> {
+    let first = path.split('/').next().unwrap_or("");
+    if !AGENT_DIRS.contains(&first) {
+        return Err(ServiceError::BadRequest(format!("path must start with {}", AGENT_DIRS.join("/ or ") + "/")));
+    }
+    let t = resolve_topic(state, reference).await?;
+    topic_files::read_raw(state, t.id, path).await
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -125,8 +184,8 @@ pub struct TopicOut {
     pub topic: AgentTopic,
 }
 
-pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_state: Option<&str>) -> ServiceResult<TopicOut> {
-    let name = crate::services::topics::valid_name(name)?;
+pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_state: Option<&str>, goal: Option<&str>) -> ServiceResult<TopicOut> {
+    let name = topics::valid_name(name)?;
     let kind = match kind {
         "area" => TopicKind::Area,
         "task" => TopicKind::Task,
@@ -138,11 +197,24 @@ pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_stat
     if let Some(existing) = tq::get_topic_by_name(&state.pool, &name).await? {
         return Ok(TopicOut { changed: false, topic: topic_get(state, &existing.id.to_string()).await? });
     }
-    let view = crate::services::topics::create(state, &name, kind, None).await?;
+    let goal = goal.map(str::trim).filter(|g| !g.is_empty());
+    if goal.is_some_and(|g| g.chars().count() > topics::GOAL_MAX_CHARS || g.contains('\n')) {
+        return Err(ServiceError::BadRequest(format!("goal must be one line of at most {} characters", topics::GOAL_MAX_CHARS)));
+    }
+    let view = topics::create(state, &name, kind, None).await?;
     if let Some(s) = initial_state.filter(|s| *s != "active") {
         tq::set_topic_state(&state.pool, view.topic.id, s, now_ms()).await?;
     }
+    if let Some(g) = goal {
+        topics::set_info(state, view.topic.id, InfoPatch { goal: Some(g.into()), ..Default::default() }).await?;
+    }
     Ok(TopicOut { changed: true, topic: topic_get(state, &view.topic.id.to_string()).await? })
+}
+
+pub async fn thread_events(state: &AppState, thread_id: i64, after: Option<i64>, limit: Option<usize>) -> ServiceResult<Vec<crate::services::conversation::EventView>> {
+    tq::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let rows = crate::db::events::visible_after(&state.pool, thread_id, after.unwrap_or(0), clamp_limit(limit) as i64).await?;
+    Ok(rows.into_iter().map(Into::into).collect())
 }
 
 pub fn item_view(r: iq::ItemRow) -> AgentItem {
