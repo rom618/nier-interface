@@ -272,6 +272,7 @@ async fn save_session(state: &AppState, running: &Running) {
     }
     if let Some(session) = state.engine.session_id(&running.handle).await {
         if q::set_session(&state.pool, running.worker_id, &session).await.is_ok() {
+            crate::services::transcripts::record_nier_session(state, running.worker_id, &session).await;
             let mut s = running.status.lock().unwrap();
             s.session_saved = true;
             s.session_id = Some(session);

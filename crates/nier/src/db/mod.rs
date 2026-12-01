@@ -6,6 +6,7 @@ pub mod slots;
 pub mod sort;
 pub mod sessions;
 pub mod topics;
+pub mod transcripts;
 pub mod warmups;
 pub mod workers;
 

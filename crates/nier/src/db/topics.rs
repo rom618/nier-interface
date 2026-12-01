@@ -231,7 +231,7 @@ pub async fn count_threads_not_done(pool: &Pool, topic_id: i64) -> Result<i64, D
 pub async fn last_line(pool: &Pool, topic_id: i64) -> Result<Option<String>, DbError> {
     sqlx::query_scalar(
         "SELECT json_extract(e.body_json, '$.text') FROM events e JOIN threads t ON t.id = e.thread_id
-         WHERE t.topic_id = ? AND e.internal = 0 AND e.kind IN ('user_text', 'assistant_text', 'button')
+         WHERE t.topic_id = ? AND e.transcript_id IS NULL AND e.internal = 0 AND e.kind IN ('user_text', 'assistant_text', 'button')
          ORDER BY e.id DESC LIMIT 1",
     )
     .bind(topic_id)

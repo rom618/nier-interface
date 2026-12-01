@@ -77,12 +77,67 @@ pub async fn append(pool: &Pool, e: &NewEvent<'_>) -> Result<Option<EventRow>, D
     get(pool, id).await
 }
 
+pub struct NewImported<'a> {
+    pub thread_id: i64,
+    pub topic_id: i64,
+    pub transcript_id: i64,
+    pub ts: i64,
+    pub kind: &'a str,
+    pub role: &'a str,
+    pub body_json: &'a str,
+    pub source_uuid: &'a str,
+    pub fts_text: Option<&'a str>,
+}
+
+pub async fn insert_imported(pool: &Pool, e: &NewImported<'_>) -> Result<Option<i64>, DbError> {
+    let mut tx = pool.begin().await?;
+    let result = sqlx::query(
+        "INSERT INTO events (thread_id, seq, ts, kind, role, body_json, internal, source_uuid, transcript_id)
+         SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5, 0, ?6, ?7 FROM events WHERE thread_id = ?1
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(e.thread_id)
+    .bind(e.ts)
+    .bind(e.kind)
+    .bind(e.role)
+    .bind(e.body_json)
+    .bind(e.source_uuid)
+    .bind(e.transcript_id)
+    .execute(&mut *tx)
+    .await?;
+    if result.rows_affected() == 0 {
+        tx.rollback().await?;
+        return Ok(None);
+    }
+    let id = result.last_insert_rowid();
+    if let Some(text) = e.fts_text {
+        sqlx::query("INSERT INTO events_fts (rowid, text, thread_id, topic_id) VALUES (?, ?, ?, ?)").bind(id).bind(text).bind(e.thread_id).bind(e.topic_id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(Some(id))
+}
+
+pub async fn delete_of_transcript(pool: &Pool, transcript_id: i64) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM events_fts WHERE rowid IN (SELECT id FROM events WHERE transcript_id = ?)").bind(transcript_id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM events WHERE transcript_id = ?").bind(transcript_id).execute(&mut *tx).await?;
+    tx.commit().await
+}
+
+pub async fn events_of_transcript(pool: &Pool, transcript_id: i64, after: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
+    sqlx::query_as(event_select!("WHERE transcript_id = ? AND id > ? ORDER BY ts, id LIMIT ?")).bind(transcript_id).bind(after).bind(limit).fetch_all(pool).await
+}
+
+pub async fn count_of_transcript(pool: &Pool, transcript_id: i64) -> Result<i64, DbError> {
+    sqlx::query_scalar("SELECT count(*) FROM events WHERE transcript_id = ?").bind(transcript_id).fetch_one(pool).await
+}
+
 pub async fn get(pool: &Pool, id: i64) -> Result<Option<EventRow>, DbError> {
     sqlx::query_as(event_select!("WHERE id = ?")).bind(id).fetch_optional(pool).await
 }
 
 pub async fn visible_page(pool: &Pool, thread_id: i64, before_seq: Option<i64>, limit: i64) -> Result<Vec<EventRow>, DbError> {
-    let mut rows: Vec<EventRow> = sqlx::query_as(event_select!("WHERE thread_id = ? AND internal = 0 AND seq < ? ORDER BY seq DESC LIMIT ?"))
+    let mut rows: Vec<EventRow> = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND seq < ? ORDER BY seq DESC LIMIT ?"))
         .bind(thread_id)
         .bind(before_seq.unwrap_or(i64::MAX))
         .bind(limit)
@@ -97,12 +152,12 @@ pub async fn last_visible(pool: &Pool, thread_id: i64, limit: i64) -> Result<Vec
 }
 
 pub async fn last_visible_ts(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
-    sqlx::query_scalar("SELECT MAX(ts) FROM events WHERE thread_id = ? AND internal = 0 AND kind IN ('user_text', 'assistant_text')").bind(thread_id).fetch_one(pool).await
+    sqlx::query_scalar("SELECT MAX(ts) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND kind IN ('user_text', 'assistant_text')").bind(thread_id).fetch_one(pool).await
 }
 
 pub async fn claim_unconfirmed_user_text(pool: &Pool, thread_id: i64, text: &str, uuid: &str) -> Result<Option<i64>, DbError> {
     let id: Option<i64> = sqlx::query_scalar(
-        "SELECT id FROM events WHERE thread_id = ? AND kind IN ('user_text', 'results') AND internal = 0 AND source_uuid IS NULL
+        "SELECT id FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind IN ('user_text', 'results') AND internal = 0 AND source_uuid IS NULL
          AND trim(COALESCE(json_extract(body_json, '$.sent_text'), json_extract(body_json, '$.text')), ' ' || char(9) || char(10) || char(13)) = ? ORDER BY seq LIMIT 1",
     )
     .bind(thread_id)
@@ -115,7 +170,7 @@ pub async fn claim_unconfirmed_user_text(pool: &Pool, thread_id: i64, text: &str
 }
 
 pub async fn count_undelivered(pool: &Pool, thread_id: i64, older_than_ts: i64) -> Result<i64, DbError> {
-    sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND kind = 'user_text' AND internal = 0 AND source_uuid IS NULL AND ts < ?")
+    sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'user_text' AND internal = 0 AND source_uuid IS NULL AND ts < ?")
         .bind(thread_id)
         .bind(older_than_ts)
         .fetch_one(pool)
@@ -123,11 +178,11 @@ pub async fn count_undelivered(pool: &Pool, thread_id: i64, older_than_ts: i64) 
 }
 
 pub async fn last_text_kind(pool: &Pool, thread_id: i64) -> Result<Option<String>, DbError> {
-    sqlx::query_scalar("SELECT kind FROM events WHERE thread_id = ? AND internal = 0 AND kind IN ('user_text', 'assistant_text') ORDER BY seq DESC LIMIT 1").bind(thread_id).fetch_optional(pool).await
+    sqlx::query_scalar("SELECT kind FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND kind IN ('user_text', 'assistant_text') ORDER BY seq DESC LIMIT 1").bind(thread_id).fetch_optional(pool).await
 }
 
 pub async fn last_event_kind(pool: &Pool, thread_id: i64) -> Result<Option<String>, DbError> {
-    sqlx::query_scalar("SELECT kind FROM events WHERE thread_id = ? AND kind IN ('user_text', 'assistant_text', 'tool_call', 'tool_result') ORDER BY seq DESC LIMIT 1")
+    sqlx::query_scalar("SELECT kind FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind IN ('user_text', 'assistant_text', 'tool_call', 'tool_result') ORDER BY seq DESC LIMIT 1")
         .bind(thread_id)
         .fetch_optional(pool)
         .await

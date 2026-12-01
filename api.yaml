@@ -1170,6 +1170,22 @@ components:
           - integer
           - 'null'
           format: int64
+    Culled:
+      type: object
+      required:
+      - empty
+      - aborted
+      - internal
+      properties:
+        aborted:
+          type: integer
+          format: int64
+        empty:
+          type: integer
+          format: int64
+        internal:
+          type: integer
+          format: int64
     Edits:
       type: object
       properties:
@@ -1271,6 +1287,44 @@ components:
         workers:
           type: integer
           minimum: 0
+    HistoryEntry:
+      type: object
+      required:
+      - transcript_id
+      - engine
+      - session_id
+      - origin
+      - started
+      - user_msgs
+      - events
+      properties:
+        ended:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        engine:
+          type: string
+        events:
+          type: integer
+          format: int64
+        origin:
+          type: string
+        session_id:
+          type: string
+        started:
+          type: integer
+          format: int64
+        title:
+          type:
+          - string
+          - 'null'
+        transcript_id:
+          type: integer
+          format: int64
+        user_msgs:
+          type: integer
+          format: int64
     InfoPatch:
       type: object
       properties:
@@ -1581,6 +1635,45 @@ components:
         path:
           type: string
         size:
+          type: integer
+          format: int64
+    ScanIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+    ScanReport:
+      type: object
+      required:
+      - dry_run
+      - found
+      - linked
+      - imported_events
+      - culled
+      - private
+      - job
+      - unsorted_groups
+      properties:
+        culled:
+          $ref: '#/components/schemas/Culled'
+        dry_run:
+          type: boolean
+        found:
+          type: integer
+          format: int64
+        imported_events:
+          type: integer
+          format: int64
+        job:
+          type: integer
+          format: int64
+        linked:
+          type: integer
+          format: int64
+        private:
+          type: integer
+          format: int64
+        unsorted_groups:
           type: integer
           format: int64
     SearchHit:

@@ -1,4 +1,5 @@
 pub mod claude_code;
+pub mod codex;
 pub mod fake;
 pub mod multi;
 pub mod pi;
@@ -8,6 +9,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
+
+pub fn transcript_parser(engine: &str) -> Option<Box<dyn claude_code::transcript::LineParser + Send>> {
+    match engine {
+        "claude-code" => Some(Box::new(claude_code::transcript::Parser::new())),
+        "pi" => Some(Box::new(pi::transcript::PiParser::new())),
+        "codex" => Some(Box::new(codex::CodexParser::new())),
+        _ => None,
+    }
+}
 
 pub const INTERNAL_MARKER: &str = "[nier-internal]";
 

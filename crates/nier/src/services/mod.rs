@@ -20,5 +20,6 @@ pub mod stats;
 pub mod stream;
 pub mod topic_files;
 pub mod todo;
+pub mod transcripts;
 pub mod warming;
 pub mod workers;

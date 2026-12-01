@@ -121,14 +121,26 @@ pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
 }
 
 pub fn list(projects_dir: &Path, cwd: &Path, session: &str) -> Vec<SubAgentInfo> {
-    agent_files(&subagents_dir(projects_dir, cwd, session)).into_iter().filter_map(|(id, p)| describe(&id, &p)).collect()
+    list_in(&subagents_dir(projects_dir, cwd, session))
+}
+
+pub fn list_in(dir: &Path) -> Vec<SubAgentInfo> {
+    agent_files(dir).into_iter().filter_map(|(id, p)| describe(&id, &p)).collect()
+}
+
+pub fn dir_of_transcript(transcript_path: &Path) -> PathBuf {
+    transcript_path.with_extension("").join("subagents")
 }
 
 pub fn transcript(projects_dir: &Path, cwd: &Path, session: &str, agent_id: &str) -> Option<Vec<Step>> {
+    transcript_in(&subagents_dir(projects_dir, cwd, session), agent_id)
+}
+
+pub fn transcript_in(dir: &Path, agent_id: &str) -> Option<Vec<Step>> {
     if !agent_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return None;
     }
-    let path = subagents_dir(projects_dir, cwd, session).join(format!("agent-{agent_id}.jsonl"));
+    let path = dir.join(format!("agent-{agent_id}.jsonl"));
     let text = std::fs::read_to_string(path).ok()?;
     let mut parser = Parser::new();
     let mut steps: Vec<Step> = Vec::new();
@@ -206,5 +218,9 @@ mod tests {
         assert_eq!((steps[1].tool.as_deref(), steps[1].arg.as_deref(), steps[1].res.as_deref()), (Some("Grep"), Some("bug"), Some("2 lines")));
         assert!(transcript(dir.path(), cwd, "sess", "../x").is_none());
         assert!(transcript(dir.path(), cwd, "sess", "nope").is_none());
+        let by_file = dir_of_transcript(&proj.join("sess.jsonl"));
+        assert_eq!(by_file, proj.join("sess").join("subagents"));
+        assert_eq!(list_in(&by_file).len(), 1);
+        assert_eq!(transcript_in(&by_file, "abc123").unwrap().len(), 2);
     }
 }

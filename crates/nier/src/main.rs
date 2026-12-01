@@ -31,7 +31,7 @@ async fn build_state() -> anyhow::Result<AppState> {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     let mut pi_cfg = PiConfig::new(
         std::env::var("NIER_PI_BIN").unwrap_or_else(|_| home.join(".pi/agent/bin/pi").to_string_lossy().into_owned()),
-        std::env::var_os("NIER_PI_SESSIONS").map(std::path::PathBuf::from).unwrap_or_else(|| home.join(".pi/agent/sessions")),
+        config.pi_sessions_dir.clone(),
         std::env::current_exe()?,
         config.socket_path.clone(),
     );
@@ -52,6 +52,7 @@ async fn serve() -> anyhow::Result<()> {
         nier::services::sort::spawn_weekly(state.clone());
     }
     nier::services::subagents::spawn_watcher(state.clone());
+    nier::services::transcripts::spawn_scanner(state.clone());
     let todo_state = state.clone();
     tokio::spawn(async move {
         loop {

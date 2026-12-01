@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::db::{topics as topics_q, workers as workers_q};
+use crate::db::{topics as topics_q, transcripts as transcripts_q, workers as workers_q};
 use crate::engine::claude_code::subagents::{self as sa, Step};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::stream::StreamMsg;
@@ -34,11 +34,23 @@ async fn thread_cwd(state: &AppState, thread_id: i64) -> ServiceResult<PathBuf> 
     Ok(PathBuf::from(topic.folder))
 }
 
+async fn known_dir(state: &AppState, session: &str) -> Option<PathBuf> {
+    let row = transcripts_q::find(&state.pool, "claude-code", session, "").await.ok().flatten()?;
+    if row.path.is_empty() {
+        return None;
+    }
+    Some(sa::dir_of_transcript(&PathBuf::from(row.path))).filter(|d| d.is_dir())
+}
+
 pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgentView>> {
     let cwd = thread_cwd(state, thread_id).await?;
     let mut out = Vec::new();
     for session in workers_q::sessions_for_thread(&state.pool, thread_id).await? {
-        out.extend(sa::list(&state.config.claude_projects_dir, &cwd, &session).into_iter().map(|s| view(thread_id, s)));
+        let found = match known_dir(state, &session).await {
+            Some(dir) => sa::list_in(&dir),
+            None => sa::list(&state.config.claude_projects_dir, &cwd, &session),
+        };
+        out.extend(found.into_iter().map(|s| view(thread_id, s)));
     }
     out.sort_by_key(|a| a.started);
     Ok(out)
@@ -49,7 +61,11 @@ pub async fn transcript(state: &AppState, id: &str) -> ServiceResult<Vec<Step>> 
     let thread_id: i64 = thread.parse().map_err(|_| ServiceError::NotFound)?;
     let cwd = thread_cwd(state, thread_id).await?;
     for session in workers_q::sessions_for_thread(&state.pool, thread_id).await? {
-        if let Some(steps) = sa::transcript(&state.config.claude_projects_dir, &cwd, &session, agent) {
+        let steps = match known_dir(state, &session).await {
+            Some(dir) => sa::transcript_in(&dir, agent),
+            None => sa::transcript(&state.config.claude_projects_dir, &cwd, &session, agent),
+        };
+        if let Some(steps) = steps {
             return Ok(steps);
         }
     }

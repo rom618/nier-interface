@@ -94,6 +94,7 @@ pub async fn move_threads(pool: &Pool, from_topic: i64, to_topic: i64) -> Result
     sqlx::query("UPDATE threads SET topic_id = ?, parent_thread_id = NULL, depth = 0 WHERE topic_id = ?").bind(to_topic).bind(from_topic).execute(&mut *tx).await?;
     sqlx::query("UPDATE events_fts SET topic_id = ? WHERE topic_id = ?").bind(to_topic).bind(from_topic).execute(&mut *tx).await?;
     sqlx::query("UPDATE items SET topic_id = ? WHERE topic_id = ?").bind(to_topic).bind(from_topic).execute(&mut *tx).await?;
+    sqlx::query("UPDATE transcripts SET topic_id = ? WHERE topic_id = ?").bind(to_topic).bind(from_topic).execute(&mut *tx).await?;
     tx.commit().await
 }
 
@@ -113,6 +114,7 @@ pub async fn merge_threads(pool: &Pool, from_threads: &[i64], into_thread: i64, 
         sqlx::query("UPDATE events_fts SET thread_id = ?, topic_id = ? WHERE rowid = ?").bind(into_thread).bind(into_topic).bind(id).execute(&mut *tx).await?;
     }
     for t in from_threads {
+        sqlx::query("UPDATE transcripts SET thread_id = ?, topic_id = ? WHERE thread_id = ?").bind(into_thread).bind(into_topic).bind(t).execute(&mut *tx).await?;
         sqlx::query("UPDATE threads SET state = 'done' WHERE id = ?").bind(t).execute(&mut *tx).await?;
     }
     tx.commit().await
