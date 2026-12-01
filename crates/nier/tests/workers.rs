@@ -137,7 +137,7 @@ async fn died_worker_found_at_send_time_is_reported_too() {
 async fn orphan_session_is_killed_and_reported() {
     use nier::engine::{Engine, WorkerSpec};
     let env = common::env().await;
-    let spec = WorkerSpec { name: "nier-99".into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: env.dir.path().join("w"), bootstrap: None };
+    let spec = WorkerSpec { name: "nier-99".into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: env.dir.path().join("w"), bootstrap: None, extra_dirs: vec![] };
     env.engine.start(spec).await.unwrap();
     let report = workers::sweep_once(&env.state, nier::db::now_ms()).await;
     assert_eq!(report.orphans, 1);
@@ -344,4 +344,17 @@ async fn activity_shows_verb_elapsed_tokens_and_tools_of_the_live_turn() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     panic!("activity never ended");
+}
+
+#[tokio::test]
+async fn worker_is_started_with_the_topic_scratch_dir_as_extra_dir() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hello").await;
+    env.wait_events(t, 2).await;
+    let spec = env.engine.spec("nier-1").unwrap();
+    assert_eq!(spec.extra_dirs.len(), 1);
+    assert!(spec.extra_dirs[0].starts_with(&env.state.config.scratch_dir));
+    assert!(spec.extra_dirs[0].is_dir());
+    assert!(!spec.cwd.starts_with(&spec.extra_dirs[0]));
 }

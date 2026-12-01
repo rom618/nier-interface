@@ -44,6 +44,7 @@ pub struct WorkerSpec {
     pub env: Vec<(String, String)>,
     pub settings_dir: PathBuf,
     pub bootstrap: Option<String>,
+    pub extra_dirs: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

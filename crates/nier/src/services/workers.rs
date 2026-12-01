@@ -236,6 +236,11 @@ async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> Service
             return Err(ServiceError::Conflict("thread already has a worker".into()));
         }
     };
+    let areas = crate::services::topic_files::Areas::of(&state.config, topic.id, &topic.folder);
+    if let Err(e) = crate::services::topic_files::ensure_layout(&areas) {
+        tracing::warn!(error = %e, topic = topic.id, "topic layout not created before worker start");
+    }
+    let scratch = areas.scratch;
     let name = if topic.engine == "pi" { format!("{}{worker_id}", crate::engine::multi::PI_PREFIX) } else { format!("nier-{worker_id}") };
     let spec = WorkerSpec {
         name: name.clone(),
@@ -245,6 +250,7 @@ async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> Service
         env: vec![("NIER_WORKER_TOKEN".into(), token)],
         settings_dir: state.config.workers_dir.join(worker_id.to_string()),
         bootstrap: Some(text),
+        extra_dirs: vec![scratch],
     };
     let handle = match state.engine.start(spec).await {
         Ok(h) => h,

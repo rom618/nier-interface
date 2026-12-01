@@ -65,7 +65,7 @@ pub fn mcp_json(nier_exe: &Path) -> String {
 }
 
 pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, mcp: &Path) -> Vec<String> {
-    vec![
+    let mut command = vec![
         cfg.claude_bin.clone(),
         "--settings".into(),
         settings.to_string_lossy().into_owned(),
@@ -75,7 +75,12 @@ pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, m
         spec.model.clone(),
         "--permission-mode".into(),
         spec.perm_mode.clone(),
-    ]
+    ];
+    for dir in &spec.extra_dirs {
+        command.push("--add-dir".into());
+        command.push(dir.to_string_lossy().into_owned());
+    }
+    command
 }
 
 fn entry_names(dir: &Path) -> HashSet<String> {
@@ -273,5 +278,33 @@ impl Engine for ClaudeCodeEngine {
     async fn kill(&self, name: &str) -> EngineResult<()> {
         let _ = self.tmux(tmux::kill_session(name), None).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(extra: Vec<PathBuf>) -> WorkerSpec {
+        WorkerSpec { name: "nier-1".into(), cwd: "/t/topic".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/t/w".into(), bootstrap: None, extra_dirs: extra }
+    }
+
+    fn cfg() -> AdapterConfig {
+        AdapterConfig::new("claude".into(), "/p".into(), "/n".into(), "/s".into())
+    }
+
+    #[test]
+    fn scratch_dir_is_added_after_the_stable_args() {
+        let cmd = claude_command(&cfg(), &spec(vec![PathBuf::from("/t/scratch/7")]), Path::new("/t/w/s.json"), Path::new("/t/w/m.json"));
+        assert_eq!(
+            cmd,
+            ["claude", "--settings", "/t/w/s.json", "--mcp-config", "/t/w/m.json", "--model", "m", "--permission-mode", "auto", "--add-dir", "/t/scratch/7"]
+        );
+    }
+
+    #[test]
+    fn no_extra_dirs_means_no_flag() {
+        let cmd = claude_command(&cfg(), &spec(vec![]), Path::new("/a"), Path::new("/b"));
+        assert!(!cmd.iter().any(|a| a == "--add-dir"));
     }
 }

@@ -25,6 +25,7 @@ fn spec(dir: &std::path::Path, bootstrap: Option<&str>) -> WorkerSpec {
         env: vec![("NIER_WORKER_TOKEN".into(), "tok".into())],
         settings_dir: dir.join("w7"),
         bootstrap: bootstrap.map(String::from),
+        extra_dirs: vec![dir.join("scratch")],
     }
 }
 
@@ -87,7 +88,8 @@ async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
     assert!(new.windows(2).any(|w| w == ["-e", "CACHE_KEEPALIVE_DISABLE=1"]));
     let command = new.last().unwrap();
     assert!(command.starts_with("claude --settings "));
-    assert!(command.contains("--model haiku --permission-mode auto"));
+    assert!(command.contains("--model haiku --permission-mode auto --add-dir "));
+    assert!(command.contains("/scratch"));
     let settings = std::fs::read_to_string(dir.path().join("w7/settings.json")).unwrap();
     assert!(settings.contains("Write(//") && settings.contains("/handoffs/**"), "{settings}");
     assert!(settings.contains("PermissionRequest") && settings.contains("'/opt/nier bin/nier' hook permission") && settings.contains("86400"));
