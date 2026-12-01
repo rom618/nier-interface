@@ -64,7 +64,8 @@ Actor: rom in a terminal, service stopped.
 - UC-migrate-6: Claude Code `memory/` of a project dir whose sessions started in a legacy folder (or a
   subfolder) moves to the project dir named for the new path; a file that exists on both sides stays as
   `<name>.legacy.md`, identical files are dropped.
-- UC-migrate-7: `projects[<topics_dir>].hasTrustDialogAccepted = true` is added to `.claude.json` (key
+- UC-migrate-7: `projects[<topics_dir>]` and `projects[<scratch_dir>]` (workers get it as `--add-dir`,
+  which asks for trust too) get `hasTrustDialogAccepted = true` in `.claude.json` (key
   order and other keys kept, temp file then rename, re-read after 5 s). `nier migrate trust [--dry-run]` does
   only this.
 - UC-migrate-8: a project or pi dir whose folder no longer exists gets an archived topic named after the

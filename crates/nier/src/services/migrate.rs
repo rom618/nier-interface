@@ -565,7 +565,9 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> Se
         log.push(format!("MEMORY {from}/memory -> {to}/memory{note}"));
     }
     if opts.only.is_none() {
-        log.push(trust_line(state, opts)?);
+        for line in trust_lines(state, opts)? {
+            log.push(line);
+        }
     }
     rewrite_texts(state, opts, &mut log, &map).await?;
     if opts.only.is_none() && legacy.exists() {
@@ -582,19 +584,25 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> Se
     Ok(Report { lines: log.lines, ok })
 }
 
-fn trust_line(state: &AppState, opts: &Opts) -> ServiceResult<String> {
-    let folder = state.config.topics_dir.to_string_lossy().into_owned();
-    let shown = short(&state.config.topics_dir, &opts.home);
-    Ok(match trust::ensure(&state.config.claude_json_path, &folder, opts.dry_run, opts.verify_wait)? {
-        trust::Outcome::Already => format!("TRUST {shown} (already trusted)"),
-        trust::Outcome::WouldAdd => format!("TRUST {shown} (would add)"),
-        trust::Outcome::Added => format!("TRUST {shown}"),
-    })
+fn trust_lines(state: &AppState, opts: &Opts) -> ServiceResult<Vec<String>> {
+    let mut out = Vec::new();
+    for dir in [&state.config.topics_dir, &state.config.scratch_dir] {
+        let folder = dir.to_string_lossy().into_owned();
+        let shown = short(dir, &opts.home);
+        out.push(match trust::ensure(&state.config.claude_json_path, &folder, opts.dry_run, opts.verify_wait)? {
+            trust::Outcome::Already => format!("TRUST {shown} (already trusted)"),
+            trust::Outcome::WouldAdd => format!("TRUST {shown} (would add)"),
+            trust::Outcome::Added => format!("TRUST {shown}"),
+        });
+    }
+    Ok(out)
 }
 
 pub fn trust_only(state: &AppState, opts: &Opts) -> ServiceResult<Report> {
     let mut log = Log::new(opts.echo);
-    log.push(trust_line(state, opts)?);
+    for line in trust_lines(state, opts)? {
+        log.push(line);
+    }
     Ok(Report { lines: log.lines, ok: true })
 }
 
