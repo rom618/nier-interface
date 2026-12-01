@@ -17,6 +17,35 @@ fn read_token(path: &std::path::Path) -> Result<String, String> {
     Ok(token)
 }
 
+const DEFAULT_HTTP: &str = "127.0.0.1:7340";
+
+fn config_path() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir).join("nier").join("client.json"));
+    }
+    let home = std::env::var_os("HOME").filter(|v| !v.is_empty())?;
+    Some(PathBuf::from(home).join(".config/nier/client.json"))
+}
+
+fn http_from_file(path: &std::path::Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let http = value.get("http")?.as_str()?.trim().to_string();
+    (!http.is_empty()).then_some(http)
+}
+
+fn resolve_http(env: Option<String>, file: Option<&std::path::Path>) -> String {
+    env.map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .or_else(|| file.and_then(http_from_file))
+        .unwrap_or_else(|| DEFAULT_HTTP.to_string())
+}
+
+#[tauri::command]
+fn client_http() -> String {
+    resolve_http(std::env::var("NIER_HTTP").ok(), config_path().as_deref())
+}
+
 #[tauri::command]
 fn client_token() -> Result<String, String> {
     read_token(&token_path()?)
@@ -26,14 +55,14 @@ fn client_token() -> Result<String, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
-        .invoke_handler(tauri::generate_handler![client_token])
+        .invoke_handler(tauri::generate_handler![client_token, client_http])
         .run(tauri::generate_context!())
         .expect("error while running the nier client");
 }
 
 #[cfg(test)]
 mod tests {
-    use super::read_token;
+    use super::{read_token, resolve_http};
 
     #[test]
     fn reads_and_trims_the_token_file() {
@@ -45,6 +74,22 @@ mod tests {
         std::fs::write(&file, "  \n").unwrap();
         assert!(read_token(&file).is_err());
         assert!(read_token(&dir.join("missing")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn resolves_the_backend_address_env_then_file_then_default() {
+        let dir = std::env::temp_dir().join(format!("nier-http-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("client.json");
+        std::fs::write(&file, r#"{"http": "127.0.0.1:7341"}"#).unwrap();
+        assert_eq!(resolve_http(Some("127.0.0.1:7999".into()), Some(&file)), "127.0.0.1:7999");
+        assert_eq!(resolve_http(None, Some(&file)), "127.0.0.1:7341");
+        assert_eq!(resolve_http(Some("  ".into()), Some(&file)), "127.0.0.1:7341");
+        std::fs::write(&file, "not json").unwrap();
+        assert_eq!(resolve_http(None, Some(&file)), "127.0.0.1:7340");
+        assert_eq!(resolve_http(None, Some(&dir.join("missing"))), "127.0.0.1:7340");
+        assert_eq!(resolve_http(None, None), "127.0.0.1:7340");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

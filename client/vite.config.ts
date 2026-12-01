@@ -1,6 +1,8 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
+const target = process.env.VITE_API_TARGET ?? `http://${process.env.NIER_HTTP ?? "127.0.0.1:7340"}`;
+
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
@@ -8,8 +10,8 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      "/api": "http://127.0.0.1:7340",
-      "/auth": "http://127.0.0.1:7340",
+      "/api": target,
+      "/auth": target,
     },
   },
   build: { target: "es2022", sourcemap: false },
