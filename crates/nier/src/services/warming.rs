@@ -12,6 +12,7 @@ pub const MIN_WARM_TOKENS: i64 = 50_000;
 pub const LARGE_TOKENS: i64 = 200_000;
 pub const CACHE_TTL_MS: i64 = 60 * 60 * 1000;
 pub const WARM_EVERY_MS: i64 = 55 * 60 * 1000;
+pub const WARM_LATEST_MS: i64 = 58 * 60 * 1000;
 pub const MEDIUM_EXTRA_MS: i64 = 60 * 60 * 1000;
 pub const LARGE_EXTRA_MS: i64 = 4 * 60 * 60 * 1000;
 pub const CEILING_MS: i64 = 8 * 60 * 60 * 1000;
@@ -28,7 +29,7 @@ pub fn warm_until_idle_ms(context_tokens: i64) -> i64 {
 
 pub fn should_warm(context_tokens: i64, idle_ms: i64, since_last_call_ms: i64) -> bool {
     let limit = warm_until_idle_ms(context_tokens);
-    limit > 0 && idle_ms < limit && since_last_call_ms >= WARM_EVERY_MS
+    limit > 0 && idle_ms < limit && since_last_call_ms >= WARM_EVERY_MS && since_last_call_ms < WARM_LATEST_MS
 }
 
 pub fn swap_after_ms(context_tokens: i64, small_secs: i64) -> i64 {
@@ -151,6 +152,15 @@ mod tests {
         assert!(!should_warm(100_000, 3 * h, 3 * h));
         assert!(should_warm(300_000, 3 * h, 56 * 60 * 1000));
         assert!(!should_warm(300_000, 6 * h, 6 * h));
+    }
+
+    #[test]
+    fn never_warms_a_cache_that_may_have_expired() {
+        let m = 60 * 1000;
+        assert!(should_warm(300_000, 57 * m, 57 * m));
+        assert!(!should_warm(300_000, 58 * m, 58 * m));
+        assert!(!should_warm(300_000, 90 * m, 90 * m));
+        assert!(!should_warm(300_000, 3 * 60 * m, 61 * m));
     }
 
     #[test]
