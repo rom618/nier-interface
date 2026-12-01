@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_HANDOFF_BYTES: usize = 20_000;
 const MAX_EVENT_BYTES: usize = 4_000;
+const MAX_NOTES_BYTES: usize = 1_500;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TailItem {
@@ -63,15 +64,53 @@ fn clip(text: &str, max: usize) -> String {
     format!("{}\n[cut]", &text[..end])
 }
 
-pub fn tool_notes() -> &'static str {
-    "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text) and mcp__nier__history_search \
-     (search this topic's earlier conversation). They are deferred: load them with ToolSearch before first use."
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TopicBlock {
+    pub name: String,
+    pub id: i64,
+    pub goal: Option<String>,
+    pub doc_page: Option<String>,
+    pub notes: Option<String>,
+    pub open_items: Vec<(i64, String)>,
+    pub open_total: i64,
 }
 
-pub fn build(handoff: &HandoffState, tail: &[TailItem]) -> String {
+pub const LAYOUT_PARAGRAPH: &str = "Your working directory is the topic folder. Files for the user go to out/, your working files (plans, scripts, data, worktrees) to work/, scratch to tmp/ (deleted after 30 days), scripts the user must run to pending/ (through the run-script button). Never write into in/: it holds the user's files. handoffs/ is Nier's.";
+
+pub fn tool_notes() -> &'static str {
+    "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, check-this and item-done among them), \
+     mcp__nier__history_search (search this topic's earlier conversation) and mcp__nier__topic_items (the open items of this topic). \
+     They are deferred: load them with ToolSearch before first use."
+}
+
+fn topic_section(t: &TopicBlock) -> String {
+    let mut out = format!("## Topic\n{} (id {})\n", t.name, t.id);
+    out.push_str(&format!("Goal: {}\n", t.goal.as_deref().unwrap_or("none")));
+    out.push_str(&format!("Docs page: {}\n", t.doc_page.as_deref().unwrap_or("none")));
+    out.push_str(LAYOUT_PARAGRAPH);
+    out.push('\n');
+    if t.open_items.is_empty() {
+        out.push_str("Open items: none\n");
+    } else {
+        out.push_str(&format!("Open items ({} in all, first {}):\n", t.open_total, t.open_items.len()));
+        for (id, short) in &t.open_items {
+            out.push_str(&format!("- #{id} {short}\n"));
+        }
+    }
+    if let Some(notes) = t.notes.as_deref().filter(|n| !n.trim().is_empty()) {
+        out.push_str("Notes:\n");
+        out.push_str(&clip(notes.trim(), MAX_NOTES_BYTES));
+        out.push('\n');
+    }
+    out.push('\n');
+    out
+}
+
+pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem]) -> String {
     let mut out = format!("{INTERNAL_MARKER} bootstrap. You continue an existing conversation with the user; the user must not notice a new session.\n\n");
     out.push_str(tool_notes());
     out.push_str("\n\n");
+    out.push_str(&topic_section(topic));
     match handoff {
         HandoffState::Present { text } => {
             out.push_str("## Latest handoff\n");
@@ -101,25 +140,70 @@ mod tests {
 
     #[test]
     fn starts_with_marker_and_names_tools() {
-        let text = build(&HandoffState::Missing, &[]);
+        let text = build(&TopicBlock::default(), &HandoffState::Missing, &[]);
         assert!(text.starts_with(INTERNAL_MARKER));
         assert!(text.contains("mcp__nier__signal") && text.contains("mcp__nier__history_search"));
     }
 
     #[test]
     fn handoff_present_missing_and_tail() {
-        let with = build(&HandoffState::Present { text: "NEXT STEP: x".into() }, &tail());
+        let with = build(&TopicBlock::default(), &HandoffState::Present { text: "NEXT STEP: x".into() }, &tail());
         assert!(with.contains("NEXT STEP: x") && with.contains("[user] question") && with.contains("[assistant] answer"));
         assert!(with.find("question").unwrap() < with.find("answer").unwrap());
-        let without = build(&HandoffState::Missing, &tail());
+        let without = build(&TopicBlock::default(), &HandoffState::Missing, &tail());
         assert!(without.contains("## Latest handoff\nnone"));
     }
 
     #[test]
     fn long_parts_are_clipped_on_char_boundaries() {
         let long = "e\u{301}".repeat(MAX_EVENT_BYTES);
-        let out = build(&HandoffState::Missing, &[TailItem { role: "user".into(), text: long }]);
+        let out = build(&TopicBlock::default(), &HandoffState::Missing, &[TailItem { role: "user".into(), text: long }]);
         assert!(out.contains("[cut]"));
+    }
+
+    fn block() -> TopicBlock {
+        TopicBlock {
+            name: "cc_interface".into(),
+            id: 12,
+            goal: Some("ship the interface".into()),
+            doc_page: Some("9s/topics/nier-interface.md".into()),
+            notes: Some("the notes".into()),
+            open_items: vec![(5, "check the build".into()), (7, "send the report".into())],
+            open_total: 14,
+        }
+    }
+
+    #[test]
+    fn topic_block_lists_identity_layout_items_and_notes() {
+        let text = build(&block(), &HandoffState::Missing, &[]);
+        assert!(text.contains("## Topic\ncc_interface (id 12)"));
+        assert!(text.contains("Goal: ship the interface") && text.contains("Docs page: 9s/topics/nier-interface.md"));
+        assert!(text.contains("out/") && text.contains("work/") && text.contains("tmp/ (deleted after 30 days)") && text.contains("Never write into in/"));
+        assert!(text.contains("14 in all, first 2") && text.contains("- #5 check the build") && text.contains("- #7 send the report"));
+        assert!(text.contains("Notes:\nthe notes"));
+        assert!(text.find("## Topic").unwrap() < text.find("## Latest handoff").unwrap());
+    }
+
+    #[test]
+    fn topic_block_without_goal_items_or_notes() {
+        let text = build(&TopicBlock { name: "x".into(), id: 1, ..Default::default() }, &HandoffState::Missing, &[]);
+        assert!(text.contains("Goal: none") && text.contains("Docs page: none") && text.contains("Open items: none"));
+        assert!(!text.contains("Notes:"));
+    }
+
+    #[test]
+    fn notes_are_clipped_to_1500_bytes() {
+        let mut b = block();
+        b.notes = Some("n".repeat(5000));
+        let text = build(&b, &HandoffState::Missing, &[]);
+        assert!(text.contains(&"n".repeat(MAX_NOTES_BYTES)) && !text.contains(&"n".repeat(MAX_NOTES_BYTES + 1)));
+        assert!(text.contains("[cut]"));
+    }
+
+    #[test]
+    fn tool_notes_name_the_item_tool_and_verbs() {
+        let t = tool_notes();
+        assert!(t.contains("mcp__nier__topic_items") && t.contains("todo-for-you") && t.contains("check-this") && t.contains("item-done"));
     }
 
     #[test]

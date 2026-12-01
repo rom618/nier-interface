@@ -713,6 +713,33 @@ paths:
                 $ref: '#/components/schemas/TopicView'
         '409':
           description: exists
+  /api/topics/{id}:
+    patch:
+      tags:
+      - http::topic_files
+      operationId: patch
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InfoPatch'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicView'
+        '400':
+          description: goal over 300 chars, notes over 20 KB, bad doc_page
+        '404': {}
   /api/topics/{id}/archive:
     post:
       tags:
@@ -783,6 +810,130 @@ paths:
                 items:
                   type: string
         '404': {}
+  /api/topics/{id}/folder:
+    get:
+      tags:
+      - http::topic_files
+      operationId: list
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: dir
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FileEntry'
+        '400':
+          description: bad dir
+        '404': {}
+  /api/topics/{id}/folder/in/{name}:
+    put:
+      tags:
+      - http::topic_files
+      operationId: upload
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: replace
+        in: path
+        required: true
+        schema:
+          type: boolean
+      requestBody:
+        content:
+          application/octet-stream:
+            schema:
+              type: array
+              items:
+                type: integer
+                format: int32
+                minimum: 0
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Saved'
+        '400':
+          description: bad name
+        '404': {}
+        '409':
+          description: exists
+        '413': {}
+  /api/topics/{id}/folder/open:
+    post:
+      tags:
+      - http::topic_files
+      operationId: open
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenIn'
+        required: true
+      responses:
+        '200':
+          description: '{opened: true}'
+        '400': {}
+        '404': {}
+        '409':
+          description: no display
+  /api/topics/{id}/folder/raw:
+    get:
+      tags:
+      - http::topic_files
+      operationId: raw
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: file bytes, content type by extension, inline, sandboxed
+          content:
+            application/octet-stream: {}
+        '400':
+          description: path outside the topic or hidden
+        '404': {}
+        '413':
+          description: over raw_max_bytes
   /api/topics/{id}/items/send:
     post:
       tags:
@@ -1065,6 +1216,47 @@ components:
         ts:
           type: integer
           format: int64
+    FileEntry:
+      type: object
+      required:
+      - path
+      - size
+      - mtime
+      - dir
+      properties:
+        dir:
+          type: string
+        mtime:
+          type: integer
+          format: int64
+        path:
+          type: string
+        size:
+          type: integer
+          format: int64
+    FolderRow:
+      type: object
+      required:
+      - id
+      - topic_id
+      - path
+      - kind
+      properties:
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        moved_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        path:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
     HealthOut:
       type: object
       required:
@@ -1079,6 +1271,21 @@ components:
         workers:
           type: integer
           minimum: 0
+    InfoPatch:
+      type: object
+      properties:
+        doc_page:
+          type:
+          - string
+          - 'null'
+        goal:
+          type:
+          - string
+          - 'null'
+        notes:
+          type:
+          - string
+          - 'null'
     ItemAnswer:
       type: object
       properties:
@@ -1192,6 +1399,13 @@ components:
       - mode
       properties:
         mode:
+          type: string
+    OpenIn:
+      type: object
+      required:
+      - path
+      properties:
+        path:
           type: string
     PendingView:
       type: object
@@ -1358,6 +1572,17 @@ components:
           - 'null'
         state:
           type: string
+    Saved:
+      type: object
+      required:
+      - path
+      - size
+      properties:
+        path:
+          type: string
+        size:
+          type: integer
+          format: int64
     SearchHit:
       type: object
       required:
@@ -1751,14 +1976,23 @@ components:
       - perm_mode
       - created
       - updated
+      - private
       properties:
         created:
           type: integer
           format: int64
+        doc_page:
+          type:
+          - string
+          - 'null'
         engine:
           type: string
         folder:
           type: string
+        goal:
+          type:
+          - string
+          - 'null'
         id:
           type: integer
           format: int64
@@ -1770,8 +2004,14 @@ components:
           - 'null'
         name:
           type: string
+        notes:
+          type:
+          - string
+          - 'null'
         perm_mode:
           type: string
+        private:
+          type: boolean
         state:
           type: string
         updated:
@@ -1783,11 +2023,30 @@ components:
       - type: object
         required:
         - threads
+        - open_items
+        - blocking_items
+        - needs_you
+        - started
         properties:
+          blocking_items:
+            type: integer
+            format: int64
+          last_activity:
+            type:
+            - integer
+            - 'null'
+            format: int64
           last_line:
             type:
             - string
             - 'null'
+          needs_you:
+            type: boolean
+          open_items:
+            type: integer
+            format: int64
+          started:
+            type: boolean
           threads:
             type: array
             items:

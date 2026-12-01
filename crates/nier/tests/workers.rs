@@ -58,7 +58,7 @@ async fn idle_swap_is_invisible_and_next_worker_gets_handoff_and_tail() {
     let report = workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await;
     assert_eq!(report.swapped, 1);
     assert_eq!(env.state.workers.len(), 0);
-    let folder = env.state.config.issues_dir.join("job");
+    let folder = env.topic_folder("job").await;
     let handoff = bootstrap::latest_handoff(&folder).expect("handoff file");
     assert!(handoff.text.contains("fake conversation state"));
     say(&env, t, "second question").await;

@@ -8,7 +8,15 @@ async fn create_list_and_conflict() {
     assert_eq!(s, 200);
     assert_eq!(t["name"], "Dotfiles");
     assert_eq!(t["threads"].as_array().unwrap().len(), 1);
-    assert!(env.state.config.issues_dir.join("dotfiles").is_dir());
+    let id = t["id"].as_i64().unwrap();
+    assert_eq!(t["folder"], env.state.config.topics_dir.join(id.to_string()).to_string_lossy().as_ref());
+    for d in ["in", "out", "work", "tmp", "pending", "handoffs"] {
+        assert!(env.state.config.topics_dir.join(id.to_string()).join(d).is_dir(), "{d}");
+    }
+    assert!(!env.state.config.topics_dir.join("dotfiles").exists());
+    let folders = nier::db::topics::folders_of(&env.state.pool, id).await.unwrap();
+    assert_eq!(folders.len(), 1);
+    assert_eq!((folders[0].kind.as_str(), folders[0].path.as_str()), ("current", t["folder"].as_str().unwrap()));
     let (s, _) = env.call("POST", "/api/topics", Some(json!({"name": "Dotfiles", "kind": "task"}))).await;
     assert_eq!(s, 409);
     let (s, list) = env.call("GET", "/api/topics", None).await;
@@ -34,16 +42,16 @@ async fn parent_topic_adds_a_thread() {
 async fn import_makes_task_topics_once() {
     let env = common::env().await;
     for name in ["alpha", "beta", "_unfiled"] {
-        std::fs::create_dir_all(env.state.config.issues_dir.join(name)).unwrap();
+        std::fs::create_dir_all(env.state.config.legacy_issues_dir.join(name)).unwrap();
     }
-    std::fs::write(env.state.config.issues_dir.join("loose.txt"), "x").unwrap();
-    assert_eq!(nier::services::topics::import_folders(&env.state).await.unwrap(), 3);
-    assert_eq!(nier::services::topics::import_folders(&env.state).await.unwrap(), 0);
+    std::fs::write(env.state.config.legacy_issues_dir.join("loose.txt"), "x").unwrap();
+    assert_eq!(nier::services::migrate::import_folders(&env.state).await.unwrap(), 3);
+    assert_eq!(nier::services::migrate::import_folders(&env.state).await.unwrap(), 0);
     let (_, list) = env.call("GET", "/api/topics", None).await;
     let list = list.as_array().unwrap();
     assert_eq!(list.len(), 3);
     assert!(list.iter().all(|t| t["kind"] == "task" && t["threads"].as_array().unwrap().len() == 1));
-    assert!(env.state.config.issues_dir.join("alpha").is_dir());
+    assert!(env.state.config.legacy_issues_dir.join("alpha").is_dir());
 }
 
 #[tokio::test]
@@ -76,4 +84,154 @@ async fn archive_and_unarchive() {
     assert_eq!(v["state"], "active");
     let (s, _) = env.call("POST", "/api/topics/999/archive", None).await;
     assert_eq!(s, 404);
+}
+
+#[tokio::test]
+async fn rename_keeps_the_folder() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "before", "kind": "task"}))).await;
+    let id = t["id"].as_i64().unwrap();
+    nier::db::topics::rename(&env.state.pool, id, "after", nier::db::now_ms()).await.unwrap();
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!((list[0]["name"].as_str(), list[0]["folder"].as_str()), (Some("after"), t["folder"].as_str()));
+    assert!(std::path::Path::new(t["folder"].as_str().unwrap()).join("out").is_dir());
+}
+
+#[tokio::test]
+async fn ids_never_collide_for_folders() {
+    let env = common::env().await;
+    let mut folders = std::collections::HashSet::new();
+    for n in 0..5 {
+        let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": format!("t{n}"), "kind": "task"}))).await;
+        assert!(folders.insert(t["folder"].as_str().unwrap().to_string()));
+    }
+}
+
+#[tokio::test]
+async fn folder_history_and_longest_prefix_lookup() {
+    let env = common::env().await;
+    let (_, a) = env.call("POST", "/api/topics", Some(json!({"name": "a", "kind": "task"}))).await;
+    let (_, b) = env.call("POST", "/api/topics", Some(json!({"name": "b", "kind": "task"}))).await;
+    let (ida, idb) = (a["id"].as_i64().unwrap(), b["id"].as_i64().unwrap());
+    let pool = &env.state.pool;
+    let moved = nier::db::now_ms();
+    nier::db::topics::insert_folder(pool, ida, "/old/issues/a", "legacy", Some(moved)).await.unwrap();
+    nier::db::topics::insert_folder(pool, idb, "/old/issues/a/sub", "legacy", Some(moved)).await.unwrap();
+    let hit = |p: &str| {
+        let p = p.to_string();
+        async move { nier::db::topics::topic_by_folder_prefix(pool, &p).await.unwrap().map(|t| t.id) }
+    };
+    assert_eq!(hit("/old/issues/a").await, Some(ida));
+    assert_eq!(hit("/old/issues/a/x/y").await, Some(ida));
+    assert_eq!(hit("/old/issues/a/sub/deep").await, Some(idb));
+    assert_eq!(hit("/old/issues/ab").await, None);
+    assert_eq!(hit("/old/issues").await, None);
+    let new = env.state.config.topics_dir.join("moved-a").to_string_lossy().into_owned();
+    nier::db::topics::set_folder(pool, ida, &new, moved + 1).await.unwrap();
+    assert_eq!(hit(&format!("{new}/work")).await, Some(ida));
+    assert_eq!(hit("/old/issues/a/z").await, Some(ida));
+    let rows = nier::db::topics::folders_of(pool, ida).await.unwrap();
+    let kinds: Vec<(&str, &str)> = rows.iter().map(|r| (r.path.as_str(), r.kind.as_str())).collect();
+    assert_eq!(kinds.iter().filter(|(_, k)| *k == "current").count(), 1);
+    assert!(kinds.contains(&(new.as_str(), "current")) && kinds.contains(&("/old/issues/a", "legacy")));
+    assert_eq!(nier::db::topics::get_topic(pool, ida).await.unwrap().unwrap().folder, new);
+}
+
+#[tokio::test]
+async fn view_counts_items_and_activity() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "busy", "kind": "task"}))).await;
+    assert_eq!((t["open_items"].as_i64(), t["blocking_items"].as_i64(), t["needs_you"].as_bool(), t["started"].as_bool()), (Some(0), Some(0), Some(false), Some(false)));
+    assert!(t["last_activity"].is_null());
+    let id = t["id"].as_i64().unwrap();
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    let item = |blocking: bool, text: &str| nier::db::items::NewItem { kind: "later".into(), text: text.into(), short: text.into(), topic_id: Some(id), blocking, allow_other: true, ..Default::default() };
+    nier::services::items::create(&env.state, item(false, "fresh")).await.unwrap();
+    let (_, v) = env.call("GET", "/api/topics", None).await;
+    assert_eq!((v[0]["open_items"].as_i64(), v[0]["blocking_items"].as_i64(), v[0]["needs_you"].as_bool()), (Some(1), Some(0), Some(false)));
+    nier::services::items::create(&env.state, item(true, "urgent")).await.unwrap();
+    let (_, v) = env.call("GET", "/api/topics", None).await;
+    assert_eq!((v[0]["open_items"].as_i64(), v[0]["blocking_items"].as_i64(), v[0]["needs_you"].as_bool()), (Some(2), Some(1), Some(true)));
+    nier::services::conversation::append(&env.state, nier::services::conversation::Append { thread_id: thread, kind: "user_text", role: "user", body: json!({"text": "hi"}), internal: false, source_uuid: None, ts: None }).await.unwrap();
+    let (_, v) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(v[0]["started"], true);
+    assert!(v[0]["last_activity"].as_i64().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn old_non_blocking_item_without_activity_since_needs_you() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "stale", "kind": "task"}))).await;
+    let id = t["id"].as_i64().unwrap();
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    let old = nier::db::now_ms() - 4 * 24 * 3600 * 1000;
+    let row = nier::db::items::insert(&env.state.pool, &nier::db::items::NewItem { kind: "later".into(), text: "old".into(), short: "old".into(), topic_id: Some(id), allow_other: true, ..Default::default() }, old).await.unwrap();
+    let (_, v) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(v[0]["needs_you"], true, "{row:?}");
+    nier::services::conversation::append(&env.state, nier::services::conversation::Append { thread_id: thread, kind: "user_text", role: "user", body: json!({"text": "later activity"}), internal: false, source_uuid: None, ts: None }).await.unwrap();
+    let (_, v) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(v[0]["needs_you"], false);
+}
+
+#[tokio::test]
+async fn patch_sets_info_and_validates() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "info", "kind": "task"}))).await;
+    let id = t["id"].as_i64().unwrap();
+    let docs_name = env.state.config.docs_repos[0].file_name().unwrap().to_string_lossy().into_owned();
+    let page = format!("{docs_name}/topics/info.md");
+    let (s, v) = env.call("PATCH", &format!("/api/topics/{id}"), Some(json!({"goal": " ship it ", "notes": "# Notes\nbody", "doc_page": page}))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["goal"].as_str(), v["notes"].as_str(), v["doc_page"].as_str()), (Some("ship it"), Some("# Notes\nbody"), Some(page.as_str())));
+    let (_, v) = env.call("PATCH", &format!("/api/topics/{id}"), Some(json!({"goal": "other"}))).await;
+    assert_eq!((v["goal"].as_str(), v["doc_page"].as_str()), (Some("other"), Some(page.as_str())));
+    let (_, v) = env.call("PATCH", &format!("/api/topics/{id}"), Some(json!({"notes": ""}))).await;
+    assert!(v["notes"].is_null());
+    for body in [json!({"goal": "x".repeat(301)}), json!({"goal": "a\nb"}), json!({"notes": "n".repeat(20 * 1024 + 1)}), json!({"doc_page": "nope/topics/x.md"}), json!({"doc_page": format!("{docs_name}/topics/x.txt")})] {
+        let (s, _) = env.call("PATCH", &format!("/api/topics/{id}"), Some(body.clone())).await;
+        assert_eq!(s, 400, "{body}");
+    }
+    let (s, _) = env.call("PATCH", "/api/topics/999", Some(json!({"goal": "x"}))).await;
+    assert_eq!(s, 404);
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(list[0]["goal"], "other");
+}
+
+#[tokio::test]
+async fn bootstrap_of_a_started_worker_carries_the_topic_block() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "blocky", "kind": "task"}))).await;
+    let id = t["id"].as_i64().unwrap();
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    env.call("PATCH", &format!("/api/topics/{id}"), Some(json!({"goal": "reach the goal", "notes": "remember the milk"}))).await;
+    for n in 0..12 {
+        nier::services::items::create(&env.state, nier::db::items::NewItem { kind: "later".into(), text: format!("todo number {n}"), short: format!("todo number {n}"), topic_id: Some(id), allow_other: true, ..Default::default() }).await.unwrap();
+    }
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hello"}))).await;
+    env.wait_events(thread, 2).await;
+    let boot = env.engine.sent("nier-1")[0].clone();
+    assert!(boot.contains(&format!("## Topic\nblocky (id {id})")) && boot.contains("Goal: reach the goal") && boot.contains("remember the milk"));
+    assert!(boot.contains("12 in all, first 10") && boot.contains("todo number 9") && !boot.contains("todo number 10"));
+    assert!(boot.contains("Never write into in/"));
+}
+
+#[tokio::test]
+async fn migration_0008_backfills_current_folders_on_a_real_shaped_db() {
+    use sqlx::Executor;
+    let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    files.sort();
+    let (before, rest): (Vec<_>, Vec<_>) = files.into_iter().partition(|p| p.file_name().unwrap().to_string_lossy().as_ref() < "0008");
+    for f in &before {
+        pool.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(std::fs::read_to_string(f).unwrap()))).await.unwrap();
+    }
+    pool.execute("INSERT INTO topics (name, kind, folder, created, updated) VALUES ('one', 'task', '/home/x/claude/issues/one', 1, 1), ('two', 'area', '/home/x/claude/issues/two', 2, 2)").await.unwrap();
+    pool.execute("INSERT INTO threads (topic_id, title, created) VALUES (1, 'one', 1)").await.unwrap();
+    let m8 = rest.iter().find(|p| p.file_name().unwrap().to_string_lossy().starts_with("0008")).unwrap();
+    pool.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(std::fs::read_to_string(m8).unwrap()))).await.unwrap();
+    let rows: Vec<(i64, String, String)> = sqlx::query_as("SELECT topic_id, path, kind FROM topic_folders ORDER BY topic_id").fetch_all(&pool).await.unwrap();
+    assert_eq!(rows, vec![(1, "/home/x/claude/issues/one".to_string(), "current".to_string()), (2, "/home/x/claude/issues/two".to_string(), "current".to_string())]);
+    let (goal, private): (Option<String>, i64) = sqlx::query_as("SELECT goal, private FROM topics WHERE id = 1").fetch_one(&pool).await.unwrap();
+    assert_eq!((goal, private), (None, 0));
 }

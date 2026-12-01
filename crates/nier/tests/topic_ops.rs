@@ -55,7 +55,7 @@ async fn file_list_walks_folder_skips_hidden_and_respects_gitignore() {
     let env = common::env().await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let id = t["id"].as_i64().unwrap();
-    let folder = env.state.config.issues_dir.join("job");
+    let folder = env.topic_folder("job").await;
     std::fs::create_dir_all(folder.join("src")).unwrap();
     std::fs::create_dir_all(folder.join("node_modules/x")).unwrap();
     std::fs::create_dir_all(folder.join(".hidden")).unwrap();

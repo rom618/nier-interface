@@ -122,7 +122,9 @@ pub fn folder_input(state: &AppState, topic: &TopicRow) -> Value {
         "folder": topic.folder,
         "kind": topic.kind,
         "state": topic.state,
-        "readme": read_clip(&folder.join("README.md"), README_MAX),
+        "goal": topic.goal,
+        "doc_page": topic.doc_page,
+        "readme": topic.notes.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(|n| clip(n, README_MAX)).or_else(|| read_clip(&folder.join("README.md"), README_MAX)),
         "handoff": read_clip(&folder.join("HANDOFF.md"), HANDOFF_MAX),
         "handoff_files": handoff_names,
         "last_handoff": latest_handoff(&folder).map(|h| clip(&h.text, HANDOFF_MAX)),
@@ -132,7 +134,7 @@ pub fn folder_input(state: &AppState, topic: &TopicRow) -> Value {
 }
 
 pub async fn build_inputs(state: &AppState, dir: &Path, skip_topic: i64, only: Option<&std::collections::HashSet<i64>>) -> ServiceResult<usize> {
-    let inputs = dir.join("inputs");
+    let inputs = dir.join("tmp/inputs");
     std::fs::create_dir_all(&inputs).map_err(|e| ServiceError::Internal(format!("inputs dir: {e}")))?;
     let mut index = Vec::new();
     let mut all = topics_q::list_topics(&state.pool).await?;
@@ -141,10 +143,10 @@ pub async fn build_inputs(state: &AppState, dir: &Path, skip_topic: i64, only: O
         if topic.id == skip_topic || topic.state == "archived" || only.is_some_and(|o| !o.contains(&topic.id)) {
             continue;
         }
-        let slug = folder_slug(&topic.name);
+        let slug = Some(folder_slug(&topic.name)).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("topic-{}", topic.id));
         let value = folder_input(state, &topic);
         std::fs::write(inputs.join(format!("{slug}.json")), serde_json::to_string_pretty(&value).unwrap_or_default()).map_err(|e| ServiceError::Internal(e.to_string()))?;
-        index.push(json!({"name": topic.name, "file": format!("inputs/{slug}.json"), "kind": topic.kind}));
+        index.push(json!({"name": topic.name, "file": format!("tmp/inputs/{slug}.json"), "kind": topic.kind}));
     }
     std::fs::write(inputs.join("index.json"), serde_json::to_string_pretty(&index).unwrap_or_default()).map_err(|e| ServiceError::Internal(e.to_string()))?;
     Ok(index.len())
@@ -153,7 +155,7 @@ pub async fn build_inputs(state: &AppState, dir: &Path, skip_topic: i64, only: O
 pub fn prompt(count: usize) -> String {
     format!(
         "You sort the user's issue folders into Nier topics. Nothing is moved on disk: you only propose.\n\n\
-         Read inputs/index.json ({count} folders), then each inputs/<file> it lists. Each file holds the folder's README, HANDOFF, last handoff, the first user messages of its Claude Code sessions and the docs topic pages that name it.\n\n\
+         Read tmp/inputs/index.json ({count} folders), then each file it lists. Each file holds the topic's notes (its former README), HANDOFF, last handoff, the first user messages of its Claude Code sessions and the docs topic pages that name it.\n\n\
          For every folder decide ONE thing and report it with the tool mcp__nier__signal (load it with ToolSearch first), verb propose-sort, text = one line giving the reason, data = {{\"folder\": <name from the index>, \"action\": <action>, \"target\": <target>}}.\n\
          Actions:\n\
          - area: a recurring topic that never ends (dotfiles, a machine, an app); it holds threads.\n\
@@ -279,7 +281,6 @@ pub async fn apply(state: &AppState, topic: &TopicRow, action: &str, target: Opt
                 return Err(ServiceError::Conflict("a topic with that name exists".into()));
             }
             topics_q::rename(&state.pool, topic.id, &new_name, now).await?;
-            follow_up(state, topic.id, format!("Rename the folder {} to {} by hand (Nier left it where it is).", topic.folder, folder_slug(&new_name))).await?;
             Ok(format!("renamed to {new_name}"))
         }
         "thread_of" => {

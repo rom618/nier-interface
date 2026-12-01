@@ -35,7 +35,25 @@ pub struct TopicView {
     pub topic: q::TopicRow,
     pub last_line: Option<String>,
     pub threads: Vec<ThreadView>,
+    pub open_items: i64,
+    pub blocking_items: i64,
+    pub needs_you: bool,
+    pub started: bool,
+    pub last_activity: Option<i64>,
 }
+
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+pub struct InfoPatch {
+    pub goal: Option<String>,
+    pub notes: Option<String>,
+    pub doc_page: Option<String>,
+}
+
+pub const GOAL_MAX_CHARS: usize = 300;
+pub const NOTES_MAX_BYTES: usize = 20 * 1024;
+pub const STALE_ITEM_MS: i64 = 3 * 24 * 3600 * 1000;
+pub const BLOCK_ITEMS: i64 = 10;
+pub const BLOCK_NOTES_BYTES: usize = 1500;
 
 pub async fn thread_views(state: &AppState, rows: Vec<q::ThreadRow>) -> ServiceResult<Vec<ThreadView>> {
     let mut out = Vec::new();
@@ -75,10 +93,77 @@ pub fn folder_slug(name: &str) -> String {
     slug.trim_matches('-').to_string()
 }
 
+pub fn needs_you(blocking: i64, stale: i64) -> bool {
+    blocking > 0 || stale > 0
+}
+
 pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicView> {
     let last_line = q::last_line(&state.pool, topic.id).await?;
     let threads = thread_views(state, q::threads_of_topic(&state.pool, topic.id).await?).await?;
-    Ok(TopicView { topic, last_line, threads })
+    let last_activity = q::last_visible_activity(&state.pool, topic.id).await?;
+    let counts = q::item_counts(&state.pool, topic.id, now_ms() - STALE_ITEM_MS, last_activity).await?;
+    Ok(TopicView {
+        topic,
+        last_line,
+        threads,
+        open_items: counts.open,
+        blocking_items: counts.blocking,
+        needs_you: needs_you(counts.blocking, counts.stale),
+        started: last_activity.is_some(),
+        last_activity,
+    })
+}
+
+pub fn valid_doc_page(page: &str, repos: &[std::path::PathBuf]) -> bool {
+    let mut parts = page.split('/');
+    let (Some(repo), Some("topics")) = (parts.next(), parts.next()) else { return false };
+    let rest: Vec<&str> = parts.collect();
+    page.ends_with(".md")
+        && !rest.is_empty()
+        && rest.iter().all(|p| !p.is_empty() && *p != "..")
+        && repos.iter().any(|r| r.file_name().is_some_and(|n| n.to_string_lossy() == repo))
+}
+
+pub async fn set_info(state: &AppState, topic_id: i64, patch: InfoPatch) -> ServiceResult<TopicView> {
+    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let pick = |new: Option<String>, old: Option<String>| match new {
+        Some(v) if v.trim().is_empty() => None,
+        Some(v) => Some(v.trim().to_string()),
+        None => old,
+    };
+    let goal = pick(patch.goal, topic.goal.clone());
+    let notes = pick(patch.notes, topic.notes.clone());
+    let doc_page = pick(patch.doc_page, topic.doc_page.clone());
+    if goal.as_ref().is_some_and(|g| g.chars().count() > GOAL_MAX_CHARS || g.contains('\n')) {
+        return Err(ServiceError::BadRequest(format!("goal must be one line of at most {GOAL_MAX_CHARS} characters")));
+    }
+    if notes.as_ref().is_some_and(|n| n.len() > NOTES_MAX_BYTES) {
+        return Err(ServiceError::BadRequest("notes are over 20 KB".into()));
+    }
+    if doc_page.as_ref().is_some_and(|d| doc_page_changed(d, &topic) && !valid_doc_page(d, &state.config.docs_repos)) {
+        return Err(ServiceError::BadRequest("doc_page must be <repo>/topics/...md of a docs repo".into()));
+    }
+    q::set_info(&state.pool, topic_id, goal.as_deref(), notes.as_deref(), doc_page.as_deref(), now_ms()).await?;
+    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    view(state, topic).await
+}
+
+fn doc_page_changed(page: &str, topic: &q::TopicRow) -> bool {
+    topic.doc_page.as_deref() != Some(page)
+}
+
+pub async fn topic_block(state: &AppState, topic: &q::TopicRow) -> ServiceResult<crate::services::bootstrap::TopicBlock> {
+    let items = q::open_todo_items(&state.pool, topic.id, BLOCK_ITEMS).await?;
+    let open_total = q::open_todo_total(&state.pool, topic.id).await?;
+    Ok(crate::services::bootstrap::TopicBlock {
+        name: topic.name.clone(),
+        id: topic.id,
+        goal: topic.goal.clone(),
+        doc_page: topic.doc_page.clone(),
+        notes: topic.notes.clone(),
+        open_items: items.into_iter().map(|i| (i.id, i.short)).collect(),
+        open_total,
+    })
 }
 
 pub async fn list(state: &AppState) -> ServiceResult<Vec<TopicView>> {
@@ -109,38 +194,10 @@ pub async fn create(state: &AppState, name: &str, kind: TopicKind, parent_topic:
     if q::get_topic_by_name(&state.pool, &name).await?.is_some() {
         return Err(ServiceError::Conflict("topic exists".into()));
     }
-    let slug = folder_slug(&name);
-    if slug.is_empty() {
-        return Err(ServiceError::BadRequest("name has no usable characters".into()));
-    }
-    let folder = state.config.issues_dir.join(&slug);
-    std::fs::create_dir_all(&folder).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
-    let topic = q::insert_topic(&state.pool, &name, kind.as_str(), &folder.to_string_lossy(), now).await?;
+    let topic = q::create_in(&state.pool, &name, kind.as_str(), &state.config.topics_dir, now).await?;
+    crate::services::topic_files::ensure_layout(std::path::Path::new(&topic.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
     q::insert_thread(&state.pool, topic.id, None, &name, 0, now).await?;
     view(state, topic).await
-}
-
-pub async fn import_folders(state: &AppState) -> ServiceResult<usize> {
-    let dir = &state.config.issues_dir;
-    let Ok(entries) = std::fs::read_dir(dir) else { return Ok(0) };
-    let mut names: Vec<(String, std::path::PathBuf)> = entries
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().is_dir())
-        .filter_map(|e| e.file_name().to_str().map(|n| (n.to_string(), e.path())))
-        .collect();
-    names.sort();
-    let mut imported = 0;
-    for (name, path) in names {
-        let folder = path.to_string_lossy().to_string();
-        if q::topic_exists_by_folder(&state.pool, &folder).await? || q::get_topic_by_name(&state.pool, &name).await?.is_some() {
-            continue;
-        }
-        let now = now_ms();
-        let topic = q::insert_topic(&state.pool, &name, TopicKind::Task.as_str(), &folder, now).await?;
-        q::insert_thread(&state.pool, topic.id, None, &name, 0, now).await?;
-        imported += 1;
-    }
-    Ok(imported)
 }
 
 pub async fn set_thread_state(state: &AppState, thread_id: i64, new_state: &str) -> ServiceResult<q::ThreadRow> {
@@ -168,6 +225,23 @@ mod tests {
     fn slug_replaces_odd_characters() {
         assert_eq!(folder_slug("Dot Files / x"), "dot-files---x");
         assert_eq!(folder_slug("-cc_interface-"), "cc_interface");
+    }
+
+    #[test]
+    fn needs_you_rules() {
+        assert!(needs_you(1, 0));
+        assert!(needs_you(0, 2));
+        assert!(!needs_you(0, 0));
+    }
+
+    #[test]
+    fn doc_page_rules() {
+        let repos = vec![std::path::PathBuf::from("/opt/overseer"), std::path::PathBuf::from("/home/x/9s")];
+        assert!(valid_doc_page("9s/topics/nier-interface.md", &repos));
+        assert!(valid_doc_page("overseer/topics/a/index.md", &repos));
+        for bad in ["9s/topics/a.txt", "other/topics/a.md", "9s/notes/a.md", "9s/topics/../a.md", "9s/topics/.md/", "9s/topics", "topics/a.md", ""] {
+            assert!(!valid_doc_page(bad, &repos), "{bad}");
+        }
     }
 
     #[test]

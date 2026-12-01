@@ -7,7 +7,7 @@ async fn subagents_are_listed_and_browsable_read_only() {
     let t = env.new_thread("job").await;
     env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(t, 2).await;
-    let folder = env.state.config.issues_dir.join("job");
+    let folder = env.topic_folder("job").await;
     let proj = nier::engine::claude_code::transcript::project_dir(&env.state.config.claude_projects_dir, &folder);
     let sub = proj.join("session-nier-1/subagents");
     std::fs::create_dir_all(&sub).unwrap();

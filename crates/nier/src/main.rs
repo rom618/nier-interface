@@ -11,13 +11,12 @@ async fn main() -> anyhow::Result<()> {
     let command = std::env::args().nth(1).unwrap_or_default();
     match command.as_str() {
         "serve" => serve().await,
-        "import" => import().await,
         "mcp" => mcp().await,
         "hook" => hook().await,
         "sort" => sort().await,
         "dev" => dev().await,
         _ => {
-            eprintln!("usage: nier serve | import | mcp | hook permission");
+            eprintln!("usage: nier serve | mcp | hook permission");
             std::process::exit(2);
         }
     }
@@ -46,8 +45,6 @@ async fn build_state() -> anyhow::Result<AppState> {
 
 async fn serve() -> anyhow::Result<()> {
     let state = build_state().await?;
-    let imported = nier::services::topics::import_folders(&state).await?;
-    tracing::info!(imported, "issue folders imported");
     nier::services::workers::rebuild(&state).await?;
     nier::services::workers::spawn_sweeper(state.clone());
     nier::services::warming::spawn_warmer(state.clone());
@@ -74,13 +71,6 @@ async fn serve() -> anyhow::Result<()> {
         }
     });
     axum::serve(listener, nier::router(state)).await?;
-    Ok(())
-}
-
-async fn import() -> anyhow::Result<()> {
-    let state = build_state().await?;
-    let imported = nier::services::topics::import_folders(&state).await?;
-    println!("imported {imported} folders");
     Ok(())
 }
 

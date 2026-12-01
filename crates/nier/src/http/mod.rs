@@ -2,6 +2,7 @@ pub mod activity;
 pub mod auth;
 pub mod conversation;
 pub mod health;
+pub mod topic_files;
 pub mod topic_ops;
 pub mod topics;
 pub mod dev;

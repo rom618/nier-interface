@@ -87,7 +87,7 @@ async fn second_worker_for_a_thread_is_refused_and_reported() {
 async fn stale_handoff_is_reported_and_still_used() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
-    let hd = env.state.config.issues_dir.join("job/handoffs");
+    let hd = env.topic_folder("job").await.join("handoffs");
     std::fs::create_dir_all(&hd).unwrap();
     let file = std::fs::File::create(hd.join("old.md")).unwrap();
     std::io::Write::write_all(&mut &file, b"OLD HANDOFF").unwrap();

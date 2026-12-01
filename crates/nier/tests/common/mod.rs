@@ -27,7 +27,7 @@ pub async fn env_with(tune: impl FnOnce(&mut Config)) -> Env {
     let mut config = Config::for_dir(dir.path());
     tune(&mut config);
     let config = Arc::new(config);
-    std::fs::create_dir_all(&config.issues_dir).unwrap();
+    std::fs::create_dir_all(&config.topics_dir).unwrap();
     let pool = db::connect(&config.db_path).await.unwrap();
     let engine = Arc::new(FakeEngine::new());
     let sink = Arc::new(MemorySink::default());
@@ -61,6 +61,11 @@ impl Env {
         let status = res.status();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    pub async fn topic_folder(&self, name: &str) -> std::path::PathBuf {
+        let topic = nier::db::topics::get_topic_by_name(&self.state.pool, name).await.unwrap().unwrap();
+        std::path::PathBuf::from(topic.folder)
     }
 
     pub async fn new_thread(&self, name: &str) -> i64 {

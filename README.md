@@ -11,12 +11,12 @@ state: 9s `topics/nier-interface.md`. Stage 1 plan: `~/claude/issues/cc_interfac
   `$XDG_RUNTIME_DIR/nier/nier.sock`, data in `~/.local/share/nier/nier.db`.
 - `UPDATE_API_YAML=1 cargo test -p nier --test api_yaml` regenerates `api.yaml` (the client
   codes against it).
-- Subcommands: `nier serve`, `nier import`, `nier mcp` (stdio MCP server given to workers),
+- Subcommands: `nier serve`, `nier mcp` (stdio MCP server given to workers),
   `nier hook permission` (Claude Code `PermissionRequest` hook).
 
 ## Deploy
 
-`deploy/nier.service` is the user unit, installed on mikaela with `cargo build --release -p nier && systemctl --user link $PWD/deploy/nier.service && systemctl --user enable --now nier.service`; after a new build, `systemctl --user restart nier`. Data `~/.local/share/nier` is in the backup (dotfiles `backup/tiers.txt`, essential); Ciel app `nier` (rom). `KillMode=process` keeps the tmux workers alive when the service restarts; `nier serve` re-attaches them. Secrets stay outside: the Ciel DSN in `~/.config/nier/ciel-dsn`, the aether key in `~/.config/aether/key`, the client token in `~/.local/state/nier/client-token`.
+`deploy/nier.service` is the user unit, installed on mikaela with `cargo build --release -p nier && systemctl --user link $PWD/deploy/nier.service && systemctl --user enable --now nier.service`; after a new build, `systemctl --user restart nier`. Env: `NIER_TOPICS` (topic folders, default `~/.local/share/nier/topics`), `NIER_LEGACY_ISSUES` (old issue folders, default `~/claude/issues`, read only by migrate). Data `~/.local/share/nier` is in the backup (dotfiles `backup/tiers.txt`, essential); Ciel app `nier` (rom). `KillMode=process` keeps the tmux workers alive when the service restarts; `nier serve` re-attaches them. Secrets stay outside: the Ciel DSN in `~/.config/nier/ciel-dsn`, the aether key in `~/.config/aether/key`, the client token in `~/.local/state/nier/client-token`.
 
 ## Architecture
 
@@ -30,8 +30,10 @@ state: 9s `topics/nier-interface.md`. Stage 1 plan: `~/claude/issues/cc_interfac
   - `crates/nier/src/db/`: SQL only (sqlx, SQLite), migrations in `crates/nier/migrations/`.
   - `client/`: the desktop client; `frontend/`: web build later.
 - **Data**: `nier.db` (SQLite WAL) owns the conversation (events, FTS5 search), topics, threads,
-  workers, pending questions and permissions, sessions, bug fingerprints. Topic folders keep
-  handoffs and files.
+  workers, pending questions and permissions, sessions, bug fingerprints. Each topic has a folder
+  `<topics_dir>/<id>` (`in out work tmp pending handoffs`, layout owned by `services/topic_files.rs`);
+  `topics.goal/notes/doc_page` replace the folder README; `topic_folders` keeps every path a topic
+  ever had.
 - **Talks to**: `claude` workers in tmux sessions `nier-*` (transcripts under
   `~/.claude/projects`), Ciel (Sign in with Ciel, bug reports through the Sentry protocol).
 - **Runs on**: mikaela, user service `nier.service`.
@@ -40,6 +42,7 @@ state: 9s `topics/nier-interface.md`. Stage 1 plan: `~/claude/issues/cc_interfac
 
 - Layers: `sqlx` appears only under `src/db/` (test `tests/layers.rs` fails otherwise); handlers
   hold no SQL and no rules.
+- Topic folders are named by topic id and created by Nier only (`topics::create`); a rename moves nothing. Paths into a folder go through `topic_files::resolve` (no absolute, no `..`, no hidden first segment, no symlink leaving the folder); `in/` is written by the upload route only (the bootstrap tells the agent not to write there). Use cases: `docs/use-cases/topic-files.md`.
 - The conversation is never shown with internal events (bootstrap, handoff turns): `events.internal`.
 - Only a person answers pending items: a request with a worker token reaching `/api` is refused and
   reported as bug `AnswerFromWorker`. Same-user processes cannot be fully kept out; the nier guard

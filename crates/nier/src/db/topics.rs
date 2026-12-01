@@ -15,6 +15,32 @@ pub struct TopicRow {
     pub created: i64,
     pub updated: i64,
     pub model: Option<String>,
+    pub goal: Option<String>,
+    pub notes: Option<String>,
+    pub doc_page: Option<String>,
+    pub private: bool,
+}
+
+#[derive(Clone, Debug, Serialize, FromRow, ToSchema)]
+pub struct FolderRow {
+    pub id: i64,
+    pub topic_id: i64,
+    pub path: String,
+    pub kind: String,
+    pub moved_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, FromRow)]
+pub struct ItemCounts {
+    pub open: i64,
+    pub blocking: i64,
+    pub stale: i64,
+}
+
+#[derive(Clone, Debug, FromRow)]
+pub struct TodoItem {
+    pub id: i64,
+    pub short: String,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, ToSchema)]
@@ -30,7 +56,7 @@ pub struct ThreadRow {
 
 macro_rules! topic_select {
     ($tail:literal) => {
-        concat!("SELECT id, name, kind, state, folder, engine, perm_mode, created, updated, model FROM topics ", $tail)
+        concat!("SELECT id, name, kind, state, folder, engine, perm_mode, created, updated, model, goal, notes, doc_page, private FROM topics ", $tail)
     };
 }
 
@@ -41,16 +67,105 @@ macro_rules! thread_select {
 }
 
 pub async fn insert_topic(pool: &Pool, name: &str, kind: &str, folder: &str, now: i64) -> Result<TopicRow, DbError> {
+    let mut tx = pool.begin().await?;
     let id = sqlx::query("INSERT INTO topics (name, kind, folder, created, updated) VALUES (?, ?, ?, ?, ?)")
         .bind(name)
         .bind(kind)
         .bind(folder)
         .bind(now)
         .bind(now)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?
         .last_insert_rowid();
+    sqlx::query("INSERT INTO topic_folders (topic_id, path, kind) VALUES (?, ?, 'current')").bind(id).bind(folder).execute(&mut *tx).await?;
+    tx.commit().await?;
     get_topic(pool, id).await?.ok_or(DbError::RowNotFound)
+}
+
+pub async fn create_in(pool: &Pool, name: &str, kind: &str, topics_dir: &std::path::Path, now: i64) -> Result<TopicRow, DbError> {
+    let mut tx = pool.begin().await?;
+    let id = sqlx::query("INSERT INTO topics (name, kind, folder, created, updated) VALUES (?, ?, '', ?, ?)")
+        .bind(name)
+        .bind(kind)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?
+        .last_insert_rowid();
+    let folder = topics_dir.join(id.to_string()).to_string_lossy().into_owned();
+    sqlx::query("UPDATE topics SET folder = ? WHERE id = ?").bind(&folder).bind(id).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO topic_folders (topic_id, path, kind) VALUES (?, ?, 'current')").bind(id).bind(&folder).execute(&mut *tx).await?;
+    tx.commit().await?;
+    get_topic(pool, id).await?.ok_or(DbError::RowNotFound)
+}
+
+pub async fn set_info(pool: &Pool, id: i64, goal: Option<&str>, notes: Option<&str>, doc_page: Option<&str>, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE topics SET goal = ?, notes = ?, doc_page = ?, updated = ? WHERE id = ?").bind(goal).bind(notes).bind(doc_page).bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn set_folder(pool: &Pool, id: i64, path: &str, now: i64) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE topic_folders SET kind = 'legacy', moved_at = ? WHERE topic_id = ? AND kind = 'current' AND path <> ?").bind(now).bind(id).bind(path).execute(&mut *tx).await?;
+    let updated = sqlx::query("UPDATE topic_folders SET kind = 'current', moved_at = NULL WHERE path = ? AND topic_id = ?").bind(path).bind(id).execute(&mut *tx).await?.rows_affected();
+    if updated == 0 {
+        sqlx::query("INSERT INTO topic_folders (topic_id, path, kind) VALUES (?, ?, 'current')").bind(id).bind(path).execute(&mut *tx).await?;
+    }
+    sqlx::query("UPDATE topics SET folder = ?, updated = ? WHERE id = ?").bind(path).bind(now).bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn folders_of(pool: &Pool, topic_id: i64) -> Result<Vec<FolderRow>, DbError> {
+    sqlx::query_as("SELECT id, topic_id, path, kind, moved_at FROM topic_folders WHERE topic_id = ? ORDER BY id").bind(topic_id).fetch_all(pool).await
+}
+
+pub async fn insert_folder(pool: &Pool, topic_id: i64, path: &str, kind: &str, moved_at: Option<i64>) -> Result<(), DbError> {
+    sqlx::query("INSERT INTO topic_folders (topic_id, path, kind, moved_at) VALUES (?, ?, ?, ?)").bind(topic_id).bind(path).bind(kind).bind(moved_at).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn topic_by_folder_prefix(pool: &Pool, path: &str) -> Result<Option<TopicRow>, DbError> {
+    let id: Option<i64> = sqlx::query_scalar(
+        "SELECT topic_id FROM topic_folders WHERE ?1 = path OR substr(?1, 1, length(path) + 1) = path || '/' ORDER BY length(path) DESC LIMIT 1",
+    )
+    .bind(path)
+    .fetch_optional(pool)
+    .await?;
+    match id {
+        Some(id) => get_topic(pool, id).await,
+        None => Ok(None),
+    }
+}
+
+pub async fn last_visible_activity(pool: &Pool, topic_id: i64) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar(
+        "SELECT MAX(e.ts) FROM events e JOIN threads t ON t.id = e.thread_id WHERE t.topic_id = ? AND e.internal = 0 AND e.kind IN ('user_text', 'assistant_text', 'button')",
+    )
+    .bind(topic_id)
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn item_counts(pool: &Pool, topic_id: i64, stale_before: i64, last_activity: Option<i64>) -> Result<ItemCounts, DbError> {
+    sqlx::query_as(
+        "SELECT count(*) AS open, COALESCE(SUM(blocking), 0) AS blocking,
+                COALESCE(SUM(CASE WHEN blocking = 0 AND created < ?2 AND created > ?3 THEN 1 ELSE 0 END), 0) AS stale
+         FROM items WHERE topic_id = ?1 AND state = 'open'",
+    )
+    .bind(topic_id)
+    .bind(stale_before)
+    .bind(last_activity.unwrap_or(0))
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn open_todo_items(pool: &Pool, topic_id: i64, limit: i64) -> Result<Vec<TodoItem>, DbError> {
+    sqlx::query_as("SELECT id, short FROM items WHERE topic_id = ? AND state = 'open' AND kind IN ('later', 'check') ORDER BY id LIMIT ?").bind(topic_id).bind(limit).fetch_all(pool).await
+}
+
+pub async fn open_todo_total(pool: &Pool, topic_id: i64) -> Result<i64, DbError> {
+    sqlx::query_scalar("SELECT count(*) FROM items WHERE topic_id = ? AND state = 'open' AND kind IN ('later', 'check')").bind(topic_id).fetch_one(pool).await
 }
 
 pub async fn get_topic(pool: &Pool, id: i64) -> Result<Option<TopicRow>, DbError> {

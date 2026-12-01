@@ -5,7 +5,10 @@ pub struct Config {
     pub db_path: PathBuf,
     pub http_addr: String,
     pub socket_path: PathBuf,
-    pub issues_dir: PathBuf,
+    pub topics_dir: PathBuf,
+    pub legacy_issues_dir: PathBuf,
+    pub upload_max_bytes: u64,
+    pub raw_max_bytes: u64,
     pub client_token_path: PathBuf,
     pub claude_projects_dir: PathBuf,
     pub workers_dir: PathBuf,
@@ -49,7 +52,10 @@ impl Config {
             db_path: db_path.clone(),
             http_addr: std::env::var("NIER_HTTP").unwrap_or_else(|_| "127.0.0.1:7340".into()),
             socket_path: env_path("NIER_SOCKET", || runtime.join("nier/nier.sock")),
-            issues_dir: env_path("NIER_ISSUES", || home.join("claude/issues")),
+            topics_dir: env_path("NIER_TOPICS", || data.join("topics")),
+            legacy_issues_dir: env_path("NIER_LEGACY_ISSUES", || home.join("claude/issues")),
+            upload_max_bytes: 500 * 1024 * 1024,
+            raw_max_bytes: 50 * 1024 * 1024,
             client_token_path: env_path("NIER_CLIENT_TOKEN", || home.join(".local/state/nier/client-token")),
             claude_projects_dir: env_path("NIER_CLAUDE_PROJECTS", || home.join(".claude/projects")),
             workers_dir: env_path("NIER_WORKERS_DIR", || db_path.parent().map(|p| p.join("workers")).unwrap_or_else(|| data.join("workers"))),
@@ -80,7 +86,8 @@ impl Config {
         let mut c = Self::from_env();
         c.db_path = dir.join("nier.db");
         c.socket_path = dir.join("run/nier.sock");
-        c.issues_dir = dir.join("issues");
+        c.topics_dir = dir.join("topics");
+        c.legacy_issues_dir = dir.join("issues");
         c.client_token_path = dir.join("state/client-token");
         c.claude_projects_dir = dir.join("projects");
         c.workers_dir = dir.join("workers");

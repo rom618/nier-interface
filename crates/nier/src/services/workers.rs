@@ -224,7 +224,8 @@ async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> Service
         Some(h) => HandoffState::Present { text: h.text },
         None => HandoffState::Missing,
     };
-    let text = bootstrap::build(&handoff_state, &tail);
+    let block = crate::services::topics::topic_block(state, &topic).await?;
+    let text = bootstrap::build(&block, &handoff_state, &tail);
 
     let token = new_token();
     let now = now_ms();

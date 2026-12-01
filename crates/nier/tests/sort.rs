@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 async fn fixture() -> common::Env {
     let env = common::env().await;
-    let issues = env.state.config.issues_dir.clone();
+    let issues = env.state.config.legacy_issues_dir.clone();
     for name in ["alpha", "beta", "gamma", "dotfiles"] {
         std::fs::create_dir_all(issues.join(name)).unwrap();
     }
@@ -18,7 +18,7 @@ async fn fixture() -> common::Env {
     let proj = nier::engine::claude_code::transcript::project_dir(&env.state.config.claude_projects_dir, &issues.join("alpha"));
     std::fs::create_dir_all(&proj).unwrap();
     std::fs::write(proj.join("s1.jsonl"), format!("{}\n{}\n", json!({"type": "user", "uuid": "u", "message": {"content": "please build the widget"}}), json!({"type": "assistant", "uuid": "a", "message": {"id": "m", "content": [{"type": "text", "text": "ok"}]}}))).unwrap();
-    nier::services::topics::import_folders(&env.state).await.unwrap();
+    nier::services::migrate::import_folders(&env.state).await.unwrap();
     env
 }
 
@@ -50,13 +50,13 @@ async fn propose_builds_inputs_and_starts_one_opus_worker_in_a_scratch_topic() {
     let (_, topics) = env.call("GET", "/api/topics", None).await;
     let scratch = topics.as_array().unwrap().iter().find(|t| t["name"].as_str().unwrap().starts_with("sort-")).unwrap();
     let folder = std::path::PathBuf::from(scratch["folder"].as_str().unwrap());
-    let index: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("inputs/index.json")).unwrap()).unwrap();
+    let index: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("tmp/inputs/index.json")).unwrap()).unwrap();
     let names: Vec<_> = index.as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["alpha", "beta", "dotfiles", "gamma"]);
-    let alpha: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("inputs/alpha.json")).unwrap()).unwrap();
+    let alpha: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("tmp/inputs/alpha.json")).unwrap()).unwrap();
     assert!(alpha["readme"].as_str().unwrap().contains("builds the widget"));
     assert_eq!(alpha["first_user_messages"], json!(["please build the widget"]));
-    let beta: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("inputs/beta.json")).unwrap()).unwrap();
+    let beta: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("tmp/inputs/beta.json")).unwrap()).unwrap();
     assert_eq!(beta["handoff"], "next: ship beta");
     assert_eq!(beta["topic_pages"][0]["summary"], "the beta story");
     assert_eq!(env.engine.names().len(), 1);
@@ -135,8 +135,9 @@ async fn accepting_applies_kind_thread_move_archive_and_records_a_folder_follow_
     assert_eq!((s.as_u16(), v["target"].as_str()), (200, Some("widgets")));
     let (_, topics) = env.call("GET", "/api/topics", None).await;
     assert_eq!(topics.as_array().unwrap().iter().find(|t| t["id"] == alpha).unwrap()["name"], "widgets");
-    assert!(env.state.config.issues_dir.join("alpha").is_dir());
-    assert!(!env.state.config.issues_dir.join("widgets").exists());
+    assert_eq!(topics.as_array().unwrap().iter().find(|t| t["id"] == alpha).unwrap()["folder"], env.state.config.legacy_issues_dir.join("alpha").to_string_lossy().as_ref());
+    assert!(env.state.config.legacy_issues_dir.join("alpha").is_dir());
+    assert!(!env.state.config.legacy_issues_dir.join("widgets").exists());
     let (s, _) = env.call("POST", &format!("/api/sort/proposals/{}/accept", id_of("alpha")), None).await;
     assert_eq!(s, 409);
 }
