@@ -74,6 +74,7 @@ pub async fn set_topic_archived(state: &AppState, topic_id: i64, archived: bool)
             for t in q::threads_of_topic(&state.pool, topic_id).await? {
                 crate::services::workers::retire_thread(state, t.id).await;
             }
+            crate::services::retention::empty_tmp(std::path::Path::new(&topic.folder));
         }
     }
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;

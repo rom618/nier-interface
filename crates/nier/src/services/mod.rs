@@ -12,6 +12,7 @@ pub mod items;
 pub mod live;
 pub mod migrate;
 pub mod pending;
+pub mod retention;
 pub mod scripts;
 pub mod slots;
 pub mod subagents;

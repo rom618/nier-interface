@@ -53,6 +53,7 @@ async fn serve() -> anyhow::Result<()> {
     }
     nier::services::subagents::spawn_watcher(state.clone());
     nier::services::transcripts::spawn_scanner(state.clone());
+    nier::services::retention::spawn_daily(state.clone());
     let todo_state = state.clone();
     tokio::spawn(async move {
         loop {

@@ -43,9 +43,12 @@ Actor: rom through the client (person auth), unless noted.
   extension, inline, with `Content-Security-Policy: sandbox`; over `raw_max_bytes` 413.
 - UC-files-6 open on the host. Trigger: `POST .../folder/open {path}`. Main: `xdg-open` runs.
   Alternative: no `WAYLAND_DISPLAY` or `DISPLAY` 409; missing file 404.
-- UC-files-7 (retention step) a `tmp/` entry 31 days old is deleted, 29 days kept, a dry run
-  deletes nothing.
-- UC-files-8 (retention step) archiving a topic empties `tmp/` and keeps `in/` and `out/`.
+- UC-files-7 retention. Trigger: the daily task or `POST /api/upkeep/retention {dry_run=true}`.
+  Main: each top-level `tmp/` entry whose newest mtime (recursive) is over 30 days old is deleted
+  (31 days gone, 29 kept); a dry run lists `{topic_id, path, age_days}` and deletes nothing.
+  Symlinks are never followed and nothing outside `tmp/` is touched.
+- UC-files-8 archiving a topic empties `tmp/` at once and keeps `in/` and `out/`; the daily run
+  also empties `tmp/` of archived topics.
 - UC-files-9 (client step, e2e) dropping a file on the Files panel shows it in `in/`; an `out/`
   html file opens in a preview.
 - UC-files-10 topic info. Trigger: `PATCH /api/topics/{id} {goal?, notes?, doc_page?}`. Main:
