@@ -17,6 +17,23 @@ for (const theme of themes) {
       await shot(page, "chat");
     });
 
+    test("backend unreachable keeps the header inside the window", async ({ page }, info) => {
+      if (info.project.name === "desktop") await page.setViewportSize({ width: 2000, height: 1230 });
+      await page.route("**/api/**", (r) => r.abort());
+      await page.goto("/");
+      await expect(page.locator("#offline")).toBeVisible();
+      const box = await page.evaluate(() => ({
+        sw: document.documentElement.scrollWidth,
+        cw: document.documentElement.clientWidth,
+        brand: document.querySelector(".brand")!.getBoundingClientRect().left,
+        gear: document.querySelector("#gear")!.getBoundingClientRect().right,
+      }));
+      expect(box.sw).toBe(box.cw);
+      expect(box.brand).toBeGreaterThanOrEqual(16);
+      expect(box.cw - box.gear).toBeGreaterThanOrEqual(8);
+      await shot(page, "offline");
+    });
+
     test("stats", async ({ page }) => {
       await start(page);
       await page.locator("#statsBtn").click();

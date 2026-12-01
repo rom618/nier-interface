@@ -18,6 +18,16 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   to `http://127.0.0.1:7340` through the Tauri HTTP plugin (no CORS) and sends the token of
   `$XDG_STATE_HOME/nier/client-token` (default `~/.local/state/nier/client-token`, read by the
   `client_token` command) as the header `X-Nier-Client`.
+- Launcher entry (Hyprland and other desktops): after a build, `deploy/install-desktop.sh [debug|release]`
+  (default `debug`) links the binary to `~/.local/bin/nier-client`, the icons to
+  `~/.local/share/icons/hicolor/<size>/apps/nier.png` and writes `deploy/nier.desktop` (with the `Exec` path of the link filled in) to
+  `~/.local/share/applications/`. It is idempotent; rerun after the binary path changes. The
+  window class is the Tauri identifier `dev.wuling.nier` (`StartupWMClass`; check it with
+  `hyprctl clients -j` if the taskbar icon is missing). The icon source is
+  `src-tauri/icons/nier-icon.svg`; regenerate the set with `npx tauri icon src-tauri/icons/nier-icon.svg`
+  and delete the `android/`, `ios/`, `Square*` and `StoreLogo` files it adds.
+- Header: topic slots show one row (1 to 10); the second row (11 to 20) appears only when one of
+  those slots holds a topic.
 
 ## Architecture
 

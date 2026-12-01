@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Nier
+Comment=Desktop client for the Nier backend
+Exec=nier-client
+Icon=nier
+Terminal=false
+Categories=Utility;
+StartupWMClass=dev.wuling.nier
+StartupNotify=true

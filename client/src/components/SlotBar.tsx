@@ -18,11 +18,12 @@ export function SlotBar() {
 
   const unslotted = topics.filter((t) => t.state === "active" && !slots.includes(t.id)).length;
   const full = firstFree(slots) < 0;
+  const oneRow = slots.slice(10).every((x) => x === null);
   const nb = items.filter((t) => !t.closed && t.blocking && t.topic_id !== curTopic && !picks[t.id]).length;
 
   return (
     <div className="slotwrap" id="slotwrap">
-      <nav className="slotbar" id="slotbar" aria-label="Topic slots">
+      <nav className={`slotbar${oneRow ? " one" : ""}`} id="slotbar" aria-label="Topic slots">
         {slots.map((tid, i) => {
           const t = tid === null ? null : topics.find((x) => x.id === tid);
           if (!t) {
