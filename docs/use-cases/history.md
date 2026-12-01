@@ -1,0 +1,61 @@
+# History: earlier sessions of a topic
+
+## User stories
+
+- As rom, I want every Claude Code, pi and Codex session I ever ran in a topic's folder to show
+  under that topic as read-only "Earlier sessions", so that I find what was said without opening
+  old windows.
+- As rom, I want sessions started outside Nier linked by the folder they started in, even when the
+  topic's folder moved, so that history survives the folder migration.
+- As rom, I want empty, aborted and housekeeping sessions left out, so that the history is not
+  noise.
+- As rom, I want sessions that touch private paths never read into Nier, so that private data stays
+  out of the database.
+- As rom, I want history_search to find words said in earlier sessions, so that one search covers
+  everything.
+- As an agent, I want a scan that reports what it found and what is still unsorted, so that I can
+  sort the rest.
+
+## Rules in force
+
+- A transcript row is keyed by (engine, session id, agent id); the file path is only where the
+  file is now and is refreshed by each scan.
+- A session is linked by its start cwd: the longest known folder of a topic (old issue path, new
+  topic path, subfolders) wins; the legacy issues folder itself links to General.
+- The private paths file must exist: without it the scan refuses to run.
+- Only `linked` rows that Nier did not run itself (`origin = terminal`) are imported; imported
+  events never appear in the live conversation.
+- A file changed in the last 10 minutes waits for the next scan.
+
+## Use cases
+
+Actor for all: the scan task (every 10 minutes in `serve`) or a person calling
+`POST /api/transcripts/scan`. Precondition: the private paths file exists.
+
+- UC-history-1 Link by start folder. Trigger: scan. A Claude Code session whose first cwd is an old
+  issue folder. Result: its row is `linked` to the topic that owns that folder in `topic_folders`,
+  also after the topic's current folder changed (the old path is a `legacy` row).
+- UC-history-2 Start cwd wins. A session that started in a topic folder and later `cd`ed elsewhere
+  (a subfolder, another topic, a private path in later lines excepted) stays with the topic of its
+  start folder; a start cwd below a topic folder (`cc_interface/spike/work`) links to that topic.
+- UC-history-3 Incremental import. Main scenario: scan imports a linked terminal session once.
+  Alternatives: a second scan adds nothing (no duplicate events, dedupe by source uuid); lines
+  appended later import only the new lines (from `imported_offset`); a file modified less than 10
+  minutes ago is not imported yet. Failure: a half-written last line is left for the next scan.
+- UC-history-4 Auto-cull. Sessions with no user text or under 1 KB (`empty`), one user text and no
+  assistant text (`aborted`), first user text starting `[nier-internal]` or `[cache-keepalive]`
+  (`internal`) become `culled` with the reason and are not imported.
+- UC-history-5 Private. A session whose start cwd or any line contains a listed private path becomes
+  `private`: no `first_user`, no import, counted only. Failure: the private paths file is missing:
+  the scan answers an error and changes nothing.
+- UC-history-6 Other engines and subagents. pi sessions (first line `session` with `cwd`) and Codex
+  sessions (`session_meta.payload.cwd`) link by their cwd like Claude Code ones. A subagent
+  transcript row has the parent session's state and topic; it is private when its parent is.
+- UC-history-7 Search versus live. The live conversation route never returns imported events;
+  `GET /api/search` finds their text.
+- UC-history-8 (e2e, client step) The topic view folds "Earlier sessions"; opening one shows its
+  messages read-only.
+- UC-history-9 Jobs. A session whose start cwd is inside a folder holding `.job` becomes `job` and is
+  never read into events.
+- UC-history-10 Unsorted. A session with no matching folder stays `unsorted`; the scan report counts
+  the groups so the sort can propose a topic.
