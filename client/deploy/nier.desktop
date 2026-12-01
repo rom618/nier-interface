@@ -6,5 +6,5 @@ Exec=nier-client
 Icon=nier
 Terminal=false
 Categories=Utility;
-StartupWMClass=dev.wuling.nier
+StartupWMClass=nier-client
 StartupNotify=true

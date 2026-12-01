@@ -30,8 +30,8 @@ for size in 32 64 128 256 512; do
   echo "linked $dest/nier.png"
 done
 
-entry="$HOME/.local/share/applications/nier.desktop"
-rm -f "$entry"
+entry="$HOME/.local/share/applications/nier-client.desktop"
+rm -f "$entry" "$HOME/.local/share/applications/nier.desktop"
 while IFS= read -r line; do
   case "$line" in
     Exec=*) printf 'Exec=%s\n' "$HOME/.local/bin/nier-client" ;;
