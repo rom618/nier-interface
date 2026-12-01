@@ -38,6 +38,13 @@ export function adaptTopic(v: TopicView): Topic {
     folder: v.folder,
     engine: v.engine,
     perm_mode: PERM_MODES.includes(v.perm_mode as PermMode) ? (v.perm_mode as PermMode) : "auto",
+    goal: v.goal ?? "",
+    doc_page: v.doc_page ?? "",
+    notes: v.notes ?? "",
+    open_items: v.open_items ?? 0,
+    needs_you: v.needs_you ?? false,
+    started: v.started ?? true,
+    last_activity: v.last_activity ?? v.updated ?? 0,
     threads: v.threads.map((t) => adaptThread(t, v.last_line ?? "")),
   };
 }

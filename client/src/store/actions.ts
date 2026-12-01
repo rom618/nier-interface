@@ -4,6 +4,7 @@ import * as pr from "../api/pending-routes";
 import { openStream } from "../api/stream";
 import type {
   ConversationEvent,
+  InfoPatch,
   ItemAnswerIn,
   SlotsView,
   Item,
@@ -38,7 +39,7 @@ import { firstFree, moveToFree, normalize, normalizePinned, swap, unpin } from "
 import { defaultThread, findThread, workerTurnUpdate } from "../logic/threads";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
 import { blockersOf, currentThread, currentTopicId } from "./selectors";
-import { type Modal, type ThemeChoice, getState, loadLocal, saveLocal, set } from "./store";
+import { type Modal, type SideTab, type ThemeChoice, getState, loadLocal, saveLocal, set } from "./store";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 let localId = -1;
@@ -147,6 +148,10 @@ async function loadThread(id: number, force = false) {
   api
     .getActivity(id)
     .then((a) => set((st) => ({ activity: { ...st.activity, [id]: a && a.running ? a : null } })))
+    .catch(() => undefined);
+  api
+    .threadHistory(id)
+    .then((h) => set((st) => ({ history: { ...st.history, [id]: h } })))
     .catch(() => undefined);
   api
     .listSubAgents(id)
@@ -523,7 +528,32 @@ export function openAgents(key?: string) {
     set({ agSel: key, agPhone: false });
     return;
   }
-  set({ agMode: "open", agPhone: true });
+  set({ agMode: "open", agPhone: true, sideTab: "agents" });
+}
+
+export function showSide(tab: SideTab) {
+  const s = getState();
+  const mobile = window.matchMedia("(max-width:767px)").matches;
+  const open = mobile ? s.agPhone : s.agMode === "open" || (s.agMode === "auto" && (s.current === null ? 0 : (s.subagents[s.current] ?? []).length) > 0);
+  if (open && s.sideTab === tab && s.agSel === null) {
+    set(mobile ? { agPhone: false } : { agMode: "closed" });
+    return;
+  }
+  set(mobile ? { sideTab: tab, agPhone: true, agSel: null } : { sideTab: tab, agMode: "open", agSel: null });
+}
+
+export function openTopicInfo() {
+  set({ modal: "info" });
+}
+
+export async function saveTopicInfo(topic: number, patch: InfoPatch): Promise<string | null> {
+  try {
+    const t = await api.patchTopic(topic, patch);
+    set((st) => ({ topics: st.topics.map((x) => (x.id === topic ? { ...x, goal: t.goal, doc_page: t.doc_page, notes: t.notes } : x)) }));
+    return null;
+  } catch (e) {
+    return fail(e);
+  }
 }
 
 export function setTheme(t: ThemeChoice) {

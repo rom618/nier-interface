@@ -3,6 +3,7 @@ import type { Item } from "../api/types";
 import { ageStr, minutesSince } from "../logic/format";
 import { letterKeys } from "../logic/keys";
 import { pickText, rowChoices } from "../logic/outbox";
+import { sourceLabel } from "../logic/topics";
 import { dismissItem, pickItem, runScript, toggleOpenItem, unpick } from "../store/actions";
 import { set, useStore } from "../store/store";
 import { Chev, LinkBtn } from "./Primitives";
@@ -78,10 +79,16 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
               )}
             </span>
             {item.topic_closed && <span className="tag">topic closed</span>}
+            {open && item.source && (
+              <span className="tag from" title={`${item.source.file}:${item.source.line}`}>
+                from {sourceLabel(item.source.file)}
+              </span>
+            )}
             {open && !item.run && !item.topic_closed && short && (
               <span className="ra">
                 {item.kind !== "later" && <LinkBtn onClick={toggleNote}>note</LinkBtn>}
                 <Choices item={item} onPick={commit} />
+                {item.kind === "later" && <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>Dismiss</LinkBtn>}
               </span>
             )}
             <span className={`age${since >= 1440 ? " old" : ""}`} title={`waiting ${ageStr(since)}`}>
@@ -122,6 +129,7 @@ function Controls({ item, short, note, toggleNote, commit }: { item: Item; short
         <div className="acts end">
           {item.kind !== "later" && <LinkBtn onClick={toggleNote}>note</LinkBtn>}
           <Choices item={item} onPick={commit} />
+          {item.kind === "later" && <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>Dismiss</LinkBtn>}
         </div>
         {note}
       </div>

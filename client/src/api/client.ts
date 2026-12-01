@@ -1,7 +1,18 @@
+import { normalizeBase } from "../logic/base";
 import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
 import type {
+  AcceptAllLine,
+  AppliedView,
   ConversationEvent,
+  FileEntry,
+  FolderDir,
   HealthOut,
+  HistoryEntry,
+  InfoPatch,
+  RunRow,
+  Saved,
+  UndoOut,
+  WriteRow,
   Activity,
   Item,
   ItemAnswerIn,
@@ -24,8 +35,6 @@ import type {
   WorkerSnapshot,
 } from "./types";
 
-export const DESKTOP_BASE = "http://127.0.0.1:7340";
-
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -36,7 +45,24 @@ export class ApiError extends Error {
 
 export const isDesktop = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-export const apiBase = () => (isDesktop() ? DESKTOP_BASE : "");
+let base = "";
+let basePromise: Promise<string> | null = null;
+
+export function resolveBase(): Promise<string> {
+  basePromise ??= (async () => {
+    if (!isDesktop()) return "";
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      base = normalizeBase(await invoke<string>("client_http"));
+    } catch {
+      base = normalizeBase(null);
+    }
+    return base;
+  })();
+  return basePromise;
+}
+
+export const apiBase = () => base;
 
 type Fetch = typeof fetch;
 let cachedFetch: Fetch | null = null;
@@ -71,8 +97,19 @@ export async function authHeaders(): Promise<Record<string, string>> {
 
 export async function rawFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const f = await transport();
+  await resolveBase();
   const headers = { ...(await authHeaders()), ...((init.headers as Record<string, string>) ?? {}) };
   return f(apiBase() + path, { ...init, headers, credentials: "include" });
+}
+
+function errorText(raw: string): string {
+  try {
+    const v = JSON.parse(raw) as { error?: unknown; hint?: unknown };
+    if (typeof v.error === "string") return typeof v.hint === "string" && v.hint ? `${v.error} (${v.hint})` : v.error;
+  } catch {
+    return raw;
+  }
+  return raw;
 }
 
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -86,7 +123,7 @@ export async function request<T>(method: string, path: string, body?: unknown): 
   if (!res.ok) {
     let msg = res.statusText;
     try {
-      msg = (await res.text()) || msg;
+      msg = errorText(await res.text()) || msg;
     } catch {
       msg = res.statusText;
     }
@@ -177,3 +214,45 @@ export const proposeSort = () => request<{ id: number; state: string }>("POST", 
 export const archiveTopic = async (topic: number): Promise<Topic> => adaptTopic(await request<TopicView>("POST", `/api/topics/${topic}/archive`));
 
 export const unarchiveTopic = async (topic: number): Promise<Topic> => adaptTopic(await request<TopicView>("POST", `/api/topics/${topic}/unarchive`));
+
+export const listFolder = (topic: number, dir: FolderDir) => request<FileEntry[]>("GET", `/api/topics/${topic}/folder?dir=${dir}`);
+
+export async function uploadFile(topic: number, name: string, data: ArrayBuffer, replace: boolean): Promise<Saved> {
+  const res = await rawFetch(`/api/topics/${topic}/folder/in/${encodeURIComponent(name)}?replace=${replace}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: data,
+  });
+  if (!res.ok) throw new ApiError(res.status, errorText(await res.text()) || res.statusText);
+  return (await res.json()) as Saved;
+}
+
+export const openFolderFile = (topic: number, path: string) => request<{ opened: boolean }>("POST", `/api/topics/${topic}/folder/open`, { path });
+
+export async function fetchRaw(topic: number, path: string): Promise<Blob> {
+  const res = await rawFetch(`/api/topics/${topic}/folder/raw?path=${encodeURIComponent(path)}`);
+  if (!res.ok) throw new ApiError(res.status, errorText(await res.text()) || res.statusText);
+  return res.blob();
+}
+
+export const patchTopic = async (topic: number, body: InfoPatch): Promise<Topic> => adaptTopic(await request<TopicView>("PATCH", `/api/topics/${topic}`, body));
+
+export const threadHistory = (thread: number) => request<HistoryEntry[]>("GET", `/api/threads/${thread}/history`);
+
+export async function transcriptEvents(id: number, after?: number, limit = 200): Promise<ConversationEvent[]> {
+  const q = new URLSearchParams({ limit: String(limit) });
+  if (after !== undefined) q.set("after", String(after));
+  const raw = await request<RawEvent[]>("GET", `/api/transcripts/${id}/events?${q}`);
+  return raw.flatMap((e) => adaptEvent(e) ?? []);
+}
+
+export const proposeSessions = () => request<RunRow>("POST", "/api/sort/sessions/propose");
+
+export const acceptAll = (dry_run: boolean, run_id?: number) =>
+  request<AcceptAllLine[]>("POST", "/api/sort/accept-all", run_id === undefined ? { dry_run } : { dry_run, run_id });
+
+export const listApplied = (limit = 100) => request<AppliedView[]>("GET", `/api/sort/applied?limit=${limit}`);
+
+export const undoApplied = (id: number, dry_run: boolean) => request<UndoOut>("POST", `/api/sort/applied/${id}/undo`, { dry_run });
+
+export const listAgentWrites = (limit = 100) => request<WriteRow[]>("GET", `/api/agent-writes?limit=${limit}`);

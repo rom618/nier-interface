@@ -1,9 +1,9 @@
 import { setEngine } from "../api/client";
 import { flat } from "../logic/threads";
-import { openThread, setRail, toggleArchive, togglePause, toggleDone } from "../store/actions";
+import { openThread, openTopicInfo, setRail, showSide, toggleArchive, togglePause, toggleDone } from "../store/actions";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
 import { set, useStore } from "../store/store";
-import { IconAgent, IconCheck, IconChevDown, IconLeft, IconMore, IconTodo } from "./Icon";
+import { IconAgent, IconCheck, IconChevDown, IconFiles, IconLeft, IconMore, IconTodo } from "./Icon";
 import { LaterChip } from "./LaterList";
 import { Chip, IconBtn, Ind, MenuWrap } from "./Primitives";
 import { useAgentsOpen } from "./AgentColumn";
@@ -22,6 +22,7 @@ export function ChatHead() {
   const agOpen = useAgentsOpen();
   const picks = useStore((s) => s.picks);
   const workers = useStore((s) => s.workers);
+  const sideTab = useStore((s) => s.sideTab);
   if (!cur) return <div className="chead" />;
   const { thread, topic } = cur;
   const archived = topic.state === "archived";
@@ -41,12 +42,12 @@ export function ChatHead() {
       </IconBtn>
       <Chip
         id="agChip"
-        pressed={agOpen}
+        pressed={agOpen && sideTab === "agents"}
         hidden={!(agents.length > 0 || agOpen)}
         onClick={() =>
           set(() => {
             const mobile = window.matchMedia("(max-width:767px)").matches;
-            return mobile ? { agPhone: !agOpen, agSel: null } : { agMode: agOpen ? "closed" : "open", agSel: null };
+            return mobile ? { agPhone: !agOpen, agSel: null, sideTab: "agents" as const } : { agMode: agOpen ? "closed" : "open", agSel: null, sideTab: "agents" as const };
           })
         }
       >
@@ -109,6 +110,10 @@ export function ChatHead() {
           </>
         )}
       </div>
+      <Chip id="filesChip" pressed={agOpen && sideTab === "files"} onClick={() => showSide("files")}>
+        <IconFiles />
+        <span className="cl">files</span>
+      </Chip>
       <LaterChip />
       <Chip id="todoBtn" aria-label="Other topics" pressed={rail} hidden={!others.length} className="cnt" onClick={() => setRail(!rail)}>
         <IconTodo />
@@ -130,6 +135,16 @@ export function ChatHead() {
       >
         {(close) => (
           <>
+            <button
+              id="topicInfo"
+              role="menuitem"
+              onClick={() => {
+                close();
+                openTopicInfo();
+              }}
+            >
+              Topic info
+            </button>
             <button
               id="pause"
               role="menuitem"

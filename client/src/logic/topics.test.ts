@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import type { Item, Topic } from "../api/types";
+import { filterNeeds, openCount, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
+
+const t = (id: number, last: number, started = true): Topic => ({
+  id,
+  name: `t${id}`,
+  kind: "area",
+  state: "active",
+  folder: "",
+  engine: "claude-code",
+  perm_mode: "auto",
+  goal: "",
+  doc_page: "",
+  notes: "",
+  open_items: 0,
+  needs_you: false,
+  started,
+  last_activity: last,
+  threads: [],
+});
+const item = (id: number, topic: number, blocking: boolean, closed = false): Item => ({
+  id,
+  kind: blocking ? "question" : "later",
+  text: "",
+  short: "",
+  topic_id: topic,
+  thread_id: 0,
+  blocking,
+  created: 0,
+  closed: closed ? { line: "", fail: false, blocking, log: [] } : null,
+});
+
+describe("topic list", () => {
+  const items = [item(1, 2, true), item(2, 2, false), item(3, 3, false), item(4, 1, true, true)];
+  it("counts open items per topic", () => {
+    expect(openCount(t(2, 0), items)).toBe(2);
+    expect(openCount(t(1, 0), items)).toBe(0);
+  });
+  it("sorts needs you first, then last activity", () => {
+    expect(sortTopics([t(1, 900), t(2, 100), t(3, 500)], items).map((x) => x.id)).toEqual([2, 1, 3]);
+  });
+  it("filters to the topics that need you", () => {
+    expect(filterNeeds([t(1, 1), t(2, 1), t(3, 1)], items, true).map((x) => x.id)).toEqual([2]);
+    expect(filterNeeds([t(1, 1), t(2, 1)], items, false)).toHaveLength(2);
+  });
+  it("labels a topic with no session yet", () => {
+    expect(topicLabel(t(1, 0, false))).toBe("not started");
+    expect(topicLabel(t(1, 0))).toBeNull();
+  });
+  it("names the page an imported item came from", () => {
+    expect(sourceLabel("topics/nier-interface.md")).toBe("nier-interface");
+    expect(sourceLabel("TODO.md")).toBe("TODO");
+    expect(sourceLabel("notes")).toBe("notes");
+  });
+  it("splits the per-topic list into later and checks", () => {
+    const g = todoGroups([item(1, 1, false), { ...item(2, 1, false), kind: "check" }, { ...item(3, 1, false), kind: "decision" }]);
+    expect(g.map((x) => [x.label, x.items.length])).toEqual([["Later", 2], ["Checks", 1]]);
+    expect(todoGroups([])).toEqual([]);
+  });
+});

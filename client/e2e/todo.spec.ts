@@ -1,0 +1,57 @@
+import { expect, test } from "@playwright/test";
+import { start } from "./helpers";
+
+const rows = (page: import("@playwright/test").Page) => page.locator("#swres .swopen[data-open]");
+
+test.describe("topic list as the macro TODO list", () => {
+  test("UC-todo-8: rows show the open item count, amber when something blocks you", async ({ page }) => {
+    await start(page);
+    await page.locator("#swBtn").click();
+    const roberta = page.locator('.swopen[data-open="roberta"] .swc');
+    await expect(roberta).toHaveText("9");
+    await expect(roberta).toHaveClass(/amb/);
+    const camille = page.locator('.swopen[data-open="camille"] .swc');
+    await expect(camille).toHaveText("1");
+    await expect(camille).not.toHaveClass(/amb/);
+    await expect(page.locator('.swopen[data-open="mephisto"] .swc')).toHaveText("1");
+    await expect(page.locator('.swopen[data-open="kuro"] .swc')).toHaveCount(0);
+  });
+
+  test("UC-todo-8: needs you comes first, then last activity", async ({ page }) => {
+    await start(page);
+    await page.locator("#swBtn").click();
+    const first = await rows(page).evaluateAll((els) => els.slice(0, 3).map((e) => e.getAttribute("data-open")));
+    expect(first).toEqual(["ciel", "roberta", "jetson"]);
+  });
+
+  test("UC-todo-8: the Needs you filter keeps only topics that wait for you", async ({ page }) => {
+    await start(page);
+    await page.locator("#swBtn").click();
+    await page.locator("#swNeeds").click();
+    await expect(page.locator("#swNeeds")).toHaveAttribute("aria-pressed", "true");
+    const names = await rows(page).evaluateAll((els) => els.map((e) => e.getAttribute("data-open")));
+    expect(names).toEqual(["ciel", "roberta", "jetson"]);
+    await page.locator("#swNeeds").click();
+    expect(await rows(page).count()).toBeGreaterThan(3);
+  });
+
+  test("UC-todo-8: a topic with no session yet is labelled not started", async ({ page }) => {
+    await start(page);
+    await page.locator("#swBtn").click();
+    await expect(page.locator('.swopen[data-open="apartment"]')).toContainText("not started");
+    await expect(page.locator('.swopen[data-open="roberta"]')).not.toContainText("not started");
+  });
+
+  test("UC-todo-8: the per-topic list groups Later and Checks, shows the source page, and dismisses", async ({ page }) => {
+    await start(page);
+    await page.locator("#laterChip").click();
+    const pop = page.locator(".laterpop");
+    await expect(pop.locator('[data-group="Later"]')).toBeVisible();
+    await expect(pop.locator('[data-group="Checks"]')).toContainText("Open the Backups page on the phone");
+    const li = pop.locator('.ri[data-id="4"]');
+    await li.locator(".rr").click();
+    await expect(li.locator(".from")).toHaveText("from roberta");
+    await li.locator('[data-act="dismiss"]').click();
+    await expect(pop.locator('.ri[data-id="4"]')).toHaveCount(0);
+  });
+});

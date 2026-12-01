@@ -1,0 +1,43 @@
+import type { Item, Topic } from "../api/types";
+import { topicState } from "./threads";
+
+export function openCount(topic: Topic, items: Item[]): number {
+  return items.filter((i) => i.topic_id === topic.id && !i.closed).length;
+}
+
+export function needsYou(topic: Topic, items: Item[]): boolean {
+  return topicState(topic, items).needs;
+}
+
+export function sortTopics(list: Topic[], items: Item[]): Topic[] {
+  return list.slice().sort((a, b) => {
+    const na = needsYou(a, items);
+    const nb = needsYou(b, items);
+    if (na !== nb) return na ? -1 : 1;
+    if (a.last_activity !== b.last_activity) return b.last_activity - a.last_activity;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+export function filterNeeds(list: Topic[], items: Item[], on: boolean): Topic[] {
+  return on ? list.filter((t) => needsYou(t, items)) : list;
+}
+
+export function topicLabel(topic: Topic): string | null {
+  return topic.started ? null : "not started";
+}
+
+export function sourceLabel(file: string): string {
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
+export function todoGroups(list: Item[]): { label: string; items: Item[] }[] {
+  const checks = list.filter((i) => i.kind === "check");
+  const later = list.filter((i) => i.kind !== "check");
+  return [
+    { label: "Later", items: later },
+    { label: "Checks", items: checks },
+  ].filter((g) => g.items.length);
+}

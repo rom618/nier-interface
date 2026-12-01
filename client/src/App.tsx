@@ -7,6 +7,7 @@ import { HistorySearch, Rewind, Tasks } from "./components/SmallModals";
 import { Sort } from "./components/Sort";
 import { Stats } from "./components/Stats";
 import { Switcher } from "./components/Switcher";
+import { TopicInfo } from "./components/TopicInfo";
 import { Triage } from "./components/Triage";
 import { UsageStrip } from "./components/UsageMeter";
 import { useMobile } from "./components/Primitives";
@@ -56,6 +57,7 @@ export function App() {
       {modal === "history" && <HistorySearch />}
       {modal === "rewind" && <Rewind />}
       {modal === "tasks" && <Tasks />}
+      {modal === "info" && <TopicInfo />}
       <div className={`toast${toast ? " show" : ""}`} id="toast" role="status">
         <span id="toastT">{toast?.text}</span>
         <button id="toastGo" onClick={() => setRail(true)}>

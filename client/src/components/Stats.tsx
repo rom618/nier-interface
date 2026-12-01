@@ -1,7 +1,11 @@
-import { useState } from "react";
-import type { StatsAccount } from "../api/types";
+import { useCallback, useEffect, useState } from "react";
+import { listAgentWrites, listApplied } from "../api/client";
+import type { StatsAccount, WriteRow } from "../api/types";
 import { scaleVar } from "../logic/format";
+import { undoneIds, whenLabel, writeFailed, writeUndoId } from "../logic/sort";
+import { refresh } from "../store/actions";
 import { useStore } from "../store/store";
+import { UndoControl } from "./Undo";
 
 export function statsMath(a: StatsAccount) {
   const rate = a.price_eur / ((100 * a.days) / 7);
@@ -12,6 +16,54 @@ export function statsMath(a: StatsAccount) {
   const used = capacity + a.bonus - a.unused;
   const net = (a.bonus - a.unused) * rate;
   return { rate, eur, nierPts, warm, capacity, used, net };
+}
+
+export function AgentWrites() {
+  const [rows, setRows] = useState<WriteRow[] | null>(null);
+  const [undone, setUndone] = useState<Set<number>>(new Set());
+  const [error, setError] = useState("");
+  const load = useCallback(() => {
+    Promise.all([listAgentWrites(), listApplied(500).catch(() => [])])
+      .then(([w, a]) => {
+        setRows(w);
+        setUndone(undoneIds(a));
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  }, []);
+  useEffect(load, [load]);
+  const now = Date.now();
+  return (
+    <div id="agentWrites">
+      <div className="sech">
+        <h3>Agent writes</h3>
+      </div>
+      {error && <p className="note bad">{error}</p>}
+      {rows && !rows.length && <p className="note">No agent has changed anything.</p>}
+      {rows?.map((w) => {
+        const undo = writeUndoId(w, undone);
+        return (
+          <div className="sortr agw" key={w.id} data-write={w.id}>
+            <div className="sl1">
+              <span className="age">{whenLabel(w.ts, now)}</span>
+              <span className="tag">{w.key_name}</span>
+              <span className="tag">{w.route}</span>
+              {writeFailed(w) && <span className="tag bad">{w.status}</span>}
+            </div>
+            <div className="why">{w.summary}</div>
+            {undo !== null && (
+              <UndoControl
+                id={undo}
+                onDone={() => {
+                  load();
+                  void refresh();
+                }}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export function Stats() {
@@ -26,6 +78,7 @@ export function Stats() {
             <h2>Stats</h2>
           </div>
           <p className="note">No usage data yet.</p>
+          <AgentWrites />
         </div>
       </section>
     );
@@ -147,6 +200,7 @@ export function Stats() {
           </div>
         </details>
         <p className="note">1 point = 1% of an account's weekly limit. Per-topic points are estimates.</p>
+        <AgentWrites />
       </div>
     </section>
   );

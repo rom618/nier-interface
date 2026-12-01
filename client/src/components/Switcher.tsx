@@ -3,9 +3,10 @@ import type { Topic } from "../api/types";
 import { fuzzy } from "../logic/keys";
 import { firstFree, slotOf } from "../logic/slots";
 import { type Group, flat, groupOf, markOf, topicState } from "../logic/threads";
+import { openCount, sortTopics, topicLabel } from "../logic/topics";
 import { moveTopic, openTopic, pinTopic, setModal, showSort, unpinSlot } from "../store/actions";
 import { useStore } from "../store/store";
-import { Ind, Modal } from "./Primitives";
+import { Chip, Ind, Modal } from "./Primitives";
 
 const LABELS: Record<Group, string> = {
   needs: "Needs you",
@@ -30,28 +31,30 @@ export function Switcher() {
   const needsOnly = useStore((s) => s.switcherNeeds);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
+  const [onlyNeeds, setOnlyNeeds] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
 
   const query = q.trim().toLowerCase();
   const free = firstFree(slots);
   const { groups, rows } = useMemo(() => {
-    const order: Group[] = needsOnly && !query ? ["needs"] : ["needs", "working", "recent", "paused", "done", "archive"];
+    const order: Group[] = (needsOnly || onlyNeeds) && !query ? ["needs"] : ["needs", "working", "recent", "paused", "done", "archive"];
     const rows: Topic[] = [];
     const groups = order.flatMap((g) => {
       const list = topics.filter((t) => {
         if (groupOf(t, items) !== g) return false;
         if (g === "archive" && !query) return false;
-        if (needsOnly && !query && slots.includes(t.id)) return false;
+        if (needsOnly && !onlyNeeds && !query && slots.includes(t.id)) return false;
         return !query || score(query, t) !== null;
       });
       if (query) list.sort((a, b) => score(query, a)! - score(query, b)!);
+      else list.splice(0, list.length, ...sortTopics(list, items));
       if (!list.length) return [];
       rows.push(...list);
       return [{ g, list }];
     });
     return { groups, rows };
-  }, [topics, items, slots, needsOnly, query]);
+  }, [topics, items, slots, needsOnly, onlyNeeds, query]);
 
   const close = () => setModal(null);
   const open = (t: Topic) => {
@@ -84,20 +87,33 @@ export function Switcher() {
             if (e.key === "Enter" && rows[sel]) open(rows[sel]);
           }}
         />
+        <div className="swfilter">
+          <Chip id="swNeeds" pressed={onlyNeeds} onClick={() => { setOnlyNeeds(!onlyNeeds); setSel(0); }}>
+            Needs you
+          </Chip>
+        </div>
         <div className="swres" id="swres">
           {groups.map(({ g, list }) => (
             <div key={g}>
-              {!(needsOnly && !query) && <div className="swg">{LABELS[g]}</div>}
+              {!((needsOnly || onlyNeeds) && !query) && <div className="swg">{LABELS[g]}</div>}
               {list.map((t) => {
                 idx++;
                 const i = idx;
                 const pos = slotOf(slots, t.id);
                 const last = t.threads.length ? t.threads[0].last_line : "";
+                const count = openCount(t, items);
+                const label = topicLabel(t);
                 return (
                   <div key={t.id} className={`swr${i === sel ? " sel" : ""}`} data-i={i}>
                     <button className="swopen" data-open={t.name} onClick={() => open(t)}>
                       <Ind mark={markOf(topicState(t, items))} />
                       <span>{t.name}</span>
+                      {label && <span className="tag">{label}</span>}
+                      {count > 0 && (
+                        <span className={`swc${topicState(t, items).needs ? " amb" : ""}`} title={`${count} open`}>
+                          {count}
+                        </span>
+                      )}
                       {pos > -1 && <span className="swn">{pos + 1}</span>}
                       {last && <span className="swn swlast">{last}</span>}
                     </button>

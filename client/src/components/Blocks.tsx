@@ -1,0 +1,143 @@
+import { type ReactNode, useState } from "react";
+import { type Block, type ToolLine } from "../logic/events";
+import { useStore } from "../store/store";
+
+function ToolRow({ line, open, onToggle, detail }: { line: ToolLine; open: boolean; onToggle: () => void; detail: boolean }) {
+  const r = line.result;
+  const shown = open || detail;
+  return (
+    <li className={shown ? "open" : ""}>
+      <button className="trl" onClick={onToggle}>
+        <span className="tg">{r ? r.ok ? <span className="okc">{"\u2713"}</span> : <span className="bad">{"\u2715"}</span> : <i className="spin" />}</span>
+        <span className="tnm">{line.call.name}</span>
+        <span className="targ">{line.call.arg}</span>
+        <span className="tres">{r?.res ?? ""}</span>
+      </button>
+      <pre className="to">{r?.out ?? ""}</pre>
+    </li>
+  );
+}
+
+function ToolsBlock({ tools, detail }: { tools: ToolLine[]; detail: boolean }) {
+  const [openIds, setOpen] = useState<Record<string, boolean>>({});
+  const agents = tools.filter((t) => t.call.agent).length;
+  const cmds = tools.length - agents;
+  const label = `ran ${cmds} command${cmds === 1 ? "" : "s"}${agents ? `, ${agents} sub-agents` : ""}`;
+  return (
+    <details className="tools" open={detail || undefined} key={String(detail)}>
+      <summary>{label}</summary>
+      <ul>
+        {tools.map((t) => (
+          <ToolRow
+            key={t.call.call_id}
+            line={t}
+            detail={detail}
+            open={!!openIds[t.call.call_id]}
+            onToggle={() => setOpen((o) => ({ ...o, [t.call.call_id]: !o[t.call.call_id] }))}
+          />
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function Para({ text }: { text: string }) {
+  const parts: ReactNode[] = [];
+  text.split(/(`[^`]+`)/g).forEach((p, i) => {
+    parts.push(p.startsWith("`") && p.endsWith("`") && p.length > 2 ? <code key={i}>{p.slice(1, -1)}</code> : p);
+  });
+  return <p>{parts}</p>;
+}
+
+function FlowBlock({ block }: { block: Extract<Block, { type: "flow" }> }) {
+  const detail = useStore((s) => s.detail);
+  const st = block.state;
+  if (block.fail) {
+    return (
+      <div className="fl" data-fid={block.itemId}>
+        <div className="fh bad">
+          <span className="bad">{"\u2715"}</span> {block.line} <span className="fst">{st}</span>
+        </div>
+        <pre className="out bad">{block.log.slice(-3).join("\n")}</pre>
+      </div>
+    );
+  }
+  if (block.log.length) {
+    return (
+      <div className="fl" data-fid={block.itemId}>
+        <details className="logd" open={detail || undefined} key={String(detail)}>
+          <summary>
+            <span className="okc">{"\u2713"}</span> {block.line} <span className="fst">{st}</span>
+          </summary>
+          <pre>{block.log.join("\n")}</pre>
+        </details>
+      </div>
+    );
+  }
+  return (
+    <div className="fl" data-fid={block.itemId}>
+      <div className="fh">
+        <span className="okc">{"\u2713"}</span> {block.line} <span className="fst">{st}</span>
+      </div>
+    </div>
+  );
+}
+
+export function Blocks({ blocks, detail }: { blocks: Block[]; detail: boolean }) {
+  return (
+    <>
+      {blocks.map((b) => {
+        switch (b.type) {
+          case "day":
+            return (
+              <div className="day" key={b.key}>
+                {b.label}
+              </div>
+            );
+          case "user":
+            return (
+              <div className="msg user" key={b.key} data-seq={b.seq}>
+                <div className={`bubble${b.shell ? " sh" : ""}`}>{b.shell ? `! ${b.text}` : b.text}</div>
+                {b.queued && <div className="stamp">queued, sent when the agent finishes</div>}
+              </div>
+            );
+          case "agent":
+            return (
+              <div className="msg agent" key={b.key}>
+                {b.parts.map((p, i) =>
+                  p.kind === "text" ? <Para key={i} text={p.text} /> : <ToolsBlock key={i} tools={p.tools} detail={detail} />,
+                )}
+              </div>
+            );
+          case "chip":
+            return (
+              <div className="chip" key={b.key}>
+                {b.text} {b.link && <a href="#">{b.link}</a>}
+              </div>
+            );
+          case "results":
+            return (
+              <details className="sent" key={b.key} open={detail || undefined}>
+                <summary>
+                  sent {b.lines.length} answer{b.lines.length === 1 ? "" : "s"}
+                </summary>
+                <ul>
+                  {b.lines.map((l, i) => (
+                    <li key={i}>{l}</li>
+                  ))}
+                </ul>
+              </details>
+            );
+          case "system":
+            return (
+              <div className="sysline state" key={b.key}>
+                {b.text}
+              </div>
+            );
+          case "flow":
+            return <FlowBlock key={b.key} block={b} />;
+        }
+      })}
+    </>
+  );
+}

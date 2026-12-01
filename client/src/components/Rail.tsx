@@ -110,6 +110,7 @@ export function Rail() {
                         <button className="th" data-topic={topic?.name} onClick={() => { openTopic(tp); if (mobile) setRail(false); }}>
                           {slot > -1 ? `${slot + 1} ` : ""}
                           {topic?.name}
+                          <span className="swc">{rows.length}</span>
                           {th ? ` \u00b7 ${th.thread.title}` : ""}
                         </button>
                         {np > 0 && (

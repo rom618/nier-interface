@@ -24,6 +24,11 @@ export const IconCheck = ({ className }: { className?: string }) => (
     <path d="M5 12l5 5 9-10" />
   </Svg>
 );
+export const IconFiles = () => (
+  <Svg>
+    <path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" />
+  </Svg>
+);
 export const IconStats = () => (
   <Svg>
     <path d="M5 20V10M12 20V4M19 20v-7" />

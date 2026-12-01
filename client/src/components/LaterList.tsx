@@ -1,4 +1,5 @@
 import { sortLater } from "../logic/outbox";
+import { todoGroups } from "../logic/topics";
 import { currentTopicId } from "../store/selectors";
 import { set, useStore } from "../store/store";
 import { ItemRow } from "./ItemRow";
@@ -28,8 +29,15 @@ export function LaterChip() {
       {() => (
         <div id="laterList">
           <ul className="rl">
-            {list.map((t) => (
-              <ItemRow key={t.id} item={t} now={now} />
+            {todoGroups(list).map((g) => (
+              <li key={g.label} className="tg2" data-group={g.label}>
+                <div className="mgh">{g.label}</div>
+                <ul className="rl">
+                  {g.items.map((t) => (
+                    <ItemRow key={t.id} item={t} now={now} />
+                  ))}
+                </ul>
+              </li>
             ))}
           </ul>
         </div>
@@ -47,8 +55,15 @@ export function MarginLater() {
         <>
           <div className="mgh">For later</div>
           <ul className="rl">
-            {list.map((t) => (
-              <ItemRow key={t.id} item={t} now={now} />
+            {todoGroups(list).map((g) => (
+              <li key={g.label} className="tg2" data-group={g.label}>
+                <div className="mgh">{g.label}</div>
+                <ul className="rl">
+                  {g.items.map((t) => (
+                    <ItemRow key={t.id} item={t} now={now} />
+                  ))}
+                </ul>
+              </li>
             ))}
           </ul>
         </>

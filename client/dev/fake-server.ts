@@ -3,7 +3,11 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  AcceptAllLine,
   ActivityTool,
+  AppliedView,
+  HistoryEntry,
+  WriteRow,
   ProposalView,
   Item,
   RawEvent,
@@ -52,7 +56,19 @@ interface FTopic {
   state: string;
   engine: string;
   perm_mode: string;
+  goal: string;
+  doc_page: string;
+  notes: string;
+  started: boolean;
+  last_activity: number;
   threads: FThread[];
+}
+
+interface FFile {
+  dir: string;
+  name: string;
+  mtime: number;
+  data: Buffer;
 }
 
 interface Db {
@@ -63,6 +79,11 @@ interface Db {
   slots: (number | null)[];
   pinned: boolean[];
   proposals: ProposalView[];
+  applied: AppliedView[];
+  writes: WriteRow[];
+  files: Record<number, FFile[]>;
+  history: Record<number, HistoryEntry[]>;
+  transcripts: Record<number, RawEvent[]>;
   usage: UsageAccount[];
   stats: StatsAccount[];
   eventId: number;
@@ -72,6 +93,7 @@ interface Db {
 }
 
 const scriptLogs = new Map<number, string[]>();
+const undoers = new Map<number, () => void>();
 let db: Db = seed();
 const clients = new Set<ServerResponse>();
 const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -94,22 +116,33 @@ function thread(id: number, topic: number, title: string, state: string, last: s
 }
 
 function topic(id: number, name: string, state: string, threads: FThread[], kind = "area"): FTopic {
-  return { id, name, kind, state, engine: "claude-code", perm_mode: "auto", threads };
+  return { id, name, kind, state, engine: "claude-code", perm_mode: "auto", goal: "", doc_page: "", notes: "", started: true, last_activity: 0, threads };
 }
 
-const topicView = (t: FTopic): TopicView => ({
+const topicView = (t: FTopic): TopicView => {
+  const open = db.items.filter((i) => i.topic_id === t.id && i.state !== "closed");
+  return {
   id: t.id,
   name: t.name,
   kind: t.kind,
   state: t.state,
-  folder: `~/claude/issues/${t.name}`,
+  folder: `~/.local/share/nier/topics/${t.id}`,
   engine: t.engine,
   perm_mode: t.perm_mode,
   created: 0,
-  updated: 0,
+  updated: t.last_activity,
+  goal: t.goal,
+  doc_page: t.doc_page || null,
+  notes: t.notes,
+  open_items: open.length,
+  blocking_items: open.filter((i) => i.blocking).length,
+  needs_you: open.some((i) => i.blocking),
+  started: t.started,
+  last_activity: t.last_activity,
   last_line: t.threads.length ? t.threads[0].last_line : "",
   threads: t.threads.map((x): ThreadRow => ({ id: x.id, topic_id: x.topic_id, parent_thread_id: x.parent, title: x.title, state: x.state, depth: x.depth, created: 0 })),
-});
+  };
+};
 
 function seed(): Db {
   const now = Date.now();
@@ -137,6 +170,12 @@ function seed(): Db {
   ];
 
   topics.find((t) => t.id === 10)!.engine = "pi";
+  const ago: Record<number, number> = { 1: 30, 2: 10, 3: 300, 4: 60, 5: 5, 6: 90, 7: 120, 8: 400, 9: 200, 10: 700, 11: 5000, 12: 4000, 13: 9000, 14: 9500 };
+  for (const t of topics) t.last_activity = now - (ago[t.id] ?? 1000) * 60000;
+  topics.find((t) => t.id === 11)!.started = false;
+  topics.find((t) => t.id === 5)!.goal = "A desktop client for talking to agents per topic";
+  topics.find((t) => t.id === 5)!.doc_page = "overseer/topics/nier-interface.md";
+  topics.find((t) => t.id === 5)!.notes = "# Nier\n\n- client first\n- run `nier serve`";
 
   const events: Record<number, RawEvent[]> = {};
   let eid = 1;
@@ -207,6 +246,54 @@ function seed(): Db {
   scriptLogs.set(20, ["+ rescan --all", "scanned 412 files", "exit 0"]);
   scriptLogs.set(5, ["+ mkdir -p /mnt/nvme", "+ mount /dev/nvme0n1p1 /mnt/nvme", "mount: /mnt/nvme: wrong fs type, bad option, bad superblock", "dmesg: EXT4-fs (nvme0n1p1): bad magic number in super-block", "exit 1"]);
 
+  const later4 = items.find((i) => i.id === 4)!;
+  later4.source = { file: "topics/roberta.md", line: 12 };
+  items.push(mk({ id: 21, kind: "check", text: "Open the Backups page on the phone", short: "checked the Backups page", topic_id: 1, thread_id: 1 }, 100));
+
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64");
+  const file = (dir: string, name: string, ageMin: number, data: Buffer | string): FFile => ({ dir, name, mtime: now - ageMin * 60000, data: Buffer.from(data) });
+  const files: Record<number, FFile[]> = {
+    1: [
+      file("out", "report.html", 90, "<h1>Backup report</h1><p>Last night's run succeeded.</p><script>document.title='x'</script>"),
+      file("out", "notes.md", 30, "# Findings\n\n- timer fires at 02:00\n- lock held by `apt`"),
+      file("out", "chart.png", 400, png),
+      file("out", "data.bin", 2000, "\u0000\u0001"),
+      file("in", "brief.txt", 600, "keep the backup nightly"),
+      file("work", "scratch.txt", 50, "draft"),
+    ],
+  };
+
+  const tx = (id: number, n: number, base: number): RawEvent[] => {
+    const list: RawEvent[] = [];
+    for (let i = 0; i < n; i++) {
+      const user = i % 2 === 0;
+      list.push({ id: id * 1000 + i + 1, thread_id: 0, seq: i + 1, ts: base + i * 60000, kind: user ? "user_text" : "assistant_text", role: user ? "user" : "assistant", body: { text: `${user ? "Question" : "Answer"} ${i + 1} of session ${id}` } });
+    }
+    return list;
+  };
+  const transcripts: Record<number, RawEvent[]> = { 101: tx(101, 6, now - 3 * 86400000), 102: tx(102, 2, now - 2 * 86400000), 103: tx(103, 230, now - 5 * 86400000) };
+  const history: Record<number, HistoryEntry[]> = {
+    1: [
+      { transcript_id: 103, engine: "claude-code", session_id: "5c1d9e7a-0000", origin: "claude-code", started: now - 5 * 86400000, ended: now - 5 * 86400000 + 14000000, title: "Long backup investigation", user_msgs: 115, events: 230 },
+      { transcript_id: 101, engine: "claude-code", session_id: "a1b2c3d4-0000", origin: "claude-code", started: now - 3 * 86400000, ended: now - 3 * 86400000 + 400000, title: "Backup timer first look", user_msgs: 3, events: 6 },
+      { transcript_id: 102, engine: "pi", session_id: "ff00ee11-0000", origin: "pi", started: now - 2 * 86400000, ended: null, title: null, user_msgs: 1, events: 2 },
+    ],
+  };
+
+  const applied: AppliedView[] = [
+    { id: 1, action: "rename", actor: "auto-sort", applied: now - 3600000, summary: "renamed ciel-jobs-old to ciel-jobs", topic: "ciel-jobs", topic_id: 14, target: "ciel-jobs" },
+    { id: 2, action: "archive", actor: "auto-sort", applied: now - 7200000, summary: "archived scratch-notes", topic: "scratch-notes", topic_id: null, undone: now - 3000000 },
+  ];
+  const writes: WriteRow[] = [
+    { id: 1, ts: now - 3600000, key_name: "auto-sort", route: "POST /api/agent/topics/14/rename", status: 200, summary: "renamed ciel-jobs-old to ciel-jobs", applied_id: 1 },
+    { id: 2, ts: now - 7200000, key_name: "auto-sort", route: "POST /api/agent/topics/15/archive", status: 200, summary: "archived scratch-notes", applied_id: 2 },
+    { id: 3, ts: now - 7300000, key_name: "reader", route: "POST /api/agent/items", status: 403, summary: "read key on a write route", applied_id: null },
+  ];
+  undoers.set(1, () => {
+    const t = db.topics.find((x) => x.id === 14);
+    if (t) t.name = "ciel-jobs-old";
+  });
+
   const slots: (number | null)[] = [1, 2, 5, 6, 7, 9, 3, 4, null, null, 10, 8, null, null, null, null, null, null, null, null];
 
   const workers: Db["workers"] = {};
@@ -224,12 +311,21 @@ function seed(): Db {
     items,
     slots,
     pinned: slots.map((x) => x !== null),
+    applied,
+    writes,
+    files,
+    history,
+    transcripts,
     proposals: [
       { id: 1, run_id: 1, topic_id: 10, topic: "kuro", action: "area", reason: "Recurring machine, many sessions over weeks", state: "pending", created: now },
       { id: 2, run_id: 1, topic_id: 8, topic: "mephisto", action: "area", reason: "Ongoing music app work", state: "pending", created: now },
       { id: 3, run_id: 1, topic_id: 13, topic: "disk-usage-mikaela", action: "archive", reason: "Done in October, nothing since", state: "pending", created: now },
       { id: 4, run_id: 1, topic_id: 14, topic: "ciel-jobs", action: "merge_into", target: "ciel", reason: "Same repo, same conversation", state: "pending", created: now },
       { id: 5, run_id: 1, topic_id: 12, topic: "audit-2026-10-25", action: "rename", target: "audit-october", reason: "Date in the name hides what it is", state: "pending", created: now },
+      { id: 6, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "~/Playground/nier-interface", transcript_ids: "[31,32,33]", action: "attach_session", target: "nier", reason: "Same repo as the nier topic", state: "pending", created: now },
+      { id: 7, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "scratch", transcript_ids: null, action: "cull", reason: "One-off questions, nothing kept", state: "pending", created: now },
+      { id: 8, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "~/Playground/newapp", transcript_ids: "[41,42]", action: "new_topic", target: "newapp", reason: "A new project with two sessions", state: "pending", created: now },
+      { id: 9, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "~/Playground/newapp-docs", transcript_ids: "[51]", action: "attach_session", target: "newapp", reason: "Docs of the new project", state: "pending", created: now },
     ],
     usage: [
       { name: "Rom", rows: [{ l: "5h", p: 62, r: "resets 14:20" }, { l: "7d", p: 41, r: "resets Mon 09:00" }, { l: "month", p: 52, r: "resets on the 8th" }] },
@@ -266,6 +362,57 @@ function seed(): Db {
     turn: { n: 0, start: 0, running: false, emitted: {}, bg: [], bgInfo: [] },
     lastEnd: now,
   };
+}
+
+
+const NEEDS_TARGET = ["thread_of", "merge_into", "rename", "attach_session", "new_topic"];
+
+function validateProposal(p: ProposalView): string | null {
+  const target = String(p.target ?? "").trim();
+  if (NEEDS_TARGET.includes(p.action) && !target) return `data.target is required for ${p.action}`;
+  if (p.action === "attach_session" && !db.topics.some((t) => t.name === target)) return `no topic ${target}`;
+  if (p.action === "new_topic" && db.topics.some((t) => t.name === target)) return `topic name taken: ${target}`;
+  return null;
+}
+
+function describeProposal(p: ProposalView): string {
+  const who = p.group_key ?? p.topic;
+  return `${p.action} ${who}${p.target ? ` -> ${p.target}` : ""}`;
+}
+
+function applyProposal(p: ProposalView) {
+  p.state = "accepted";
+  const t = db.topics.find((x) => x.id === p.topic_id);
+  const before = t ? { name: t.name, state: t.state, kind: t.kind } : null;
+  let created: number | null = null;
+  if (t && (p.action === "area" || p.action === "task")) t.kind = p.action;
+  if (t && p.action === "archive") t.state = "archived";
+  if (t && p.action === "rename" && p.target) t.name = p.target;
+  if (p.action === "new_topic" && p.target) {
+    created = db.topics.length + 200;
+    const nt = topic(created, p.target, "active", [], "task");
+    nt.threads.push(thread(created + 1000, created, p.target, "active", ""));
+    nt.last_activity = Date.now();
+    db.topics.push(nt);
+  }
+  const id = db.applied.reduce((n, a) => Math.max(n, a.id), 0) + 1;
+  db.applied.push({ id, action: p.action, actor: "rom", applied: Date.now(), summary: describeProposal(p), proposal_id: p.id, target: p.target ?? null, topic: p.group_key ?? p.topic, topic_id: p.topic_id });
+  undoers.set(id, () => {
+    if (t && before) Object.assign(t, before);
+    if (created !== null) db.topics = db.topics.filter((x) => x.id !== created);
+    p.state = "pending";
+  });
+}
+
+function mime(name: string): string {
+  const e = extname(name).toLowerCase();
+  return { ".html": "text/html", ".md": "text/markdown", ".png": "image/png", ".txt": "text/plain" }[e] ?? "application/octet-stream";
+}
+
+async function rawBody(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  return Buffer.concat(chunks);
 }
 
 const FILES: Record<number, string[]> = {
@@ -594,6 +741,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (path === "/dev/reset") {
       timers.forEach(clearTimeout);
       timers.clear();
+      undoers.clear();
       db = seed();
       for (const c of clients) c.end();
       clients.clear();
@@ -767,21 +915,60 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, 200, db.proposals.filter((p) => !st || p.state === st));
   }
   if (path === "/api/sort/propose" && m === "POST") return json(res, 200, { id: 2, state: "running" });
+  if (path === "/api/sort/sessions/propose" && m === "POST") {
+    if (!db.proposals.some((p) => p.subject === "session_group" && p.state === "pending")) return json(res, 400, { error: "no unsorted sessions" });
+    return json(res, 200, { id: 2, state: "done", folders: 4, created: Date.now(), kind: "sessions" });
+  }
+  if (path === "/api/sort/accept-all" && m === "POST") {
+    const b = await body(req);
+    const dry = b.dry_run !== false;
+    const runId = typeof b.run_id === "number" ? b.run_id : null;
+    const lines: AcceptAllLine[] = [];
+    for (const p of db.proposals.filter((x) => x.state === "pending" && (runId === null || x.run_id === runId))) {
+      const bad = validateProposal(p);
+      const target = p.target ?? null;
+      if (bad) lines.push({ proposal_id: p.id, action: p.action, target, result: `failed: ${bad}` });
+      else if (dry) lines.push({ proposal_id: p.id, action: p.action, target, result: `would apply: ${describeProposal(p)}` });
+      else {
+        applyProposal(p);
+        lines.push({ proposal_id: p.id, action: p.action, target, result: `applied: ${describeProposal(p)}` });
+      }
+    }
+    return json(res, 200, lines);
+  }
+  if (path === "/api/sort/applied" && m === "GET") return json(res, 200, db.applied.slice().sort((a, b) => b.applied - a.applied).slice(0, Number(url.searchParams.get("limit") ?? 100)));
+  if ((r = /^\/api\/sort\/applied\/(\d+)\/undo$/.exec(path)) && m === "POST") {
+    const id = Number(r[1]);
+    const a = db.applied.find((x) => x.id === id);
+    if (!a) return json(res, 404, { error: "no such change" });
+    if (a.undone) return json(res, 409, { error: "already undone" });
+    const b = await body(req);
+    const dry = b.dry_run !== false;
+    if (!dry) {
+      undoers.get(id)?.();
+      a.undone = Date.now();
+    }
+    return json(res, 200, { applied_id: id, dry_run: dry, undone: !dry, changes: [`undo: ${a.summary}`] });
+  }
+  if (path === "/api/agent-writes" && m === "GET") return json(res, 200, db.writes.slice().sort((a, b) => b.ts - a.ts).slice(0, Number(url.searchParams.get("limit") ?? 100)));
   if ((r = /^\/api\/sort\/proposals\/(\d+)\/(accept|refuse)$/.exec(path)) && m === "POST") {
     const p = db.proposals.find((x) => x.id === Number(r![1]));
     if (!p) return json(res, 404, { error: "no proposal" });
     if (p.state !== "pending") return json(res, 409, { error: "already decided" });
     const b = r[2] === "accept" ? await body(req) : {};
-    if (typeof b.action === "string") p.action = b.action;
-    if (b.target !== undefined) p.target = b.target as string | null;
-    if (["thread_of", "merge_into", "rename"].includes(p.action) && !String(p.target ?? "").trim()) return json(res, 400, { error: `data.target is required for ${p.action}` });
-    p.state = r[2] === "accept" ? "accepted" : "refused";
-    const t = db.topics.find((x) => x.id === p.topic_id);
-    if (t && p.state === "accepted") {
-      if (p.action === "area" || p.action === "task") t.kind = p.action;
-      if (p.action === "archive") t.state = "archived";
-      if (p.action === "rename" && p.target) t.name = p.target;
+    if (r[2] === "refuse") {
+      p.state = "refused";
+      return json(res, 200, p);
     }
+    const group = p.subject === "session_group";
+    if (typeof b.action === "string") {
+      if (group !== ["attach_session", "new_topic", "cull"].includes(b.action)) return json(res, 400, { error: `action ${b.action} does not fit this proposal` });
+      p.action = b.action;
+    }
+    if (b.target !== undefined) p.target = b.target as string | null;
+    const bad = validateProposal(p);
+    if (bad) return json(res, bad.startsWith("no topic") || bad.startsWith("topic name taken") ? 409 : 400, { error: bad });
+    applyProposal(p);
     return json(res, 200, p);
   }
   if (path === "/api/usage") return json(res, 200, db.usage);
@@ -799,6 +986,69 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, 200, Number(r[1]) === WORKING_THREAD ? buildAgents() : []);
   }
   if ((r = /^\/api\/subagents\/([^/]+)\/transcript$/.exec(path))) return json(res, 200, transcriptOf(decodeURIComponent(r[1])));
+  if ((r = /^\/api\/topics\/(\d+)$/.exec(path)) && m === "PATCH") {
+    const t = db.topics.find((x) => x.id === Number(r![1]));
+    if (!t) return json(res, 404, { error: "no topic" });
+    const b = await body(req);
+    if (typeof b.goal === "string" && b.goal.length > 300) return json(res, 400, { error: "goal over 300 chars" });
+    if (typeof b.notes === "string" && Buffer.byteLength(b.notes) > 20480) return json(res, 400, { error: "notes over 20 KB" });
+    if (typeof b.doc_page === "string" && !/^[\w.-]+\/topics\/.+\.md$/.test(b.doc_page)) return json(res, 400, { error: "doc_page must be <repo>/topics/...md" });
+    if ("goal" in b) t.goal = (b.goal as string | null) ?? "";
+    if ("notes" in b) t.notes = (b.notes as string | null) ?? "";
+    if ("doc_page" in b) t.doc_page = (b.doc_page as string | null) ?? "";
+    return json(res, 200, topicView(t));
+  }
+  if ((r = /^\/api\/topics\/(\d+)\/folder$/.exec(path)) && m === "GET") {
+    const id = Number(r[1]);
+    if (!db.topics.some((t) => t.id === id)) return json(res, 404, { error: "no topic" });
+    const dir = url.searchParams.get("dir") ?? "";
+    if (!["in", "out", "work", "pending"].includes(dir)) return json(res, 400, { error: "bad dir" });
+    const list = (db.files[id] ?? []).filter((f) => f.dir === dir).map((f) => ({ path: `${f.dir}/${f.name}`, size: f.data.length, mtime: f.mtime, dir: f.dir }));
+    return json(res, 200, list.sort((a, b) => b.mtime - a.mtime));
+  }
+  if ((r = /^\/api\/topics\/(\d+)\/folder\/raw$/.exec(path)) && m === "GET") {
+    const id = Number(r[1]);
+    const rel = url.searchParams.get("path") ?? "";
+    if (rel.includes("..") || rel.startsWith("/")) return json(res, 400, { error: "path outside the topic" });
+    const f = (db.files[id] ?? []).find((x) => `${x.dir}/${x.name}` === rel);
+    if (!f) return json(res, 404, { error: "no such file" });
+    res.writeHead(200, { "Content-Type": mime(f.name), "Content-Length": f.data.length });
+    return void res.end(f.data);
+  }
+  if ((r = /^\/api\/topics\/(\d+)\/folder\/in\/([^/]+)$/.exec(path)) && m === "PUT") {
+    const id = Number(r[1]);
+    if (!db.topics.some((t) => t.id === id)) return json(res, 404, { error: "no topic" });
+    const name = decodeURIComponent(r[2]);
+    if (name.startsWith(".") || name.length > 200 || name.includes("/")) return json(res, 400, { error: "bad name" });
+    const data = await rawBody(req);
+    const list = (db.files[id] ??= []);
+    const old = list.find((f) => f.dir === "in" && f.name === name);
+    if (old && url.searchParams.get("replace") !== "true") return json(res, 409, { error: "exists" });
+    if (old) {
+      old.data = data;
+      old.mtime = Date.now();
+    } else list.push({ dir: "in", name, mtime: Date.now(), data });
+    return json(res, 201, { path: `in/${name}`, size: data.length });
+  }
+  if ((r = /^\/api\/topics\/(\d+)\/folder\/open$/.exec(path)) && m === "POST") {
+    const id = Number(r[1]);
+    const b = await body(req);
+    if (!(db.files[id] ?? []).some((f) => `${f.dir}/${f.name}` === b.path)) return json(res, 404, { error: "no such file" });
+    if (id === 1 && b.path === "out/data.bin") return json(res, 409, { error: "no display" });
+    return json(res, 200, { opened: true });
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/history$/.exec(path)) && m === "GET") {
+    const id = Number(r[1]);
+    if (!findThread(id)) return json(res, 404, { error: "no thread" });
+    return json(res, 200, (db.history[id] ?? []).slice().sort((a, b) => a.started - b.started));
+  }
+  if ((r = /^\/api\/transcripts\/(\d+)\/events$/.exec(path)) && m === "GET") {
+    const list = db.transcripts[Number(r[1])];
+    if (!list) return json(res, 404, { error: "no transcript" });
+    const after = Number(url.searchParams.get("after") ?? 0);
+    const limit = Math.min(Number(url.searchParams.get("limit") ?? 200), 500);
+    return json(res, 200, list.filter((e) => e.id > after).slice(0, limit));
+  }
   if ((r = /^\/api\/topics\/(\d+)\/files$/.exec(path))) {
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const list = FILES[Number(r[1])] ?? ["README.md", "docs/topic.md"];

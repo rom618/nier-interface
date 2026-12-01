@@ -31,8 +31,16 @@ export interface TopicView {
   engine: string;
   perm_mode: string;
   created: Ms;
-  updated: Ms;
   last_line?: string | null;
+  goal?: string | null;
+  doc_page?: string | null;
+  notes?: string | null;
+  open_items?: number;
+  blocking_items?: number;
+  needs_you?: boolean;
+  started?: boolean;
+  last_activity?: Ms | null;
+  updated: Ms;
   threads: ThreadRow[];
 }
 
@@ -55,6 +63,13 @@ export interface Topic {
   folder: string;
   engine: string;
   perm_mode: PermMode;
+  goal: string;
+  doc_page: string;
+  notes: string;
+  open_items: number;
+  needs_you: boolean;
+  started: boolean;
+  last_activity: Ms;
   threads: Thread[];
 }
 
@@ -261,8 +276,12 @@ export interface Activity {
 export interface ProposalView {
   id: number;
   run_id: number;
-  topic_id: number;
+  topic_id: number | null;
   topic: string;
+  subject?: string;
+  group_key?: string | null;
+  transcript_ids?: string | null;
+  topic_state?: string | null;
   action: string;
   target?: string | null;
   reason: string;
@@ -328,4 +347,84 @@ export interface StatsAccount {
   price_eur: number;
   month_label: string;
   topics: StatsTopicRow[];
+}
+
+export type FolderDir = "in" | "out" | "work" | "pending";
+
+export interface FileEntry {
+  path: string;
+  size: number;
+  mtime: Ms;
+  dir: string;
+}
+
+export interface Saved {
+  path: string;
+  size: number;
+}
+
+export interface InfoPatch {
+  goal?: string | null;
+  notes?: string | null;
+  doc_page?: string | null;
+}
+
+export interface HistoryEntry {
+  transcript_id: number;
+  engine: string;
+  session_id: string;
+  origin: string;
+  started: Ms;
+  ended?: Ms | null;
+  title?: string | null;
+  user_msgs: number;
+  events: number;
+}
+
+export interface AppliedView {
+  id: number;
+  action: string;
+  actor: string;
+  applied: Ms;
+  summary: string;
+  proposal_id?: number | null;
+  target?: string | null;
+  topic?: string | null;
+  topic_id?: number | null;
+  undone?: Ms | null;
+}
+
+export interface UndoOut {
+  applied_id: number;
+  dry_run: boolean;
+  undone: boolean;
+  changes: string[];
+  hint?: string | null;
+}
+
+export interface WriteRow {
+  id: number;
+  ts: Ms;
+  key_name: string;
+  route: string;
+  status: number;
+  summary: string;
+  applied_id?: number | null;
+}
+
+export interface RunRow {
+  id: number;
+  state: string;
+  folders: number;
+  created: Ms;
+  finished?: Ms | null;
+  kind: string;
+  topic_id?: number | null;
+}
+
+export interface AcceptAllLine {
+  proposal_id: number;
+  action: string;
+  target?: string | null;
+  result: string;
 }

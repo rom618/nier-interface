@@ -4,6 +4,8 @@ import type { SubAgent, SubAgentStep } from "../api/types";
 import { fmtS, tok } from "../logic/format";
 import { useCurrentAgents } from "../store/selectors";
 import { set, useStore } from "../store/store";
+import { useCurrent } from "../store/selectors";
+import { FilesPanel } from "./FilesPanel";
 import { IconAgent, IconLeft } from "./Icon";
 import { IconBtn, Ind, useMobile, useNow } from "./Primitives";
 
@@ -45,6 +47,8 @@ export function AgentColumn() {
   const open = useAgentsOpen();
   const mobile = useMobile();
   const now = useNow(1000);
+  const tab = useStore((s) => s.sideTab);
+  const cur = useCurrent();
   return (
     <aside className="agcol" id="agcol" aria-label="Sub-agents">
       <button className="agstrip" id="agStrip" aria-label="Open sub-agents" onClick={() => set({ agMode: "open" })}>
@@ -53,13 +57,27 @@ export function AgentColumn() {
       </button>
       <div className="agin" hidden={!open}>
         <div className="agtop2">
-          <b>Agents</b>
+          <div className="seg stabs" role="group" aria-label="Side column">
+            <button id="tabAgents" aria-pressed={tab === "agents"} onClick={() => set({ sideTab: "agents" })}>
+              Agents
+            </button>
+            <button id="tabFiles" aria-pressed={tab === "files"} onClick={() => set({ sideTab: "files" })}>
+              Files
+            </button>
+          </div>
+          <span className="sp" />
           <IconBtn id="agClose" aria-label="Collapse" onClick={() => set(mobile ? { agPhone: false, agSel: null } : { agMode: "closed", agSel: null })}>
             <IconLeft />
           </IconBtn>
         </div>
         <div id="agbody">
-          {agents.length ? ordered(agents).map((a) => <AgentRow key={a.id} a={a} now={now} />) : <div className="swg">No sub-agents</div>}
+          {tab === "files" ? (
+            cur && <FilesPanel topic={cur.topic.id} />
+          ) : agents.length ? (
+            ordered(agents).map((a) => <AgentRow key={a.id} a={a} now={now} />)
+          ) : (
+            <div className="swg">No sub-agents</div>
+          )}
         </div>
       </div>
     </aside>

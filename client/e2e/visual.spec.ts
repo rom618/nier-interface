@@ -54,6 +54,61 @@ for (const theme of themes) {
       await shot(page, "sort");
     });
 
+    test("files panel", async ({ page }) => {
+      await start(page);
+      await page.locator("#filesChip").click();
+      await expect(page.locator('#filesPanel [data-path="out/report.html"]')).toBeVisible();
+      await shot(page, "files");
+    });
+
+    test("files preview", async ({ page }) => {
+      await start(page);
+      await page.locator("#filesChip").click();
+      await page.locator('#filesPanel [data-path="out/notes.md"] .frn').click();
+      await expect(page.locator("#filePreview h2")).toBeVisible();
+      await shot(page, "files-preview");
+    });
+
+    test("earlier sessions", async ({ page }) => {
+      await start(page);
+      await page.locator("#history summary").click();
+      await page.locator('.hs[data-transcript="101"] .hrow').click();
+      await expect(page.locator('.hs[data-transcript="101"] .hbody .msg').first()).toBeVisible();
+      await page.locator("#history").scrollIntoViewIfNeeded();
+      await shot(page, "history");
+    });
+
+    test("topic info", async ({ page }) => {
+      await start(page);
+      await page.locator('.slot[data-topic="nier"]').click();
+      await expect(page.locator("#crumb .area").first()).toHaveText("nier");
+      await page.locator("#more").click();
+      await page.locator("#topicInfo").click();
+      await expect(page.locator("#infoGoal")).toHaveValue(/desktop client/);
+      await shot(page, "info");
+    });
+
+    test("sort applied and accept all preview", async ({ page }) => {
+      await start(page);
+      await page.locator("#gear").click();
+      await page.locator("#helpBtn").click();
+      await page.locator("#helpSort").click();
+      await page.locator("#acceptAllRun").click();
+      await expect(page.locator("#acceptPreview")).toBeVisible();
+      await shot(page, "sort-preview");
+      await page.locator("#tabApplied").click();
+      await expect(page.locator("#appliedList .sortr").first()).toBeVisible();
+      await shot(page, "applied");
+    });
+
+    test("agent writes", async ({ page }) => {
+      await start(page);
+      await page.locator("#statsBtn").click();
+      await page.locator("#agentWrites").scrollIntoViewIfNeeded();
+      await expect(page.locator("#agentWrites .agw").first()).toBeVisible();
+      await shot(page, "agent-writes");
+    });
+
     test("shortcuts", async ({ page }) => {
       await start(page);
       await page.locator("#gear").click();

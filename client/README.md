@@ -10,12 +10,19 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   `npm run lint:colors` (no raw hex in `.tsx`), `npm run build` (type check, then `dist/`).
 - Browser development against the fake server: `npm run fake` (port 7341, `FAKE_AUTO=0` stops
   the scripted working agent), then `VITE_API_TARGET=http://127.0.0.1:7341 npm run dev`. Against
-  the real backend: `nier serve`, then `npm run dev` (proxies `/api` to 127.0.0.1:7340).
+  the real backend: `nier serve`, then `npm run dev` (proxies `/api` to `$VITE_API_TARGET`, else
+  `http://$NIER_HTTP`, else 127.0.0.1:7340).
 - `npm run e2e`: Playwright at 1440x900 and 393x852 against `dist/` served by the fake server
   (it builds first). Scenarios carry their plan ids (`UC-nier-1`, `2`, `4`, `6`).
 - Screenshots for visual checks: `npx tsx dev/shots.ts /tmp/shots` (fake server running).
-- Desktop app: `npm run tauri build` (needs webkit2gtk-4.1) or `npm run tauri dev`. The app talks
-  to `http://127.0.0.1:7340` through the Tauri HTTP plugin (no CORS) and sends the token of
+- Desktop app: `npm run tauri build` (needs webkit2gtk-4.1) or `npm run tauri dev`. Each user runs
+  their own Nier, so the port is not fixed. The app resolves the backend address with the
+  `client_http` command: env `NIER_HTTP` (the variable the backend uses, `host:port`), else
+  `~/.config/nier/client.json` `{"http": "127.0.0.1:7341"}`, else `127.0.0.1:7340`. The CSP and the
+  http capability allow 127.0.0.1:7340 (rom) and 127.0.0.1:7341 (work); another port needs both
+  edited (`src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`). The web build uses
+  relative URLs and needs none of this. The app talks to that address through the Tauri HTTP plugin
+  (no CORS), has `dragDropEnabled: false` so files can be dropped on the Files tab, and sends the token of
   `$XDG_STATE_HOME/nier/client-token` (default `~/.local/state/nier/client-token`, read by the
   `client_token` command) as the header `X-Nier-Client`.
 - Launcher entry (Hyprland and other desktops): after a build, `deploy/install-desktop.sh [debug|release]`
@@ -26,6 +33,21 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   `hyprctl clients -j` if the taskbar icon is missing). The icon source is
   `src-tauri/icons/nier-icon.svg`; regenerate the set with `npx tauri icon src-tauri/icons/nier-icon.svg`
   and delete the `android/`, `ios/`, `Square*` and `StoreLogo` files it adds.
+- Topic list: the Switcher rows show the open item count (amber when something blocks you),
+  "not started" for a topic with no session, sort needs you first then last activity, and a
+  "Needs you" filter. This is the macro TODO list; there is no To do screen. The per-topic list
+  (`LaterList`) groups Later and Checks, shows "from <page>" for imported items and can dismiss.
+- Files tab (side column next to Agents, opened by the "files" chip): `out/` newest first, `in/`
+  with a drop zone and file picker (a name that exists asks before replacing), `work/` folded.
+  html previews in a sandboxed iframe without scripts, markdown and images in a viewer, all
+  fetched through the same transport as the API (the iframe cannot send the client header).
+  "Open on desktop" calls the folder open route and says when the Nier machine has no display.
+- Topic info (header "..." menu): goal, docs page, markdown notes, saved with PATCH.
+- History: "Earlier sessions (N)" above the first live message, folded; a session loads
+  200 events at a time, read-only.
+- Sort: Proposals (topic proposals by action, session group proposals, "Accept all" shows the dry
+  run first) and Applied (every applied change with Undo, dry run first). Stats has "Agent writes"
+  with the same Undo.
 - Header: topic slots show one row (1 to 10); the second row (11 to 20) appears only when one of
   those slots holds a topic.
 
@@ -35,7 +57,8 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   `adapt.ts` (wire shapes to the client model), `pending-routes.ts` (only routes the plan names
   that `api.yaml` still lacks: agent task list, background command).
 - `src/logic/`: pure, unit-tested rules (keys, slot assignment, prompt form, batching outbox,
-  event grouping, triage, thread state derivation).
+  event grouping, triage, thread state derivation, topic list, files, history paging, markdown
+  notes, sort proposals and undo, backend address).
 - `src/store/`: one store (`store.ts`), `actions.ts` (every write and the stream handler).
 - `src/components/`: one component per element, screens compose them; `src/keyboard.ts` is the
   single global key handler.
@@ -52,5 +75,11 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   tokens are not available from the API yet.
 - A selected answer is never sent at once: blocking answers go with "Send answers"; others are
   selected on the server (outbox) and go with the next message or "Send now".
+- Every route type of the topics work lives in `src/api/types.ts` (files, history, applied,
+  agent writes, session group proposals); `api.yaml` lacks the history routes
+  (`/api/threads/{id}/history`, `/api/transcripts/{id}/events`), their types follow the Rust
+  handlers.
+- Undo is always two steps: a dry run shows the changes, a second click applies them.
+- No topic is private; the client has no private UI.
 - Wire shapes of `api.yaml` win over the plan; anything the client needs that `api.yaml` lacks is
   declared only in `src/api/pending-routes.ts` and `src/api/types.ts` extension kinds.

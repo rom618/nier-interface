@@ -13,7 +13,10 @@ Components (`src/components/`): `Primitives` (Btn, LinkBtn, IconBtn, Chip, Chev,
 Modal), `Icon`, `Header`, `SlotBar`, `UsageMeter`, `ChatScreen`, `ChatHead`, `Messages` (blocks and
 live activity), `Composer` (slash, @ files, shell mode, recall), `Prompt` (select, review, send),
 `ItemRow` (rail and later rows), `Rail`, `LaterList`, `AgentColumn` (list and transcript view),
-`Switcher`, `Triage`, `Help`, `SmallModals` (history, rewind, tasks), `Stats`.
+`Switcher` (counts, needs-you filter), `Triage`, `Help`, `SmallModals` (history, rewind, tasks),
+`Stats` (with `AgentWrites`), `Sort` (proposals, applied), `Undo` (dry-run then confirm),
+`FilesPanel` (side column tab), `TopicInfo`, `History` (earlier sessions), `Blocks` (message
+blocks shared by the live thread and history), `Md` (markdown notes and previews).
 
 One layout switch at 768 px: header slots and usage bars on desktop, slot bar at the bottom and a
 usage strip on top on the phone; the rail becomes a bottom sheet and sub-agents a full screen.

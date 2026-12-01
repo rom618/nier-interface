@@ -3,6 +3,7 @@ import type {
   Activity,
   WorkerState,
   ConversationEvent,
+  HistoryEntry,
   Item,
   StatsAccount,
   SubAgent,
@@ -17,8 +18,9 @@ import { syncPicks } from "../logic/outbox";
 import { deriveStates } from "../logic/threads";
 import type { TriageState } from "../logic/triage";
 
-export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "tasks";
+export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "tasks" | "info";
 export type ThemeChoice = "light" | "auto" | "dark";
+export type SideTab = "agents" | "files";
 export type AgMode = "auto" | "open" | "closed";
 
 export interface State {
@@ -48,6 +50,8 @@ export interface State {
   rail: boolean;
   agMode: AgMode;
   agPhone: boolean;
+  sideTab: SideTab;
+  history: Record<number, HistoryEntry[]>;
   agSel: string | null;
   detail: boolean;
   shell: boolean;
@@ -91,6 +95,8 @@ const initial: State = {
   rail: false,
   agMode: "auto",
   agPhone: false,
+  sideTab: "agents",
+  history: {},
   agSel: null,
   detail: false,
   shell: false,
