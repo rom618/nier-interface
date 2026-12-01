@@ -22,7 +22,8 @@ pub const SCAN_INTERVAL_SECS: u64 = 600;
 const HEAD_LINES: usize = 40;
 const BATCH_LINES: usize = 500;
 const INTERNAL_MARKERS: &[&str] = &["[nier-internal]", "[cache-keepalive]"];
-const AUTO_CULL: &[&str] = &["empty", "aborted", "internal"];
+const AUTO_CULL: &[&str] = &["empty", "aborted", "internal", "mirror"];
+const MIRROR_MARKERS: &[&str] = &["[This conversation was continued from Claude Code session ", "[This conversation was continued from pi session "];
 
 static SCAN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -67,6 +68,7 @@ pub struct Culled {
     pub empty: i64,
     pub aborted: i64,
     pub internal: i64,
+    pub mirror: i64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, ToSchema, PartialEq, Eq)]
@@ -299,17 +301,25 @@ fn first_line_of(text: &str) -> String {
 }
 
 pub fn analyze(path: &Path, engine: &str, private: &[String]) -> std::io::Result<Analysis> {
+    analyze_from(path, engine, private, 0)
+}
+
+pub fn analyze_from(path: &Path, engine: &str, private: &[String], from: u64) -> std::io::Result<Analysis> {
     let file = std::fs::File::open(path)?;
     let mut reader = BufReader::new(file);
     let mut parser = transcript_parser(engine);
     let mut a = Analysis::default();
     let mut custom_title = None;
     let mut buf = Vec::new();
+    let mut pos = 0u64;
     loop {
         buf.clear();
-        if reader.read_until(b'\n', &mut buf)? == 0 {
+        let n = reader.read_until(b'\n', &mut buf)?;
+        if n == 0 {
             break;
         }
+        let line_pos = pos;
+        pos += n as u64;
         let line = String::from_utf8_lossy(&buf);
         if custom_title.is_none()
             && line.contains("custom-title")
@@ -319,6 +329,9 @@ pub fn analyze(path: &Path, engine: &str, private: &[String]) -> std::io::Result
             custom_title = v.get("customTitle").and_then(Value::as_str).map(|t| clip_chars(&redact("title", t.trim(), private).0, 80)).filter(|t| !t.is_empty());
         }
         let Some(parser) = parser.as_mut() else { continue };
+        if line_pos < from {
+            continue;
+        }
         for e in parser.parse_line(&line) {
             match e.kind {
                 EngineEventKind::UserText { text } => {
@@ -410,6 +423,7 @@ async fn resolve(state: &AppState, v: &Verdict) -> ServiceResult<(String, Option
 
 struct Env {
     private: Vec<String>,
+    mirrors: HashSet<String>,
     folders: Folders,
     now: i64,
     apply: bool,
@@ -455,6 +469,140 @@ async fn analyse_file(f: &Found, env: &Env) -> Option<Analysis> {
     }
 }
 
+pub fn is_mirror_text(text: &str) -> bool {
+    let t = text.trim_start();
+    MIRROR_MARKERS.iter().any(|m| t.starts_with(m))
+}
+
+fn first_user_is_mirror(first_user_json: Option<&str>) -> bool {
+    first_user_json.and_then(|j| serde_json::from_str::<Vec<String>>(j).ok()).and_then(|v| v.into_iter().next()).is_some_and(|t| is_mirror_text(&t))
+}
+
+pub fn load_mirror_paths(file: &Path) -> HashSet<String> {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_object().map(|o| o.keys().cloned().collect()))
+        .unwrap_or_default()
+}
+
+fn head_is_mirror(path: &Path, engine: &str) -> bool {
+    let Some(mut parser) = transcript_parser(engine) else { return false };
+    for v in read_head(path) {
+        for e in parser.parse_line(&v.to_string()) {
+            if let EngineEventKind::UserText { text } = e.kind {
+                return is_mirror_text(&text);
+            }
+        }
+    }
+    false
+}
+
+pub fn mirror_seed_end(path: &Path, engine: &str) -> std::io::Result<Option<u64>> {
+    let mut reader = BufReader::new(std::fs::File::open(path)?);
+    let mut buf = Vec::new();
+    let mut pos = 0u64;
+    let mut first: Option<String> = None;
+    loop {
+        buf.clear();
+        let n = reader.read_until(b'\n', &mut buf)?;
+        if n == 0 || buf.last() != Some(&b'\n') {
+            return Ok(None);
+        }
+        if let Ok(v) = serde_json::from_slice::<Value>(&buf) {
+            let kind = v.get("type").and_then(Value::as_str).unwrap_or_default();
+            let is_message = if engine == "pi" { kind == "message" } else { matches!(kind, "user" | "assistant") && v.get("isMeta").and_then(Value::as_bool) != Some(true) };
+            if is_message {
+                let ts = v.get("timestamp").and_then(Value::as_str).unwrap_or_default().to_string();
+                match &first {
+                    None => first = Some(ts),
+                    Some(f) if *f != ts => return Ok(Some(pos)),
+                    _ => {}
+                }
+            }
+        }
+        pos += n as u64;
+    }
+}
+
+async fn mirror_step(state: &AppState, env: &Env, f: &Found, existing: Option<&TranscriptRow>) -> ServiceResult<Option<Outcome>> {
+    if !matches!(f.engine, "claude-code" | "pi") {
+        return Ok(None);
+    }
+    if let Some(r) = existing
+        && (r.origin != "terminal" || matches!(r.state.as_str(), "job" | "private") || (r.state == "culled" && !r.cull_reason.as_deref().is_some_and(|c| AUTO_CULL.contains(&c))))
+    {
+        return Ok(None);
+    }
+    let path = f.path.to_string_lossy().into_owned();
+    let changed = existing.is_none_or(|r| r.bytes != f.size);
+    let marked = if changed {
+        let (p, engine) = (f.path.clone(), f.engine);
+        tokio::task::spawn_blocking(move || head_is_mirror(&p, engine)).await.unwrap_or(false)
+    } else {
+        existing.is_some_and(|r| first_user_is_mirror(r.first_user.as_deref()))
+    };
+    if !(marked || env.mirrors.contains(&path)) {
+        return Ok(None);
+    }
+    let existing_seed = match existing {
+        Some(r) => q::mirror_seed_end(&state.pool, r.id).await?,
+        None => None,
+    };
+    if !changed && existing_seed.is_some() {
+        return Ok(None);
+    }
+    let cwd = f.start_cwd.clone().or_else(|| existing.and_then(|r| r.start_cwd.clone()));
+    if cwd.as_deref().is_some_and(in_job) {
+        return Ok(None);
+    }
+    let (p, engine) = (f.path.clone(), f.engine);
+    let seed = match tokio::task::spawn_blocking(move || mirror_seed_end(&p, engine)).await {
+        Ok(Ok(s)) => s,
+        _ => return Ok(existing.map(outcome_of_row)),
+    };
+    let end = seed.unwrap_or(f.size as u64);
+    let (p, engine, private) = (f.path.clone(), f.engine, env.private.clone());
+    let analysis = match tokio::task::spawn_blocking(move || analyze_from(&p, engine, &private, seed.unwrap_or(0))).await {
+        Ok(Ok(a)) => a,
+        _ => return Ok(existing.map(outcome_of_row)),
+    };
+    let keep_linked = seed.is_some() && existing.is_some_and(|r| r.state == "linked");
+    let mut o = if keep_linked {
+        outcome_of_row(existing.expect("linked row exists"))
+    } else {
+        let verdict = match seed {
+            None => Verdict::Culled("mirror"),
+            Some(_) => classify(&analysis, f.size, cwd.as_deref(), false, &env.folders, true),
+        };
+        let (st, cull, topic_id, thread_id) = resolve(state, &verdict).await?;
+        Outcome { state: st, cull, topic_id, thread_id, row_id: existing.map(|r| r.id), cwd: cwd.clone(), sub_of_nier: false }
+    };
+    if env.apply {
+        let mut f2 = f.clone();
+        f2.start_cwd = cwd;
+        let row = q::upsert(&state.pool, &new_row(&f2, &analysis, &o, "terminal", existing.and_then(|r| r.parent_id), env.now)).await?;
+        o.row_id = Some(row.id);
+        let first_time = existing_seed.is_none();
+        if (first_time && existing.is_some()) || o.state == "culled" {
+            events_q::delete_of_transcript(&state.pool, row.id).await?;
+        }
+        q::set_state(&state.pool, row.id, &o.state, o.cull.as_deref(), o.topic_id, o.thread_id).await?;
+        if o.state == "linked" {
+            let offset = if first_time { end as i64 } else { row.imported_offset.max(end as i64) };
+            q::advance_offset(&state.pool, row.id, offset).await?;
+        }
+        q::set_mirror_seed_end(&state.pool, row.id, end as i64).await?;
+        if let Some(r) = existing
+            && first_time
+            && r.state == "linked"
+        {
+            crate::services::transcript_change::record_mirror(state, r, seed.is_none()).await?;
+        }
+    }
+    Ok(Some(o))
+}
+
 async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<Option<Outcome>> {
     let existing = q::find(&state.pool, f.engine, &f.session_id, "").await?;
     let path = f.path.to_string_lossy().into_owned();
@@ -478,6 +626,9 @@ async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<O
             }
         }
         return Ok(Some(Outcome { state: "linked".into(), cull: None, topic_id: Some(topic), thread_id: Some(thread), row_id: None, cwd: f.start_cwd.clone(), sub_of_nier: false }));
+    }
+    if let Some(o) = mirror_step(state, env, f, existing.as_ref()).await? {
+        return Ok(Some(o));
     }
     let reopened = existing.as_ref().is_some_and(|r| r.state == "private");
     let grew = reopened || existing.as_ref().is_none_or(|r| r.bytes != f.size);
@@ -582,6 +733,7 @@ fn tally(report: &mut ScanReport, o: &Outcome, groups: &mut HashSet<Option<Strin
             Some("empty") => report.culled.empty += 1,
             Some("aborted") => report.culled.aborted += 1,
             Some("internal") => report.culled.internal += 1,
+            Some("mirror") => report.culled.mirror += 1,
             _ => {}
         },
         "unsorted" if is_main => {
@@ -709,7 +861,8 @@ pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<ScanReport> 
     let cfg = state.config.clone();
     let found = tokio::task::spawn_blocking(move || discover(&cfg)).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
     let folders = Folders { entries: q::folder_map(&state.pool).await?, legacy: state.config.legacy_issues_dir.to_string_lossy().into_owned(), general: crate::db::topics::general_topic(&state.pool).await?.map(|t| t.id) };
-    let env = Env { private, folders, now, apply: !dry_run };
+    let mirrors = load_mirror_paths(&state.config.mirrors_file);
+    let env = Env { private, folders, mirrors, now, apply: !dry_run };
     let mut report = ScanReport { dry_run, found: found.len() as i64, ..ScanReport::default() };
     let mut groups: HashSet<Option<String>> = HashSet::new();
     let mut mains: HashMap<(String, String), Outcome> = HashMap::new();

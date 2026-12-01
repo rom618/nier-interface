@@ -46,7 +46,7 @@ fn roots_of<'a>(engine: &str, cfg: &'a crate::config::Config) -> Vec<&'a Path> {
 
 fn targets_of(row: &TranscriptRow, cfg: &crate::config::Config) -> Targets {
     let mut t = Targets::default();
-    if row.path.is_empty() {
+    if row.path.is_empty() || row.cull_reason.as_deref() == Some("mirror") {
         return t;
     }
     let path = PathBuf::from(&row.path);
@@ -191,6 +191,19 @@ mod tests {
         assert_eq!(targets_of(&row("claude-code", &link, None), &c), Targets::default());
         assert_eq!(targets_of(&row("claude-code", Path::new(""), None), &c), Targets::default());
         assert_eq!(targets_of(&row("claude-code", &c.claude_projects_dir, None), &c), Targets::default());
+    }
+
+    #[test]
+    fn mirror_files_belong_to_agent_resume_and_are_never_targets() {
+        let d = tempfile::tempdir().unwrap();
+        let c = cfg(d.path());
+        let f = c.pi_sessions_dir.join("p/s.jsonl");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, "x").unwrap();
+        let mut r = row("pi", &f, None);
+        assert_eq!(targets_of(&r, &c).files.len(), 1);
+        r.cull_reason = Some("mirror".into());
+        assert_eq!(targets_of(&r, &c), Targets::default());
     }
 
     #[test]

@@ -183,7 +183,7 @@ async fn uc_history_3_import_is_idempotent_incremental_and_waits_for_quiet_files
 async fn uc_history_4_empty_aborted_and_keepalive_sessions_are_culled_not_imported() {
     let (fx, _) = fixture().await;
     let report = fx.scan(false).await;
-    assert_eq!(report["culled"], json!({"empty": 1, "aborted": 1, "internal": 1}));
+    assert_eq!(report["culled"], json!({"empty": 1, "aborted": 1, "internal": 1, "mirror": 0}));
     for (session, reason) in [("c-empty", "empty"), ("c-aborted", "aborted"), ("c-keepalive", "internal")] {
         let row = fx.row("claude-code", session, "").await;
         assert_eq!((row.state.as_str(), row.cull_reason.as_deref(), row.topic_id), ("culled", Some(reason), None), "{session}");

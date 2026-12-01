@@ -52,6 +52,19 @@ Actor for all: the scan task (every 10 minutes in `serve`) or a person calling
 - UC-history-4 Auto-cull. Sessions with no user text or under 1 KB (`empty`), one user text and no
   assistant text (`aborted`), first user text starting `[nier-internal]` or `[cache-keepalive]`
   (`internal`) become `culled` with the reason and are not imported.
+- UC-history-4b Mirrors. `agent-resume.py` (nier tools) copies every Claude Code session into pi's
+  session dir and every pi session into Claude Code's, with a fixed id and a first user text
+  starting `[This conversation was continued from Claude Code session ` or `... from pi session `.
+  A session is a mirror when its path is a key of `agent-resume/mirrors.json`
+  (`NIER_AGENT_RESUME_MIRRORS`, default `$XDG_STATE_HOME/agent-resume/mirrors.json`) or its first user
+  text starts with that marker. Main: an untouched mirror becomes `culled` with reason `mirror` and
+  imports nothing. Alternative: a mirror continued in its tool (a message line whose timestamp
+  differs from the seed's, which all share one) is classified like a normal session and imports
+  only the lines from that one on (`transcripts.mirror_seed_end`, also where a manual attach
+  restarts). Existing rows are classified again on the next scan: a linked mirror loses its imported
+  events and becomes culled `mirror` (an applied record `cull_session`, undoable), a linked continued
+  one keeps only the post-seed events (applied record `trim_mirror`, not undoable). A culled
+  mirror that grows is judged again. Culled cleanup never deletes the files of reason `mirror`.
 - UC-history-5 Redaction. A session that touches a listed private path is classified and linked like
   any other and imported with the redaction rules above; the scan report counts `redacted_events`.
   A live Nier worker event is redacted the same way when stored, while the engine still receives the

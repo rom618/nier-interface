@@ -149,7 +149,7 @@ pub async fn set_state(pool: &Pool, id: i64, state: &str, cull_reason: Option<&s
 }
 
 pub async fn culled_due(pool: &Pool, cutoff: i64) -> Result<Vec<TranscriptRow>, DbError> {
-    sqlx::query_as(transcript_select!("WHERE state = 'culled' AND parent_id IS NULL AND culled_at IS NOT NULL AND culled_at <= ? AND raw_deleted IS NULL ORDER BY id")).bind(cutoff).fetch_all(pool).await
+    sqlx::query_as(transcript_select!("WHERE state = 'culled' AND parent_id IS NULL AND culled_at IS NOT NULL AND culled_at <= ? AND raw_deleted IS NULL AND COALESCE(cull_reason, '') <> 'mirror' ORDER BY id")).bind(cutoff).fetch_all(pool).await
 }
 
 pub async fn mark_raw_deleted(pool: &Pool, id: i64, now: i64) -> Result<(), DbError> {
@@ -169,6 +169,16 @@ pub async fn culled_at(pool: &Pool, id: i64) -> Result<Option<i64>, DbError> {
 
 pub async fn set_culled_at(pool: &Pool, id: i64, at: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE transcripts SET culled_at = ? WHERE id = ?").bind(at).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn mirror_seed_end(pool: &Pool, id: i64) -> Result<Option<i64>, DbError> {
+    let v: Option<Option<i64>> = sqlx::query_scalar("SELECT mirror_seed_end FROM transcripts WHERE id = ?").bind(id).fetch_optional(pool).await?;
+    Ok(v.flatten())
+}
+
+pub async fn set_mirror_seed_end(pool: &Pool, id: i64, end: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE transcripts SET mirror_seed_end = ? WHERE id = ?").bind(end).bind(id).execute(pool).await?;
     Ok(())
 }
 

@@ -134,7 +134,18 @@ fn out(dry_run: bool, id: Option<i64>, changed: bool, action: &str, ids: Vec<i64
 
 async fn detach_events(state: &AppState, row: &TranscriptRow) -> ServiceResult<()> {
     events_q::delete_of_transcript(&state.pool, row.id).await?;
-    q::advance_offset(&state.pool, row.id, 0).await?;
+    q::advance_offset(&state.pool, row.id, q::mirror_seed_end(&state.pool, row.id).await?.unwrap_or(0)).await?;
+    Ok(())
+}
+
+pub async fn record_mirror(state: &AppState, row: &TranscriptRow, culled: bool) -> ServiceResult<()> {
+    let before = Before { rows: vec![snap(row)] };
+    let (action, summary) = if culled {
+        ("cull_session", format!("culled session {}: a mirror made by agent-resume", row.id))
+    } else {
+        ("trim_mirror", format!("session {}: the mirrored seed is dropped, only turns added after it stay", row.id))
+    };
+    topic_change::record_external(state, None, action, None, &before, &summary, vec![], "scan", None).await?;
     Ok(())
 }
 

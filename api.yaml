@@ -2603,6 +2603,7 @@ components:
       - empty
       - aborted
       - internal
+      - mirror
       properties:
         aborted:
           type: integer
@@ -2611,6 +2612,9 @@ components:
           type: integer
           format: int64
         internal:
+          type: integer
+          format: int64
+        mirror:
           type: integer
           format: int64
     CulledReport:

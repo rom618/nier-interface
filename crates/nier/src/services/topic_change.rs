@@ -434,6 +434,9 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
         let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());
         return Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes, hint });
     }
+    if row.action == "trim_mirror" {
+        return Err(ServiceError::Conflict("a mirror trim is not undone; the scan keeps mirrors out of the conversation".into()));
+    }
     let before: Before = parse(&row.before_json)?;
     let topic_id = row.topic_id.ok_or_else(|| ServiceError::Internal("applied record has no topic".into()))?;
     let topic = tq::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
