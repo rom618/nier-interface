@@ -81,6 +81,38 @@ pub async fn propose(State(state): State<AppState>, WriteKey(key): WriteKey, Age
     .await
 }
 
+#[utoipa::path(post, path = "/api/agent/sort/sessions/propose", tag = "agent", operation_id = "agent_sort_sessions_propose", request_body = ProposeIn, responses((status = 200, description = "dry run: {dry_run, inputs}; real: {dry_run, run}"), (status = 400, description = "no unsorted sessions"), (status = 409, description = "a run is still running")))]
+pub async fn propose_sessions(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<ProposeIn>) -> Result<Json<Value>, AgentError> {
+    write(&state, &key, "POST /api/agent/sort/sessions/propose", body.dry_run, async {
+        if body.dry_run {
+            let inputs = crate::services::sort_sessions::input_count(&state).await?;
+            return done(&json!({"dry_run": true, "inputs": inputs, "hint": "nothing started; send dry_run false to start a sort run over these session groups"}), format!("session sort dry run over {inputs} groups"), None);
+        }
+        let run = crate::services::sort_sessions::propose_sessions(&state).await?;
+        let summary = format!("started session sort run {} over {} groups", run.id, run.folders);
+        done(&json!({"dry_run": false, "run": run, "hint": "poll GET /api/agent/sort/runs until the run is done, then read GET /api/agent/sort/proposals?state=pending"}), summary, None)
+    })
+    .await
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptAllAgentIn {
+    pub run_id: Option<i64>,
+    #[serde(default = "yes")]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/api/agent/sort/accept-all", tag = "agent", operation_id = "agent_sort_accept_all", request_body = AcceptAllAgentIn, responses((status = 200, body = Vec<sort::AcceptAllLine>)))]
+pub async fn accept_all(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<AcceptAllAgentIn>) -> Result<Json<Value>, AgentError> {
+    write(&state, &key, "POST /api/agent/sort/accept-all", body.dry_run, async {
+        let lines = sort::accept_all(&state, body.run_id, &actor(&key), body.dry_run).await?;
+        let applied = lines.iter().filter(|l| l.result.starts_with("applied")).count();
+        done(&lines, format!("accept-all applied {applied} of {} proposals", lines.len()), None)
+    })
+    .await
+}
+
 #[utoipa::path(post, path = "/api/agent/sort/proposals/{id}/accept", tag = "agent", operation_id = "agent_sort_accept", params(("id" = i64, Path)), request_body = AcceptIn, responses((status = 200, body = AcceptOut), (status = 400), (status = 404), (status = 409)))]
 pub async fn accept(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<AcceptIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/sort/proposals/{id}/accept", body.dry_run, async {

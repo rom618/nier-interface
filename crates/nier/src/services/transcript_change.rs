@@ -65,7 +65,7 @@ fn view(r: TranscriptRow) -> AgentTranscript {
 }
 
 fn group_matches(row: &TranscriptRow, group: &str) -> bool {
-    row.start_cwd.as_deref().unwrap_or("") == group
+    row.start_cwd.as_deref().unwrap_or("") == group || crate::services::sort_sessions::key_of(row.start_cwd.as_deref()) == group
 }
 
 pub async fn list(state: &AppState, topic: Option<&str>, state_filter: Option<&str>, group: Option<&str>, limit: Option<usize>) -> ServiceResult<Vec<AgentTranscript>> {
@@ -139,6 +139,10 @@ async fn detach_events(state: &AppState, row: &TranscriptRow) -> ServiceResult<(
 }
 
 pub async fn attach(state: &AppState, ids: &[i64], topic_ref: &str, actor: &str, dry_run: bool) -> ServiceResult<TranscriptChangeOut> {
+    attach_with(state, ids, topic_ref, actor, None, dry_run).await
+}
+
+pub async fn attach_with(state: &AppState, ids: &[i64], topic_ref: &str, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<TranscriptChangeOut> {
     let topic = resolve_topic(state, topic_ref).await?;
     let thread = q::first_thread(&state.pool, topic.id).await?.ok_or_else(|| ServiceError::BadRequest("the topic has no thread".into()))?;
     let rows: Vec<TranscriptRow> = with_children(state, ids).await?.into_iter().filter(|r| !(r.state == "linked" && r.topic_id == Some(topic.id))).collect();
@@ -163,7 +167,7 @@ pub async fn attach(state: &AppState, ids: &[i64], topic_ref: &str, actor: &str,
             transcripts::import(state, &fresh, now).await?;
         }
     }
-    let applied = topic_change::record_external(state, Some(topic.id), "attach_session", Some(&topic.name), &before, &summary, vec![topic.id], actor, None).await?;
+    let applied = topic_change::record_external(state, Some(topic.id), "attach_session", Some(&topic.name), &before, &summary, vec![topic.id], actor, proposal_id).await?;
     Ok(out(false, Some(applied), true, "attach_session", ids, summary, plan))
 }
 
@@ -176,17 +180,23 @@ pub async fn attach_group(state: &AppState, group: &str, topic_ref: &str, actor:
 }
 
 pub async fn cull(state: &AppState, id: i64, reason: &str, actor: &str, dry_run: bool) -> ServiceResult<TranscriptChangeOut> {
+    cull_many(state, &[id], reason, actor, None, dry_run).await
+}
+
+pub async fn cull_many(state: &AppState, ids: &[i64], reason: &str, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<TranscriptChangeOut> {
     let reason = reason.trim();
     if reason.is_empty() || reason.chars().count() > REASON_MAX {
         return Err(ServiceError::BadRequest(format!("reason must be 1 to {REASON_MAX} characters")));
     }
-    let rows = with_children(state, &[id]).await?;
+    let rows = with_children(state, ids).await?;
     let rows: Vec<TranscriptRow> = rows.into_iter().filter(|r| r.state != "culled").collect();
-    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let touched: Vec<i64> = rows.iter().map(|r| r.id).collect();
     if rows.is_empty() {
-        return Ok(out(dry_run, None, false, "cull_session", ids, "session is already culled".into(), vec![]));
+        return Ok(out(dry_run, None, false, "cull_session", touched, "session is already culled".into(), vec![]));
     }
-    let summary = format!("culled session {id}: {reason}");
+    let mains = rows.iter().filter(|r| r.parent_id.is_none()).count();
+    let summary = if mains == 1 { format!("culled session {}: {reason}", rows[0].id) } else { format!("culled {mains} sessions: {reason}") };
+    let ids = touched;
     let plan = vec![format!("mark {} transcript row(s) culled and delete their imported events", rows.len())];
     if dry_run {
         return Ok(out(true, None, true, "cull_session", ids, summary, plan));
@@ -196,7 +206,7 @@ pub async fn cull(state: &AppState, id: i64, reason: &str, actor: &str, dry_run:
         detach_events(state, r).await?;
         q::set_state(&state.pool, r.id, "culled", Some(reason), None, None).await?;
     }
-    let applied = topic_change::record_external(state, None, "cull_session", None, &before, &summary, vec![], actor, None).await?;
+    let applied = topic_change::record_external(state, None, "cull_session", None, &before, &summary, vec![], actor, proposal_id).await?;
     Ok(out(false, Some(applied), true, "cull_session", ids, summary, plan))
 }
 

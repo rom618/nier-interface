@@ -23,6 +23,7 @@ pub mod scripts;
 pub mod slots;
 pub mod subagents;
 pub mod sort;
+pub mod sort_sessions;
 pub mod stats;
 pub mod stream;
 pub mod topic_files;

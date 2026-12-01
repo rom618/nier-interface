@@ -2,11 +2,10 @@ use crate::AppState;
 use crate::db::sort::{self as q, ProposalRow, RunRow};
 use crate::db::topics::{self as topics_q, TopicRow};
 use crate::db::now_ms;
-use crate::engine::EngineEventKind;
-use crate::engine::claude_code::transcript::{Parser, project_dir};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bootstrap::latest_handoff;
 use crate::services::topics::{TopicKind, folder_slug};
+use crate::services::sort_sessions as sessions;
 use crate::services::topic_change::{self, Change, ChangeOut};
 use crate::services::workers;
 use serde::{Deserialize, Serialize};
@@ -33,7 +32,7 @@ pub struct Edits {
     pub target: Option<String>,
 }
 
-fn clip(s: &str, max: usize) -> String {
+pub fn clip(s: &str, max: usize) -> String {
     let cut: String = s.chars().take(max).collect();
     if s.chars().count() > max { format!("{cut}...") } else { cut }
 }
@@ -59,37 +58,12 @@ fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-pub fn first_user_messages(projects_dir: &Path, folder: &Path) -> Vec<String> {
-    let dir = project_dir(projects_dir, folder);
-    let Ok(rd) = std::fs::read_dir(&dir) else { return Vec::new() };
-    let mut files: Vec<(std::time::SystemTime, PathBuf)> = rd
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
-        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
-        .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
-    let mut out = Vec::new();
-    for (_, path) in files.into_iter().take(SESSIONS_PER_FOLDER) {
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        let mut parser = Parser::new();
-        'file: for line in text.lines() {
-            for e in parser.parse_line(line) {
-                if let EngineEventKind::UserText { text } = e.kind
-                    && !text.starts_with(crate::engine::INTERNAL_MARKER)
-                {
-                    out.push(clip(&text, FIRST_MESSAGE_MAX));
-                    break 'file;
-                }
-            }
-        }
-    }
-    out
+pub async fn first_user_messages(state: &AppState, topic: &TopicRow) -> ServiceResult<Vec<String>> {
+    Ok(q::first_user_of_topic(&state.pool, topic.id, SESSIONS_PER_FOLDER as i64).await?.iter().map(|m| clip(m, FIRST_MESSAGE_MAX)).collect())
 }
 
-pub fn pages_naming(repos: &[PathBuf], topic: &TopicRow) -> Vec<Value> {
+pub fn pages_naming(repos: &[PathBuf], topic: &TopicRow, folders: &[PathBuf]) -> Vec<Value> {
     let mut out = Vec::new();
-    let folder = PathBuf::from(&topic.folder);
     for repo in repos {
         let Ok(rd) = std::fs::read_dir(repo.join("topics")) else { continue };
         let mut files = Vec::new();
@@ -104,7 +78,7 @@ pub fn pages_naming(repos: &[PathBuf], topic: &TopicRow) -> Vec<Value> {
         files.sort();
         for p in files {
             let Ok(content) = std::fs::read_to_string(&p) else { continue };
-            let named = front_value(&content, "folder").map(|f| expand_home(&f) == folder).unwrap_or(false);
+            let named = front_value(&content, "folder").map(|f| folders.contains(&expand_home(&f))).unwrap_or(false);
             let mentioned = content.contains(&format!("issues/{}", topic.name)) && topic.name.len() > 3;
             if named || mentioned {
                 out.push(json!({"page": p.strip_prefix(repo).unwrap_or(&p).to_string_lossy(), "repo": repo.to_string_lossy(), "name": front_value(&content, "name"), "summary": front_value(&content, "summary"), "folder_field": named}));
@@ -114,10 +88,12 @@ pub fn pages_naming(repos: &[PathBuf], topic: &TopicRow) -> Vec<Value> {
     out
 }
 
-pub fn folder_input(state: &AppState, topic: &TopicRow) -> Value {
+pub async fn folder_input(state: &AppState, topic: &TopicRow) -> ServiceResult<Value> {
     let folder = PathBuf::from(&topic.folder);
+    let mut folders = vec![folder.clone()];
+    folders.extend(topics_q::folders_of(&state.pool, topic.id).await?.into_iter().map(|f| PathBuf::from(f.path)));
     let handoff_names: Vec<String> = std::fs::read_dir(folder.join("handoffs")).map(|rd| rd.filter_map(|e| e.ok()).filter_map(|e| e.file_name().to_str().map(str::to_string)).collect()).unwrap_or_default();
-    json!({
+    Ok(json!({
         "name": topic.name,
         "folder": topic.folder,
         "kind": topic.kind,
@@ -128,9 +104,9 @@ pub fn folder_input(state: &AppState, topic: &TopicRow) -> Value {
         "handoff": read_clip(&folder.join("HANDOFF.md"), HANDOFF_MAX),
         "handoff_files": handoff_names,
         "last_handoff": latest_handoff(&folder).map(|h| clip(&h.text, HANDOFF_MAX)),
-        "first_user_messages": first_user_messages(&state.config.claude_projects_dir, &folder),
-        "topic_pages": pages_naming(&state.config.docs_repos, topic),
-    })
+        "first_user_messages": first_user_messages(state, topic).await?,
+        "topic_pages": pages_naming(&state.config.docs_repos, topic, &folders),
+    }))
 }
 
 pub async fn build_inputs(state: &AppState, dir: &Path, skip_topic: i64, only: Option<&std::collections::HashSet<i64>>) -> ServiceResult<usize> {
@@ -144,7 +120,7 @@ pub async fn build_inputs(state: &AppState, dir: &Path, skip_topic: i64, only: O
             continue;
         }
         let slug = Some(folder_slug(&topic.name)).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("topic-{}", topic.id));
-        let value = folder_input(state, &topic);
+        let value = folder_input(state, &topic).await?;
         std::fs::write(inputs.join(format!("{slug}.json")), serde_json::to_string_pretty(&value).unwrap_or_default()).map_err(|e| ServiceError::Internal(e.to_string()))?;
         index.push(json!({"name": topic.name, "file": format!("tmp/inputs/{slug}.json"), "kind": topic.kind}));
     }
@@ -155,7 +131,7 @@ pub async fn build_inputs(state: &AppState, dir: &Path, skip_topic: i64, only: O
 pub fn prompt(count: usize) -> String {
     format!(
         "You sort the user's issue folders into Nier topics. Nothing is moved on disk: you only propose.\n\n\
-         Read tmp/inputs/index.json ({count} folders), then each file it lists. Each file holds the topic's notes (its former README), HANDOFF, last handoff, the first user messages of its Claude Code sessions and the docs topic pages that name it.\n\n\
+         Read tmp/inputs/index.json ({count} folders), then each file it lists. Each file holds the topic's notes (its former README), HANDOFF, last handoff, the first user messages of its sessions and the docs topic pages that name it.\n\n\
          For every folder decide ONE thing and report it with the tool mcp__nier__signal (load it with ToolSearch first), verb propose-sort, text = one line giving the reason, data = {{\"folder\": <name from the index>, \"action\": <action>, \"target\": <target>}}.\n\
          Actions:\n\
          - area: a recurring topic that never ends (dotfiles, a machine, an app); it holds threads.\n\
@@ -208,7 +184,7 @@ pub fn validate_action(action: &str, target: Option<&str>) -> Result<(), String>
 
 pub async fn record_proposal(state: &AppState, worker_thread: i64, text: &str, data: Option<&Value>) -> ServiceResult<Value> {
     let thread = topics_q::get_thread(&state.pool, worker_thread).await?.ok_or(ServiceError::NotFound)?;
-    let run = q::run_of_topic(&state.pool, thread.topic_id).await?.filter(|r| r.state == "running").ok_or_else(|| ServiceError::BadRequest("propose-sort is only for a running sort run".into()))?;
+    let run = q::run_of_topic(&state.pool, thread.topic_id).await?.filter(|r| r.state == "running" && r.kind != "sessions").ok_or_else(|| ServiceError::BadRequest("propose-sort is only for a running sort run".into()))?;
     let get = |k: &str| data.and_then(|d| d.get(k)).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
     let folder = get("folder").ok_or_else(|| ServiceError::BadRequest("data.folder is required".into()))?;
     let action = get("action").ok_or_else(|| ServiceError::BadRequest("data.action is required".into()))?;
@@ -231,7 +207,7 @@ pub async fn on_done(state: &AppState, worker_thread: i64) -> ServiceResult<()> 
 
 pub async fn list(state: &AppState, state_filter: Option<&str>) -> ServiceResult<Vec<ProposalView>> {
     let names: std::collections::HashMap<i64, String> = topics_q::list_topics(&state.pool).await?.into_iter().map(|t| (t.id, t.name)).collect();
-    Ok(q::list(&state.pool, state_filter).await?.into_iter().map(|p| ProposalView { topic: names.get(&p.topic_id).cloned().unwrap_or_default(), proposal: p }).collect())
+    Ok(q::list(&state.pool, state_filter).await?.into_iter().map(|p| ProposalView { topic: p.topic_id.and_then(|t| names.get(&t).cloned()).unwrap_or_default(), proposal: p }).collect())
 }
 
 pub async fn runs(state: &AppState) -> ServiceResult<Vec<RunRow>> {
@@ -269,14 +245,40 @@ pub async fn accept_as(state: &AppState, id: i64, edits: Edits, actor: &str, dry
     }
     let action = edits.action.clone().unwrap_or_else(|| p.action.clone());
     let target = edits.target.clone().or(p.target.clone());
-    validate_action(&action, target.as_deref()).map_err(ServiceError::BadRequest)?;
-    let topic = topics_q::get_topic(&state.pool, p.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    let change = apply(state, &topic, &action, target.as_deref(), actor, Some(id), dry_run).await?;
+    let change = if p.subject == "session_group" {
+        sessions::validate_session_action(&action, target.as_deref()).map_err(ServiceError::BadRequest)?;
+        sessions::apply_group(state, &p, &action, target.as_deref(), actor, dry_run).await?
+    } else {
+        validate_action(&action, target.as_deref()).map_err(ServiceError::BadRequest)?;
+        let topic = topics_q::get_topic(&state.pool, p.topic_id.ok_or(ServiceError::NotFound)?).await?.ok_or(ServiceError::NotFound)?;
+        apply(state, &topic, &action, target.as_deref(), actor, Some(id), dry_run).await?
+    };
     if !dry_run {
         q::decide(&state.pool, id, "accepted", &action, target.as_deref(), Some(&change.summary), now_ms()).await?;
     }
     let state_after = if dry_run { "pending" } else { "accepted" };
     Ok(AcceptOut { dry_run, proposal_id: id, state: state_after.into(), change })
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct AcceptAllLine {
+    pub proposal_id: i64,
+    pub action: String,
+    pub target: Option<String>,
+    pub result: String,
+}
+
+pub async fn accept_all(state: &AppState, run_id: Option<i64>, actor: &str, dry_run: bool) -> ServiceResult<Vec<AcceptAllLine>> {
+    let mut lines = Vec::new();
+    for p in q::pending_of_run(&state.pool, run_id).await? {
+        let result = match accept_as(state, p.id, Edits::default(), actor, dry_run).await {
+            Ok(out) if dry_run => format!("would apply: {}", out.change.summary),
+            Ok(out) => format!("applied: {}", out.change.summary),
+            Err(e) => format!("failed: {e}"),
+        };
+        lines.push(AcceptAllLine { proposal_id: p.id, action: p.action, target: p.target, result });
+    }
+    Ok(lines)
 }
 
 async fn view_of(state: &AppState, id: i64) -> ServiceResult<ProposalView> {

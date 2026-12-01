@@ -194,6 +194,35 @@ paths:
             blocking: false
             created: 1764592000000
             closed_line: null
+  /api/agent/sort/accept-all:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_accept_all
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptAllAgentIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AcceptAllLine'
+      x-agent:
+        what: apply every pending proposal (of one run when run_id is given), each recorded for undo; a failing one is reported and the rest go on
+        when: after reading the dry run list and finding every line right
+        destructive: true
+        example:
+        - proposal_id: 9
+          action: attach_session
+          target: dotfiles
+          result: 'would apply: attached 3 session(s) to dotfiles'
+        dry_run: default true; send false to apply
   /api/agent/sort/applied:
     get:
       tags:
@@ -405,6 +434,33 @@ paths:
           created: 1764592000000
           finished: null
           kind: full
+  /api/agent/sort/sessions/propose:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_sessions_propose
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposeIn'
+        required: true
+      responses:
+        '200':
+          description: 'dry run: {dry_run, inputs}; real: {dry_run, run}'
+        '400':
+          description: no unsorted sessions
+        '409':
+          description: a run is still running
+      x-agent:
+        what: start a sort run over the groups of unsorted sessions (git top-level, home, scratch or the start folder; one model worker); the dry run answers the group count
+        when: unsorted sessions exist after a scan and rom wants them placed
+        destructive: true
+        example:
+          dry_run: true
+          inputs: 4
+          hint: nothing started; send dry_run false to start a sort run over these session groups
+        dry_run: default true; send false to apply
   /api/agent/threads/{id}/events:
     get:
       tags:
@@ -958,7 +1014,7 @@ paths:
           description: no unsorted session has that start cwd
         '409': {}
       x-agent:
-        what: attach every unsorted session whose start cwd equals group to a topic, as one undoable change
+        what: attach every unsorted session whose start cwd or sort group key equals group to a topic, as one undoable change
         when: a whole folder's sessions belong to one topic
         destructive: true
         example:
@@ -1170,6 +1226,35 @@ paths:
           applied_id: 4
 components:
   schemas:
+    AcceptAllAgentIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        run_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      additionalProperties: false
+    AcceptAllLine:
+      type: object
+      required:
+      - proposal_id
+      - action
+      - result
+      properties:
+        action:
+          type: string
+        proposal_id:
+          type: integer
+          format: int64
+        result:
+          type: string
+        target:
+          type:
+          - string
+          - 'null'
     AcceptIn:
       type: object
       properties:
@@ -1436,7 +1521,6 @@ components:
       - dry_run
       - changed
       - action
-      - topic_id
       - summary
       - plan
       properties:
@@ -1462,8 +1546,15 @@ components:
         summary:
           type: string
         topic_id:
-          type: integer
+          type:
+          - integer
+          - 'null'
           format: int64
+        transcript_ids:
+          type: array
+          items:
+            type: integer
+            format: int64
     CloseIn:
       type: object
       properties:
@@ -1716,7 +1807,7 @@ components:
       required:
       - id
       - run_id
-      - topic_id
+      - subject
       - action
       - reason
       - state
@@ -1736,6 +1827,10 @@ components:
           - integer
           - 'null'
           format: int64
+        group_key:
+          type:
+          - string
+          - 'null'
         id:
           type: integer
           format: int64
@@ -1746,13 +1841,25 @@ components:
           format: int64
         state:
           type: string
+        subject:
+          type: string
         target:
           type:
           - string
           - 'null'
         topic_id:
-          type: integer
+          type:
+          - integer
+          - 'null'
           format: int64
+        topic_state:
+          type:
+          - string
+          - 'null'
+        transcript_ids:
+          type:
+          - string
+          - 'null'
     ProposalView:
       allOf:
       - $ref: '#/components/schemas/ProposalRow'
@@ -2001,6 +2108,12 @@ x-workflows:
   - GET /api/agent/sort/applied to find the id (undone is null)
   - POST /api/agent/undo/{id} with dry_run true and show the changes
   - same call with dry_run false; on 409 undo the later change first or stop
+- name: session-sort
+  steps:
+  - POST /api/agent/transcripts/scan with dry_run true, then dry_run false
+  - POST /api/agent/sort/sessions/propose with dry_run true (the group count), then dry_run false
+  - poll GET /api/agent/sort/runs until the run is done
+  - 'continue with auto-sort: proposals with a group_key read GET /api/agent/transcripts?state=unsorted&group=<group_key>; attach_session needs an existing topic, new_topic creates one, cull is for one-off throwaway work'
 - name: sort-run
   steps:
   - POST /api/agent/sort/propose with dry_run true (the input count), then dry_run false

@@ -42,11 +42,13 @@ pub struct ChangeOut {
     pub dry_run: bool,
     pub changed: bool,
     pub action: String,
-    pub topic_id: i64,
+    pub topic_id: Option<i64>,
     pub summary: String,
     pub plan: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transcript_ids: Vec<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -226,7 +228,7 @@ fn out(topic: &TopicRow, change: &Change, dry_run: bool, id: Option<i64>, change
         (false, Some(id)) => Some(format!("undo with POST /api/agent/undo/{id} (dry_run false to apply)")),
         _ => None,
     };
-    ChangeOut { id, dry_run, changed, action: change.action().into(), topic_id: topic.id, summary, plan, hint }
+    ChangeOut { id, dry_run, changed, action: change.action().into(), topic_id: Some(topic.id), summary, plan, hint, transcript_ids: Vec::new() }
 }
 
 #[allow(clippy::too_many_arguments)]

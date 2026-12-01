@@ -19,6 +19,24 @@ pub async fn propose(State(state): State<AppState>) -> ServiceResult<Json<RunRow
     Ok(Json(sort::propose(&state).await?))
 }
 
+#[utoipa::path(post, path = "/api/sort/sessions/propose", responses((status = 200, body = RunRow), (status = 400, description = "no unsorted sessions"), (status = 409, description = "a run is still running")))]
+pub async fn propose_sessions(State(state): State<AppState>) -> ServiceResult<Json<RunRow>> {
+    Ok(Json(crate::services::sort_sessions::propose_sessions(&state).await?))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct AcceptAllIn {
+    pub run_id: Option<i64>,
+    #[serde(default = "yes")]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/api/sort/accept-all", request_body = AcceptAllIn, responses((status = 200, body = Vec<sort::AcceptAllLine>)))]
+pub async fn accept_all(State(state): State<AppState>, body: Option<Json<AcceptAllIn>>) -> ServiceResult<Json<Vec<sort::AcceptAllLine>>> {
+    let body = body.map(|b| b.0).unwrap_or(AcceptAllIn { run_id: None, dry_run: true });
+    Ok(Json(sort::accept_all(&state, body.run_id, "rom", body.dry_run).await?))
+}
+
 #[utoipa::path(post, path = "/api/sort/weekly", responses((status = 200, body = sort::WeeklyReport), (status = 409, description = "a worker run is still running")))]
 pub async fn weekly(State(state): State<AppState>) -> ServiceResult<Json<sort::WeeklyReport>> {
     Ok(Json(sort::weekly(&state, crate::db::now_ms()).await?))

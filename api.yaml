@@ -147,6 +147,25 @@ paths:
           description: not a later or check item
         '404': {}
         '409': {}
+  /api/agent/sort/accept-all:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_accept_all
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptAllAgentIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AcceptAllLine'
   /api/agent/sort/applied:
     get:
       tags:
@@ -274,6 +293,24 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/RunRow'
+  /api/agent/sort/sessions/propose:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_sessions_propose
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposeIn'
+        required: true
+      responses:
+        '200':
+          description: 'dry run: {dry_run, inputs}; real: {dry_run, run}'
+        '400':
+          description: no unsorted sessions
+        '409':
+          description: a run is still running
   /api/agent/threads/{id}/events:
     get:
       tags:
@@ -1041,6 +1078,25 @@ paths:
                 $ref: '#/components/schemas/SlotsView'
         '404': {}
         '409': {}
+  /api/sort/accept-all:
+    post:
+      tags:
+      - http::sort
+      operationId: accept_all
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptAllIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AcceptAllLine'
   /api/sort/applied:
     get:
       tags:
@@ -1182,6 +1238,21 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/RunRow'
+  /api/sort/sessions/propose:
+    post:
+      tags:
+      - http::sort
+      operationId: propose_sessions
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunRow'
+        '400':
+          description: no unsorted sessions
+        '409':
+          description: a run is still running
   /api/sort/weekly:
     post:
       tags:
@@ -1887,6 +1958,45 @@ paths:
           description: user not allowed
 components:
   schemas:
+    AcceptAllAgentIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        run_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      additionalProperties: false
+    AcceptAllIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        run_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    AcceptAllLine:
+      type: object
+      required:
+      - proposal_id
+      - action
+      - result
+      properties:
+        action:
+          type: string
+        proposal_id:
+          type: integer
+          format: int64
+        result:
+          type: string
+        target:
+          type:
+          - string
+          - 'null'
     AcceptIn:
       type: object
       properties:
@@ -2240,7 +2350,6 @@ components:
       - dry_run
       - changed
       - action
-      - topic_id
       - summary
       - plan
       properties:
@@ -2266,8 +2375,15 @@ components:
         summary:
           type: string
         topic_id:
-          type: integer
+          type:
+          - integer
+          - 'null'
           format: int64
+        transcript_ids:
+          type: array
+          items:
+            type: integer
+            format: int64
     Choice:
       type: object
       required:
@@ -2873,7 +2989,7 @@ components:
       required:
       - id
       - run_id
-      - topic_id
+      - subject
       - action
       - reason
       - state
@@ -2893,6 +3009,10 @@ components:
           - integer
           - 'null'
           format: int64
+        group_key:
+          type:
+          - string
+          - 'null'
         id:
           type: integer
           format: int64
@@ -2903,13 +3023,25 @@ components:
           format: int64
         state:
           type: string
+        subject:
+          type: string
         target:
           type:
           - string
           - 'null'
         topic_id:
-          type: integer
+          type:
+          - integer
+          - 'null'
           format: int64
+        topic_state:
+          type:
+          - string
+          - 'null'
+        transcript_ids:
+          type:
+          - string
+          - 'null'
     ProposalView:
       allOf:
       - $ref: '#/components/schemas/ProposalRow'

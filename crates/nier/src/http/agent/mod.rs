@@ -132,6 +132,8 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api/agent/sort/runs", get(sort::runs))
         .route("/api/agent/sort/proposals", get(sort::proposals))
         .route("/api/agent/sort/propose", post(sort::propose))
+        .route("/api/agent/sort/sessions/propose", post(sort::propose_sessions))
+        .route("/api/agent/sort/accept-all", post(sort::accept_all))
         .route("/api/agent/sort/proposals/{id}/accept", post(sort::accept))
         .route("/api/agent/sort/proposals/{id}/refuse", post(sort::refuse))
         .route("/api/agent/sort/applied", get(sort::applied))

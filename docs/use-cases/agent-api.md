@@ -62,4 +62,4 @@ Also covered: topic goal, notes and doc_page (`/topics/{ref}/info`, create with 
 transcripts (list, scan, attach, cull, group attach by start cwd) with undo through
 `sort_applied` (detach deletes the imported events and returns the session to unsorted).
 
-Not covered here (later steps): `/todo/import`, `/sort/sessions/propose`, `/sort/accept-all`.
+Session sort (`/sort/sessions/propose`, `/sort/accept-all`) is in `session-sort.md`.

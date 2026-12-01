@@ -178,6 +178,10 @@ pub async fn groups_unsorted(pool: &Pool) -> Result<Vec<UnsortedGroup>, DbError>
     .await
 }
 
+pub async fn unsorted_of_cwd(pool: &Pool, start_cwd: Option<&str>) -> Result<Vec<TranscriptRow>, DbError> {
+    sqlx::query_as(transcript_select!("WHERE state = 'unsorted' AND parent_id IS NULL AND origin = 'terminal' AND start_cwd IS ?1 ORDER BY started, id")).bind(start_cwd).fetch_all(pool).await
+}
+
 pub async fn importable(pool: &Pool) -> Result<Vec<TranscriptRow>, DbError> {
     sqlx::query_as(transcript_select!("WHERE state = 'linked' AND origin = 'terminal' AND topic_id IS NOT NULL AND thread_id IS NOT NULL AND path <> '' AND imported_offset <> bytes ORDER BY id")).fetch_all(pool).await
 }

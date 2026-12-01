@@ -28,6 +28,7 @@ pub const REGISTRY: &[Verb] = &[
     Verb { name: "propose-merge", blocking: false, item: Some("proposal"), required: &["into"], choices: ACCEPT },
     Verb { name: "propose-kind", blocking: false, item: Some("proposal"), required: &["kind"], choices: ACCEPT },
     Verb { name: "propose-sort", blocking: false, item: None, required: &["folder", "action"], choices: &[] },
+    Verb { name: "propose-session-sort", blocking: false, item: None, required: &["group", "action"], choices: &[] },
     Verb { name: "item-done", blocking: false, item: None, required: &["id"], choices: &[] },
     Verb { name: "done", blocking: false, item: None, required: NONE, choices: &[] },
     Verb { name: "paused", blocking: false, item: None, required: NONE, choices: &[] },
@@ -68,6 +69,11 @@ pub fn validate(verb: &Verb, text: &str, data: Option<&Value>) -> Result<(), Str
     }
     if verb.name == "propose-kind" && !matches!(data.and_then(|d| d.get("kind")).and_then(Value::as_str), Some("area" | "task" | "general")) {
         return Err("data.kind must be area, task or general".into());
+    }
+    if verb.name == "propose-session-sort" {
+        let action = data.and_then(|d| d.get("action")).and_then(Value::as_str).unwrap_or("");
+        let target = data.and_then(|d| d.get("target")).and_then(Value::as_str);
+        crate::services::sort_sessions::validate_session_action(action, target)?;
     }
     if verb.name == "item-done" && item_id_of(data).is_none() {
         return Err("data.id must be an item id".into());
@@ -110,6 +116,10 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
     }
     if verb == "propose-sort" {
         let r = crate::services::sort::record_proposal(state, worker.thread_id, text, data.as_ref()).await?;
+        return Ok(r);
+    }
+    if verb == "propose-session-sort" {
+        let r = crate::services::sort_sessions::record_group_proposal(state, worker.thread_id, text, data.as_ref()).await?;
         return Ok(r);
     }
     if verb == "question" {
@@ -190,10 +200,10 @@ mod tests {
 
     #[test]
     fn registry_covers_the_plan_list() {
-        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-sort", "item-done", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
+        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-sort", "propose-session-sort", "item-done", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
             assert!(lookup(v).is_some(), "{v}");
         }
-        assert_eq!(REGISTRY.len(), 21);
+        assert_eq!(REGISTRY.len(), 22);
     }
 
     #[test]
