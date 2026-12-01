@@ -451,6 +451,37 @@ paths:
           ts: 1764592000000
         what: visible messages of a thread in id order after a cursor
         when: 'to read a conversation page by page: pass the last id as after'
+  /api/agent/todo/import:
+    post:
+      tags:
+      - agent
+      operationId: agent_todo_import
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportReport'
+        '400':
+          description: bad map key or target
+      x-agent:
+        destructive: true
+        dry_run: default true; send false to apply
+        example:
+          added: 12
+          adopted: 3
+          created_topics: 1
+          dry_run: true
+          lines: []
+          skipped_other_owner: 2
+        what: 'import open and check lines of the docs repos (topics, machines, hand-written TODO) as Nier items; map overrides a line''s target (''<file>:<line>'': topic id, name, new:<name>, general or skip); idempotent'
+        when: once, to move TODO lines into Nier, or to re-run after docs changed
   /api/agent/topics:
     get:
       tags:
@@ -1567,6 +1598,46 @@ components:
         topic:
           type: string
       additionalProperties: false
+    ImportIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        map:
+          type: object
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+      additionalProperties: false
+    ImportReport:
+      type: object
+      required:
+      - dry_run
+      - lines
+      - created_topics
+      - added
+      - adopted
+      - skipped_other_owner
+      properties:
+        added:
+          type: integer
+          minimum: 0
+        adopted:
+          type: integer
+          minimum: 0
+        created_topics:
+          type: integer
+          minimum: 0
+        dry_run:
+          type: boolean
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlanLine'
+        skipped_other_owner:
+          type: integer
+          minimum: 0
     InfoIn:
       type: object
       properties:
@@ -1613,6 +1684,33 @@ components:
         dry_run:
           type: boolean
       additionalProperties: false
+    PlanLine:
+      type: object
+      required:
+      - file
+      - line
+      - text
+      - kind
+      - target
+      - action
+      properties:
+        action:
+          type: string
+        file:
+          type: string
+        kind:
+          type: string
+        line:
+          type: integer
+          format: int64
+        skipped:
+          type:
+          - string
+          - 'null'
+        target:
+          $ref: '#/components/schemas/Target'
+        text:
+          type: string
     ProposalRow:
       type: object
       required:
@@ -1763,6 +1861,22 @@ components:
         unsorted_groups:
           type: integer
           format: int64
+    Target:
+      type: object
+      required:
+      - general
+      properties:
+        general:
+          type: boolean
+        new_topic:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
     TopicOut:
       type: object
       required:
@@ -1876,6 +1990,12 @@ x-workflows:
   - POST /api/agent/sort/proposals/{id}/accept with dry_run true (add action or target to edit); show the plan
   - same call with dry_run false, or POST .../refuse with a reason
   - 'finish with one POST /api/agent/items kind later in the General topic: ''Auto-sort applied N changes (ids ...); undo in Sort > Applied'''
+- name: todo-import
+  steps:
+  - POST /api/agent/todo/import with dry_run true; read every line and its target
+  - 'fix wrong or unknown targets with map {''<file>:<line>'': topic id | name | new:<name> | general | skip} and repeat the dry run until it is right'
+  - same call with dry_run false
+  - 'verify: the added plus adopted counts match the dry run, and GET /api/agent/items?topic= shows them'
 - name: undo
   steps:
   - GET /api/agent/sort/applied to find the id (undone is null)

@@ -1,6 +1,7 @@
 pub mod items;
 pub mod sort;
 pub mod spec;
+pub mod todo;
 pub mod topics;
 pub mod transcripts;
 pub mod writes;
@@ -124,6 +125,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api/agent/transcripts/groups/attach", post(transcripts::groups_attach))
         .route("/api/agent/transcripts/{id}/attach", post(transcripts::attach))
         .route("/api/agent/transcripts/{id}/cull", post(transcripts::cull))
+        .route("/api/agent/todo/import", post(todo::import))
         .route("/api/agent/items", get(items::list).post(items::create))
         .route("/api/agent/items/{id}/close", post(items::close))
         .route("/api/agent/items/{id}/reopen", post(items::reopen))
@@ -135,5 +137,5 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api/agent/sort/applied", get(sort::applied))
         .route("/api/agent/undo/{id}", post(sort::undo))
         .route("/api/agent/writes", get(writes::list))
-        .layer(axum::middleware::from_fn_with_state(state, require_agent))
+        .route_layer(axum::middleware::from_fn_with_state(state, require_agent))
 }

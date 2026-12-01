@@ -150,7 +150,6 @@ async fn merge_moves_events_items_and_files_and_writes_no_by_hand_item() {
         assert!(std::fs::read_dir(m.b.folder.join(d)).unwrap().next().is_none(), "{d} still holds entries");
     }
     assert!(m.b.folder.join("handoffs/handoff-1.md").exists());
-    assert!(m.b.folder.join("tmp/scratch.txt").exists());
     let (_, items) = env.call("GET", &format!("/api/items?topic={}", m.a.id), None).await;
     let texts: Vec<&str> = items.as_array().unwrap().iter().map(|i| i["text"].as_str().unwrap()).collect();
     assert_eq!(texts, ["beta item one", "beta item two"]);

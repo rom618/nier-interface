@@ -7,6 +7,758 @@ info:
     identifier: MIT
   version: 0.1.0
 paths:
+  /api/agent:
+    get:
+      tags:
+      - agent
+      operationId: agent_spec_get
+      responses:
+        '200':
+          description: 'this spec: the agent routes, workflows and notes per route'
+  /api/agent-writes:
+    get:
+      tags:
+      - http::agent::writes
+      operationId: web_list
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WriteRow'
+  /api/agent/items:
+    get:
+      tags:
+      - agent
+      operationId: agent_items_list
+      parameters:
+      - name: topic
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: kind
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentItem'
+        '400': {}
+        '409':
+          description: ambiguous topic name
+    post:
+      tags:
+      - agent
+      operationId: agent_items_create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateItemIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemOut'
+        '400': {}
+        '404': {}
+        '409': {}
+  /api/agent/items/{id}/close:
+    post:
+      tags:
+      - agent
+      operationId: agent_items_close
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemOut'
+        '403':
+          description: not a later or check item
+        '404': {}
+  /api/agent/items/{id}/reopen:
+    post:
+      tags:
+      - agent
+      operationId: agent_items_reopen
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReopenIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemOut'
+        '403':
+          description: not a later or check item
+        '404': {}
+        '409': {}
+  /api/agent/sort/applied:
+    get:
+      tags:
+      - agent
+      operationId: agent_sort_applied
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AppliedView'
+  /api/agent/sort/proposals:
+    get:
+      tags:
+      - agent
+      operationId: agent_sort_proposals
+      parameters:
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: run
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProposalView'
+  /api/agent/sort/proposals/{id}/accept:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_accept
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptOut'
+        '400': {}
+        '404': {}
+        '409': {}
+  /api/agent/sort/proposals/{id}/refuse:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_refuse
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefuseIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalView'
+        '404': {}
+        '409': {}
+  /api/agent/sort/propose:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_propose
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposeIn'
+        required: true
+      responses:
+        '200':
+          description: 'dry run: {dry_run, inputs}; real: {dry_run, run}'
+        '409':
+          description: a run is still running
+  /api/agent/sort/runs:
+    get:
+      tags:
+      - agent
+      operationId: agent_sort_runs
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RunRow'
+  /api/agent/threads/{id}/events:
+    get:
+      tags:
+      - agent
+      operationId: agent_threads_events
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: after
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventView'
+        '404': {}
+  /api/agent/todo/import:
+    post:
+      tags:
+      - agent
+      operationId: agent_todo_import
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportReport'
+        '400':
+          description: bad map key or target
+  /api/agent/topics:
+    get:
+      tags:
+      - agent
+      operationId: agent_topics_list
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: needs_you
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentTopic'
+        '401': {}
+        '403': {}
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicOut'
+        '400': {}
+        '403': {}
+  /api/agent/topics/{reference}:
+    get:
+      tags:
+      - agent
+      operationId: agent_topics_get
+      parameters:
+      - name: reference
+        in: path
+        description: topic id or exact name
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentTopic'
+        '404': {}
+        '409':
+          description: ambiguous name, candidates listed
+  /api/agent/topics/{reference}/archive:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_archive
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DryRunIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '404': {}
+  /api/agent/topics/{reference}/folder:
+    get:
+      tags:
+      - agent
+      operationId: agent_topics_folder
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: dir
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FileEntry'
+        '400':
+          description: dir is not in or out
+        '404': {}
+  /api/agent/topics/{reference}/folder/raw:
+    get:
+      tags:
+      - agent
+      operationId: agent_topics_folder_raw
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: file bytes, content type by extension (not JSON)
+        '400':
+          description: path outside in/ or out/, or hidden
+        '404': {}
+        '413':
+          description: over raw_max_bytes
+  /api/agent/topics/{reference}/info:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_info
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InfoIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicOut'
+        '400':
+          description: goal over 300 chars or not one line, notes over 20 KB, doc_page not <repo>/topics/...md of a docs repo
+  /api/agent/topics/{reference}/merge:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_merge
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MergeIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400': {}
+        '404': {}
+        '409':
+          description: busy worker, name clash or ambiguous name
+  /api/agent/topics/{reference}/move:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_move_under
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400':
+          description: target is not an area
+        '409': {}
+  /api/agent/topics/{reference}/rename:
+    post:
+      tags:
+      - agent
+      operationId: agent_topics_rename
+      parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400': {}
+        '409': {}
+  /api/agent/transcripts:
+    get:
+      tags:
+      - agent
+      operationId: agent_transcripts_list
+      parameters:
+      - name: topic
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: group
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentTranscript'
+        '400': {}
+        '409':
+          description: ambiguous topic name
+  /api/agent/transcripts/groups/attach:
+    post:
+      tags:
+      - agent
+      operationId: agent_transcripts_groups_attach
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupAttachIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TranscriptChangeOut'
+        '404':
+          description: no unsorted session has that start cwd
+        '409': {}
+  /api/agent/transcripts/scan:
+    post:
+      tags:
+      - agent
+      operationId: agent_transcripts_scan
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScanBody'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanReport'
+        '400':
+          description: 'private paths file missing: the scan refuses to run'
+  /api/agent/transcripts/{id}/attach:
+    post:
+      tags:
+      - agent
+      operationId: agent_transcripts_attach
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AttachIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TranscriptChangeOut'
+        '400': {}
+        '404': {}
+        '409': {}
+  /api/agent/transcripts/{id}/cull:
+    post:
+      tags:
+      - agent
+      operationId: agent_transcripts_cull
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CullIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TranscriptChangeOut'
+        '400': {}
+        '404': {}
+        '409': {}
+  /api/agent/undo/{id}:
+    post:
+      tags:
+      - agent
+      operationId: agent_sort_undo
+      parameters:
+      - name: id
+        in: path
+        description: sort_applied id from a change answer or GET /api/agent/sort/applied
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UndoIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UndoOut'
+        '404': {}
+        '409':
+          description: a later change depends on it, or it was undone
+  /api/agent/writes:
+    get:
+      tags:
+      - agent
+      operationId: agent_writes_list
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WriteRow'
   /api/dev/root-test:
     post:
       tags:
@@ -289,6 +1041,53 @@ paths:
                 $ref: '#/components/schemas/SlotsView'
         '404': {}
         '409': {}
+  /api/sort/applied:
+    get:
+      tags:
+      - http::sort
+      operationId: applied
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AppliedView'
+  /api/sort/applied/{id}/undo:
+    post:
+      tags:
+      - http::sort
+      operationId: undo
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UndoBody'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UndoOut'
+        '404': {}
+        '409':
+          description: a later change depends on it, or it was undone
   /api/sort/proposals:
     get:
       tags:
@@ -1068,6 +1867,37 @@ paths:
           description: user not allowed
 components:
   schemas:
+    AcceptIn:
+      type: object
+      properties:
+        action:
+          type:
+          - string
+          - 'null'
+        dry_run:
+          type: boolean
+        target:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    AcceptOut:
+      type: object
+      required:
+      - dry_run
+      - proposal_id
+      - state
+      - change
+      properties:
+        change:
+          $ref: '#/components/schemas/ChangeOut'
+        dry_run:
+          type: boolean
+        proposal_id:
+          type: integer
+          format: int64
+        state:
+          type: string
     ActivityTool:
       type: object
       required:
@@ -1130,6 +1960,181 @@ components:
             $ref: '#/components/schemas/ActivityTool'
         verb:
           type: string
+    AgentItem:
+      type: object
+      required:
+      - id
+      - kind
+      - short
+      - text
+      - state
+      - blocking
+      - created
+      properties:
+        blocking:
+          type: boolean
+        closed_line:
+          type:
+          - string
+          - 'null'
+        created:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        short:
+          type: string
+        state:
+          type: string
+        text:
+          type: string
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    AgentThread:
+      type: object
+      required:
+      - id
+      - title
+      - state
+      properties:
+        id:
+          type: integer
+          format: int64
+        state:
+          type: string
+        title:
+          type: string
+    AgentTopic:
+      type: object
+      required:
+      - id
+      - name
+      - kind
+      - state
+      - updated
+      - open_items
+      - blocking_items
+      - needs_you
+      - started
+      - threads
+      properties:
+        blocking_items:
+          type: integer
+          format: int64
+        doc_page:
+          type:
+          - string
+          - 'null'
+        goal:
+          type:
+          - string
+          - 'null'
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        last_activity:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        last_line:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+        needs_you:
+          type: boolean
+        notes:
+          type:
+          - string
+          - 'null'
+        open_items:
+          type: integer
+          format: int64
+        started:
+          type: boolean
+        state:
+          type: string
+        threads:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentThread'
+        updated:
+          type: integer
+          format: int64
+    AgentTranscript:
+      type: object
+      required:
+      - id
+      - engine
+      - session_id
+      - origin
+      - state
+      - started
+      - user_msgs
+      - bytes
+      - first_user
+      properties:
+        bytes:
+          type: integer
+          format: int64
+        cull_reason:
+          type:
+          - string
+          - 'null'
+        ended:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        engine:
+          type: string
+        first_user:
+          type: array
+          items:
+            type: string
+        id:
+          type: integer
+          format: int64
+        origin:
+          type: string
+        session_id:
+          type: string
+        start_cwd:
+          type:
+          - string
+          - 'null'
+        started:
+          type: integer
+          format: int64
+        state:
+          type: string
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        title:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        user_msgs:
+          type: integer
+          format: int64
     AnswerIn:
       type: object
       properties:
@@ -1155,6 +2160,94 @@ components:
           type: boolean
         delivered:
           type: boolean
+    AppliedView:
+      type: object
+      required:
+      - id
+      - action
+      - actor
+      - applied
+      - summary
+      properties:
+        action:
+          type: string
+        actor:
+          type: string
+        applied:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        proposal_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        summary:
+          type: string
+        target:
+          type:
+          - string
+          - 'null'
+        topic:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        undone:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    AttachIn:
+      type: object
+      required:
+      - topic
+      properties:
+        dry_run:
+          type: boolean
+        topic:
+          type: string
+      additionalProperties: false
+    ChangeOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      - action
+      - topic_id
+      - summary
+      - plan
+      properties:
+        action:
+          type: string
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        hint:
+          type:
+          - string
+          - 'null'
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        plan:
+          type: array
+          items:
+            type: string
+        summary:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
     Choice:
       type: object
       required:
@@ -1165,6 +2258,14 @@ components:
           type: string
         label:
           type: string
+    CloseIn:
+      type: object
+      properties:
+        note:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
     ClosedView:
       type: object
       required:
@@ -1183,6 +2284,39 @@ components:
           type: array
           items:
             type: string
+    CreateIn:
+      type: object
+      required:
+      - name
+      - kind
+      properties:
+        goal:
+          type:
+          - string
+          - 'null'
+        kind:
+          type: string
+        name:
+          type: string
+        state:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    CreateItemIn:
+      type: object
+      required:
+      - topic
+      - kind
+      - text
+      properties:
+        kind:
+          type: string
+        text:
+          type: string
+        topic:
+          type: string
+      additionalProperties: false
     CreateTopic:
       type: object
       required:
@@ -1198,6 +2332,16 @@ components:
           - integer
           - 'null'
           format: int64
+    CullIn:
+      type: object
+      required:
+      - reason
+      properties:
+        dry_run:
+          type: boolean
+        reason:
+          type: string
+      additionalProperties: false
     Culled:
       type: object
       required:
@@ -1229,6 +2373,12 @@ components:
         topic_id:
           type: integer
           format: int64
+    DryRunIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
     Edits:
       type: object
       properties:
@@ -1316,6 +2466,19 @@ components:
         topic_id:
           type: integer
           format: int64
+    GroupAttachIn:
+      type: object
+      required:
+      - group
+      - topic
+      properties:
+        dry_run:
+          type: boolean
+        group:
+          type: string
+        topic:
+          type: string
+      additionalProperties: false
     HealthOut:
       type: object
       required:
@@ -1368,6 +2531,18 @@ components:
         user_msgs:
           type: integer
           format: int64
+    ImportIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        map:
+          type: object
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+      additionalProperties: false
     ImportReport:
       type: object
       required:
@@ -1396,6 +2571,22 @@ components:
         skipped_other_owner:
           type: integer
           minimum: 0
+    InfoIn:
+      type: object
+      properties:
+        doc_page:
+          type:
+          - string
+          - 'null'
+        goal:
+          type:
+          - string
+          - 'null'
+        notes:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
     InfoPatch:
       type: object
       properties:
@@ -1422,6 +2613,16 @@ components:
           type:
           - string
           - 'null'
+    ItemOut:
+      type: object
+      required:
+      - changed
+      - item
+      properties:
+        changed:
+          type: boolean
+        item:
+          $ref: '#/components/schemas/AgentItem'
     ItemView:
       type: object
       required:
@@ -1503,6 +2704,16 @@ components:
           type:
           - string
           - 'null'
+    MergeIn:
+      type: object
+      required:
+      - into
+      properties:
+        dry_run:
+          type: boolean
+        into:
+          type: string
+      additionalProperties: false
     MessageIn:
       type: object
       required:
@@ -1525,6 +2736,16 @@ components:
       properties:
         mode:
           type: string
+    MoveIn:
+      type: object
+      required:
+      - area
+      properties:
+        area:
+          type: string
+        dry_run:
+          type: boolean
+      additionalProperties: false
     OpenIn:
       type: object
       required:
@@ -1652,6 +2873,12 @@ components:
         properties:
           topic:
             type: string
+    ProposeIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
     PutSlots:
       type: object
       required:
@@ -1664,6 +2891,27 @@ components:
             - integer
             - 'null'
             format: int64
+    RefuseIn:
+      type: object
+      properties:
+        reason:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    RenameIn:
+      type: object
+      required:
+      - name
+      properties:
+        dry_run:
+          type: boolean
+        name:
+          type: string
+      additionalProperties: false
+    ReopenIn:
+      type: object
+      additionalProperties: false
     RetentionIn:
       type: object
       properties:
@@ -1754,6 +3002,12 @@ components:
         size:
           type: integer
           format: int64
+    ScanBody:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
     ScanIn:
       type: object
       properties:
@@ -2205,6 +3459,16 @@ components:
       - area
       - task
       - general
+    TopicOut:
+      type: object
+      required:
+      - changed
+      - topic
+      properties:
+        changed:
+          type: boolean
+        topic:
+          $ref: '#/components/schemas/AgentTopic'
     TopicRow:
       type: object
       required:
@@ -2292,6 +3556,76 @@ components:
             type: array
             items:
               $ref: '#/components/schemas/ThreadView'
+    TranscriptChangeOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      - action
+      - transcript_ids
+      - summary
+      - plan
+      properties:
+        action:
+          type: string
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        hint:
+          type:
+          - string
+          - 'null'
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        plan:
+          type: array
+          items:
+            type: string
+        summary:
+          type: string
+        transcript_ids:
+          type: array
+          items:
+            type: integer
+            format: int64
+    UndoBody:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+    UndoIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
+    UndoOut:
+      type: object
+      required:
+      - applied_id
+      - dry_run
+      - undone
+      - changes
+      properties:
+        applied_id:
+          type: integer
+          format: int64
+        changes:
+          type: array
+          items:
+            type: string
+        dry_run:
+          type: boolean
+        hint:
+          type:
+          - string
+          - 'null'
+        undone:
+          type: boolean
     UsageAccount:
       type: object
       required:
@@ -2396,3 +3730,33 @@ components:
           type: string
         turn:
           type: boolean
+    WriteRow:
+      type: object
+      required:
+      - id
+      - ts
+      - key_name
+      - route
+      - status
+      - summary
+      properties:
+        applied_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: integer
+          format: int64
+        key_name:
+          type: string
+        route:
+          type: string
+        status:
+          type: integer
+          format: int64
+        summary:
+          type: string
+        ts:
+          type: integer
+          format: int64

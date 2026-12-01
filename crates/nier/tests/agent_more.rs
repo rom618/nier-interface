@@ -254,3 +254,29 @@ async fn folders_info_goal_and_needs_you_through_agent_routes() {
     let (code, _) = fx.env.app_get("/api/agent/topics/fresh/folder/raw?path=out/missing.txt", &auth).await;
     assert_eq!(code, 404);
 }
+
+#[tokio::test]
+async fn todo_import_through_the_agent_route_plans_then_applies_and_is_logged() {
+    let (fx, _ids, key) = ready().await;
+    let docs = fx.env.state.config.docs_repos[0].clone();
+    std::fs::create_dir_all(docs.join("topics")).unwrap();
+    std::fs::write(docs.join("topics/widgets.md"), "---\nname: widgets\nsummary: s\nstatus: active\nowner: rom\n---\n# W\n\n## Open\n\n- [ ] ship the widget\n").unwrap();
+    let before = fx.env.call("GET", "/api/agent-writes", None).await.1.as_array().unwrap().len();
+    let (s, plan) = fx.call(&key, "POST", "/api/agent/todo/import", None).await;
+    assert_eq!((s, plan["dry_run"].as_bool()), (200, Some(true)), "{plan}");
+    assert_eq!(plan["added"], 1);
+    assert!(fx.env.call("GET", "/api/agent-writes", None).await.1.as_array().unwrap().len() == before);
+    assert!(nier::db::topics::get_topic_by_name(&fx.env.state.pool, "widgets").await.unwrap().is_none());
+    assert_eq!(fx.call(&key, "POST", "/api/agent/todo/import", Some(json!({"map": {"nope:1": "general"}}))).await.0, 400);
+    let (s, v) = fx.call(&key, "POST", "/api/agent/todo/import", Some(json!({"dry_run": false}))).await;
+    assert_eq!((s, v["added"].as_i64()), (200, Some(1)), "{v}");
+    assert!(nier::db::topics::get_topic_by_name(&fx.env.state.pool, "widgets").await.unwrap().is_some());
+    let (_, again) = fx.call(&key, "POST", "/api/agent/todo/import", Some(json!({"dry_run": false}))).await;
+    assert_eq!(again["added"], 0);
+    let (_, items) = fx.call(&key, "GET", "/api/agent/items?topic=widgets", None).await;
+    assert_eq!(items.as_array().unwrap().len(), 1);
+    let log = fx.env.call("GET", "/api/agent-writes", None).await.1;
+    assert!(log.as_array().unwrap().iter().any(|l| l["route"] == "POST /api/agent/todo/import"));
+    let reader = agent_keys::create(&fx.env.state.pool, "ro", "read").await.unwrap();
+    assert_eq!(fx.call(&reader, "POST", "/api/agent/todo/import", Some(json!({"dry_run": false}))).await.0, 403);
+}

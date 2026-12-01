@@ -43,6 +43,7 @@ pub const NOTES: &[Note] = &[
     Note { method: "post", path: "/api/agent/transcripts/{id}/attach", what: "link a terminal session (and its subagents) to a topic and import its events; recorded for undo", when: "an unsorted session belongs to a topic", destructive: true, example: || json!({"id": null, "dry_run": true, "changed": true, "transcript_ids": [3], "action": "attach_session", "summary": "attached 1 session(s) to dotfiles", "plan": ["link 1 session(s) (and their subagents) to the first thread of dotfiles", "import their events once the files are 10 minutes old"], "hint": "nothing changed yet; send dry_run false to apply"}) },
     Note { method: "post", path: "/api/agent/transcripts/{id}/cull", what: "mark a session culled with a reason and delete its imported events; recorded for undo", when: "a session is throwaway work tied to no subject", destructive: true, example: || json!({"id": null, "dry_run": true, "changed": true, "transcript_ids": [3], "action": "cull_session", "summary": "culled session 3: quick question", "plan": ["mark 1 transcript row(s) culled and delete their imported events"], "hint": "nothing changed yet; send dry_run false to apply"}) },
     Note { method: "post", path: "/api/agent/transcripts/groups/attach", what: "attach every unsorted session whose start cwd equals group to a topic, as one undoable change", when: "a whole folder's sessions belong to one topic", destructive: true, example: || json!({"id": null, "dry_run": true, "changed": true, "transcript_ids": [3, 4], "action": "attach_session", "summary": "attached 2 session(s) to dotfiles", "plan": [], "hint": "nothing changed yet; send dry_run false to apply"}) },
+    Note { method: "post", path: "/api/agent/todo/import", what: "import open and check lines of the docs repos (topics, machines, hand-written TODO) as Nier items; map overrides a line's target ('<file>:<line>': topic id, name, new:<name>, general or skip); idempotent", when: "once, to move TODO lines into Nier, or to re-run after docs changed", destructive: true, example: || json!({"dry_run": true, "lines": [], "created_topics": 1, "added": 12, "adopted": 3, "skipped_other_owner": 2}) },
     Note { method: "get", path: "/api/agent/items", what: "list items (open by default); global when no topic is given", when: "to see what is open for rom or for a topic", destructive: false, example: || json!([item_example()["item"].clone()]) },
     Note { method: "post", path: "/api/agent/items", what: "add a later or check item to a topic; the same open text answers changed false", when: "something is left for rom to do or to check", destructive: false, example: item_example },
     Note { method: "post", path: "/api/agent/items/{id}/close", what: "close a later or check item with a note", when: "the item is done", destructive: false, example: item_example },
@@ -65,6 +66,11 @@ pub fn workflows() -> Value {
             "POST /api/agent/sort/proposals/{id}/accept with dry_run true (add action or target to edit); show the plan",
             "same call with dry_run false, or POST .../refuse with a reason",
             "finish with one POST /api/agent/items kind later in the General topic: 'Auto-sort applied N changes (ids ...); undo in Sort > Applied'"]},
+        {"name": "todo-import", "steps": [
+            "POST /api/agent/todo/import with dry_run true; read every line and its target",
+            "fix wrong or unknown targets with map {'<file>:<line>': topic id | name | new:<name> | general | skip} and repeat the dry run until it is right",
+            "same call with dry_run false",
+            "verify: the added plus adopted counts match the dry run, and GET /api/agent/items?topic= shows them"]},
         {"name": "undo", "steps": [
             "GET /api/agent/sort/applied to find the id (undone is null)",
             "POST /api/agent/undo/{id} with dry_run true and show the changes",
@@ -215,7 +221,7 @@ mod tests {
     #[test]
     fn destructive_routes_are_the_ones_taking_dry_run() {
         for n in NOTES {
-            let dry = ["rename", "archive", "merge", "move", "propose", "accept", "scan", "attach", "cull"].iter().any(|w| n.path.ends_with(w)) || n.path.contains("/undo/");
+            let dry = ["rename", "archive", "merge", "move", "propose", "accept", "scan", "attach", "cull", "import"].iter().any(|w| n.path.ends_with(w)) || n.path.contains("/undo/");
             assert_eq!(n.destructive, dry, "{}", n.path);
         }
     }
