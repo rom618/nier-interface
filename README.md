@@ -16,7 +16,7 @@ state: 9s `topics/nier-interface.md`. Stage 1 plan: `~/claude/issues/cc_interfac
 
 ## Deploy
 
-`deploy/nier.service` is the user unit (not installed by this repo; the dotfiles copy it). `KillMode=process` keeps the tmux workers alive when the service restarts; `nier serve` re-attaches them. Secrets stay outside: the Ciel DSN in `~/.config/nier/ciel-dsn`, the aether key in `~/.config/aether/key`, the client token in `~/.local/state/nier/client-token`.
+`deploy/nier.service` is the user unit, installed on mikaela with `cargo build --release -p nier && systemctl --user link $PWD/deploy/nier.service && systemctl --user enable --now nier.service`; after a new build, `systemctl --user restart nier`. Data `~/.local/share/nier` is in the backup (dotfiles `backup/tiers.txt`, essential); Ciel app `nier` (rom). `KillMode=process` keeps the tmux workers alive when the service restarts; `nier serve` re-attaches them. Secrets stay outside: the Ciel DSN in `~/.config/nier/ciel-dsn`, the aether key in `~/.config/aether/key`, the client token in `~/.local/state/nier/client-token`.
 
 ## Architecture
 
