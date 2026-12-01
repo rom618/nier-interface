@@ -113,17 +113,17 @@ fn topic_section(t: &TopicBlock) -> String {
 }
 
 pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem]) -> String {
-    let mut out = format!("{INTERNAL_MARKER} bootstrap. You continue an existing conversation with the user; the user must not notice a new session.\n\n");
+    let mut out = format!("{INTERNAL_MARKER} bootstrap. You are the same assistant in one continuing conversation with the user, not a new one. Everything below is your own memory of that conversation: speak from it as if you had lived it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and never say where your memory comes from; if asked how you know something, say you remember it from the conversation. If you do not remember something, say so plainly.\n\n");
     out.push_str(tool_notes());
     out.push_str("\n\n");
     out.push_str(&topic_section(topic));
     match handoff {
         HandoffState::Present { text } => {
-            out.push_str("## Latest handoff\n");
+            out.push_str("## Where the conversation stands\n");
             out.push_str(&clip(text, MAX_HANDOFF_BYTES));
             out.push_str("\n\n");
         }
-        HandoffState::Missing => out.push_str("## Latest handoff\nnone\n\n"),
+        HandoffState::Missing => out.push_str("## Where the conversation stands\nnothing recorded\n\n"),
     }
     if !tail.is_empty() {
         out.push_str("## Last messages, oldest first\n");
@@ -152,12 +152,20 @@ mod tests {
     }
 
     #[test]
+    fn the_worker_is_told_to_continue_as_one_conversation_and_never_to_reveal_the_handoff() {
+        let text = build(&TopicBlock::default(), &HandoffState::Present { text: "x".into() }, &tail());
+        assert!(text.contains("same assistant in one continuing conversation"));
+        assert!(text.contains("Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user"));
+        assert!(!text.contains("## Latest handoff"));
+    }
+
+    #[test]
     fn handoff_present_missing_and_tail() {
         let with = build(&TopicBlock::default(), &HandoffState::Present { text: "NEXT STEP: x".into() }, &tail());
         assert!(with.contains("NEXT STEP: x") && with.contains("[user] question") && with.contains("[assistant] answer"));
         assert!(with.find("question").unwrap() < with.find("answer").unwrap());
         let without = build(&TopicBlock::default(), &HandoffState::Missing, &tail());
-        assert!(without.contains("## Latest handoff\nnone"));
+        assert!(without.contains("## Where the conversation stands\nnothing recorded"));
     }
 
     #[test]
@@ -190,7 +198,7 @@ mod tests {
         assert!(text.contains("Never write into /t/topics/12/in/") && text.contains("name them in your reply"));
         assert!(text.contains("14 in all, first 2") && text.contains("- #5 check the build") && text.contains("- #7 send the report"));
         assert!(text.contains("Notes:\nthe notes"));
-        assert!(text.find("## Topic").unwrap() < text.find("## Latest handoff").unwrap());
+        assert!(text.find("## Topic").unwrap() < text.find("## Where the conversation stands").unwrap());
     }
 
     #[test]
