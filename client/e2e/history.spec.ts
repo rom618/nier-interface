@@ -32,6 +32,21 @@ test.describe("earlier sessions", () => {
     await expect(body).toHaveCount(0);
   });
 
+  test("UC-history-12: a terminal session still in progress says why it is empty", async ({ page }) => {
+    await page.route("**/api/threads/*/history", async (route) => {
+      const res = await route.fetch();
+      const list = (await res.json()) as { transcript_id: number }[];
+      const changed = Date.now() - 4 * 60000;
+      await route.fulfill({ response: res, json: list.map((e) => (e.transcript_id === 101 ? { ...e, events: 0, import_state: "settling", last_change: changed, settles_at: changed + 600000 } : e)) });
+    });
+    await start(page);
+    await page.locator("#history summary").click();
+    const row = page.locator('.hs[data-transcript="101"]');
+    await row.locator(".hrow").click();
+    await expect(row.locator(".hbody")).toContainText("Running in a terminal, shown here once it has been quiet for 10 minutes. Last changed 4m ago.");
+    await expect(row.locator(".hbody")).not.toContainText("No messages in this session");
+  });
+
   test("UC-history-8: a long session loads page by page", async ({ page }) => {
     await start(page);
     await page.locator("#history summary").click();

@@ -2,7 +2,7 @@ import { useState } from "react";
 import * as api from "../api/client";
 import type { ConversationEvent, HistoryEntry } from "../api/types";
 import { groupEvents } from "../logic/events";
-import { HISTORY_PAGE, entryTitle, lastId, mergePage, msgCount, rangeLabel } from "../logic/history";
+import { HISTORY_PAGE, entryTitle, importNotice, lastId, mergePage, msgCount, rangeLabel } from "../logic/history";
 import { useStore } from "../store/store";
 import { Blocks } from "./Blocks";
 import { Btn, Chev } from "./Primitives";
@@ -16,6 +16,7 @@ function Session({ entry }: { entry: HistoryEntry }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const detail = useStore((s) => s.detail);
+  const notice = importNotice(entry, Date.now());
 
   const loadPage = async (after: number | undefined, have: ConversationEvent[]) => {
     setBusy(true);
@@ -33,7 +34,7 @@ function Session({ entry }: { entry: HistoryEntry }) {
   const toggle = () => {
     const next = !open;
     setOpen(next);
-    if (next && events === null) void loadPage(undefined, []);
+    if (next && events === null && !notice) void loadPage(undefined, []);
   };
 
   return (
@@ -47,8 +48,9 @@ function Session({ entry }: { entry: HistoryEntry }) {
       </button>
       {open && (
         <div className="hbody" data-readonly="true">
+          {notice && <div className="sysline" data-import={entry.import_state}>{notice}</div>}
           {events && <Blocks blocks={groupEvents(events, Date.now())} detail={detail} />}
-          {events && !events.length && !busy && <div className="sysline">No messages in this session</div>}
+          {events && !events.length && !busy && !notice && <div className="sysline">No messages in this session</div>}
           {busy && <div className="sysline">Loading</div>}
           {error && <div className="sysline bad">{error}</div>}
           {more && !busy && events && (

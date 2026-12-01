@@ -91,3 +91,10 @@ Actor for all: the scan task (every 10 minutes in `serve`) or a person calling
   under one of `codex_sessions_dirs`. Symlinks are never followed and nothing outside those roots is
   deleted. The report holds counts and bytes (`sessions`, `files`, `bytes`, `skipped`), never paths.
   Failure: undo of a cull whose raw files are deleted answers 409 with a hint.
+- UC-history-12 (e2e, client step) A terminal session still in progress shows why it is empty.
+  Trigger: the topic's "Earlier sessions" lists a linked terminal session with user messages and no
+  imported events (the scan skips files changed in the last 10 minutes). Main: `GET
+  /api/threads/{id}/history` marks the entry `import_state` `settling` (file changed within
+  `SETTLE_MS`, with `last_change` and `settles_at`) or `queued` (quiet, waiting for the next
+  scan); opening it shows "Running in a terminal, shown here once it has been quiet for 10
+  minutes. Last changed 4m ago." instead of an empty view. Imported and Nier-run sessions are `done`.

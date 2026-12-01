@@ -1,4 +1,5 @@
 import type { ConversationEvent, HistoryEntry } from "../api/types";
+import { ageStr, minutesSince } from "./format";
 
 export const HISTORY_PAGE = 200;
 
@@ -32,4 +33,11 @@ export function pagePath(transcript: number, after: number | undefined, limit = 
   const q = new URLSearchParams({ limit: String(limit) });
   if (after !== undefined) q.set("after", String(after));
   return `/api/transcripts/${transcript}/events?${q}`;
+}
+
+export function importNotice(e: Pick<HistoryEntry, "import_state" | "last_change">, now: number): string | null {
+  if (e.import_state !== "settling" && e.import_state !== "queued") return null;
+  const when = e.last_change ? ` Last changed ${ageStr(minutesSince(e.last_change, now))} ago.` : "";
+  if (e.import_state === "settling") return `Running in a terminal, shown here once it has been quiet for 10 minutes.${when}`;
+  return `Not imported yet: it is read on the next scan, every 10 minutes.${when}`;
 }

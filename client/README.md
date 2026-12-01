@@ -47,7 +47,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   "Open on desktop" calls the folder open route and says when the Nier machine has no display.
 - Topic info (header "..." menu): goal, docs page, markdown notes, saved with PATCH.
 - History: "Earlier sessions (N)" above the first live message, folded; a session loads
-  200 events at a time, read-only.
+  200 events at a time, read-only. A terminal session with no imported events yet says "Running in a terminal, shown here once it has been quiet for 10 minutes" with when it last changed (`import_state` of the history route), or that it waits for the next scan.
 - Sort: Proposals (topic proposals by action, session group proposals, "Accept all" shows the dry
   run first) and Applied (every applied change with Undo, dry run first). Stats has "Agent writes"
   with the same Undo.

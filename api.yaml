@@ -2788,6 +2788,7 @@ components:
       - started
       - user_msgs
       - events
+      - import_state
       properties:
         ended:
           type:
@@ -2799,10 +2800,22 @@ components:
         events:
           type: integer
           format: int64
+        import_state:
+          type: string
+        last_change:
+          type:
+          - integer
+          - 'null'
+          format: int64
         origin:
           type: string
         session_id:
           type: string
+        settles_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
         started:
           type: integer
           format: int64

@@ -94,6 +94,19 @@ pub struct HistoryEntry {
     pub title: Option<String>,
     pub user_msgs: i64,
     pub events: i64,
+    pub import_state: String,
+    pub last_change: Option<i64>,
+    pub settles_at: Option<i64>,
+}
+
+pub fn import_state(origin: &str, events: i64, user_msgs: i64, mtime: Option<i64>, now: i64) -> &'static str {
+    if origin != "terminal" || events > 0 || user_msgs == 0 {
+        return "done";
+    }
+    match mtime {
+        Some(m) if now - m < SETTLE_MS => "settling",
+        _ => "queued",
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
@@ -912,9 +925,14 @@ pub async fn record_nier_session(state: &AppState, worker_id: i64, session: &str
 pub async fn history(state: &AppState, thread_id: i64) -> ServiceResult<Vec<HistoryEntry>> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let mut out = Vec::new();
+    let now = now_ms();
     for r in q::list_for_thread(&state.pool, thread_id).await? {
         let events = events_q::count_of_transcript(&state.pool, r.id).await?;
-        out.push(HistoryEntry { transcript_id: r.id, engine: r.engine, session_id: r.session_id, origin: r.origin, started: r.started, ended: r.ended, title: r.title, user_msgs: r.user_msgs, events });
+        let mtime = std::fs::metadata(&r.path).ok().map(|m| ms_of(m.modified()));
+        let state = import_state(&r.origin, events, r.user_msgs, mtime, now);
+        let last_change = (state != "done").then_some(mtime.or(r.ended)).flatten();
+        let settles_at = (state == "settling").then(|| mtime.map(|m| m + SETTLE_MS)).flatten();
+        out.push(HistoryEntry { transcript_id: r.id, engine: r.engine, session_id: r.session_id, origin: r.origin, started: r.started, ended: r.ended, title: r.title, user_msgs: r.user_msgs, events, import_state: state.to_string(), last_change, settles_at });
     }
     Ok(out)
 }
@@ -950,6 +968,17 @@ pub fn spawn_scanner(state: AppState) -> tokio::task::JoinHandle<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn import_state_tells_a_busy_terminal_session_from_an_imported_one() {
+        let now = 10 * SETTLE_MS;
+        assert_eq!(import_state("terminal", 0, 14, Some(now - 1000), now), "settling");
+        assert_eq!(import_state("terminal", 0, 14, Some(now - SETTLE_MS - 1), now), "queued");
+        assert_eq!(import_state("terminal", 0, 14, None, now), "queued");
+        assert_eq!(import_state("terminal", 30, 14, Some(now - 1000), now), "done");
+        assert_eq!(import_state("terminal", 0, 0, Some(now - 1000), now), "done");
+        assert_eq!(import_state("nier", 0, 3, Some(now - 1000), now), "done");
+    }
+
     use super::*;
 
     fn folders() -> Folders {

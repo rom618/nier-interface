@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationEvent } from "../api/types";
-import { entryTitle, lastId, mergePage, msgCount, pagePath, rangeLabel } from "./history";
+import { entryTitle, importNotice, lastId, mergePage, msgCount, pagePath, rangeLabel } from "./history";
 
 const ev = (id: number): ConversationEvent => ({ id, thread_id: 0, seq: id, ts: 0, kind: "assistant_text", role: "assistant", body: { text: "" } });
 
@@ -24,5 +24,19 @@ describe("earlier sessions", () => {
     expect(mergePage([ev(1), ev(2)], [ev(2), ev(3)]).map((e) => e.id)).toEqual([1, 2, 3]);
     expect(pagePath(7, undefined)).toBe("/api/transcripts/7/events?limit=200");
     expect(pagePath(7, 9, 50)).toBe("/api/transcripts/7/events?limit=50&after=9");
+  });
+});
+
+describe("import notice", () => {
+  const now = 10_000_000;
+  it("says a terminal session in progress is shown after 10 quiet minutes, with when it changed", () => {
+    expect(importNotice({ import_state: "settling", last_change: now - 3 * 60000 }, now)).toBe("Running in a terminal, shown here once it has been quiet for 10 minutes. Last changed 3m ago.");
+  });
+  it("says a quiet but unread session waits for the next scan", () => {
+    expect(importNotice({ import_state: "queued", last_change: now - 3 * 3600000 }, now)).toContain("next scan");
+  });
+  it("is empty for imported sessions and old servers", () => {
+    expect(importNotice({ import_state: "done", last_change: null }, now)).toBeNull();
+    expect(importNotice({}, now)).toBeNull();
   });
 });
