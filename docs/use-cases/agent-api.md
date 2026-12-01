@@ -1,0 +1,61 @@
+# Agent API, keys, write log, undo
+
+Plan: topics plan A5 (decisions in 9s `topics/nier-interface.md`). Rules: nier guidelines `agent-api.md`.
+
+## User stories
+
+- As rom, I want agents to sort and tidy topics and TODO items through routes made for them, so
+  that they never touch the database, the folders or the web UI.
+- As rom, I want every agent change recorded with who did it and what it did, so that I can see
+  it on a screen and in Ciel.
+- As rom, I want to undo any applied change (mine from the Sort screen or an agent's), so that a
+  wrong merge, rename or archive costs one click.
+- As an agent, I want a spec I can read first, dry runs by default and clear errors with a hint,
+  so that I never guess an id or change something by accident.
+- As rom, I want agents kept away from pending questions, permissions, decisions and scripts, so
+  that a person always answers them.
+
+## Use cases
+
+Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agent-key`.
+
+- UC-agent-1 Keys. Trigger: a call to `/api/agent/*`. No key: 401. Unknown or revoked key: 401. A
+  read key on a write route: 403. The answer is `{"error","hint"}`.
+- UC-agent-2 Dry run. Trigger: a destructive write route (rename, archive, merge, move, sort
+  propose, accept, undo) without `dry_run: false`. Result: the plan is answered and nothing
+  changes. A typo in a field name is a 400, not an ignored field.
+- UC-agent-3 Write log. Trigger: a write with `dry_run: false` (or a route with no dry run).
+  Result: one row in `agent_writes` with time, key name, route, status, summary and, when a
+  change was applied, the `sort_applied` id; failures are logged too. Rom reads it at
+  `GET /api/agent-writes`.
+- UC-agent-4 Absent on purpose. Trigger: an agent tries to answer a pending item, a question, a
+  permission, a decision or a proposal item, or to run a script. Result: no route exists (404 or
+  405). Closing a script item (or any kind except later and check) answers 403.
+- UC-agent-5 Names. Trigger: a topic given by name. Exact id or name wins; a partial or
+  case-clashing name answers 409 with the candidates and is never guessed.
+- UC-agent-6 Spec. Trigger: `GET /api/agent`. Result: the agent routes with what, when, inputs,
+  example, dry_run and errors, plus workflows; it equals the committed `api-agent.yaml`.
+- UC-agent-7 CLI keys. Trigger: `nier agent-key create <name> --scope read|write`. Result: a
+  0600 file at `~/.config/nier/agent-key` (or `--file`), the path printed, never the key; an
+  existing file is refused without `--force`; the database holds only the hash; `list` and
+  `revoke` work.
+- UC-agent-8 Private topics. Trigger: folder routes of a private topic. Result: 403. Needs the
+  folder routes and the `private` flag of the topic-folder step; covered when it merges.
+- UC-agent-9 (client, e2e) The Stats screen shows agent writes; Undo on one reverts it. Covered
+  by the client step.
+- UC-sort-4 Undo of rename, archive and kind puts the topic row back as it was. Each applied
+  change is recorded in `sort_applied` with the state before and after.
+- UC-sort-5 Undo of a merge puts events (thread and order), threads, items and the files moved
+  into `from-<id>/` back. Refused when the target got new messages since.
+- UC-sort-6 Undo is refused (409) while a later applied change on the same topic stands, and an
+  undone change cannot be undone twice.
+- UC-sort-8 Merge (and move under an area) moves the source folder's `in/ out/ work/ pending/`
+  entries into the target's same dirs under `from-<source id>/`; handoffs stay. No "move it by
+  hand" item is written. A name clash aborts before anything moves.
+
+Alternative and failure scenarios: a busy worker of either topic answers 409 (also on a dry run);
+a target that is not an area for a move answers 400; an item reopen that would duplicate an open
+source line answers 409; a 5xx on an agent route is reported as bug `AgentRouteFailed`.
+
+Not covered here (later steps): topic info with goal and notes, `/topics/{id}/folder*`,
+`/transcripts*`, `/todo/import`, `/sort/sessions/propose`, `/sort/accept-all`.
