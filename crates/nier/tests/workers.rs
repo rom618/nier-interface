@@ -115,6 +115,14 @@ async fn died_worker_is_reported_and_next_message_starts_a_fresh_one() {
     let report = workers::sweep_once(&env.state, nier::db::now_ms()).await;
     assert_eq!(report.died, 1);
     assert_eq!(env.sink.count_of(BugKind::WorkerDied), 1);
+    let report = env.sink.reports.lock().unwrap().iter().find(|r| r.kind == BugKind::WorkerDied).cloned().unwrap();
+    let field = |k: &str| report.context.fields.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+    assert_eq!((field("thread_id"), field("tmux")), (Some(t.to_string()), Some("nier-1".to_string())));
+    assert!(field("cause").unwrap().contains("liveness check"));
+    assert!(field("topic").unwrap().starts_with("job (id "));
+    assert_eq!(field("last_event").as_deref(), Some("assistant_text"));
+    assert_eq!(field("worker_state").as_deref(), Some("warm"));
+    assert!(report.message.contains(&format!("thread_id: {t}")));
     say(&env, t, "again").await;
     let events = env.wait_events(t, 4).await;
     assert_eq!(kinds(&events)[3], "assistant_text:echo: again");

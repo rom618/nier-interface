@@ -54,12 +54,32 @@ impl BugKind {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BugContext {
+    pub fields: Vec<(String, String)>,
+}
+
+impl BugContext {
+    pub fn with(mut self, key: &str, value: impl ToString) -> Self {
+        self.fields.push((key.to_string(), value.to_string()));
+        self
+    }
+
+    fn suffix(&self) -> String {
+        if self.fields.is_empty() {
+            return String::new();
+        }
+        format!(" [{}]", self.fields.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join(", "))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BugReport {
     pub kind: BugKind,
     pub fingerprint: String,
     pub message: String,
     pub count: i64,
+    pub context: BugContext,
 }
 
 pub trait BugSink: Send + Sync {
@@ -96,6 +116,10 @@ impl BugSink for MemorySink {
 }
 
 pub async fn report(state: &AppState, kind: BugKind, discriminator: Option<&str>, message: &str) {
+    report_with(state, kind, discriminator, message, BugContext::default()).await
+}
+
+pub async fn report_with(state: &AppState, kind: BugKind, discriminator: Option<&str>, message: &str, context: BugContext) {
     let fingerprint = kind.fingerprint(discriminator);
     let now = now_ms();
     let recorded = match q::record(&state.pool, &fingerprint, kind.name(), now).await {
@@ -108,7 +132,7 @@ pub async fn report(state: &AppState, kind: BugKind, discriminator: Option<&str>
     if !should_send(now, recorded.last_reported, state.config.bug_repeat_secs) {
         return;
     }
-    state.sink.report(&BugReport { kind, fingerprint: fingerprint.clone(), message: message.to_string(), count: recorded.count });
+    state.sink.report(&BugReport { kind, fingerprint: fingerprint.clone(), message: format!("{message}{}", context.suffix()), count: recorded.count, context });
     if let Err(e) = q::mark_reported(&state.pool, &fingerprint, now).await {
         tracing::error!(error = %e, "bug report time could not be stored");
     }
@@ -146,6 +170,12 @@ impl BugSink for SentrySink {
         event.fingerprint = vec![std::borrow::Cow::Owned(report.fingerprint.clone())].into();
         event.tags.insert("kind".into(), report.kind.name().into());
         event.extra.insert("count".into(), report.count.into());
+        for (k, v) in &report.context.fields {
+            event.extra.insert(k.clone(), v.clone().into());
+        }
+        if let Some((_, thread)) = report.context.fields.iter().find(|(k, _)| k == "thread_id") {
+            event.tags.insert("thread_id".into(), thread.clone());
+        }
         self.client.capture_event(event, None);
     }
 }

@@ -53,7 +53,7 @@ async fn sentry_sink_posts_an_envelope_with_the_fingerprint_to_a_fake_ciel() {
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let sink = Arc::new(SentrySink::new(&format!("http://publickey@127.0.0.1:{port}/1")).unwrap());
-    let report = bugs::BugReport { kind: BugKind::WorkerDied, fingerprint: BugKind::WorkerDied.fingerprint(None), message: "worker 3 is gone".into(), count: 1 };
+    let report = bugs::BugReport { kind: BugKind::WorkerDied, fingerprint: BugKind::WorkerDied.fingerprint(None), message: "worker 3 is gone".into(), count: 1, context: bugs::BugContext::default().with("thread_id", 100).with("tmux", "nier-3").with("cause", "tmux session is gone") };
     sink.report(&report);
     let s2 = sink.clone();
     let flushed = tokio::task::spawn_blocking(move || s2.flush(Duration::from_secs(10))).await.unwrap();
@@ -67,6 +67,7 @@ async fn sentry_sink_posts_an_envelope_with_the_fingerprint_to_a_fake_ciel() {
     let bodies = seen.lock().unwrap().clone();
     assert_eq!(bodies.len(), 1);
     assert!(bodies[0].contains("nier:WorkerDied") && bodies[0].contains("WorkerDied: worker 3 is gone"), "{}", bodies[0]);
+    assert!(bodies[0].contains("\"tmux\":\"nier-3\"") && bodies[0].contains("\"thread_id\":\"100\"") && bodies[0].contains("\"cause\":\"tmux session is gone\""), "{}", bodies[0]);
 }
 
 #[tokio::test]

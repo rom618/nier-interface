@@ -189,9 +189,10 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
             return Ok(running);
         }
         let was_warm = q::get(&state.pool, running.worker_id).await?.is_some_and(|w| w.state == "warm");
+        let context = if was_warm { Some(died_context(state, running.worker_id, "its tmux session was found gone when a message was sent").await) } else { None };
         mark_dead(state, &running).await;
-        if was_warm {
-            bugs::report(state, BugKind::WorkerDied, None, &format!("worker {} of thread {thread_id} is gone", running.worker_id)).await;
+        if let Some(context) = context {
+            bugs::report_with(state, BugKind::WorkerDied, None, &format!("worker {} of thread {thread_id} is gone", running.worker_id), context).await;
         }
     }
     if let Some(row) = q::live_for_thread(&state.pool, thread_id).await? {
@@ -516,6 +517,24 @@ pub struct SweepReport {
     pub swapped: usize,
 }
 
+async fn died_context(state: &AppState, worker_id: i64, cause: &str) -> bugs::BugContext {
+    let mut context = bugs::BugContext::default().with("cause", cause);
+    let Ok(Some(row)) = q::get(&state.pool, worker_id).await else { return context };
+    context = context.with("worker_id", row.id).with("thread_id", row.thread_id).with("tmux", &row.tmux_name).with("engine", &row.engine).with("worker_state", &row.state);
+    if let Some(session) = &row.session_id {
+        context = context.with("session", session);
+    }
+    if let Ok(Some(thread)) = topics_q::get_thread(&state.pool, row.thread_id).await
+        && let Ok(Some(topic)) = topics_q::get_topic(&state.pool, thread.topic_id).await
+    {
+        context = context.with("topic", format!("{} (id {})", topic.name, topic.id));
+    }
+    if let Ok(Some(kind)) = events_q::last_event_kind(&state.pool, row.thread_id).await {
+        context = context.with("last_event", kind);
+    }
+    context
+}
+
 pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
     let mut report = SweepReport::default();
     for running in state.workers.all() {
@@ -524,9 +543,10 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
         }
         if !state.engine.alive(&running.handle).await {
             let was_warm = q::get(&state.pool, running.worker_id).await.ok().flatten().is_some_and(|w| w.state == "warm");
+            let context = if was_warm { Some(died_context(state, running.worker_id, "its tmux session was gone at the periodic liveness check").await) } else { None };
             mark_dead(state, &running).await;
-            if was_warm {
-                bugs::report(state, BugKind::WorkerDied, None, &format!("worker {} of thread {} is gone", running.worker_id, running.thread_id)).await;
+            if let Some(context) = context {
+                bugs::report_with(state, BugKind::WorkerDied, None, &format!("worker {} of thread {} is gone", running.worker_id, running.thread_id), context).await;
             }
             report.died += 1;
             continue;
@@ -591,9 +611,11 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
         let alive = state.engine.alive(&handle).await;
         let (Some(topic), true) = (topic, alive) else {
             let mid_turn = matches!(events_q::last_event_kind(&state.pool, row.thread_id).await?.as_deref(), Some("user_text" | "tool_call" | "tool_result"));
+            let cause = if alive { "its topic no longer exists" } else { "its tmux session was gone when nier restarted" };
+            let context = if mid_turn { Some(died_context(state, row.id, cause).await) } else { None };
             q::set_state(&state.pool, row.id, "dead").await?;
-            if mid_turn {
-                bugs::report(state, BugKind::WorkerDied, None, &format!("worker {} was mid-turn when nier restarted and is gone", row.id)).await;
+            if let Some(context) = context {
+                bugs::report_with(state, BugKind::WorkerDied, None, &format!("worker {} was mid-turn when nier restarted and is gone", row.id), context).await;
             }
             continue;
         };
