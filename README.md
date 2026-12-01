@@ -13,6 +13,11 @@ state: 9s `topics/nier-interface.md`. Stage 1 plan: `~/claude/issues/cc_interfac
   codes against it); `UPDATE_API_AGENT_YAML=1 cargo test -p nier --test api_agent_yaml` regenerates `api-agent.yaml`.
 - Subcommands: `nier serve`, `nier mcp` (stdio MCP server given to workers),
   `nier hook permission` (Claude Code `PermissionRequest` hook), `nier agent-key create <name> --scope read|write [--file PATH] [--force] | list | revoke <name>` (direct DB; default file `~/.config/nier/agent-key`, 0600, refuses to overwrite without `--force`, prints only the path).
+  `nier open <name> [--create]
+  [--print-path]` and `nier topics [--needs-you]` (call the web routes with the client token; `open` exits 3
+  when the topic has a warm worker), `nier migrate [--dry-run] [--only <topic>]`, `nier migrate trust
+  [--dry-run]`, `nier migrate docs [--dry-run] <repo>...` (old issue folders to topic folders; stop the
+  service first; use cases `docs/use-cases/migrate.md`).
 
 ## Deploy
 
@@ -25,7 +30,8 @@ state: 9s `topics/nier-interface.md`. Stage 1 plan: `~/claude/issues/cc_interfac
   - `crates/nier/src/http/agent/`: agent routes under `/api/agent/*` (Bearer key, tag `agent`), thin handlers over the same services.
   - `crates/nier/src/internal/`: unix-socket routes for workers (button, permission, history).
   - `crates/nier/src/services/`: every rule and write (topics, conversation, workers, bootstrap,
-    pending, buttons, bugs, auth, retention, todo_import).
+    pending, buttons, bugs, auth, retention, todo_import, migrate).
+  - `crates/nier/src/cli/`: handlers of `nier mcp`, `hook`, `open`, `topics`, `migrate`.
   - `crates/nier/src/engine/`: the `Engine` trait, the Claude Code adapter (tmux, transcript
     tail), the pi adapter, parse-only Codex transcripts (`engine/codex`) and a scripted fake
     engine for tests.
@@ -59,6 +65,7 @@ state: 9s `topics/nier-interface.md`. Stage 1 plan: `~/claude/issues/cc_interfac
 - Warming (policy B, `services/warming.rs`): no warming under 50k context tokens; 50k to 200k warms until 2 h idle, over 200k until 5 h idle (1 h cache TTL plus 1 h or 4 h of warming), ceiling 8 h; one request file to the keepalive-fork mod per 55 min; nothing at 90% of the 5 h or 7 d window; every warm-up is recorded in `warmups` with its session id.
 - Stats come from aether's agent routes (`/api/agent/ledger`, `/api/agent/usage/sessions`), grouped by topic through Nier's worker session ids; the warm-up share of a session's points is estimated from token weights.
 - Upkeep: with `NIER_SORT_WEEKLY=1` the server runs a weekly sort (`/api/sort/weekly` does it on demand): topics done for 60+ days get an archive proposal, near-duplicate names a merge proposal (newer into older), and folders never sorted since the last accepted run go to one worker run; proposals already made are not repeated. `nier dev root-test <topic>` makes a blocking sudo script item (`pending/root-test.sh`, `id -u`) to check the polkit dialog.
+- Migrate (`services/migrate.rs` and `migrate/`, docs `docs/use-cases/migrate.md`): `nier migrate` refuses unless the service, workers, `nier-*` tmux sessions and processes with a cwd in `legacy_issues_dir` are gone (`ProcessLister` trait, `/proc` in the real one), moves entry by entry (renames only, same filesystem), prints only top-level names, and is idempotent. `NIER_CLAUDE_JSON` points at the file that gets the trust key for `topics_dir`. `nier migrate docs` rewrites paths through the `legacy`/`orphan` rows of `topic_folders`, never commits.
 - Transcripts (`services/transcripts.rs`, docs `docs/use-cases/history.md`): a row is keyed by `(engine, session_id, agent_id)`, `path` is only where the file is now. The scan (every 10 minutes in `serve`, `POST /api/transcripts/scan`) refuses to run without `~/.config/nier/private-paths.txt` (`NIER_PRIVATE_PATHS`; fail closed), marks a session `private` when its start cwd or any line contains a listed path (nothing kept, never imported), links by the longest `topic_folders` prefix of the start cwd, and imports only `linked` sessions Nier did not run itself (`origin = terminal`), read-only, from `imported_offset`, never files changed in the last 10 minutes. Imported events carry `events.transcript_id`: every live-conversation query filters `transcript_id IS NULL`, search does not.
 - Agent API (nier guidelines `agent-api.md`): `/api/agent/*` takes `Authorization: Bearer <key>` (keys in `agent_keys`, stored as sha256, scope read or write, made with `nier agent-key`), sits outside `require_person`, and answers errors as `{"error","hint"}` (409 on a partial topic name lists `candidates`). Destructive routes (rename, archive, merge, move, sort propose, accept, undo) default to `dry_run: true`; a write with `dry_run: false`, and its failures, go to `agent_writes` (`GET /api/agent-writes`). Topic changes live only in `services/topic_change.rs` (web accept and agent routes call it); each applied change is a `sort_applied` row with the state before and after, and `POST /api/sort/applied/{id}/undo` (agents: `/api/agent/undo/{id}`) replays it, refused while a later change on the same topic stands. No agent route answers pending items or runs scripts; agents close or reopen only `later` and `check` items (other kinds 403). `GET /api/agent` is the agent spec generated from the `agent`-tagged routes plus the notes and workflows in `services/agent_spec.rs`; `api-agent.yaml` is its committed copy and a test fails on a difference. A 5xx on an agent route is bug `AgentRouteFailed`.
 - `api.yaml` is generated by utoipa; a test fails when the committed file differs.

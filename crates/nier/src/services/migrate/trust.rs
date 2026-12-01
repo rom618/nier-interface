@@ -1,0 +1,89 @@
+use crate::error::{ServiceError, ServiceResult};
+use serde_json::{Map, Value};
+use std::path::Path;
+use std::time::Duration;
+
+const KEY: &str = "hasTrustDialogAccepted";
+const ATTEMPTS: usize = 3;
+
+pub fn is_trusted(doc: &Value, folder: &str) -> bool {
+    doc.get("projects").and_then(|p| p.get(folder)).and_then(|p| p.get(KEY)).and_then(Value::as_bool) == Some(true)
+}
+
+pub fn add_trust(doc: &mut Value, folder: &str) -> ServiceResult<()> {
+    let root = doc.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json is not an object".into()))?;
+    let projects = root.entry("projects").or_insert_with(|| Value::Object(Map::new()));
+    let projects = projects.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json projects is not an object".into()))?;
+    let entry = projects.entry(folder).or_insert_with(|| Value::Object(Map::new()));
+    let entry = entry.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json project entry is not an object".into()))?;
+    entry.insert(KEY.to_string(), Value::Bool(true));
+    Ok(())
+}
+
+fn read(path: &Path) -> ServiceResult<Value> {
+    let text = std::fs::read_to_string(path).map_err(|e| ServiceError::Conflict(format!("cannot read {}: {e}", path.display())))?;
+    serde_json::from_str(&text).map_err(|e| ServiceError::Conflict(format!("{} is not valid JSON: {e}", path.display())))
+}
+
+fn write_atomic(path: &Path, doc: &Value) -> ServiceResult<()> {
+    let tmp = path.with_extension("json.nier-tmp");
+    let io = |e: std::io::Error| ServiceError::Internal(format!("write {}: {e}", path.display()));
+    let text = serde_json::to_string_pretty(doc).map_err(|e| ServiceError::Internal(e.to_string()))?;
+    std::fs::write(&tmp, text).map_err(io)?;
+    if let Ok(meta) = std::fs::metadata(path) {
+        std::fs::set_permissions(&tmp, meta.permissions()).map_err(io)?;
+    }
+    std::fs::rename(&tmp, path).map_err(io)
+}
+
+pub enum Outcome {
+    Already,
+    WouldAdd,
+    Added,
+}
+
+pub fn ensure(path: &Path, folder: &str, dry_run: bool, verify_wait: Duration) -> ServiceResult<Outcome> {
+    let mut doc = read(path)?;
+    if is_trusted(&doc, folder) {
+        return Ok(Outcome::Already);
+    }
+    if dry_run {
+        return Ok(Outcome::WouldAdd);
+    }
+    for _ in 0..ATTEMPTS {
+        add_trust(&mut doc, folder)?;
+        write_atomic(path, &doc)?;
+        std::thread::sleep(verify_wait);
+        doc = read(path)?;
+        if is_trusted(&doc, folder) {
+            return Ok(Outcome::Added);
+        }
+    }
+    Err(ServiceError::Conflict(format!("{} lost the trust key {ATTEMPTS} times (another process rewrites it); run `nier migrate trust` again", path.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adds_the_key_keeping_order_and_other_keys() {
+        let mut doc: Value = serde_json::from_str(r#"{"zeta":1,"projects":{"/b":{"x":1},"/a":{"hasTrustDialogAccepted":false,"k":2}},"alpha":[1,2]}"#).unwrap();
+        add_trust(&mut doc, "/t").unwrap();
+        add_trust(&mut doc, "/a").unwrap();
+        assert_eq!(serde_json::to_string(&doc).unwrap(), r#"{"zeta":1,"projects":{"/b":{"x":1},"/a":{"hasTrustDialogAccepted":true,"k":2},"/t":{"hasTrustDialogAccepted":true}},"alpha":[1,2]}"#);
+        assert!(is_trusted(&doc, "/t") && !is_trusted(&doc, "/b"));
+    }
+
+    #[test]
+    fn ensure_is_idempotent_and_dry_run_writes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("c.json");
+        std::fs::write(&p, r#"{"a":1,"projects":{}}"#).unwrap();
+        assert!(matches!(ensure(&p, "/t", true, Duration::ZERO).unwrap(), Outcome::WouldAdd));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), r#"{"a":1,"projects":{}}"#);
+        assert!(matches!(ensure(&p, "/t", false, Duration::ZERO).unwrap(), Outcome::Added));
+        assert!(matches!(ensure(&p, "/t", false, Duration::ZERO).unwrap(), Outcome::Already));
+        assert!(ensure(&d.path().join("missing.json"), "/t", false, Duration::ZERO).is_err());
+    }
+}

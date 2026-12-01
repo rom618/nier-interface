@@ -49,6 +49,14 @@ pub struct InfoPatch {
     pub doc_page: Option<String>,
 }
 
+#[derive(Serialize, ToSchema, Debug, PartialEq)]
+pub struct OpenOut {
+    pub id: i64,
+    pub folder: String,
+    pub created: bool,
+    pub live_worker: bool,
+}
+
 pub const GOAL_MAX_CHARS: usize = 300;
 pub const NOTES_MAX_BYTES: usize = 20 * 1024;
 pub const STALE_ITEM_MS: i64 = 3 * 24 * 3600 * 1000;
@@ -220,6 +228,48 @@ pub async fn general(state: &AppState) -> ServiceResult<q::TopicRow> {
     q::get_topic(&state.pool, found.id).await?.ok_or(ServiceError::NotFound)
 }
 
+pub fn match_name<'a>(topics: &'a [q::TopicRow], name: &str, fuzzy: bool) -> Vec<&'a q::TopicRow> {
+    let exact: Vec<&q::TopicRow> = topics.iter().filter(|t| t.name == name).collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    let lower = name.to_lowercase();
+    let folded: Vec<&q::TopicRow> = topics.iter().filter(|t| t.name.to_lowercase() == lower).collect();
+    if !folded.is_empty() {
+        return folded;
+    }
+    if !fuzzy {
+        return Vec::new();
+    }
+    topics.iter().filter(|t| t.name.to_lowercase().contains(&lower)).collect()
+}
+
+pub async fn open(state: &AppState, name: &str, create_missing: bool) -> ServiceResult<OpenOut> {
+    let name = valid_name(name)?;
+    let all = q::list_topics(&state.pool).await?;
+    let found = match_name(&all, &name, !create_missing);
+    let (topic, created) = match found.as_slice() {
+        [one] => ((*one).clone(), false),
+        [] if create_missing => {
+            let view = create(state, &name, TopicKind::Task, None).await?;
+            (view.topic, true)
+        }
+        [] => return Err(ServiceError::NotFound),
+        many => {
+            let names: Vec<String> = many.iter().take(10).map(|t| format!("{} {} ({}, {})", t.id, t.name, t.kind, t.state)).collect();
+            return Err(ServiceError::Ambiguous(format!("{} topics match {name}", many.len()), names));
+        }
+    };
+    if std::path::Path::new(&topic.folder).starts_with(&state.config.topics_dir) {
+        crate::services::topic_files::ensure_layout(std::path::Path::new(&topic.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
+    }
+    let mut live_worker = false;
+    for t in q::threads_of_topic(&state.pool, topic.id).await? {
+        live_worker |= crate::db::workers::live_for_thread(&state.pool, t.id).await?.is_some();
+    }
+    Ok(OpenOut { id: topic.id, folder: topic.folder, created, live_worker })
+}
+
 pub async fn set_thread_state(state: &AppState, thread_id: i64, new_state: &str) -> ServiceResult<q::ThreadRow> {
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     if new_state != "active" && crate::services::workers::has_open_tool_call(state, thread_id).await {
@@ -262,6 +312,20 @@ mod tests {
         for bad in ["9s/topics/a.txt", "other/topics/a.md", "9s/notes/a.md", "9s/topics/../a.md", "9s/topics/.md/", "9s/topics", "topics/a.md", ""] {
             assert!(!valid_doc_page(bad, &repos), "{bad}");
         }
+    }
+
+    fn row(id: i64, name: &str) -> q::TopicRow {
+        q::TopicRow { id, name: name.into(), kind: "task".into(), state: "active".into(), folder: String::new(), engine: "claude".into(), perm_mode: "default".into(), created: 0, updated: 0, model: None, goal: None, notes: None, doc_page: None, private: false }
+    }
+
+    #[test]
+    fn open_matches_exact_then_case_then_substring() {
+        let all = vec![row(1, "nier"), row(2, "Nier-interface"), row(3, "network")];
+        assert_eq!(match_name(&all, "nier", true).iter().map(|t| t.id).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(match_name(&all, "NETWORK", true).iter().map(|t| t.id).collect::<Vec<_>>(), vec![3]);
+        assert_eq!(match_name(&all, "interface", true).iter().map(|t| t.id).collect::<Vec<_>>(), vec![2]);
+        assert_eq!(match_name(&all, "n", true).iter().map(|t| t.id).collect::<Vec<_>>(), vec![1, 2, 3]);
+        assert!(match_name(&all, "zzz", true).is_empty());
     }
 
     #[test]

@@ -1,0 +1,75 @@
+# Migrate and open
+
+`nier migrate` moves the old issue folders (`legacy_issues_dir`, default `~/claude/issues`) into topic
+folders (`<topics_dir>/<id>`), carries Claude Code memory and the trust key with them, and
+`nier migrate docs` fixes the old paths written in docs repos. `nier open` and `nier topics` reach the
+web routes from a shell. Every path comes from the config and `$HOME`; each user runs the tool on their
+own Nier and their own folders.
+
+## Stories
+
+- As rom, I want every old issue folder moved into its topic folder in one safe run, so that history,
+  files and worktrees keep working under the new layout.
+- As rom, I want a dry run that prints every move and changes nothing, so that I read the plan before
+  anything moves.
+- As rom, I want the run to refuse while the service, a worker, a tmux session or a shell still uses
+  the old folders, so that nothing is moved under a running process.
+- As rom, I want old paths in my docs rewritten, except lines about another machine, so that no doc points
+  at a folder that is gone.
+- As rom, I want `nier open <name>` to print a topic's folder, so that I can work there from a terminal.
+
+## Safety
+
+Only top-level names of a legacy folder are printed. Nothing inside `in/`, `out/` or any directory moved
+whole is listed in the output. Worktree discovery reads `.git` files under entries that go to `work/`
+(three levels), never inside `in/`, `out/`, `pending/` or `handoffs/`.
+
+## Entry mapping
+
+| Old entry | New place |
+|---|---|
+| `in/ out/ pending/ handoffs/` | same name (merged entry by entry when the target is not empty) |
+| `HANDOFF.md` | `handoffs/handoff-<mtime ms>.md` |
+| `README.md` | text to `topics.notes` (goal and doc page parsed), file to `tmp/README.md` |
+| `.claude/ .pi/` | same name at the topic root |
+| anything else | `work/<name>` |
+| topics named `sort-*` | everything under `tmp/` |
+
+## UC-migrate
+
+Actor: rom in a terminal, service stopped.
+
+- UC-migrate-1: `nier migrate --dry-run` prints every check, topic, move, note, repair, memory move,
+  orphan, trust and rmdir line and changes nothing (tree, database and `.claude.json` unchanged). Folders not
+  yet imported are listed as `IMPORT <name>` only.
+- UC-migrate-2: the service answering on `http_addr`, a worker row not dead, a tmux session named `nier-*`,
+  a process of this user with its cwd under the legacy dir (pid, comm, cwd printed), or a different
+  filesystem aborts before any move; the cause is printed.
+- UC-migrate-3: entries are mapped as in the table; `topics.folder` becomes the id path, the old path
+  stays as a `legacy` row, the new one is `current`; goal, notes and doc page are stored when the topic had
+  none; item texts and notes with old paths are rewritten; the emptied legacy dir is removed. No topic is
+  marked private.
+- UC-migrate-4: a second run changes nothing. A half-moved topic (both folders exist) resumes entry by
+  entry. A name clash in the target aborts that topic only, untouched, and the run ends with a failure
+  exit code.
+- UC-migrate-5: git worktrees found under `work/` get `git worktree repair` and `git status` works there.
+- UC-migrate-6: Claude Code `memory/` of a project dir whose sessions started in a legacy folder (or a
+  subfolder) moves to the project dir named for the new path; a file that exists on both sides stays as
+  `<name>.legacy.md`, identical files are dropped.
+- UC-migrate-7: `projects[<topics_dir>].hasTrustDialogAccepted = true` is added to `.claude.json` (key
+  order and other keys kept, temp file then rename, re-read after 5 s). `nier migrate trust [--dry-run]` does
+  only this.
+- UC-migrate-8: a project or pi dir whose folder no longer exists gets an archived topic named after the
+  folder (`orphan` folder row); its memory moves; the next transcript scan links its sessions.
+- UC-migrate-9: `nier migrate docs [--dry-run] <repo>...` rewrites mapped paths line by line; lines that
+  name another device (kuro, roberta, jekyll, hyde, pi2, pihole, work) and `machines/<other host>.md`
+  pages are printed as `MANUAL` and left alone. Nothing is committed.
+
+## nier open and nier topics
+
+- UC-open-1: `nier open <name> --create` makes the topic when no name matches and prints its folder
+  (`--print-path` prints only the folder).
+- UC-open-2: an unknown name without `--create` exits 1; a name matching several topics exits 1 and lists
+  them; matching is exact, then case-insensitive, then (without `--create`) by substring.
+- UC-open-3: a topic with a warm Nier worker prints its folder, warns on stderr and exits 3.
+- `nier topics [--needs-you]` lists topics with open and blocking item counts.

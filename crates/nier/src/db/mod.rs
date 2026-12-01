@@ -2,6 +2,7 @@ pub mod agent;
 pub mod bugs;
 pub mod events;
 pub mod items;
+pub mod migrate;
 pub mod pending;
 pub mod slots;
 pub mod sort;

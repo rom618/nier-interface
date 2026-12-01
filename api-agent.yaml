@@ -13,13 +13,13 @@ paths:
         '200':
           description: 'this spec: the agent routes, workflows and notes per route'
       x-agent:
+        what: 'this spec: routes, inputs, errors, workflows'
+        when: first call of every session, before any other route
         destructive: false
         example:
           openapi: 3.1.0
           paths: {}
           x-workflows: []
-        what: 'this spec: routes, inputs, errors, workflows'
-        when: first call of every session, before any other route
   /api/agent/items:
     get:
       tags:
@@ -59,19 +59,19 @@ paths:
         '409':
           description: ambiguous topic name
       x-agent:
-        destructive: false
-        example:
-        - blocking: false
-          closed_line: null
-          created: 1764592000000
-          id: 40
-          kind: later
-          short: check the backup
-          state: open
-          text: check the backup
-          topic_id: 12
         what: list items (open by default); global when no topic is given
         when: to see what is open for rom or for a topic
+        destructive: false
+        example:
+        - id: 40
+          kind: later
+          short: check the backup
+          text: check the backup
+          topic_id: 12
+          state: open
+          blocking: false
+          created: 1764592000000
+          closed_line: null
     post:
       tags:
       - agent
@@ -92,21 +92,21 @@ paths:
         '404': {}
         '409': {}
       x-agent:
+        what: add a later or check item to a topic; the same open text answers changed false
+        when: something is left for rom to do or to check
         destructive: false
         example:
           changed: true
           item:
-            blocking: false
-            closed_line: null
-            created: 1764592000000
             id: 40
             kind: later
             short: check the backup
-            state: open
             text: check the backup
             topic_id: 12
-        what: add a later or check item to a topic; the same open text answers changed false
-        when: something is left for rom to do or to check
+            state: open
+            blocking: false
+            created: 1764592000000
+            closed_line: null
   /api/agent/items/{id}/close:
     post:
       tags:
@@ -135,21 +135,21 @@ paths:
           description: not a later or check item
         '404': {}
       x-agent:
+        what: close a later or check item with a note
+        when: the item is done
         destructive: false
         example:
           changed: true
           item:
-            blocking: false
-            closed_line: null
-            created: 1764592000000
             id: 40
             kind: later
             short: check the backup
-            state: open
             text: check the backup
             topic_id: 12
-        what: close a later or check item with a note
-        when: the item is done
+            state: open
+            blocking: false
+            created: 1764592000000
+            closed_line: null
   /api/agent/items/{id}/reopen:
     post:
       tags:
@@ -179,21 +179,21 @@ paths:
         '404': {}
         '409': {}
       x-agent:
+        what: reopen a closed later or check item
+        when: an item was closed by mistake
         destructive: false
         example:
           changed: true
           item:
-            blocking: false
-            closed_line: null
-            created: 1764592000000
             id: 40
             kind: later
             short: check the backup
-            state: open
             text: check the backup
             topic_id: 12
-        what: reopen a closed later or check item
-        when: an item was closed by mistake
+            state: open
+            blocking: false
+            created: 1764592000000
+            closed_line: null
   /api/agent/sort/applied:
     get:
       tags:
@@ -215,20 +215,20 @@ paths:
                 items:
                   $ref: '#/components/schemas/AppliedView'
       x-agent:
-        destructive: false
-        example:
-        - action: rename
-          actor: agent:phase-b
-          applied: 1764592000000
-          id: 4
-          proposal_id: 9
-          summary: renamed to dots
-          target: dots
-          topic: dots
-          topic_id: 12
-          undone: null
         what: changes applied by sort or by agents, newest first, with who did them and whether undone
         when: to find the id to undo, or to report what was changed
+        destructive: false
+        example:
+        - id: 4
+          proposal_id: 9
+          action: rename
+          topic_id: 12
+          topic: dots
+          target: dots
+          actor: agent:phase-b
+          applied: 1764592000000
+          undone: null
+          summary: renamed to dots
   /api/agent/sort/proposals:
     get:
       tags:
@@ -255,19 +255,19 @@ paths:
                 items:
                   $ref: '#/components/schemas/ProposalView'
       x-agent:
-        destructive: false
-        example:
-        - action: thread_of
-          created: 1764592000000
-          id: 9
-          reason: belongs to dotfiles
-          run_id: 3
-          state: pending
-          target: dotfiles
-          topic: kitty
-          topic_id: 5
         what: sort proposals, filter by state (pending, accepted, refused) or run
         when: to review what a sort run proposed
+        destructive: false
+        example:
+        - id: 9
+          run_id: 3
+          topic_id: 5
+          action: thread_of
+          target: dotfiles
+          reason: belongs to dotfiles
+          state: pending
+          created: 1764592000000
+          topic: kitty
   /api/agent/sort/proposals/{id}/accept:
     post:
       tags:
@@ -296,25 +296,25 @@ paths:
         '404': {}
         '409': {}
       x-agent:
+        what: apply a pending proposal, optionally with an edited action or target; recorded for undo
+        when: after reading the topic, when the proposal is right or fixable by an edit
         destructive: true
-        dry_run: default true; send false to apply
         example:
-          change:
-            action: rename
-            changed: true
-            dry_run: true
-            hint: nothing changed yet; send dry_run false to apply
-            id: null
-            plan:
-            - rename dotfiles to dots
-            - the folder keeps its path
-            summary: renamed to dots
-            topic_id: 12
           dry_run: true
           proposal_id: 9
           state: pending
-        what: apply a pending proposal, optionally with an edited action or target; recorded for undo
-        when: after reading the topic, when the proposal is right or fixable by an edit
+          change:
+            id: null
+            dry_run: true
+            changed: true
+            action: rename
+            topic_id: 12
+            summary: renamed to dots
+            plan:
+            - rename dotfiles to dots
+            - the folder keeps its path
+            hint: nothing changed yet; send dry_run false to apply
+        dry_run: default true; send false to apply
   /api/agent/sort/proposals/{id}/refuse:
     post:
       tags:
@@ -342,19 +342,19 @@ paths:
         '404': {}
         '409': {}
       x-agent:
-        destructive: false
-        example:
-          action: archive
-          created: 1764592000000
-          id: 9
-          reason: done for 60 days
-          run_id: 3
-          state: refused
-          target: null
-          topic: kitty
-          topic_id: 5
         what: refuse a pending proposal with a reason
         when: the proposal is wrong
+        destructive: false
+        example:
+          id: 9
+          run_id: 3
+          topic_id: 5
+          action: archive
+          target: null
+          reason: done for 60 days
+          state: refused
+          created: 1764592000000
+          topic: kitty
   /api/agent/sort/propose:
     post:
       tags:
@@ -372,14 +372,14 @@ paths:
         '409':
           description: a run is still running
       x-agent:
-        destructive: true
-        dry_run: default true; send false to apply
-        example:
-          dry_run: true
-          hint: nothing started; send dry_run false to start a sort run over these topics
-          inputs: 70
         what: start a sort run over all topics (one model worker); the dry run answers the input count
         when: topics are unsorted and rom wants a sort
+        destructive: true
+        example:
+          dry_run: true
+          inputs: 70
+          hint: nothing started; send dry_run false to start a sort run over these topics
+        dry_run: default true; send false to apply
   /api/agent/sort/runs:
     get:
       tags:
@@ -394,17 +394,17 @@ paths:
                 items:
                   $ref: '#/components/schemas/RunRow'
       x-agent:
-        destructive: false
-        example:
-        - created: 1764592000000
-          finished: null
-          folders: 70
-          id: 3
-          kind: full
-          state: running
-          topic_id: 70
         what: recent sort runs
         when: to wait for a run to finish
+        destructive: false
+        example:
+        - id: 3
+          topic_id: 70
+          state: running
+          folders: 70
+          created: 1764592000000
+          finished: null
+          kind: full
   /api/agent/threads/{id}/events:
     get:
       tags:
@@ -439,18 +439,18 @@ paths:
                   $ref: '#/components/schemas/EventView'
         '404': {}
       x-agent:
-        destructive: false
-        example:
-        - body:
-            text: hello
-          id: 5
-          kind: user_text
-          role: user
-          seq: 3
-          thread_id: 12
-          ts: 1764592000000
         what: visible messages of a thread in id order after a cursor
         when: 'to read a conversation page by page: pass the last id as after'
+        destructive: false
+        example:
+        - id: 5
+          thread_id: 12
+          seq: 3
+          ts: 1764592000000
+          kind: user_text
+          role: user
+          body:
+            text: hello
   /api/agent/todo/import:
     post:
       tags:
@@ -471,17 +471,17 @@ paths:
         '400':
           description: bad map key or target
       x-agent:
-        destructive: true
-        dry_run: default true; send false to apply
-        example:
-          added: 12
-          adopted: 3
-          created_topics: 1
-          dry_run: true
-          lines: []
-          skipped_other_owner: 2
         what: 'import open and check lines of the docs repos (topics, machines, hand-written TODO) as Nier items; map overrides a line''s target (''<file>:<line>'': topic id, name, new:<name>, general or skip); idempotent'
         when: once, to move TODO lines into Nier, or to re-run after docs changed
+        destructive: true
+        example:
+          dry_run: true
+          lines: []
+          created_topics: 1
+          added: 12
+          adopted: 3
+          skipped_other_owner: 2
+        dry_run: default true; send false to apply
   /api/agent/topics:
     get:
       tags:
@@ -520,20 +520,20 @@ paths:
         '401': {}
         '403': {}
       x-agent:
+        what: list topics with kind, state, threads and open item counts
+        when: to find a topic or see what exists; filter by q (name part) or state
         destructive: false
         example:
         - id: 12
-          kind: area
           name: dotfiles
-          open_items: 2
+          kind: area
           state: active
+          updated: 1764592000000
+          open_items: 2
           threads:
           - id: 12
-            state: active
             title: dotfiles
-          updated: 1764592000000
-        what: list topics with kind, state, threads and open item counts
-        when: to find a topic or see what exists; filter by q (name part) or state
+            state: active
     post:
       tags:
       - agent
@@ -553,22 +553,22 @@ paths:
         '400': {}
         '403': {}
       x-agent:
+        what: create a topic of kind area or task; an existing name answers changed false
+        when: a new subject has no topic yet
         destructive: false
         example:
           changed: true
           topic:
             id: 12
-            kind: area
             name: dotfiles
-            open_items: 2
+            kind: area
             state: active
+            updated: 1764592000000
+            open_items: 2
             threads:
             - id: 12
-              state: active
               title: dotfiles
-            updated: 1764592000000
-        what: create a topic of kind area or task; an existing name answers changed false
-        when: a new subject has no topic yet
+              state: active
   /api/agent/topics/{reference}:
     get:
       tags:
@@ -591,20 +591,20 @@ paths:
         '409':
           description: ambiguous name, candidates listed
       x-agent:
+        what: 'one topic: threads, open item count, last line'
+        when: before changing a topic, to read what it is
         destructive: false
         example:
           id: 12
-          kind: area
           name: dotfiles
-          open_items: 2
+          kind: area
           state: active
+          updated: 1764592000000
+          open_items: 2
           threads:
           - id: 12
-            state: active
             title: dotfiles
-          updated: 1764592000000
-        what: 'one topic: threads, open item count, last line'
-        when: before changing a topic, to read what it is
+            state: active
   /api/agent/topics/{reference}/archive:
     post:
       tags:
@@ -630,20 +630,20 @@ paths:
                 $ref: '#/components/schemas/ChangeOut'
         '404': {}
       x-agent:
-        destructive: true
-        dry_run: default true; send false to apply
-        example:
-          action: archive
-          changed: true
-          dry_run: true
-          hint: nothing changed yet; send dry_run false to apply
-          id: null
-          plan:
-          - archive the topic, stop its workers, release its slot
-          summary: archived
-          topic_id: 12
         what: 'archive a topic: stops its workers, keeps files and history searchable'
         when: the work is finished and not needed again
+        destructive: true
+        example:
+          id: null
+          dry_run: true
+          changed: true
+          action: archive
+          topic_id: 12
+          summary: archived
+          plan:
+          - archive the topic, stop its workers, release its slot
+          hint: nothing changed yet; send dry_run false to apply
+        dry_run: default true; send false to apply
   /api/agent/topics/{reference}/folder:
     get:
       tags:
@@ -672,14 +672,14 @@ paths:
           description: dir is not in or out
         '404': {}
       x-agent:
-        destructive: false
-        example:
-        - dir: out
-          mtime: 1764592000000
-          path: report.html
-          size: 1200
         what: list files of the topic's in/ or out/ folder, newest first (no paths outside those two)
         when: to see what rom gave (in) or what was delivered (out)
+        destructive: false
+        example:
+        - path: report.html
+          size: 1200
+          mtime: 1764592000000
+          dir: out
   /api/agent/topics/{reference}/folder/raw:
     get:
       tags:
@@ -705,10 +705,10 @@ paths:
         '413':
           description: over raw_max_bytes
       x-agent:
-        destructive: false
-        example: file bytes, not JSON
         what: bytes of one file under in/ or out/, type by extension
         when: to read a file listed by the folder route
+        destructive: false
+        example: file bytes, not JSON
   /api/agent/topics/{reference}/info:
     post:
       tags:
@@ -735,22 +735,22 @@ paths:
         '400':
           description: goal over 300 chars or not one line, notes over 20 KB, doc_page not <repo>/topics/...md of a docs repo
       x-agent:
+        what: set goal (one line, 300 chars), notes (markdown, 20 KB) and doc_page (<repo>/topics/...md); an empty string clears a field
+        when: a topic needs its goal, its docs page or its notes written
         destructive: false
         example:
           changed: true
           topic:
             id: 12
-            kind: area
             name: dotfiles
-            open_items: 2
+            kind: area
             state: active
+            updated: 1764592000000
+            open_items: 2
             threads:
             - id: 12
-              state: active
               title: dotfiles
-            updated: 1764592000000
-        what: set goal (one line, 300 chars), notes (markdown, 20 KB) and doc_page (<repo>/topics/...md); an empty string clears a field
-        when: a topic needs its goal, its docs page or its notes written
+              state: active
   /api/agent/topics/{reference}/merge:
     post:
       tags:
@@ -779,22 +779,22 @@ paths:
         '409':
           description: busy worker, name clash or ambiguous name
       x-agent:
+        what: merge the conversation, items and in/out/work/pending files of a topic into another (files go under from-<id>/), then archive it
+        when: two topics are the same work
         destructive: true
-        dry_run: default true; send false to apply
         example:
-          action: merge_into
-          changed: true
-          dry_run: true
-          hint: nothing changed yet; send dry_run false to apply
           id: null
+          dry_run: true
+          changed: true
+          action: merge_into
+          topic_id: 13
+          summary: conversation merged into dotfiles
           plan:
           - merge 40 event(s) of dots-old and dotfiles by time into thread 12
           - move 1 item(s) to dotfiles
           - archive the source topic
-          summary: conversation merged into dotfiles
-          topic_id: 13
-        what: merge the conversation, items and in/out/work/pending files of a topic into another (files go under from-<id>/), then archive it
-        when: two topics are the same work
+          hint: nothing changed yet; send dry_run false to apply
+        dry_run: default true; send false to apply
   /api/agent/topics/{reference}/move:
     post:
       tags:
@@ -822,21 +822,21 @@ paths:
           description: target is not an area
         '409': {}
       x-agent:
+        what: move a topic's threads, items and files under an area topic, then archive the source
+        when: a topic is a piece of work inside an area
         destructive: true
-        dry_run: default true; send false to apply
         example:
-          action: rename
-          changed: true
-          dry_run: true
-          hint: nothing changed yet; send dry_run false to apply
           id: null
+          dry_run: true
+          changed: true
+          action: rename
+          topic_id: 12
+          summary: renamed to dots
           plan:
           - rename dotfiles to dots
           - the folder keeps its path
-          summary: renamed to dots
-          topic_id: 12
-        what: move a topic's threads, items and files under an area topic, then archive the source
-        when: a topic is a piece of work inside an area
+          hint: nothing changed yet; send dry_run false to apply
+        dry_run: default true; send false to apply
   /api/agent/topics/{reference}/rename:
     post:
       tags:
@@ -863,21 +863,21 @@ paths:
         '400': {}
         '409': {}
       x-agent:
+        what: rename a topic; its folder keeps its path
+        when: the name is misleading
         destructive: true
-        dry_run: default true; send false to apply
         example:
-          action: rename
-          changed: true
-          dry_run: true
-          hint: nothing changed yet; send dry_run false to apply
           id: null
+          dry_run: true
+          changed: true
+          action: rename
+          topic_id: 12
+          summary: renamed to dots
           plan:
           - rename dotfiles to dots
           - the folder keeps its path
-          summary: renamed to dots
-          topic_id: 12
-        what: rename a topic; its folder keeps its path
-        when: the name is misleading
+          hint: nothing changed yet; send dry_run false to apply
+        dry_run: default true; send false to apply
   /api/agent/transcripts:
     get:
       tags:
@@ -917,26 +917,26 @@ paths:
         '409':
           description: ambiguous topic name
       x-agent:
-        destructive: false
-        example:
-        - bytes: 20000
-          cull_reason: null
-          ended: null
-          engine: claude-code
-          first_user:
-          - fix the build
-          id: 3
-          origin: terminal
-          session_id: abc
-          start_cwd: /home/u/proj
-          started: 1764592000000
-          state: unsorted
-          thread_id: null
-          title: null
-          topic_id: null
-          user_msgs: 4
         what: terminal and Nier sessions the inventory knows, filter by topic, state or group (start cwd)
         when: to see unsorted sessions before attaching or culling them
+        destructive: false
+        example:
+        - id: 3
+          engine: claude-code
+          session_id: abc
+          origin: terminal
+          state: unsorted
+          cull_reason: null
+          topic_id: null
+          thread_id: null
+          start_cwd: /home/u/proj
+          started: 1764592000000
+          ended: null
+          title: null
+          user_msgs: 4
+          bytes: 20000
+          first_user:
+          - fix the build
   /api/agent/transcripts/groups/attach:
     post:
       tags:
@@ -958,21 +958,21 @@ paths:
           description: no unsorted session has that start cwd
         '409': {}
       x-agent:
+        what: attach every unsorted session whose start cwd equals group to a topic, as one undoable change
+        when: a whole folder's sessions belong to one topic
         destructive: true
-        dry_run: default true; send false to apply
         example:
-          action: attach_session
-          changed: true
-          dry_run: true
-          hint: nothing changed yet; send dry_run false to apply
           id: null
-          plan: []
-          summary: attached 2 session(s) to dotfiles
+          dry_run: true
+          changed: true
           transcript_ids:
           - 3
           - 4
-        what: attach every unsorted session whose start cwd equals group to a topic, as one undoable change
-        when: a whole folder's sessions belong to one topic
+          action: attach_session
+          summary: attached 2 session(s) to dotfiles
+          plan: []
+          hint: nothing changed yet; send dry_run false to apply
+        dry_run: default true; send false to apply
   /api/agent/transcripts/scan:
     post:
       tags:
@@ -993,22 +993,22 @@ paths:
         '400':
           description: 'private paths file missing: the scan refuses to run'
       x-agent:
-        destructive: true
-        dry_run: default true; send false to apply
-        example:
-          culled:
-            aborted: 1
-            empty: 2
-            internal: 3
-          dry_run: true
-          found: 40
-          imported_events: 0
-          job: 0
-          linked: 30
-          private: 1
-          unsorted_groups: 4
         what: discover session files, classify, auto-cull and import linked ones; the dry run reports without writing
         when: before sorting sessions, to refresh the inventory
+        destructive: true
+        example:
+          dry_run: true
+          found: 40
+          linked: 30
+          imported_events: 0
+          culled:
+            empty: 2
+            aborted: 1
+            internal: 3
+          private: 1
+          job: 0
+          unsorted_groups: 4
+        dry_run: default true; send false to apply
   /api/agent/transcripts/{id}/attach:
     post:
       tags:
@@ -1037,22 +1037,22 @@ paths:
         '404': {}
         '409': {}
       x-agent:
+        what: link a terminal session (and its subagents) to a topic and import its events; recorded for undo
+        when: an unsorted session belongs to a topic
         destructive: true
-        dry_run: default true; send false to apply
         example:
-          action: attach_session
-          changed: true
-          dry_run: true
-          hint: nothing changed yet; send dry_run false to apply
           id: null
+          dry_run: true
+          changed: true
+          transcript_ids:
+          - 3
+          action: attach_session
+          summary: attached 1 session(s) to dotfiles
           plan:
           - link 1 session(s) (and their subagents) to the first thread of dotfiles
           - import their events once the files are 10 minutes old
-          summary: attached 1 session(s) to dotfiles
-          transcript_ids:
-          - 3
-        what: link a terminal session (and its subagents) to a topic and import its events; recorded for undo
-        when: an unsorted session belongs to a topic
+          hint: nothing changed yet; send dry_run false to apply
+        dry_run: default true; send false to apply
   /api/agent/transcripts/{id}/cull:
     post:
       tags:
@@ -1081,21 +1081,21 @@ paths:
         '404': {}
         '409': {}
       x-agent:
-        destructive: true
-        dry_run: default true; send false to apply
-        example:
-          action: cull_session
-          changed: true
-          dry_run: true
-          hint: nothing changed yet; send dry_run false to apply
-          id: null
-          plan:
-          - mark 1 transcript row(s) culled and delete their imported events
-          summary: 'culled session 3: quick question'
-          transcript_ids:
-          - 3
         what: mark a session culled with a reason and delete its imported events; recorded for undo
         when: a session is throwaway work tied to no subject
+        destructive: true
+        example:
+          id: null
+          dry_run: true
+          changed: true
+          transcript_ids:
+          - 3
+          action: cull_session
+          summary: 'culled session 3: quick question'
+          plan:
+          - mark 1 transcript row(s) culled and delete their imported events
+          hint: nothing changed yet; send dry_run false to apply
+        dry_run: default true; send false to apply
   /api/agent/undo/{id}:
     post:
       tags:
@@ -1125,17 +1125,17 @@ paths:
         '409':
           description: a later change depends on it, or it was undone
       x-agent:
-        destructive: true
-        dry_run: default true; send false to apply
-        example:
-          applied_id: 4
-          changes:
-          - rename dots back to dotfiles
-          dry_run: true
-          hint: nothing changed yet; send dry_run false to undo
-          undone: false
         what: 'undo an applied change: names, kinds, archive state, threads, items, events and moved files go back'
         when: a change was wrong; refused (409) while a later change on the same topic stands
+        destructive: true
+        example:
+          applied_id: 4
+          dry_run: true
+          undone: false
+          changes:
+          - rename dots back to dotfiles
+          hint: nothing changed yet; send dry_run false to undo
+        dry_run: default true; send false to apply
   /api/agent/writes:
     get:
       tags:
@@ -1157,17 +1157,17 @@ paths:
                 items:
                   $ref: '#/components/schemas/WriteRow'
       x-agent:
+        what: the log of agent writes (time, key, route, status, summary)
+        when: to report what agents did
         destructive: false
         example:
-        - applied_id: 4
-          id: 1
+        - id: 1
+          ts: 1764592000000
           key_name: phase-b
           route: POST /api/agent/topics/{reference}/rename
           status: 200
           summary: 'rename dotfiles (12): renamed to dots'
-          ts: 1764592000000
-        what: the log of agent writes (time, key, route, status, summary)
-        when: to report what agents did
+          applied_id: 4
 components:
   schemas:
     AcceptIn:

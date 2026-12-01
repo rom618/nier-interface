@@ -14,6 +14,7 @@ pub struct Config {
     pub pi_sessions_dir: PathBuf,
     pub codex_sessions_dirs: Vec<PathBuf>,
     pub private_paths_file: PathBuf,
+    pub claude_json_path: PathBuf,
     pub workers_dir: PathBuf,
     pub dsn_path: PathBuf,
     pub ciel_url: String,
@@ -64,6 +65,7 @@ impl Config {
             pi_sessions_dir: env_path("NIER_PI_SESSIONS", || home.join(".pi/agent/sessions")),
             codex_sessions_dirs: std::env::var("NIER_CODEX_SESSIONS").map(|v| v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_else(|_| vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")]),
             private_paths_file: env_path("NIER_PRIVATE_PATHS", || home.join(".config/nier/private-paths.txt")),
+            claude_json_path: env_path("NIER_CLAUDE_JSON", || home.join(".claude.json")),
             workers_dir: env_path("NIER_WORKERS_DIR", || db_path.parent().map(|p| p.join("workers")).unwrap_or_else(|| data.join("workers"))),
             dsn_path: env_path("NIER_CIEL_DSN", || home.join(".config/nier/ciel-dsn")),
             ciel_url: std::env::var("NIER_CIEL_URL").unwrap_or_else(|_| "https://ciel.wuling.dev".into()),
@@ -99,6 +101,7 @@ impl Config {
         c.pi_sessions_dir = dir.join("pi-sessions");
         c.codex_sessions_dirs = vec![dir.join("codex-sessions"), dir.join("codex-archived")];
         c.private_paths_file = dir.join("private-paths.txt");
+        c.claude_json_path = dir.join("claude.json");
         c.workers_dir = dir.join("workers");
         c.dsn_path = dir.join("ciel-dsn");
         c.docs_repos = vec![dir.join("docs")];

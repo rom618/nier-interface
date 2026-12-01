@@ -1523,6 +1523,26 @@ paths:
                 $ref: '#/components/schemas/TopicView'
         '409':
           description: exists
+  /api/topics/open:
+    post:
+      tags:
+      - http::topics
+      operationId: open
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenTopic'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenOut'
+        '404': {}
+        '409':
+          description: ambiguous name; the error lists the candidates
   /api/topics/{id}:
     patch:
       tags:
@@ -2752,6 +2772,32 @@ components:
       - path
       properties:
         path:
+          type: string
+    OpenOut:
+      type: object
+      required:
+      - id
+      - folder
+      - created
+      - live_worker
+      properties:
+        created:
+          type: boolean
+        folder:
+          type: string
+        id:
+          type: integer
+          format: int64
+        live_worker:
+          type: boolean
+    OpenTopic:
+      type: object
+      required:
+      - name
+      properties:
+        create:
+          type: boolean
+        name:
           type: string
     PendingView:
       type: object

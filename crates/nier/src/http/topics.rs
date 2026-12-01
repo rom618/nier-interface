@@ -14,6 +14,18 @@ pub struct CreateTopic {
     pub parent_topic: Option<i64>,
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct OpenTopic {
+    pub name: String,
+    #[serde(default)]
+    pub create: bool,
+}
+
+#[utoipa::path(post, path = "/api/topics/open", request_body = OpenTopic, responses((status = 200, body = topics::OpenOut), (status = 404), (status = 409, description = "ambiguous name; the error lists the candidates")))]
+pub async fn open(State(state): State<AppState>, Json(body): Json<OpenTopic>) -> ServiceResult<Json<topics::OpenOut>> {
+    Ok(Json(topics::open(&state, &body.name, body.create).await?))
+}
+
 #[utoipa::path(get, path = "/api/topics", responses((status = 200, body = Vec<TopicView>), (status = 401)))]
 pub async fn list(State(state): State<AppState>) -> ServiceResult<Json<Vec<TopicView>>> {
     Ok(Json(topics::list(&state).await?))

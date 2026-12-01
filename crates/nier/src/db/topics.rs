@@ -106,13 +106,18 @@ pub async fn set_info(pool: &Pool, id: i64, goal: Option<&str>, notes: Option<&s
 
 pub async fn set_folder(pool: &Pool, id: i64, path: &str, now: i64) -> Result<(), DbError> {
     let mut tx = pool.begin().await?;
+    set_folder_in(&mut tx, id, path, now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn set_folder_in(tx: &mut sqlx::SqliteConnection, id: i64, path: &str, now: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE topic_folders SET kind = 'legacy', moved_at = ? WHERE topic_id = ? AND kind = 'current' AND path <> ?").bind(now).bind(id).bind(path).execute(&mut *tx).await?;
     let updated = sqlx::query("UPDATE topic_folders SET kind = 'current', moved_at = NULL WHERE path = ? AND topic_id = ?").bind(path).bind(id).execute(&mut *tx).await?.rows_affected();
     if updated == 0 {
         sqlx::query("INSERT INTO topic_folders (topic_id, path, kind) VALUES (?, ?, 'current')").bind(id).bind(path).execute(&mut *tx).await?;
     }
     sqlx::query("UPDATE topics SET folder = ?, updated = ? WHERE id = ?").bind(path).bind(now).bind(id).execute(&mut *tx).await?;
-    tx.commit().await?;
     Ok(())
 }
 

@@ -16,8 +16,10 @@ async fn main() -> anyhow::Result<()> {
         "sort" => sort().await,
         "dev" => dev().await,
         "agent-key" => agent_key().await,
+        "migrate" => migrate().await,
+        "open" | "topics" => open_cmd(&command).await,
         _ => {
-            eprintln!("usage: nier serve | mcp | hook permission | agent-key");
+            eprintln!("usage: nier serve | mcp | hook permission | agent-key | open | topics | migrate");
             std::process::exit(2);
         }
     }
@@ -137,4 +139,30 @@ async fn agent_key() -> anyhow::Result<()> {
     let config = Config::from_env();
     let pool = db::connect(&config.db_path).await?;
     nier::cli::agent_key::run(&pool, cmd).await
+}
+
+async fn migrate() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let cmd = match nier::cli::migrate::parse(&args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}\n{}", nier::cli::migrate::USAGE);
+            std::process::exit(2);
+        }
+    };
+    let state = build_state().await?;
+    std::process::exit(nier::cli::migrate::run(&state, cmd).await?);
+}
+
+async fn open_cmd(command: &str) -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let parsed = if command == "open" { nier::cli::open::parse_open(&args) } else { nier::cli::open::parse_topics(&args) };
+    let cmd = match parsed {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}\n{}", nier::cli::open::USAGE);
+            std::process::exit(2);
+        }
+    };
+    std::process::exit(nier::cli::open::run(&Config::from_env(), cmd).await?);
 }
