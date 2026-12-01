@@ -1,4 +1,4 @@
-use super::{AgentJson, WriteKey, actor, done, write, yes};
+use super::{AgentJson, WriteKey, actor, done, preview, write, yes};
 use crate::AppState;
 use crate::error::{AgentError, ServiceError};
 use crate::services::agent::{self, AgentTopic, TopicOut};
@@ -30,6 +30,8 @@ pub struct CreateIn {
     pub kind: String,
     pub state: Option<String>,
     pub goal: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -75,6 +77,9 @@ pub async fn get(State(state): State<AppState>, Path(reference): Path<String>) -
 
 #[utoipa::path(post, path = "/api/agent/topics", tag = "agent", operation_id = "agent_topics_create", request_body = CreateIn, responses((status = 200, body = TopicOut), (status = 400), (status = 403)))]
 pub async fn create(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<CreateIn>) -> Result<Json<Value>, AgentError> {
+    if body.dry_run {
+        return preview(format!("create {} topic {} unless it exists", body.kind, body.name));
+    }
     write(&state, &key, "POST /api/agent/topics", false, async {
         let out = agent::topic_create(&state, &body.name, &body.kind, body.state.as_deref(), body.goal.as_deref()).await?;
         let summary = if out.changed { format!("created topic {} ({})", out.topic.name, out.topic.id) } else { format!("topic {} exists", out.topic.name) };
@@ -120,6 +125,8 @@ pub struct InfoIn {
     pub goal: Option<String>,
     pub notes: Option<String>,
     pub doc_page: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -143,6 +150,9 @@ pub struct EventsQuery {
 
 #[utoipa::path(post, path = "/api/agent/topics/{reference}/info", tag = "agent", operation_id = "agent_topics_info", params(("reference" = String, Path)), request_body = InfoIn, responses((status = 200, body = TopicOut), (status = 400, description = "goal over 300 chars or not one line, notes over 20 KB, doc_page not <repo>/topics/...md of a docs repo")))]
 pub async fn info(State(state): State<AppState>, WriteKey(key): WriteKey, Path(reference): Path<String>, AgentJson(body): AgentJson<InfoIn>) -> Result<Json<Value>, AgentError> {
+    if body.dry_run {
+        return preview(format!("set goal, notes or doc_page of {reference}"));
+    }
     write(&state, &key, "POST /api/agent/topics/{reference}/info", false, async {
         let out = agent::topic_info(&state, &reference, InfoPatch { goal: body.goal, notes: body.notes, doc_page: body.doc_page }).await?;
         let summary = if out.changed { format!("updated info of {} ({})", out.topic.name, out.topic.id) } else { format!("info of {} unchanged", out.topic.name) };

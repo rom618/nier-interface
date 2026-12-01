@@ -33,8 +33,11 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   405). Closing a script item (or any kind except later and check) answers 403.
 - UC-agent-5 Names. Trigger: a topic given by name. Exact id or name wins; a partial or
   case-clashing name answers 409 with the candidates and is never guessed.
-- UC-agent-6 Spec. Trigger: `GET /api/agent`. Result: the agent routes with what, when, inputs,
-  example, dry_run and errors, plus workflows; it equals the committed `api-agent.yaml`.
+- UC-agent-6 Spec. Trigger: `GET /api/agent`. Result: the plain agent spec (`app`, `about`, `auth`,
+  `rules`, `routes` with id, method, path, does, when, params, body, destructive, answer and
+  errors, `workflows`) that `agent-client.py` prints; it equals the committed `api-agent.yaml`.
+  Every write route takes an optional `dry_run`; on the non-destructive ones `true` answers
+  `changed: false` with a plan line and writes and logs nothing.
 - UC-agent-7 CLI keys. Trigger: `nier agent-key create <name> --scope read|write`. Result: a
   0600 file at `~/.config/nier/agent-key` (or `--file`), the path printed, never the key; an
   existing file is refused without `--force`; the database holds only the hash; `list` and

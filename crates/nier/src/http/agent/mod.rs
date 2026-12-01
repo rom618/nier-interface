@@ -28,6 +28,10 @@ pub fn yes() -> bool {
     true
 }
 
+pub fn preview(plan: String) -> Result<Json<Value>, AgentError> {
+    Ok(Json(serde_json::json!({"dry_run": true, "changed": false, "plan": [plan], "hint": "nothing changed yet; send dry_run false to apply"})))
+}
+
 pub struct AgentJson<T>(pub T);
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for AgentJson<T> {

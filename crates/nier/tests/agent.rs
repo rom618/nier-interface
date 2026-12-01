@@ -239,9 +239,11 @@ async fn uc_agent_6_the_spec_route_equals_the_generated_spec() {
     let (s, v) = call(&env, &r, "GET", "/api/agent", None).await;
     assert_eq!(s, 200);
     assert_eq!(v, nier::services::agent_spec::spec_value());
-    let names: Vec<&str> = v["x-workflows"].as_array().unwrap().iter().map(|w| w["name"].as_str().unwrap()).collect();
+    let names: Vec<&str> = v["workflows"].as_array().unwrap().iter().map(|w| w["id"].as_str().unwrap()).collect();
     assert!(names.contains(&"auto-sort") && names.contains(&"undo"));
-    assert!(v["paths"]["/api/agent/topics/{reference}/merge"]["post"]["x-agent"]["destructive"].as_bool().unwrap());
+    assert_eq!(v["app"], "nier");
+    let merge = v["routes"].as_array().unwrap().iter().find(|r| r["id"] == "topics.merge").unwrap();
+    assert!(merge["destructive"].as_bool().unwrap());
     assert_eq!(env.call("GET", "/api/agent", None).await.0, 401);
 }
 
@@ -334,4 +336,40 @@ async fn a_server_fault_on_an_agent_route_is_reported_as_a_bug_with_a_generic_er
     assert_eq!(v["error"], "internal error");
     assert!(v["hint"].is_string());
     assert_eq!(env.sink.count_of(BugKind::AgentRouteFailed), 1);
+}
+
+#[tokio::test]
+async fn non_destructive_writes_accept_dry_run_and_change_nothing_when_true() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    topic(&env, "alpha", "task").await;
+    let (_, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "x", "dry_run": true}))).await;
+    assert_eq!((v["changed"].as_bool(), v["dry_run"].as_bool()), (Some(false), Some(true)), "{v}");
+    assert!(v["plan"].as_array().is_some_and(|p| p.len() == 1));
+    let (_, v) = call(&env, &w, "GET", "/api/agent/items", None).await;
+    assert!(v.as_array().unwrap().is_empty());
+    let (_, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "x", "dry_run": false}))).await;
+    let id = v["item"]["id"].as_i64().unwrap();
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({"dry_run": true}))).await;
+    assert_eq!((s, v["changed"].as_bool()), (200, Some(false)));
+    let (_, v) = call(&env, &w, "GET", "/api/agent/items?state=closed", None).await;
+    assert!(v.as_array().unwrap().is_empty());
+    let (_, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({"dry_run": false}))).await;
+    assert_eq!(v["item"]["state"], "closed");
+    let (_, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/reopen"), Some(json!({"dry_run": true}))).await;
+    assert_eq!(v["changed"], false);
+    let (_, v) = call(&env, &w, "GET", "/api/agent/items?state=open", None).await;
+    assert!(v.as_array().unwrap().is_empty());
+    let (_, v) = call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "beta", "kind": "task", "dry_run": true}))).await;
+    assert_eq!(v["changed"], false);
+    let (_, v) = call(&env, &w, "GET", "/api/agent/topics?q=beta", None).await;
+    assert!(v.as_array().unwrap().is_empty());
+    let (s, v) = call(&env, &w, "POST", "/api/agent/topics/alpha/info", Some(json!({"goal": "g", "dry_run": true}))).await;
+    assert_eq!((s, v["changed"].as_bool()), (200, Some(false)));
+    let (_, v) = call(&env, &w, "GET", "/api/agent/topics/alpha", None).await;
+    assert!(v["goal"].is_null() || v["goal"] == "");
+    let (s, _) = call(&env, &w, "POST", "/api/agent/sort/proposals/1/refuse", Some(json!({"dry_run": true}))).await;
+    assert_eq!(s, 200);
+    let n = writes(&env).await.len();
+    assert_eq!(n, 2);
 }

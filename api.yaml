@@ -2510,6 +2510,8 @@ components:
     CloseIn:
       type: object
       properties:
+        dry_run:
+          type: boolean
         note:
           type:
           - string
@@ -2539,6 +2541,8 @@ components:
       - name
       - kind
       properties:
+        dry_run:
+          type: boolean
         goal:
           type:
           - string
@@ -2559,6 +2563,8 @@ components:
       - kind
       - text
       properties:
+        dry_run:
+          type: boolean
         kind:
           type: string
         text:
@@ -2853,6 +2859,8 @@ components:
           type:
           - string
           - 'null'
+        dry_run:
+          type: boolean
         goal:
           type:
           - string
@@ -3252,6 +3260,8 @@ components:
     RefuseIn:
       type: object
       properties:
+        dry_run:
+          type: boolean
         reason:
           type:
           - string
@@ -3269,6 +3279,9 @@ components:
       additionalProperties: false
     ReopenIn:
       type: object
+      properties:
+        dry_run:
+          type: boolean
       additionalProperties: false
     RetentionIn:
       type: object

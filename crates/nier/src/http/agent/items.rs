@@ -1,4 +1,4 @@
-use super::{AgentJson, WriteKey, done, write};
+use super::{AgentJson, WriteKey, done, preview, write};
 use crate::AppState;
 use crate::error::AgentError;
 use crate::services::agent::{self, AgentItem, ItemOut};
@@ -23,17 +23,24 @@ pub struct CreateItemIn {
     pub topic: String,
     pub kind: String,
     pub text: String,
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CloseIn {
     pub note: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ReopenIn {}
+pub struct ReopenIn {
+    #[serde(default)]
+    pub dry_run: bool,
+}
 
 #[utoipa::path(get, path = "/api/agent/items", tag = "agent", operation_id = "agent_items_list", params(ItemsQuery), responses((status = 200, body = Vec<AgentItem>), (status = 400), (status = 409, description = "ambiguous topic name")))]
 pub async fn list(State(state): State<AppState>, Query(q): Query<ItemsQuery>) -> Result<Json<Vec<AgentItem>>, AgentError> {
@@ -42,6 +49,9 @@ pub async fn list(State(state): State<AppState>, Query(q): Query<ItemsQuery>) ->
 
 #[utoipa::path(post, path = "/api/agent/items", tag = "agent", operation_id = "agent_items_create", request_body = CreateItemIn, responses((status = 200, body = ItemOut), (status = 400), (status = 404), (status = 409)))]
 pub async fn create(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<CreateItemIn>) -> Result<Json<Value>, AgentError> {
+    if body.dry_run {
+        return preview(format!("add a {} item to {}", body.kind, body.topic));
+    }
     write(&state, &key, "POST /api/agent/items", false, async {
         let out = agent::item_create(&state, &body.topic, &body.kind, &body.text).await?;
         let summary = if out.changed { format!("created {} item {}: {}", out.item.kind, out.item.id, out.item.short) } else { format!("item {} already open", out.item.id) };
@@ -52,6 +62,9 @@ pub async fn create(State(state): State<AppState>, WriteKey(key): WriteKey, Agen
 
 #[utoipa::path(post, path = "/api/agent/items/{id}/close", tag = "agent", operation_id = "agent_items_close", params(("id" = i64, Path)), request_body = CloseIn, responses((status = 200, body = ItemOut), (status = 403, description = "not a later or check item"), (status = 404)))]
 pub async fn close(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<CloseIn>) -> Result<Json<Value>, AgentError> {
+    if body.dry_run {
+        return preview(format!("close item {id}"));
+    }
     write(&state, &key, "POST /api/agent/items/{id}/close", false, async {
         let out = agent::item_close(&state, id, body.note.as_deref()).await?;
         let summary = if out.changed { format!("closed item {id}: {}", out.item.short) } else { format!("item {id} was not open") };
@@ -61,7 +74,10 @@ pub async fn close(State(state): State<AppState>, WriteKey(key): WriteKey, Path(
 }
 
 #[utoipa::path(post, path = "/api/agent/items/{id}/reopen", tag = "agent", operation_id = "agent_items_reopen", params(("id" = i64, Path)), request_body = ReopenIn, responses((status = 200, body = ItemOut), (status = 403, description = "not a later or check item"), (status = 404), (status = 409)))]
-pub async fn reopen(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(_): AgentJson<ReopenIn>) -> Result<Json<Value>, AgentError> {
+pub async fn reopen(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<ReopenIn>) -> Result<Json<Value>, AgentError> {
+    if body.dry_run {
+        return preview(format!("reopen item {id}"));
+    }
     write(&state, &key, "POST /api/agent/items/{id}/reopen", false, async {
         let out = agent::item_reopen(&state, id).await?;
         let summary = if out.changed { format!("reopened item {id}: {}", out.item.short) } else { format!("item {id} was already open") };

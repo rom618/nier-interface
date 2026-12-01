@@ -1,2123 +1,804 @@
-openapi: 3.1.0
-info:
-  title: nier agent API
-  description: 'Routes for agents, authorised by Authorization: Bearer <key>. Destructive routes default to dry_run true. Read x-agent on each operation.'
-  version: 0.1.0
-paths:
-  /api/agent:
-    get:
-      tags:
-      - agent
-      operationId: agent_spec_get
-      responses:
-        '200':
-          description: 'this spec: the agent routes, workflows and notes per route'
-      x-agent:
-        what: 'this spec: routes, inputs, errors, workflows'
-        when: first call of every session, before any other route
-        destructive: false
-        example:
-          openapi: 3.1.0
-          paths: {}
-          x-workflows: []
-  /api/agent/items:
-    get:
-      tags:
-      - agent
-      operationId: agent_items_list
-      parameters:
-      - name: topic
-        in: query
-        required: false
-        schema:
-          type: string
-      - name: state
-        in: query
-        required: false
-        schema:
-          type: string
-      - name: kind
-        in: query
-        required: false
-        schema:
-          type: string
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          minimum: 0
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/AgentItem'
-        '400': {}
-        '409':
-          description: ambiguous topic name
-      x-agent:
-        what: list items (open by default); global when no topic is given
-        when: to see what is open for rom or for a topic
-        destructive: false
-        example:
-        - id: 40
-          kind: later
-          short: check the backup
-          text: check the backup
-          topic_id: 12
-          state: open
-          blocking: false
-          created: 1764592000000
-          closed_line: null
-    post:
-      tags:
-      - agent
-      operationId: agent_items_create
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateItemIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ItemOut'
-        '400': {}
-        '404': {}
-        '409': {}
-      x-agent:
-        what: add a later or check item to a topic; the same open text answers changed false
-        when: something is left for rom to do or to check
-        destructive: false
-        example:
-          changed: true
-          item:
-            id: 40
-            kind: later
-            short: check the backup
-            text: check the backup
-            topic_id: 12
-            state: open
-            blocking: false
-            created: 1764592000000
-            closed_line: null
-  /api/agent/items/{id}/close:
-    post:
-      tags:
-      - agent
-      operationId: agent_items_close
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CloseIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ItemOut'
-        '403':
-          description: not a later or check item
-        '404': {}
-      x-agent:
-        what: close a later or check item with a note
-        when: the item is done
-        destructive: false
-        example:
-          changed: true
-          item:
-            id: 40
-            kind: later
-            short: check the backup
-            text: check the backup
-            topic_id: 12
-            state: open
-            blocking: false
-            created: 1764592000000
-            closed_line: null
-  /api/agent/items/{id}/reopen:
-    post:
-      tags:
-      - agent
-      operationId: agent_items_reopen
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ReopenIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ItemOut'
-        '403':
-          description: not a later or check item
-        '404': {}
-        '409': {}
-      x-agent:
-        what: reopen a closed later or check item
-        when: an item was closed by mistake
-        destructive: false
-        example:
-          changed: true
-          item:
-            id: 40
-            kind: later
-            short: check the backup
-            text: check the backup
-            topic_id: 12
-            state: open
-            blocking: false
-            created: 1764592000000
-            closed_line: null
-  /api/agent/sort/accept-all:
-    post:
-      tags:
-      - agent
-      operationId: agent_sort_accept_all
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AcceptAllAgentIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/AcceptAllLine'
-      x-agent:
-        what: apply every pending proposal (of one run when run_id is given), each recorded for undo; a failing one is reported and the rest go on
-        when: after reading the dry run list and finding every line right
-        destructive: true
-        example:
-        - proposal_id: 9
-          action: attach_session
-          target: dotfiles
-          result: 'would apply: attached 3 session(s) to dotfiles'
-        dry_run: default true; send false to apply
-  /api/agent/sort/applied:
-    get:
-      tags:
-      - agent
-      operationId: agent_sort_applied
-      parameters:
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          format: int64
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/AppliedView'
-      x-agent:
-        what: changes applied by sort or by agents, newest first, with who did them and whether undone
-        when: to find the id to undo, or to report what was changed
-        destructive: false
-        example:
-        - id: 4
-          proposal_id: 9
-          action: rename
-          topic_id: 12
-          topic: dots
-          target: dots
-          actor: agent:phase-b
-          applied: 1764592000000
-          undone: null
-          summary: renamed to dots
-  /api/agent/sort/proposals:
-    get:
-      tags:
-      - agent
-      operationId: agent_sort_proposals
-      parameters:
-      - name: state
-        in: query
-        required: false
-        schema:
-          type: string
-      - name: run
-        in: query
-        required: false
-        schema:
-          type: integer
-          format: int64
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/ProposalView'
-      x-agent:
-        what: sort proposals, filter by state (pending, accepted, refused) or run
-        when: to review what a sort run proposed
-        destructive: false
-        example:
-        - id: 9
-          run_id: 3
-          topic_id: 5
-          action: thread_of
-          target: dotfiles
-          reason: belongs to dotfiles
-          state: pending
-          created: 1764592000000
-          topic: kitty
-  /api/agent/sort/proposals/{id}/accept:
-    post:
-      tags:
-      - agent
-      operationId: agent_sort_accept
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AcceptIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AcceptOut'
-        '400': {}
-        '404': {}
-        '409': {}
-      x-agent:
-        what: apply a pending proposal, optionally with an edited action or target; recorded for undo
-        when: after reading the topic, when the proposal is right or fixable by an edit
-        destructive: true
-        example:
-          dry_run: true
-          proposal_id: 9
-          state: pending
-          change:
-            id: null
-            dry_run: true
-            changed: true
-            action: rename
-            topic_id: 12
-            summary: renamed to dots
-            plan:
-            - rename dotfiles to dots
-            - the folder keeps its path
-            hint: nothing changed yet; send dry_run false to apply
-        dry_run: default true; send false to apply
-  /api/agent/sort/proposals/{id}/refuse:
-    post:
-      tags:
-      - agent
-      operationId: agent_sort_refuse
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RefuseIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProposalView'
-        '404': {}
-        '409': {}
-      x-agent:
-        what: refuse a pending proposal with a reason
-        when: the proposal is wrong
-        destructive: false
-        example:
-          id: 9
-          run_id: 3
-          topic_id: 5
-          action: archive
-          target: null
-          reason: done for 60 days
-          state: refused
-          created: 1764592000000
-          topic: kitty
-  /api/agent/sort/propose:
-    post:
-      tags:
-      - agent
-      operationId: agent_sort_propose
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProposeIn'
-        required: true
-      responses:
-        '200':
-          description: 'dry run: {dry_run, inputs}; real: {dry_run, run}'
-        '409':
-          description: a run is still running
-      x-agent:
-        what: start a sort run over all topics (one model worker); the dry run answers the input count
-        when: topics are unsorted and rom wants a sort
-        destructive: true
-        example:
-          dry_run: true
-          inputs: 70
-          hint: nothing started; send dry_run false to start a sort run over these topics
-        dry_run: default true; send false to apply
-  /api/agent/sort/runs:
-    get:
-      tags:
-      - agent
-      operationId: agent_sort_runs
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/RunRow'
-      x-agent:
-        what: recent sort runs
-        when: to wait for a run to finish
-        destructive: false
-        example:
-        - id: 3
-          topic_id: 70
-          state: running
-          folders: 70
-          created: 1764592000000
-          finished: null
-          kind: full
-  /api/agent/sort/sessions/propose:
-    post:
-      tags:
-      - agent
-      operationId: agent_sort_sessions_propose
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProposeIn'
-        required: true
-      responses:
-        '200':
-          description: 'dry run: {dry_run, inputs}; real: {dry_run, run}'
-        '400':
-          description: no unsorted sessions
-        '409':
-          description: a run is still running
-      x-agent:
-        what: start a sort run over the groups of unsorted sessions (git top-level, home, scratch or the start folder; one model worker); the dry run answers the group count
-        when: unsorted sessions exist after a scan and rom wants them placed
-        destructive: true
-        example:
-          dry_run: true
-          inputs: 4
-          hint: nothing started; send dry_run false to start a sort run over these session groups
-        dry_run: default true; send false to apply
-  /api/agent/threads/{id}/events:
-    get:
-      tags:
-      - agent
-      operationId: agent_threads_events
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      - name: after
-        in: query
-        required: false
-        schema:
-          type: integer
-          format: int64
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          minimum: 0
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/EventView'
-        '404': {}
-      x-agent:
-        what: visible messages of a thread in id order after a cursor
-        when: 'to read a conversation page by page: pass the last id as after'
-        destructive: false
-        example:
-        - id: 5
-          thread_id: 12
-          seq: 3
-          ts: 1764592000000
-          kind: user_text
-          role: user
-          body:
-            text: hello
-  /api/agent/todo/import:
-    post:
-      tags:
-      - agent
-      operationId: agent_todo_import
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ImportIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ImportReport'
-        '400':
-          description: bad map key or target
-      x-agent:
-        what: 'import open and check lines of the docs repos (topics, machines, hand-written TODO) as Nier items; map overrides a line''s target (''<file>:<line>'': topic id, name, new:<name>, general or skip); idempotent'
-        when: once, to move TODO lines into Nier, or to re-run after docs changed
-        destructive: true
-        example:
-          dry_run: true
-          lines: []
-          created_topics: 1
-          added: 12
-          adopted: 3
-          skipped_other_owner: 2
-        dry_run: default true; send false to apply
-  /api/agent/topics:
-    get:
-      tags:
-      - agent
-      operationId: agent_topics_list
-      parameters:
-      - name: q
-        in: query
-        required: false
-        schema:
-          type: string
-      - name: state
-        in: query
-        required: false
-        schema:
-          type: string
-      - name: needs_you
-        in: query
-        required: false
-        schema:
-          type: boolean
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          minimum: 0
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/AgentTopic'
-        '401': {}
-        '403': {}
-      x-agent:
-        what: list topics with kind, state, threads and open item counts
-        when: to find a topic or see what exists; filter by q (name part) or state
-        destructive: false
-        example:
-        - id: 12
-          name: dotfiles
-          kind: area
-          state: active
-          updated: 1764592000000
-          open_items: 2
-          threads:
-          - id: 12
-            title: dotfiles
-            state: active
-    post:
-      tags:
-      - agent
-      operationId: agent_topics_create
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TopicOut'
-        '400': {}
-        '403': {}
-      x-agent:
-        what: create a topic of kind area or task; an existing name answers changed false
-        when: a new subject has no topic yet
-        destructive: false
-        example:
-          changed: true
-          topic:
-            id: 12
-            name: dotfiles
-            kind: area
-            state: active
-            updated: 1764592000000
-            open_items: 2
-            threads:
-            - id: 12
-              title: dotfiles
-              state: active
-  /api/agent/topics/{reference}:
-    get:
-      tags:
-      - agent
-      operationId: agent_topics_get
-      parameters:
-      - name: reference
-        in: path
-        description: topic id or exact name
-        required: true
-        schema:
-          type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AgentTopic'
-        '404': {}
-        '409':
-          description: ambiguous name, candidates listed
-      x-agent:
-        what: 'one topic: threads, open item count, last line'
-        when: before changing a topic, to read what it is
-        destructive: false
-        example:
-          id: 12
-          name: dotfiles
-          kind: area
-          state: active
-          updated: 1764592000000
-          open_items: 2
-          threads:
-          - id: 12
-            title: dotfiles
-            state: active
-  /api/agent/topics/{reference}/archive:
-    post:
-      tags:
-      - agent
-      operationId: agent_topics_archive
-      parameters:
-      - name: reference
-        in: path
-        required: true
-        schema:
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DryRunIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ChangeOut'
-        '404': {}
-      x-agent:
-        what: 'archive a topic: stops its workers, keeps files and history searchable'
-        when: the work is finished and not needed again
-        destructive: true
-        example:
-          id: null
-          dry_run: true
-          changed: true
-          action: archive
-          topic_id: 12
-          summary: archived
-          plan:
-          - archive the topic, stop its workers, release its slot
-          hint: nothing changed yet; send dry_run false to apply
-        dry_run: default true; send false to apply
-  /api/agent/topics/{reference}/folder:
-    get:
-      tags:
-      - agent
-      operationId: agent_topics_folder
-      parameters:
-      - name: reference
-        in: path
-        required: true
-        schema:
-          type: string
-      - name: dir
-        in: query
-        required: true
-        schema:
-          type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/FileEntry'
-        '400':
-          description: dir is not in or out
-        '404': {}
-      x-agent:
-        what: list files of the topic's in/ or out/ folder, newest first (no paths outside those two)
-        when: to see what rom gave (in) or what was delivered (out)
-        destructive: false
-        example:
-        - path: report.html
-          size: 1200
-          mtime: 1764592000000
-          dir: out
-  /api/agent/topics/{reference}/folder/raw:
-    get:
-      tags:
-      - agent
-      operationId: agent_topics_folder_raw
-      parameters:
-      - name: reference
-        in: path
-        required: true
-        schema:
-          type: string
-      - name: path
-        in: query
-        required: true
-        schema:
-          type: string
-      responses:
-        '200':
-          description: file bytes, content type by extension (not JSON)
-        '400':
-          description: path outside in/ or out/, or hidden
-        '404': {}
-        '413':
-          description: over raw_max_bytes
-      x-agent:
-        what: bytes of one file under in/ or out/, type by extension
-        when: to read a file listed by the folder route
-        destructive: false
-        example: file bytes, not JSON
-  /api/agent/topics/{reference}/info:
-    post:
-      tags:
-      - agent
-      operationId: agent_topics_info
-      parameters:
-      - name: reference
-        in: path
-        required: true
-        schema:
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/InfoIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TopicOut'
-        '400':
-          description: goal over 300 chars or not one line, notes over 20 KB, doc_page not <repo>/topics/...md of a docs repo
-      x-agent:
-        what: set goal (one line, 300 chars), notes (markdown, 20 KB) and doc_page (<repo>/topics/...md); an empty string clears a field
-        when: a topic needs its goal, its docs page or its notes written
-        destructive: false
-        example:
-          changed: true
-          topic:
-            id: 12
-            name: dotfiles
-            kind: area
-            state: active
-            updated: 1764592000000
-            open_items: 2
-            threads:
-            - id: 12
-              title: dotfiles
-              state: active
-  /api/agent/topics/{reference}/merge:
-    post:
-      tags:
-      - agent
-      operationId: agent_topics_merge
-      parameters:
-      - name: reference
-        in: path
-        required: true
-        schema:
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/MergeIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ChangeOut'
-        '400': {}
-        '404': {}
-        '409':
-          description: busy worker, name clash or ambiguous name
-      x-agent:
-        what: merge the conversation, items and in/out/pending files plus the scratch work and out files of a topic into another (files go under from-<id>/), then archive it
-        when: two topics are the same work
-        destructive: true
-        example:
-          id: null
-          dry_run: true
-          changed: true
-          action: merge_into
-          topic_id: 13
-          summary: conversation merged into dotfiles
-          plan:
-          - merge 40 event(s) of dots-old and dotfiles by time into thread 12
-          - move 1 item(s) to dotfiles
-          - archive the source topic
-          hint: nothing changed yet; send dry_run false to apply
-        dry_run: default true; send false to apply
-  /api/agent/topics/{reference}/move:
-    post:
-      tags:
-      - agent
-      operationId: agent_topics_move_under
-      parameters:
-      - name: reference
-        in: path
-        required: true
-        schema:
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/MoveIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ChangeOut'
-        '400':
-          description: target is not an area
-        '409': {}
-      x-agent:
-        what: move a topic's threads, items and files under an area topic, then archive the source
-        when: a topic is a piece of work inside an area
-        destructive: true
-        example:
-          id: null
-          dry_run: true
-          changed: true
-          action: rename
-          topic_id: 12
-          summary: renamed to dots
-          plan:
-          - rename dotfiles to dots
-          - the folder keeps its path
-          hint: nothing changed yet; send dry_run false to apply
-        dry_run: default true; send false to apply
-  /api/agent/topics/{reference}/rename:
-    post:
-      tags:
-      - agent
-      operationId: agent_topics_rename
-      parameters:
-      - name: reference
-        in: path
-        required: true
-        schema:
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RenameIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ChangeOut'
-        '400': {}
-        '409': {}
-      x-agent:
-        what: rename a topic; its folder keeps its path
-        when: the name is misleading
-        destructive: true
-        example:
-          id: null
-          dry_run: true
-          changed: true
-          action: rename
-          topic_id: 12
-          summary: renamed to dots
-          plan:
-          - rename dotfiles to dots
-          - the folder keeps its path
-          hint: nothing changed yet; send dry_run false to apply
-        dry_run: default true; send false to apply
-  /api/agent/transcripts:
-    get:
-      tags:
-      - agent
-      operationId: agent_transcripts_list
-      parameters:
-      - name: topic
-        in: query
-        required: false
-        schema:
-          type: string
-      - name: state
-        in: query
-        required: false
-        schema:
-          type: string
-      - name: group
-        in: query
-        required: false
-        schema:
-          type: string
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          minimum: 0
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/AgentTranscript'
-        '400': {}
-        '409':
-          description: ambiguous topic name
-      x-agent:
-        what: terminal and Nier sessions the inventory knows, filter by topic, state or group (start cwd)
-        when: to see unsorted sessions before attaching or culling them
-        destructive: false
-        example:
-        - id: 3
-          engine: claude-code
-          session_id: abc
-          origin: terminal
-          state: unsorted
-          cull_reason: null
-          topic_id: null
-          thread_id: null
-          start_cwd: /home/u/proj
-          started: 1764592000000
-          ended: null
-          title: null
-          user_msgs: 4
-          bytes: 20000
-          first_user:
-          - fix the build
-  /api/agent/transcripts/groups/attach:
-    post:
-      tags:
-      - agent
-      operationId: agent_transcripts_groups_attach
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/GroupAttachIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TranscriptChangeOut'
-        '404':
-          description: no unsorted session has that start cwd
-        '409': {}
-      x-agent:
-        what: attach every unsorted session whose start cwd or sort group key equals group to a topic, as one undoable change
-        when: a whole folder's sessions belong to one topic
-        destructive: true
-        example:
-          id: null
-          dry_run: true
-          changed: true
-          transcript_ids:
-          - 3
-          - 4
-          action: attach_session
-          summary: attached 2 session(s) to dotfiles
-          plan: []
-          hint: nothing changed yet; send dry_run false to apply
-        dry_run: default true; send false to apply
-  /api/agent/transcripts/scan:
-    post:
-      tags:
-      - agent
-      operationId: agent_transcripts_scan
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ScanBody'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ScanReport'
-        '400':
-          description: 'private paths file missing: the scan refuses to run'
-      x-agent:
-        what: discover session files, classify, auto-cull and import linked ones; the dry run reports without writing
-        when: before sorting sessions, to refresh the inventory
-        destructive: true
-        example:
-          dry_run: true
-          found: 40
-          linked: 30
-          imported_events: 0
-          culled:
-            empty: 2
-            aborted: 1
-            internal: 3
-          redacted_events: 1
-          job: 0
-          unsorted_groups: 4
-        dry_run: default true; send false to apply
-  /api/agent/transcripts/{id}/attach:
-    post:
-      tags:
-      - agent
-      operationId: agent_transcripts_attach
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AttachIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TranscriptChangeOut'
-        '400': {}
-        '404': {}
-        '409': {}
-      x-agent:
-        what: link a terminal session (and its subagents) to a topic and import its events; recorded for undo
-        when: an unsorted session belongs to a topic
-        destructive: true
-        example:
-          id: null
-          dry_run: true
-          changed: true
-          transcript_ids:
-          - 3
-          action: attach_session
-          summary: attached 1 session(s) to dotfiles
-          plan:
-          - link 1 session(s) (and their subagents) to the first thread of dotfiles
-          - import their events once the files are 10 minutes old
-          hint: nothing changed yet; send dry_run false to apply
-        dry_run: default true; send false to apply
-  /api/agent/transcripts/{id}/cull:
-    post:
-      tags:
-      - agent
-      operationId: agent_transcripts_cull
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CullIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TranscriptChangeOut'
-        '400': {}
-        '404': {}
-        '409': {}
-      x-agent:
-        what: mark a session culled with a reason and delete its imported events; recorded for undo
-        when: a session is throwaway work tied to no subject
-        destructive: true
-        example:
-          id: null
-          dry_run: true
-          changed: true
-          transcript_ids:
-          - 3
-          action: cull_session
-          summary: 'culled session 3: quick question'
-          plan:
-          - mark 1 transcript row(s) culled and delete their imported events
-          hint: nothing changed yet; send dry_run false to apply
-        dry_run: default true; send false to apply
-  /api/agent/undo/{id}:
-    post:
-      tags:
-      - agent
-      operationId: agent_sort_undo
-      parameters:
-      - name: id
-        in: path
-        description: sort_applied id from a change answer or GET /api/agent/sort/applied
-        required: true
-        schema:
-          type: integer
-          format: int64
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UndoIn'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UndoOut'
-        '404': {}
-        '409':
-          description: a later change depends on it, or it was undone
-      x-agent:
-        what: 'undo an applied change: names, kinds, archive state, threads, items, events and moved files go back'
-        when: a change was wrong; refused (409) while a later change on the same topic stands
-        destructive: true
-        example:
-          applied_id: 4
-          dry_run: true
-          undone: false
-          changes:
-          - rename dots back to dotfiles
-          hint: nothing changed yet; send dry_run false to undo
-        dry_run: default true; send false to apply
-  /api/agent/writes:
-    get:
-      tags:
-      - agent
-      operationId: agent_writes_list
-      parameters:
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          format: int64
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/WriteRow'
-      x-agent:
-        what: the log of agent writes (time, key, route, status, summary)
-        when: to report what agents did
-        destructive: false
-        example:
-        - id: 1
-          ts: 1764592000000
-          key_name: phase-b
-          route: POST /api/agent/topics/{reference}/rename
-          status: 200
-          summary: 'rename dotfiles (12): renamed to dots'
-          applied_id: 4
-components:
-  schemas:
-    AcceptAllAgentIn:
-      type: object
-      properties:
-        dry_run:
-          type: boolean
-        run_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-      additionalProperties: false
-    AcceptAllLine:
-      type: object
-      required:
-      - proposal_id
-      - action
-      - result
-      properties:
-        action:
-          type: string
-        proposal_id:
-          type: integer
-          format: int64
-        result:
-          type: string
-        target:
-          type:
-          - string
-          - 'null'
-    AcceptIn:
-      type: object
-      properties:
-        action:
-          type:
-          - string
-          - 'null'
-        dry_run:
-          type: boolean
-        target:
-          type:
-          - string
-          - 'null'
-      additionalProperties: false
-    AcceptOut:
-      type: object
-      required:
-      - dry_run
-      - proposal_id
-      - state
-      - change
-      properties:
-        change:
-          $ref: '#/components/schemas/ChangeOut'
-        dry_run:
-          type: boolean
-        proposal_id:
-          type: integer
-          format: int64
-        state:
-          type: string
-    AgentItem:
-      type: object
-      required:
-      - id
-      - kind
-      - short
-      - text
-      - state
-      - blocking
-      - created
-      properties:
-        blocking:
-          type: boolean
-        closed_line:
-          type:
-          - string
-          - 'null'
-        created:
-          type: integer
-          format: int64
-        id:
-          type: integer
-          format: int64
-        kind:
-          type: string
-        short:
-          type: string
-        state:
-          type: string
-        text:
-          type: string
-        topic_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-    AgentThread:
-      type: object
-      required:
-      - id
-      - title
-      - state
-      properties:
-        id:
-          type: integer
-          format: int64
-        state:
-          type: string
-        title:
-          type: string
-    AgentTopic:
-      type: object
-      required:
-      - id
-      - name
-      - kind
-      - state
-      - updated
-      - open_items
-      - blocking_items
-      - needs_you
-      - started
-      - threads
-      properties:
-        blocking_items:
-          type: integer
-          format: int64
-        doc_page:
-          type:
-          - string
-          - 'null'
-        goal:
-          type:
-          - string
-          - 'null'
-        id:
-          type: integer
-          format: int64
-        kind:
-          type: string
-        last_activity:
-          type:
-          - integer
-          - 'null'
-          format: int64
-        last_line:
-          type:
-          - string
-          - 'null'
-        name:
-          type: string
-        needs_you:
-          type: boolean
-        notes:
-          type:
-          - string
-          - 'null'
-        open_items:
-          type: integer
-          format: int64
-        started:
-          type: boolean
-        state:
-          type: string
-        threads:
-          type: array
-          items:
-            $ref: '#/components/schemas/AgentThread'
-        updated:
-          type: integer
-          format: int64
-    AgentTranscript:
-      type: object
-      required:
-      - id
-      - engine
-      - session_id
-      - origin
-      - state
-      - started
-      - user_msgs
-      - bytes
-      - first_user
-      properties:
-        bytes:
-          type: integer
-          format: int64
-        cull_reason:
-          type:
-          - string
-          - 'null'
-        ended:
-          type:
-          - integer
-          - 'null'
-          format: int64
-        engine:
-          type: string
-        first_user:
-          type: array
-          items:
-            type: string
-        id:
-          type: integer
-          format: int64
-        origin:
-          type: string
-        session_id:
-          type: string
-        start_cwd:
-          type:
-          - string
-          - 'null'
-        started:
-          type: integer
-          format: int64
-        state:
-          type: string
-        thread_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-        title:
-          type:
-          - string
-          - 'null'
-        topic_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-        user_msgs:
-          type: integer
-          format: int64
-    AppliedView:
-      type: object
-      required:
-      - id
-      - action
-      - actor
-      - applied
-      - summary
-      properties:
-        action:
-          type: string
-        actor:
-          type: string
-        applied:
-          type: integer
-          format: int64
-        id:
-          type: integer
-          format: int64
-        proposal_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-        summary:
-          type: string
-        target:
-          type:
-          - string
-          - 'null'
-        topic:
-          type:
-          - string
-          - 'null'
-        topic_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-        undone:
-          type:
-          - integer
-          - 'null'
-          format: int64
-    AttachIn:
-      type: object
-      required:
-      - topic
-      properties:
-        dry_run:
-          type: boolean
-        topic:
-          type: string
-      additionalProperties: false
-    ChangeOut:
-      type: object
-      required:
-      - dry_run
-      - changed
-      - action
-      - summary
-      - plan
-      properties:
-        action:
-          type: string
-        changed:
-          type: boolean
-        dry_run:
-          type: boolean
-        hint:
-          type:
-          - string
-          - 'null'
-        id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-        plan:
-          type: array
-          items:
-            type: string
-        summary:
-          type: string
-        topic_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-        transcript_ids:
-          type: array
-          items:
-            type: integer
-            format: int64
-    CloseIn:
-      type: object
-      properties:
-        note:
-          type:
-          - string
-          - 'null'
-      additionalProperties: false
-    CreateIn:
-      type: object
-      required:
-      - name
-      - kind
-      properties:
-        goal:
-          type:
-          - string
-          - 'null'
-        kind:
-          type: string
-        name:
-          type: string
-        state:
-          type:
-          - string
-          - 'null'
-      additionalProperties: false
-    CreateItemIn:
-      type: object
-      required:
-      - topic
-      - kind
-      - text
-      properties:
-        kind:
-          type: string
-        text:
-          type: string
-        topic:
-          type: string
-      additionalProperties: false
-    CullIn:
-      type: object
-      required:
-      - reason
-      properties:
-        dry_run:
-          type: boolean
-        reason:
-          type: string
-      additionalProperties: false
-    Culled:
-      type: object
-      required:
-      - empty
-      - aborted
-      - internal
-      properties:
-        aborted:
-          type: integer
-          format: int64
-        empty:
-          type: integer
-          format: int64
-        internal:
-          type: integer
-          format: int64
-    DryRunIn:
-      type: object
-      properties:
-        dry_run:
-          type: boolean
-      additionalProperties: false
-    EventView:
-      type: object
-      required:
-      - id
-      - thread_id
-      - seq
-      - ts
-      - kind
-      - role
-      - body
-      properties:
-        body:
-          type: object
-          description: any JSON value
-        id:
-          type: integer
-          format: int64
-        kind:
-          type: string
-        role:
-          type: string
-        seq:
-          type: integer
-          format: int64
-        thread_id:
-          type: integer
-          format: int64
-        ts:
-          type: integer
-          format: int64
-    FileEntry:
-      type: object
-      required:
-      - path
-      - size
-      - mtime
-      - dir
-      - backed_up
-      properties:
-        backed_up:
-          type: boolean
-        dir:
-          type: string
-        mtime:
-          type: integer
-          format: int64
-        path:
-          type: string
-        size:
-          type: integer
-          format: int64
-    GroupAttachIn:
-      type: object
-      required:
-      - group
-      - topic
-      properties:
-        dry_run:
-          type: boolean
-        group:
-          type: string
-        topic:
-          type: string
-      additionalProperties: false
-    ImportIn:
-      type: object
-      properties:
-        dry_run:
-          type: boolean
-        map:
-          type: object
-          additionalProperties:
-            type: string
-          propertyNames:
-            type: string
-      additionalProperties: false
-    ImportReport:
-      type: object
-      required:
-      - dry_run
-      - lines
-      - created_topics
-      - added
-      - adopted
-      - skipped_other_owner
-      properties:
-        added:
-          type: integer
-          minimum: 0
-        adopted:
-          type: integer
-          minimum: 0
-        created_topics:
-          type: integer
-          minimum: 0
-        dry_run:
-          type: boolean
-        lines:
-          type: array
-          items:
-            $ref: '#/components/schemas/PlanLine'
-        skipped_other_owner:
-          type: integer
-          minimum: 0
-    InfoIn:
-      type: object
-      properties:
-        doc_page:
-          type:
-          - string
-          - 'null'
-        goal:
-          type:
-          - string
-          - 'null'
-        notes:
-          type:
-          - string
-          - 'null'
-      additionalProperties: false
-    ItemOut:
-      type: object
-      required:
-      - changed
-      - item
-      properties:
-        changed:
-          type: boolean
-        item:
-          $ref: '#/components/schemas/AgentItem'
-    MergeIn:
-      type: object
-      required:
-      - into
-      properties:
-        dry_run:
-          type: boolean
-        into:
-          type: string
-      additionalProperties: false
-    MoveIn:
-      type: object
-      required:
-      - area
-      properties:
-        area:
-          type: string
-        dry_run:
-          type: boolean
-      additionalProperties: false
-    PlanLine:
-      type: object
-      required:
-      - file
-      - line
-      - text
-      - kind
-      - target
-      - action
-      properties:
-        action:
-          type: string
-        file:
-          type: string
-        kind:
-          type: string
-        line:
-          type: integer
-          format: int64
-        skipped:
-          type:
-          - string
-          - 'null'
-        target:
-          $ref: '#/components/schemas/Target'
-        text:
-          type: string
-    ProposalRow:
-      type: object
-      required:
-      - id
-      - run_id
-      - subject
-      - action
-      - reason
-      - state
-      - created
-      properties:
-        action:
-          type: string
-        applied_note:
-          type:
-          - string
-          - 'null'
-        created:
-          type: integer
-          format: int64
-        decided:
-          type:
-          - integer
-          - 'null'
-          format: int64
-        group_key:
-          type:
-          - string
-          - 'null'
-        id:
-          type: integer
-          format: int64
-        reason:
-          type: string
-        run_id:
-          type: integer
-          format: int64
-        state:
-          type: string
-        subject:
-          type: string
-        target:
-          type:
-          - string
-          - 'null'
-        topic_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-        topic_state:
-          type:
-          - string
-          - 'null'
-        transcript_ids:
-          type:
-          - string
-          - 'null'
-    ProposalView:
-      allOf:
-      - $ref: '#/components/schemas/ProposalRow'
-      - type: object
-        required:
-        - topic
-        properties:
-          topic:
-            type: string
-    ProposeIn:
-      type: object
-      properties:
-        dry_run:
-          type: boolean
-      additionalProperties: false
-    RefuseIn:
-      type: object
-      properties:
-        reason:
-          type:
-          - string
-          - 'null'
-      additionalProperties: false
-    RenameIn:
-      type: object
-      required:
-      - name
-      properties:
-        dry_run:
-          type: boolean
-        name:
-          type: string
-      additionalProperties: false
-    ReopenIn:
-      type: object
-      additionalProperties: false
-    RunRow:
-      type: object
-      required:
-      - id
-      - state
-      - folders
-      - created
-      - kind
-      properties:
-        created:
-          type: integer
-          format: int64
-        finished:
-          type:
-          - integer
-          - 'null'
-          format: int64
-        folders:
-          type: integer
-          format: int64
-        id:
-          type: integer
-          format: int64
-        kind:
-          type: string
-        state:
-          type: string
-        topic_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-    ScanBody:
-      type: object
-      properties:
-        dry_run:
-          type: boolean
-      additionalProperties: false
-    ScanReport:
-      type: object
-      required:
-      - dry_run
-      - found
-      - linked
-      - imported_events
-      - culled
-      - redacted_events
-      - job
-      - unsorted_groups
-      properties:
-        culled:
-          $ref: '#/components/schemas/Culled'
-        dry_run:
-          type: boolean
-        found:
-          type: integer
-          format: int64
-        imported_events:
-          type: integer
-          format: int64
-        job:
-          type: integer
-          format: int64
-        linked:
-          type: integer
-          format: int64
-        redacted_events:
-          type: integer
-          format: int64
-        unsorted_groups:
-          type: integer
-          format: int64
-    Target:
-      type: object
-      required:
-      - general
-      properties:
-        general:
-          type: boolean
-        new_topic:
-          type:
-          - string
-          - 'null'
-        topic_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-    TopicOut:
-      type: object
-      required:
-      - changed
-      - topic
-      properties:
-        changed:
-          type: boolean
-        topic:
-          $ref: '#/components/schemas/AgentTopic'
-    TranscriptChangeOut:
-      type: object
-      required:
-      - dry_run
-      - changed
-      - action
-      - transcript_ids
-      - summary
-      - plan
-      properties:
-        action:
-          type: string
-        changed:
-          type: boolean
-        dry_run:
-          type: boolean
-        hint:
-          type:
-          - string
-          - 'null'
-        id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-        plan:
-          type: array
-          items:
-            type: string
-        summary:
-          type: string
-        transcript_ids:
-          type: array
-          items:
-            type: integer
-            format: int64
-    UndoIn:
-      type: object
-      properties:
-        dry_run:
-          type: boolean
-      additionalProperties: false
-    UndoOut:
-      type: object
-      required:
-      - applied_id
-      - dry_run
-      - undone
-      - changes
-      properties:
-        applied_id:
-          type: integer
-          format: int64
-        changes:
-          type: array
-          items:
-            type: string
-        dry_run:
-          type: boolean
-        hint:
-          type:
-          - string
-          - 'null'
-        undone:
-          type: boolean
-    WriteRow:
-      type: object
-      required:
-      - id
-      - ts
-      - key_name
-      - route
-      - status
-      - summary
-      properties:
-        applied_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-        id:
-          type: integer
-          format: int64
-        key_name:
-          type: string
-        route:
-          type: string
-        status:
-          type: integer
-          format: int64
-        summary:
-          type: string
-        ts:
-          type: integer
-          format: int64
-x-workflows:
-- name: auto-sort
+app: nier
+about: 'Nier is rom''s workbench for Claude work: topics (areas and tasks) holding conversations, items (later and check) and files, plus terminal sessions waiting to be sorted. An agent may read topics, items, sessions and sort proposals, create and rename topics, merge, move and archive them, attach or cull sessions, import TODO lines, run sort runs and accept or refuse proposals, and undo its own changes. No route answers pending questions or permissions or runs scripts; agents close or reopen only later and check items.'
+auth: 'Authorization: Bearer <key>; read keys may only GET'
+rules:
+- 'destructive routes default to dry_run true: read the plan, then send dry_run false to apply'
+- a topic is given by id or exact name; a partial name answers 409 with candidates
+- every applied change returns an id, undone with POST /api/agent/undo/{id}
+- after bulk changes leave rom one later item in General summarising them
+- each user has their own Nier (rom 127.0.0.1:7340, work 127.0.0.1:7341)
+routes:
+- id: items.add
+  method: POST
+  path: /api/agent/items
+  does: add a later or check item to a topic; the same open text answers changed false
+  when: something is left for rom to do or to check
+  params: {}
+  body:
+    dry_run: true answers the plan and writes nothing; default false
+    kind: 'required: item kind: later or check'
+    text: 'required: what rom has to do or to check'
+    topic: 'required: topic id or exact name'
+  destructive: false
+  answer:
+    changed: true
+    item:
+      id: 40
+      kind: later
+      short: check the backup
+      text: check the backup
+      topic_id: 12
+      state: open
+      blocking: false
+      created: 1764592000000
+      closed_line: null
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: items.close
+  method: POST
+  path: /api/agent/items/{id}/close
+  does: close a later or check item with a note
+  when: the item is done
+  params:
+    id: item id
+  body:
+    dry_run: true answers the plan and writes nothing; default false
+    note: closing note
+  destructive: false
+  answer:
+    changed: true
+    item:
+      id: 40
+      kind: later
+      short: check the backup
+      text: check the backup
+      topic_id: 12
+      state: open
+      blocking: false
+      created: 1764592000000
+      closed_line: null
+  errors:
+    '401': no key, or a wrong key
+    '403': the item is not a later or check item
+    '404': topic, row or file not found
+- id: items.list
+  method: GET
+  path: /api/agent/items
+  does: list items (open by default); global when no topic is given
+  when: to see what is open for rom or for a topic
+  params:
+    kind: 'item kind: later or check'
+    limit: most rows to answer
+    state: item state to filter by (open by default, or closed)
+    topic: topic id or exact name
+  body: null
+  destructive: false
+  answer:
+  - id: 40
+    kind: later
+    short: check the backup
+    text: check the backup
+    topic_id: 12
+    state: open
+    blocking: false
+    created: 1764592000000
+    closed_line: null
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: items.reopen
+  method: POST
+  path: /api/agent/items/{id}/reopen
+  does: reopen a closed later or check item
+  when: an item was closed by mistake
+  params:
+    id: item id
+  body:
+    dry_run: true answers the plan and writes nothing; default false
+  destructive: false
+  answer:
+    changed: true
+    item:
+      id: 40
+      kind: later
+      short: check the backup
+      text: check the backup
+      topic_id: 12
+      state: open
+      blocking: false
+      created: 1764592000000
+      closed_line: null
+  errors:
+    '401': no key, or a wrong key
+    '403': the item is not a later or check item
+    '404': topic, row or file not found
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: sessions.attach
+  method: POST
+  path: /api/agent/transcripts/{id}/attach
+  does: link a terminal session (and its subagents) to a topic and import its events; recorded for undo
+  when: an unsorted session belongs to a topic
+  params:
+    id: transcript id
+  body:
+    dry_run: default true; false applies
+    topic: 'required: topic id or exact name to attach to'
+  destructive: true
+  answer:
+    id: null
+    dry_run: true
+    changed: true
+    transcript_ids:
+    - 3
+    action: attach_session
+    summary: attached 1 session(s) to dotfiles
+    plan:
+    - link 1 session(s) (and their subagents) to the first thread of dotfiles
+    - import their events once the files are 10 minutes old
+    hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: sessions.attach-group
+  method: POST
+  path: /api/agent/transcripts/groups/attach
+  does: attach every unsorted session whose start cwd or sort group key equals group to a topic, as one undoable change
+  when: a whole folder's sessions belong to one topic
+  params: {}
+  body:
+    dry_run: default true; false applies
+    group: 'required: start folder or sort group key of the sessions'
+    topic: 'required: topic id or exact name to attach to'
+  destructive: true
+  answer:
+    id: null
+    dry_run: true
+    changed: true
+    transcript_ids:
+    - 3
+    - 4
+    action: attach_session
+    summary: attached 2 session(s) to dotfiles
+    plan: []
+    hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: sessions.cull
+  method: POST
+  path: /api/agent/transcripts/{id}/cull
+  does: mark a session culled with a reason and delete its imported events; recorded for undo
+  when: a session is throwaway work tied to no subject
+  params:
+    id: transcript id
+  body:
+    dry_run: default true; false applies
+    reason: 'required: why the session is throwaway'
+  destructive: true
+  answer:
+    id: null
+    dry_run: true
+    changed: true
+    transcript_ids:
+    - 3
+    action: cull_session
+    summary: 'culled session 3: quick question'
+    plan:
+    - mark 1 transcript row(s) culled and delete their imported events
+    hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: sessions.list
+  method: GET
+  path: /api/agent/transcripts
+  does: terminal and Nier sessions the inventory knows, filter by topic, state or group (start cwd)
+  when: to see unsorted sessions before attaching or culling them
+  params:
+    group: start folder or sort group key of the sessions
+    limit: most rows to answer
+    state: session state to filter by (unsorted, attached, culled)
+    topic: only sessions of this topic
+  body: null
+  destructive: false
+  answer:
+  - id: 3
+    engine: claude-code
+    session_id: abc
+    origin: terminal
+    state: unsorted
+    cull_reason: null
+    topic_id: null
+    thread_id: null
+    start_cwd: /home/u/proj
+    started: 1764592000000
+    ended: null
+    title: null
+    user_msgs: 4
+    bytes: 20000
+    first_user:
+    - fix the build
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: sessions.scan
+  method: POST
+  path: /api/agent/transcripts/scan
+  does: discover session files, classify, auto-cull and import linked ones; the dry run reports without writing
+  when: before sorting sessions, to refresh the inventory
+  params: {}
+  body:
+    dry_run: default true; false applies
+  destructive: true
+  answer:
+    dry_run: true
+    found: 40
+    linked: 30
+    imported_events: 0
+    culled:
+      empty: 2
+      aborted: 1
+      internal: 3
+    redacted_events: 1
+    job: 0
+    unsorted_groups: 4
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+- id: sort.accept
+  method: POST
+  path: /api/agent/sort/proposals/{id}/accept
+  does: apply a pending proposal, optionally with an edited action or target; recorded for undo
+  when: after reading the topic, when the proposal is right or fixable by an edit
+  params:
+    id: proposal id
+  body:
+    action: edited action instead of the proposed one
+    dry_run: default true; false applies
+    target: edited target instead of the proposed one
+  destructive: true
+  answer:
+    dry_run: true
+    proposal_id: 9
+    state: pending
+    change:
+      id: null
+      dry_run: true
+      changed: true
+      action: rename
+      topic_id: 12
+      summary: renamed to dots
+      plan:
+      - rename dotfiles to dots
+      - the folder keeps its path
+      hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '409': the proposal is not pending, or a later change stands
+- id: sort.accept-all
+  method: POST
+  path: /api/agent/sort/accept-all
+  does: apply every pending proposal (of one run when run_id is given), each recorded for undo; a failing one is reported and the rest go on
+  when: after reading the dry run list and finding every line right
+  params: {}
+  body:
+    dry_run: default true; false applies
+    run_id: only proposals of this sort run
+  destructive: true
+  answer:
+  - proposal_id: 9
+    action: attach_session
+    target: dotfiles
+    result: 'would apply: attached 3 session(s) to dotfiles'
+  errors:
+    '401': no key, or a wrong key
+- id: sort.applied
+  method: GET
+  path: /api/agent/sort/applied
+  does: changes applied by sort or by agents, newest first, with who did them and whether undone
+  when: to find the id to undo, or to report what was changed
+  params:
+    limit: most rows to answer
+  body: null
+  destructive: false
+  answer:
+  - id: 4
+    proposal_id: 9
+    action: rename
+    topic_id: 12
+    topic: dots
+    target: dots
+    actor: agent:phase-b
+    applied: 1764592000000
+    undone: null
+    summary: renamed to dots
+  errors:
+    '401': no key, or a wrong key
+- id: sort.proposals
+  method: GET
+  path: /api/agent/sort/proposals
+  does: sort proposals, filter by state (pending, accepted, refused) or run
+  when: to review what a sort run proposed
+  params:
+    run: sort run id
+    state: pending, accepted or refused
+  body: null
+  destructive: false
+  answer:
+  - id: 9
+    run_id: 3
+    topic_id: 5
+    action: thread_of
+    target: dotfiles
+    reason: belongs to dotfiles
+    state: pending
+    created: 1764592000000
+    topic: kitty
+  errors:
+    '401': no key, or a wrong key
+- id: sort.propose
+  method: POST
+  path: /api/agent/sort/propose
+  does: start a sort run over all topics (one model worker); the dry run answers the input count
+  when: topics are unsorted and rom wants a sort
+  params: {}
+  body:
+    dry_run: default true; false applies
+  destructive: true
+  answer:
+    dry_run: true
+    inputs: 70
+    hint: nothing started; send dry_run false to start a sort run over these topics
+  errors:
+    '401': no key, or a wrong key
+    '409': a sort run is already running
+- id: sort.propose-sessions
+  method: POST
+  path: /api/agent/sort/sessions/propose
+  does: start a sort run over the groups of unsorted sessions (git top-level, home, scratch or the start folder; one model worker); the dry run answers the group count
+  when: unsorted sessions exist after a scan and rom wants them placed
+  params: {}
+  body:
+    dry_run: default true; false applies
+  destructive: true
+  answer:
+    dry_run: true
+    inputs: 4
+    hint: nothing started; send dry_run false to start a sort run over these session groups
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '409': a sort run is already running
+- id: sort.refuse
+  method: POST
+  path: /api/agent/sort/proposals/{id}/refuse
+  does: refuse a pending proposal with a reason
+  when: the proposal is wrong
+  params:
+    id: proposal id
+  body:
+    dry_run: true answers the plan and writes nothing; default false
+    reason: why the proposal is wrong
+  destructive: false
+  answer:
+    id: 9
+    run_id: 3
+    topic_id: 5
+    action: archive
+    target: null
+    reason: done for 60 days
+    state: refused
+    created: 1764592000000
+    topic: kitty
+  errors:
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '409': the proposal is not pending
+- id: sort.runs
+  method: GET
+  path: /api/agent/sort/runs
+  does: recent sort runs
+  when: to wait for a run to finish
+  params: {}
+  body: null
+  destructive: false
+  answer:
+  - id: 3
+    topic_id: 70
+    state: running
+    folders: 70
+    created: 1764592000000
+    finished: null
+    kind: full
+  errors:
+    '401': no key, or a wrong key
+- id: spec.get
+  method: GET
+  path: /api/agent
+  does: 'this spec: routes, inputs, errors, workflows'
+  when: first call of every session, before any other route
+  params: {}
+  body: null
+  destructive: false
+  answer:
+    app: nier
+    about: '...'
+    routes: []
+    workflows: []
+  errors:
+    '401': no key, or a wrong key
+- id: threads.events
+  method: GET
+  path: /api/agent/threads/{id}/events
+  does: visible messages of a thread in id order after a cursor
+  when: 'to read a conversation page by page: pass the last id as after'
+  params:
+    after: last event id already read
+    id: thread id
+    limit: most rows to answer
+  body: null
+  destructive: false
+  answer:
+  - id: 5
+    thread_id: 12
+    seq: 3
+    ts: 1764592000000
+    kind: user_text
+    role: user
+    body:
+      text: hello
+  errors:
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+- id: todo.import
+  method: POST
+  path: /api/agent/todo/import
+  does: 'import open and check lines of the docs repos (topics, machines, hand-written TODO) as Nier items; map overrides a line''s target (''<file>:<line>'': topic id, name, new:<name>, general or skip); idempotent'
+  when: once, to move TODO lines into Nier, or to re-run after docs changed
+  params: {}
+  body:
+    dry_run: default true; false applies
+    map: '''<file>:<line>'': topic id, name, new:<name>, general or skip'
+  destructive: true
+  answer:
+    dry_run: true
+    lines: []
+    created_topics: 1
+    added: 12
+    adopted: 3
+    skipped_other_owner: 2
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+- id: topics.archive
+  method: POST
+  path: /api/agent/topics/{reference}/archive
+  does: 'archive a topic: stops its workers, keeps files and history searchable'
+  when: the work is finished and not needed again
+  params:
+    reference: topic id or exact name
+  body:
+    dry_run: default true; false applies
+  destructive: true
+  answer:
+    id: null
+    dry_run: true
+    changed: true
+    action: archive
+    topic_id: 12
+    summary: archived
+    plan:
+    - archive the topic, stop its workers, release its slot
+    hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+- id: topics.create
+  method: POST
+  path: /api/agent/topics
+  does: create a topic of kind area or task; an existing name answers changed false
+  when: a new subject has no topic yet
+  params: {}
+  body:
+    dry_run: true answers the plan and writes nothing; default false
+    goal: one line goal
+    kind: 'required: area or task'
+    name: 'required: name of the new topic'
+    state: state of the new topic (active or dormant)
+  destructive: false
+  answer:
+    changed: true
+    topic:
+      id: 12
+      name: dotfiles
+      kind: area
+      state: active
+      updated: 1764592000000
+      open_items: 2
+      threads:
+      - id: 12
+        title: dotfiles
+        state: active
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '403': a read key on a write, or an item kind agents may not change
+- id: topics.file
+  method: GET
+  path: /api/agent/topics/{reference}/folder/raw
+  does: bytes of one file under in/ or out/, type by extension
+  when: to read a file listed by the folder route
+  params:
+    path: file path under the folder, as listed by the folder route
+    reference: topic id or exact name
+  body: null
+  destructive: false
+  answer: file bytes, not JSON
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '413': the file is too large to answer
+- id: topics.folder
+  method: GET
+  path: /api/agent/topics/{reference}/folder
+  does: list files of the topic's in/ or out/ folder, newest first (no paths outside those two)
+  when: to see what rom gave (in) or what was delivered (out)
+  params:
+    dir: in or out
+    reference: topic id or exact name
+  body: null
+  destructive: false
+  answer:
+  - path: report.html
+    size: 1200
+    mtime: 1764592000000
+    dir: out
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+- id: topics.info
+  method: POST
+  path: /api/agent/topics/{reference}/info
+  does: set goal (one line, 300 chars), notes (markdown, 20 KB) and doc_page (<repo>/topics/...md); an empty string clears a field
+  when: a topic needs its goal, its docs page or its notes written
+  params:
+    reference: topic id or exact name
+  body:
+    doc_page: docs page <repo>/topics/...md; empty string clears
+    dry_run: true answers the plan and writes nothing; default false
+    goal: one line goal, 300 chars; empty string clears
+    notes: markdown notes, 20 KB; empty string clears
+  destructive: false
+  answer:
+    changed: true
+    topic:
+      id: 12
+      name: dotfiles
+      kind: area
+      state: active
+      updated: 1764592000000
+      open_items: 2
+      threads:
+      - id: 12
+        title: dotfiles
+        state: active
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+- id: topics.list
+  method: GET
+  path: /api/agent/topics
+  does: list topics with kind, state, threads and open item counts
+  when: to find a topic or see what exists; filter by q (name part) or state
+  params:
+    limit: most rows to answer
+    needs_you: true to list only topics that wait for rom
+    q: part of the topic name
+    state: topic state to filter by (active, dormant, archived)
+  body: null
+  destructive: false
+  answer:
+  - id: 12
+    name: dotfiles
+    kind: area
+    state: active
+    updated: 1764592000000
+    open_items: 2
+    threads:
+    - id: 12
+      title: dotfiles
+      state: active
+  errors:
+    '401': no key, or a wrong key
+- id: topics.merge
+  method: POST
+  path: /api/agent/topics/{reference}/merge
+  does: merge the conversation, items and in/out/pending files plus the scratch work and out files of a topic into another (files go under from-<id>/), then archive it
+  when: two topics are the same work
+  params:
+    reference: topic id or exact name
+  body:
+    dry_run: default true; false applies
+    into: 'required: topic id or exact name to merge into'
+  destructive: true
+  answer:
+    id: null
+    dry_run: true
+    changed: true
+    action: merge_into
+    topic_id: 13
+    summary: conversation merged into dotfiles
+    plan:
+    - merge 40 event(s) of dots-old and dotfiles by time into thread 12
+    - move 1 item(s) to dotfiles
+    - archive the source topic
+    hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: topics.move
+  method: POST
+  path: /api/agent/topics/{reference}/move
+  does: move a topic's threads, items and files under an area topic, then archive the source
+  when: a topic is a piece of work inside an area
+  params:
+    reference: topic id or exact name
+  body:
+    area: 'required: area topic id or exact name to move under'
+    dry_run: default true; false applies
+  destructive: true
+  answer:
+    id: null
+    dry_run: true
+    changed: true
+    action: rename
+    topic_id: 12
+    summary: renamed to dots
+    plan:
+    - rename dotfiles to dots
+    - the folder keeps its path
+    hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: topics.rename
+  method: POST
+  path: /api/agent/topics/{reference}/rename
+  does: rename a topic; its folder keeps its path
+  when: the name is misleading
+  params:
+    reference: topic id or exact name
+  body:
+    dry_run: default true; false applies
+    name: 'required: the new name'
+  destructive: true
+  answer:
+    id: null
+    dry_run: true
+    changed: true
+    action: rename
+    topic_id: 12
+    summary: renamed to dots
+    plan:
+    - rename dotfiles to dots
+    - the folder keeps its path
+    hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: topics.show
+  method: GET
+  path: /api/agent/topics/{reference}
+  does: 'one topic: threads, open item count, last line'
+  when: before changing a topic, to read what it is
+  params:
+    reference: topic id or exact name
+  body: null
+  destructive: false
+  answer:
+    id: 12
+    name: dotfiles
+    kind: area
+    state: active
+    updated: 1764592000000
+    open_items: 2
+    threads:
+    - id: 12
+      title: dotfiles
+      state: active
+  errors:
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '409': 'partial name: the answer lists candidates'
+- id: undo
+  method: POST
+  path: /api/agent/undo/{id}
+  does: 'undo an applied change: names, kinds, archive state, threads, items, events and moved files go back'
+  when: a change was wrong; refused (409) while a later change on the same topic stands
+  params:
+    id: applied change id from a change answer or GET /api/agent/sort/applied
+  body:
+    dry_run: default true; false applies
+  destructive: true
+  answer:
+    applied_id: 4
+    dry_run: true
+    undone: false
+    changes:
+    - rename dots back to dotfiles
+    hint: nothing changed yet; send dry_run false to undo
+  errors:
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '409': 'a later change on the same topic stands: undo that one first'
+- id: writes.list
+  method: GET
+  path: /api/agent/writes
+  does: the log of agent writes (time, key, route, status, summary)
+  when: to report what agents did
+  params:
+    limit: most rows to answer
+  body: null
+  destructive: false
+  answer:
+  - id: 1
+    ts: 1764592000000
+    key_name: phase-b
+    route: POST /api/agent/topics/{reference}/rename
+    status: 200
+    summary: 'rename dotfiles (12): renamed to dots'
+    applied_id: 4
+  errors:
+    '401': no key, or a wrong key
+workflows:
+- id: auto-sort
+  when: proposals are pending and rom wants them reviewed and applied
   steps:
   - GET /api/agent/sort/proposals?state=pending
   - 'for each: GET /api/agent/topics/{topic_id} and read it; never accept on the proposal text alone'
   - POST /api/agent/sort/proposals/{id}/accept with dry_run true (add action or target to edit); show the plan
   - same call with dry_run false, or POST .../refuse with a reason
   - 'finish with one POST /api/agent/items kind later in the General topic: ''Auto-sort applied N changes (ids ...); undo in Sort > Applied'''
-- name: todo-import
+- id: todo-import
+  when: TODO lines of the docs repos should become Nier items
   steps:
   - POST /api/agent/todo/import with dry_run true; read every line and its target
   - 'fix wrong or unknown targets with map {''<file>:<line>'': topic id | name | new:<name> | general | skip} and repeat the dry run until it is right'
   - same call with dry_run false
   - 'verify: the added plus adopted counts match the dry run, and GET /api/agent/items?topic= shows them'
-- name: undo
+- id: undo
+  when: an applied change was wrong or rom asks to take it back
   steps:
   - GET /api/agent/sort/applied to find the id (undone is null)
   - POST /api/agent/undo/{id} with dry_run true and show the changes
   - same call with dry_run false; on 409 undo the later change first or stop
-- name: session-sort
+- id: session-sort
+  when: terminal sessions are unsorted and rom wants them placed
   steps:
   - POST /api/agent/transcripts/scan with dry_run true, then dry_run false
   - POST /api/agent/sort/sessions/propose with dry_run true (the group count), then dry_run false
   - poll GET /api/agent/sort/runs until the run is done
   - 'continue with auto-sort: proposals with a group_key read GET /api/agent/transcripts?state=unsorted&group=<group_key>; attach_session needs an existing topic, new_topic creates one, cull is for one-off throwaway work'
-- name: sort-run
+- id: sort-run
+  when: topics are unsorted and rom wants a sort run
   steps:
   - POST /api/agent/sort/propose with dry_run true (the input count), then dry_run false
   - poll GET /api/agent/sort/runs until the run is done

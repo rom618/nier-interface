@@ -1,4 +1,4 @@
-use super::{AgentJson, WriteKey, actor, done, write, yes};
+use super::{AgentJson, WriteKey, actor, done, preview, write, yes};
 use crate::AppState;
 use crate::db::sort::RunRow;
 use crate::error::AgentError;
@@ -43,6 +43,8 @@ pub struct AcceptIn {
 #[serde(deny_unknown_fields)]
 pub struct RefuseIn {
     pub reason: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -126,6 +128,9 @@ pub async fn accept(State(state): State<AppState>, WriteKey(key): WriteKey, Path
 
 #[utoipa::path(post, path = "/api/agent/sort/proposals/{id}/refuse", tag = "agent", operation_id = "agent_sort_refuse", params(("id" = i64, Path)), request_body = RefuseIn, responses((status = 200, body = ProposalView), (status = 404), (status = 409)))]
 pub async fn refuse(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<RefuseIn>) -> Result<Json<Value>, AgentError> {
+    if body.dry_run {
+        return preview(format!("refuse proposal {id}"));
+    }
     write(&state, &key, "POST /api/agent/sort/proposals/{id}/refuse", false, async {
         let out = sort::refuse_with(&state, id, body.reason.as_deref()).await?;
         done(&out, format!("refused proposal {id}"), None)
