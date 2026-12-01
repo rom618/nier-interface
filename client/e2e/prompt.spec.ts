@@ -83,4 +83,33 @@ test.describe("blocking prompt", () => {
     await expect(li).toContainText("chosen: Yes");
     await page.keyboard.press("Escape");
   });
+
+  test("UC-nier-11: Enter answers the question, goes to the next one, and sends from the review step", async ({ page, isMobile }) => {
+    test.skip(!!isMobile, "keyboard flow");
+    await start(page);
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await expect(page.locator("#prompt .ptab.on")).toContainText("Question");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#prompt .ptab.on")).toHaveText("Permission");
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.getByRole("radio", { name: "02:00, as before" })).toHaveAttribute("aria-checked", "true");
+    const count = await page.locator("#prompt .ptab").count();
+    for (let i = 0; i < count; i++) await page.keyboard.press("ArrowRight");
+    await expect(page.locator(".rvl")).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".fl", { hasText: "answered: 02:00, as before" })).toBeVisible();
+  });
+
+  test("UC-nier-12: the running activity lists only the latest steps and counts the earlier ones", async ({ page }) => {
+    const tools = Array.from({ length: 12 }, (_, i) => ({ id: `t${i}`, name: "Bash", arg: `cmd ${i}`, res: "ok", out: [], running: i === 11, background: false }));
+    await page.route("**/api/threads/*/activity", (route) =>
+      route.fulfill({ json: { thread_id: 9, running: true, verb: "Working", started: Date.now() - 5000, elapsed_ms: 5000, tokens: 10, queued: 0, tools } }),
+    );
+    await start(page);
+    await openTopic(page, "camille");
+    await expect(page.locator("#act .tcl li:not(.tmore)")).toHaveCount(4);
+    await expect(page.locator("#act .tmore")).toHaveText("8 earlier steps");
+    await expect(page.locator("#act .tcl li").last()).toContainText("cmd 11");
+  });
 });

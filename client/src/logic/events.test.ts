@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationEvent } from "../api/types";
-import { groupEvents, mergeEvent, userMessages } from "./events";
+import { groupEvents, mergeEvent, userMessages, visibleTools, waitingKeys } from "./events";
 
 const T = 1_700_000_000_000;
 const ev = <K extends ConversationEvent["kind"]>(id: number, kind: K, body: Extract<ConversationEvent, { kind: K }>["body"]) =>
@@ -35,5 +35,28 @@ describe("conversation grouping", () => {
   });
   it("lists user messages for recall, shell ones with a bang", () => {
     expect(userMessages([ev(1, "user_text", { text: "ls", shell: true }), events[0]])).toEqual(["!ls", "why?"]);
+  });
+});
+
+describe("waitingKeys", () => {
+  const user = (key: string, queued: boolean) => ({ type: "user", key, seq: 1, text: key, shell: false, queued }) as const;
+  it("marks only the newest queued messages the server still counts as undelivered", () => {
+    const blocks = [user("a", true), user("b", false), user("c", true)];
+    expect([...waitingKeys(blocks, 1)]).toEqual(["c"]);
+    expect([...waitingKeys(blocks, 5)]).toEqual(["a", "c"]);
+  });
+  it("marks nothing once the agent has taken them", () => {
+    expect(waitingKeys([user("a", true)], 0).size).toBe(0);
+  });
+});
+
+describe("visibleTools", () => {
+  const tools = Array.from({ length: 10 }, (_, i) => ({ id: i, running: i === 2 }));
+  it("keeps the latest steps and any still running, in order", () => {
+    expect(visibleTools(tools, false).map((t) => t.id)).toEqual([2, 6, 7, 8, 9]);
+  });
+  it("shows everything in the detailed transcript or when few", () => {
+    expect(visibleTools(tools, true)).toHaveLength(10);
+    expect(visibleTools(tools.slice(0, 3), false)).toHaveLength(3);
   });
 });

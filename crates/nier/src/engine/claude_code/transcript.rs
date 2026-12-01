@@ -81,6 +81,19 @@ pub fn unwrap_pasted(text: &str) -> String {
     out.trim().to_string()
 }
 
+fn queued_command(v: &Value, uuid: Option<&str>) -> Vec<EngineEvent> {
+    let Some(att) = v.get("attachment") else { return Vec::new() };
+    if att.get("type").and_then(Value::as_str) != Some("queued_command") {
+        return Vec::new();
+    }
+    let origin = att.pointer("/origin/kind").and_then(Value::as_str).unwrap_or("human");
+    let text = flatten_content(att.get("prompt").unwrap_or(&Value::Null));
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    vec![user_event(uuid, &text, origin == "task-notification")]
+}
+
 fn flatten_content(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -109,11 +122,18 @@ impl Parser {
             return vec![EngineEvent::new(None, EngineEventKind::Unreadable { message: "line is not JSON".into() })];
         };
         let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+        let uuid = v.get("uuid").and_then(Value::as_str).map(str::to_string);
+        let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_timestamp_ms);
+        if kind == "attachment" {
+            let mut events = queued_command(&v, uuid.as_deref());
+            for e in &mut events {
+                e.ts = ts;
+            }
+            return events;
+        }
         if is_noise(kind) {
             return Vec::new();
         }
-        let uuid = v.get("uuid").and_then(Value::as_str).map(str::to_string);
-        let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_timestamp_ms);
         let mut events = match kind {
             "user" => self.parse_user(&v, uuid.as_deref()),
             "assistant" => self.parse_assistant(&v, uuid.as_deref()),
@@ -360,9 +380,23 @@ mod tests {
     }
 
     #[test]
+    fn a_message_absorbed_mid_turn_is_a_user_line() {
+        let mut p = Parser::new();
+        let line = json!({"type": "attachment", "uuid": "q1", "timestamp": "2026-12-01T21:57:10.213Z", "attachment": {"type": "queued_command", "prompt": "do this\nand that", "origin": {"kind": "human"}}});
+        let e = p.parse_line(&line.to_string());
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EngineEventKind::UserText { text: "do this\nand that".into() });
+        assert_eq!(e[0].uuid.as_deref(), Some("q1"));
+        let note = json!({"type": "attachment", "uuid": "q2", "attachment": {"type": "queued_command", "prompt": "<task-notification>x</task-notification>", "origin": {"kind": "task-notification"}}});
+        assert_eq!(p.parse_line(&note.to_string())[0].kind, EngineEventKind::HarnessText { text: "<task-notification>x</task-notification>".into() });
+        let other = json!({"type": "attachment", "uuid": "q3", "attachment": {"type": "hook_success"}});
+        assert!(p.parse_line(&other.to_string()).is_empty());
+    }
+
+    #[test]
     fn noise_is_skipped_and_unknown_is_reported() {
         let mut p = Parser::new();
-        for t in ["attachment", "api-request-blob", "api-request", "file-history-snapshot", "last-prompt", "custom-title", "ai-title", "agent-name", "mode", "permission-mode", "atis-latch", "tools-used", "system"] {
+        for t in ["api-request-blob", "api-request", "file-history-snapshot", "last-prompt", "custom-title", "ai-title", "agent-name", "mode", "permission-mode", "atis-latch", "tools-used", "system"] {
             assert!(p.parse_line(&json!({"type": t, "uuid": "n"}).to_string()).is_empty(), "{t}");
         }
         let e = p.parse_line(&json!({"type": "brand-new-thing", "uuid": "n"}).to_string());

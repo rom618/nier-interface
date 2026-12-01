@@ -11,6 +11,7 @@ import {
   openTriage,
   promptCursor,
   promptGo,
+  promptConfirm,
   promptSelect,
   runScript,
   sendAnswers,
@@ -52,7 +53,14 @@ function promptKey(e: KeyboardEvent): boolean {
     promptGo(-1);
     return true;
   }
-  if (form.idx >= n) return false;
+  if (form.idx >= n) {
+    if (k === "Enter" && !onBtn) {
+      e.preventDefault();
+      void sendAnswers();
+      return true;
+    }
+    return false;
+  }
   const item = list[form.idx];
   if (item.kind === "script") {
     if (k === "Enter" && !onBtn && !item.run) {
@@ -67,7 +75,13 @@ function promptKey(e: KeyboardEvent): boolean {
     promptCursor(k === "ArrowDown" ? 1 : -1);
     return true;
   }
-  if (k === " " || k === "Enter") {
+  if (k === "Enter") {
+    if (onBtn) return false;
+    e.preventDefault();
+    promptConfirm();
+    return true;
+  }
+  if (k === " ") {
     if (onBtn) return false;
     e.preventDefault();
     promptSelect(cursorOf(form, item));
@@ -224,7 +238,7 @@ function onKeyDown(e: KeyboardEvent) {
   if (hasPrompt && !modalOpen && !isTypingTarget(target) && !e.altKey) {
     if (promptKey(e)) return;
   }
-  if (railKey(e)) return;
+  if (!isTypingTarget(target) && railKey(e)) return;
   if (!action) return;
   if (action.type === "slot") {
     e.preventDefault();

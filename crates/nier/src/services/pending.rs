@@ -143,6 +143,9 @@ impl Drop for HoldGuard {
 }
 
 pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i64, payload: Value) -> ServiceResult<Decision> {
+    if let Some(decision) = redirect_tool(&payload) {
+        return Ok(decision);
+    }
     let id = q::insert(&state.pool, worker_thread, Some(worker_id), "permission", &payload.to_string(), now_ms()).await?;
     let rx = state.pending_waiters.add(id);
     let mut guard = HoldGuard { state: state.clone(), id, thread_id: worker_thread, armed: true };
@@ -151,6 +154,17 @@ pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i6
     let decision = rx.await;
     guard.armed = false;
     decision.map_err(|_| ServiceError::Internal("pending was dropped".into()))
+}
+
+const ASK_TOOLS: [&str; 1] = ["AskUserQuestion"];
+
+pub fn redirect_tool(payload: &Value) -> Option<Decision> {
+    let tool = payload.get("tool_name").and_then(Value::as_str)?;
+    ASK_TOOLS.contains(&tool).then(|| Decision {
+        allow: false,
+        message: Some("Questions to the user go through the signal tool in Nier: press the `question` verb with the question as text, and put the options in that text. Do not use AskUserQuestion here.".into()),
+        updated_permissions: Vec::new(),
+    })
 }
 
 pub fn format_question_answer(payload: &Value, a: &AnswerIn) -> String {
@@ -251,6 +265,14 @@ mod tests {
         let p = json!({"text": "Which db?"});
         let a = AnswerIn { allow: None, choice: Some("sqlite".into()), text: Some("because".into()) };
         assert_eq!(format_question_answer(&p, &a), "Answer to your question \"Which db?\": sqlite / because");
+    }
+
+    #[test]
+    fn ask_user_question_is_denied_with_a_pointer_to_the_question_verb() {
+        let d = redirect_tool(&json!({"tool_name": "AskUserQuestion", "tool_input": {}})).unwrap();
+        assert!(!d.allow);
+        assert!(d.message.unwrap().contains("`question`"));
+        assert!(redirect_tool(&json!({"tool_name": "Bash"})).is_none());
     }
 
     #[test]

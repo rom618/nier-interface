@@ -8,13 +8,14 @@ import { UsageMeter } from "./UsageMeter";
 export function Header() {
   const view = useStore((s) => s.view);
   const usage = useStore((s) => s.usage);
+  const active = useStore((s) => (s.current === null ? null : (s.threadAccounts[s.current] ?? null)));
   const theme = useStore((s) => s.theme);
   const mobile = useMobile();
   return (
     <header className="top" id="top">
       <div className="brand">Nier</div>
       {!mobile && <SlotBar />}
-      <UsageMeter usage={usage} />
+      <UsageMeter usage={usage} active={active} />
       <IconBtn id="statsBtn" aria-label="Stats" aria-pressed={view === "stats"} onClick={() => showStats(view !== "stats")}>
         <IconStats />
       </IconBtn>

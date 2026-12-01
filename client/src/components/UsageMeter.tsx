@@ -1,7 +1,6 @@
 import { useState } from "react";
 import type { UsageAccount } from "../api/types";
 import { scale } from "../logic/format";
-import { AccountMark } from "./AccountMark";
 
 const cls = (p: number) => (scale(p) === "good" ? "" : ` ${scale(p)}`);
 
@@ -27,7 +26,7 @@ export function UsageTip({ list, x, y }: { list: UsageAccount[]; x: number; y: n
   );
 }
 
-export function UsageMeter({ usage }: { usage: UsageAccount[] }) {
+export function UsageMeter({ usage, active = null }: { usage: UsageAccount[]; active?: string | null }) {
   const [tip, setTip] = useState<{ list: UsageAccount[]; x: number; y: number } | null>(null);
   const show = (el: HTMLElement, list: UsageAccount[]) => {
     const r = el.getBoundingClientRect();
@@ -38,14 +37,16 @@ export function UsageMeter({ usage }: { usage: UsageAccount[] }) {
       {usage.map((a) => (
         <button
           key={a.name}
-          className="ua"
-          aria-label={`${a.name} usage`}
+          className={`ua${a.name === active ? " on" : ""}`}
+          aria-label={`${a.name} usage${a.name === active ? ", serving this conversation" : ""}`}
+          aria-current={a.name === active ? "true" : undefined}
+          data-active={a.name === active ? "true" : "false"}
           onPointerEnter={(e) => show(e.currentTarget, [a])}
           onPointerLeave={() => setTip(null)}
           onFocus={(e) => show(e.currentTarget, [a])}
           onBlur={() => setTip(null)}
         >
-          <AccountMark name={a.name} />
+          <i className="adot" aria-hidden="true" />
           {a.name}
           <span className="ubars">
             {barRows(a).map((r) => (

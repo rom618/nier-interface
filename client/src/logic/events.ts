@@ -123,3 +123,18 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
 export function userMessages(events: ConversationEvent[]): string[] {
   return events.flatMap((e) => (e.kind === "user_text" ? [(e.body.shell ? "!" : "") + e.body.text] : []));
 }
+
+export function waitingKeys(blocks: Block[], waiting: number): Set<string> {
+  if (waiting <= 0) return new Set();
+  const keys = blocks.filter((b) => b.type === "user" && b.queued).map((b) => b.key);
+  return new Set(keys.slice(-waiting));
+}
+
+export const ACTIVITY_TOOLS_SHOWN = 4;
+
+export function visibleTools<T extends { running: boolean }>(tools: T[], all: boolean): T[] {
+  if (all || tools.length <= ACTIVITY_TOOLS_SHOWN) return tools;
+  const tail = tools.slice(-ACTIVITY_TOOLS_SHOWN);
+  const running = tools.slice(0, -ACTIVITY_TOOLS_SHOWN).filter((t) => t.running);
+  return [...running, ...tail];
+}

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Activity, ConversationEvent } from "../api/types";
-import { groupEvents } from "../logic/events";
+import { groupEvents, visibleTools, waitingKeys } from "../logic/events";
 import { fmt, tok } from "../logic/format";
 import { interrupt } from "../store/actions";
 import { useStore } from "../store/store";
@@ -12,6 +12,8 @@ export function ActivityBlock({ activity, now }: { activity: Activity; now: numb
   const detail = useStore((s) => s.detail);
   const [exp, setExp] = useState<Record<string, boolean>>({});
   const elapsed = (now - activity.started) / 1000;
+  const shown = visibleTools(activity.tools, detail);
+  const hidden = activity.tools.length - shown.length;
   return (
     <div className="act" id="act">
       <div className="ah">
@@ -26,7 +28,8 @@ export function ActivityBlock({ activity, now }: { activity: Activity; now: numb
         </Btn>
       </div>
       <ul className="tcl">
-        {activity.tools.map((t) => {
+        {hidden > 0 && <li className="tmore">{hidden} earlier step{hidden === 1 ? "" : "s"}</li>}
+        {shown.map((t) => {
           const open = detail || exp[t.id];
           return (
             <li key={t.id} className={open ? "open" : ""}>
@@ -47,6 +50,7 @@ export function ActivityBlock({ activity, now }: { activity: Activity; now: numb
 
 export function Messages({ thread, events, activity, now }: { thread: number; events: ConversationEvent[]; activity: Activity | null; now: number }) {
   const blocks = useMemo(() => groupEvents(events, Date.now()), [events]);
+  const waiting = useMemo(() => waitingKeys(blocks, activity?.running ? activity.queued : 0), [blocks, activity?.running, activity?.queued]);
   const detail = useStore((s) => s.detail);
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -78,7 +82,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
     <div className="thread" id="thread" ref={ref}>
       <div className={`inner${detail ? " detail" : ""}`} id="inner">
         <History thread={thread} />
-        <Blocks blocks={blocks} detail={detail} />
+        <Blocks blocks={blocks} detail={detail} waiting={waiting} />
         {activity?.running && <ActivityBlock activity={activity} now={now} />}
       </div>
     </div>

@@ -83,7 +83,7 @@ function FlowBlock({ block }: { block: Extract<Block, { type: "flow" }> }) {
   );
 }
 
-export function Blocks({ blocks, detail }: { blocks: Block[]; detail: boolean }) {
+export function Blocks({ blocks, detail, waiting }: { blocks: Block[]; detail: boolean; waiting?: Set<string> }) {
   return (
     <>
       {blocks.map((b) => {
@@ -98,7 +98,7 @@ export function Blocks({ blocks, detail }: { blocks: Block[]; detail: boolean })
             return (
               <div className="msg user" key={b.key} data-seq={b.seq}>
                 <div className={`bubble${b.shell ? " sh" : ""}`}>{b.shell ? `! ${b.text}` : b.text}</div>
-                {b.queued && <div className="stamp">queued, sent when the agent finishes</div>}
+                {waiting?.has(b.key) && <div className="stamp">queued, sent when the agent finishes</div>}
               </div>
             );
           case "agent":

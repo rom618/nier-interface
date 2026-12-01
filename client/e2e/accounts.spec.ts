@@ -2,23 +2,22 @@ import { expect, test } from "@playwright/test";
 import { start } from "./helpers";
 
 test.describe("account indicator", () => {
-  test("UC-accounts-1: a conversation shows the account it is tied to, matching the usage chips", async ({ page, isMobile }) => {
+  test("UC-accounts-1: the usage meter lights a dot on the account serving the open conversation", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the usage meter is hidden on the phone");
     await page.route("**/api/accounts/threads", (route) =>
       route.fulfill({ json: Array.from({ length: 20 }, (_, i) => ({ thread_id: i + 1, account: "Rom Ciel", last_at: Date.now() })) }),
     );
     await start(page);
-    const mark = page.locator("#crumb .acct");
-    await expect(mark).toHaveText("RC");
-    await expect(mark).toHaveAttribute("title", "Served by Rom Ciel");
-    await expect(mark).toHaveAttribute("data-acct", "1");
-    if (!isMobile) await expect(page.locator("#umeter .acct", { hasText: "RC" })).toHaveAttribute("data-acct", "1");
-    await page.keyboard.press("Control+k");
-    await expect(page.locator("#swres .swr .acct").first()).toHaveText("RC");
+    const on = page.locator("#umeter .ua", { hasText: "Rom Ciel" });
+    await expect(on).toHaveAttribute("data-active", "true");
+    await expect(page.locator("#umeter .ua[data-active=true]")).toHaveCount(1);
+    await expect(page.locator("#umeter .ua[data-active=false]").first()).toBeVisible();
   });
 
-  test("UC-accounts-2: no account known shows no indicator", async ({ page }) => {
+  test("UC-accounts-2: no account known lights no dot", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the usage meter is hidden on the phone");
     await page.route("**/api/accounts/threads", (route) => route.fulfill({ json: [] }));
     await start(page);
-    await expect(page.locator("#crumb .acct")).toHaveCount(0);
+    await expect(page.locator("#umeter .ua[data-active=true]")).toHaveCount(0);
   });
 });

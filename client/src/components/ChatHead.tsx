@@ -4,7 +4,6 @@ import { openThread, openTopicInfo, setRail, showSide, toggleArchive, togglePaus
 import { useCurrent, useCurrentAgents } from "../store/selectors";
 import { set, useStore } from "../store/store";
 import { IconAgent, IconCheck, IconChevDown, IconFiles, IconLeft, IconMore, IconTodo } from "./Icon";
-import { AccountMark } from "./AccountMark";
 import { LaterChip } from "./LaterList";
 import { Chip, IconBtn, Ind, MenuWrap } from "./Primitives";
 import { useAgentsOpen } from "./AgentColumn";
@@ -24,7 +23,6 @@ export function ChatHead() {
   const picks = useStore((s) => s.picks);
   const workers = useStore((s) => s.workers);
   const sideTab = useStore((s) => s.sideTab);
-  const accounts = useStore((s) => s.threadAccounts);
   if (!cur) return <div className="chead" />;
   const { thread, topic } = cur;
   const archived = topic.state === "archived";
@@ -73,7 +71,6 @@ export function ChatHead() {
                 trigger={({ open, toggle }) => (
                   <button className="tpick" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
                     {thread.title}
-                    <AccountMark name={accounts[thread.id]} />
                     <IconChevDown />
                   </button>
                 )}
@@ -96,7 +93,6 @@ export function ChatHead() {
                           {x.thread.title}
                           {workers[x.thread.id] === "working" && <small>working</small>}
                         </span>
-                        <AccountMark name={accounts[x.thread.id]} />
                       </span>
                       <IconCheck className="ck" />
                     </button>
@@ -106,7 +102,6 @@ export function ChatHead() {
             ) : (
               <>
                 <h1>{thread.title}</h1>
-                <AccountMark name={accounts[thread.id]} />
               </>
             )}
             {paused && (

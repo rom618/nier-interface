@@ -139,6 +139,9 @@ pub enum Served {
 }
 
 pub fn served_by(session: &Value) -> Served {
+    if let Some(name) = session.get("currentAccount").and_then(Value::as_str) {
+        return Served::One(name.to_string(), session.get("lastAt").and_then(Value::as_i64));
+    }
     let names: Vec<&str> = session.get("accounts").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let last = session.get("lastAt").and_then(Value::as_i64);
     match (names.as_slice(), last) {
@@ -313,5 +316,6 @@ mod account_tests {
         assert_eq!(served_by(&json!({"accounts": ["Rom", "Rom Ciel"], "lastAt": 9})), Served::Several(9));
         assert_eq!(served_by(&json!({"accounts": []})), Served::Nobody);
         assert_eq!(served_by(&json!({"accounts": ["A", "B"]})), Served::One("A".into(), None));
+        assert_eq!(served_by(&json!({"accounts": ["A", "B"], "currentAccount": "B", "lastAt": 3})), Served::One("B".into(), Some(3)));
     }
 }

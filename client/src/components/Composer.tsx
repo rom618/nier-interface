@@ -1,5 +1,7 @@
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listFiles } from "../api/client";
+import { fitHeight } from "../logic/autosize";
+import { drafts } from "../logic/drafts";
 import { userMessages } from "../logic/events";
 import { cycleMode, openAgents, sendComposer } from "../store/actions";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
@@ -36,7 +38,7 @@ export function Composer() {
   const detail = useStore((s) => s.detail);
   const agents = useCurrentAgents();
   const { items: blockers } = usePrompt();
-  const [value, setValue] = useState("");
+  const [value, setValueRaw] = useState("");
   const [ac, setAc] = useState<Ac | null>(null);
   const hist = useRef<{ idx: number }>({ idx: -1 });
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -44,8 +46,13 @@ export function Composer() {
   const threadId = cur?.thread.id ?? null;
   const mode = cur?.topic.perm_mode ?? "auto";
 
+  const setValue = (v: string) => {
+    setValueRaw(v);
+    drafts.set(threadId, v);
+  };
+
   useEffect(() => {
-    setValue("");
+    setValueRaw(drafts.get(threadId));
     setAc(null);
     hist.current.idx = -1;
   }, [threadId]);
@@ -53,19 +60,33 @@ export function Composer() {
   useEffect(() => {
     const on = (e: Event) => {
       const text = (e as CustomEvent<string>).detail;
-      setValue(text);
+      setValueRaw(text);
       setTimeout(() => ta.current?.focus(), 0);
     };
     window.addEventListener("nier-fill-composer", on);
     return () => window.removeEventListener("nier-fill-composer", on);
   }, []);
 
+  useLayoutEffect(() => {
+    const el = ta.current;
+    if (el) fitHeight(el, value, 168);
+  }, [value]);
+
+  const valueRef = useRef(value);
+  valueRef.current = value;
   useEffect(() => {
     const el = ta.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
-  }, [value]);
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let width = el.getBoundingClientRect().width;
+    const ro = new ResizeObserver(() => {
+      const w = el.getBoundingClientRect().width;
+      if (w === width) return;
+      width = w;
+      fitHeight(el, valueRef.current, 168);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const history = userMessages(events ?? []);
 

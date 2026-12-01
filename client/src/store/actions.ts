@@ -26,7 +26,9 @@ import {
 } from "../logic/outbox";
 import {
   afterSend,
+  choicesOf,
   clampIdx,
+  cursorOf,
   go,
   goTo,
   initialForm,
@@ -634,6 +636,20 @@ export function promptSelect(i: number) {
   const t = currentTopicId(s);
   if (t === null) return;
   setForm(t, select(formOf(t), blockersOf(s, t), i));
+}
+
+export function promptConfirm() {
+  const s = getState();
+  const t = currentTopicId(s);
+  if (t === null) return;
+  const list = blockersOf(s, t);
+  const form = formOf(t);
+  const item = list[form.idx];
+  if (!item || item.kind === "script") return;
+  const i = cursorOf(form, item);
+  const next = select(form, list, i);
+  const free = !!choicesOf(item)[i]?.free;
+  setForm(t, free ? next : go(next, list.length, 1));
 }
 
 export function promptCursor(dir: 1 | -1) {
