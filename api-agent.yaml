@@ -1061,7 +1061,7 @@ paths:
             empty: 2
             aborted: 1
             internal: 3
-          private: 1
+          redacted_events: 1
           job: 0
           unsorted_groups: 4
         dry_run: default true; send false to apply
@@ -1945,7 +1945,7 @@ components:
       - linked
       - imported_events
       - culled
-      - private
+      - redacted_events
       - job
       - unsorted_groups
       properties:
@@ -1965,7 +1965,7 @@ components:
         linked:
           type: integer
           format: int64
-        private:
+        redacted_events:
           type: integer
           format: int64
         unsorted_groups:

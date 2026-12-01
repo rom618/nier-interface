@@ -2,6 +2,7 @@ use crate::AppState;
 use crate::db::events::{self as q, EventRow, NewEvent, SearchHit};
 use crate::db::{now_ms, topics};
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::redact;
 use crate::services::stream::StreamMsg;
 use serde::Serialize;
 use serde_json::Value;
@@ -52,8 +53,9 @@ pub fn match_expression(q: &str) -> Option<String> {
 
 pub async fn append(state: &AppState, a: Append) -> ServiceResult<Option<EventView>> {
     let thread = topics::get_thread(&state.pool, a.thread_id).await?.ok_or(ServiceError::NotFound)?;
-    let body_json = a.body.to_string();
-    let fts = if a.internal { None } else { searchable_text(a.kind, &a.body) };
+    let (body, _) = redact::redact_body(a.kind, &a.body, &redact::live_paths(state));
+    let body_json = body.to_string();
+    let fts = if a.internal { None } else { searchable_text(a.kind, &body) };
     let ts = a.ts.unwrap_or_else(now_ms);
     let row = q::append(
         &state.pool,
@@ -80,6 +82,7 @@ pub async fn append(state: &AppState, a: Append) -> ServiceResult<Option<EventVi
 }
 
 pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str) -> ServiceResult<Option<i64>> {
+    let (text, _) = redact::redact("user_text", text.trim(), &redact::live_paths(state));
     Ok(q::claim_unconfirmed_user_text(&state.pool, thread_id, text.trim(), uuid).await?)
 }
 

@@ -13,7 +13,7 @@
 
 ## Rules in force
 
-- Input rows are `unsorted` terminal sessions only. `private`, `job`, `culled` and `linked` rows
+- Input rows are `unsorted` terminal sessions only. `job`, `culled`, `linked` and old `private` rows
   and subagent rows never appear in the inputs; a private topic is not listed as a target.
 - Group key of a session: the git top-level of its start cwd (walk up for a `.git` directory or
   file, no command, stopping below the home folder); the home folder itself is `home`; anything

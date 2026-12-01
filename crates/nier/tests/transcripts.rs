@@ -208,21 +208,34 @@ async fn uc_history_4_a_culled_session_that_grows_is_judged_again() {
     assert_eq!(fx.events_of(row.id).await.len(), 2);
 }
 
+async fn all_bodies(fx: &Fx) -> String {
+    let rows: Vec<String> = sqlx::query_scalar("SELECT body_json FROM events").fetch_all(&fx.env.state.pool).await.unwrap();
+    rows.join("\n")
+}
+
 #[tokio::test]
-async fn uc_history_5_private_sessions_keep_nothing_and_a_missing_file_stops_the_scan() {
+async fn uc_history_5_private_sessions_are_imported_with_redaction_and_a_missing_file_stops_the_scan() {
     let (fx, ids) = fixture().await;
     let report = fx.scan(false).await;
-    assert_eq!(report["private"], 2);
+    assert!(report["redacted_events"].as_i64().unwrap() >= 1, "{report}");
+    assert!(report.get("private").is_none());
     let row = fx.row("claude-code", "c-private", "").await;
-    assert_eq!((row.state.as_str(), row.first_user.clone(), row.title.clone(), row.topic_id, row.imported_offset), ("private", None, None, None, 0));
-    assert!(fx.events_of(row.id).await.is_empty());
-    assert!(!sessions(&fx.history(ids.alpha.1).await).contains(&"c-private"));
-    let sub = fx.row("claude-code", "c-private", "p1").await;
-    assert_eq!((sub.state.as_str(), sub.parent_id), ("private", Some(row.id)));
-    assert!(fx.events_of(sub.id).await.is_empty());
-    let (s, found) = fx.env.call("GET", &format!("/api/search?q={}", "vault"), None).await;
+    assert_eq!((row.state.as_str(), row.topic_id), ("linked", Some(ids.alpha.0)));
+    assert!(sessions(&fx.history(ids.alpha.1).await).contains(&"c-private"));
+    let events = fx.events_of(row.id).await;
+    let texts: Vec<&str> = events.iter().filter_map(|e| e["body"]["text"].as_str()).collect();
+    assert!(texts.contains(&"found it under [private] today"), "{texts:?}");
+    assert!(texts.contains(&"please look at the fixture c-private"));
+    let r = fx.root.to_string_lossy().to_string();
+    assert!(!all_bodies(&fx).await.contains(&format!("{r}/private")));
+    let (s, found) = fx.env.call("GET", "/api/search?q=vault", None).await;
     assert_eq!(s, 200);
     assert!(found.as_array().unwrap().is_empty());
+    let (s, found) = fx.env.call("GET", "/api/search?q=found%20it", None).await;
+    assert_eq!(s, 200);
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    let sub = fx.row("claude-code", "c-private", "p1").await;
+    assert_eq!((sub.state.as_str(), sub.parent_id), ("linked", Some(row.id)));
 
     let (fx2, _) = fixture().await;
     std::fs::remove_file(&fx2.env.state.config.private_paths_file).unwrap();
@@ -232,7 +245,7 @@ async fn uc_history_5_private_sessions_keep_nothing_and_a_missing_file_stops_the
 }
 
 #[tokio::test]
-async fn uc_history_5_a_session_that_turns_private_loses_its_imported_events() {
+async fn uc_history_5_a_session_that_touches_a_private_path_later_imports_the_new_line_redacted() {
     let (fx, _) = fixture().await;
     fx.scan(false).await;
     let row = fx.row("claude-code", "c-alpha-1", "").await;
@@ -240,13 +253,52 @@ async fn uc_history_5_a_session_that_turns_private_loses_its_imported_events() {
     let path = fx.claude_file("c-alpha-1");
     let r = fx.root.to_string_lossy().to_string();
     let mut text = std::fs::read_to_string(&path).unwrap();
-    text.push_str(&format!("{}\n", json!({"type": "assistant", "uuid": "c-alpha-1-a8", "timestamp": "2026-11-20T11:00:00.000Z", "cwd": "x", "message": {"id": "m8", "role": "assistant", "content": [{"type": "text", "text": format!("saved to {r}/private/x")}]}})));
+    text.push_str(&format!("{}\n", json!({"type": "assistant", "uuid": "c-alpha-1-a8", "timestamp": "2026-11-20T11:00:00.000Z", "cwd": "x", "message": {"id": "m8", "role": "assistant", "content": [{"type": "text", "text": format!("saved to {r}/private/x.")}, {"type": "tool_use", "id": "t8", "name": "Bash", "input": {"command": format!("ls {r}/private")}}]}})));
     std::fs::write(&path, text).unwrap();
     set_age(&path, 3600);
+    let report = fx.scan(false).await;
+    assert_eq!(report["redacted_events"], 2);
+    let row = fx.row("claude-code", "c-alpha-1", "").await;
+    assert_eq!(row.state, "linked");
+    let events = fx.events_of(row.id).await;
+    assert_eq!(events.len(), 7);
+    assert_eq!(events[5]["body"]["text"], "saved to [private]");
+    assert_eq!(events[6]["body"]["input"], "[private]");
+    assert_eq!(events[6]["body"]["name"], "Bash");
+}
+
+#[tokio::test]
+async fn uc_history_5_an_old_private_row_is_classified_again_and_imported_from_the_start() {
+    let (fx, ids) = fixture().await;
     fx.scan(false).await;
     let row = fx.row("claude-code", "c-alpha-1", "").await;
-    assert_eq!((row.state.as_str(), row.first_user.clone()), ("private", None));
-    assert!(fx.events_of(row.id).await.is_empty());
+    sql(&fx.env, "UPDATE transcripts SET state = 'private', topic_id = NULL, thread_id = NULL, first_user = NULL, title = NULL, imported_offset = 0 WHERE id = ?", &[&row.id.to_string()]).await;
+    tq::advance_offset(&fx.env.state.pool, row.id, 77).await.unwrap();
+    sqlx::query("DELETE FROM events WHERE transcript_id = ?").bind(row.id).execute(&fx.env.state.pool).await.unwrap();
+    let report = fx.scan(false).await;
+    assert!(report["imported_events"].as_i64().unwrap() >= 5);
+    let again = fx.row("claude-code", "c-alpha-1", "").await;
+    assert_eq!((again.state.as_str(), again.topic_id), ("linked", Some(ids.alpha.0)));
+    assert!(again.first_user.is_some() && again.title.is_some());
+    assert_eq!(fx.events_of(row.id).await.len(), 5);
+}
+
+#[tokio::test]
+async fn uc_history_5_live_worker_events_are_redacted_and_the_engine_still_gets_the_raw_text() {
+    let env = common::env().await;
+    let r = env.dir.path().to_string_lossy().to_string();
+    std::fs::write(&env.state.config.private_paths_file, format!("{r}/live-private\n")).unwrap();
+    let t = env.new_thread("job").await;
+    let text = format!("check {r}/live-private/a.txt please");
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": text}))).await;
+    assert_eq!(s, 200);
+    let events = env.wait_events(t, 2).await;
+    assert_eq!(events[0]["body"]["text"], "check [private] please");
+    assert_eq!(events[1]["body"]["text"], "echo: check [private] please");
+    assert!(env.engine.sent("nier-1").contains(&text));
+    let (s, hits) = env.call("GET", "/api/search?q=live-private", None).await;
+    assert_eq!(s, 200);
+    assert!(hits.as_array().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -320,7 +372,7 @@ async fn dry_run_changes_nothing_and_reports_the_same_sorting() {
     assert_eq!(dry["imported_events"], 0);
     assert!(tq::all(&fx.env.state.pool).await.unwrap().is_empty());
     let real = fx.scan(false).await;
-    for key in ["found", "linked", "private", "job", "unsorted_groups"] {
+    for key in ["found", "linked", "job", "unsorted_groups"] {
         assert_eq!(dry[key], real[key], "{key}");
     }
     assert_eq!(dry["culled"], real["culled"]);

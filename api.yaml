@@ -3301,7 +3301,7 @@ components:
       - linked
       - imported_events
       - culled
-      - private
+      - redacted_events
       - job
       - unsorted_groups
       properties:
@@ -3321,7 +3321,7 @@ components:
         linked:
           type: integer
           format: int64
-        private:
+        redacted_events:
           type: integer
           format: int64
         unsorted_groups:

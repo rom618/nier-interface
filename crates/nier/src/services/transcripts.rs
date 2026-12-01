@@ -6,6 +6,7 @@ use crate::engine::claude_code::transcript::parse_timestamp_ms;
 use crate::engine::{EngineEvent, EngineEventKind, codex, transcript_parser};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::conversation::{EventView, searchable_text};
+use crate::services::redact::{self, redact};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -39,7 +40,6 @@ pub struct Found {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Analysis {
-    pub private: bool,
     pub user_msgs: i64,
     pub assistant_msgs: i64,
     pub first_user: Vec<String>,
@@ -56,7 +56,6 @@ pub struct Folders {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    Private,
     Job,
     Culled(&'static str),
     Link(i64),
@@ -77,7 +76,7 @@ pub struct ScanReport {
     pub linked: i64,
     pub imported_events: i64,
     pub culled: Culled,
-    pub private: i64,
+    pub redacted_events: i64,
     pub job: i64,
     pub unsorted_groups: i64,
 }
@@ -145,6 +144,11 @@ pub fn load_private_paths(file: &Path, home: &Path) -> ServiceResult<Vec<String>
         }
     }
     Ok(out)
+}
+
+pub fn private_forms(state: &AppState) -> ServiceResult<Vec<String>> {
+    let home = home_dir();
+    Ok(redact::forms(&load_private_paths(&state.config.private_paths_file, &home)?, &home))
 }
 
 fn home_dir() -> PathBuf {
@@ -307,15 +311,12 @@ pub fn analyze(path: &Path, engine: &str, private: &[String]) -> std::io::Result
             break;
         }
         let line = String::from_utf8_lossy(&buf);
-        if private.iter().any(|p| line.contains(p.as_str())) {
-            return Ok(Analysis { private: true, ..Analysis::default() });
-        }
         if custom_title.is_none()
             && line.contains("custom-title")
             && let Ok(v) = serde_json::from_str::<Value>(line.trim())
             && v.get("type").and_then(Value::as_str) == Some("custom-title")
         {
-            custom_title = v.get("customTitle").and_then(Value::as_str).map(|t| clip_chars(t.trim(), 80)).filter(|t| !t.is_empty());
+            custom_title = v.get("customTitle").and_then(Value::as_str).map(|t| clip_chars(&redact("title", t.trim(), private).0, 80)).filter(|t| !t.is_empty());
         }
         let Some(parser) = parser.as_mut() else { continue };
         for e in parser.parse_line(&line) {
@@ -326,7 +327,7 @@ pub fn analyze(path: &Path, engine: &str, private: &[String]) -> std::io::Result
                         a.first_user_internal = INTERNAL_MARKERS.iter().any(|m| text.trim_start().starts_with(m));
                     }
                     if a.first_user.len() < 3 {
-                        a.first_user.push(clip_chars(&text, CLIP_FIRST_USER));
+                        a.first_user.push(clip_chars(&redact("user_text", &text, private).0, CLIP_FIRST_USER));
                     }
                 }
                 EngineEventKind::AssistantText { .. } => a.assistant_msgs += 1,
@@ -372,9 +373,6 @@ pub fn cull_reason(a: &Analysis, bytes: i64) -> Option<&'static str> {
 }
 
 pub fn classify(a: &Analysis, bytes: i64, cwd: Option<&str>, job: bool, f: &Folders, check_cull: bool) -> Verdict {
-    if a.private {
-        return Verdict::Private;
-    }
     if job {
         return Verdict::Job;
     }
@@ -400,7 +398,6 @@ struct Outcome {
 
 async fn resolve(state: &AppState, v: &Verdict) -> ServiceResult<(String, Option<String>, Option<i64>, Option<i64>)> {
     Ok(match v {
-        Verdict::Private => ("private".into(), None, None, None),
         Verdict::Job => ("job".into(), None, None, None),
         Verdict::Culled(r) => ("culled".into(), Some((*r).to_string()), None, None),
         Verdict::Unsorted => ("unsorted".into(), None, None, None),
@@ -419,7 +416,7 @@ struct Env {
 }
 
 fn new_row(f: &Found, a: &Analysis, o: &Outcome, origin: &str, parent: Option<i64>, now: i64) -> NewTranscript {
-    let first_user = (!a.private && !a.first_user.is_empty()).then(|| serde_json::to_string(&a.first_user).unwrap_or_default());
+    let first_user = (!a.first_user.is_empty()).then(|| serde_json::to_string(&a.first_user).unwrap_or_default());
     NewTranscript {
         engine: f.engine.to_string(),
         session_id: f.session_id.clone(),
@@ -434,7 +431,7 @@ fn new_row(f: &Found, a: &Analysis, o: &Outcome, origin: &str, parent: Option<i6
         thread_id: o.thread_id,
         started: f.started,
         ended: Some(f.mtime),
-        title: if a.private { None } else { a.title.clone() },
+        title: a.title.clone(),
         user_msgs: a.user_msgs,
         bytes: f.size,
         first_user,
@@ -444,14 +441,6 @@ fn new_row(f: &Found, a: &Analysis, o: &Outcome, origin: &str, parent: Option<i6
 
 fn outcome_of_row(r: &TranscriptRow) -> Outcome {
     Outcome { state: r.state.clone(), cull: r.cull_reason.clone(), topic_id: r.topic_id, thread_id: r.thread_id, row_id: Some(r.id), cwd: r.start_cwd.clone(), sub_of_nier: false }
-}
-
-async fn make_private(state: &AppState, row: &TranscriptRow) -> ServiceResult<()> {
-    q::set_state(&state.pool, row.id, "private", None, None, None).await?;
-    q::clear_private(&state.pool, row.id).await?;
-    events_q::delete_of_transcript(&state.pool, row.id).await?;
-    q::advance_offset(&state.pool, row.id, 0).await?;
-    Ok(())
 }
 
 async fn analyse_file(f: &Found, env: &Env) -> Option<Analysis> {
@@ -490,8 +479,9 @@ async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<O
         }
         return Ok(Some(Outcome { state: "linked".into(), cull: None, topic_id: Some(topic), thread_id: Some(thread), row_id: None, cwd: f.start_cwd.clone(), sub_of_nier: false }));
     }
-    let grew = existing.as_ref().is_none_or(|r| r.bytes != f.size);
-    let sticky = existing.as_ref().is_some_and(|r| matches!(r.state.as_str(), "private" | "job") || (r.state == "culled" && !r.cull_reason.as_deref().is_some_and(|c| AUTO_CULL.contains(&c))));
+    let reopened = existing.as_ref().is_some_and(|r| r.state == "private");
+    let grew = reopened || existing.as_ref().is_none_or(|r| r.bytes != f.size);
+    let sticky = existing.as_ref().is_some_and(|r| r.state == "job" || (r.state == "culled" && !r.cull_reason.as_deref().is_some_and(|c| AUTO_CULL.contains(&c))));
     if let Some(row) = &existing
         && (sticky || !grew && row.state != "unsorted")
     {
@@ -514,18 +504,9 @@ async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<O
     if let Some(row) = &existing
         && row.state == "linked"
     {
-        let o = if analysis.private {
-            if env.apply {
-                make_private(state, row).await?;
-            }
-            Outcome { state: "private".into(), cull: None, topic_id: None, thread_id: None, row_id: Some(row.id), cwd, sub_of_nier: false }
-        } else {
-            outcome_of_row(row)
-        };
-        if env.apply && analysed && o.state == "linked" {
+        let o = outcome_of_row(row);
+        if env.apply && analysed {
             q::upsert(&state.pool, &new_row(f, &analysis, &o, &row.origin, row.parent_id, env.now)).await?;
-        } else if env.apply && o.state == "private" {
-            q::touch_seen(&state.pool, row.id, &path, f.size, Some(f.mtime), env.now).await?;
         }
         return Ok(Some(o));
     }
@@ -543,10 +524,8 @@ async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<O
         }
         if let Some(id) = o.row_id {
             q::set_state(&state.pool, id, &o.state, o.cull.as_deref(), o.topic_id, o.thread_id).await?;
-            if o.state == "private"
-                && let Some(row) = &existing
-            {
-                make_private(state, row).await?;
+            if reopened {
+                q::advance_offset(&state.pool, id, 0).await?;
             }
         }
     }
@@ -567,16 +546,8 @@ async fn process_sub(state: &AppState, env: &Env, f: &Found, parent: Option<&Out
         None => false,
     };
     let origin = if nier_parent || existing.as_ref().is_some_and(|r| r.origin == "nier") { "nier" } else { "terminal" };
-    let own_private = if existing.as_ref().is_some_and(|r| r.state == "private") {
-        true
-    } else if origin == "terminal" && existing.as_ref().is_none_or(|r| r.bytes != f.size) {
-        analyse_file(f, env).await.is_some_and(|a| a.private)
-    } else {
-        false
-    };
-    let mut o = if own_private || parent_row.state == "private" {
-        Outcome { state: "private".into(), cull: None, topic_id: None, thread_id: None, ..parent_row.clone() }
-    } else if parent_row.state == "unsorted" && parent_row.cwd.is_none() {
+    let reopened = existing.as_ref().is_some_and(|r| r.state == "private");
+    let mut o = if parent_row.state == "unsorted" && parent_row.cwd.is_none() {
         Outcome { cwd: f.start_cwd.clone(), ..parent_row.clone() }
     } else {
         parent_row.clone()
@@ -595,8 +566,8 @@ async fn process_sub(state: &AppState, env: &Env, f: &Found, parent: Option<&Out
         }
         let row = q::upsert(&state.pool, &row_new).await?;
         q::set_state(&state.pool, row.id, &o.state, o.cull.as_deref(), o.topic_id, o.thread_id).await?;
-        if o.state == "private" && row.state != "private" {
-            make_private(state, &row).await?;
+        if reopened {
+            q::advance_offset(&state.pool, row.id, 0).await?;
         }
         o.row_id = Some(row.id);
     }
@@ -606,7 +577,6 @@ async fn process_sub(state: &AppState, env: &Env, f: &Found, parent: Option<&Out
 fn tally(report: &mut ScanReport, o: &Outcome, groups: &mut HashSet<Option<String>>, is_main: bool) {
     match o.state.as_str() {
         "linked" => report.linked += 1,
-        "private" => report.private += 1,
         "job" => report.job += 1,
         "culled" => match o.cull.as_deref() {
             Some("empty") => report.culled.empty += 1,
@@ -657,34 +627,52 @@ fn clip_input(input: &Value) -> Value {
     if s.len() <= CLIP_TOOL_BYTES { input.clone() } else { Value::String(clip_bytes(&s, CLIP_TOOL_BYTES)) }
 }
 
-pub fn imported_event(e: &EngineEvent, row: &TranscriptRow, line_offset: u64, idx: usize) -> Option<(&'static str, &'static str, Value, String, i64)> {
+pub struct Imported {
+    pub kind: &'static str,
+    pub role: &'static str,
+    pub body: Value,
+    pub uuid: String,
+    pub ts: i64,
+    pub redacted: bool,
+}
+
+pub fn imported_event(e: &EngineEvent, row: &TranscriptRow, line_offset: u64, idx: usize, paths: &[String]) -> Option<Imported> {
     let (kind, role, body) = match &e.kind {
         EngineEventKind::UserText { text } => ("user_text", "user", json!({"text": text})),
         EngineEventKind::AssistantText { text, message_id, .. } => ("assistant_text", "assistant", json!({"text": text, "message_id": message_id})),
-        EngineEventKind::ToolCall { id, name, input } => ("tool_call", "assistant", json!({"id": id, "name": name, "input": clip_input(input)})),
-        EngineEventKind::ToolResult { tool_use_id, content, is_error } => ("tool_result", "tool", json!({"tool_use_id": tool_use_id, "content": clip_bytes(content, CLIP_TOOL_BYTES), "is_error": is_error})),
+        EngineEventKind::ToolCall { id, name, input } => ("tool_call", "assistant", json!({"id": id, "name": name, "input": input})),
+        EngineEventKind::ToolResult { tool_use_id, content, is_error } => ("tool_result", "tool", json!({"tool_use_id": tool_use_id, "content": content, "is_error": is_error})),
         _ => return None,
     };
+    let (mut body, redacted) = redact::redact_body(kind, &body, paths);
+    if kind == "tool_call" && !redacted {
+        body["input"] = clip_input(&body["input"]);
+    }
+    if kind == "tool_result" && !redacted {
+        let clipped = clip_bytes(body["content"].as_str().unwrap_or_default(), CLIP_TOOL_BYTES);
+        body["content"] = Value::String(clipped);
+    }
     let uuid = match &e.uuid {
         Some(u) if row.engine == "claude-code" => u.clone(),
         Some(u) => format!("{}:{}:{u}", row.engine, row.session_id),
         None => format!("imp:{}:{line_offset}:{idx}", row.id),
     };
-    Some((kind, role, body, uuid, e.ts.unwrap_or(row.started)))
+    Some(Imported { kind, role, body, uuid, ts: e.ts.unwrap_or(row.started), redacted })
 }
 
-pub async fn import(state: &AppState, row: &TranscriptRow, now: i64) -> ServiceResult<i64> {
-    let (Some(topic_id), Some(thread_id)) = (row.topic_id, row.thread_id) else { return Ok(0) };
+pub async fn import(state: &AppState, row: &TranscriptRow, now: i64, paths: &[String]) -> ServiceResult<(i64, i64)> {
+    let (Some(topic_id), Some(thread_id)) = (row.topic_id, row.thread_id) else { return Ok((0, 0)) };
     if row.state != "linked" || row.origin != "terminal" || row.path.is_empty() {
-        return Ok(0);
+        return Ok((0, 0));
     }
     let path = PathBuf::from(&row.path);
-    let Ok(meta) = std::fs::metadata(&path) else { return Ok(0) };
+    let Ok(meta) = std::fs::metadata(&path) else { return Ok((0, 0)) };
     if now - ms_of(meta.modified()) < SETTLE_MS {
-        return Ok(0);
+        return Ok((0, 0));
     }
     let mut offset = if (meta.len() as i64) < row.imported_offset { 0 } else { row.imported_offset as u64 };
     let mut inserted = 0;
+    let mut redacted = 0;
     loop {
         let (p, engine, off) = (path.clone(), row.engine.clone(), offset);
         let batch = match tokio::task::spawn_blocking(move || read_batch(&p, &engine, off, BATCH_LINES)).await {
@@ -696,12 +684,13 @@ pub async fn import(state: &AppState, row: &TranscriptRow, now: i64) -> ServiceR
             Err(_) => break,
         };
         for (line_offset, idx, e) in &batch.events {
-            let Some((kind, role, body, uuid, ts)) = imported_event(e, row, *line_offset, *idx) else { continue };
-            let body_json = body.to_string();
-            let fts = if row.agent_id.is_empty() { searchable_text(kind, &body) } else { None };
-            let new = NewImported { thread_id, topic_id, transcript_id: row.id, ts, kind, role, body_json: &body_json, source_uuid: &uuid, fts_text: fts.as_deref() };
+            let Some(ev) = imported_event(e, row, *line_offset, *idx, paths) else { continue };
+            let body_json = ev.body.to_string();
+            let fts = if row.agent_id.is_empty() { searchable_text(ev.kind, &ev.body) } else { None };
+            let new = NewImported { thread_id, topic_id, transcript_id: row.id, ts: ev.ts, kind: ev.kind, role: ev.role, body_json: &body_json, source_uuid: &ev.uuid, fts_text: fts.as_deref() };
             if events_q::insert_imported(&state.pool, &new).await?.is_some() {
                 inserted += 1;
+                redacted += i64::from(ev.redacted);
             }
         }
         if batch.end == offset {
@@ -710,11 +699,11 @@ pub async fn import(state: &AppState, row: &TranscriptRow, now: i64) -> ServiceR
         offset = batch.end;
         q::advance_offset(&state.pool, row.id, offset as i64).await?;
     }
-    Ok(inserted)
+    Ok((inserted, redacted))
 }
 
 pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<ScanReport> {
-    let private = load_private_paths(&state.config.private_paths_file, &home_dir())?;
+    let private = private_forms(state)?;
     let _guard = SCAN_LOCK.lock().await;
     let now = now_ms();
     let cfg = state.config.clone();
@@ -739,7 +728,9 @@ pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<ScanReport> 
     report.unsorted_groups = groups.len() as i64;
     if !dry_run {
         for row in q::importable(&state.pool).await? {
-            report.imported_events += import(state, &row, now).await?;
+            let (inserted, redacted) = import(state, &row, now, &env.private).await?;
+            report.imported_events += inserted;
+            report.redacted_events += redacted;
         }
     }
     Ok(report)
@@ -781,7 +772,7 @@ pub fn spawn_scanner(state: AppState) -> tokio::task::JoinHandle<()> {
             match scan(&state, false).await {
                 Ok(r) => {
                     disabled_logged = false;
-                    tracing::info!(found = r.found, linked = r.linked, imported = r.imported_events, private = r.private, unsorted_groups = r.unsorted_groups, "transcript scan");
+                    tracing::info!(found = r.found, linked = r.linked, imported = r.imported_events, redacted = r.redacted_events, unsorted_groups = r.unsorted_groups, "transcript scan");
                 }
                 Err(ServiceError::Conflict(msg)) => {
                     if !disabled_logged {
@@ -865,15 +856,13 @@ mod tests {
     }
 
     #[test]
-    fn classify_order_is_private_job_cull_link_unsorted() {
+    fn classify_order_is_job_cull_link_unsorted() {
         let f = folders();
         let good = Analysis { user_msgs: 2, assistant_msgs: 2, ..Analysis::default() };
         assert_eq!(classify(&good, 5000, Some("/i/alpha"), false, &f, true), Verdict::Link(1));
         assert_eq!(classify(&good, 5000, Some("/x"), false, &f, true), Verdict::Unsorted);
         assert_eq!(classify(&good, 5000, None, false, &f, true), Verdict::Unsorted);
         assert_eq!(classify(&good, 5000, Some("/i/alpha"), true, &f, true), Verdict::Job);
-        let private = Analysis { private: true, ..Analysis::default() };
-        assert_eq!(classify(&private, 1, Some("/i/alpha"), true, &f, true), Verdict::Private);
         assert_eq!(classify(&Analysis::default(), 10, Some("/i/alpha"), false, &f, true), Verdict::Culled("empty"));
         assert_eq!(classify(&Analysis::default(), 10, Some("/i/alpha"), false, &f, false), Verdict::Link(1));
     }
@@ -893,7 +882,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = write(dir.path(), "a.jsonl", &[json!({"type": "custom-title", "customTitle": "The title"}), user("first question\nmore"), assistant("an answer"), user("second"), user("third"), user("fourth")]);
         let a = analyze(&p, "claude-code", &[]).unwrap();
-        assert_eq!((a.user_msgs, a.assistant_msgs, a.private, a.first_user_internal), (4, 1, false, false));
+        assert_eq!((a.user_msgs, a.assistant_msgs, a.first_user_internal), (4, 1, false));
         assert_eq!(a.title.as_deref(), Some("The title"));
         assert_eq!(a.first_user.len(), 3);
         let p2 = write(dir.path(), "b.jsonl", &[user("first question\nmore"), assistant("x")]);
@@ -903,12 +892,16 @@ mod tests {
     }
 
     #[test]
-    fn analyze_flags_private_substrings_and_keeps_nothing() {
+    fn analyze_redacts_first_user_and_title() {
         let dir = tempfile::tempdir().unwrap();
-        let p = write(dir.path(), "a.jsonl", &[user("harmless"), assistant("see /vault/secret/file now")]);
-        let a = analyze(&p, "claude-code", &["/vault/secret".to_string()]).unwrap();
-        assert_eq!(a, Analysis { private: true, ..Analysis::default() });
-        assert!(!analyze(&p, "claude-code", &["/vault/other".to_string()]).unwrap().private);
+        let paths = vec!["/vault/secret".to_string()];
+        let p = write(dir.path(), "a.jsonl", &[user("open /vault/secret/file please"), assistant("ok")]);
+        let a = analyze(&p, "claude-code", &paths).unwrap();
+        assert_eq!(a.first_user, vec!["open [private] please".to_string()]);
+        assert_eq!(a.title.as_deref(), Some("open [private] please"));
+        let p2 = write(dir.path(), "b.jsonl", &[json!({"type": "custom-title", "customTitle": "about /vault/secret/x"}), user("hello"), assistant("ok")]);
+        assert_eq!(analyze(&p2, "claude-code", &paths).unwrap().title.as_deref(), Some("about [private]"));
+        assert_eq!(analyze(&p, "claude-code", &[]).unwrap().first_user, vec!["open /vault/secret/file please".to_string()]);
     }
 
     #[test]
@@ -936,21 +929,28 @@ mod tests {
     #[test]
     fn imported_events_map_kinds_clip_and_name_uuids() {
         let call = EngineEvent { uuid: Some("u".into()), ts: Some(5), kind: EngineEventKind::ToolCall { id: "c".into(), name: "Bash".into(), input: json!({"command": "x".repeat(5000)}) } };
-        let (kind, role, body, uuid, ts) = imported_event(&call, &row("claude-code"), 0, 0).unwrap();
+        let ev = imported_event(&call, &row("claude-code"), 0, 0, &[]).unwrap();
+        let (kind, role, body, uuid, ts) = (ev.kind, ev.role, ev.body, ev.uuid, ev.ts);
         assert_eq!((kind, role, uuid.as_str(), ts), ("tool_call", "assistant", "u", 5));
         assert!(body["input"].as_str().unwrap().len() < 2100);
         let small = EngineEvent { uuid: Some("u".into()), ts: None, kind: EngineEventKind::ToolCall { id: "c".into(), name: "Bash".into(), input: json!({"command": "ls"}) } };
-        let (_, _, body, _, ts) = imported_event(&small, &row("claude-code"), 0, 0).unwrap();
+        let ev = imported_event(&small, &row("claude-code"), 0, 0, &[]).unwrap();
+        let (body, ts) = (ev.body, ev.ts);
         assert_eq!((body["input"]["command"].as_str(), ts), (Some("ls"), 100));
         let result = EngineEvent { uuid: Some("r".into()), ts: None, kind: EngineEventKind::ToolResult { tool_use_id: "c".into(), content: "y".repeat(5000), is_error: true } };
-        let (kind, role, body, uuid, _) = imported_event(&result, &row("pi"), 0, 0).unwrap();
+        let ev = imported_event(&result, &row("pi"), 0, 0, &[]).unwrap();
+        let (kind, role, body, uuid) = (ev.kind, ev.role, ev.body, ev.uuid);
         assert_eq!((kind, role, uuid.as_str(), body["is_error"].as_bool()), ("tool_result", "tool", "pi:s:r", Some(true)));
         assert!(body["content"].as_str().unwrap().len() < 2100);
         let bare = EngineEvent { uuid: None, ts: None, kind: EngineEventKind::UserText { text: "t".into() } };
-        assert_eq!(imported_event(&bare, &row("codex"), 42, 1).unwrap().3, "imp:7:42:1");
+        assert_eq!(imported_event(&bare, &row("codex"), 42, 1, &[]).unwrap().uuid, "imp:7:42:1");
         let usage = EngineEvent { uuid: None, ts: None, kind: EngineEventKind::Usage { model: "m".into(), input: 1, cache_write: 0, cache_read: 0, output: 1, message_id: "x".into() } };
-        assert!(imported_event(&usage, &row("pi"), 0, 0).is_none());
-        assert!(imported_event(&EngineEvent { uuid: None, ts: None, kind: EngineEventKind::Unknown { kind: "k".into() } }, &row("pi"), 0, 0).is_none());
+        assert!(imported_event(&usage, &row("pi"), 0, 0, &[]).is_none());
+        assert!(imported_event(&EngineEvent { uuid: None, ts: None, kind: EngineEventKind::Unknown { kind: "k".into() } }, &row("pi"), 0, 0, &[]).is_none());
+        let secret = vec!["/vault/x".to_string()];
+        let leaky = EngineEvent { uuid: Some("l".into()), ts: None, kind: EngineEventKind::ToolResult { tool_use_id: "c".into(), content: "see /vault/x/a".into(), is_error: false } };
+        let ev = imported_event(&leaky, &row("claude-code"), 0, 0, &secret).unwrap();
+        assert_eq!((ev.body["content"].as_str(), ev.redacted), (Some("[private]"), true));
     }
 
     #[test]

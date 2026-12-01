@@ -9,8 +9,8 @@
   topic's folder moved, so that history survives the folder migration.
 - As rom, I want empty, aborted and housekeeping sessions left out, so that the history is not
   noise.
-- As rom, I want sessions that touch private paths never read into Nier, so that private data stays
-  out of the database.
+- As rom, I want sessions that touch private paths kept but censored, so that I keep their history
+  and private data still stays out of the database.
 - As rom, I want history_search to find words said in earlier sessions, so that one search covers
   everything.
 - As an agent, I want a scan that reports what it found and what is still unsorted, so that I can
@@ -23,6 +23,13 @@
 - A session is linked by its start cwd: the longest known folder of a topic (old issue path, new
   topic path, subfolders) wins; the legacy issues folder itself links to General.
 - The private paths file must exist: without it the scan refuses to run.
+- Redaction (`services/redact.rs`, rom 2026-12-01): every text that enters the database from a
+  transcript or from a live worker is censored by byte matching on the listed paths, in both forms
+  (`~/x` and `$HOME/x`), with no model and nothing of the original kept or logged. A tool call input
+  or tool result containing a path becomes `[private]` as a whole; in user and assistant text, each
+  whitespace-delimited token containing a path becomes `[private]`; titles and `first_user` follow
+  the text rule. Redacted events still go to search, with the redacted text. Without the file the
+  live ingestion redacts nothing and logs once.
 - Only `linked` rows that Nier did not run itself (`origin = terminal`) are imported; imported
   events never appear in the live conversation.
 - A file changed in the last 10 minutes waits for the next scan.
@@ -45,12 +52,15 @@ Actor for all: the scan task (every 10 minutes in `serve`) or a person calling
 - UC-history-4 Auto-cull. Sessions with no user text or under 1 KB (`empty`), one user text and no
   assistant text (`aborted`), first user text starting `[nier-internal]` or `[cache-keepalive]`
   (`internal`) become `culled` with the reason and are not imported.
-- UC-history-5 Private. A session whose start cwd or any line contains a listed private path becomes
-  `private`: no `first_user`, no import, counted only. Failure: the private paths file is missing:
+- UC-history-5 Redaction. A session that touches a listed private path is classified and linked like
+  any other and imported with the redaction rules above; the scan report counts `redacted_events`.
+  A live Nier worker event is redacted the same way when stored, while the engine still receives the
+  raw text. A row in the old state `private` is classified again on the next scan and imported from
+  offset 0. Failure: the private paths file is missing:
   the scan answers an error and changes nothing.
 - UC-history-6 Other engines and subagents. pi sessions (first line `session` with `cwd`) and Codex
   sessions (`session_meta.payload.cwd`) link by their cwd like Claude Code ones. A subagent
-  transcript row has the parent session's state and topic; it is private when its parent is.
+  transcript row has the parent session's state and topic.
 - UC-history-7 Search versus live. The live conversation route never returns imported events;
   `GET /api/search` finds their text.
 - UC-history-8 (e2e, client step) The topic view folds "Earlier sessions"; opening one shows its

@@ -168,7 +168,7 @@ async fn cull_and_its_undo_and_the_guards() {
     let (s, _) = fx.call(&key, "POST", &format!("/api/agent/undo/{id}"), Some(json!({"dry_run": false}))).await;
     assert_eq!(s, 200);
     assert_eq!(fx.row("c-unsorted").await.state, "unsorted");
-    for s in ["c-private", "c-job"] {
+    for s in ["c-job"] {
         let r = fx.row(s).await;
         let (code, _) = fx.call(&key, "POST", &format!("/api/agent/transcripts/{}/cull", r.id), Some(json!({"reason": "x", "dry_run": false}))).await;
         assert_eq!(code, 400, "{s}");

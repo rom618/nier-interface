@@ -156,6 +156,7 @@ pub async fn attach_with(state: &AppState, ids: &[i64], topic_ref: &str, actor: 
     if dry_run {
         return Ok(out(true, None, true, "attach_session", ids, summary, plan));
     }
+    let paths = transcripts::private_forms(state)?;
     let before = Before { rows: rows.iter().map(snap).collect() };
     for r in &rows {
         detach_events(state, r).await?;
@@ -164,7 +165,7 @@ pub async fn attach_with(state: &AppState, ids: &[i64], topic_ref: &str, actor: 
     let now = now_ms();
     for id in &ids {
         if let Some(fresh) = q::get(&state.pool, *id).await? {
-            transcripts::import(state, &fresh, now).await?;
+            transcripts::import(state, &fresh, now, &paths).await?;
         }
     }
     let applied = topic_change::record_external(state, Some(topic.id), "attach_session", Some(&topic.name), &before, &summary, vec![topic.id], actor, proposal_id).await?;
