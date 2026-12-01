@@ -1391,6 +1391,27 @@ paths:
                 items:
                   $ref: '#/components/schemas/EventView'
         '404': {}
+  /api/threads/{id}/history:
+    get:
+      tags:
+      - http::history
+      operationId: history
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HistoryEntry'
+        '404': {}
   /api/threads/{id}/interrupt:
     post:
       tags:
@@ -1889,6 +1910,63 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TopicView'
+        '404': {}
+  /api/transcripts/scan:
+    post:
+      tags:
+      - http::history
+      operationId: scan
+      requestBody:
+        description: optional, dry_run defaults to true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScanIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanReport'
+        '409':
+          description: private paths file missing
+  /api/transcripts/{id}/events:
+    get:
+      tags:
+      - http::history
+      operationId: events
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: after
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      - name: limit
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventView'
         '404': {}
   /api/upkeep/culled:
     post:
