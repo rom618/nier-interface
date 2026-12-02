@@ -126,3 +126,50 @@ export async function say(page: Page, text: string) {
   await box.fill(text);
   await box.press("Enter");
 }
+
+export function textOf(l: any): string {
+  const c = l?.message?.content;
+  if (typeof c === "string") return c;
+  if (Array.isArray(c)) return c.map((x: any) => (x?.type === "text" ? x.text : "")).join("");
+  return "";
+}
+
+export function arrivalIdxs(lines: any[], word: string): number[] {
+  const out: number[] = [];
+  lines.forEach((l, i) => {
+    if (l.type === "user" && !l.isMeta && textOf(l).includes(word)) out.push(i);
+    else if (l.type === "attachment" && l.attachment?.type === "queued_command" && JSON.stringify(l.attachment.prompt ?? "").includes(word)) out.push(i);
+  });
+  return out;
+}
+
+export const turnEndIdxs = (lines: any[]): number[] => lines.flatMap((l, i) => (l.type === "system" && l.subtype === "turn_duration" ? [i] : []));
+
+export function paneInfo(name: string): { pid: string; cmd: string } {
+  const out = execFileSync("tmux", ["list-panes", "-t", name, "-F", "#{pane_pid}\t#{pane_start_command}"], { env: tmuxEnv(), encoding: "utf8" });
+  const [pid, ...rest] = out.trim().split("\t");
+  return { pid, cmd: rest.join("\t") };
+}
+
+export async function waitUntil(fn: () => boolean | Promise<boolean>, timeoutMs: number, what: string): Promise<void> {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    if (await fn()) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+export async function press(page: Page, text: string) {
+  const box = page.locator("#msgbox");
+  await box.click();
+  await box.fill(text);
+  await box.press("Enter");
+}
+
+export const SLOW = "Use the Bash tool to run exactly this command: python3 -c \"import time; time.sleep(45)\" . Then reply with just: first-done";
+
+export async function startBusy(page: Page) {
+  await press(page, SLOW);
+  await expect(page.locator('[data-act="interrupt"]')).toBeVisible({ timeout: 120000 });
+}

@@ -15,5 +15,6 @@ Gate: live specs decide whether hold ships on by default (decisions D8).
 - UC-queue-6 (live) Esc interrupt delivers the queued message right after.
 - UC-queue-7 (live) A pi topic behaves as 1 and 2.
 - UC-queue-8 (e2e) Up in an empty box takes back the queued message.
+- UC-queue-9 (live) Two queued messages keep their order and each arrives once.
 - Failure: take-back after the message was sent is 409 "already sent" (toast, text kept as a copy);
   a missed turn end is caught by the sweeper and reported.
