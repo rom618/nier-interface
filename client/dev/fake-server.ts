@@ -1304,7 +1304,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       undoers.get(id)?.();
       a.undone = Date.now();
     }
-    return json(res, 200, { applied_id: id, dry_run: dry, undone: !dry, changes: [`undo: ${a.summary}`] });
+    return json(res, 200, { applied_id: id, dry_run: dry, undone: !dry, changes: [`undo: ${a.summary}`], ...(dry ? { hint: "nothing changed yet; send dry_run false to undo" } : {}) });
   }
   if (path === "/api/agent-writes" && m === "GET") return json(res, 200, db.writes.slice().sort((a, b) => b.ts - a.ts).slice(0, Number(url.searchParams.get("limit") ?? 100)));
   if ((r = /^\/api\/sort\/proposals\/(\d+)\/(accept|refuse)$/.exec(path)) && m === "POST") {

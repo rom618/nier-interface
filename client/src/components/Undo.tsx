@@ -16,8 +16,7 @@ export function UndoControl({ id, onDone }: { id: number; onDone: () => void }) 
     setError("");
     try {
       const out = await api.undoApplied(id, true);
-      if (!out.undone && out.hint) setError(out.hint);
-      else setPlan(out.changes);
+      setPlan(out.changes);
     } catch (e) {
       setError(msg(e));
     }
