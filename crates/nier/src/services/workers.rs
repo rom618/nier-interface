@@ -16,6 +16,7 @@ use std::time::Duration;
 
 const INTERRUPT_NOTICE: &str = "[Request interrupted by user";
 const MAX_TOOL_RESULT_BYTES: usize = 20_000;
+const COMPACT_TIMEOUT_MS: i64 = 10 * 60_000;
 
 #[derive(Default)]
 pub struct InternalTracker {
@@ -152,8 +153,11 @@ pub async fn has_open_tool_call(state: &AppState, thread_id: i64) -> bool {
     state.workers.get(thread_id).is_some_and(|r| !r.status.lock().unwrap().open_tools.is_empty())
 }
 
-async fn tail_for(state: &AppState, thread_id: i64) -> ServiceResult<Vec<TailItem>> {
-    let rows = events_q::last_visible(&state.pool, thread_id, 20).await?;
+async fn tail_for(state: &AppState, thread_id: i64, after_seq: Option<i64>) -> ServiceResult<Vec<TailItem>> {
+    let rows = match after_seq {
+        Some(seq) => events_q::last_visible_after(&state.pool, thread_id, seq, 20).await?,
+        None => events_q::last_visible(&state.pool, thread_id, 20).await?,
+    };
     Ok(rows
         .into_iter()
         .filter_map(|r| {
@@ -209,16 +213,19 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
         }
         q::set_state(&state.pool, row.id, "dead").await?;
     }
-    start_worker(state, &thread, false).await
+    start_worker(state, &thread).await
 }
 
-async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow, rewound: bool) -> ServiceResult<Arc<Running>> {
+async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> ServiceResult<Arc<Running>> {
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
     let folder = std::path::PathBuf::from(&topic.folder);
     let had_previous = q::count_for_thread(&state.pool, thread.id).await? > 0;
-    let tail = tail_for(state, thread.id).await?;
+    let reset = events_q::last_reset(&state.pool, thread.id).await?;
+    let tail_after = reset.as_ref().filter(|(_, _, kind)| kind == "clear").map(|(seq, _, _)| *seq);
+    let tail = tail_for(state, thread.id, tail_after).await?;
     crate::services::slots::ensure_slot(state, topic.id).await?;
-    let handoff = if rewound { None } else { bootstrap::latest_handoff(&folder) };
+    let handoff = bootstrap::latest_handoff(&folder).filter(|h| reset.as_ref().is_none_or(|(_, ts, _)| h.modified_ms >= *ts));
+    let rewound = reset.as_ref().is_some_and(|(_, _, kind)| kind == "rewind");
     if let Some(h) = &handoff {
         let last_ts = events_q::last_visible_ts(&state.pool, thread.id).await?;
         if bootstrap::is_stale(h.modified_ms, last_ts) {
@@ -497,19 +504,69 @@ pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     state.engine.press(&running.handle, Key::CtrlB).await.map_err(|e| ServiceError::Internal(e.to_string()))
 }
 
+async fn stop_without_handoff(state: &AppState, running: &Running) {
+    running.status.lock().unwrap().stopping = true;
+    let _ = state.engine.stop(&running.handle).await;
+    mark_dead(state, running).await;
+    broadcast_state(state, running.thread_id, "cold");
+}
+
 pub async fn restart_after_rewind(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let _guard = state.workers.start_lock.lock().await;
     if let Some(running) = state.workers.get(thread_id) {
-        running.status.lock().unwrap().stopping = true;
-        let _ = state.engine.stop(&running.handle).await;
-        mark_dead(state, &running).await;
-        broadcast_state(state, thread_id, "cold");
+        stop_without_handoff(state, &running).await;
     }
     if matches!(thread.state.as_str(), "done" | "paused") {
         return Ok(());
     }
-    start_worker(state, &thread, true).await.map(|_| ())
+    start_worker(state, &thread).await.map(|_| ())
+}
+
+fn is_busy(running: &Running) -> bool {
+    let s = running.status.lock().unwrap();
+    s.working || !s.open_tools.is_empty() || s.stopping
+}
+
+pub async fn compact(state: &AppState, thread_id: i64, focus: Option<&str>) -> ServiceResult<()> {
+    topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict("no worker is running; there is nothing to compact".into()))?;
+    if running.handle.name.starts_with(crate::engine::multi::PI_PREFIX) {
+        return Err(ServiceError::Conflict("compact is only available for Claude Code workers".into()));
+    }
+    if is_busy(&running) || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
+        return Err(ServiceError::Conflict("the agent is working; run /compact when it is idle".into()));
+    }
+    {
+        let mut s = running.status.lock().unwrap();
+        if s.compacting_since.is_some() {
+            return Err(ServiceError::Conflict("the conversation is already being compacted".into()));
+        }
+        s.compacting_since = Some(now_ms());
+    }
+    let text = match focus.map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) => format!("/compact {f}"),
+        None => "/compact".to_string(),
+    };
+    if let Err(e) = state.engine.send(&running.handle, &text).await {
+        running.status.lock().unwrap().compacting_since = None;
+        return Err(ServiceError::Internal(format!("compact not sent: {e}")));
+    }
+    Ok(())
+}
+
+pub async fn clear_context(state: &AppState, thread_id: i64) -> ServiceResult<()> {
+    topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let running = state.workers.get(thread_id);
+    if running.as_ref().is_some_and(|r| is_busy(r)) || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
+        return Err(ServiceError::Conflict("the agent is working; run /clear when it is idle".into()));
+    }
+    conversation::append(state, Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "clear", "text": "Context cleared"}), internal: false, source_uuid: None, ts: None }).await?;
+    let _guard = state.workers.start_lock.lock().await;
+    if let Some(running) = state.workers.get(thread_id) {
+        stop_without_handoff(state, &running).await;
+    }
+    Ok(())
 }
 
 pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {
@@ -610,6 +667,17 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
         if stuck {
             bugs::report(state, BugKind::WorkerStuck, None, &format!("thread {} works without transcript growth", running.thread_id)).await;
             report.stuck += 1;
+        }
+        let compact_stuck = {
+            let mut s = running.status.lock().unwrap();
+            let stuck = s.compacting_since.is_some_and(|since| now - since >= COMPACT_TIMEOUT_MS);
+            if stuck {
+                s.compacting_since = None;
+            }
+            stuck
+        };
+        if compact_stuck {
+            bugs::report(state, BugKind::CompactNoBoundary, None, &format!("thread {} asked for /compact and no compact boundary came", running.thread_id)).await;
         }
         let cutoff = now - state.config.undelivered_secs * 1000;
         if events_q::count_undelivered(&state.pool, running.thread_id, cutoff).await.unwrap_or(0) > 0 {

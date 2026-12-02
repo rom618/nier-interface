@@ -136,12 +136,20 @@ async fn cost_note(state: &AppState, thread_id: i64) -> ServiceResult<String> {
     }
 }
 
-pub async fn run(state: &AppState, thread_id: i64, name: &str, _arg: Option<&str>) -> ServiceResult<CommandOut> {
+pub async fn run(state: &AppState, thread_id: i64, name: &str, arg: Option<&str>) -> ServiceResult<CommandOut> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     if is_blocked(name) {
         return Err(ServiceError::BadRequest(format!("/{name} is not available in Nier: it opens a Claude Code dialog Nier cannot show")));
     }
     match name {
+        "compact" => {
+            crate::services::workers::compact(state, thread_id, arg).await?;
+            Ok(CommandOut { done: true, note: None })
+        }
+        "clear" => {
+            crate::services::workers::clear_context(state, thread_id).await?;
+            Ok(CommandOut { done: true, note: None })
+        }
         "status" => Ok(CommandOut { done: true, note: Some(status_note(state, thread_id).await?) }),
         "cost" => Ok(CommandOut { done: true, note: Some(cost_note(state, thread_id).await?) }),
         other if is_native(other) => Err(ServiceError::BadRequest(format!("/{other} is handled by the app, not by the server"))),

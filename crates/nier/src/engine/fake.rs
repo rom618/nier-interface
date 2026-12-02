@@ -121,6 +121,10 @@ impl Engine for FakeEngine {
             let w = workers.get_mut(&handle.name).filter(|w| w.alive).ok_or_else(|| EngineError::NoWorker(handle.name.clone()))?;
             w.sent.push(text.to_string());
         }
+        if text == "/compact" || text.starts_with("/compact ") {
+            self.push(&handle.name, EngineEventKind::Compacted);
+            return Ok(());
+        }
         self.reply(&handle.name, text);
         Ok(())
     }

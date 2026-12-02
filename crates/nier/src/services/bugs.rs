@@ -21,6 +21,7 @@ pub enum BugKind {
     DbWriteFailed,
     StreamStalled,
     AgentRouteFailed,
+    CompactNoBoundary,
 }
 
 impl BugKind {
@@ -43,6 +44,7 @@ impl BugKind {
             BugKind::DbWriteFailed => "DbWriteFailed",
             BugKind::StreamStalled => "StreamStalled",
             BugKind::AgentRouteFailed => "AgentRouteFailed",
+            BugKind::CompactNoBoundary => "CompactNoBoundary",
         }
     }
 

@@ -168,6 +168,28 @@ pub async fn last_visible(pool: &Pool, thread_id: i64, limit: i64) -> Result<Vec
     visible_page(pool, thread_id, None, limit).await
 }
 
+pub async fn last_visible_after(pool: &Pool, thread_id: i64, after_seq: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
+    let mut rows: Vec<EventRow> = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND seq > ? ORDER BY seq DESC LIMIT ?"))
+        .bind(thread_id)
+        .bind(after_seq)
+        .bind(limit)
+        .fetch_all(pool)
+        .await?;
+    rows.reverse();
+    Ok(rows)
+}
+
+pub async fn last_reset(pool: &Pool, thread_id: i64) -> Result<Option<(i64, i64, String)>, DbError> {
+    sqlx::query_as(
+        "SELECT seq, ts, json_extract(body_json, '$.kind') FROM events
+         WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND kind = 'marker' AND json_extract(body_json, '$.kind') IN ('clear', 'rewind')
+         ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(thread_id)
+    .fetch_optional(pool)
+    .await
+}
+
 pub async fn last_visible_ts(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
     sqlx::query_scalar("SELECT MAX(ts) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND kind IN ('user_text', 'assistant_text')").bind(thread_id).fetch_one(pool).await
 }

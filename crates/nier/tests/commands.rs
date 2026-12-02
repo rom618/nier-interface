@@ -65,3 +65,98 @@ async fn command_route_answers_status_and_refuses_the_rest() {
     let (s, _) = env.call("POST", "/api/threads/999/command", Some(json!({"name": "status"}))).await;
     assert_eq!(s, 404);
 }
+
+fn shown(events: &[serde_json::Value]) -> Vec<String> {
+    events.iter().map(|e| format!("{}:{}", e["kind"].as_str().unwrap(), e["body"]["text"].as_str().unwrap_or(""))).collect()
+}
+
+async fn command(env: &common::Env, thread: i64, name: &str, arg: Option<&str>) -> (u16, serde_json::Value) {
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/command"), Some(json!({"name": name, "arg": arg}))).await;
+    (s.as_u16(), v)
+}
+
+#[tokio::test]
+async fn compact_while_working_is_409() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hello").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_silent(true);
+    say(&env, t, "think hard").await;
+    env.wait_events(t, 3).await;
+    let (s, v) = command(&env, t, "compact", None).await;
+    assert_eq!(s, 409);
+    assert_eq!(v["error"], "the agent is working; run /compact when it is idle");
+    assert!(!env.engine.sent("nier-1").iter().any(|m| m.starts_with("/compact")));
+    let (s, _) = command(&env, t, "clear", None).await;
+    assert_eq!(s, 409);
+}
+
+#[tokio::test]
+async fn compact_without_a_worker_is_409() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let (s, _) = command(&env, t, "compact", None).await;
+    assert_eq!(s, 409);
+    assert!(env.engine.names().is_empty());
+}
+
+#[tokio::test]
+async fn compact_when_idle_sends_it_and_the_marker_shows() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hello").await;
+    env.wait_events(t, 2).await;
+    let (s, v) = command(&env, t, "compact", Some("keep the numbers")).await;
+    assert_eq!((s, v["done"].clone()), (200, json!(true)));
+    let events = env.wait_events(t, 3).await;
+    assert_eq!(shown(&events)[2], "marker:Conversation compacted");
+    assert_eq!(events[2]["body"]["kind"], "compact");
+    assert_eq!(env.engine.sent("nier-1").last().unwrap(), "/compact keep the numbers");
+    assert!(!shown(&events).iter().any(|e| e.contains("/compact")));
+    let (s, _) = command(&env, t, "compact", None).await;
+    assert_eq!(s, 200);
+    assert_eq!(env.engine.sent("nier-1").last().unwrap(), "/compact");
+    say(&env, t, "after").await;
+    let events = env.wait_events(t, 6).await;
+    assert_eq!(shown(&events)[5], "assistant_text:echo: after");
+}
+
+#[tokio::test]
+async fn a_compact_without_a_boundary_is_reported_by_the_sweeper() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hello").await;
+    env.wait_events(t, 2).await;
+    command(&env, t, "compact", None).await;
+    env.wait_events(t, 3).await;
+    let running = env.state.workers.get(t).unwrap();
+    running.status.lock().unwrap().compacting_since = Some(nier::db::now_ms() - 11 * 60_000);
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms()).await;
+    assert_eq!(env.sink.count_of(nier::services::bugs::BugKind::CompactNoBoundary), 1);
+    assert!(running.status.lock().unwrap().compacting_since.is_none());
+}
+
+#[tokio::test]
+async fn clear_stops_without_handoff_and_the_next_worker_has_no_old_tail() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "the code word is walnut").await;
+    env.wait_events(t, 2).await;
+    let (s, v) = command(&env, t, "clear", None).await;
+    assert_eq!((s, v["done"].clone()), (200, json!(true)));
+    let events = env.events(t).await;
+    assert_eq!(shown(&events), vec!["user_text:the code word is walnut", "assistant_text:echo: the code word is walnut", "marker:Context cleared"]);
+    assert_eq!(events[2]["body"]["kind"], "clear");
+    assert_eq!(env.state.workers.len(), 0);
+    assert!(!env.engine.sent("nier-1").iter().any(|m| m.contains("handoff.")));
+    let folder = env.topic_folder("job").await;
+    assert!(nier::services::bootstrap::latest_handoff(&folder).is_none());
+    say(&env, t, "what is the code word?").await;
+    env.wait_events(t, 5).await;
+    let first = env.engine.sent("nier-2").remove(0);
+    assert!(!first.contains("walnut"), "{first}");
+    assert!(env.sink.kinds().is_empty(), "{:?}", env.sink.kinds());
+    let events = env.events(t).await;
+    assert_eq!(events.len(), 5);
+}
