@@ -3,6 +3,7 @@ pub mod agent;
 pub mod auth;
 pub mod conversation;
 pub mod health;
+pub mod held;
 pub mod topic_files;
 pub mod history;
 pub mod topic_ops;

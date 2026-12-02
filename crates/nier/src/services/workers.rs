@@ -54,6 +54,7 @@ pub struct Status {
     pub compacting_since: Option<i64>,
     pub task_calls: HashSet<String>,
     pub restart_pending: bool,
+    pub turn_open: bool,
     pub meta: Option<crate::services::live::WorkerMeta>,
     pub last_model: Option<String>,
 }
@@ -91,6 +92,7 @@ impl Running {
                 compacting_since: None,
                 task_calls: HashSet::new(),
                 restart_pending: false,
+                turn_open: false,
                 meta: None,
                 last_model: None,
             }),
@@ -365,9 +367,13 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
                 s.turn.start(now);
             }
             s.working = true;
+            s.turn_open = true;
             s.stuck_reported = false;
         }
-        EngineEventKind::AssistantText { stop_reason, .. } if stop_reason.as_deref() != Some("tool_use") => s.working = false,
+        EngineEventKind::AssistantText { stop_reason, .. } if stop_reason.as_deref() != Some("tool_use") => {
+            s.working = false;
+            s.turn_open = true;
+        }
         EngineEventKind::ToolCall { id, name, input } => {
             s.open_tools.insert(id.clone());
             if crate::services::tasks::is_task_tool(name) {
@@ -378,6 +384,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
             }
             s.turn.tool_call(id, name, input);
             s.working = true;
+            s.turn_open = true;
         }
         EngineEventKind::ToolResult { tool_use_id, content, .. } => {
             s.open_tools.remove(tool_use_id);
@@ -387,6 +394,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
                 s.bg_confirmed += 1;
             }
             s.turn.tool_result(tool_use_id, content);
+            s.turn_open = true;
         }
         EngineEventKind::Skills { list } => s.skills = list.clone(),
         EngineEventKind::Compacted => s.compacting_since = None,
@@ -491,6 +499,7 @@ fn mark_working(running: &Running) -> bool {
         s.turn.start(now);
     }
     s.working = true;
+    s.turn_open = true;
     s.last_activity = now;
     s.last_growth = now;
     s.stuck_reported = false;
@@ -532,14 +541,23 @@ pub async fn deliver_text(state: &AppState, thread_id: i64, text: &str) -> Servi
     Ok(())
 }
 
-pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<EventView> {
+pub struct Accepted {
+    pub event: EventView,
+    pub sent_text: String,
+    pub outbox: Option<Vec<crate::db::items::ItemRow>>,
+}
+
+fn validate_message(text: &str) -> ServiceResult<()> {
     if text.trim().is_empty() {
         return Err(ServiceError::BadRequest("text is empty".into()));
     }
     if text.len() > MAX_MESSAGE_BYTES {
         return Err(ServiceError::BadRequest("text is longer than 100000 bytes".into()));
     }
-    crate::services::commands::check_message(text)?;
+    crate::services::commands::check_message(text)
+}
+
+pub async fn accept_message(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<Accepted> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     match thread.state.as_str() {
         "done" => return Err(ServiceError::Conflict("thread is done".into())),
@@ -569,12 +587,33 @@ pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> Servi
             return Err(e);
         }
     };
-    crate::services::delivery::enqueue(
-        state,
-        thread_id,
-        crate::services::delivery::Job::Message { event_id: event.id, text: sent_text.unwrap_or_else(|| text.to_string()), outbox: outbox.map(|(_, rows)| rows) },
-    );
-    Ok(event)
+    Ok(Accepted { event, sent_text: sent_text.unwrap_or_else(|| text.to_string()), outbox: outbox.map(|(_, rows)| rows) })
+}
+
+pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<EventView> {
+    validate_message(text)?;
+    let accepted = accept_message(state, thread_id, text).await?;
+    crate::services::delivery::enqueue(state, thread_id, crate::services::delivery::Job::Message { event_id: accepted.event.id, text: accepted.sent_text, outbox: accepted.outbox });
+    Ok(accepted.event)
+}
+
+pub enum Posted {
+    Sent(EventView),
+    Held(i64),
+}
+
+pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: bool) -> ServiceResult<Posted> {
+    validate_message(text)?;
+    let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    if !now && !text.starts_with('!') && crate::services::held::should_hold(state, &thread).await? {
+        return Ok(Posted::Held(crate::services::held::hold(state, thread_id, text).await?));
+    }
+    Ok(Posted::Sent(send_message(state, thread_id, text).await?))
+}
+
+pub fn turn_active(running: &Running) -> bool {
+    let s = running.status.lock().unwrap();
+    s.working || s.turn_open
 }
 
 pub async fn interrupt(state: &AppState, thread_id: i64) -> ServiceResult<()> {
@@ -737,15 +776,17 @@ pub fn set_meta(state: &AppState, thread_id: i64, worker_id: i64, meta: crate::s
 }
 
 pub fn on_turn_end(state: &AppState, running: &Running) {
-    let restart = std::mem::take(&mut running.status.lock().unwrap().restart_pending);
+    let (restart, holds) = {
+        let mut s = running.status.lock().unwrap();
+        (std::mem::take(&mut s.restart_pending), crate::services::held::engine_holds(state, &running.handle.name))
+    };
     if restart {
-        let (state, thread_id) = (state.clone(), running.thread_id);
-        tokio::spawn(async move {
-            if let Err(e) = restart_resume(&state, thread_id).await {
-                tracing::warn!(error = %e, thread_id, "restart after the turn failed");
-            }
-        });
+        crate::services::delivery::enqueue(state, running.thread_id, crate::services::delivery::Job::Restart);
     }
+    if holds {
+        crate::services::delivery::enqueue(state, running.thread_id, crate::services::delivery::Job::Flush);
+    }
+    running.status.lock().unwrap().turn_open = false;
 }
 
 pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {
@@ -864,6 +905,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             report.undelivered += 1;
         }
     }
+    crate::services::held::sweep(state, now).await;
     let live = q::all_live(&state.pool).await.unwrap_or_default();
     for name in state.engine.live_names().await {
         if !live.iter().any(|w| w.tmux_name == name) {

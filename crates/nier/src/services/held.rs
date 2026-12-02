@@ -1,0 +1,87 @@
+use crate::AppState;
+use crate::db::held as q;
+use crate::db::topics::ThreadRow;
+use crate::db::{now_ms, topics as topics_q};
+use crate::error::{ServiceError, ServiceResult};
+use crate::services::bugs::{self, BugKind};
+use crate::services::conversation::EventView;
+use crate::services::stream::StreamMsg;
+use crate::services::workers;
+
+pub fn engine_of(handle_name: &str) -> &'static str {
+    if handle_name.starts_with(crate::engine::multi::PI_PREFIX) { "pi" } else { "claude-code" }
+}
+
+pub fn engine_holds(state: &AppState, handle_name: &str) -> bool {
+    state.config.hold_engines.iter().any(|e| e == engine_of(handle_name))
+}
+
+pub async fn publish(state: &AppState, thread_id: i64) {
+    match q::list(&state.pool, thread_id).await {
+        Ok(items) => state.bus.send(StreamMsg::Held { thread_id, items }),
+        Err(e) => tracing::warn!(error = %e, thread_id, "held list not published"),
+    }
+}
+
+pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<q::HeldRow>> {
+    topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    Ok(q::list(&state.pool, thread_id).await?)
+}
+
+pub async fn should_hold(state: &AppState, thread: &ThreadRow) -> ServiceResult<bool> {
+    let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
+    if !state.config.hold_engines.iter().any(|e| e == &topic.engine) {
+        return Ok(false);
+    }
+    let running_active = state.workers.get(thread.id).is_some_and(|r| workers::turn_active(&r));
+    Ok(running_active || state.lanes.busy(thread.id))
+}
+
+pub async fn hold(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<i64> {
+    let id = q::insert(&state.pool, thread_id, text, now_ms()).await?;
+    publish(state, thread_id).await;
+    Ok(id)
+}
+
+pub async fn take_back(state: &AppState, thread_id: i64, held_id: i64) -> ServiceResult<String> {
+    topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let row = q::take(&state.pool, thread_id, held_id).await?.ok_or_else(|| ServiceError::Conflict("already sent".into()))?;
+    publish(state, thread_id).await;
+    Ok(row.text)
+}
+
+pub async fn send_now(state: &AppState, thread_id: i64) -> ServiceResult<EventView> {
+    topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let rows = q::take_all(&state.pool, thread_id).await?;
+    if rows.is_empty() {
+        return Err(ServiceError::Conflict("nothing is queued".into()));
+    }
+    let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
+    let sent = workers::send_message(state, thread_id, &text).await;
+    if sent.is_err() {
+        for r in &rows {
+            q::insert(&state.pool, thread_id, &r.text, r.created).await?;
+        }
+    }
+    publish(state, thread_id).await;
+    sent
+}
+
+pub async fn sweep(state: &AppState, now: i64) -> usize {
+    let cutoff = now - state.config.held_flush_secs * 1000;
+    let threads = q::threads_older_than(&state.pool, cutoff).await.unwrap_or_default();
+    let mut flushed = 0;
+    for thread_id in threads {
+        let working = state.workers.get(thread_id).is_some_and(|r| r.status.lock().unwrap().working);
+        if working {
+            continue;
+        }
+        bugs::report(state, BugKind::HeldFlushedLate, None, &format!("held messages of thread {thread_id} waited over {} s without a turn end", state.config.held_flush_secs)).await;
+        if let Some(r) = state.workers.get(thread_id) {
+            r.status.lock().unwrap().turn_open = false;
+        }
+        crate::services::delivery::flush(state, thread_id).await;
+        flushed += 1;
+    }
+    flushed
+}

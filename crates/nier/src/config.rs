@@ -42,6 +42,8 @@ pub struct Config {
     pub warm_wait_secs: u64,
     pub sort_model: String,
     pub sort_weekly: bool,
+    pub hold_engines: Vec<String>,
+    pub held_flush_secs: i64,
 }
 
 fn home() -> PathBuf {
@@ -100,6 +102,8 @@ impl Config {
             aether_url: std::env::var("NIER_AETHER_URL").unwrap_or_else(|_| "https://aether.wuling.dev".into()),
             aether_key_path: env_path("NIER_AETHER_KEY", || home.join(".config/aether/key")),
             warm_wait_secs: 90,
+            hold_engines: std::env::var("NIER_HOLD_ENGINES").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
+            held_flush_secs: 120,
             sort_weekly: std::env::var("NIER_SORT_WEEKLY").is_ok_and(|v| v == "1"),
             sort_model: std::env::var("NIER_SORT_MODEL").unwrap_or_else(|_| "opus".into()),
             todo_owner: std::env::var("NIER_TODO_OWNER").ok().filter(|v| !v.is_empty()).or_else(|| std::env::var("USER").ok().filter(|v| !v.is_empty())).unwrap_or_else(|| "rom".into()),
@@ -121,6 +125,7 @@ impl Config {
         c.mirrors_file = dir.join("mirrors.json");
         c.claude_json_path = dir.join("claude.json");
         c.workers_dir = dir.join("workers");
+        c.hold_engines = Vec::new();
         c.dsn_path = dir.join("ciel-dsn");
         c.docs_repos = vec![dir.join("docs")];
         c.docs_pull = false;

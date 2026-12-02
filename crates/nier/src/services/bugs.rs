@@ -23,6 +23,7 @@ pub enum BugKind {
     AgentRouteFailed,
     CompactNoBoundary,
     DeliveryFailed,
+    HeldFlushedLate,
 }
 
 impl BugKind {
@@ -47,6 +48,7 @@ impl BugKind {
             BugKind::AgentRouteFailed => "AgentRouteFailed",
             BugKind::CompactNoBoundary => "CompactNoBoundary",
             BugKind::DeliveryFailed => "DeliveryFailed",
+            BugKind::HeldFlushedLate => "HeldFlushedLate",
         }
     }
 

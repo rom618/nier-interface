@@ -33,17 +33,24 @@ pub async fn search(State(state): State<AppState>, Query(q): Query<SearchQuery>)
 #[derive(serde::Deserialize, utoipa::ToSchema)]
 pub struct MessageIn {
     pub text: String,
+    #[serde(default)]
+    pub now: Option<bool>,
 }
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub struct MessageOut {
-    pub event_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_id: Option<i64>,
 }
 
 #[utoipa::path(post, path = "/api/threads/{id}/messages", params(("id" = i64, Path)), request_body = MessageIn, responses((status = 200, body = MessageOut), (status = 400, description = "empty, over 100000 bytes, or a Nier or blocked slash command"), (status = 404), (status = 409, description = "thread done or paused")))]
 pub async fn post_message(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<MessageIn>) -> ServiceResult<Json<MessageOut>> {
-    let event = crate::services::workers::send_message(&state, id, &body.text).await?;
-    Ok(Json(MessageOut { event_id: event.id }))
+    Ok(Json(match crate::services::workers::post_message(&state, id, &body.text, body.now.unwrap_or(false)).await? {
+        crate::services::workers::Posted::Sent(e) => MessageOut { event_id: Some(e.id), held_id: None },
+        crate::services::workers::Posted::Held(h) => MessageOut { event_id: None, held_id: Some(h) },
+    }))
 }
 
 #[utoipa::path(post, path = "/api/threads/{id}/messages/{event_id}/retry", params(("id" = i64, Path), ("event_id" = i64, Path)), responses((status = 200, description = "{queued}"), (status = 404), (status = 409, description = "only a message that failed can be retried")))]

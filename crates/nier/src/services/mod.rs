@@ -11,6 +11,7 @@ pub mod commands;
 pub mod conversation;
 pub mod delivery;
 pub mod health;
+pub mod held;
 pub mod topic_change;
 pub mod transcript_change;
 pub mod topic_ops;

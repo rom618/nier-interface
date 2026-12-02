@@ -12,15 +12,33 @@ use tokio::sync::mpsc;
 
 pub enum Job {
     Message { event_id: i64, text: String, outbox: Option<Vec<ItemRow>> },
+    Flush,
+    Restart,
 }
 
 #[derive(Default)]
 pub struct Lanes {
     senders: Mutex<HashMap<i64, mpsc::UnboundedSender<Job>>>,
     claimed: Mutex<HashSet<i64>>,
+    pending: Mutex<HashMap<i64, usize>>,
 }
 
 impl Lanes {
+    pub fn busy(&self, thread_id: i64) -> bool {
+        self.pending.lock().unwrap().get(&thread_id).is_some_and(|n| *n > 0)
+    }
+
+    fn started(&self, thread_id: i64) {
+        *self.pending.lock().unwrap().entry(thread_id).or_insert(0) += 1;
+    }
+
+    fn finished(&self, thread_id: i64) {
+        let mut map = self.pending.lock().unwrap();
+        if let Some(n) = map.get_mut(&thread_id) {
+            *n = n.saturating_sub(1);
+        }
+    }
+
     pub fn claim_free(&self, rows: Vec<ItemRow>) -> Vec<ItemRow> {
         let mut set = self.claimed.lock().unwrap();
         let free: Vec<ItemRow> = rows.into_iter().filter(|r| !set.contains(&r.id)).collect();
@@ -37,6 +55,9 @@ impl Lanes {
 }
 
 pub fn enqueue(state: &AppState, thread_id: i64, job: Job) {
+    if matches!(job, Job::Message { .. }) {
+        state.lanes.started(thread_id);
+    }
     let mut senders = state.lanes.senders.lock().unwrap();
     let tx = senders.entry(thread_id).or_insert_with(|| {
         let (tx, rx) = mpsc::unbounded_channel();
@@ -49,13 +70,26 @@ pub fn enqueue(state: &AppState, thread_id: i64, job: Job) {
 async fn run_lane(state: AppState, thread_id: i64, mut rx: mpsc::UnboundedReceiver<Job>) {
     while let Some(job) = rx.recv().await {
         match job {
-            Job::Message { event_id, text, outbox } => deliver_message(&state, thread_id, event_id, &text, outbox).await,
+            Job::Message { event_id, text, outbox } => {
+                let delivered = deliver_message(&state, thread_id, event_id, &text, outbox).await;
+                state.lanes.finished(thread_id);
+                if !delivered {
+                    flush(&state, thread_id).await;
+                }
+            }
+            Job::Flush => flush(&state, thread_id).await,
+            Job::Restart => {
+                if let Err(e) = crate::services::workers::restart_resume(&state, thread_id).await {
+                    tracing::warn!(error = %e, thread_id, "restart after the turn failed");
+                }
+            }
         }
     }
 }
 
-async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: &str, outbox: Option<Vec<ItemRow>>) {
+async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: &str, outbox: Option<Vec<ItemRow>>) -> bool {
     let result = crate::services::workers::deliver_text(state, thread_id, text).await;
+    let ok = result.is_ok();
     match result {
         Ok(()) => {
             publish(state, thread_id, event_id, "delivered", None).await;
@@ -74,6 +108,38 @@ async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: 
     }
     if let Some(rows) = &outbox {
         state.lanes.release(rows);
+    }
+    ok
+}
+
+pub async fn flush(state: &AppState, thread_id: i64) {
+    if state.workers.get(thread_id).is_some_and(|r| crate::services::workers::turn_active(&r)) {
+        return;
+    }
+    let rows = match crate::db::held::take_all(&state.pool, thread_id).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            bugs::report(state, BugKind::DbWriteFailed, None, &format!("held messages not read: {e}")).await;
+            return;
+        }
+    };
+    if rows.is_empty() {
+        return;
+    }
+    crate::services::held::publish(state, thread_id).await;
+    let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
+    match crate::services::workers::accept_message(state, thread_id, &text).await {
+        Ok(accepted) => {
+            let event_id = accepted.event.id;
+            deliver_message(state, thread_id, event_id, &accepted.sent_text, accepted.outbox).await;
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, thread_id, "held messages could not be delivered");
+            for r in &rows {
+                let _ = crate::db::held::insert(&state.pool, thread_id, &r.text, r.created).await;
+            }
+            crate::services::held::publish(state, thread_id).await;
+        }
     }
 }
 

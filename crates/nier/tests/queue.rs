@@ -1,0 +1,198 @@
+mod common;
+use nier::engine::EngineEventKind;
+use nier::services::bugs::BugKind;
+use serde_json::json;
+
+async fn holding_env() -> common::Env {
+    common::env_with(|c| c.hold_engines = vec!["claude-code".into()]).await
+}
+
+async fn busy_thread(env: &common::Env) -> (i64, String) {
+    let thread = env.new_thread("job").await;
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    env.settle(thread).await;
+    let name = env.engine.names()[0].clone();
+    env.engine.push(&name, EngineEventKind::ToolCall { id: "t1".into(), name: "Bash".into(), input: json!({"command": "sleep 5"}) });
+    env.wait_events(thread, 3).await;
+    (thread, name)
+}
+
+async fn say(env: &common::Env, thread: i64, text: &str, now: Option<bool>) -> serde_json::Value {
+    let mut body = json!({"text": text});
+    if let Some(n) = now {
+        body["now"] = json!(n);
+    }
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/messages"), Some(body)).await;
+    assert_eq!(s, 200, "{v}");
+    v
+}
+
+fn end_turn(env: &common::Env, name: &str) {
+    env.engine.push(name, EngineEventKind::ToolResult { tool_use_id: "t1".into(), content: "done".into(), is_error: false });
+    env.engine.push(name, EngineEventKind::AssistantText { text: "finished".into(), message_id: None, stop_reason: Some("end_turn".into()) });
+    env.engine.push(name, EngineEventKind::TurnEnd);
+}
+
+async fn held(env: &common::Env, thread: i64) -> Vec<serde_json::Value> {
+    let (s, v) = env.call("GET", &format!("/api/threads/{thread}/held"), None).await;
+    assert_eq!(s, 200);
+    v.as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn a_message_during_a_turn_is_held_not_pasted() {
+    let env = holding_env().await;
+    let (thread, name) = busy_thread(&env).await;
+    let pasted = env.engine.sent(&name).len();
+    let out = say(&env, thread, "second thing", None).await;
+    assert!(out["held_id"].as_i64().is_some() && out.get("event_id").is_none(), "{out}");
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert_eq!(env.engine.sent(&name).len(), pasted);
+    assert_eq!(held(&env, thread).await.iter().map(|h| h["text"].as_str().unwrap()).collect::<Vec<_>>(), ["second thing"]);
+    assert!(env.events(thread).await.iter().all(|e| e["body"]["text"] != "second thing"));
+    let (_, snap) = env.call("GET", "/api/workers", None).await;
+    assert_eq!(snap[thread.to_string()]["hold"], true);
+}
+
+#[tokio::test]
+async fn turn_end_sends_held_messages_as_one() {
+    let env = holding_env().await;
+    let (thread, name) = busy_thread(&env).await;
+    let pasted = env.engine.sent(&name).len();
+    say(&env, thread, "first", None).await;
+    say(&env, thread, "second", None).await;
+    assert_eq!(held(&env, thread).await.len(), 2);
+    end_turn(&env, &name);
+    let sent = env.wait_sent(&name, pasted + 1).await;
+    assert_eq!(sent[pasted], "first\n\nsecond");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(env.engine.sent(&name).len(), pasted + 1);
+    assert!(held(&env, thread).await.is_empty());
+    let users: Vec<String> = env.events(thread).await.iter().filter(|e| e["kind"] == "user_text").map(|e| e["body"]["text"].as_str().unwrap().to_string()).collect();
+    assert_eq!(users, ["hi", "first\n\nsecond"]);
+}
+
+#[tokio::test]
+async fn take_back_returns_the_text_and_sends_nothing() {
+    let env = holding_env().await;
+    let (thread, name) = busy_thread(&env).await;
+    let pasted = env.engine.sent(&name).len();
+    let id = say(&env, thread, "oops", None).await["held_id"].as_i64().unwrap();
+    let (s, v) = env.call("DELETE", &format!("/api/threads/{thread}/held/{id}"), None).await;
+    assert_eq!((s.as_u16(), v["text"].as_str()), (200, Some("oops")));
+    end_turn(&env, &name);
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    assert_eq!(env.engine.sent(&name).len(), pasted);
+    assert!(env.events(thread).await.iter().all(|e| e["body"]["text"] != "oops"));
+}
+
+#[tokio::test]
+async fn take_back_after_send_is_409() {
+    let env = holding_env().await;
+    let (thread, name) = busy_thread(&env).await;
+    let pasted = env.engine.sent(&name).len();
+    let id = say(&env, thread, "late", None).await["held_id"].as_i64().unwrap();
+    end_turn(&env, &name);
+    env.wait_sent(&name, pasted + 1).await;
+    let (s, v) = env.call("DELETE", &format!("/api/threads/{thread}/held/{id}"), None).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("already sent")));
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/held/send"), None).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("nothing is queued")));
+}
+
+#[tokio::test]
+async fn send_now_pastes_during_the_turn() {
+    let env = holding_env().await;
+    let (thread, name) = busy_thread(&env).await;
+    let pasted = env.engine.sent(&name).len();
+    let out = say(&env, thread, "right away", Some(true)).await;
+    assert!(out["event_id"].as_i64().is_some() && out.get("held_id").is_none());
+    assert_eq!(env.wait_sent(&name, pasted + 1).await[pasted], "right away");
+}
+
+#[tokio::test]
+async fn held_send_pastes_everything_held_at_once_during_the_turn() {
+    let env = holding_env().await;
+    let (thread, name) = busy_thread(&env).await;
+    let pasted = env.engine.sent(&name).len();
+    say(&env, thread, "one", None).await;
+    say(&env, thread, "two", None).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/held/send"), None).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["event_id"].as_i64().is_some());
+    assert_eq!(env.wait_sent(&name, pasted + 1).await[pasted], "one\n\ntwo");
+    assert!(held(&env, thread).await.is_empty());
+}
+
+#[tokio::test]
+async fn interrupt_sends_held() {
+    let env = holding_env().await;
+    let (thread, name) = busy_thread(&env).await;
+    let pasted = env.engine.sent(&name).len();
+    say(&env, thread, "after the esc", None).await;
+    env.engine.push(&name, EngineEventKind::UserText { text: "[Request interrupted by user for tool use]".into() });
+    assert_eq!(env.wait_sent(&name, pasted + 1).await[pasted], "after the esc");
+}
+
+#[tokio::test]
+async fn engines_not_listed_never_hold() {
+    let env = common::env().await;
+    let (thread, name) = busy_thread(&env).await;
+    let pasted = env.engine.sent(&name).len();
+    let out = say(&env, thread, "straight", None).await;
+    assert!(out["event_id"].as_i64().is_some());
+    env.wait_sent(&name, pasted + 1).await;
+    let (_, snap) = env.call("GET", "/api/workers", None).await;
+    assert_eq!(snap[thread.to_string()]["hold"], false);
+}
+
+#[tokio::test]
+async fn shell_commands_are_never_held() {
+    let env = holding_env().await;
+    let (thread, name) = busy_thread(&env).await;
+    let pasted = env.engine.sent(&name).len();
+    assert!(say(&env, thread, "!ls", None).await["event_id"].as_i64().is_some());
+    env.wait_sent(&name, pasted + 1).await;
+}
+
+#[tokio::test]
+async fn missed_turn_end_is_caught_by_the_sweeper_and_reported() {
+    let env = common::env_with(|c| {
+        c.hold_engines = vec!["claude-code".into()];
+        c.held_flush_secs = 1;
+    })
+    .await;
+    let (thread, name) = busy_thread(&env).await;
+    let pasted = env.engine.sent(&name).len();
+    say(&env, thread, "stuck behind a missed end", None).await;
+    env.engine.push(&name, EngineEventKind::ToolResult { tool_use_id: "t1".into(), content: "done".into(), is_error: false });
+    env.engine.push(&name, EngineEventKind::AssistantText { text: "finished".into(), message_id: None, stop_reason: Some("end_turn".into()) });
+    env.wait_events(thread, 5).await;
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms()).await;
+    assert_eq!(held(&env, thread).await.len(), 1);
+    assert_eq!(env.sink.count_of(BugKind::HeldFlushedLate), 0);
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 2000).await;
+    assert_eq!(env.wait_sent(&name, pasted + 1).await[pasted], "stuck behind a missed end");
+    assert_eq!(env.sink.count_of(BugKind::HeldFlushedLate), 1);
+    assert!(held(&env, thread).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_message_behind_one_still_being_delivered_is_held_in_order() {
+    let env = holding_env().await;
+    env.engine.set_start_delay(std::time::Duration::from_millis(400));
+    let thread = env.new_thread("job").await;
+    say(&env, thread, "first", None).await;
+    let out = say(&env, thread, "second", None).await;
+    assert!(out["held_id"].as_i64().is_some(), "{out}");
+    let name = loop {
+        if let Some(n) = env.engine.names().first() {
+            break n.clone();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    let sent = env.wait_sent(&name, 3).await;
+    assert!(sent[1].ends_with("first") || sent[1] == "first", "{sent:?}");
+    assert_eq!(sent[2], "second");
+}

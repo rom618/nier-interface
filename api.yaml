@@ -1474,6 +1474,69 @@ paths:
                 items:
                   $ref: '#/components/schemas/EventView'
         '404': {}
+  /api/threads/{id}/held:
+    get:
+      tags:
+      - http::held
+      operationId: list
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HeldRow'
+        '404': {}
+  /api/threads/{id}/held/send:
+    post:
+      tags:
+      - http::held
+      operationId: send
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: '{event_id}: every held message goes now as one message'
+        '404': {}
+        '409':
+          description: nothing is queued
+  /api/threads/{id}/held/{held_id}:
+    delete:
+      tags:
+      - http::held
+      operationId: take_back
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: held_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: '{text}: the message is taken back and was never sent'
+        '404': {}
+        '409':
+          description: already sent
   /api/threads/{id}/history:
     get:
       tags:
@@ -3033,6 +3096,21 @@ components:
         workers:
           type: integer
           minimum: 0
+    HeldRow:
+      type: object
+      required:
+      - id
+      - text
+      - created
+      properties:
+        created:
+          type: integer
+          format: int64
+        id:
+          type: integer
+          format: int64
+        text:
+          type: string
     HistoryEntry:
       type: object
       required:
@@ -3324,15 +3402,24 @@ components:
       required:
       - text
       properties:
+        now:
+          type:
+          - boolean
+          - 'null'
         text:
           type: string
     MessageOut:
       type: object
-      required:
-      - event_id
       properties:
         event_id:
-          type: integer
+          type:
+          - integer
+          - 'null'
+          format: int64
+        held_id:
+          type:
+          - integer
+          - 'null'
           format: int64
     ModeIn:
       type: object
@@ -4080,6 +4167,23 @@ components:
       - type: object
         required:
         - thread_id
+        - items
+        - type
+        properties:
+          items:
+            type: array
+            items:
+              $ref: '#/components/schemas/HeldRow'
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - held
+      - type: object
+        required:
+        - thread_id
         - tasks
         - type
         properties:
@@ -4565,7 +4669,10 @@ components:
       - state
       - turn
       - meta
+      - hold
       properties:
+        hold:
+          type: boolean
         meta:
           $ref: '#/components/schemas/WorkerMeta'
         state:

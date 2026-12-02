@@ -16,6 +16,7 @@ pub enum StreamMsg {
     Slots { slots: Vec<Option<i64>>, pinned: Vec<bool> },
     Delivery { thread_id: i64, event_id: i64, state: String, error: Option<String> },
     WorkerMeta { thread_id: i64, meta: crate::services::live::WorkerMeta },
+    Held { thread_id: i64, items: Vec<crate::db::held::HeldRow> },
     Tasks { thread_id: i64, tasks: Vec<crate::services::tasks::TaskLine> },
 }
 
@@ -32,6 +33,7 @@ impl StreamMsg {
             StreamMsg::Subagents { .. } => "subagents",
             StreamMsg::Delivery { .. } => "delivery",
             StreamMsg::Tasks { .. } => "tasks",
+            StreamMsg::Held { .. } => "held",
             StreamMsg::WorkerMeta { .. } => "worker_meta",
         }
     }
