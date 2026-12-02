@@ -233,7 +233,11 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
             Some(tx) => {
                 let allow = permission_allow.unwrap_or(false);
                 let message = (!allow).then(|| a.text.clone().unwrap_or_else(|| "The user refused in the Nier interface.".into()));
-                let updated_permissions = if allow && a.choice.as_deref() == Some(ALLOW_ALWAYS) { always_rules(&payload) } else { Vec::new() };
+                let always = allow && a.choice.as_deref() == Some(ALLOW_ALWAYS);
+                let updated_permissions = if always { always_rules(&payload) } else { Vec::new() };
+                if always && let Err(e) = remember_rules(state, row.thread_id, &payload).await {
+                    tracing::warn!(error = %e, pending_id = id, "allow always rules were not saved for the topic");
+                }
                 let sent = tx.send(Decision { allow, message, updated_permissions, updated_input: None }).is_ok();
                 if sent && allow && let Some(note) = a.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
                     let text = format!("Comment on the permission you just got: {note}");
@@ -263,6 +267,11 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
     };
     crate::services::items::close_for_pending(state, id, &line).await?;
     Ok(AnswerOut { answered: true, delivered })
+}
+
+async fn remember_rules(state: &AppState, thread_id: i64, payload: &Value) -> ServiceResult<()> {
+    let thread = crate::db::topics::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    crate::services::perm_rules::record(state, thread.topic_id, &always_rule_strings(payload)).await
 }
 
 pub const ALLOW_ALWAYS: &str = "allow_always";

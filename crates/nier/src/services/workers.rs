@@ -298,6 +298,7 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
         settings_dir: state.config.workers_dir.join(worker_id.to_string()),
         bootstrap: text,
         extra_dirs: vec![scratch],
+        allow_rules: crate::services::perm_rules::allow_list(state, topic.id).await?,
         resume: resume.map(|session| crate::engine::Resume { session }),
     };
     let handle = match state.engine.start(spec).await {

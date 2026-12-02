@@ -188,3 +188,59 @@ async fn snapshot_has_an_estimate_before_the_first_status() {
     assert_eq!(meta["ctx_size"], 1_000_000);
     assert_eq!(meta["ctx_used"], 0);
 }
+
+async fn allowed_always(env: &common::Env, thread: i64, command: &str) {
+    let worker_id: i64 = sqlx::query_scalar("SELECT id FROM workers WHERE thread_id = ? ORDER BY id DESC LIMIT 1").bind(thread).fetch_one(&env.state.pool).await.unwrap();
+    let state = env.state.clone();
+    let payload = json!({"tool_name": "Bash", "tool_input": {"command": command}, "permission_suggestions": [{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": format!("{command}:*")}], "behavior": "allow", "destination": "localSettings"}]});
+    let held = tokio::spawn(async move { nier::services::pending::hold_permission(&state, thread, worker_id, payload).await.unwrap() });
+    let mut id = 0;
+    for _ in 0..200 {
+        let (_, list) = env.call("GET", "/api/items", None).await;
+        if let Some(i) = list.as_array().and_then(|l| l.first()) {
+            id = i["id"].as_i64().unwrap();
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let (s, _) = env.call("POST", &format!("/api/items/{id}/answer"), Some(json!({"choice": "allow_always"}))).await;
+    assert_eq!(s, 200);
+    assert!(held.await.unwrap().allow);
+}
+
+#[tokio::test]
+async fn allow_always_rules_reach_the_next_worker_settings() {
+    let env = common::env().await;
+    let (topic, thread) = warm_topic(&env).await;
+    allowed_always(&env, thread, "cargo test").await;
+    let (s, v) = env.call("GET", &format!("/api/topics/{topic}/permissions"), None).await;
+    assert_eq!((s.as_u16(), v["mode"].as_str()), (200, Some("auto")));
+    assert_eq!(v["rules"][0]["rule"], "Bash(cargo test:*)");
+    allowed_always(&env, thread, "cargo test").await;
+    let (_, v) = env.call("GET", &format!("/api/topics/{topic}/permissions"), None).await;
+    assert_eq!(v["rules"].as_array().unwrap().len(), 1, "the same rule is stored once");
+    env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"effort": "high"}))).await;
+    wait_worker(&env, "nier-2").await;
+    assert_eq!(env.engine.spec("nier-2").unwrap().allow_rules, vec!["Bash(cargo test:*)".to_string()]);
+}
+
+#[tokio::test]
+async fn removing_a_rule_restarts_an_idle_worker() {
+    let env = common::env().await;
+    let (topic, thread) = warm_topic(&env).await;
+    allowed_always(&env, thread, "make").await;
+    let (_, v) = env.call("GET", &format!("/api/topics/{topic}/permissions"), None).await;
+    let rule_id = v["rules"][0]["id"].as_i64().unwrap();
+    let (s, _) = env.call("DELETE", &format!("/api/topics/{topic}/permissions/{}", rule_id + 99), None).await;
+    assert_eq!(s, 404);
+    let (s, v) = env.call("DELETE", &format!("/api/topics/{topic}/permissions/{rule_id}"), None).await;
+    assert_eq!((s.as_u16(), v["removed"].as_bool(), v["applies"].as_str()), (200, Some(true), Some("now")));
+    wait_worker(&env, "nier-2").await;
+    let spec = env.engine.spec("nier-2").unwrap();
+    assert!(spec.allow_rules.is_empty());
+    assert_eq!(spec.resume.unwrap().session, "session-nier-1");
+    let (_, v) = env.call("GET", &format!("/api/topics/{topic}/permissions"), None).await;
+    assert!(v["rules"].as_array().unwrap().is_empty());
+    let (s, _) = env.call("GET", "/api/topics/9999/permissions", None).await;
+    assert_eq!(s, 404);
+}

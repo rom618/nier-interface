@@ -13,6 +13,7 @@ pub mod upkeep;
 pub mod dev;
 pub mod items;
 pub mod pending;
+pub mod perm_rules;
 pub mod slots;
 pub mod subagents;
 pub mod tasks;

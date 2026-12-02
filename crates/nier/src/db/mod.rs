@@ -5,6 +5,7 @@ pub mod held;
 pub mod items;
 pub mod migrate;
 pub mod pending;
+pub mod perm_rules;
 pub mod slots;
 pub mod sort;
 pub mod sessions;

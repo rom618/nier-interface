@@ -21,6 +21,7 @@ pub mod items;
 pub mod live;
 pub mod migrate;
 pub mod pending;
+pub mod perm_rules;
 pub mod proposals;
 pub mod redact;
 pub mod retention;

@@ -54,13 +54,15 @@ pub struct ClaudeCodeEngine {
     workers: Mutex<HashMap<String, Arc<WorkerRt>>>,
 }
 
-pub fn settings_json(nier_exe: &Path, cwd: &Path) -> String {
+pub fn settings_json(nier_exe: &Path, cwd: &Path, extra_allow: &[String]) -> String {
     let quoted = tmux::shell_quote(&nier_exe.to_string_lossy());
     let command = format!("{quoted} hook permission");
     let status = format!("{quoted} hook status");
     let handoffs = format!("/{}/handoffs/**", cwd.to_string_lossy());
+    let mut allow = vec![format!("Write({handoffs})"), format!("Edit({handoffs})")];
+    allow.extend(extra_allow.iter().cloned());
     json!({
-        "permissions": {"allow": [format!("Write({handoffs})"), format!("Edit({handoffs})")]},
+        "permissions": {"allow": allow},
         "hooks": {"PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 86400}]}]},
         "statusLine": {"type": "command", "command": status}
     })
@@ -215,7 +217,7 @@ impl Engine for ClaudeCodeEngine {
         std::fs::create_dir_all(&spec.settings_dir).map_err(|e| EngineError::Failed(format!("settings dir: {e}")))?;
         let settings = spec.settings_dir.join("settings.json");
         let mcp = spec.settings_dir.join("mcp.json");
-        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd)).map_err(|e| EngineError::Failed(e.to_string()))?;
+        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &spec.allow_rules)).map_err(|e| EngineError::Failed(e.to_string()))?;
         std::fs::write(&mcp, mcp_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
         let dir = project_dir(&self.cfg.projects_dir, &spec.cwd);
         if let Some(resume) = &spec.resume {
@@ -339,7 +341,7 @@ mod tests {
     use super::*;
 
     fn spec(extra: Vec<PathBuf>) -> WorkerSpec {
-        WorkerSpec { effort: None, name: "nier-1".into(), cwd: "/t/topic".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/t/w".into(), bootstrap: None, extra_dirs: extra, resume: None }
+        WorkerSpec { effort: None, name: "nier-1".into(), cwd: "/t/topic".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/t/w".into(), bootstrap: None, extra_dirs: extra, allow_rules: vec![], resume: None }
     }
 
     fn cfg() -> AdapterConfig {
@@ -353,6 +355,15 @@ mod tests {
             cmd,
             ["claude", "--settings", "/t/w/s.json", "--mcp-config", "/t/w/m.json", "--model", "m", "--permission-mode", "auto", "--add-dir", "/t/scratch/7"]
         );
+    }
+
+    #[test]
+    fn settings_json_has_extra_allow_rules() {
+        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &["Bash(ls:*)".into(), "WebFetch(domain:docs.rs)".into()])).unwrap();
+        let allow: Vec<&str> = v["permissions"]["allow"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
+        assert_eq!(allow, ["Write(//t/topic/handoffs/**)", "Edit(//t/topic/handoffs/**)", "Bash(ls:*)", "WebFetch(domain:docs.rs)"]);
+        let plain: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[])).unwrap();
+        assert_eq!(plain["permissions"]["allow"].as_array().unwrap().len(), 2);
     }
 
     #[test]

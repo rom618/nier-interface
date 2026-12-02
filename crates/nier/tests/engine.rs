@@ -27,6 +27,7 @@ fn spec(dir: &std::path::Path, bootstrap: Option<&str>) -> WorkerSpec {
         settings_dir: dir.join("w7"),
         bootstrap: bootstrap.map(String::from),
         extra_dirs: vec![dir.join("scratch")],
+        allow_rules: vec![],
         resume: None,
     }
 }
