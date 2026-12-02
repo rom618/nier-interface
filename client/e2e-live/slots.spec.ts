@@ -38,9 +38,8 @@ test("UC-slots-1: Ctrl+digit places the open topic in that slot and pins it", as
     await page.keyboard.press("Control+Digit3");
     await expect.poll(async () => (await slotsNow())[2]).toBe(a.topicId);
     await expect(page.locator('.slot[data-i="2"]')).toHaveAttribute("data-topic", a.name);
-    const view = (await api("GET", "/api/slots")).json;
-    expect(view.pinned[2]).toBe(true);
-    expect(view.slots[8]).toBe(b.topicId);
+    await expect.poll(async () => (await api("GET", "/api/slots")).json.pinned[2]).toBe(true);
+    expect((await slotsNow())[8]).toBe(b.topicId);
     await shot(page, "UC-slots-1");
   } finally {
     await cleanup(a.topicId, b.topicId);
