@@ -979,6 +979,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       addEvent(Number(b.thread_id), "assistant_text", { text: String(b.text) }, "assistant");
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/reply") {
+      const t = Number(b.thread_id);
+      setWorker(t, "working");
+      addEvent(t, "assistant_text", { text: String(b.text ?? "a reply") }, "assistant");
+      setWorker(t, "warm");
+      return json(res, 200, { ok: true });
+    }
     if (path === "/dev/start-turn") {
       startTurn();
       return json(res, 200, { ok: true });
@@ -1503,6 +1510,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const list = FILES[Number(r[1])] ?? ["README.md", "docs/topic.md"];
     return json(res, 200, list.filter((f) => f.toLowerCase().includes(q)));
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/read$/.exec(path)) && m === "POST") {
+    const w = db.workers[Number(r[1])];
+    if (w) w.turn = false;
+    return json(res, 200, { read_seq: 0 });
   }
   if ((r = /^\/api\/threads\/(\d+)\/interrupt$/.exec(path)) && m === "POST") {
     if (Number(r[1]) === WORKING_THREAD && db.turn.running) {

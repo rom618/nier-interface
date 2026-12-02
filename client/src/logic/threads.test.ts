@@ -20,11 +20,9 @@ describe("thread state derivation", () => {
     const t = [topic([th(1)])];
     expect(deriveStates(t, [], {}, {})).toBe(t);
   });
-  it("a worker leaving working gives the user the turn, a new message takes it back", () => {
-    let turn = workerTurnUpdate("working", "warm", {}, 7);
-    expect(turn[7]).toBe(true);
-    turn = workerTurnUpdate("warm", "working", turn, 7);
-    expect(turn[7]).toBe(false);
+  it("a worker leaving working does not guess the unread mark (the server knows the read position); a new turn clears it", () => {
+    expect(workerTurnUpdate("working", "warm", {}, 7)[7]).toBeUndefined();
+    expect(workerTurnUpdate("warm", "working", { 7: true }, 7)[7]).toBe(false);
   });
   it("groups topics by state", () => {
     expect(groupOf(topic([th(1, "paused")]), [])).toBe("paused");

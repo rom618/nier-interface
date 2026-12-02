@@ -704,3 +704,25 @@ async fn a_lost_bootstrap_turn_end_does_not_block_the_message_forever() {
     let (_, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hello"}))).await;
     env.wait_delivery(t, v["event_id"].as_i64().unwrap(), "delivered").await;
 }
+
+#[tokio::test]
+async fn a_reply_is_unread_until_the_thread_is_marked_read_and_stays_read() {
+    let env = common::env().await;
+    let t = env.new_thread("readme").await;
+    say(&env, t, "hello").await;
+    env.wait_events(t, 2).await;
+    let (_, snap) = env.call("GET", "/api/workers", None).await;
+    assert_eq!(snap[t.to_string()]["turn"], true);
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/read"), Some(serde_json::json!({}))).await;
+    assert_eq!(s, 200, "{v}");
+    let (_, snap) = env.call("GET", "/api/workers", None).await;
+    assert_eq!(snap[t.to_string()]["turn"], false);
+    let (_, v) = env.call("POST", &format!("/api/threads/{t}/read"), Some(serde_json::json!({"seq": 0}))).await;
+    assert!(v["read_seq"].as_i64().unwrap() > 0);
+    say(&env, t, "again").await;
+    env.wait_events(t, 4).await;
+    let (_, snap) = env.call("GET", "/api/workers", None).await;
+    assert_eq!(snap[t.to_string()]["turn"], true);
+    let (s, _) = env.call("POST", "/api/threads/999/read", Some(serde_json::json!({}))).await;
+    assert_eq!(s, 404);
+}

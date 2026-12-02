@@ -259,6 +259,28 @@ pub async fn withdraw(pool: &Pool, thread_id: i64, id: i64) -> Result<(), DbErro
     tx.commit().await
 }
 
+pub async fn unread_reply(pool: &Pool, thread_id: i64) -> Result<bool, DbError> {
+    let last: Option<(String, i64)> = sqlx::query_as("SELECT kind, seq FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND kind IN ('user_text', 'assistant_text') ORDER BY seq DESC LIMIT 1")
+        .bind(thread_id)
+        .fetch_optional(pool)
+        .await?;
+    let Some((kind, seq)) = last else { return Ok(false) };
+    if kind != "assistant_text" {
+        return Ok(false);
+    }
+    let read: i64 = sqlx::query_scalar("SELECT read_seq FROM threads WHERE id = ?").bind(thread_id).fetch_optional(pool).await?.unwrap_or(0);
+    Ok(seq > read)
+}
+
+pub async fn mark_read(pool: &Pool, thread_id: i64, seq: Option<i64>) -> Result<i64, DbError> {
+    sqlx::query_scalar("UPDATE threads SET read_seq = MAX(read_seq, COALESCE(?2, (SELECT COALESCE(MAX(seq), 0) FROM events WHERE thread_id = ?1))) WHERE id = ?1 RETURNING read_seq")
+        .bind(thread_id)
+        .bind(seq)
+        .fetch_optional(pool)
+        .await
+        .map(|v| v.unwrap_or(0))
+}
+
 pub async fn last_text_kind(pool: &Pool, thread_id: i64) -> Result<Option<String>, DbError> {
     sqlx::query_scalar("SELECT kind FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND kind IN ('user_text', 'assistant_text') ORDER BY seq DESC LIMIT 1").bind(thread_id).fetch_optional(pool).await
 }

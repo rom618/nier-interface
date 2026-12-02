@@ -43,6 +43,11 @@ pub struct RewindOut {
     pub text: String,
 }
 
+pub async fn mark_read(state: &AppState, thread_id: i64, seq: Option<i64>) -> ServiceResult<i64> {
+    topics::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    Ok(q::mark_read(&state.pool, thread_id, seq).await?)
+}
+
 pub async fn rewind(state: &AppState, thread_id: i64, event_id: i64, dry_run: bool) -> ServiceResult<RewindOut> {
     topics::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let target = q::live_user_text(&state.pool, thread_id, event_id).await?.ok_or(ServiceError::NotFound)?;

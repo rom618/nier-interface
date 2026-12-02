@@ -326,4 +326,5 @@ export const listApplied = (limit = 100) => request<AppliedView[]>("GET", `/api/
 
 export const undoApplied = (id: number, dry_run: boolean) => request<UndoOut>("POST", `/api/sort/applied/${id}/undo`, { dry_run });
 
+export const markRead = (thread: number, seq?: number) => request<{ read_seq: number }>("POST", `/api/threads/${thread}/read`, seq === undefined ? {} : { seq });
 export const listAgentWrites = (limit = 100) => request<WriteRow[]>("GET", `/api/agent-writes?limit=${limit}`);

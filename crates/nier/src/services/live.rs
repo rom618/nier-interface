@@ -96,7 +96,7 @@ pub async fn snapshot(state: &AppState) -> ServiceResult<BTreeMap<i64, WorkerSna
             (s.working, s.stopping)
         };
         let label = if stopping { "stopping" } else if working { "working" } else { "warm" };
-        let turn = events_q::last_text_kind(&state.pool, running.thread_id).await?.as_deref() == Some("assistant_text");
+        let turn = events_q::unread_reply(&state.pool, running.thread_id).await?;
         let meta = meta_of(state, &running).await;
         out.insert(running.thread_id, WorkerSnapshot { state: label.into(), turn, meta, hold: crate::services::held::engine_holds(state, &running.handle.name) });
     }

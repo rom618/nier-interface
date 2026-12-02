@@ -83,6 +83,23 @@ async function loadItems(): Promise<Item[]> {
   }
 }
 
+async function refreshTurn(thread: number) {
+  try {
+    const snap = await api.getWorkers();
+    const w = snap[thread];
+    set((s) => ({ turn: { ...s.turn, [thread]: !!w?.turn && thread !== s.current } }));
+  } catch {
+    return;
+  }
+}
+
+export function markCurrentRead() {
+  const t = getState().current;
+  if (t === null) return;
+  set((s) => ({ turn: { ...s.turn, [t]: false } }));
+  void api.markRead(t).catch(() => undefined);
+}
+
 async function loadWorkers() {
   try {
     const snap = await api.getWorkers();
@@ -92,7 +109,7 @@ async function loadWorkers() {
     const hold: Record<number, boolean> = {};
     for (const [id, w] of Object.entries(snap)) {
       workers[Number(id)] = w.state;
-      turn[Number(id)] = w.turn;
+      turn[Number(id)] = w.turn && Number(id) !== getState().current;
       hold[Number(id)] = !!w.hold;
       if (w.meta) meta[Number(id)] = w.meta;
     }
@@ -238,6 +255,7 @@ export async function openThread(id: number) {
   const f = findThread(getState().topics, id);
   if (!f) return;
   saveLocal("nier-thread", String(id));
+  void api.markRead(id).catch(() => undefined);
   set((s) => ({
     turn: { ...s.turn, [id]: false },
     current: id,
@@ -400,13 +418,20 @@ export function handleStream(m: StreamMessage) {
     case "slots":
       applySlots(m.data);
       break;
-    case "worker":
+    case "worker": {
+      const t = m.data.thread_id;
+      const ended = getState().workers[t] === "working" && m.data.state !== "working";
       set((s) => ({
-        workers: { ...s.workers, [m.data.thread_id]: m.data.state },
-        turn: workerTurnUpdate(s.workers[m.data.thread_id], m.data.state, s.turn, m.data.thread_id),
+        workers: { ...s.workers, [t]: m.data.state },
+        turn: workerTurnUpdate(s.workers[t], m.data.state, s.turn, t),
       }));
+      if (ended) {
+        if (t === getState().current && document.hasFocus()) void api.markRead(t).catch(() => undefined);
+        else void refreshTurn(t);
+      }
       if (m.data.state === "warm" && m.data.thread_id === getState().current) loadCommands(m.data.thread_id);
       break;
+    }
   }
 }
 

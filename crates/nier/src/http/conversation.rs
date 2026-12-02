@@ -102,6 +102,17 @@ pub async fn background(State(state): State<AppState>, Path(id): Path<i64>) -> S
     Ok(Json(serde_json::json!({"backgrounded": true})))
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct ReadIn {
+    pub seq: Option<i64>,
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/read", params(("id" = i64, Path)), request_body = ReadIn, responses((status = 200, description = "{read_seq}: the thread is read up to this event seq (never moves back); no seq marks everything read"), (status = 404)))]
+pub async fn read(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<ReadIn>) -> ServiceResult<Json<serde_json::Value>> {
+    let seq = crate::services::conversation::mark_read(&state, id, body.seq).await?;
+    Ok(Json(serde_json::json!({"read_seq": seq})))
+}
+
 #[utoipa::path(post, path = "/api/threads/{id}/interrupt", params(("id" = i64, Path)), responses((status = 200), (status = 409, description = "no worker running")))]
 pub async fn interrupt(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<serde_json::Value>> {
     crate::services::workers::interrupt(&state, id).await?;

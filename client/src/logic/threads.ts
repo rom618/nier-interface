@@ -111,7 +111,6 @@ export function workerTurnUpdate(
   turn: Record<number, boolean>,
   thread: number,
 ): Record<number, boolean> {
-  if (prev === "working" && next !== "working") return { ...turn, [thread]: true };
-  if (next === "working" && turn[thread]) return { ...turn, [thread]: false };
+  if (prev !== "working" && next === "working" && turn[thread]) return { ...turn, [thread]: false };
   return turn;
 }

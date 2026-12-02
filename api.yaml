@@ -1944,6 +1944,28 @@ paths:
         '404': {}
         '409':
           description: tool running
+  /api/threads/{id}/read:
+    post:
+      tags:
+      - http::conversation
+      operationId: read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReadIn'
+        required: true
+      responses:
+        '200':
+          description: '{read_seq}: the thread is read up to this event seq (never moves back); no seq marks everything read'
+        '404': {}
   /api/threads/{id}/resume:
     post:
       tags:
@@ -4145,6 +4167,14 @@ components:
             - integer
             - 'null'
             format: int64
+    ReadIn:
+      type: object
+      properties:
+        seq:
+          type:
+          - integer
+          - 'null'
+          format: int64
     RefreshOut:
       type: object
       required:

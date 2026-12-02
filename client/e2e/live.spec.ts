@@ -26,12 +26,36 @@ test.describe("live agent", () => {
     await openTopic(page, "nier");
     await expect(page.locator("#bgLine")).toBeVisible({ timeout: 8000 });
     await expect(page.locator("#bgLine")).toContainText("in background");
-    const running = await page.locator("#bgLine .bgl").textContent();
     await page.locator("#bgLine").click();
     await expect(page.locator("#agbody .agr").first()).toBeVisible();
-    const n = Number(running?.match(/\d+/)?.[0] ?? "0");
-    await expect(page.locator("#agChip span").last()).toHaveText(String(n));
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const line = document.querySelector("#bgLine .bgl")?.textContent ?? "0";
+          const chip = [...document.querySelectorAll("#agChip span")].pop()?.textContent ?? "";
+          return (line.match(/\d+/)?.[0] ?? "0") === chip;
+        }),
+      )
+      .toBe(true);
     await expect(page.locator("#agcol .agdone")).not.toHaveAttribute("open", "");
+  });
+
+  test("UC-read-1: a read conversation stays read after a reload, a new reply elsewhere marks it again", async ({ page }) => {
+    await start(page);
+    const slot = page.locator(".slot[data-topic='camille']");
+    await expect(slot).toHaveAttribute("aria-label", /your turn/);
+    await openTopic(page, "camille");
+    await openTopic(page, "aether");
+    await expect(slot).not.toHaveAttribute("aria-label", /your turn/);
+    await page.reload();
+    await page.waitForSelector(".slot");
+    await expect(slot).toHaveAttribute("aria-label", /idle/);
+    await post(page, "/dev/reply", { thread_id: 9 });
+    await expect(slot).toHaveAttribute("aria-label", /your turn/);
+    await openTopic(page, "camille");
+    await post(page, "/dev/reply", { thread_id: 9 });
+    await openTopic(page, "aether");
+    await expect(slot).toHaveAttribute("aria-label", /idle/);
   });
 
   test("a new blocking item in another topic reaches the rail and the slot mark", async ({ page }) => {

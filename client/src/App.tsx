@@ -17,7 +17,7 @@ import { Triage } from "./components/Triage";
 import { UsageStrip } from "./components/UsageMeter";
 import { useMobile } from "./components/Primitives";
 import { installKeyboard } from "./keyboard";
-import { init, loadTheme, setRail, stopStream } from "./store/actions";
+import { init, loadTheme, markCurrentRead, setRail, stopStream } from "./store/actions";
 import { set, useStore } from "./store/store";
 
 export function App() {
@@ -33,8 +33,10 @@ export function App() {
     loadTheme();
     void init();
     const off = installKeyboard();
+    window.addEventListener("focus", markCurrentRead);
     return () => {
       off();
+      window.removeEventListener("focus", markCurrentRead);
       stopStream();
     };
   }, []);
