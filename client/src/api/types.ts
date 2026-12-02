@@ -106,7 +106,8 @@ export type EventKind =
   | "chip"
   | "system"
   | "flow"
-  | "results";
+  | "results"
+  | "marker";
 
 export interface UserTextBody {
   text: string;
@@ -135,6 +136,10 @@ export interface ChipBody {
 export interface SystemBody {
   text: string;
 }
+export interface MarkerBody {
+  kind: string;
+  text: string;
+}
 export interface ResultsBody {
   text: string;
   items: { id: number; line: string }[];
@@ -157,6 +162,7 @@ export interface EventBodies {
   system: SystemBody;
   flow: FlowBody;
   results: ResultsBody;
+  marker: MarkerBody;
 }
 
 export type ConversationEvent = {
@@ -170,6 +176,17 @@ export type ConversationEvent = {
     body: EventBodies[K];
   };
 }[EventKind];
+
+export interface CommandView {
+  name: string;
+  desc: string;
+  kind: "nier" | "skill";
+  client: boolean;
+}
+export interface CommandOut {
+  done: boolean;
+  note?: string | null;
+}
 
 export interface SendMessageIn {
   text: string;

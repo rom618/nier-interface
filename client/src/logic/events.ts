@@ -14,6 +14,7 @@ export type Block =
   | { type: "chip"; key: string; text: string; link?: string }
   | { type: "results"; key: string; lines: string[] }
   | { type: "system"; key: string; text: string }
+  | { type: "marker"; key: string; kind: string; text: string }
   | { type: "flow"; key: string; itemId: number; line: string; state: "sent" | "pending"; fail: boolean; log: string[] };
 
 export function dayLabel(ts: number, now: number): string {
@@ -102,6 +103,10 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
       case "system":
         closeAgent();
         out.push({ type: "system", key: `e${e.id}`, text: e.body.text });
+        break;
+      case "marker":
+        closeAgent();
+        out.push({ type: "marker", key: `e${e.id}`, kind: e.body.kind, text: e.body.text });
         break;
       case "flow":
         closeAgent();

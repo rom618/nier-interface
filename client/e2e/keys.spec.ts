@@ -27,6 +27,7 @@ test.describe("keyboard", () => {
     await page.keyboard.press("Control+Shift+Digit5");
     await expect(page.locator('.slot[data-i="14"]')).toHaveAttribute("data-topic", "camille");
     await expect(page.locator('.slot[data-i="4"]')).not.toHaveAttribute("data-topic", /.+/);
+    await expect.poll(async () => ((await (await page.request.get("/api/slots")).json()) as { pinned: boolean[] }).pinned[14]).toBe(true);
     await page.keyboard.press("Control+Digit1");
     await expect(page.locator('.slot[data-i="0"]')).toHaveAttribute("data-topic", "camille");
     await expect(page.locator('.slot[data-i="14"]')).toHaveAttribute("data-topic", "roberta");

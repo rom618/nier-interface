@@ -63,6 +63,12 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
 - `src/api/`: `client.ts` (routes of `api.yaml`), `stream.ts` (SSE over fetch, reconnect),
   `adapt.ts` (wire shapes to the client model), `pending-routes.ts` (only routes the plan names
   that `api.yaml` still lacks: agent task list).
+- Slash commands: the menu is `GET /api/threads/{id}/commands` (`store.commands`, reloaded on thread
+  open and when the worker turns warm), never a static list. `logic/commands.ts` routes a typed command:
+  client entries (agents, help, rewind, resume, tasks, context, permissions) run locally, server natives
+  (compact, clear, status, cost) go to `POST /api/threads/{id}/command` and show the note as a system
+  line, everything else (skills, unknown) is sent as text. `marker` events (compact, clear, rewind) draw
+  as a centered divider.
 - `src/logic/`: pure, unit-tested rules (keys, slot assignment, prompt form, batching outbox,
   event grouping, triage, thread state derivation, topic list, files, history paging, markdown
   notes, sort proposals and undo, backend address).

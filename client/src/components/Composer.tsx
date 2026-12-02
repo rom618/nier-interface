@@ -3,6 +3,7 @@ import { ApiError, listFiles, uploadFile } from "../api/client";
 import { attachmentName, insertAt, mentionText } from "../logic/attach";
 import { fitHeight } from "../logic/autosize";
 import { drafts } from "../logic/drafts";
+import { menuFor } from "../logic/commands";
 import { userMessages } from "../logic/events";
 import { cycleMode, openAgents, sendComposer, toast } from "../store/actions";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
@@ -10,20 +11,6 @@ import { set, useStore } from "../store/store";
 import { IconSend } from "./Icon";
 import { Outbox } from "./Rail";
 import { Prompt, usePrompt } from "./Prompt";
-
-const SLASH: [string, string][] = [
-  ["agents", "Browse sub-agents and background tasks"],
-  ["permissions", "Set the permission mode: default, accept edits, plan, auto"],
-  ["model", "Switch model"],
-  ["compact", "Summarize the conversation to free context"],
-  ["clear", "Start a fresh conversation"],
-  ["rewind", "Go back to an earlier message"],
-  ["resume", "Resume an earlier conversation"],
-  ["memory", "Edit memory files"],
-  ["status", "Show engine, model and usage"],
-  ["cost", "Show points spent in this topic"],
-  ["help", "Show all shortcuts"],
-];
 
 interface Ac {
   type: "slash" | "file";
@@ -36,6 +23,7 @@ export function Composer() {
   const cur = useCurrent();
   const events = useStore((s) => (s.current === null ? undefined : s.events[s.current]));
   const shell = useStore((s) => s.shell);
+  const commands = useStore((s) => (s.current === null ? undefined : s.commands[s.current]));
   const detail = useStore((s) => s.detail);
   const agents = useCurrentAgents();
   const { items: blockers } = usePrompt();
@@ -93,8 +81,7 @@ export function Composer() {
 
   const updateAc = (v: string, caret: number) => {
     if (!shell && /^\/\S*$/.test(v)) {
-      const q = v.slice(1).toLowerCase();
-      const items = SLASH.filter((s) => s[0].startsWith(q)).map((s) => ["/" + s[0], s[1]] as [string, string]);
+      const items = menuFor(v.slice(1), commands ?? []).map((c) => ["/" + c.name, c.desc] as [string, string]);
       setAc(items.length ? { type: "slash", items, sel: 0, from: 0 } : null);
       return;
     }

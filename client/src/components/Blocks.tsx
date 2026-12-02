@@ -127,6 +127,12 @@ export function Blocks({ blocks, detail, waiting }: { blocks: Block[]; detail: b
                 {b.text}
               </div>
             );
+          case "marker":
+            return (
+              <div className="marker" data-kind={b.kind} key={b.key}>
+                <span>{b.text}</span>
+              </div>
+            );
           case "flow":
             return <FlowBlock key={b.key} block={b} />;
         }

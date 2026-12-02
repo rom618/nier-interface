@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type {
   Activity,
+  CommandView,
   WorkerState,
   ConversationEvent,
   HistoryEntry,
@@ -41,6 +42,7 @@ export interface State {
   itemNote: Record<number, string>;
   pinned: boolean[];
   subagents: Record<number, SubAgent[]>;
+  commands: Record<number, CommandView[]>;
   current: number | null;
   lastThread: Record<number, number>;
   picks: Picks;
@@ -88,6 +90,7 @@ const initial: State = {
   itemNote: {},
   pinned: normalizePinned([]),
   subagents: {},
+  commands: {},
   current: null,
   lastThread: {},
   picks: {},

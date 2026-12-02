@@ -13,6 +13,7 @@ export async function start(page: Page, opts: { clearStorage?: boolean } = {}) {
   await page.goto("/");
   await expect(page.locator(".slot[data-topic]").first()).toBeVisible();
   await expect(page.locator("#crumb")).toContainText("roberta");
+  await expect.poll(async () => ((await (await page.request.get("/dev/clients")).json()) as { count: number }).count).toBeGreaterThan(0);
 }
 
 export async function openTopic(page: Page, name: string) {

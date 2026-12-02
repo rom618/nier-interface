@@ -659,6 +659,31 @@ setInterval(() => {
   }
 }, 500);
 
+const FAKE_NIER_COMMANDS: [string, string, boolean][] = [
+  ["compact", "Summarize the conversation to free context", false],
+  ["clear", "Start a fresh conversation", false],
+  ["status", "Show engine, model and usage", false],
+  ["cost", "Show points spent in this topic", false],
+  ["agents", "Browse sub-agents and background tasks", true],
+  ["help", "Show all shortcuts", true],
+  ["rewind", "Go back to an earlier message", true],
+  ["resume", "Resume an earlier conversation", true],
+  ["tasks", "Show the agent's checklist", true],
+  ["context", "Show how full the context is", true],
+  ["permissions", "Set the permission mode: default, accept edits, plan, auto", true],
+];
+const FAKE_SKILLS: [string, string][] = [
+  ["ciel", "Review and close Ciel issues"],
+  ["camille", "Clean up the media library"],
+  ["config", "Change device config"],
+];
+const FAKE_BLOCKED = ["memory", "settings", "hooks", "mcp", "login", "doctor"];
+
+function slashName(text: string): string | null {
+  const m = /^\/([a-z0-9:_-]+)(\s|$)/.exec(text);
+  return m ? m[1] : null;
+}
+
 function reply(threadId: number, text: string, shell: boolean) {
   const f = findThread(threadId);
   if (!f) return;
@@ -739,6 +764,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return;
   }
 
+  if (path === "/dev/clients") return json(res, 200, { count: clients.size });
   if (path.startsWith("/dev/")) {
     const b = await body(req);
     if (path === "/dev/reset") {
@@ -801,6 +827,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (f.thread.state !== "active") return json(res, 409, { error: "thread done or paused" });
     const b = await body(req);
     const text = String(b.text ?? "");
+    const slash = slashName(text);
+    if (slash && FAKE_NIER_COMMANDS.some((c) => c[0] === slash)) return json(res, 400, { error: `/${slash} is a Nier command` });
+    if (slash && FAKE_BLOCKED.includes(slash)) return json(res, 400, { error: `/${slash} is not available in Nier: it opens a Claude Code dialog Nier cannot show` });
     const queued = id === WORKING_THREAD && db.turn.running;
     const shell = text.startsWith("!");
     const ev = addEvent(id, "user_text", { text: shell ? text.slice(1) : text, shell, queued }, "user");
@@ -1069,6 +1098,32 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, 200, undefined);
     }
     return json(res, 409, { error: "no worker running" });
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/commands$/.exec(path)) && m === "GET") {
+    if (!findThread(Number(r[1]))) return json(res, 404, { error: "no such thread" });
+    return json(res, 200, [
+      ...FAKE_NIER_COMMANDS.map(([name, desc, client]) => ({ name, desc, kind: "nier", client })),
+      ...FAKE_SKILLS.map(([name, desc]) => ({ name, desc, kind: "skill", client: false })),
+    ]);
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/command$/.exec(path)) && m === "POST") {
+    const id = Number(r[1]);
+    const f = findThread(id);
+    if (!f) return json(res, 404, { error: "no such thread" });
+    const b = await body(req);
+    const name = String(b.name ?? "");
+    if (FAKE_BLOCKED.includes(name) || !FAKE_NIER_COMMANDS.some((c) => c[0] === name)) return json(res, 400, { error: `/${name} is not available in Nier` });
+    if ((name === "compact" || name === "clear") && id === WORKING_THREAD && db.turn.running) return json(res, 409, { error: "the agent is working; run it when it is idle" });
+    if (name === "compact") {
+      addEvent(id, "marker", { kind: "compact", text: "Conversation compacted" }, "system");
+      return json(res, 200, { done: true });
+    }
+    if (name === "clear") {
+      addEvent(id, "marker", { kind: "clear", text: "Context cleared" }, "system");
+      return json(res, 200, { done: true });
+    }
+    if (name === "cost") return json(res, 200, { done: true, note: "This topic cost 12 points" });
+    return json(res, 200, { done: true, note: `Engine ${f.topic.engine}, model opus, permission mode ${f.topic.perm_mode}` });
   }
   if ((r = /^\/api\/threads\/(\d+)\/background$/.exec(path)) && m === "POST") {
     if (!findThread(Number(r[1]))) return json(res, 404, { error: "no such thread" });

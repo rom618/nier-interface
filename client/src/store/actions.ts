@@ -14,6 +14,7 @@ import type {
   Thread,
   Topic,
 } from "../api/types";
+import { routeFor } from "../logic/commands";
 import { mergeEvent } from "../logic/events";
 import {
   type Pick,
@@ -159,9 +160,17 @@ async function loadThread(id: number, force = false) {
     .threadHistory(id)
     .then((h) => set((st) => ({ history: { ...st.history, [id]: h } })))
     .catch(() => undefined);
+  loadCommands(id);
   api
     .listSubAgents(id)
     .then((agents) => set((st) => ({ subagents: { ...st.subagents, [id]: agents } })))
+    .catch(() => undefined);
+}
+
+function loadCommands(id: number) {
+  api
+    .getCommands(id)
+    .then((list) => set((st) => ({ commands: { ...st.commands, [id]: list } })))
     .catch(() => undefined);
 }
 
@@ -316,6 +325,7 @@ export function handleStream(m: StreamMessage) {
         workers: { ...s.workers, [m.data.thread_id]: m.data.state },
         turn: workerTurnUpdate(s.workers[m.data.thread_id], m.data.state, s.turn, m.data.thread_id),
       }));
+      if (m.data.state === "warm" && m.data.thread_id === getState().current) loadCommands(m.data.thread_id);
       break;
   }
 }
@@ -373,7 +383,21 @@ export async function sendComposer(text: string, shell: boolean): Promise<boolea
 
 async function runSlash(v: string, thread: number): Promise<boolean> {
   const [cmd, ...rest] = v.slice(1).split(/\s+/);
-  const arg = rest.join(" ").trim().toLowerCase();
+  const rawArg = rest.join(" ").trim();
+  const arg = rawArg.toLowerCase();
+  const route = routeFor(cmd, getState().commands[thread] ?? []);
+  if (route === "server") return runServerCommand(thread, cmd, rawArg);
+  if (cmd === "context") return runServerCommand(thread, "status", "");
+  if (cmd === "resume") {
+    const h = document.getElementById("history");
+    h?.setAttribute("open", "");
+    h?.scrollIntoView({ block: "center" });
+    return true;
+  }
+  if (cmd === "tasks") {
+    set({ modal: "tasks" });
+    return true;
+  }
   if (cmd === "agents") {
     openAgents();
     return true;
@@ -409,6 +433,17 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
     return false;
   }
   return true;
+}
+
+async function runServerCommand(thread: number, name: string, arg: string): Promise<boolean> {
+  try {
+    const out = await api.runCommand(thread, name, arg);
+    if (out.note) localEvent(thread, "system", { text: out.note }, "system");
+    return true;
+  } catch (e) {
+    toast(`/${name} failed: ${fail(e)}`);
+    return false;
+  }
 }
 
 async function applyMode(thread: number, mode: PermMode) {

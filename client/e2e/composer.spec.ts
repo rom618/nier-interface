@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openTopic, start } from "./helpers";
+import { openTopic, sendMessage, start } from "./helpers";
 
 test.describe("composer", () => {
   test("UC-nier-7: a draft stays with its conversation when you switch and come back", async ({ page }) => {
@@ -104,5 +104,41 @@ test.describe("composer", () => {
     await expect(last.locator("ul li")).toHaveCount(2);
     await expect(last.locator("ol li")).toHaveCount(2);
     await expect(last.locator("table td")).toHaveCount(2);
+  });
+
+  test("UC-commands-5: the menu lists skills from the server and never /memory", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.pressSequentially("/");
+    const menu = page.locator("#ac");
+    await expect(menu).toContainText("/compact");
+    await expect(menu).toContainText("/ciel");
+    await expect(menu).not.toContainText("/memory");
+    await box.pressSequentially("mem");
+    await expect(menu).toHaveCount(0);
+  });
+
+  test("UC-commands-1: /compact adds a divider marker and shows no raw command", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    await sendMessage(page, "/compact keep the numbers");
+    await expect(page.locator(".marker").last()).toHaveText("Conversation compacted");
+    await expect(page.locator(".bubble").filter({ hasText: "/compact" })).toHaveCount(0);
+  });
+
+  test("UC-commands-3: a blocked command typed in full is refused with its reason", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    await sendMessage(page, "/memory");
+    await expect(page.locator("#toastT")).toContainText("not available in Nier");
+  });
+
+  test("UC-commands-4: a skill goes to the agent as a message", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    await sendMessage(page, "/ciel check issues");
+    await expect(page.locator(".msg.user .bubble").last()).toHaveText("/ciel check issues");
   });
 });

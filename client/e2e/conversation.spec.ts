@@ -50,7 +50,7 @@ test.describe("conversation", () => {
     await start(page);
     await openTopic(page, "camille");
     await sendMessage(page, "/status");
-    await expect(page.locator(".sysline").last()).toContainText("/status done");
+    await expect(page.locator(".sysline").last()).toContainText("Engine claude-code");
     await sendMessage(page, "!ls");
     await expect(page.locator(".bubble.sh").last()).toHaveText("! ls");
     await expect(page.locator(".sysline").last()).toContainText("ran in shell");

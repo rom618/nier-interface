@@ -102,6 +102,8 @@ export function adaptEvent(raw: RawEvent): ConversationEvent | null {
       return { ...base, kind: "chip", role: "system", body: { text: str(b.text) } };
     case "notice":
       return { ...base, kind: "system", role: "system", body: { text: str(b.text) } };
+    case "marker":
+      return { ...base, kind: "marker", role: "system", body: { kind: str(b.kind), text: str(b.text) } };
     case "results":
       return {
         ...base,

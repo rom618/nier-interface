@@ -2,6 +2,8 @@ import { normalizeBase } from "../logic/base";
 import { isRunTopic } from "../logic/topics";
 import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
 import type {
+  CommandOut,
+  CommandView,
   AcceptAllLine,
   AppliedView,
   ConversationEvent,
@@ -159,6 +161,11 @@ export const resumeThread = threadAction("resume");
 export const doneThread = threadAction("done");
 
 export const interruptThread = (thread: number) => request<void>("POST", `/api/threads/${thread}/interrupt`);
+
+export const getCommands = (thread: number) => request<CommandView[]>("GET", `/api/threads/${thread}/commands`);
+
+export const runCommand = (thread: number, name: string, arg?: string) =>
+  request<CommandOut>("POST", `/api/threads/${thread}/command`, arg ? { name, arg } : { name });
 
 export const backgroundThread = (thread: number) =>
   request<{ backgrounded: boolean }>("POST", `/api/threads/${thread}/background`);
