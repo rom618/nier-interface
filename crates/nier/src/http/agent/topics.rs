@@ -121,6 +121,25 @@ pub async fn move_under(State(state): State<AppState>, WriteKey(key): WriteKey, 
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+pub struct MoveThreadIn {
+    pub to: String,
+    #[serde(default = "yes")]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/api/agent/threads/{id}/move", tag = "agent", operation_id = "agent_threads_move", params(("id" = i64, Path)), request_body = MoveThreadIn, responses((status = 200, body = ChangeOut), (status = 404), (status = 409, description = "the thread works or waits for an answer, is the only thread of its topic, or is already there")))]
+pub async fn move_thread(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<MoveThreadIn>) -> Result<Json<Value>, AgentError> {
+    write(&state, &key, "POST /api/agent/threads/{id}/move", body.dry_run, async {
+        let to = agent::resolve_topic(&state, &body.to).await?;
+        let out: ChangeOut = crate::services::topic_ops::move_thread(&state, id, to.id, &actor(&key), body.dry_run).await?;
+        let summary = format!("move_thread {id}: {}", out.summary);
+        done(&out, summary, out.id)
+    })
+    .await
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct InfoIn {
     pub goal: Option<String>,
     pub notes: Option<String>,

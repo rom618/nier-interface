@@ -29,6 +29,7 @@ pub struct ItemRow {
     pub log_path: Option<String>,
     pub closed_line: Option<String>,
     pub closed_fail: bool,
+    pub result_json: Option<String>,
     pub created: i64,
     pub updated: i64,
 }
@@ -37,7 +38,7 @@ macro_rules! item_select {
     ($tail:literal) => {
         concat!(
             "SELECT id, kind, text, short, topic_id, thread_id, blocking, state, choice, note, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, \
-             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, created, updated FROM items ",
+             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, created, updated FROM items ",
             $tail
         )
     };
@@ -132,6 +133,11 @@ pub async fn undo(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
 pub async fn close(pool: &Pool, id: i64, line: &str, fail: bool, now: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE items SET state = 'closed', closed_line = ?, closed_fail = ?, updated = ? WHERE id = ? AND state IN ('open', 'selected')").bind(line).bind(fail).bind(now).bind(id).execute(pool).await?;
     Ok(())
+}
+
+pub async fn close_with_result(pool: &Pool, id: i64, line: &str, result_json: &str, now: i64) -> Result<bool, DbError> {
+    let r = sqlx::query("UPDATE items SET state = 'closed', closed_line = ?, closed_fail = 0, result_json = ?, updated = ? WHERE id = ? AND state = 'open'").bind(line).bind(result_json).bind(now).bind(id).execute(pool).await?;
+    Ok(r.rows_affected() == 1)
 }
 
 pub async fn dismiss(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {

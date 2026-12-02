@@ -359,6 +359,33 @@ paths:
                 items:
                   $ref: '#/components/schemas/EventView'
         '404': {}
+  /api/agent/threads/{id}/move:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_move
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveThreadIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '404': {}
+        '409':
+          description: the thread works or waits for an answer, is the only thread of its topic, or is already there
   /api/agent/todo/import:
     post:
       tags:
@@ -923,6 +950,26 @@ paths:
                 $ref: '#/components/schemas/ItemView'
         '404': {}
         '409': {}
+  /api/items/{id}/preview:
+    get:
+      tags:
+      - http::items
+      operationId: preview
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: '{summary}: what accepting the proposal will do; nothing is written'
+        '400':
+          description: not a proposal, or the proposal cannot be applied as it stands
+        '404': {}
+        '409':
+          description: a topic name is taken, or a worker is busy
   /api/items/{id}/run:
     post:
       tags:
@@ -1676,6 +1723,34 @@ paths:
         '404': {}
         '409':
           description: worker busy
+  /api/threads/{id}/move:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: move_thread
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveThreadIn'
+        required: true
+      responses:
+        '200':
+          description: dry_run defaults to true; apply with dry_run false, undo through POST /api/sort/applied/{id}/undo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '404': {}
+        '409':
+          description: the thread works or waits for an answer, is the only thread of its topic (move the topic instead, merge), or is already there
   /api/threads/{id}/pause:
     post:
       tags:
@@ -3264,6 +3339,30 @@ components:
           type: boolean
         item:
           $ref: '#/components/schemas/AgentItem'
+    ItemResult:
+      type: object
+      required:
+      - summary
+      - created
+      properties:
+        created:
+          type: boolean
+        name:
+          type:
+          - string
+          - 'null'
+        summary:
+          type: string
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
     ItemView:
       type: object
       required:
@@ -3314,6 +3413,10 @@ components:
           - string
           - 'null'
         questions: {}
+        result:
+          oneOf:
+          - $ref: '#/components/schemas/ItemResult'
+          - type: 'null'
         run:
           oneOf:
           - $ref: '#/components/schemas/RunView'
@@ -3463,6 +3566,16 @@ components:
           type: string
         dry_run:
           type: boolean
+      additionalProperties: false
+    MoveThreadIn:
+      type: object
+      required:
+      - to
+      properties:
+        dry_run:
+          type: boolean
+        to:
+          type: string
       additionalProperties: false
     OpenIn:
       type: object

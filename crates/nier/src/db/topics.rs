@@ -260,6 +260,15 @@ pub async fn set_engine(pool: &Pool, id: i64, engine: &str, now: i64) -> Result<
     Ok(())
 }
 
+pub async fn move_thread(pool: &Pool, thread_id: i64, to_topic: i64) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE threads SET topic_id = ?, parent_thread_id = NULL, depth = 0 WHERE id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE events_fts SET topic_id = ? WHERE thread_id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE items SET topic_id = ? WHERE thread_id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE transcripts SET topic_id = ? WHERE thread_id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
+    tx.commit().await
+}
+
 pub async fn set_model_value(pool: &Pool, id: i64, model: Option<&str>, now: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE topics SET model = ?, updated = ? WHERE id = ?").bind(model).bind(now).bind(id).execute(pool).await?;
     Ok(())

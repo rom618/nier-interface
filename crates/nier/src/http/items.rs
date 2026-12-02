@@ -27,6 +27,11 @@ pub async fn answer(State(state): State<AppState>, Extension(person): Extension<
     Ok(Json(items::answer(&state, id, body, &person.session).await?))
 }
 
+#[utoipa::path(get, path = "/api/items/{id}/preview", params(("id" = i64, Path)), responses((status = 200, description = "{summary}: what accepting the proposal will do; nothing is written"), (status = 400, description = "not a proposal, or the proposal cannot be applied as it stands"), (status = 404), (status = 409, description = "a topic name is taken, or a worker is busy")))]
+pub async fn preview(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<Value>> {
+    Ok(Json(json!({"summary": items::preview(&state, id).await?})))
+}
+
 #[utoipa::path(post, path = "/api/items/{id}/undo", params(("id" = i64, Path)), responses((status = 200, body = ItemView), (status = 404), (status = 409)))]
 pub async fn undo(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<ItemView>> {
     Ok(Json(items::undo(&state, id).await?))

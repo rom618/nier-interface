@@ -1,5 +1,6 @@
 use crate::AppState;
 use crate::error::ServiceResult;
+use crate::services::topic_change::ChangeOut;
 use crate::services::topic_ops::{self, ModelOut};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -27,6 +28,22 @@ pub struct ModelIn {
     pub model: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     pub effort: Option<Option<String>>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct MoveThreadIn {
+    pub topic_id: i64,
+    #[serde(default = "yes")]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/move", params(("id" = i64, Path)), request_body = MoveThreadIn, responses((status = 200, body = ChangeOut, description = "dry_run defaults to true; apply with dry_run false, undo through POST /api/sort/applied/{id}/undo"), (status = 404), (status = 409, description = "the thread works or waits for an answer, is the only thread of its topic (move the topic instead, merge), or is already there")))]
+pub async fn move_thread(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<MoveThreadIn>) -> ServiceResult<Json<ChangeOut>> {
+    Ok(Json(topic_ops::move_thread(&state, id, body.topic_id, "rom", body.dry_run).await?))
 }
 
 #[derive(Deserialize, IntoParams)]

@@ -164,6 +164,10 @@ pub async fn item_ids_of_topic(pool: &Pool, topic_id: i64) -> Result<Vec<i64>, D
     sqlx::query_scalar("SELECT id FROM items WHERE topic_id = ? ORDER BY id").bind(topic_id).fetch_all(pool).await
 }
 
+pub async fn item_ids_of_thread(pool: &Pool, thread_id: i64) -> Result<Vec<i64>, DbError> {
+    sqlx::query_scalar("SELECT id FROM items WHERE thread_id = ? ORDER BY id").bind(thread_id).fetch_all(pool).await
+}
+
 pub async fn count_events(pool: &Pool, thread_ids: &[i64]) -> Result<i64, DbError> {
     let mut n = 0;
     for t in thread_ids {

@@ -39,6 +39,15 @@ pub struct ClosedView {
     pub log: Vec<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ItemResult {
+    pub summary: String,
+    pub name: Option<String>,
+    pub topic_id: Option<i64>,
+    pub thread_id: Option<i64>,
+    pub created: bool,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct ItemView {
     pub id: i64,
@@ -61,6 +70,7 @@ pub struct ItemView {
     pub source: Option<SourceRef>,
     pub run: Option<RunView>,
     pub closed: Option<ClosedView>,
+    pub result: Option<ItemResult>,
     pub topic_closed: bool,
     pub questions: Option<serde_json::Value>,
 }
@@ -140,6 +150,7 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         source: r.source_file.zip(r.source_line).map(|(file, line)| SourceRef { file, line }),
         run: r.run_state.clone().map(|state| RunView { state, exit_code: r.exit_code, log_path: r.log_path.clone(), lines: log.clone() }),
         closed: (r.state == "closed").then(|| ClosedView { line: r.closed_line.clone().unwrap_or_default(), fail: r.closed_fail, blocking: r.blocking, log }),
+        result: r.result_json.as_deref().and_then(|j| serde_json::from_str(j).ok()),
         topic_closed,
         questions,
     })
@@ -265,6 +276,9 @@ pub async fn answer(state: &AppState, id: i64, a: ItemAnswer, session: &str) -> 
         let row = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
         return view(state, row).await;
     }
+    if a.choice.as_deref() == Some("accept") && crate::services::proposals::applies(&item) {
+        return accept_proposal(state, item).await;
+    }
     let choices: Vec<Choice> = item.choices_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
     if let Some(c) = &a.choice
         && !choices.is_empty()
@@ -288,6 +302,27 @@ pub async fn answer(state: &AppState, id: i64, a: ItemAnswer, session: &str) -> 
     }
     let row = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     view(state, row).await
+}
+
+async fn accept_proposal(state: &AppState, item: ItemRow) -> ServiceResult<ItemView> {
+    let out = crate::services::proposals::apply(state, &item, false).await?;
+    let result = ItemResult { summary: out.summary.clone(), name: out.name.clone(), topic_id: out.topic_id, thread_id: out.thread_id, created: out.created };
+    let json = serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?;
+    if !q::close_with_result(&state.pool, item.id, &format!("applied: {}", out.summary), &json, now_ms()).await? {
+        return Err(ServiceError::Conflict("item is not open".into()));
+    }
+    publish(state, q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?).await
+}
+
+pub async fn preview(state: &AppState, id: i64) -> ServiceResult<String> {
+    let item = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    if item.kind != "proposal" {
+        return Err(ServiceError::BadRequest("only a proposal has a preview".into()));
+    }
+    if !crate::services::proposals::applies(&item) {
+        return Ok("this older proposal has nothing Nier applies; accepting tells the agent".into());
+    }
+    Ok(crate::services::proposals::apply(state, &item, true).await?.summary)
 }
 
 pub async fn undo(state: &AppState, id: i64) -> ServiceResult<ItemView> {

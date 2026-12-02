@@ -280,3 +280,27 @@ async fn todo_import_through_the_agent_route_plans_then_applies_and_is_logged() 
     let reader = agent_keys::create(&fx.env.state.pool, "ro", "read").await.unwrap();
     assert_eq!(fx.call(&reader, "POST", "/api/agent/todo/import", Some(json!({"dry_run": false}))).await.0, 403);
 }
+
+#[tokio::test]
+async fn agent_move_defaults_to_dry_run() {
+    let (fx, _, key) = ready().await;
+    let area = topic(&fx.env, "area-x", "area").await.0;
+    let (s, t) = fx.env.call("POST", "/api/topics", Some(json!({"name": "second-x", "kind": "area", "parent_topic": area}))).await;
+    assert_eq!(s, 200, "{t}");
+    let second = t["threads"][1]["id"].as_i64().unwrap();
+    let (other, _) = topic(&fx.env, "other-x", "task").await;
+    let path = format!("/api/agent/threads/{second}/move");
+    let (s, v) = fx.call(&key, "POST", &path, Some(json!({"to": "other-x"}))).await;
+    assert_eq!((s, v["dry_run"].as_bool(), v["changed"].as_bool()), (200, Some(true), Some(true)), "{v}");
+    let (_, list) = fx.env.call("GET", "/api/topics", None).await;
+    let n = |id: i64| list.as_array().unwrap().iter().find(|t| t["id"] == id).unwrap()["threads"].as_array().unwrap().len();
+    assert_eq!((n(area), n(other)), (2, 1));
+    let (s, v) = fx.call(&key, "POST", &path, Some(json!({"to": "other-x", "dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    let (_, list) = fx.env.call("GET", "/api/topics", None).await;
+    let n = |id: i64| list.as_array().unwrap().iter().find(|t| t["id"] == id).unwrap()["threads"].as_array().unwrap().len();
+    assert_eq!((n(area), n(other)), (1, 2));
+    let log = fx.env.call("GET", "/api/agent-writes", None).await.1;
+    assert!(log.as_array().unwrap().iter().any(|w| w["route"].as_str().unwrap_or("").contains("/threads/{id}/move")));
+    assert_eq!(fx.call(&key, "POST", "/api/agent/threads/999/move", Some(json!({"to": "other-x"}))).await.0, 404);
+}

@@ -462,6 +462,32 @@ routes:
   errors:
     '401': no key, or a wrong key
     '404': topic, row or file not found
+- id: threads.move
+  method: POST
+  path: /api/agent/threads/{id}/move
+  does: move one thread of a topic to another topic, with its items and a handoff for its worker; refused for the only thread of a topic (merge the topic instead); recorded for undo
+  when: a thread belongs to another topic's work
+  params:
+    id: row id
+  body:
+    dry_run: default true; false applies
+    to: 'required: to'
+  destructive: true
+  answer:
+    id: null
+    dry_run: true
+    changed: true
+    action: move_thread
+    topic_id: 12
+    summary: moved experiments from dotfiles to kitty
+    plan:
+    - move experiments from dotfiles to kitty with 2 item(s)
+    - the worker restarts in the new topic folder with a handoff
+    hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
 - id: todo.import
   method: POST
   path: /api/agent/todo/import

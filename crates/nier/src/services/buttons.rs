@@ -27,6 +27,7 @@ pub const REGISTRY: &[Verb] = &[
     Verb { name: "propose-thread", blocking: false, item: Some("proposal"), required: &["title"], choices: ACCEPT },
     Verb { name: "propose-merge", blocking: false, item: Some("proposal"), required: &["into"], choices: ACCEPT },
     Verb { name: "propose-kind", blocking: false, item: Some("proposal"), required: &["kind"], choices: ACCEPT },
+    Verb { name: "propose-move", blocking: false, item: Some("proposal"), required: &["to"], choices: ACCEPT },
     Verb { name: "propose-sort", blocking: false, item: None, required: &["folder", "action"], choices: &[] },
     Verb { name: "propose-session-sort", blocking: false, item: None, required: &["group", "action"], choices: &[] },
     Verb { name: "item-done", blocking: false, item: None, required: &["id"], choices: &[] },
@@ -152,7 +153,7 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
             name: str_of("name"),
             what: str_of("what"),
             sudo: d.and_then(|d| d.get("sudo")).and_then(Value::as_bool).unwrap_or(false),
-            body: (kind == "proposal").then(|| d.map(|d| d.to_string())).flatten(),
+            body: (kind == "proposal").then(|| json!({"verb": verb, "data": d}).to_string()),
             ..Default::default()
         };
         item_id = Some(items::create(state, n).await?.id);
@@ -172,7 +173,7 @@ mod tests {
 
     #[test]
     fn registry_knows_stage_one_and_two_verbs() {
-        for v in ["status", "done", "question", "blocked", "propose-topic", "problem"] {
+        for v in ["status", "done", "question", "blocked", "propose-topic", "propose-move", "problem"] {
             assert!(lookup(v).is_some(), "{v}");
         }
         assert!(lookup("nonsense").is_none());
@@ -201,10 +202,10 @@ mod tests {
 
     #[test]
     fn registry_covers_the_plan_list() {
-        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-sort", "propose-session-sort", "item-done", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
+        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-move", "propose-sort", "propose-session-sort", "item-done", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
             assert!(lookup(v).is_some(), "{v}");
         }
-        assert_eq!(REGISTRY.len(), 22);
+        assert_eq!(REGISTRY.len(), 23);
     }
 
     #[test]

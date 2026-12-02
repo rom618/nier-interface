@@ -22,6 +22,7 @@ pub enum Change {
     Unarchive,
     ThreadOf(i64),
     MergeInto(i64),
+    MoveThread { thread_id: i64, to_topic: i64 },
 }
 
 impl Change {
@@ -33,6 +34,7 @@ impl Change {
             Change::Unarchive => "unarchive",
             Change::ThreadOf(_) => "thread_of",
             Change::MergeInto(_) => "merge_into",
+            Change::MoveThread { .. } => "move_thread",
         }
     }
 }
@@ -267,6 +269,7 @@ pub async fn apply(state: &AppState, topic_id: i64, change: Change, actor: &str,
         Change::Unarchive => archive(state, &topic, &change, false, actor, proposal_id, dry_run).await,
         Change::ThreadOf(area) => thread_of(state, &topic, &change, area, actor, proposal_id, dry_run).await,
         Change::MergeInto(into) => merge_into(state, &topic, &change, into, actor, proposal_id, dry_run).await,
+        Change::MoveThread { thread_id, to_topic } => move_thread(state, &topic, &change, thread_id, to_topic, actor, proposal_id, dry_run).await,
     }
 }
 
@@ -404,6 +407,87 @@ async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
 
+fn newest_handoff(folder: &Path) -> Option<std::path::PathBuf> {
+    let dir = crate::services::bootstrap::handoff_dir(folder);
+    let mut files: Vec<_> = std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()).filter(|e| e.path().is_file()).filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    files.sort();
+    files.pop().map(|(_, p)| p)
+}
+
+fn carry_handoff(from: &Path, to: &Path) {
+    let Some(src) = newest_handoff(from) else { return };
+    let dir = crate::services::bootstrap::handoff_dir(to);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let name = format!("handoff-{}.md", now_ms());
+    if let Err(e) = std::fs::copy(&src, dir.join(name)) {
+        tracing::warn!(error = %e, "handoff was not carried to the new topic folder");
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn move_thread(state: &AppState, topic: &TopicRow, change: &Change, thread_id: i64, to_id: i64, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
+    let thread = tq::get_thread(&state.pool, thread_id).await?.filter(|t| t.topic_id == topic.id).ok_or(ServiceError::NotFound)?;
+    let to = tq::get_topic(&state.pool, to_id).await?.ok_or(ServiceError::NotFound)?;
+    if to.id == topic.id {
+        return Err(ServiceError::Conflict("the thread is already in that topic".into()));
+    }
+    if to.state == "archived" {
+        return Err(ServiceError::Conflict("the target topic is archived".into()));
+    }
+    if tq::threads_of_topic(&state.pool, topic.id).await?.len() < 2 {
+        return Err(ServiceError::Conflict("move the topic instead (merge)".into()));
+    }
+    if busy(state, thread.id) {
+        return Err(ServiceError::Conflict("the thread is working; move it when it is idle".into()));
+    }
+    if crate::db::pending::count_open_for_thread(&state.pool, thread.id).await? > 0 {
+        return Err(ServiceError::Conflict("the thread waits for an answer; answer it first".into()));
+    }
+    let summary = format!("moved {} from {} to {}", thread.title, topic.name, to.name);
+    let items = sq::item_ids_of_thread(&state.pool, thread.id).await?;
+    let plan = vec![format!("move {} from {} to {} with {} item(s)", thread.title, topic.name, to.name, items.len()), "the worker restarts in the new topic folder with a handoff".to_string()];
+    if dry_run {
+        return Ok(out(topic, change, true, None, true, summary, plan));
+    }
+    let snap = sq::thread_snaps(&state.pool, topic.id).await?.into_iter().filter(|t| t.id == thread.id).collect::<Vec<_>>();
+    workers::retire_thread(state, thread.id).await;
+    if state.workers.get(thread.id).is_some() {
+        return Err(ServiceError::Conflict("the worker of that thread could not be stopped".into()));
+    }
+    carry_handoff(Path::new(&topic.folder), Path::new(&to.folder));
+    tq::move_thread(&state.pool, thread.id, to.id).await?;
+    let before = Before { threads: snap, items, into_topic: Some(to.id), ..base_before(topic) };
+    let after = After { summary: summary.clone(), touched: vec![topic.id, to.id], name: None, kind: None };
+    let id = record(state, topic, change, Some(&to.name), &before, &after, actor, proposal_id).await?;
+    Ok(out(topic, change, false, Some(id), true, summary, plan))
+}
+
+async fn undo_move_thread(state: &AppState, topic: &TopicRow, before: &Before, dry_run: bool, changes: &mut Vec<String>) -> ServiceResult<()> {
+    let (Some(to_id), Some(snap)) = (before.into_topic, before.threads.first()) else {
+        return Err(ServiceError::Internal("move record has no thread".into()));
+    };
+    let thread = tq::get_thread(&state.pool, snap.id).await?.ok_or(ServiceError::NotFound)?;
+    if thread.topic_id != to_id {
+        return Err(ServiceError::Conflict("the thread was moved again since; undo refused".into()));
+    }
+    if busy(state, thread.id) {
+        return Err(ServiceError::Conflict("the thread is working; try again when it is idle".into()));
+    }
+    changes.push(format!("move {} back to {}", thread.title, topic.name));
+    if dry_run {
+        return Ok(());
+    }
+    let to = tq::get_topic(&state.pool, to_id).await?.ok_or(ServiceError::NotFound)?;
+    workers::retire_thread(state, thread.id).await;
+    carry_handoff(Path::new(&to.folder), Path::new(&topic.folder));
+    tq::move_thread(&state.pool, thread.id, topic.id).await?;
+    sq::restore_threads(&state.pool, &before.threads).await?;
+    sq::restore_items(&state.pool, &before.items, topic.id).await?;
+    Ok(())
+}
+
 fn parse<T: for<'de> Deserialize<'de>>(json: &str) -> ServiceResult<T> {
     serde_json::from_str(json).map_err(|e| ServiceError::Internal(format!("applied record unreadable: {e}")))
 }
@@ -483,6 +567,7 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
         }
         "thread_of" => undo_thread_of(state, &topic, &before, dry_run, &mut changes).await?,
         "merge_into" => undo_merge(state, &topic, &before, dry_run, &mut changes).await?,
+        "move_thread" => undo_move_thread(state, &topic, &before, dry_run, &mut changes).await?,
         other => return Err(ServiceError::Internal(format!("unknown applied action {other}"))),
     }
     if !dry_run {

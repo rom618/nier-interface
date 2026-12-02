@@ -41,6 +41,11 @@ pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceRe
     Ok(mode.to_string())
 }
 
+pub async fn move_thread(state: &AppState, thread_id: i64, to_topic: i64, actor: &str, dry_run: bool) -> ServiceResult<crate::services::topic_change::ChangeOut> {
+    let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    crate::services::topic_change::apply(state, thread.topic_id, crate::services::topic_change::Change::MoveThread { thread_id, to_topic }, actor, None, dry_run).await
+}
+
 pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 pub const MODEL_ALIASES: &[&str] = &["opus", "sonnet", "haiku", "fable"];
 

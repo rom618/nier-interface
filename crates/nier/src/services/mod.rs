@@ -21,6 +21,7 @@ pub mod items;
 pub mod live;
 pub mod migrate;
 pub mod pending;
+pub mod proposals;
 pub mod redact;
 pub mod retention;
 pub mod scripts;
