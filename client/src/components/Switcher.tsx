@@ -121,7 +121,8 @@ export function Switcher() {
                 idx++;
                 const i = idx;
                 const pos = slotOf(slots, t.id);
-                const last = t.threads.length ? t.threads[0].last_line : "";
+                const into = t.moved_to ? topics.find((x) => x.id === t.moved_to?.topic_id)?.name : undefined;
+                const last = t.threads.length ? t.threads[0].last_line : into ? `now in ${into}` : "";
                 const count = openCount(t, items);
                 const label = topicLabel(t);
                 return (

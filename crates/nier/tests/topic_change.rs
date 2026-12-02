@@ -287,6 +287,7 @@ async fn thread_of_moves_threads_items_and_files_under_an_area_and_undoes() {
     let view = topic_row(&env, area.id).await;
     assert_eq!(view["threads"].as_array().unwrap().len(), 2);
     assert_eq!(topic_row(&env, b.id).await["state"], "archived");
+    assert_eq!(topic_row(&env, b.id).await["moved_to"], json!({"topic_id": area.id, "thread_id": b.thread}));
     assert!(scratch(&env, &area).join("work").join(format!("from-{}", b.id)).join("conf.txt").exists());
     assert!(b.folder.join("handoffs/h.md").exists());
     let (_, items) = env.call("GET", &format!("/api/items?topic={}", area.id), None).await;
@@ -298,6 +299,7 @@ async fn thread_of_moves_threads_items_and_files_under_an_area_and_undoes() {
     assert_eq!(topic_row(&env, area.id).await["threads"].as_array().unwrap().len(), 1);
     assert_eq!(topic_row(&env, b.id).await["threads"].as_array().unwrap().len(), 1);
     assert_eq!(topic_row(&env, b.id).await["state"], "active");
+    assert_eq!(topic_row(&env, b.id).await["moved_to"], Value::Null);
     assert!(scratch(&env, &b).join("work/conf.txt").exists());
     let (_, hits) = env.call("GET", "/api/search?q=secret", None).await;
     assert_eq!(hits[0]["topic_id"], b.id);

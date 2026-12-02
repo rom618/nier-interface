@@ -126,6 +126,21 @@ pub async fn folders_of(pool: &Pool, topic_id: i64) -> Result<Vec<FolderRow>, Db
     sqlx::query_as("SELECT id, topic_id, path, kind, moved_at FROM topic_folders WHERE topic_id = ? ORDER BY id").bind(topic_id).fetch_all(pool).await
 }
 
+#[derive(Clone, Copy, Debug, Serialize, FromRow, ToSchema, PartialEq)]
+pub struct MovedTo {
+    pub topic_id: i64,
+    pub thread_id: i64,
+}
+
+pub async fn moved_to(pool: &Pool, topic_id: i64) -> Result<Option<MovedTo>, DbError> {
+    sqlx::query_as("SELECT th.topic_id, th.id AS thread_id FROM topics t JOIN threads th ON th.id = t.moved_to_thread WHERE t.id = ?").bind(topic_id).fetch_optional(pool).await
+}
+
+pub async fn set_moved_to(pool: &Pool, topic_id: i64, thread_id: Option<i64>) -> Result<(), DbError> {
+    sqlx::query("UPDATE topics SET moved_to_thread = ? WHERE id = ?").bind(thread_id).bind(topic_id).execute(pool).await?;
+    Ok(())
+}
+
 pub async fn insert_folder(pool: &Pool, topic_id: i64, path: &str, kind: &str, moved_at: Option<i64>) -> Result<(), DbError> {
     sqlx::query("INSERT INTO topic_folders (topic_id, path, kind, moved_at) VALUES (?, ?, ?, ?)").bind(topic_id).bind(path).bind(kind).bind(moved_at).execute(pool).await?;
     Ok(())

@@ -351,6 +351,8 @@ async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id:
     do_moves(&files)?;
     let db = async {
         sq::move_threads(&state.pool, topic.id, area.id).await?;
+        let root = before.threads.iter().filter(|t| t.depth == 0).map(|t| t.id).min();
+        tq::set_moved_to(&state.pool, topic.id, root).await?;
         topics::set_topic_archived(state, topic.id, true).await?;
         ServiceResult::Ok(())
     }
@@ -394,6 +396,7 @@ async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id
     let db = async {
         sq::merge_threads(&state.pool, &from_ids, into_thread, into.id).await?;
         sq::move_items(&state.pool, topic.id, into.id).await?;
+        tq::set_moved_to(&state.pool, topic.id, Some(into_thread)).await?;
         topics::set_topic_archived(state, topic.id, true).await?;
         ServiceResult::Ok(())
     }
@@ -597,6 +600,7 @@ async fn undo_thread_of(state: &AppState, topic: &TopicRow, before: &Before, dry
     }
     sq::restore_threads(&state.pool, &before.threads).await?;
     sq::restore_items(&state.pool, &before.items, topic.id).await?;
+    tq::set_moved_to(&state.pool, topic.id, None).await?;
     tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
     move_back(&todo)
 }
@@ -634,6 +638,7 @@ async fn undo_merge(state: &AppState, topic: &TopicRow, before: &Before, dry_run
     sq::restore_events(&state.pool, &before.events, &topic_of_thread).await?;
     sq::restore_threads(&state.pool, &before.threads).await?;
     sq::restore_items(&state.pool, &before.items, topic.id).await?;
+    tq::set_moved_to(&state.pool, topic.id, None).await?;
     tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
     move_back(&todo)
 }

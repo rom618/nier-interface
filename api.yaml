@@ -3696,6 +3696,18 @@ components:
         to:
           type: string
       additionalProperties: false
+    MovedTo:
+      type: object
+      required:
+      - topic_id
+      - thread_id
+      properties:
+        thread_id:
+          type: integer
+          format: int64
+        topic_id:
+          type: integer
+          format: int64
     OpenIn:
       type: object
       required:
@@ -4744,6 +4756,10 @@ components:
             - 'null'
           model_effective:
             type: string
+          moved_to:
+            oneOf:
+            - $ref: '#/components/schemas/MovedTo'
+            - type: 'null'
           needs_you:
             type: boolean
           open_items:

@@ -253,7 +253,7 @@ export function openTopic(topicId: number) {
   const s = getState();
   const topic = s.topics.find((t) => t.id === topicId);
   if (!topic) return;
-  const id = defaultThread(topic, s.lastThread[topicId]);
+  const id = defaultThread(topic, s.lastThread[topicId]) ?? topic.moved_to?.thread_id ?? null;
   if (id !== null) void openThread(id);
 }
 

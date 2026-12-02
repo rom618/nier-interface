@@ -22,6 +22,11 @@ export interface ThreadRow {
   created: Ms;
 }
 
+export interface MovedTo {
+  topic_id: number;
+  thread_id: number;
+}
+
 export interface TopicView {
   id: number;
   name: string;
@@ -34,6 +39,7 @@ export interface TopicView {
   effort?: string | null;
   model_effective?: string | null;
   effort_effective?: string | null;
+  moved_to?: MovedTo | null;
   created: Ms;
   last_line?: string | null;
   goal?: string | null;
@@ -79,6 +85,7 @@ export interface Topic {
   started: boolean;
   last_activity: Ms;
   threads: Thread[];
+  moved_to?: MovedTo | null;
 }
 
 export interface RawEvent {

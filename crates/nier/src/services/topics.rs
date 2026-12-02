@@ -44,6 +44,7 @@ pub struct TopicView {
     pub last_activity: Option<i64>,
     pub model_effective: String,
     pub effort_effective: Option<String>,
+    pub moved_to: Option<q::MovedTo>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
@@ -117,6 +118,7 @@ pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicVi
     let counts = q::item_counts(&state.pool, topic.id, now_ms() - STALE_ITEM_MS, last_activity).await?;
     let model_effective = topic.model.clone().unwrap_or_else(|| state.config.default_model.clone());
     let effort_effective = topic.effort.clone().or_else(|| Some(state.config.default_effort.clone()).filter(|e| !e.is_empty()));
+    let moved_to = if threads.is_empty() { q::moved_to(&state.pool, topic.id).await? } else { None };
     Ok(TopicView {
         topic,
         last_line,
@@ -128,6 +130,7 @@ pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicVi
         last_activity,
         model_effective,
         effort_effective,
+        moved_to,
     })
 }
 

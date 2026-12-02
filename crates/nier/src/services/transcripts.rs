@@ -437,7 +437,10 @@ async fn resolve(state: &AppState, v: &Verdict) -> ServiceResult<(String, Option
         Verdict::Unsorted => ("unsorted".into(), None, None, None),
         Verdict::Link(topic) => match q::first_thread(&state.pool, *topic).await? {
             Some(thread) => ("linked".into(), None, Some(*topic), Some(thread)),
-            None => ("unsorted".into(), None, None, None),
+            None => match crate::db::topics::moved_to(&state.pool, *topic).await? {
+                Some(m) => ("linked".into(), None, Some(m.topic_id), Some(m.thread_id)),
+                None => ("unsorted".into(), None, None, None),
+            },
         },
     })
 }

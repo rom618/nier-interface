@@ -50,6 +50,7 @@ export function adaptTopic(v: TopicView): Topic {
     started: v.started ?? true,
     last_activity: v.last_activity ?? v.updated ?? 0,
     threads: v.threads.map((t) => adaptThread(t, v.last_line ?? "")),
+    moved_to: v.moved_to ?? null,
   };
 }
 
