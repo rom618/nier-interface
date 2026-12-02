@@ -45,6 +45,8 @@ pub struct AgentTopic {
     pub threads: Vec<AgentThread>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_line: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<crate::db::topics::MovedTo>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -121,6 +123,7 @@ fn agent_topic(v: TopicView, with_detail: bool) -> AgentTopic {
         notes: if with_detail { t.notes.map(|n| clip_notes(&n)) } else { None },
         threads: v.threads.into_iter().map(|th| AgentThread { id: th.thread.id, title: th.thread.title, state: th.thread.state }).collect(),
         last_line: if with_detail { v.last_line.map(|l| l.chars().take(300).collect()) } else { None },
+        moved_to: v.moved_to,
     }
 }
 

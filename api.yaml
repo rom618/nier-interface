@@ -2728,6 +2728,10 @@ components:
           type:
           - string
           - 'null'
+        moved_to:
+          oneOf:
+          - $ref: '#/components/schemas/MovedTo'
+          - type: 'null'
         name:
           type: string
         needs_you:
