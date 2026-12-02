@@ -25,6 +25,7 @@ pub mod retention;
 pub mod scripts;
 pub mod slots;
 pub mod subagents;
+pub mod tasks;
 pub mod sort;
 pub mod sort_sessions;
 pub mod stats;

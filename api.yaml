@@ -1702,6 +1702,28 @@ paths:
                 items:
                   $ref: '#/components/schemas/SubAgentView'
         '404': {}
+  /api/threads/{id}/tasks:
+    get:
+      tags:
+      - http::tasks
+      operationId: list
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: the agent's checklist since the current worker started, empty when none
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TaskLine'
+        '404': {}
   /api/threads/{id}/warmups:
     get:
       tags:
@@ -3986,6 +4008,23 @@ components:
             type: string
             enum:
             - delivery
+      - type: object
+        required:
+        - thread_id
+        - tasks
+        - type
+        properties:
+          tasks:
+            type: array
+            items:
+              $ref: '#/components/schemas/TaskLine'
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - tasks
     SubAgentView:
       type: object
       required:
@@ -4047,6 +4086,25 @@ components:
           - integer
           - 'null'
           format: int64
+    TaskLine:
+      type: object
+      required:
+      - id
+      - text
+      - state
+      properties:
+        id:
+          type: string
+        state:
+          $ref: '#/components/schemas/TaskState'
+        text:
+          type: string
+    TaskState:
+      type: string
+      enum:
+      - todo
+      - run
+      - done
     ThreadAccount:
       type: object
       required:

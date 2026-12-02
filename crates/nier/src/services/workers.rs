@@ -52,6 +52,7 @@ pub struct Status {
     pub turn: crate::services::activity::TurnState,
     pub skills: Vec<(String, String)>,
     pub compacting_since: Option<i64>,
+    pub task_calls: HashSet<String>,
 }
 
 pub struct Running {
@@ -85,6 +86,7 @@ impl Running {
                 turn: Default::default(),
                 skills: Vec::new(),
                 compacting_since: None,
+                task_calls: HashSet::new(),
             }),
         })
     }
@@ -318,12 +320,14 @@ fn spawn_pump(state: AppState, running: Arc<Running>, mut rx: tokio::sync::mpsc:
 struct Observed {
     internal: bool,
     working_changed: Option<bool>,
+    tasks_changed: bool,
 }
 
 fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
     let mut s = running.status.lock().unwrap();
     let internal = s.tracker.observe(kind);
     let before = s.working;
+    let mut tasks_changed = false;
     s.last_activity = now;
     s.last_growth = now;
     match kind {
@@ -342,6 +346,9 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         EngineEventKind::AssistantText { stop_reason, .. } if stop_reason.as_deref() != Some("tool_use") => s.working = false,
         EngineEventKind::ToolCall { id, name, input } => {
             s.open_tools.insert(id.clone());
+            if crate::services::tasks::is_task_tool(name) {
+                s.task_calls.insert(id.clone());
+            }
             if name == "Bash" && input.get("run_in_background").and_then(Value::as_bool) != Some(true) {
                 s.fg_bash.insert(id.clone(), now);
             }
@@ -351,6 +358,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         EngineEventKind::ToolResult { tool_use_id, content, .. } => {
             s.open_tools.remove(tool_use_id);
             s.fg_bash.remove(tool_use_id);
+            tasks_changed = s.task_calls.remove(tool_use_id);
             if content.starts_with(crate::services::activity::BG_RESULT_PREFIX) {
                 s.bg_confirmed += 1;
             }
@@ -365,7 +373,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         }
         _ => {}
     }
-    Observed { internal, working_changed: (s.working != before).then_some(s.working) }
+    Observed { internal, working_changed: (s.working != before).then_some(s.working), tasks_changed }
 }
 
 async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
@@ -432,6 +440,9 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     }
     if let Some(working) = observed.working_changed {
         broadcast_state(state, thread_id, if working { "working" } else { "warm" });
+    }
+    if observed.tasks_changed {
+        crate::services::tasks::publish(state, thread_id).await;
     }
     if !observed.internal {
         crate::services::activity::publish(state, running).await;

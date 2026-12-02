@@ -184,6 +184,8 @@ impl Engine for ClaudeCodeEngine {
         let mut env = spec.env.clone();
         env.push(("CACHE_KEEPALIVE_DISABLE".into(), "1".into()));
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
+        env.push(("CLAUDE_CODE_ENABLE_TASKS".into(), "1".into()));
+        env.push(("CLAUDE_CODE_ENABLE_TODO_TOOLS".into(), "1".into()));
         let command = claude_command(&self.cfg, &spec, &settings, &mcp);
         let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &env, &command), None).await?;
         if !created.success {

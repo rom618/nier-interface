@@ -164,6 +164,10 @@ pub async fn mark_rewound(pool: &Pool, thread_id: i64, from_seq: i64, now: i64) 
     Ok(r.rows_affected())
 }
 
+pub async fn tool_events_since(pool: &Pool, thread_id: i64, since_ts: i64) -> Result<Vec<EventRow>, DbError> {
+    sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND kind IN ('tool_call', 'tool_result') AND ts >= ? ORDER BY seq")).bind(thread_id).bind(since_ts).fetch_all(pool).await
+}
+
 pub async fn last_visible(pool: &Pool, thread_id: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
     last_visible_after(pool, thread_id, 0, limit).await
 }
