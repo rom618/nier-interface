@@ -1,7 +1,6 @@
 import { accountsFromRows } from "../logic/accounts";
 import * as api from "../api/client";
 import { adaptEvent } from "../api/adapt";
-import * as pr from "../api/pending-routes";
 import { openStream } from "../api/stream";
 import type {
   ConversationEvent,
@@ -440,7 +439,7 @@ export function interrupt(): boolean {
 
 export function backgroundIt() {
   const cur = currentThread(getState());
-  if (cur) void pr.backgroundRunning(cur.thread.id).catch(() => undefined);
+  if (cur) void api.backgroundThread(cur.thread.id).catch((e) => toast(fail(e)));
 }
 
 export async function togglePause() {

@@ -160,6 +160,9 @@ export const doneThread = threadAction("done");
 
 export const interruptThread = (thread: number) => request<void>("POST", `/api/threads/${thread}/interrupt`);
 
+export const backgroundThread = (thread: number) =>
+  request<{ backgrounded: boolean }>("POST", `/api/threads/${thread}/background`);
+
 export const search = (q: string, limit = 20) =>
   request<SearchHit[]>("GET", `/api/search?q=${encodeURIComponent(q)}&limit=${limit}`);
 

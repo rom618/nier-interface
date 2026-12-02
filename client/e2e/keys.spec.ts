@@ -150,4 +150,12 @@ test.describe("keyboard", () => {
     await expect(page.locator("#act")).toHaveCount(0);
     await expect(page.locator(".msg.agent").last()).toContainText("Interrupted");
   });
+
+  test("UC-bg-2: Ctrl+B with nothing running says so", async ({ page }) => {
+    await start(page);
+    await page.keyboard.press("Alt+3");
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.keyboard.press("Control+b");
+    await expect(page.locator("#toastT")).toHaveText("no worker is running");
+  });
 });

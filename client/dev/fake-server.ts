@@ -1070,6 +1070,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     return json(res, 409, { error: "no worker running" });
   }
+  if ((r = /^\/api\/threads\/(\d+)\/background$/.exec(path)) && m === "POST") {
+    if (!findThread(Number(r[1]))) return json(res, 404, { error: "no such thread" });
+    if (Number(r[1]) !== WORKING_THREAD || !db.turn.running) return json(res, 409, { error: "no worker is running" });
+    if (!buildActivity().tools.some((t) => t.running)) return json(res, 409, { error: "no command is running in the foreground" });
+    return json(res, 200, { backgrounded: true });
+  }
   if ((r = /^\/api\/threads\/(\d+)\/mode$/.exec(path)) && m === "POST") {
     const f = findThread(Number(r[1]));
     const b = await body(req);

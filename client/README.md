@@ -62,7 +62,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
 
 - `src/api/`: `client.ts` (routes of `api.yaml`), `stream.ts` (SSE over fetch, reconnect),
   `adapt.ts` (wire shapes to the client model), `pending-routes.ts` (only routes the plan names
-  that `api.yaml` still lacks: agent task list, background command).
+  that `api.yaml` still lacks: agent task list).
 - `src/logic/`: pure, unit-tested rules (keys, slot assignment, prompt form, batching outbox,
   event grouping, triage, thread state derivation, topic list, files, history paging, markdown
   notes, sort proposals and undo, backend address).
