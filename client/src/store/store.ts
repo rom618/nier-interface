@@ -7,6 +7,7 @@ import type {
   HistoryEntry,
   Item,
   StatsAccount,
+  TaskLine,
   SubAgent,
   Topic,
   UsageAccount,
@@ -20,7 +21,7 @@ import { syncPicks } from "../logic/outbox";
 import { deriveStates } from "../logic/threads";
 import type { TriageState } from "../logic/triage";
 
-export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "tasks" | "info";
+export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info";
 export type ThemeChoice = "light" | "auto" | "dark";
 export type SideTab = "agents" | "files";
 export type AgMode = "auto" | "open" | "closed";
@@ -42,6 +43,8 @@ export interface State {
   itemNote: Record<number, string>;
   pinned: boolean[];
   subagents: Record<number, SubAgent[]>;
+  tasks: Record<number, TaskLine[]>;
+  showTasks: boolean;
   commands: Record<number, CommandView[]>;
   current: number | null;
   lastThread: Record<number, number>;
@@ -91,6 +94,8 @@ const initial: State = {
   itemNote: {},
   pinned: normalizePinned([]),
   subagents: {},
+  tasks: {},
+  showTasks: true,
   commands: {},
   current: null,
   lastThread: {},

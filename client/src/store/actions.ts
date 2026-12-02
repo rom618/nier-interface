@@ -165,6 +165,10 @@ export async function loadThread(id: number, force = false) {
     .catch(() => undefined);
   loadCommands(id);
   api
+    .getTasks(id)
+    .then((tasks) => set((st) => ({ tasks: { ...st.tasks, [id]: tasks } })))
+    .catch(() => undefined);
+  api
     .listSubAgents(id)
     .then((agents) => set((st) => ({ subagents: { ...st.subagents, [id]: agents } })))
     .catch(() => undefined);
@@ -324,6 +328,9 @@ export function handleStream(m: StreamMessage) {
     case "subagents":
       set((s) => ({ subagents: { ...s.subagents, [m.data.thread_id]: m.data.agents } }));
       break;
+    case "tasks":
+      set((s) => ({ tasks: { ...s.tasks, [m.data.thread_id]: m.data.tasks } }));
+      break;
     case "slots":
       applySlots(m.data);
       break;
@@ -449,7 +456,7 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
     return true;
   }
   if (cmd === "tasks") {
-    set({ modal: "tasks" });
+    toggleTasks();
     return true;
   }
   if (cmd === "agents") {
@@ -538,6 +545,10 @@ export function denyPrompt() {
     return;
   }
   setForm(t, clearAnswer(form, item.id));
+}
+
+export function toggleTasks() {
+  set((s) => ({ showTasks: !s.showTasks }));
 }
 
 export function cycleMode() {

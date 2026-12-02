@@ -297,6 +297,7 @@ export type StreamMessage =
   | { type: "item"; data: Item }
   | { type: "subagents"; data: { thread_id: number; agents: SubAgent[] } }
   | { type: "activity"; data: Activity }
+  | { type: "tasks"; data: { thread_id: number; tasks: TaskLine[] } }
   | { type: "slots"; data: SlotsView }
   | { type: "delivery"; data: { thread_id: number; event_id: number; state: Delivery; error?: string | null } };
 
@@ -379,6 +380,7 @@ export interface UsageAccount {
 }
 
 export interface TaskLine {
+  id: string;
   state: "done" | "run" | "todo";
   text: string;
 }

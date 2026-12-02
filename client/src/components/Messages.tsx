@@ -7,6 +7,7 @@ import { useStore } from "../store/store";
 import { Blocks } from "./Blocks";
 import { History } from "./History";
 import { Btn } from "./Primitives";
+import { TaskList } from "./TaskList";
 
 export function ActivityBlock({ activity, now }: { activity: Activity; now: number }) {
   const detail = useStore((s) => s.detail);
@@ -84,6 +85,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
         <History thread={thread} />
         <Blocks blocks={blocks} detail={detail} waiting={waiting} threadId={thread} />
         {activity?.running && <ActivityBlock activity={activity} now={now} />}
+        <TaskList thread={thread} running={!!activity?.running} />
       </div>
     </div>
   );

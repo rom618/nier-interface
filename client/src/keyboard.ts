@@ -21,6 +21,7 @@ import {
   setFind,
   setModal,
   toggleDetail,
+  toggleTasks,
   triBack,
   triPick,
   triRun,
@@ -267,7 +268,7 @@ function onKeyDown(e: KeyboardEvent) {
       setFind(true);
       document.getElementById("findInput")?.focus();
     }
-    else if (action.type === "tasks") setModal("tasks");
+    else if (action.type === "tasks") toggleTasks();
     else if (action.type === "background") backgroundIt();
     return;
   }

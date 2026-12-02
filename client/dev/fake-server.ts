@@ -92,6 +92,7 @@ interface Db {
   itemId: number;
   turn: { n: number; start: number; running: boolean; emitted: Record<number, number>; bg: number[]; bgInfo: { n: number; at: number; arg: string; out: string[] }[] };
   lastEnd: number;
+  tasks: { id: string; text: string; state: "todo" | "run" | "done" }[];
 }
 
 const scriptLogs = new Map<number, string[]>();
@@ -366,6 +367,7 @@ function seed(): Db {
     itemId: 100,
     turn: { n: 0, start: 0, running: false, emitted: {}, bg: [], bgInfo: [] },
     lastEnd: now,
+    tasks: [],
   };
 }
 
@@ -552,6 +554,22 @@ const AG: AgDef[] = [
     { at: 18.5, m: "Parser handles partial lines and split unicode. The slow follow test needs a look." }] },
 ];
 
+const TASK_TEXTS = ["Map the worker spawn path", "Run the transcript tests", "Report what needs a look"];
+const TASK_STARTS = [0, 6, 12];
+
+function tasksAt(e: number): Db["tasks"] {
+  return TASK_TEXTS.map((text, i) => {
+    const next = TASK_STARTS[i + 1] ?? TURN_LEN;
+    return { id: String(i + 1), text, state: e < TASK_STARTS[i] ? "todo" : e < next ? "run" : "done" };
+  });
+}
+
+function syncTasks(list: Db["tasks"]) {
+  if (JSON.stringify(list) === JSON.stringify(db.tasks)) return;
+  db.tasks = list;
+  emit("tasks", { type: "tasks", thread_id: WORKING_THREAD, tasks: list });
+}
+
 function elapsed(): number {
   return db.turn.running ? (Date.now() - db.turn.start) / 1000 : TURN_LEN + 1;
 }
@@ -623,6 +641,7 @@ function startTurn() {
   db.turn.bg = [];
   db.turn.emitted = {};
   setWorker(WORKING_THREAD, "working");
+  syncTasks(tasksAt(0));
   emit("activity", { type: "activity", ...buildActivity() });
   emit("subagents", { type: "subagents", thread_id: WORKING_THREAD, agents: buildAgents() });
 }
@@ -646,6 +665,7 @@ function turnTools() {
 
 function endTurn(interrupted: boolean) {
   turnTools();
+  syncTasks(interrupted ? tasksAt(elapsed()) : tasksAt(TURN_LEN));
   db.turn.running = false;
   db.lastEnd = Date.now();
   const t = WORKING_THREAD;
@@ -661,6 +681,7 @@ setInterval(() => {
     if (elapsed() >= TURN_LEN) endTurn(false);
     else {
       turnTools();
+      syncTasks(tasksAt(elapsed()));
       emit("activity", { type: "activity", ...buildActivity() });
       emit("subagents", { type: "subagents", thread_id: WORKING_THREAD, agents: buildAgents() });
     }
@@ -814,6 +835,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       startTurn();
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/tasks") {
+      db.tasks = b.tasks as Db["tasks"];
+      emit("tasks", { type: "tasks", thread_id: Number(b.thread_id ?? WORKING_THREAD), tasks: db.tasks });
+      return json(res, 200, { ok: true });
+    }
     if (path === "/dev/state") return json(res, 200, { items: db.items, topics: db.topics, events: db.events, workers: db.workers });
     return json(res, 404, { error: "unknown dev route" });
   }
@@ -822,6 +848,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 
   if (path === "/api/health" && m === "GET") return json(res, 200, { ok: true, workers: 1, db: true });
   if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics.map(topicView));
+  if ((r = /^\/api\/threads\/(\d+)\/tasks$/.exec(path)) && m === "GET") {
+    if (!findThread(Number(r[1]))) return json(res, 404, { error: "no such thread" });
+    return json(res, 200, Number(r[1]) === WORKING_THREAD ? db.tasks : []);
+  }
   if (path === "/api/workers" && m === "GET") return json(res, 200, db.workers);
   if (path === "/api/topics" && m === "POST") {
     const b = await body(req);

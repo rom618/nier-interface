@@ -61,14 +61,17 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
 ## Architecture
 
 - `src/api/`: `client.ts` (routes of `api.yaml`), `stream.ts` (SSE over fetch, reconnect),
-  `adapt.ts` (wire shapes to the client model), `pending-routes.ts` (only routes the plan names
-  that `api.yaml` still lacks: agent task list).
+  `adapt.ts` (wire shapes to the client model).
 - Slash commands: the menu is `GET /api/threads/{id}/commands` (`store.commands`, reloaded on thread
   open and when the worker turns warm), never a static list. `logic/commands.ts` routes a typed command:
   client entries (agents, help, rewind, resume, tasks, context, permissions) run locally, server natives
   (compact, clear, status, cost) go to `POST /api/threads/{id}/command` and show the note as a system
   line, everything else (skills, unknown) is sent as text. `marker` events (compact, clear, rewind) draw
   as a centered divider.
+- Agent checklist: `GET /api/threads/{id}/tasks` on thread open and the `tasks` stream message fill
+  `store.tasks`; `TaskList` draws it under the spinner (and at the end of an idle thread while a task is
+  open), at most 5 rows plus "N more" (`logic/tasks.ts`). Ctrl+T and `/tasks` toggle `store.showTasks`
+  (no modal). Fake server: scripted turn emits `tasks`, `/dev/tasks` sets a list.
 - Esc: `logic/keys.ts` `escAction` is the pure matrix (menu, modal, agent view, prompt, working, shell,
   Esc Esc clear or rewind, blur); `keyboard.ts` only executes the answer.
 - Rewind (Esc Esc on an empty box, `/rewind`): pick a message, `POST /api/threads/{id}/rewind` with
@@ -113,4 +116,4 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
 - Undo is always two steps: a dry run shows the changes, a second click applies them.
 - No topic is private; the client has no private UI.
 - Wire shapes of `api.yaml` win over the plan; anything the client needs that `api.yaml` lacks is
-  declared only in `src/api/pending-routes.ts` and `src/api/types.ts` extension kinds.
+  declared only in `src/api/types.ts` extension kinds.

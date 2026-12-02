@@ -37,7 +37,7 @@ const CC: [string, string][] = [
   ["Alt Up Down", "Outside the box: jump to your previous or next message"],
   ["?", "In an empty box: this help"],
   ["Ctrl ]", "pi only: then a character moves the caret to its next occurrence"],
-  ["Ctrl T", "The agent's own task list"],
+  ["Ctrl T", "Show or hide the agent's checklist under the spinner"],
   ["Ctrl B", "Send the running command to the background"],
 ];
 

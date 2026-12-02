@@ -13,7 +13,7 @@ Components (`src/components/`): `Primitives` (Btn, LinkBtn, IconBtn, Chip, Chev,
 Modal), `Icon`, `Header`, `SlotBar`, `UsageMeter`, `ChatScreen`, `ChatHead`, `Messages` (blocks and
 live activity), `Composer` (slash, @ files, shell mode, recall), `Prompt` (select, review, send),
 `ItemRow` (rail and later rows), `Rail`, `LaterList`, `AgentColumn` (list and transcript view),
-`Switcher` (counts, needs-you filter), `Triage`, `Help`, `SmallModals` (history, rewind, tasks),
+`Switcher` (counts, needs-you filter), `Triage`, `Help`, `SmallModals` (history, rewind), `TaskList` (agent checklist under the spinner),
 `Stats` (with `AgentWrites`), `Sort` (proposals, applied), `Undo` (dry-run then confirm),
 `FilesPanel` (side column tab), `TopicInfo`, `History` (earlier sessions), `Blocks` (message
 blocks shared by the live thread and history), `Md` (markdown notes and previews).

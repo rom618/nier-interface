@@ -236,4 +236,32 @@ test.describe("keyboard", () => {
     await expect(page.locator(".msg.agent", { hasText: "Echo: remember A" })).toHaveCount(1);
     await expect(page.locator(".marker").last()).toHaveText("Rewound to an earlier message");
   });
+
+  test("UC-tasks-1: Ctrl+T hides and shows the agent's checklist under the spinner", async ({ page }) => {
+    await start(page);
+    await post(page, "/dev/start-turn", {});
+    await page.keyboard.press("Alt+3");
+    await expect(page.locator("#act .av")).toBeVisible();
+    const list = page.locator("#tasklist");
+    await expect(list.locator("li")).toHaveCount(3);
+    await expect(list.locator("li.run")).toContainText("Map the worker spawn path");
+    await expect(page.locator("#act + #tasklist")).toHaveCount(1);
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.keyboard.press("Control+t");
+    await expect(list).toHaveCount(0);
+    await expect(page.locator("#act .av")).toBeVisible();
+    await page.keyboard.press("Control+t");
+    await expect(list).toBeVisible();
+    await expect(list.locator("li.done")).toHaveCount(1, { timeout: 12000 });
+    await expect(page.locator("[id=help], .mbox")).toHaveCount(0);
+  });
+
+  test("UC-tasks-1: an idle thread keeps the checklist while a task is open and drops it when all are done", async ({ page }) => {
+    await start(page);
+    await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "first", state: "done" }, { id: "2", text: "second", state: "todo" }] });
+    await page.keyboard.press("Alt+3");
+    await expect(page.locator("#tasklist li")).toHaveCount(2);
+    await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "first", state: "done" }, { id: "2", text: "second", state: "done" }] });
+    await expect(page.locator("#tasklist")).toHaveCount(0);
+  });
 });

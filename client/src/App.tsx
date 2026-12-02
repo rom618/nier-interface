@@ -3,7 +3,7 @@ import { ChatScreen } from "./components/ChatScreen";
 import { Header } from "./components/Header";
 import { Help } from "./components/Help";
 import { SlotBar } from "./components/SlotBar";
-import { HistorySearch, Rewind, Tasks } from "./components/SmallModals";
+import { HistorySearch, Rewind } from "./components/SmallModals";
 import { Sort } from "./components/Sort";
 import { Stats } from "./components/Stats";
 import { Switcher } from "./components/Switcher";
@@ -56,7 +56,6 @@ export function App() {
       {modal === "triage" && <Triage />}
       {modal === "history" && <HistorySearch />}
       {modal === "rewind" && <Rewind />}
-      {modal === "tasks" && <Tasks />}
       {modal === "info" && <TopicInfo />}
       <div className={`toast${toast ? " show" : ""}`} id="toast" role="status">
         <span id="toastT">{toast?.text}</span>

@@ -28,6 +28,7 @@ import type {
   SendMessageIn,
   SendMessageOut,
   SlotsView,
+  TaskLine,
   StatsAccount,
   SubAgent,
   SubAgentStep,
@@ -171,6 +172,8 @@ export const interruptThread = (thread: number) => request<void>("POST", `/api/t
 
 export const rewindThread = (thread: number, event_id: number, dry_run: boolean) =>
   request<RewindOut>("POST", `/api/threads/${thread}/rewind`, { event_id, dry_run });
+
+export const getTasks = (thread: number) => request<TaskLine[]>("GET", `/api/threads/${thread}/tasks`);
 
 export const getCommands = (thread: number) => request<CommandView[]>("GET", `/api/threads/${thread}/commands`);
 
