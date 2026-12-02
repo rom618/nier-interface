@@ -106,6 +106,7 @@ let db: Db = seed();
 const hooks = { delay: 0, failDelivery: false, hold: false };
 let held: { id: number; text: string; created: number }[] = [];
 let heldId = 1;
+let routeTarget = 0;
 const failing = new Set<number>();
 const clients = new Set<ServerResponse>();
 const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -881,6 +882,21 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       hooks.hold = b.on !== false;
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/route") {
+      const chat = db.topics.find((t) => t.kind === "chat");
+      if (!chat) return json(res, 409, { error: "open Chat first" });
+      const to = db.topics.find((t) => t.name === String(b.topic ?? "camille"));
+      if (!to) return json(res, 404, { error: "no topic" });
+      routeTarget = to.id;
+      const item: Item = {
+        id: db.itemId++, kind: "route", text: `This goes to ${to.name}`, short: `sent to ${to.name}`, body: String(b.text ?? "import the new volumes"),
+        topic_id: chat.id, thread_id: chat.threads[0].id, blocking: false, created: Date.now(), state: "open",
+        choices: [{ id: "send", label: `Send to ${to.name}` }, { id: "dismiss", label: "Not now" }], allow_other: false, sudo: false, topic_closed: false, selected: null,
+      };
+      db.items.unshift(item);
+      publish(item);
+      return json(res, 200, { id: item.id });
+    }
     if (path === "/dev/steal-held") {
       held = [];
       return json(res, 200, { ok: true });
@@ -1055,6 +1071,16 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const blocking = url.searchParams.get("blocking");
     return json(res, 200, db.items.filter((i) => (all || i.state !== "closed") && (!topic || i.topic_id === Number(topic)) && (blocking === null || i.blocking === (blocking === "true"))));
   }
+  if (path === "/api/chat" && m === "GET") {
+    let chat = db.topics.find((t) => t.kind === "chat");
+    if (!chat) {
+      const id = db.topics.reduce((n, t) => Math.max(n, t.id), 0) + 1;
+      const tid = db.topics.flatMap((t) => t.threads).reduce((n, x) => Math.max(n, x.id), 0) + 1;
+      chat = topic(id, "Chat", "active", [thread(tid, id, "Chat", "active", "")], "chat");
+      db.topics.push(chat);
+    }
+    return json(res, 200, { topic_id: chat.id, thread_id: chat.threads[0].id });
+  }
   if ((r = /^\/api\/items\/(\d+)\/preview$/.exec(path)) && m === "GET") {
     const item = db.items.find((i) => i.id === Number(r![1]));
     if (!item) return json(res, 404, { error: "no item" });
@@ -1100,6 +1126,20 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       const line = item.kind === "permission" ? `${labelOf(item, choice).toLowerCase()}: ${item.short}` : `answered: ${note ?? labelOf(item, choice)}`;
       closeItem(item, line);
       agentReact(item, choice ?? "");
+      return json(res, 200, item);
+    }
+    if (item.kind === "route") {
+      if (choice === "dismiss") {
+        closeItem(item, "not sent");
+        return json(res, 200, item);
+      }
+      const target = db.topics.find((t) => t.id === routeTarget);
+      if (!target) return json(res, 409, { error: "topic is gone" });
+      const dest = target.threads[0];
+      addEvent(dest.id, "user_text", { text: item.body ?? "", shell: false, queued: false, delivery: "delivered" }, "user");
+      reply(dest.id, item.body ?? "", false);
+      item.result = { summary: `sent to ${target.name}`, name: target.name, topic_id: target.id, thread_id: dest.id, created: false };
+      closeItem(item, `sent to ${target.name}`);
       return json(res, 200, item);
     }
     if (item.kind === "proposal" && choice === "accept") {

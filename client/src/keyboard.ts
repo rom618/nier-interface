@@ -20,6 +20,7 @@ import {
   sendAnswers,
   setFind,
   setModal,
+  toggleChat,
   toggleDetail,
   toggleMeta,
   toggleTasks,
@@ -247,6 +248,11 @@ function onKeyDown(e: KeyboardEvent) {
     openSlot(action.index);
     return;
   }
+  if (action?.type === "chat" && e.altKey) {
+    e.preventDefault();
+    toggleChat();
+    return;
+  }
   if (action?.type === "meta") {
     e.preventDefault();
     toggleMeta();
@@ -292,6 +298,7 @@ function onKeyDown(e: KeyboardEvent) {
     e.preventDefault();
     openSlot(action.index);
   }
+  else if (action.type === "chat") toggleChat();
   else if (action.type === "triage") openTriage();
   else if (action.type === "switcher") {
     e.preventDefault();

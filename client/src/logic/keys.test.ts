@@ -55,6 +55,14 @@ describe("global keys", () => {
     expect(globalKeyAction({ key: "?" }, idle)?.type).toBe("help");
     expect(globalKeyAction({ key: "t" }, { ...idle, typing: true })).toBeNull();
   });
+  it("UC-chat-3: c opens Chat outside inputs and Alt+C opens it anywhere but over a modal", () => {
+    expect(globalKeyAction({ key: "c", code: "KeyC" }, idle)?.type).toBe("chat");
+    expect(globalKeyAction({ key: "c", code: "KeyC" }, { ...idle, typing: true })).toBeNull();
+    expect(globalKeyAction({ key: "c", code: "KeyC" }, { ...idle, modalOpen: true })).toBeNull();
+    expect(globalKeyAction({ key: "c", code: "KeyC", altKey: true }, { ...idle, typing: true, inComposer: true })?.type).toBe("chat");
+    expect(globalKeyAction({ key: "c", code: "KeyC", altKey: true }, { ...idle, modalOpen: true })).toBeNull();
+    expect(globalKeyAction({ key: "c", code: "KeyC", ctrlKey: true }, idle)).toBeNull();
+  });
 });
 
 describe("slot placement keys", () => {

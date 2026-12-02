@@ -28,7 +28,7 @@ export function adaptThread(row: ThreadRow, lastLine = ""): Thread {
 }
 
 export function adaptTopic(v: TopicView): Topic {
-  const kinds: TopicKind[] = ["area", "task", "general"];
+  const kinds: TopicKind[] = ["area", "task", "general", "chat"];
   const states: TopicState[] = ["active", "paused", "done", "archived"];
   return {
     id: v.id,

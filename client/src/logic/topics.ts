@@ -1,6 +1,14 @@
 import type { Item, Topic } from "../api/types";
 import { topicState } from "./threads";
 
+export function isChatTopic(topic: Topic): boolean {
+  return topic.kind === "chat";
+}
+
+export function listedTopics(list: Topic[]): Topic[] {
+  return list.filter((t) => !isChatTopic(t));
+}
+
 export function isRunTopic(topic: Topic): boolean {
   return /^sort-\d+$/.test(topic.name);
 }

@@ -6,7 +6,7 @@ export interface HealthOut {
   db: boolean;
 }
 
-export type TopicKind = "area" | "task" | "general";
+export type TopicKind = "area" | "task" | "general" | "chat";
 export type TopicState = "active" | "paused" | "done" | "archived";
 export type ThreadState = "idle" | "working" | "needs-you" | "your-turn" | "paused" | "done";
 
@@ -277,6 +277,11 @@ export interface ChangeOut {
   summary: string;
   plan: string[];
   hint?: string | null;
+}
+
+export interface ChatOut {
+  topic_id: number;
+  thread_id: number;
 }
 
 export interface ItemPreview {

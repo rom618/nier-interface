@@ -1,9 +1,10 @@
 import { useRef } from "react";
 import { markLabel, markOf, topicState } from "../logic/threads";
 import { firstFree } from "../logic/slots";
-import { openSlot, setModal, setRail, swapSlots } from "../store/actions";
+import { openSlot, setModal, setRail, swapSlots, toggleChat } from "../store/actions";
+import { isChatTopic } from "../logic/topics";
 import { useStore } from "../store/store";
-import { IconSearch } from "./Icon";
+import { IconChat, IconSearch } from "./Icon";
 import { Ind } from "./Primitives";
 
 export function SlotBar() {
@@ -16,13 +17,17 @@ export function SlotBar() {
   const drag = useRef<number | null>(null);
   const curTopic = topics.find((t) => t.threads.some((x) => x.id === current))?.id ?? null;
 
-  const unslotted = topics.filter((t) => t.state === "active" && !slots.includes(t.id)).length;
+  const unslotted = topics.filter((t) => t.state === "active" && !isChatTopic(t) && !slots.includes(t.id)).length;
+  const onChat = view === "chat" && topics.some((t) => isChatTopic(t) && t.threads.some((x) => x.id === current));
   const full = firstFree(slots) < 0;
   const oneRow = slots.slice(10).every((x) => x === null);
   const nb = items.filter((t) => !t.closed && t.blocking && t.topic_id !== curTopic && !picks[t.id]).length;
 
   return (
     <div className="slotwrap" id="slotwrap">
+      <button className="icon sbtn chatbtn" id="chatBtn" aria-label="Chat (c)" title="Chat (c, Alt C)" aria-pressed={onChat} onClick={() => void toggleChat()}>
+        <IconChat />
+      </button>
       <nav className={`slotbar${oneRow ? " one" : ""}`} id="slotbar" aria-label="Topic slots">
         {slots.map((tid, i) => {
           const t = tid === null ? null : topics.find((x) => x.id === tid);

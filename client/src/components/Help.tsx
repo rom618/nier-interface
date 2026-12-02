@@ -12,6 +12,7 @@ const NIER: [string, string][] = [
   ["Space, Enter", "In a question: select the choice (nothing is sent yet)"],
   ["Left Right, Tab", "In a question: previous or next question, then Review"],
   ["Ctrl Enter", "Send all answers"],
+  ["c, Alt C", "Open Chat, the free conversation with no topic; again to go back. Alt C works in the box too"],
   ["Ctrl K, g", "Switch to any topic, pin it to a slot. In the composer Ctrl K kills to end of line, as in Claude Code"],
   ["t", "Go through what other topics block on you, one at a time, then review and send"],
   ["j k", "Move through the rail rows. Enter expands, a letter key picks a choice"],

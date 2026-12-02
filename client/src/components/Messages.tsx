@@ -3,10 +3,12 @@ import type { Activity, ConversationEvent } from "../api/types";
 import { groupEvents, visibleTools, waitingKeys } from "../logic/events";
 import { fmt, tok } from "../logic/format";
 import { interrupt } from "../store/actions";
+import { currentTopicId } from "../store/selectors";
 import { useStore } from "../store/store";
 import { Blocks } from "./Blocks";
 import { History } from "./History";
 import { HeldList } from "./HeldList";
+import { RouteCards } from "./RouteCards";
 import { Btn } from "./Primitives";
 import { TaskList } from "./TaskList";
 
@@ -54,6 +56,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
   const blocks = useMemo(() => groupEvents(events, Date.now()), [events]);
   const waiting = useMemo(() => waitingKeys(blocks, activity?.running ? activity.queued : 0), [blocks, activity?.running, activity?.queued]);
   const detail = useStore((s) => s.detail);
+  const topicId = useStore(currentTopicId);
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const lastThread = useRef<number | null>(null);
@@ -87,6 +90,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
         <Blocks blocks={blocks} detail={detail} waiting={waiting} threadId={thread} />
         {activity?.running && <ActivityBlock activity={activity} now={now} />}
         <HeldList thread={thread} />
+        <RouteCards topic={topicId} />
         <TaskList thread={thread} running={!!activity?.running} />
       </div>
     </div>

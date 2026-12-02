@@ -27,6 +27,7 @@ import type {
   RawEvent,
   SearchHit,
   ChangeOut,
+  ChatOut,
   Held,
   ItemPreview,
   SendMessageIn,
@@ -207,6 +208,8 @@ export const answerItem = (id: number, body: ItemAnswerIn) => request<Item>("POS
 export const runItem = (id: number) => request<Item>("POST", `/api/items/${id}/run`);
 
 export const dismissItem = (id: number) => request<Item>("POST", `/api/items/${id}/dismiss`);
+
+export const getChat = () => request<ChatOut>("GET", "/api/chat");
 
 export const previewItem = (id: number) => request<ItemPreview>("GET", `/api/items/${id}/preview`);
 

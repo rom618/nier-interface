@@ -3,7 +3,7 @@ import type { Topic } from "../api/types";
 import { fuzzy } from "../logic/keys";
 import { firstFree, slotOf } from "../logic/slots";
 import { type Group, flat, groupOf, markOf, topicState } from "../logic/threads";
-import { openCount, sortTopics, topicLabel } from "../logic/topics";
+import { listedTopics, openCount, sortTopics, topicLabel } from "../logic/topics";
 import { cancelPick, chooseMoveTarget, moveTopic, openTopic, pinTopic, placeTopic, setModal, showSort, unpinSlot } from "../store/actions";
 import { useStore } from "../store/store";
 import { Chip, Ind, Modal } from "./Primitives";
@@ -25,7 +25,8 @@ function score(q: string, t: Topic): number | null {
 }
 
 export function Switcher() {
-  const topics = useStore((s) => s.topics);
+  const allTopics = useStore((s) => s.topics);
+  const topics = useMemo(() => listedTopics(allTopics), [allTopics]);
   const items = useStore((s) => s.items);
   const slots = useStore((s) => s.slots);
   const assign = useStore((s) => s.assignSlot);

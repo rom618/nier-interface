@@ -47,6 +47,7 @@ import {
 } from "../logic/promptForm";
 import { firstFree, moveToFree, normalize, normalizePinned, place, slotOf, swap, unpin } from "../logic/slots";
 import { defaultThread, findThread, workerTurnUpdate } from "../logic/threads";
+import { isChatTopic, listedTopics } from "../logic/topics";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
 import { blockersOf, currentThread, currentTopicId } from "./selectors";
 import { type Modal, type SideTab, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "./store";
@@ -131,7 +132,8 @@ export async function init() {
 function pickStart(topics: Topic[], slots: (number | null)[]): number | null {
   const saved = Number(loadLocal("nier-thread"));
   if (saved && findThread(topics, saved)) return saved;
-  const first = topics.find((t) => t.id === slots[0]) ?? topics.find((t) => t.state === "active") ?? topics[0];
+  const shown = listedTopics(topics);
+  const first = shown.find((t) => t.id === slots[0]) ?? shown.find((t) => t.state === "active") ?? shown[0];
   return first ? defaultThread(first, undefined) : null;
 }
 
@@ -840,6 +842,39 @@ export function toggleDetail() {
 export function showStats(on: boolean) {
   set({ view: on ? "stats" : "chat" });
   if (on) api.getStats().then((stats) => set({ stats })).catch(() => undefined);
+}
+
+let beforeChat: number | null = null;
+
+export async function toggleChat() {
+  const s = getState();
+  const cur = currentThread(s);
+  const onChat = !!cur && isChatTopic(cur.topic);
+  set({ modal: null, view: "chat" });
+  if (onChat) {
+    if (beforeChat !== null && findThread(getState().topics, beforeChat)) await openThread(beforeChat);
+    focusComposer();
+    return;
+  }
+  if (cur) beforeChat = cur.thread.id;
+  const known = s.topics.find(isChatTopic);
+  let thread = known ? defaultThread(known, s.lastThread[known.id]) : null;
+  if (thread === null) {
+    try {
+      const out = await api.getChat();
+      thread = out.thread_id;
+      if (!findThread(getState().topics, thread)) await refresh();
+    } catch (e) {
+      toast(`Could not open Chat: ${fail(e)}`);
+      return;
+    }
+  }
+  await openThread(thread);
+  focusComposer();
+}
+
+function focusComposer() {
+  setTimeout(() => document.getElementById("msgbox")?.focus(), 0);
 }
 
 export function showSort() {

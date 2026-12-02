@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, Topic } from "../api/types";
-import { filterNeeds, isRunTopic, openCount, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
+import { filterNeeds, isChatTopic, isRunTopic, listedTopics, openCount, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
 
 const t = (id: number, last: number, started = true): Topic => ({
   id,
@@ -65,5 +65,14 @@ describe("isRunTopic", () => {
     expect(isRunTopic({ ...t(1, 0), name: "sort-1764000000000" })).toBe(true);
     expect(isRunTopic({ ...t(2, 0), name: "sorting-notes" })).toBe(false);
     expect(isRunTopic({ ...t(3, 0), name: "sort-docs" })).toBe(false);
+  });
+});
+
+describe("chat topic", () => {
+  it("the chat topic is not in the switcher", () => {
+    const chat = { ...t(9, 5), kind: "chat" as const, name: "Chat" };
+    expect(isChatTopic(chat)).toBe(true);
+    expect(isChatTopic(t(1, 1))).toBe(false);
+    expect(listedTopics([t(1, 1), chat, t(2, 2)]).map((x) => x.id)).toEqual([1, 2]);
   });
 });

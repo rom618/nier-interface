@@ -1,6 +1,7 @@
 import { setEngine } from "../api/client";
 import { flat } from "../logic/threads";
 import { openThread, openTopicInfo, setRail, showSide, startMove, toggleArchive, togglePause, toggleDone } from "../store/actions";
+import { isChatTopic } from "../logic/topics";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
 import { set, useStore } from "../store/store";
 import { IconAgent, IconCheck, IconChevDown, IconFiles, IconLeft, IconMore, IconTodo } from "./Icon";
@@ -31,6 +32,7 @@ export function ChatHead() {
   const others = items.filter((t) => t.topic_id !== topic.id && !t.closed);
   const bn = others.filter((t) => t.blocking && !picks[t.id]).length;
   const ln = others.length - others.filter((t) => t.blocking).length;
+  const chat = isChatTopic(topic);
   const done = thread.base === "done";
   const paused = thread.base === "paused";
   const running = agents.filter((a) => a.state === "running").length;
@@ -125,9 +127,11 @@ export function ChatHead() {
         </span>
         <span id="todoL">{ln ? `${bn ? "\u00b7 " : ""}${ln}` : ""}</span>
       </Chip>
-      <button className="quiet" id="done" onClick={() => void toggleDone()}>
-        {done ? "Reopen" : "Done"}
-      </button>
+      {!chat && (
+        <button className="quiet" id="done" onClick={() => void toggleDone()}>
+          {done ? "Reopen" : "Done"}
+        </button>
+      )}
       <MenuWrap
         trigger={({ open, toggle }) => (
           <IconBtn id="more" aria-label="More" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
@@ -137,46 +141,50 @@ export function ChatHead() {
       >
         {(close) => (
           <>
-            <button
-              id="topicInfo"
-              role="menuitem"
-              onClick={() => {
-                close();
-                openTopicInfo();
-              }}
-            >
-              Topic info
-            </button>
-            <button
-              id="moveThread"
-              role="menuitem"
-              onClick={() => {
-                close();
-                startMove();
-              }}
-            >
-              Move to topic
-            </button>
-            <button
-              id="pause"
-              role="menuitem"
-              onClick={() => {
-                close();
-                void togglePause();
-              }}
-            >
-              {paused ? "Resume" : "Pause"}
-            </button>
-            <button
-              id="archive"
-              role="menuitem"
-              onClick={() => {
-                close();
-                void toggleArchive();
-              }}
-            >
-              {archived ? "Unarchive" : "Archive"}
-            </button>
+            {!chat && (
+              <>
+                <button
+                  id="topicInfo"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    openTopicInfo();
+                  }}
+                >
+                  Topic info
+                </button>
+                <button
+                  id="moveThread"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    startMove();
+                  }}
+                >
+                  Move to topic
+                </button>
+                <button
+                  id="pause"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    void togglePause();
+                  }}
+                >
+                  {paused ? "Resume" : "Pause"}
+                </button>
+                <button
+                  id="archive"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    void toggleArchive();
+                  }}
+                >
+                  {archived ? "Unarchive" : "Archive"}
+                </button>
+              </>
+            )}
             <span className="mh">Engine</span>
             {ENGINES.map((e) => (
               <button

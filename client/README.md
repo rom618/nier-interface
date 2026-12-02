@@ -113,6 +113,15 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   other topics only (no pin, no Sort) and a pick calls `POST /api/threads/{id}/move {topic_id, dry_run:
   true}`; `MoveSheet` shows the summary and plan, Apply repeats it with `dry_run` false, reloads the topics
   and toasts "Moved to <topic>" with Undo, which opens Sort on the Applied tab (`store.sortTab`).
+- Chat (WP12): `kind: "chat"` is a normal topic the backend makes once (`GET /api/chat` returns
+  `{topic_id, thread_id}`); the client keeps it in `store.topics` so the thread opens like any other, but
+  `listedTopics` hides it from the Switcher, `SlotBar` counts and the start pick. The Chat button left of
+  the slots, `c` outside inputs and Alt+C anywhere call `toggleChat` (open Chat and focus the box; again
+  to return to the thread you came from). A `route` item of the chat topic is drawn as a card in the
+  thread (`RouteCards`: the first non-dismiss choice is the primary button, `dismiss` is "Not now"), not in
+  the for-later list; picking it answers the item and the closed item's `result` gives the "Sent to <name>"
+  toast with Open. Done, Topic info, Move, Pause and Archive are hidden for Chat. Fake server: `GET
+  /api/chat` makes the topic, `/dev/route {topic, text}` makes a route item.
 - Stream refresh: stream messages that arrive while `refresh()` is fetching are buffered and replayed after
   its snapshot is applied, so a snapshot older than a message never wins.
 - Composer keys (`logic/keys.ts` pure rules, `Composer.tsx` runs them): Ctrl+C clears text (kept in the
