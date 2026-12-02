@@ -1,0 +1,127 @@
+import { test as base, expect, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export { expect };
+
+const BASE = "http://127.0.0.1:7349";
+
+export const testDir = () => process.env.NIER_TEST_DIR ?? join(homedir(), ".cache/nier-test");
+
+export const token = () => readFileSync(join(testDir(), "state/test-token"), "utf8").trim();
+
+export const test = base.extend<{ authed: void }>({
+  authed: [
+    async ({ page }, use) => {
+      await page.route("**/api/**", (r) => r.continue({ headers: { ...r.request().headers(), "x-nier-client": token() } }));
+      await use();
+    },
+    { auto: true },
+  ],
+});
+
+export async function api(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: { "x-nier-client": token(), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = text;
+  }
+  return { status: res.status, json };
+}
+
+export async function newTopic(prefix: string): Promise<{ topicId: number; threadId: number; name: string }> {
+  const name = `${prefix}-${Date.now()}`;
+  const r = await api("POST", "/api/topics", { name, kind: "task" });
+  if (r.status !== 200 && r.status !== 201) throw new Error(`create topic failed: ${r.status} ${JSON.stringify(r.json)}`);
+  return { topicId: r.json.id, threadId: r.json.threads[0].id, name };
+}
+
+export const archive = (topicId: number) => api("POST", `/api/topics/${topicId}/archive`);
+
+export const projectDirName = (path: string) => path.replace(/[^A-Za-z0-9-]/g, "-");
+
+export const transcriptDir = (topicId: number) => join(homedir(), ".claude/projects", projectDirName(join(testDir(), "topics", String(topicId))));
+
+export function transcriptLines(topicId: number): any[] {
+  const dir = transcriptDir(topicId);
+  let files: string[];
+  try {
+    files = readdirSync(dir).filter((f) => f.endsWith(".jsonl")).sort();
+  } catch {
+    return [];
+  }
+  const out: any[] = [];
+  for (const f of files) {
+    for (const line of readFileSync(join(dir, f), "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        out.push(JSON.parse(line));
+      } catch {
+        continue;
+      }
+    }
+  }
+  return out;
+}
+
+export async function waitTranscript(topicId: number, pred: (lines: any[]) => boolean, timeoutMs: number): Promise<any[]> {
+  const until = Date.now() + timeoutMs;
+  let lines: any[] = [];
+  while (Date.now() < until) {
+    lines = transcriptLines(topicId);
+    if (pred(lines)) return lines;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`transcript of topic ${topicId} never matched within ${timeoutMs} ms (${lines.length} lines)`);
+}
+
+const tmuxEnv = () => ({ ...process.env, TMUX_TMPDIR: join(testDir(), "tmux") });
+
+export const tmuxCapture = (name: string): string => execFileSync("tmux", ["capture-pane", "-p", "-t", name], { env: tmuxEnv(), encoding: "utf8" });
+
+export function workerName(_threadId?: number): string {
+  const out = execFileSync("tmux", ["list-sessions", "-F", "#{session_created} #{session_name}"], { env: tmuxEnv(), encoding: "utf8" });
+  const rows = out
+    .split("\n")
+    .filter((l) => /\bnier-/.test(l))
+    .map((l) => ({ at: Number(l.split(" ")[0]), name: l.split(" ").slice(1).join(" ") }))
+    .sort((a, b) => b.at - a.at);
+  if (!rows.length) throw new Error("no nier tmux session on the test instance");
+  return rows[0].name;
+}
+
+export async function shot(page: Page, uc: string): Promise<string> {
+  const dir = join(testDir(), "shots");
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${uc}.png`);
+  await page.screenshot({ path });
+  return path;
+}
+
+export async function openByName(page: Page, name: string) {
+  await page.goto("/");
+  await expect(page.locator(".slot[data-topic]").first()).toBeVisible({ timeout: 15000 });
+  await expect(async () => {
+    if (!(await page.locator("#swq").isVisible())) await page.locator("#swBtn").click();
+    await expect(page.locator("#swq")).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 20000 });
+  await page.locator("#swq").fill(name);
+  await page.locator("#swq").press("Enter");
+  await expect(page.locator("#crumb .area").first()).toHaveText(name, { timeout: 15000 });
+}
+
+export async function say(page: Page, text: string) {
+  const box = page.locator("#msgbox");
+  await box.click();
+  await box.fill(text);
+  await box.press("Enter");
+}

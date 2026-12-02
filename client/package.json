@@ -10,6 +10,7 @@
     "check": "tsc --noEmit -p .",
     "test": "vitest run src",
     "e2e": "playwright test",
+    "e2e:live": "playwright test -c e2e-live/playwright.config.ts",
     "lint:colors": "! grep -rnE '#[0-9a-fA-F]{3,8}\\b' src --include=*.tsx",
     "tauri": "tauri"
   },
