@@ -159,4 +159,57 @@ test.describe("keyboard", () => {
     await page.keyboard.press("Control+b");
     await expect(page.locator("#toastT")).toHaveText("no worker is running");
   });
+
+  test("UC-esc-1: Esc Esc with text clears the box", async ({ page }) => {
+    await start(page);
+    await page.locator('.slot[data-topic="camille"]').click();
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.pressSequentially("half a thought");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(box).toHaveValue("");
+    await expect(page.locator("#rw")).toHaveCount(0);
+  });
+
+  test("UC-esc-2: Esc while working interrupts and keeps the text", async ({ page }) => {
+    await start(page);
+    await post(page, "/dev/start-turn", {});
+    await page.keyboard.press("Alt+3");
+    await expect(page.locator("#act .av")).toBeVisible();
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.pressSequentially("next question");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#act")).toHaveCount(0);
+    await expect(page.locator(".msg.agent").last()).toContainText("Interrupted");
+    await expect(box).toHaveValue("next question");
+  });
+
+  test("UC-esc-3: Esc Esc idle with an empty box opens Rewind", async ({ page }) => {
+    await start(page);
+    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#rw")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#rw")).toHaveCount(0);
+  });
+
+  test("UC-esc-4: Esc on a permission selects Deny and on a question clears the pick, sending nothing", async ({ page }) => {
+    await start(page);
+    await page.getByRole("tab", { name: "Permission" }).click();
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("radio", { name: "Deny" })).toBeChecked();
+    await expect(page.locator("#prompt")).toBeVisible();
+    await page.getByRole("tab", { name: /question|backup/i }).first().click();
+    await page.keyboard.press("1");
+    await page.getByRole("tab", { name: /question|backup/i }).first().click();
+    await expect(page.locator("#prompt [aria-checked='true']")).toHaveCount(1);
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#prompt [aria-checked='true']")).toHaveCount(0);
+  });
 });

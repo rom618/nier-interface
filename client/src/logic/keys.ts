@@ -28,6 +28,30 @@ export type GlobalAction =
   | { type: "agents" }
   | { type: "killLine" };
 
+export interface EscContext {
+  menuOpen: boolean;
+  modalOpen: boolean;
+  agentView: boolean;
+  promptShown: boolean;
+  working: boolean;
+  shell: boolean;
+  boxEmpty: boolean;
+  doubleEsc: boolean;
+}
+
+export type EscAction = "closeMenu" | "closeModal" | "back" | "denyPrompt" | "interrupt" | "exitShell" | "clearDraft" | "rewind" | "blur";
+
+export function escAction(c: EscContext): EscAction {
+  if (c.menuOpen) return "closeMenu";
+  if (c.modalOpen) return "closeModal";
+  if (c.agentView) return "back";
+  if (c.promptShown) return "denyPrompt";
+  if (c.working) return "interrupt";
+  if (c.shell && c.boxEmpty) return "exitShell";
+  if (c.doubleEsc) return c.boxEmpty ? "rewind" : "clearDraft";
+  return "blur";
+}
+
 export function slotIndexFromCode(code: string | undefined, shift: boolean): number | null {
   const m = /^Digit(\d)$/.exec(code ?? "");
   if (!m) return null;

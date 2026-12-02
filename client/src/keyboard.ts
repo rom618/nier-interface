@@ -1,9 +1,11 @@
 import { getState, set } from "./store/store";
-import { globalKeyAction, isTypingTarget, letterKeys } from "./logic/keys";
+import { drafts } from "./logic/drafts";
+import { escAction, globalKeyAction, isTypingTarget, letterKeys } from "./logic/keys";
 import { rowChoices } from "./logic/outbox";
 import { choicesOf, cursorOf, initialForm } from "./logic/promptForm";
 import {
   backgroundIt,
+  denyPrompt,
   interrupt,
   openAgents,
   openSlot,
@@ -185,33 +187,35 @@ function onKeyDown(e: KeyboardEvent) {
   }
 
   if (e.key === "Escape") {
-    if (s.agSel && !modalOpen) {
-      set({ agSel: null });
-      return;
-    }
-    if (modalOpen) {
+    const cur = currentThread(s);
+    const now = Date.now();
+    const value = inComposer ? (target as HTMLTextAreaElement).value : drafts.get(cur?.thread.id ?? null);
+    const working = !!cur && (!!s.activity[cur.thread.id]?.running || s.workers[cur.thread.id] === "working");
+    const act = escAction({
+      menuOpen: !!document.getElementById("ac"),
+      modalOpen,
+      agentView: !!s.agSel,
+      promptShown: hasPrompt,
+      working,
+      shell: s.shell,
+      boxEmpty: !value.trim(),
+      doubleEsc: now - lastEsc < 700,
+    });
+    if (act === "back") set({ agSel: null });
+    else if (act === "closeModal") {
       set({ triage: null });
       setModal(null);
+    } else if (act === "denyPrompt") denyPrompt();
+    else if (act === "interrupt") interrupt();
+    else if (act === "exitShell") set({ shell: false });
+    else if (act === "clearDraft") window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: "" }));
+    else if (act === "rewind") setModal("rewind");
+    else if (act === "blur") {
+      if (inComposer) target?.blur();
+      lastEsc = now;
       return;
     }
-    const now = Date.now();
-    if (now - lastEsc < 700) {
-      lastEsc = 0;
-      setModal("rewind");
-      return;
-    }
-    const value = inComposer ? (target as HTMLTextAreaElement).value : "";
-    if (inComposer && s.shell && !value) {
-      set({ shell: false });
-      return;
-    }
-    const cur = currentThread(s);
-    if (cur && (s.activity[cur.thread.id]?.running || s.workers[cur.thread.id] === "working") && (!inComposer || !value)) {
-      interrupt();
-      return;
-    }
-    lastEsc = now;
-    if (inComposer) target?.blur();
+    lastEsc = act === "clearDraft" || act === "rewind" ? 0 : lastEsc;
     return;
   }
 

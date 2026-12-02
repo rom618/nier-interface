@@ -28,6 +28,7 @@ import {
   afterSend,
   choicesOf,
   clampIdx,
+  clearAnswer,
   cursorOf,
   formSends,
   go,
@@ -455,6 +456,22 @@ async function applyMode(thread: number, mode: PermMode) {
   } catch {
     return;
   }
+}
+
+export function denyPrompt() {
+  const s = getState();
+  const t = currentTopicId(s);
+  if (t === null) return;
+  const list = blockersOf(s, t);
+  const form = formOf(t);
+  const item = list[form.idx];
+  if (!item || item.kind === "script") return;
+  if (item.kind === "permission") {
+    const i = choicesOf(item).findIndex((c) => c.ans === "deny");
+    if (i >= 0) setForm(t, select(form, list, i));
+    return;
+  }
+  setForm(t, clearAnswer(form, item.id));
 }
 
 export function cycleMode() {

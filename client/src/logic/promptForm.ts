@@ -114,6 +114,13 @@ export function select(form: FormState, items: Item[], i: number): FormState {
   return { ...form, answers: { ...form.answers, [item.id]: { ...prev, sel: i, cur: i } } };
 }
 
+export function clearAnswer(form: FormState, itemId: number): FormState {
+  if (!form.answers[itemId]) return form;
+  const answers = { ...form.answers };
+  delete answers[itemId];
+  return { ...form, answers };
+}
+
 export function isPicked(item: Item, form: FormState, i: number): boolean {
   const a = form.answers[item.id];
   return item.form?.multi ? !!a?.multi?.includes(i) : a?.sel === i;

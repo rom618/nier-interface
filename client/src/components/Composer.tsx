@@ -49,12 +49,12 @@ export function Composer() {
   useEffect(() => {
     const on = (e: Event) => {
       const text = (e as CustomEvent<string>).detail;
-      setValueRaw(text);
-      setTimeout(() => ta.current?.focus(), 0);
+      setValue(text);
+      if (text) setTimeout(() => ta.current?.focus(), 0);
     };
     window.addEventListener("nier-fill-composer", on);
     return () => window.removeEventListener("nier-fill-composer", on);
-  }, []);
+  }, [threadId]);
 
   useLayoutEffect(() => {
     const el = ta.current;

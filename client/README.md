@@ -69,6 +69,8 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   (compact, clear, status, cost) go to `POST /api/threads/{id}/command` and show the note as a system
   line, everything else (skills, unknown) is sent as text. `marker` events (compact, clear, rewind) draw
   as a centered divider.
+- Esc: `logic/keys.ts` `escAction` is the pure matrix (menu, modal, agent view, prompt, working, shell,
+  Esc Esc clear or rewind, blur); `keyboard.ts` only executes the answer.
 - `src/logic/`: pure, unit-tested rules (keys, slot assignment, prompt form, batching outbox,
   event grouping, triage, thread state derivation, topic list, files, history paging, markdown
   notes, sort proposals and undo, backend address).

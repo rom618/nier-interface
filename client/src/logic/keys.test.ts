@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fuzzy, globalKeyAction, letterKeys, slotIndexFromCode } from "./keys";
+import { escAction, fuzzy, globalKeyAction, letterKeys, slotIndexFromCode } from "./keys";
 
 const idle = { typing: false, inComposer: false, modalOpen: false, chatView: true };
 
@@ -91,5 +91,24 @@ describe("fuzzy", () => {
     expect(fuzzy("zz", "roberta")).toBeNull();
     expect(fuzzy("roberta", "roberta")).not.toBeNull();
     expect(fuzzy("rob", "roberta")!).toBeLessThan(fuzzy("rbt", "roberta")!);
+  });
+});
+
+describe("escAction, first matching rule wins", () => {
+  const base = { menuOpen: false, modalOpen: false, agentView: false, promptShown: false, working: false, shell: false, boxEmpty: true, doubleEsc: false };
+  it.each([
+    ["1 a menu is open: close it", { menuOpen: true, modalOpen: true, working: true }, "closeMenu"],
+    ["2 a modal is open: close it", { modalOpen: true, agentView: true, working: true }, "closeModal"],
+    ["3 an agent view is open: go back", { agentView: true, promptShown: true, working: true }, "back"],
+    ["4 a prompt is shown: deny or clear the selection, even while working", { promptShown: true, working: true }, "denyPrompt"],
+    ["5 working: interrupt, even with text in the box", { working: true, boxEmpty: false, shell: true }, "interrupt"],
+    ["6 shell mode with an empty box: leave shell", { shell: true, doubleEsc: true }, "exitShell"],
+    ["7 Esc Esc idle with text: clear the box", { doubleEsc: true, boxEmpty: false }, "clearDraft"],
+    ["7b Esc Esc idle with text in shell mode: clear the box", { doubleEsc: true, boxEmpty: false, shell: true }, "clearDraft"],
+    ["8 Esc Esc idle and empty: rewind", { doubleEsc: true }, "rewind"],
+    ["9 anything else: blur", {}, "blur"],
+    ["9b a single Esc with text idle: blur", { boxEmpty: false }, "blur"],
+  ])("%s", (_name, ctx, want) => {
+    expect(escAction({ ...base, ...ctx })).toBe(want);
   });
 });
