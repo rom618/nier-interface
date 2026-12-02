@@ -12,8 +12,15 @@ const MAX_TOOLS: usize = 30;
 pub const BG_RESULT_PREFIX: &str = "Command was manually backgrounded by user with ID: ";
 pub const BG_START_PREFIX: &str = "Command running in background with ID: ";
 
+pub const BG_MOVED_MARK: &str = "was moved to the background (ID: ";
+pub const MONITOR_PREFIX: &str = "Monitor started (task ";
+
 pub fn background_id(content: &str) -> Option<String> {
-    let rest = content.strip_prefix(BG_RESULT_PREFIX).or_else(|| content.strip_prefix(BG_START_PREFIX))?;
+    let rest = content
+        .strip_prefix(BG_RESULT_PREFIX)
+        .or_else(|| content.strip_prefix(BG_START_PREFIX))
+        .or_else(|| content.strip_prefix(MONITOR_PREFIX))
+        .or_else(|| content.starts_with("Command did not complete").then(|| content.find(BG_MOVED_MARK).map(|i| &content[i + BG_MOVED_MARK.len()..])).flatten())?;
     let id: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
     (!id.is_empty()).then_some(id)
 }
@@ -199,6 +206,15 @@ pub async fn publish(state: &AppState, running: &Running) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn background_ids_come_from_every_wording() {
+        assert_eq!(background_id("Command running in background with ID: b1. Output").as_deref(), Some("b1"));
+        assert_eq!(background_id("Command was manually backgrounded by user with ID: b2. x").as_deref(), Some("b2"));
+        assert_eq!(background_id("Command did not complete within its 120s timeout and was moved to the background (ID: b3). Output").as_deref(), Some("b3"));
+        assert_eq!(background_id("Monitor started (task b4, expires in 30m)").as_deref(), Some("b4"));
+        assert_eq!(background_id("ok was moved to the background (ID: b5)"), None);
+    }
 
     #[test]
     fn background_bash_is_marked() {

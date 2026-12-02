@@ -177,6 +177,32 @@ async fn undelivered_and_stuck_are_reported() {
 }
 
 #[tokio::test]
+async fn a_message_pasted_during_a_running_tool_is_not_reported_until_the_tool_ends() {
+    let env = common::env_with(|c| {
+        c.undelivered_secs = 0;
+        c.stuck_secs = 3600;
+    })
+    .await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "boot").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_silent(true);
+    say(&env, t, "pasted while a tool runs").await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    sqlx::query("UPDATE events SET source_uuid = NULL WHERE json_extract(body_json, '$.text') = 'pasted while a tool runs'").execute(&env.state.pool).await.unwrap();
+    let running = env.state.workers.get(t).unwrap();
+    running.status.lock().unwrap().open_tools.insert("tool-1".into());
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await.undelivered, 0);
+    {
+        let mut s = running.status.lock().unwrap();
+        s.open_tools.clear();
+        s.tools_idle_since = nier::db::now_ms() + 5000;
+    }
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await.undelivered, 0);
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 6000).await.undelivered, 1);
+}
+
+#[tokio::test]
 async fn a_worker_waiting_for_the_user_is_not_stuck() {
     let env = common::env_with(|c| {
         c.stuck_secs = 0;

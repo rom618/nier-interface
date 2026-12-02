@@ -221,6 +221,26 @@ async fn bootstrap_of_a_started_worker_carries_the_topic_block() {
 }
 
 #[tokio::test]
+async fn bootstrap_starts_from_the_latest_terminal_session_and_skips_an_older_handoff() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "termy", "kind": "task"}))).await;
+    let id = t["id"].as_i64().unwrap();
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    let folder = std::path::PathBuf::from(t["folder"].as_str().unwrap());
+    std::fs::write(folder.join("handoffs/handoff-1.md"), "old handoff from november 8").unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_000_000);
+    std::fs::File::options().write(true).open(folder.join("handoffs/handoff-1.md")).unwrap().set_modified(old).unwrap();
+    let pool = &env.state.pool;
+    sqlx::query("INSERT INTO transcripts (id, engine, session_id, path, origin, state, topic_id, thread_id, started, ended, scanned) VALUES (50, 'claude-code', 's1', '/x', 'terminal', 'linked', ?1, ?2, 1000, 5000, 1), (51, 'claude-code', 's2', '/y', 'terminal', 'linked', ?1, ?2, 6000, 9_000_000, 1)").bind(id).bind(thread).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO events (thread_id, seq, ts, kind, role, body_json, transcript_id) VALUES (?1, 1, 2000, 'user_text', 'user', '{\"text\":\"from the older session\"}', 50), (?1, 2, 7000, 'user_text', 'user', '{\"text\":\"where the skills work stopped\"}', 51), (?1, 3, 8000, 'assistant_text', 'assistant', '{\"text\":\"debt table written\"}', 51)").bind(thread).execute(pool).await.unwrap();
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "where were we?"}))).await;
+    env.wait_events(thread, 2).await;
+    let boot = env.engine.sent("nier-1")[0].clone();
+    assert!(boot.contains("where the skills work stopped") && boot.contains("debt table written"), "{boot}");
+    assert!(!boot.contains("from the older session") && !boot.contains("old handoff from november 8"), "{boot}");
+}
+
+#[tokio::test]
 async fn migration_0008_backfills_current_folders_on_a_real_shaped_db() {
     use sqlx::Executor;
     let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();

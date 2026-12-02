@@ -63,6 +63,7 @@ pub fn parse_timestamp_ms(s: &str) -> Option<i64> {
 pub fn is_harness_text(text: &str) -> bool {
     let t = text.trim();
     t.starts_with("<task-notification>")
+        || t.starts_with("<agent-message")
         || t.starts_with("<command-name>")
         || t.starts_with("<command-message>")
         || t.starts_with("Base directory for this skill:")
@@ -97,7 +98,7 @@ fn queued_command(v: &Value, uuid: Option<&str>) -> Vec<EngineEvent> {
     if text.trim().is_empty() {
         return Vec::new();
     }
-    vec![user_event(uuid, &text, origin == "task-notification")]
+    vec![user_event(uuid, &text, origin != "human")]
 }
 
 fn system_event(v: &Value, uuid: Option<&str>) -> Vec<EngineEvent> {
@@ -201,7 +202,7 @@ impl Parser {
             return Vec::new();
         }
         let content = v.pointer("/message/content").unwrap_or(&Value::Null);
-        let task_origin = v.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification");
+        let task_origin = v.pointer("/origin/kind").and_then(Value::as_str).is_some_and(|k| k != "human");
         match content {
             Value::String(text) => vec![user_event(uuid, text, task_origin)],
             Value::Array(parts) => {
@@ -482,6 +483,10 @@ mod tests {
         assert_eq!(e[0].uuid.as_deref(), Some("q1"));
         let note = json!({"type": "attachment", "uuid": "q2", "attachment": {"type": "queued_command", "prompt": "<task-notification>x</task-notification>", "origin": {"kind": "task-notification"}}});
         assert_eq!(p.parse_line(&note.to_string())[0].kind, EngineEventKind::HarnessText { text: "<task-notification>x</task-notification>".into() });
+        let peer = json!({"type": "attachment", "uuid": "q4", "attachment": {"type": "queued_command", "prompt": "report", "origin": {"kind": "peer", "from": "a1"}}});
+        assert_eq!(p.parse_line(&peer.to_string())[0].kind, EngineEventKind::HarnessText { text: "report".into() });
+        let e = p.parse_line(&json!({"type": "user", "uuid": "t5", "message": {"content": "<agent-message from=\"a1\">\nreport\n</agent-message>"}}).to_string());
+        assert!(matches!(e[0].kind, EngineEventKind::HarnessText { .. }));
         let other = json!({"type": "attachment", "uuid": "q3", "attachment": {"type": "hook_success"}});
         assert!(p.parse_line(&other.to_string()).is_empty());
     }

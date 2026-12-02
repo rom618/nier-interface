@@ -49,6 +49,7 @@ pub struct Status {
     pub bash_cmds: HashMap<String, String>,
     pub working: bool,
     pub open_tools: HashSet<String>,
+    pub tools_idle_since: i64,
     pub fg_bash: HashMap<String, i64>,
     pub bg_confirmed: u64,
     pub awaiting_bootstrap: bool,
@@ -92,6 +93,7 @@ impl Running {
                 bash_cmds: HashMap::new(),
                 working: false,
                 open_tools: HashSet::new(),
+                tools_idle_since: 0,
                 fg_bash: HashMap::new(),
                 bg_confirmed: 0,
                 awaiting_bootstrap: false,
@@ -188,11 +190,18 @@ pub async fn has_open_tool_call(state: &AppState, thread_id: i64) -> bool {
     state.workers.get(thread_id).is_some_and(|r| !r.status.lock().unwrap().open_tools.is_empty())
 }
 
+const TAIL_LEN: i64 = 20;
+
 async fn tail_for(state: &AppState, thread_id: i64, after_seq: Option<i64>) -> ServiceResult<Vec<TailItem>> {
-    let rows = match after_seq {
-        Some(seq) => events_q::last_visible_after(&state.pool, thread_id, seq, 20).await?,
-        None => events_q::last_visible(&state.pool, thread_id, 20).await?,
+    let mut rows = match after_seq {
+        Some(seq) => events_q::last_visible_after(&state.pool, thread_id, seq, TAIL_LEN).await?,
+        None => events_q::last_visible(&state.pool, thread_id, TAIL_LEN).await?,
     };
+    if after_seq.is_none() && (rows.len() as i64) < TAIL_LEN {
+        let mut earlier = events_q::last_of_latest_terminal(&state.pool, thread_id, TAIL_LEN - rows.len() as i64).await?;
+        earlier.append(&mut rows);
+        rows = earlier;
+    }
     Ok(rows
         .into_iter()
         .filter_map(|r| {
@@ -256,7 +265,8 @@ async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRow, topic: &
     let reset = events_q::last_reset(&state.pool, thread.id).await?;
     let tail_after = reset.as_ref().filter(|(_, _, kind)| kind == "clear").map(|(seq, _, _)| *seq);
     let tail = tail_for(state, thread.id, tail_after).await?;
-    let handoff = bootstrap::latest_handoff(folder).filter(|h| reset.as_ref().is_none_or(|(_, ts, _)| h.modified_ms >= *ts));
+    let terminal_end = events_q::latest_terminal_end(&state.pool, thread.id).await?;
+    let handoff = bootstrap::latest_handoff(folder).filter(|h| reset.as_ref().is_none_or(|(_, ts, _)| h.modified_ms >= *ts) && terminal_end.is_none_or(|t| h.modified_ms >= t));
     let rewound = reset.as_ref().is_some_and(|(_, _, kind)| kind == "rewind");
     if let Some(h) = &handoff {
         let last_ts = events_q::last_visible_ts(&state.pool, thread.id).await?;
@@ -408,12 +418,17 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
                 }
                 s.bash_cmds.insert(id.clone(), input.get("command").and_then(Value::as_str).unwrap_or("").to_string());
             }
+            if name == "Monitor" {
+                s.bash_cmds.insert(id.clone(), format!("monitor: {}", input.get("description").and_then(Value::as_str).unwrap_or("")));
+            }
             s.turn.tool_call(id, name, input);
             s.working = true;
             s.turn_open = true;
         }
         EngineEventKind::ToolResult { tool_use_id, content, .. } => {
-            s.open_tools.remove(tool_use_id);
+            if s.open_tools.remove(tool_use_id) && s.open_tools.is_empty() {
+                s.tools_idle_since = now;
+            }
             s.fg_bash.remove(tool_use_id);
             tasks_changed = s.task_calls.remove(tool_use_id);
             let command = s.bash_cmds.remove(tool_use_id);
@@ -991,7 +1006,11 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             bugs::report(state, BugKind::CompactNoBoundary, None, &format!("thread {} asked for /compact and no compact boundary came", running.thread_id)).await;
         }
         let cutoff = now - state.config.undelivered_secs * 1000;
-        if events_q::count_missing_echo(&state.pool, running.thread_id, cutoff).await.unwrap_or(0) > 0 {
+        let tool_holds = {
+            let s = running.status.lock().unwrap();
+            !s.open_tools.is_empty() || s.tools_idle_since >= cutoff
+        };
+        if !tool_holds && events_q::count_missing_echo(&state.pool, running.thread_id, cutoff).await.unwrap_or(0) > 0 {
             bugs::report(state, BugKind::MessageNotDelivered, None, &format!("a message of thread {} has no echo in the transcript", running.thread_id)).await;
             report.undelivered += 1;
         }

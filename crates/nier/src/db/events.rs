@@ -194,6 +194,22 @@ pub async fn last_reset(pool: &Pool, thread_id: i64) -> Result<Option<(i64, i64,
     .await
 }
 
+pub async fn latest_terminal_end(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT MAX(COALESCE(ended, started)) FROM transcripts WHERE thread_id = ? AND state = 'linked' AND origin = 'terminal' AND agent_id = ''").bind(thread_id).fetch_one(pool).await
+}
+
+pub async fn last_of_latest_terminal(pool: &Pool, thread_id: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
+    let mut rows: Vec<EventRow> = sqlx::query_as(event_select!(
+        "WHERE thread_id = ?1 AND internal = 0 AND kind IN ('user_text', 'assistant_text', 'tool_call') AND transcript_id = (SELECT id FROM transcripts WHERE thread_id = ?1 AND state = 'linked' AND origin = 'terminal' AND agent_id = '' ORDER BY COALESCE(ended, started) DESC LIMIT 1) ORDER BY ts DESC, id DESC LIMIT ?2"
+    ))
+    .bind(thread_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    rows.reverse();
+    Ok(rows)
+}
+
 pub async fn last_visible_ts(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
     sqlx::query_scalar("SELECT MAX(ts) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND COALESCE(json_extract(body_json, '$.delivery'), '') NOT IN ('queued', 'failed') AND kind IN ('user_text', 'assistant_text')").bind(thread_id).fetch_one(pool).await
 }
