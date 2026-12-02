@@ -221,9 +221,16 @@ function onKeyDown(e: KeyboardEvent) {
     inComposer,
     modalOpen,
     chatView: s.view === "chat",
+    triage: s.modal === "triage",
   });
 
-  if (action?.type === "placeSlot" && !e.ctrlKey && !e.metaKey) {
+  if (action?.type === "slot" && e.altKey) {
+    e.preventDefault();
+    if (modalOpen) setModal(null);
+    openSlot(action.index);
+    return;
+  }
+  if (action?.type === "placeSlot") {
     e.preventDefault();
     placeCurrent(action.index);
     return;

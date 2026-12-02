@@ -20,7 +20,7 @@ describe("slot keys", () => {
     expect(globalKeyAction({ key: "3", code: "Digit3" }, idle)).toEqual({ type: "slot", index: 2 });
     expect(globalKeyAction({ key: "3", code: "Digit3" }, { ...idle, typing: true })).toBeNull();
     expect(globalKeyAction({ key: "3", code: "Digit3" }, { ...idle, modalOpen: true })).toBeNull();
-    expect(globalKeyAction({ key: "3", code: "Digit3", altKey: true }, idle)?.type).toBe("placeSlot");
+    expect(globalKeyAction({ key: "3", code: "Digit3", altKey: true }, idle)?.type).toBe("slot");
   });
 });
 
@@ -47,15 +47,30 @@ describe("global keys", () => {
 
 describe("slot placement keys", () => {
   const chat = { typing: false, inComposer: false, modalOpen: false, chatView: true };
-  it("Alt digit places the open topic in slots 1-10, Alt Shift digit in 11-20", () => {
-    expect(globalKeyAction({ key: "3", code: "Digit3", altKey: true }, chat)).toEqual({ type: "placeSlot", index: 2 });
-    expect(globalKeyAction({ key: "0", code: "Digit0", altKey: true }, chat)).toEqual({ type: "placeSlot", index: 9 });
-    expect(globalKeyAction({ key: "#", code: "Digit3", altKey: true, shiftKey: true }, chat)).toEqual({ type: "placeSlot", index: 12 });
+  const typing = { ...chat, typing: true, inComposer: true };
+  it("Alt+3 while typing switches to slot 3", () => {
+    expect(globalKeyAction({ key: "3", code: "Digit3", altKey: true }, typing)).toEqual({ type: "slot", index: 2 });
   });
-  it("works in the composer, but not in a modal or outside the chat", () => {
-    expect(globalKeyAction({ key: "1", code: "Digit1", altKey: true }, { ...chat, typing: true, inComposer: true })?.type).toBe("placeSlot");
-    expect(globalKeyAction({ key: "1", code: "Digit1", altKey: true }, { ...chat, modalOpen: true })).toBeNull();
-    expect(globalKeyAction({ key: "1", code: "Digit1", altKey: true }, { ...chat, chatView: false })).toBeNull();
+  it("Alt+Shift+3 switches to slot 13", () => {
+    expect(globalKeyAction({ key: "#", code: "Digit3", altKey: true, shiftKey: true }, typing)).toEqual({ type: "slot", index: 12 });
+  });
+  it("Alt+digit switches with a modal open but not during triage", () => {
+    expect(globalKeyAction({ key: "1", code: "Digit1", altKey: true }, { ...chat, modalOpen: true })).toEqual({ type: "slot", index: 0 });
+    expect(globalKeyAction({ key: "1", code: "Digit1", altKey: true }, { ...chat, modalOpen: true, triage: true })).toBeNull();
+  });
+  it("Ctrl+3 places the open topic in slot 3", () => {
+    expect(globalKeyAction({ key: "3", code: "Digit3", ctrlKey: true }, typing)).toEqual({ type: "placeSlot", index: 2 });
+    expect(globalKeyAction({ key: "0", code: "Digit0", ctrlKey: true }, chat)).toEqual({ type: "placeSlot", index: 9 });
+  });
+  it("Ctrl+Shift+3 places in slot 13", () => {
+    expect(globalKeyAction({ key: "#", code: "Digit3", ctrlKey: true, shiftKey: true }, typing)).toEqual({ type: "placeSlot", index: 12 });
+  });
+  it("Ctrl+digit does nothing in a modal or outside the chat", () => {
+    expect(globalKeyAction({ key: "1", code: "Digit1", ctrlKey: true }, { ...chat, modalOpen: true })).toBeNull();
+    expect(globalKeyAction({ key: "1", code: "Digit1", ctrlKey: true }, { ...chat, chatView: false })).toBeNull();
+  });
+  it("plain 3 while typing does nothing", () => {
+    expect(globalKeyAction({ key: "3", code: "Digit3" }, typing)).toBeNull();
   });
   it("Alt with a non-digit stays free", () => {
     expect(globalKeyAction({ key: "t", code: "KeyT", altKey: true }, chat)).toBeNull();

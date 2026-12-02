@@ -12,6 +12,7 @@ export interface KeyContext {
   inComposer: boolean;
   modalOpen: boolean;
   chatView: boolean;
+  triage?: boolean;
 }
 
 export type GlobalAction =
@@ -35,7 +36,9 @@ export function slotIndexFromCode(code: string | undefined, shift: boolean): num
 }
 
 export function globalKeyAction(e: KeyLike, ctx: KeyContext): GlobalAction | null {
-  if (e.ctrlKey || e.metaKey) {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const at = slotIndexFromCode(e.code, !!e.shiftKey);
+    if (at !== null) return ctx.modalOpen || !ctx.chatView ? null : { type: "placeSlot", index: at };
     const k = e.key.toLowerCase();
     if (k === "k") return ctx.inComposer ? { type: "killLine" } : { type: "switcher" };
     if (k === "o") return { type: "detail" };
@@ -45,9 +48,9 @@ export function globalKeyAction(e: KeyLike, ctx: KeyContext): GlobalAction | nul
     return null;
   }
   if (e.altKey) {
-    if (ctx.modalOpen || !ctx.chatView) return null;
+    if (ctx.triage) return null;
     const at = slotIndexFromCode(e.code, !!e.shiftKey);
-    return at === null ? null : { type: "placeSlot", index: at };
+    return at === null ? null : { type: "slot", index: at };
   }
   if (ctx.modalOpen || ctx.typing) return null;
   const idx = slotIndexFromCode(e.code, !!e.shiftKey);

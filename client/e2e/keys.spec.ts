@@ -21,13 +21,13 @@ test.describe("keyboard", () => {
     await expect(page.locator("#crumb .area").first()).toHaveText("roberta");
   });
 
-  test("UC-slots-1: Alt digit moves the open topic to that slot, Alt Shift digit to 11-20, swapping when occupied", async ({ page }) => {
+  test("UC-slots-1: Ctrl+digit places and pins the open topic, Ctrl+Shift+digit in 11-20, swapping when occupied", async ({ page }) => {
     await start(page);
     await page.locator('.slot[data-topic="camille"]').click();
-    await page.keyboard.press("Alt+Shift+Digit5");
+    await page.keyboard.press("Control+Shift+Digit5");
     await expect(page.locator('.slot[data-i="14"]')).toHaveAttribute("data-topic", "camille");
     await expect(page.locator('.slot[data-i="4"]')).not.toHaveAttribute("data-topic", /.+/);
-    await page.keyboard.press("Alt+Digit1");
+    await page.keyboard.press("Control+Digit1");
     await expect(page.locator('.slot[data-i="0"]')).toHaveAttribute("data-topic", "camille");
     await expect(page.locator('.slot[data-i="14"]')).toHaveAttribute("data-topic", "roberta");
     await expect(page.locator("#crumb .area").first()).toHaveText("camille");
@@ -36,7 +36,7 @@ test.describe("keyboard", () => {
   test("UC-slots-2: the key of an empty slot opens the switcher to choose what goes there", async ({ page }) => {
     await start(page);
     await page.locator('.slot[data-topic="camille"]').click();
-    await page.keyboard.press("Alt+Shift+Digit5");
+    await page.keyboard.press("Control+Shift+Digit5");
     await expect(page.locator('.slot[data-i="4"]')).not.toHaveAttribute("data-topic", /.+/);
     await page.locator("body").click({ position: { x: 5, y: 450 } });
     await page.keyboard.press("Digit5");
