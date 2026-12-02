@@ -1425,6 +1425,37 @@ paths:
         '404': {}
         '409':
           description: no worker running, pi, no foreground command, or Claude Code did not move it to the background within about 3 s (it ignores Ctrl+B in a command younger than about 15 s)
+  /api/threads/{id}/btw:
+    post:
+      tags:
+      - http::conversation
+      operationId: btw
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BtwIn'
+        required: true
+      responses:
+        '200':
+          description: a throwaway fork of the session answers; nothing is stored in the conversation and the worker is not touched
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BtwOut'
+        '400': {}
+        '404': {}
+        '409':
+          description: no session yet, or pi has no side questions
+        '504':
+          description: no answer within 120 seconds
   /api/threads/{id}/command:
     post:
       tags:
@@ -2870,6 +2901,20 @@ components:
         topic:
           type: string
       additionalProperties: false
+    BtwIn:
+      type: object
+      required:
+      - question
+      properties:
+        question:
+          type: string
+    BtwOut:
+      type: object
+      required:
+      - answer
+      properties:
+        answer:
+          type: string
     ChangeOut:
       type: object
       required:

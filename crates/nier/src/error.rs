@@ -12,6 +12,8 @@ pub enum ServiceError {
     BadRequest(String),
     #[error("{0}")]
     TooLarge(String),
+    #[error("{0}")]
+    Timeout(String),
     #[error("unauthorized")]
     Unauthorized,
     #[error("{0}")]
@@ -33,6 +35,7 @@ impl ServiceError {
             ServiceError::Conflict(_) | ServiceError::Ambiguous(..) => StatusCode::CONFLICT,
             ServiceError::BadRequest(_) => StatusCode::BAD_REQUEST,
             ServiceError::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            ServiceError::Timeout(_) => StatusCode::GATEWAY_TIMEOUT,
             ServiceError::Unauthorized => StatusCode::UNAUTHORIZED,
             ServiceError::Forbidden(_) => StatusCode::FORBIDDEN,
             ServiceError::Db(_) | ServiceError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -44,6 +47,7 @@ impl ServiceError {
             ServiceError::NotFound => "check the id or name with the list route; never guess an id",
             ServiceError::Conflict(_) => "stop and read the error; the state changed or a name clashes, do not retry blindly",
             ServiceError::BadRequest(_) => "fix the input; GET /api/agent describes every route",
+            ServiceError::Timeout(_) => "the engine took too long; ask again or shorten the question",
             ServiceError::Unauthorized => "send Authorization: Bearer <key>; the key is in ~/.config/nier/agent-key",
             ServiceError::TooLarge(_) => "the input is over the size limit; send less",
             ServiceError::Forbidden(_) => "refused on purpose: needs rom's consent (read-only key, or an item kind that is rom's); do not work around it",

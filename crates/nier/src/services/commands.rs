@@ -16,6 +16,7 @@ pub const NATIVE: &[(&str, &str, bool)] = &[
     ("tasks", "Show the agent's checklist", true),
     ("context", "Show how full the context is", true),
     ("permissions", "Set the permission mode: default, accept edits, plan, auto", true),
+    ("btw", "Ask a side question without adding it to the conversation", true),
 ];
 
 pub const BLOCKED: &[&str] = &[
@@ -46,7 +47,6 @@ pub const BLOCKED: &[&str] = &[
     "todos",
     "model",
     "effort",
-    "btw",
 ];
 
 #[derive(Clone, Debug, Serialize, ToSchema)]

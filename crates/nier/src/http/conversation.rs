@@ -37,6 +37,21 @@ pub struct MessageIn {
     pub now: Option<bool>,
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct BtwIn {
+    pub question: String,
+}
+
+#[derive(serde::Serialize, ToSchema)]
+pub struct BtwOut {
+    pub answer: String,
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/btw", params(("id" = i64, Path)), request_body = BtwIn, responses((status = 200, body = BtwOut, description = "a throwaway fork of the session answers; nothing is stored in the conversation and the worker is not touched"), (status = 400), (status = 404), (status = 409, description = "no session yet, or pi has no side questions"), (status = 504, description = "no answer within 120 seconds")))]
+pub async fn btw(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<BtwIn>) -> ServiceResult<Json<BtwOut>> {
+    Ok(Json(BtwOut { answer: crate::services::side::ask(&state, id, &body.question).await? }))
+}
+
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub struct MessageOut {
     #[serde(skip_serializing_if = "Option::is_none")]

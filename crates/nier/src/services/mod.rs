@@ -27,6 +27,7 @@ pub mod redact;
 pub mod retention;
 pub mod routing;
 pub mod scripts;
+pub mod side;
 pub mod slots;
 pub mod subagents;
 pub mod tasks;
