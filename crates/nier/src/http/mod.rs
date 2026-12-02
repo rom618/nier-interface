@@ -14,6 +14,7 @@ pub mod dev;
 pub mod items;
 pub mod pending;
 pub mod perm_rules;
+pub mod reader;
 pub mod slots;
 pub mod subagents;
 pub mod tasks;
