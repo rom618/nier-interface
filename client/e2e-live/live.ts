@@ -109,7 +109,8 @@ export async function shot(page: Page, uc: string): Promise<string> {
 
 export async function openByName(page: Page, name: string) {
   await page.goto("/");
-  await expect(page.locator(".slot[data-topic]").first()).toBeVisible({ timeout: 15000 });
+  await expect(page.locator("#swBtn")).toBeVisible({ timeout: 15000 });
+  await expect(page.locator("#crumb")).toBeVisible({ timeout: 15000 });
   await expect(async () => {
     if (!(await page.locator("#swq").isVisible())) await page.locator("#swBtn").click();
     await expect(page.locator("#swq")).toBeVisible({ timeout: 2000 });
