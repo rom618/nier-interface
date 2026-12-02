@@ -250,17 +250,23 @@ pub async fn last_event_kind(pool: &Pool, thread_id: i64) -> Result<Option<Strin
         .await
 }
 
-pub async fn search(pool: &Pool, match_expr: &str, topic_id: Option<i64>, limit: i64) -> Result<Vec<SearchHit>, DbError> {
+pub async fn search(pool: &Pool, match_expr: &str, topic_id: Option<i64>, limit: i64, live_only: bool) -> Result<Vec<SearchHit>, DbError> {
     sqlx::query_as(
         "SELECT e.id AS event_id, e.thread_id AS thread_id, f.topic_id AS topic_id, e.seq AS seq, e.ts AS ts,
                 snippet(events_fts, 0, '[', ']', '...', 12) AS snippet
          FROM events_fts f JOIN events e ON e.id = f.rowid
-         WHERE events_fts MATCH ?1 AND (?2 IS NULL OR f.topic_id = ?2)
+         WHERE events_fts MATCH ?1 AND (?2 IS NULL OR f.topic_id = ?2) AND (?4 = 0 OR e.rewound_at IS NULL)
          ORDER BY rank LIMIT ?3",
     )
     .bind(match_expr)
     .bind(topic_id)
     .bind(limit)
+    .bind(live_only)
     .fetch_all(pool)
     .await
+}
+
+pub async fn is_rewound(pool: &Pool, id: i64) -> Result<bool, DbError> {
+    let at: Option<Option<i64>> = sqlx::query_scalar("SELECT rewound_at FROM events WHERE id = ?").bind(id).fetch_optional(pool).await?;
+    Ok(at.flatten().is_some())
 }

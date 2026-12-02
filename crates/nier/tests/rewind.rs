@@ -95,3 +95,26 @@ async fn rewind_of_something_that_is_not_a_visible_user_message_is_404() {
     let (s, _) = rewind(&env, 999, 1, true).await;
     assert_eq!(s, 404);
 }
+
+#[tokio::test]
+async fn after_a_rewind_the_workers_history_tools_find_nothing_of_the_rewound_part() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let apple = say(&env, t, "remember apple").await;
+    env.wait_events(t, 2).await;
+    let banana = say(&env, t, "remember banana").await;
+    env.wait_events(t, 4).await;
+    let topic = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
+    let before = nier::services::conversation::history_search(&env.state, "banana", None, topic).await.unwrap();
+    assert_eq!(before.len(), 2);
+    let (s, _) = rewind(&env, t, banana, false).await;
+    assert_eq!(s, 200);
+    let after = nier::services::conversation::history_search(&env.state, "banana", None, topic).await.unwrap();
+    assert!(after.is_empty(), "{after:?}");
+    let kept = nier::services::conversation::history_search(&env.state, "apple", None, topic).await.unwrap();
+    assert_eq!(kept.len(), 2);
+    assert!(nier::services::conversation::history_event(&env.state, banana, topic).await.is_err());
+    assert!(nier::services::conversation::history_event(&env.state, apple, topic).await.is_ok());
+    let (_, hits) = env.call("GET", "/api/search?q=banana", None).await;
+    assert_eq!(hits.as_array().unwrap().len(), 2);
+}

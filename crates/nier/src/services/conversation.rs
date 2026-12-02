@@ -152,7 +152,7 @@ fn hit_of(row: EventRow, max_chars: usize) -> HistoryHit {
 
 pub async fn history_search(state: &AppState, query: &str, limit: Option<i64>, topic_id: i64) -> ServiceResult<Vec<HistoryHit>> {
     let mut out = Vec::new();
-    for hit in search(state, query, limit, Some(topic_id)).await? {
+    for hit in search_scoped(state, query, limit, Some(topic_id), true).await? {
         if let Some(row) = q::get(&state.pool, hit.event_id).await? {
             out.push(hit_of(row, HISTORY_HIT_CHARS));
         }
@@ -164,7 +164,7 @@ pub async fn history_search(state: &AppState, query: &str, limit: Option<i64>, t
 pub async fn history_event(state: &AppState, event_id: i64, topic_id: i64) -> ServiceResult<HistoryHit> {
     let row = q::get(&state.pool, event_id).await?.ok_or(ServiceError::NotFound)?;
     let thread = topics::get_thread(&state.pool, row.thread_id).await?.ok_or(ServiceError::NotFound)?;
-    if thread.topic_id != topic_id || row.internal {
+    if thread.topic_id != topic_id || row.internal || q::is_rewound(&state.pool, event_id).await? {
         return Err(ServiceError::NotFound);
     }
     Ok(hit_of(row, HISTORY_EVENT_CHARS))
@@ -177,9 +177,13 @@ pub async fn page(state: &AppState, thread_id: i64, before_seq: Option<i64>, lim
 }
 
 pub async fn search(state: &AppState, query: &str, limit: Option<i64>, topic_id: Option<i64>) -> ServiceResult<Vec<SearchHit>> {
+    search_scoped(state, query, limit, topic_id, false).await
+}
+
+async fn search_scoped(state: &AppState, query: &str, limit: Option<i64>, topic_id: Option<i64>, live_only: bool) -> ServiceResult<Vec<SearchHit>> {
     let Some(expr) = match_expression(query) else { return Ok(Vec::new()) };
     let limit = limit.unwrap_or(20).clamp(1, 100);
-    Ok(q::search(&state.pool, &expr, topic_id, limit).await?)
+    Ok(q::search(&state.pool, &expr, topic_id, limit, live_only).await?)
 }
 
 #[cfg(test)]
