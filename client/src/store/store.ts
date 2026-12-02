@@ -8,6 +8,10 @@ import type {
   ChangeOut,
   Held,
   Item,
+  ReaderCommit,
+  ReaderHit,
+  ReaderIndex,
+  ReaderPage,
   StatsAccount,
   TaskLine,
   SubAgent,
@@ -33,6 +37,38 @@ export interface ToastAction {
   label: string;
   run: () => void;
 }
+
+export interface ReaderState {
+  repo: string;
+  path: string | null;
+  page: ReaderPage | null;
+  pageError: string | null;
+  loadingPage: boolean;
+  indexes: Record<string, ReaderIndex>;
+  indexError: string | null;
+  logs: Record<string, ReaderCommit[]>;
+  q: string;
+  hits: ReaderHit[] | null;
+  pane: "list" | "page";
+  refreshing: boolean;
+  refreshNote: string | null;
+}
+
+export const initialReader: ReaderState = {
+  repo: "nier",
+  path: null,
+  page: null,
+  pageError: null,
+  loadingPage: false,
+  indexes: {},
+  indexError: null,
+  logs: {},
+  q: "",
+  hits: null,
+  pane: "list",
+  refreshing: false,
+  refreshNote: null,
+};
 
 export interface MoveSheet {
   thread: number;
@@ -71,7 +107,8 @@ export interface State {
   picks: Picks;
   forms: Record<number, FormState>;
   triage: TriageState | null;
-  view: "chat" | "stats" | "sort";
+  view: "chat" | "stats" | "sort" | "reader";
+  reader: ReaderState;
   modal: Modal;
   side: { thread: number; question: string; answer?: string; error?: string } | null;
   switcherNeeds: boolean;
@@ -133,6 +170,7 @@ const initial: State = {
   forms: {},
   triage: null,
   view: "chat",
+  reader: initialReader,
   modal: null,
   side: null,
   switcherNeeds: false,

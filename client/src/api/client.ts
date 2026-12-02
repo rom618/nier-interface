@@ -5,6 +5,11 @@ import type {
   CommandOut,
   ModelOut,
   RewindOut,
+  ReaderCommit,
+  ReaderHit,
+  ReaderIndex,
+  ReaderPage,
+  ReaderRefresh,
   CommandView,
   AcceptAllLine,
   AppliedView,
@@ -219,6 +224,16 @@ export const runItem = (id: number) => request<Item>("POST", `/api/items/${id}/r
 export const dismissItem = (id: number) => request<Item>("POST", `/api/items/${id}/dismiss`);
 
 export const getChat = () => request<ChatOut>("GET", "/api/chat");
+
+export const readerIndex = (repo: string) => request<ReaderIndex>("GET", `/api/reader/${encodeURIComponent(repo)}/index`);
+
+export const readerPage = (repo: string, path: string) => request<ReaderPage>("GET", `/api/reader/${encodeURIComponent(repo)}/page?path=${encodeURIComponent(path)}`);
+
+export const readerSearch = (repo: string, q: string) => request<ReaderHit[]>("GET", `/api/reader/${encodeURIComponent(repo)}/search?q=${encodeURIComponent(q)}`);
+
+export const readerLog = (repo: string) => request<ReaderCommit[]>("GET", `/api/reader/${encodeURIComponent(repo)}/log`);
+
+export const readerRefresh = (repo: string) => request<ReaderRefresh>("POST", `/api/reader/${encodeURIComponent(repo)}/refresh`);
 
 export const previewItem = (id: number) => request<ItemPreview>("GET", `/api/items/${id}/preview`);
 

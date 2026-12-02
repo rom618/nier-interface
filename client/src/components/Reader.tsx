@@ -1,0 +1,201 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReaderCommit, ReaderEntry, ReaderHit, ReaderIndex } from "../api/types";
+import { commitAge, resolveLink, statusTone, REPOS } from "../logic/reader";
+import { askToChange, closeReader, followLink, loadIndex, loadLog, openPage, openReader, refreshRepo, runSearch, showPageList } from "../store/reader";
+import { useStore } from "../store/store";
+import { IconBook, IconLeft, IconRefresh, IconSearch } from "./Icon";
+import { Md, type PageLink } from "./Md";
+import { Btn, IconBtn, useMobile } from "./Primitives";
+
+function Status({ status }: { status?: string | null }) {
+  if (!status) return null;
+  return <span className={`rstat ${statusTone(status)}`}>{status}</span>;
+}
+
+function EntryRow({ entry, current, onOpen }: { entry: ReaderEntry; current: string | null; onOpen: (path: string) => void }) {
+  const open = current === entry.path || entry.children.some((c) => c.path === current);
+  return (
+    <li>
+      <button className="rrow" data-path={entry.path} aria-current={current === entry.path ? "page" : undefined} onClick={() => onOpen(entry.path)}>
+        <span className="rt">
+          <b>{entry.title}</b>
+          <Status status={entry.status} />
+        </span>
+        {entry.summary && <span className="rs">{entry.summary}</span>}
+      </button>
+      {open && entry.children.length > 0 && (
+        <ul className="rkids">
+          {entry.children.map((c) => (
+            <li key={c.path}>
+              <button className="rrow kid" data-path={c.path} aria-current={current === c.path ? "page" : undefined} onClick={() => onOpen(c.path)}>
+                {c.title}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function Nav({ index, current, hits, q, onOpen }: { index: ReaderIndex | undefined; current: string | null; hits: ReaderHit[] | null; q: string; onOpen: (path: string) => void }) {
+  if (hits !== null && q.trim().length >= 2) {
+    return (
+      <ul className="rlist" id="readerHits">
+        {!hits.length && <li className="rempty">No match</li>}
+        {hits.map((h) => (
+          <li key={h.path}>
+            <button className="rrow" data-path={h.path} aria-current={current === h.path ? "page" : undefined} onClick={() => onOpen(h.path)}>
+              <span className="rt">
+                <b>{h.title}</b>
+              </span>
+              <span className="rs path">{h.path}</span>
+              {h.snippet && <span className="rs">{h.snippet}</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  if (!index) return <p className="note">Loading</p>;
+  return (
+    <>
+      {index.sections.map((sec) => (
+        <section key={sec.id} className="rsec" data-section={sec.id}>
+          <h3>{sec.title}</h3>
+          {!sec.entries.length && <p className="rempty">Nothing here</p>}
+          <ul className="rlist">
+            {sec.entries.map((e) => (
+              <EntryRow key={`${sec.id}:${e.title}:${e.path}`} entry={e} current={current} onOpen={onOpen} />
+            ))}
+          </ul>
+        </section>
+      ))}
+    </>
+  );
+}
+
+function Changes({ log }: { log: ReaderCommit[] | undefined }) {
+  const mobile = useMobile();
+  const now = Date.now();
+  if (!log?.length) return null;
+  return (
+    <details className="rlog" id="readerLog" open={!mobile}>
+      <summary>Recent changes</summary>
+      <ul>
+        {log.map((c) => (
+          <li key={c.hash}>
+            <span className="rsub">{c.subject}</span>
+            <span className="rage">{commitAge(c.date, now)}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+export function Reader() {
+  const r = useStore((s) => s.reader);
+  const [draft, setDraft] = useState(r.q);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const index = r.indexes[r.repo];
+  const log = r.logs[r.repo];
+
+  useEffect(() => {
+    void loadIndex(r.repo);
+    void loadLog(r.repo);
+  }, [r.repo]);
+
+  useEffect(() => setDraft(r.q), [r.q, r.repo]);
+
+  const link: PageLink = useMemo(
+    () => (href) => {
+      if (!r.path) return null;
+      const t = resolveLink(r.path, href);
+      return t?.kind === "page" ? () => void followLink(href) : null;
+    },
+    [r.path],
+  );
+
+  const onSearch = (v: string) => {
+    setDraft(v);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void runSearch(v), 200);
+  };
+
+  const open = (path: string) => void openPage(r.repo, path);
+
+  return (
+    <section className="view reader" id="v-reader" data-pane={r.pane}>
+      <div className="rpanel">
+        <div className="rhead">
+          <IconBtn id="readerBack" aria-label="Back to conversation" onClick={closeReader}>
+            <IconLeft />
+          </IconBtn>
+          <h2>Nier reader</h2>
+          <div className="seg" role="group" aria-label="Repository">
+            {REPOS.map((name) => (
+              <button key={name} data-repo={name} aria-pressed={r.repo === name} onClick={() => void openReader(name)}>
+                {name}
+              </button>
+            ))}
+          </div>
+          <Btn small id="readerRefresh" loading={r.refreshing} onClick={() => void refreshRepo()}>
+            <IconRefresh />
+            Refresh
+          </Btn>
+        </div>
+        {r.refreshNote && (
+          <p className="note rnote" id="readerNote" role="status">
+            {r.refreshNote}
+          </p>
+        )}
+        <Changes log={log} />
+        {r.indexError && <p className="note bad">{r.indexError}</p>}
+        <div className="rbody">
+          <nav className="rnav" aria-label="Pages">
+            <label className="rsearch">
+              <IconSearch />
+              <input id="readerSearch" type="search" placeholder="Search" aria-label="Search pages" value={draft} onChange={(e) => onSearch(e.target.value)} />
+            </label>
+            <Nav index={index} current={r.path} hits={r.hits} q={r.q} onOpen={open} />
+          </nav>
+          <article className="rpage" aria-label="Page">
+            <div className="rph">
+              <IconBtn id="readerList" className="rlistbtn" aria-label="Pages" onClick={showPageList}>
+                <IconLeft />
+              </IconBtn>
+              {r.path ? (
+                <>
+                  <span className="rpath" id="readerPath" title={`${r.repo}/${r.path}`}>
+                    {r.repo}/{r.path}
+                  </span>
+                  <Btn small id="askChange" onClick={() => void askToChange()}>
+                    Ask to change this
+                  </Btn>
+                </>
+              ) : (
+                <span className="rpath">
+                  <IconBook />
+                </span>
+              )}
+            </div>
+            {r.loadingPage && !r.page && <p className="note">Loading</p>}
+            {r.pageError && (
+              <p className="note bad" id="readerError">
+                {r.pageError}
+              </p>
+            )}
+            {r.page && r.page.path === r.path && !r.pageError && (
+              <div className="rdoc" id="readerDoc">
+                {r.page.front?.summary && <p className="rsum">{r.page.front.summary}</p>}
+                <Md source={r.page.text} link={link} />
+              </div>
+            )}
+            {!r.path && !r.pageError && <p className="note">Pick a page</p>}
+          </article>
+        </div>
+      </div>
+    </section>
+  );
+}

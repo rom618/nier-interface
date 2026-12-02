@@ -3,8 +3,9 @@ import { flat } from "../logic/threads";
 import { openThread, openTopicInfo, setRail, showSide, startMove, toggleArchive, togglePause, toggleDone } from "../store/actions";
 import { isChatTopic } from "../logic/topics";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
+import { openDocPage } from "../store/reader";
 import { set, useStore } from "../store/store";
-import { IconAgent, IconCheck, IconChevDown, IconFiles, IconLeft, IconMore, IconTodo } from "./Icon";
+import { IconAgent, IconBook, IconCheck, IconChevDown, IconFiles, IconLeft, IconMore, IconTodo } from "./Icon";
 import { LaterChip } from "./LaterList";
 import { Chip, IconBtn, Ind, MenuWrap } from "./Primitives";
 import { useAgentsOpen } from "./AgentColumn";
@@ -114,6 +115,12 @@ export function ChatHead() {
           </>
         )}
       </div>
+      {!chat && topic.doc_page && (
+        <Chip id="docChip" className="docchip" title={topic.doc_page} onClick={() => void openDocPage(topic.doc_page)}>
+          <IconBook />
+          <span className="cl">docs</span>
+        </Chip>
+      )}
       <Chip id="filesChip" pressed={agOpen && sideTab === "files"} onClick={() => showSide("files")}>
         <IconFiles />
         <span className="cl">files</span>
