@@ -7,7 +7,7 @@ import { openDocPage } from "../store/reader";
 import { set, useStore } from "../store/store";
 import { IconAgent, IconBook, IconCheck, IconChevDown, IconFiles, IconLeft, IconMore, IconTodo } from "./Icon";
 import { LaterChip } from "./LaterList";
-import { Chip, IconBtn, Ind, MenuWrap } from "./Primitives";
+import { Chip, IconBtn, Ind, MenuWrap, useMobile } from "./Primitives";
 import { useAgentsOpen } from "./AgentColumn";
 
 const ENGINES = [
@@ -25,6 +25,7 @@ export function ChatHead() {
   const picks = useStore((s) => s.picks);
   const workers = useStore((s) => s.workers);
   const sideTab = useStore((s) => s.sideTab);
+  const mobile = useMobile();
   if (!cur) return <div className="chead" />;
   const { thread, topic } = cur;
   const archived = topic.state === "archived";
@@ -46,6 +47,7 @@ export function ChatHead() {
       <Chip
         id="agChip"
         pressed={agOpen && sideTab === "agents"}
+        hidden={mobile && !agents.length && !agOpen}
         onClick={() =>
           set(() => {
             const mobile = window.matchMedia("(max-width:767px)").matches;
