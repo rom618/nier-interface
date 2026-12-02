@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationEvent } from "../api/types";
-import { groupEvents, mergeEvent, userMessages, visibleTools, waitingKeys } from "./events";
+import { groupEvents, mergeEvent, rewindTargets, userMessages, visibleTools, waitingKeys } from "./events";
 
 const T = 1_700_000_000_000;
 const ev = <K extends ConversationEvent["kind"]>(id: number, kind: K, body: Extract<ConversationEvent, { kind: K }>["body"]) =>
@@ -58,5 +58,22 @@ describe("visibleTools", () => {
   it("shows everything in the detailed transcript or when few", () => {
     expect(visibleTools(tools, true)).toHaveLength(10);
     expect(visibleTools(tools.slice(0, 3), false)).toHaveLength(3);
+  });
+});
+
+describe("rewindTargets and markers", () => {
+  it("lists real user messages newest first, without shell lines or unsent local ones", () => {
+    const events = [
+      ev(1, "user_text", { text: "one" }),
+      ev(2, "assistant_text", { text: "reply" }),
+      ev(3, "user_text", { text: "ls", shell: true }),
+      ev(4, "user_text", { text: "two" }),
+      ev(-1, "user_text", { text: "local" }),
+    ];
+    expect(rewindTargets(events)).toEqual([{ id: 4, text: "two" }, { id: 1, text: "one" }]);
+  });
+  it("a marker becomes its own divider block", () => {
+    const blocks = groupEvents([ev(1, "marker", { kind: "compact", text: "Conversation compacted" })], 0);
+    expect(blocks.find((b) => b.type === "marker")).toMatchObject({ kind: "compact", text: "Conversation compacted" });
   });
 });

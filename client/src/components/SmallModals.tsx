@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { getTasks } from "../api/pending-routes";
 import type { TaskLine } from "../api/types";
-import { userMessages } from "../logic/events";
-import { setModal } from "../store/actions";
+import { type RewindTarget, rewindTargets, userMessages } from "../logic/events";
+import { rewindTo, setModal } from "../store/actions";
 import { useCurrent, useCurrentEvents } from "../store/selectors";
 
-import { Ind, Modal } from "./Primitives";
+import { Btn, Ind, Modal } from "./Primitives";
 
 const fill = (text: string) => {
   setModal(null);
@@ -53,24 +53,55 @@ export function HistorySearch() {
 
 export function Rewind() {
   const events = useCurrentEvents();
-  const list = userMessages(events).reverse();
+  const targets = rewindTargets(events);
+  const [pick, setPick] = useState<{ target: RewindTarget; hidden: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const choose = async (target: RewindTarget) => {
+    setBusy(true);
+    const out = await rewindTo(target.id, true);
+    setBusy(false);
+    if (out) setPick({ target, hidden: out.hidden });
+  };
+  const restore = async () => {
+    if (!pick) return;
+    setBusy(true);
+    const out = await rewindTo(pick.target.id, false);
+    setBusy(false);
+    if (out) fill(out.text || pick.target.text);
+  };
   return (
     <Modal id="rw" onClose={() => setModal(null)}>
       <div className="mbox">
         <div className="swg" style={{ padding: "var(--space-4) var(--space-5) 0" }}>
           Rewind to a message
         </div>
-        <div className="swres" id="rwres">
-          {list.length ? (
-            list.map((t, i) => (
-              <button key={i} className="swopen hsr" onClick={() => fill(t)}>
-                <span>{t}</span>
-              </button>
-            ))
-          ) : (
-            <div className="swg">Nothing to rewind to</div>
-          )}
-        </div>
+        {pick ? (
+          <div className="rwc" id="rwc">
+            <p className="rwq">{pick.target.text}</p>
+            <p>
+              Restore the conversation to before this message ({pick.hidden} later message{pick.hidden === 1 ? "" : "s"} leave it)
+            </p>
+            <div className="rwb">
+              <Btn variant="primary" loading={busy} onClick={() => void restore()}>
+                Restore
+              </Btn>
+              <Btn onClick={() => fill(pick.target.text)}>Copy to box</Btn>
+              <Btn onClick={() => setPick(null)}>Never mind</Btn>
+            </div>
+          </div>
+        ) : (
+          <div className="swres" id="rwres">
+            {targets.length ? (
+              targets.map((t) => (
+                <button key={t.id} className="swopen hsr" disabled={busy} onClick={() => void choose(t)}>
+                  <span>{t.text}</span>
+                </button>
+              ))
+            ) : (
+              <div className="swg">Nothing to rewind to</div>
+            )}
+          </div>
+        )}
       </div>
     </Modal>
   );

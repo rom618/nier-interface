@@ -361,6 +361,9 @@ details.task p{margin:0 0 var(--space-1)}
 .mbox{width:min(560px,calc(100vw - 32px));background:var(--surface);border-radius:var(--radius-m);box-shadow:var(--shadow-2);max-height:70dvh;display:flex;flex-direction:column;overflow:hidden}
 .mbox input{border:0;background:none;min-height:56px;padding:0 var(--space-5);font-size:var(--text-m);outline:none;width:100%}
 .mbox input::placeholder{color:var(--text-muted)}
+.rwc{padding:var(--space-4) var(--space-5) var(--space-5);display:flex;flex-direction:column;gap:var(--space-3)}
+.rwq{margin:0;color:var(--text-muted);white-space:pre-wrap;max-height:30dvh;overflow:auto}
+.rwb{display:flex;gap:var(--space-3);flex-wrap:wrap}
 .swres{overflow:auto;padding:0 var(--space-2) var(--space-3)}
 .swg{font-size:var(--text-s);color:var(--text-muted);padding:var(--space-3) var(--space-3) var(--space-1)}
 .swr{display:flex;align-items:center;gap:var(--space-2);padding:0 var(--space-2);border-radius:var(--radius-s)}

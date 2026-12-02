@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { post, start } from "./helpers";
+import { post, sendMessage, start } from "./helpers";
 
 test.describe("keyboard", () => {
   test.skip(({ isMobile }) => !!isMobile, "keys are for the desktop client");
@@ -211,5 +211,29 @@ test.describe("keyboard", () => {
     await page.locator("body").click({ position: { x: 5, y: 450 } });
     await page.keyboard.press("Escape");
     await expect(page.locator("#prompt [aria-checked='true']")).toHaveCount(0);
+  });
+
+  test("UC-rewind-1: Rewind asks first, Restore removes the later messages and puts the text in the box", async ({ page }) => {
+    await start(page);
+    await page.locator('.slot[data-topic="camille"]').click();
+    await sendMessage(page, "remember A");
+    await expect(page.locator(".msg.agent").last()).toContainText("Echo: remember A");
+    await sendMessage(page, "remember B");
+    await expect(page.locator(".msg.agent").last()).toContainText("Echo: remember B");
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.locator("#rwres button", { hasText: "remember B" }).click();
+    await expect(page.locator("#rwc")).toContainText("Restore the conversation to before this message (2 later messages leave it)");
+    await expect(page.locator(".msg.user .bubble", { hasText: "remember B" })).toHaveCount(1);
+    await page.getByRole("button", { name: "Never mind" }).click();
+    await expect(page.locator("#rwres")).toBeVisible();
+    await page.locator("#rwres button", { hasText: "remember B" }).click();
+    await page.getByRole("button", { name: "Restore", exact: true }).click();
+    await expect(page.locator("#rw")).toHaveCount(0);
+    await expect(page.locator("#msgbox")).toHaveValue("remember B");
+    await expect(page.locator(".msg.user .bubble", { hasText: "remember B" })).toHaveCount(0);
+    await expect(page.locator(".msg.agent", { hasText: "Echo: remember A" })).toHaveCount(1);
+    await expect(page.locator(".marker").last()).toHaveText("Rewound to an earlier message");
   });
 });

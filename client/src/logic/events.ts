@@ -129,6 +129,17 @@ export function userMessages(events: ConversationEvent[]): string[] {
   return events.flatMap((e) => (e.kind === "user_text" ? [(e.body.shell ? "!" : "") + e.body.text] : []));
 }
 
+export interface RewindTarget {
+  id: number;
+  text: string;
+}
+
+export function rewindTargets(events: ConversationEvent[]): RewindTarget[] {
+  return events
+    .flatMap((e) => (e.kind === "user_text" && e.id > 0 && !e.body.shell ? [{ id: e.id, text: e.body.text }] : []))
+    .reverse();
+}
+
 export function waitingKeys(blocks: Block[], waiting: number): Set<string> {
   if (waiting <= 0) return new Set();
   const keys = blocks.filter((b) => b.type === "user" && b.queued).map((b) => b.key);

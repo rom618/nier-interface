@@ -3,6 +3,7 @@ import { isRunTopic } from "../logic/topics";
 import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
 import type {
   CommandOut,
+  RewindOut,
   CommandView,
   AcceptAllLine,
   AppliedView,
@@ -161,6 +162,9 @@ export const resumeThread = threadAction("resume");
 export const doneThread = threadAction("done");
 
 export const interruptThread = (thread: number) => request<void>("POST", `/api/threads/${thread}/interrupt`);
+
+export const rewindThread = (thread: number, event_id: number, dry_run: boolean) =>
+  request<RewindOut>("POST", `/api/threads/${thread}/rewind`, { event_id, dry_run });
 
 export const getCommands = (thread: number) => request<CommandView[]>("GET", `/api/threads/${thread}/commands`);
 

@@ -21,7 +21,7 @@ const NIER: [string, string][] = [
 const CC: [string, string][] = [
   ["Enter", "Send. Shift+Enter adds a line"],
   ["Esc", "Closes a menu or window, leaves an agent view, denies a permission or clears a question's pick, interrupts while working (your text stays), leaves shell mode, else leaves the composer"],
-  ["Esc Esc", "Idle with text: clear the box. Idle and empty: rewind to an earlier message"],
+  ["Esc Esc", "Idle with text: clear the box. Idle and empty: rewind the conversation to before an earlier message"],
   ["Up", "Recall previous messages"],
   ["Shift Tab", "Cycle permission mode. The default is auto and nothing is shown for it; any other mode shows a small label by the composer"],
   ["/permissions", "Set it by command, for example /permissions plan"],

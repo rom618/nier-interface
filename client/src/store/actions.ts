@@ -9,6 +9,7 @@ import type {
   SlotsView,
   Item,
   PermMode,
+  RewindOut,
   StreamMessage,
   WorkerState,
   Thread,
@@ -143,7 +144,7 @@ export function stopStream() {
   stream = null;
 }
 
-async function loadThread(id: number, force = false) {
+export async function loadThread(id: number, force = false) {
   const s = getState();
   if (force || !s.events[id]) {
     try {
@@ -455,6 +456,19 @@ async function applyMode(thread: number, mode: PermMode) {
     await api.setPermMode(thread, mode);
   } catch {
     return;
+  }
+}
+
+export async function rewindTo(eventId: number, dryRun: boolean): Promise<RewindOut | null> {
+  const cur = currentThread(getState());
+  if (!cur) return null;
+  try {
+    const out = await api.rewindThread(cur.thread.id, eventId, dryRun);
+    if (!dryRun) await loadThread(cur.thread.id, true);
+    return out;
+  } catch (e) {
+    toast(`Rewind failed: ${fail(e)}`);
+    return null;
   }
 }
 

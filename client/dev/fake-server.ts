@@ -1099,6 +1099,24 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     return json(res, 409, { error: "no worker running" });
   }
+  if ((r = /^\/api\/threads\/(\d+)\/rewind$/.exec(path)) && m === "POST") {
+    const id = Number(r[1]);
+    if (!findThread(id)) return json(res, 404, { error: "no such thread" });
+    const b = await body(req);
+    const list = (db.events[id] ??= []);
+    const target = list.find((e) => e.id === Number(b.event_id) && e.kind === "user_text");
+    if (!target) return json(res, 404, { error: "no such message" });
+    if (id === WORKING_THREAD && db.turn.running) return json(res, 409, { error: "the agent is working; rewind when it is idle" });
+    const dry = b.dry_run !== false;
+    const gone = list.filter((e) => e.seq >= target.seq);
+    const hidden = gone.filter((e) => e.kind === "user_text" || e.kind === "assistant_text").length;
+    const text = String((target.body as { text: string }).text);
+    if (!dry) {
+      db.events[id] = list.filter((e) => e.seq < target.seq);
+      addEvent(id, "marker", { kind: "rewind", text: "Rewound to an earlier message" }, "system");
+    }
+    return json(res, 200, { dry_run: dry, hidden, text });
+  }
   if ((r = /^\/api\/threads\/(\d+)\/commands$/.exec(path)) && m === "GET") {
     if (!findThread(Number(r[1]))) return json(res, 404, { error: "no such thread" });
     return json(res, 200, [

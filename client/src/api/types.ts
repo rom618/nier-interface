@@ -177,6 +177,12 @@ export type ConversationEvent = {
   };
 }[EventKind];
 
+export interface RewindOut {
+  dry_run: boolean;
+  hidden: number;
+  text: string;
+}
+
 export interface CommandView {
   name: string;
   desc: string;
