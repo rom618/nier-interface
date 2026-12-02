@@ -64,6 +64,8 @@ pub fn is_harness_text(text: &str) -> bool {
     let t = text.trim();
     t.starts_with("<task-notification>")
         || t.starts_with("<command-name>")
+        || t.starts_with("<command-message>")
+        || t.starts_with("Base directory for this skill:")
         || t.starts_with("<local-command-stdout>")
         || t.starts_with("<local-command-caveat>")
         || (t.starts_with("<system-reminder>") && t.ends_with("</system-reminder>"))
@@ -355,7 +357,7 @@ mod tests {
         assert_eq!(e[0].uuid.as_deref(), Some("c1"));
         let summary = p.parse_line(&json!({"type": "user", "uuid": "c2", "isCompactSummary": true, "message": {"content": "This session is being continued"}}).to_string());
         assert!(summary.is_empty());
-        for text in ["<command-name>/compact</command-name>\n <command-message>compact</command-message>", "<local-command-stdout>Compacted</local-command-stdout>", "<local-command-caveat>The command below</local-command-caveat>"] {
+        for text in ["<command-name>/compact</command-name>\n <command-message>compact</command-message>", "<local-command-stdout>Compacted</local-command-stdout>", "<command-message>dataviz</command-message>\n<command-name>/dataviz</command-name>\n<command-args>hi</command-args>", "Base directory for this skill: /x\n\n# body", "<local-command-caveat>The command below</local-command-caveat>"] {
             let e = p.parse_line(&json!({"type": "user", "uuid": "c3", "message": {"content": text}}).to_string());
             assert!(matches!(e[0].kind, EngineEventKind::HarnessText { .. }), "{text}");
         }
