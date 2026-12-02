@@ -39,6 +39,7 @@ pub struct Status {
     pub open_tools: HashSet<String>,
     pub fg_bash: HashMap<String, i64>,
     pub bg_confirmed: u64,
+    pub awaiting_bootstrap: bool,
     pub last_activity: i64,
     pub last_growth: i64,
     pub tracker: InternalTracker,
@@ -71,6 +72,7 @@ impl Running {
                 open_tools: HashSet::new(),
                 fg_bash: HashMap::new(),
                 bg_confirmed: 0,
+                awaiting_bootstrap: false,
                 last_activity: now,
                 last_growth: now,
                 tracker: InternalTracker::default(),
@@ -282,6 +284,7 @@ async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> Service
     };
     let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
     let running = Running::new(worker_id, thread.id, handle.clone(), now, false);
+    running.status.lock().unwrap().awaiting_bootstrap = topic.engine == "claude-code";
     state.workers.insert(running.clone());
     q::set_state(&state.pool, worker_id, "warm").await?;
     save_session(state, &running).await;
@@ -355,6 +358,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         }
         EngineEventKind::Skills { list } => s.skills = list.clone(),
         EngineEventKind::Compacted => s.compacting_since = None,
+        EngineEventKind::TurnEnd => s.awaiting_bootstrap = false,
         EngineEventKind::Usage { input, cache_write, cache_read, output, .. } => {
             s.context_tokens = input + cache_write + cache_read;
             s.turn.tokens += output;
@@ -458,8 +462,20 @@ pub async fn send_raw(state: &AppState, thread_id: i64, text: &str, event: Appen
     Ok(event)
 }
 
+async fn wait_bootstrap_turn(state: &AppState, running: &Running) {
+    let deadline = std::time::Instant::now() + Duration::from_millis(state.config.bootstrap_wait_ms);
+    while running.status.lock().unwrap().awaiting_bootstrap {
+        if std::time::Instant::now() >= deadline {
+            running.status.lock().unwrap().awaiting_bootstrap = false;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
 pub async fn deliver_text(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<()> {
     let running = ensure(state, thread_id).await?;
+    wait_bootstrap_turn(state, &running).await;
     let was_working = mark_working(&running);
     broadcast_state(state, thread_id, "working");
     if let Err(e) = state.engine.send(&running.handle, text).await {

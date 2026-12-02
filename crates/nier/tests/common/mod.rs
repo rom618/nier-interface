@@ -86,6 +86,17 @@ impl Env {
         page.as_array().unwrap().clone()
     }
 
+    pub async fn wait_sent(&self, name: &str, n: usize) -> Vec<String> {
+        for _ in 0..400 {
+            let sent = self.engine.sent(name);
+            if sent.len() >= n {
+                return sent;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("{name} never got {n} pastes: {:?}", self.engine.sent(name));
+    }
+
     pub async fn settle(&self, thread: i64) {
         for _ in 0..400 {
             let queued = self.events(thread).await.iter().any(|e| e["kind"] == "user_text" && e["body"]["delivery"] == "queued");

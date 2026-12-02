@@ -37,13 +37,7 @@ async fn weekly_proposes_archive_merge_and_a_worker_run_for_new_folders_only() {
     assert!(arch["reason"].as_str().unwrap().contains("70 days"));
     let merge = props.iter().find(|p| p["action"] == "merge_into").unwrap();
     assert_eq!((merge["topic"].as_str(), merge["target"].as_str()), (Some("aether-jekyl"), Some("aether-jekyll")));
-    for _ in 0..200 {
-        if env.engine.sent("nier-1").len() >= 2 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    let sent = env.engine.sent("nier-1");
+    let sent = env.wait_sent("nier-1", 2).await;
     assert!(sent[1].contains("1 folders"));
     let (_, topics) = env.call("GET", "/api/topics", None).await;
     let scratch = topics.as_array().unwrap().iter().find(|t| t["name"].as_str().unwrap().starts_with("sort-")).unwrap();

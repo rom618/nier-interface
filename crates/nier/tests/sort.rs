@@ -40,7 +40,9 @@ async fn start(env: &common::Env) -> (i64, i64) {
     assert_eq!(s, 200, "{run}");
     let (_, topics) = env.call("GET", "/api/topics", None).await;
     let scratch = topics.as_array().unwrap().iter().find(|t| t["id"] == run["topic_id"]).unwrap().clone();
-    (run["id"].as_i64().unwrap(), scratch["threads"][0]["id"].as_i64().unwrap())
+    let thread = scratch["threads"][0]["id"].as_i64().unwrap();
+    env.settle(thread).await;
+    (run["id"].as_i64().unwrap(), thread)
 }
 
 fn topic_id(topics: &Value, name: &str) -> i64 {
@@ -301,7 +303,9 @@ impl Sx {
         assert_eq!(s, 200, "{run}");
         let (_, topics) = self.env.call("GET", "/api/topics", None).await;
         let scratch = topics.as_array().unwrap().iter().find(|t| t["id"] == run["topic_id"]).unwrap().clone();
-        (run["id"].as_i64().unwrap(), scratch["threads"][0]["id"].as_i64().unwrap())
+        let thread = scratch["threads"][0]["id"].as_i64().unwrap();
+        self.env.settle(thread).await;
+        (run["id"].as_i64().unwrap(), thread)
     }
 
     async fn press(&self, thread: i64, data: Value, reason: &str) -> Result<Value, nier::error::ServiceError> {
@@ -358,7 +362,7 @@ async fn uc_sort_1_inputs_group_by_repo_top_level_and_hide_private_and_job_rows(
     let names: Vec<&str> = topics.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert!(names.contains(&"alpha") && names.contains(&"gamma") && !names.iter().any(|n| n.starts_with("sort-")));
     assert!(topics[0].get("goal").is_some() && topics[0].get("doc_page").is_some() && topics[0].get("state").is_some());
-    let sent = sx.env.engine.sent("nier-1");
+    let sent = sx.env.wait_sent("nier-1", 2).await;
     assert!(sent[1].contains("propose-session-sort") && sent[1].contains("4 groups") && sent[1].contains("under 5 user messages"));
     let (s, _) = sx.env.call("POST", "/api/sort/sessions/propose", None).await;
     assert_eq!(s, 409);

@@ -653,3 +653,28 @@ async fn ctrl_b_on_an_old_command_presses_again_once_before_giving_up() {
     assert_eq!(s, 409);
     assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::CtrlB, nier::engine::Key::CtrlB]);
 }
+
+#[tokio::test]
+async fn a_message_to_a_fresh_worker_waits_for_the_bootstrap_turn_to_end() {
+    let env = common::env_with(|c| c.bootstrap_wait_ms = 5000).await;
+    let t = env.new_thread("job").await;
+    env.engine.set_hold_turn_end(true);
+    let (_, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "first words"}))).await;
+    let id = v["event_id"].as_i64().unwrap();
+    env.wait_sent("nier-1", 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(env.engine.sent("nier-1").len(), 1);
+    assert_eq!(env.events(t).await[0]["body"]["delivery"], "queued");
+    env.engine.push("nier-1", EngineEventKind::TurnEnd);
+    env.wait_delivery(t, id, "delivered").await;
+    assert_eq!(env.engine.sent("nier-1")[1], "first words");
+}
+
+#[tokio::test]
+async fn a_lost_bootstrap_turn_end_does_not_block_the_message_forever() {
+    let env = common::env_with(|c| c.bootstrap_wait_ms = 200).await;
+    let t = env.new_thread("job").await;
+    env.engine.set_hold_turn_end(true);
+    let (_, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hello"}))).await;
+    env.wait_delivery(t, v["event_id"].as_i64().unwrap(), "delivered").await;
+}
