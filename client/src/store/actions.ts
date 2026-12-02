@@ -4,6 +4,7 @@ import { adaptEvent } from "../api/adapt";
 import { openStream } from "../api/stream";
 import type {
   ConversationEvent,
+  Delivery,
   InfoPatch,
   ItemAnswerIn,
   SlotsView,
@@ -16,7 +17,7 @@ import type {
   Topic,
 } from "../api/types";
 import { routeFor } from "../logic/commands";
-import { mergeEvent } from "../logic/events";
+import { matchLocalSend, mergeEvent, replaceLocal, setDelivery } from "../logic/events";
 import {
   type Pick,
   clearPick,
@@ -252,9 +253,10 @@ function setLastLine(thread: number, text: string) {
 
 function applyEvent(ev: ConversationEvent) {
   set((s) => {
-    const prev = (s.events[ev.thread_id] ?? []).filter(
-      (e) => !(ev.kind === "flow" && e.kind === "flow" && e.id < 0 && e.body.item_id === ev.body.item_id),
-    );
+    const cur = s.events[ev.thread_id] ?? [];
+    const local = matchLocalSend(cur, ev);
+    if (local !== null) return { events: { ...s.events, [ev.thread_id]: replaceLocal(cur, local, ev) } };
+    const prev = cur.filter((e) => !(ev.kind === "flow" && e.kind === "flow" && e.id < 0 && e.body.item_id === ev.body.item_id));
     return { events: { ...s.events, [ev.thread_id]: mergeEvent(prev, ev) } };
   });
   if (ev.kind === "assistant_text") setLastLine(ev.thread_id, ev.body.text);
@@ -306,6 +308,9 @@ export function handleStream(m: StreamMessage) {
     }
     case "pending":
       break;
+    case "delivery":
+      patchDelivery(m.data.thread_id, m.data.event_id, m.data.state, m.data.error);
+      break;
     case "item":
       applyItem(m.data);
       break;
@@ -355,32 +360,79 @@ function localEvent<K extends ConversationEvent["kind"]>(
   applyEvent({ id: localId--, thread_id: thread, seq, ts: Date.now(), kind, role, body } as ConversationEvent);
 }
 
-export async function sendComposer(text: string, shell: boolean): Promise<boolean> {
+function patchDelivery(thread: number, eventId: number, state: Delivery, error?: string | null) {
+  set((s) => {
+    const list = s.events[thread];
+    if (!list) return {};
+    const next = setDelivery(list, eventId, state, error);
+    return next === list ? {} : { events: { ...s.events, [thread]: next } };
+  });
+}
+
+const inFlight = new Map<number, { thread: number; text: string; shell: boolean }>();
+
+function postLocal(thread: number, id: number) {
+  const job = inFlight.get(id);
+  if (!job) return;
+  api
+    .sendMessage(thread, { text: job.shell ? `!${job.text}` : job.text })
+    .then((out) => {
+      inFlight.delete(id);
+      const list = getState().events[thread] ?? [];
+      const mine = list.find((e) => e.id === id);
+      if (mine && mine.kind === "user_text") {
+        const body = { ...mine.body, delivery: mine.body.delivery === "delivered" ? "delivered" : "queued" } as typeof mine.body;
+        set((s) => ({ events: { ...s.events, [thread]: replaceLocal(list, id, { ...mine, id: out.event_id, body }) } }));
+      }
+    })
+    .catch((e) => {
+      inFlight.delete(id);
+      patchDelivery(thread, id, "failed", fail(e));
+    });
+}
+
+export function sendComposer(text: string, shell: boolean): boolean {
   const s = getState();
   const cur = currentThread(s);
   if (!cur) return false;
   const v = text.trim();
   if (!v) return false;
-  if (v.startsWith("/") && !shell) return runSlash(v, cur.thread.id);
-  try {
-    const out = await api.sendMessage(cur.thread.id, { text: shell ? `!${v}` : v });
-    const list = getState().events[cur.thread.id] ?? [];
-    const seq = (list.length ? list[list.length - 1].seq : 0) + 1;
-    applyEvent({
-      id: out.event_id,
-      thread_id: cur.thread.id,
-      seq,
-      ts: Date.now(),
-      kind: "user_text",
-      role: "user",
-      body: { text: v, shell, queued: getState().workers[cur.thread.id] === "working" },
-    });
-    set((st) => ({ turn: { ...st.turn, [cur.thread.id]: false } }));
+  const thread = cur.thread.id;
+  if (v.startsWith("/") && !shell) {
+    void runSlash(v, thread);
     return true;
-  } catch (e) {
-    toast(`Message not sent: ${fail(e)}`);
-    return false;
   }
+  const id = localId;
+  inFlight.set(id, { thread, text: v, shell });
+  localEvent(thread, "user_text", { text: v, shell, queued: s.workers[thread] === "working", delivery: "sending" }, "user");
+  set((st) => ({ turn: { ...st.turn, [thread]: false } }));
+  postLocal(thread, id);
+  return true;
+}
+
+export function retrySend(thread: number, eventId: number) {
+  if (eventId < 0) {
+    const list = getState().events[thread] ?? [];
+    const ev = list.find((e) => e.id === eventId);
+    if (!ev || ev.kind !== "user_text") return;
+    inFlight.set(eventId, { thread, text: ev.body.text, shell: !!ev.body.shell });
+    patchDelivery(thread, eventId, "sending");
+    postLocal(thread, eventId);
+    return;
+  }
+  patchDelivery(thread, eventId, "queued");
+  api.retryMessage(thread, eventId).catch((e) => patchDelivery(thread, eventId, "failed", fail(e)));
+}
+
+export function editFailed(thread: number, eventId: number) {
+  const list = getState().events[thread] ?? [];
+  const ev = list.find((e) => e.id === eventId);
+  if (!ev || ev.kind !== "user_text") return;
+  const text = ev.body.text;
+  const shell = !!ev.body.shell;
+  set((s) => ({ events: { ...s.events, [thread]: (s.events[thread] ?? []).filter((e) => e.id !== eventId) }, shell }));
+  window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: text }));
+  if (eventId > 0) api.withdrawMessage(thread, eventId).catch((e) => toast(`Could not withdraw: ${fail(e)}`));
 }
 
 async function runSlash(v: string, thread: number): Promise<boolean> {

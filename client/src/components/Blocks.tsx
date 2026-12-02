@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { type Block, type ToolLine } from "../logic/events";
+import { editFailed, retrySend } from "../store/actions";
 import { useStore } from "../store/store";
 import { Md } from "./Md";
 
@@ -76,7 +77,26 @@ function FlowBlock({ block }: { block: Extract<Block, { type: "flow" }> }) {
   );
 }
 
-export function Blocks({ blocks, detail, waiting }: { blocks: Block[]; detail: boolean; waiting?: Set<string> }) {
+function SendingStamp() {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setLate(true), 1000);
+    return () => clearTimeout(t);
+  }, []);
+  return late ? <div className="stamp sending">sending</div> : null;
+}
+
+export function Blocks({
+  blocks,
+  detail,
+  waiting,
+  threadId,
+}: {
+  blocks: Block[];
+  detail: boolean;
+  waiting?: Set<string>;
+  threadId?: number;
+}) {
   return (
     <>
       {blocks.map((b) => {
@@ -91,7 +111,21 @@ export function Blocks({ blocks, detail, waiting }: { blocks: Block[]; detail: b
             return (
               <div className="msg user" key={b.key} data-seq={b.seq}>
                 <div className={`bubble${b.shell ? " sh" : ""}`}>{b.shell ? `! ${b.text}` : b.text}</div>
-                {waiting?.has(b.key) && <div className="stamp">queued, sent when the agent finishes</div>}
+                {b.delivery === "failed" ? (
+                  <div className="stamp failed" role="alert">
+                    <span>not sent: {b.error || "unknown error"}</span>
+                    <button className="retry" onClick={() => threadId !== undefined && retrySend(threadId, b.id)}>
+                      Retry
+                    </button>
+                    <button className="editsend" onClick={() => threadId !== undefined && editFailed(threadId, b.id)}>
+                      Edit
+                    </button>
+                  </div>
+                ) : waiting?.has(b.key) ? (
+                  <div className="stamp">queued, sent when the agent finishes</div>
+                ) : (
+                  (b.delivery === "sending" || b.delivery === "queued") && <SendingStamp />
+                )}
               </div>
             );
           case "agent":

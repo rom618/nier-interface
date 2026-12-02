@@ -97,6 +97,8 @@ interface Db {
 const scriptLogs = new Map<number, string[]>();
 const undoers = new Map<number, () => void>();
 let db: Db = seed();
+const hooks = { delay: 0, failDelivery: false };
+const failing = new Set<number>();
 const clients = new Set<ServerResponse>();
 const timers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -444,6 +446,14 @@ function addEvent(t: number, kind: string, body: unknown, role: string): RawEven
   return ev;
 }
 
+function setDelivery(t: number, ev: RawEvent, state: string, error?: string) {
+  const b = ev.body as Record<string, unknown>;
+  b.delivery = state;
+  if (error) b.error = error;
+  else delete b.error;
+  emit("delivery", { type: "delivery", thread_id: t, event_id: ev.id, state, error: error ?? null });
+}
+
 function setWorker(id: number, state: WorkerState) {
   const w = (db.workers[id] ??= { state: "warm", turn: false });
   if (w.state === "working" && state !== "working") w.turn = true;
@@ -772,8 +782,19 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       timers.clear();
       undoers.clear();
       db = seed();
+      hooks.delay = 0;
+      hooks.failDelivery = false;
+      failing.clear();
       for (const c of clients) c.end();
       clients.clear();
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/delay") {
+      hooks.delay = Number(b.ms ?? 0);
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/fail-delivery") {
+      hooks.failDelivery = b.on !== false;
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/simulate") return json(res, 200, simulate(b.kind as string | undefined));
@@ -832,10 +853,41 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (slash && FAKE_BLOCKED.includes(slash)) return json(res, 400, { error: `/${slash} is not available in Nier: it opens a Claude Code dialog Nier cannot show` });
     const queued = id === WORKING_THREAD && db.turn.running;
     const shell = text.startsWith("!");
-    const ev = addEvent(id, "user_text", { text: shell ? text.slice(1) : text, shell, queued }, "user");
+    if (hooks.delay > 0) await new Promise((ok) => setTimeout(ok, hooks.delay));
+    const ev = addEvent(id, "user_text", { text: shell ? text.slice(1) : text, shell, queued, delivery: "queued" }, "user");
+    if (hooks.failDelivery) {
+      failing.add(ev.id);
+      later(150, () => setDelivery(id, ev, "failed", "the worker did not start"));
+      return json(res, 200, { event_id: ev.id });
+    }
+    later(100, () => setDelivery(id, ev, "delivered"));
     deliver(f.topic.id, outboxOf(f.topic.id).filter((i) => !i.blocking));
     if (!queued) reply(id, shell ? text.slice(1) : text, shell);
     return json(res, 200, { event_id: ev.id });
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/messages\/(\d+)\/retry$/.exec(path)) && m === "POST") {
+    const id = Number(r[1]);
+    const ev = (db.events[id] ?? []).find((e) => e.id === Number(r![2]));
+    if (!ev) return json(res, 404, { error: "no message" });
+    const bd = ev.body as { text: string; shell?: boolean; delivery?: string };
+    if (bd.delivery !== "failed") return json(res, 409, { error: "only a message that failed can be retried" });
+    failing.delete(ev.id);
+    setDelivery(id, ev, "queued");
+    later(100, () => {
+      if (hooks.failDelivery) return setDelivery(id, ev, "failed", "the worker did not start");
+      setDelivery(id, ev, "delivered");
+      reply(id, bd.text, !!bd.shell);
+    });
+    return json(res, 200, { queued: true });
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/messages\/(\d+)$/.exec(path)) && m === "DELETE") {
+    const id = Number(r[1]);
+    const list = db.events[id] ?? [];
+    const i = list.findIndex((e) => e.id === Number(r![2]));
+    if (i < 0) return json(res, 404, { error: "no message" });
+    if ((list[i].body as { delivery?: string }).delivery !== "failed") return json(res, 409, { error: "only a message that failed can be withdrawn" });
+    list.splice(i, 1);
+    return json(res, 200, { withdrawn: true });
   }
   if ((r = /^\/api\/threads\/(\d+)\/(pause|resume|done)$/.exec(path)) && m === "POST") {
     const id = Number(r[1]);

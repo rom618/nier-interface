@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationEvent } from "../api/types";
-import { groupEvents, mergeEvent, rewindTargets, userMessages, visibleTools, waitingKeys } from "./events";
+import { groupEvents, matchLocalSend, mergeEvent, replaceLocal, rewindTargets, setDelivery, userMessages, visibleTools, waitingKeys } from "./events";
 
 const T = 1_700_000_000_000;
 const ev = <K extends ConversationEvent["kind"]>(id: number, kind: K, body: Extract<ConversationEvent, { kind: K }>["body"]) =>
@@ -39,7 +39,7 @@ describe("conversation grouping", () => {
 });
 
 describe("waitingKeys", () => {
-  const user = (key: string, queued: boolean) => ({ type: "user", key, seq: 1, text: key, shell: false, queued }) as const;
+  const user = (key: string, queued: boolean) => ({ type: "user", key, id: 1, seq: 1, text: key, shell: false, queued }) as const;
   it("marks only the newest queued messages the server still counts as undelivered", () => {
     const blocks = [user("a", true), user("b", false), user("c", true)];
     expect([...waitingKeys(blocks, 1)]).toEqual(["c"]);
@@ -75,5 +75,32 @@ describe("rewindTargets and markers", () => {
   it("a marker becomes its own divider block", () => {
     const blocks = groupEvents([ev(1, "marker", { kind: "compact", text: "Conversation compacted" })], 0);
     expect(blocks.find((b) => b.type === "marker")).toMatchObject({ kind: "compact", text: "Conversation compacted" });
+  });
+});
+
+describe("sending without waiting", () => {
+  const msg = (id: number, _seq: number, text: string, delivery?: "sending" | "queued" | "delivered" | "failed") =>
+    ev(id, "user_text", { text, delivery }) as ConversationEvent & { seq: number };
+  const withSeq = (e: ConversationEvent, seq: number) => ({ ...e, seq }) as ConversationEvent;
+  it("replaceLocal keeps order and swaps the id", () => {
+    const list = [withSeq(msg(1, 1, "a"), 1), withSeq(msg(-1, 2, "mine", "sending"), 2), withSeq(msg(3, 3, "b"), 3)];
+    const out = replaceLocal(list, -1, withSeq(msg(10, 2, "mine", "queued"), 2));
+    expect(out.map((e) => e.id)).toEqual([1, 10, 3]);
+  });
+  it("replaceLocal drops the local copy when the real event already arrived", () => {
+    const list = [withSeq(msg(-1, 2, "mine", "sending"), 2), withSeq(msg(10, 2, "mine", "queued"), 2)];
+    expect(replaceLocal(list, -1, msg(10, 2, "mine", "queued")).map((e) => e.id)).toEqual([10]);
+  });
+  it("matchLocalSend pairs a streamed message with the bubble still sending", () => {
+    const list = [withSeq(msg(-4, 2, "mine", "sending"), 2)];
+    expect(matchLocalSend(list, msg(10, 2, "mine", "queued"))).toBe(-4);
+    expect(matchLocalSend(list, msg(11, 2, "other", "queued"))).toBeNull();
+  });
+  it("setDelivery marks a message failed with its reason and clears it again", () => {
+    const list = [msg(5, 1, "x", "queued")];
+    const failed = setDelivery(list, 5, "failed", "worker did not start");
+    expect(failed[0].kind === "user_text" && failed[0].body.error).toBe("worker did not start");
+    const again = setDelivery(failed, 5, "queued");
+    expect(again[0].kind === "user_text" && again[0].body.error).toBeUndefined();
   });
 });

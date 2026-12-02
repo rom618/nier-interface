@@ -150,17 +150,13 @@ export function Composer() {
     }, 0);
   };
 
-  const submit = async (text: string) => {
+  const submit = (text: string) => {
     const t = text.trim();
     if (!t) return;
-    const isShell = shell;
     setAc(null);
-    const ok = await sendComposer(t, isShell);
-    if (ok) {
-      setValue("");
-      hist.current.idx = -1;
-      if (t.startsWith("/") && !isShell) return;
-    }
+    if (!sendComposer(t, shell)) return;
+    setValue("");
+    hist.current.idx = -1;
   };
 
   const recall = (idx: number) => {
@@ -191,7 +187,7 @@ export function Composer() {
         if (ac.type === "slash") {
           const it = ac.items[ac.sel];
           setAc(null);
-          void submit(it[0]);
+          submit(it[0]);
           return;
         }
         pick(ac.sel);
@@ -206,7 +202,7 @@ export function Composer() {
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      void submit(box.value);
+      submit(box.value);
       return;
     }
     if (e.key === "Tab" && e.shiftKey) {
@@ -324,7 +320,7 @@ export function Composer() {
               void attach(files);
             }}
           />
-          <button className="send" id="send" aria-label="Send" onClick={() => void submit(value)}>
+          <button className="send" id="send" aria-label="Send" onClick={() => submit(value)}>
             <IconSend />
           </button>
         </div>

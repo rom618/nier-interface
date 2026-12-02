@@ -154,6 +154,12 @@ export async function listEvents(thread: number, before_seq?: number, limit = 20
 export const sendMessage = (thread: number, body: SendMessageIn) =>
   request<SendMessageOut>("POST", `/api/threads/${thread}/messages`, body);
 
+export const retryMessage = (thread: number, eventId: number) =>
+  request<{ queued: boolean }>("POST", `/api/threads/${thread}/messages/${eventId}/retry`);
+
+export const withdrawMessage = (thread: number, eventId: number) =>
+  request<{ withdrawn: boolean }>("DELETE", `/api/threads/${thread}/messages/${eventId}`);
+
 const threadAction = (action: "pause" | "resume" | "done") => async (thread: number): Promise<Thread> =>
   adaptThread(await request<ThreadRow>("POST", `/api/threads/${thread}/${action}`));
 

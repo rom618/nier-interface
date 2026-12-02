@@ -1,4 +1,4 @@
-import type { ConversationEvent, ToolCallBody, ToolResultBody } from "../api/types";
+import type { ConversationEvent, Delivery, ToolCallBody, ToolResultBody } from "../api/types";
 
 export interface ToolLine {
   call: ToolCallBody;
@@ -9,7 +9,17 @@ export type AgentPart = { kind: "text"; text: string } | { kind: "tools"; tools:
 
 export type Block =
   | { type: "day"; label: string; key: string }
-  | { type: "user"; key: string; seq: number; text: string; shell: boolean; queued: boolean }
+  | {
+      type: "user";
+      key: string;
+      id: number;
+      seq: number;
+      text: string;
+      shell: boolean;
+      queued: boolean;
+      delivery?: Delivery;
+      error?: string;
+    }
   | { type: "agent"; key: string; parts: AgentPart[] }
   | { type: "chip"; key: string; text: string; link?: string }
   | { type: "results"; key: string; lines: string[] }
@@ -35,6 +45,42 @@ export function mergeEvent(list: ConversationEvent[], ev: ConversationEvent): Co
   }
   const next = list.concat(ev);
   next.sort((a, b) => a.seq - b.seq);
+  return next;
+}
+
+export function replaceLocal(list: ConversationEvent[], localId: number, ev: ConversationEvent): ConversationEvent[] {
+  const li = list.findIndex((e) => e.id === localId);
+  const known = list.some((e) => e.id === ev.id);
+  if (li < 0) return known ? list : mergeEvent(list, ev);
+  if (known) return list.filter((e) => e.id !== localId);
+  const next = list.slice();
+  next[li] = ev;
+  next.sort((a, b) => a.seq - b.seq);
+  return next;
+}
+
+export function matchLocalSend(list: ConversationEvent[], ev: ConversationEvent): number | null {
+  if (ev.kind !== "user_text" || ev.id <= 0) return null;
+  const hit = list.find(
+    (e) =>
+      e.id < 0 &&
+      e.kind === "user_text" &&
+      e.body.delivery === "sending" &&
+      e.body.text === ev.body.text &&
+      !!e.body.shell === !!ev.body.shell,
+  );
+  return hit ? hit.id : null;
+}
+
+export function setDelivery(list: ConversationEvent[], id: number, delivery: Delivery, error?: string | null): ConversationEvent[] {
+  const i = list.findIndex((e) => e.id === id);
+  const cur = list[i];
+  if (!cur || cur.kind !== "user_text") return list;
+  const next = list.slice();
+  const body = { ...cur.body, delivery, queued: delivery === "failed" ? false : cur.body.queued };
+  if (error) body.error = error;
+  else delete body.error;
+  next[i] = { ...cur, body };
   return next;
 }
 
@@ -64,10 +110,13 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
         out.push({
           type: "user",
           key: `e${e.id}`,
+          id: e.id,
           seq: e.seq,
           text: e.body.text,
           shell: !!e.body.shell,
           queued: !!e.body.queued,
+          delivery: e.body.delivery,
+          error: e.body.error,
         });
         break;
       case "assistant_text":

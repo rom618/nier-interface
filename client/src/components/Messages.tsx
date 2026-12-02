@@ -82,7 +82,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
     <div className="thread" id="thread" ref={ref}>
       <div className={`inner${detail ? " detail" : ""}`} id="inner">
         <History thread={thread} />
-        <Blocks blocks={blocks} detail={detail} waiting={waiting} />
+        <Blocks blocks={blocks} detail={detail} waiting={waiting} threadId={thread} />
         {activity?.running && <ActivityBlock activity={activity} now={now} />}
       </div>
     </div>

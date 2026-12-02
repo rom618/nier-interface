@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openTopic, sendMessage, start } from "./helpers";
+import { openTopic, post, sendMessage, start } from "./helpers";
 
 test.describe("composer", () => {
   test("UC-nier-7: a draft stays with its conversation when you switch and come back", async ({ page }) => {
@@ -140,5 +140,63 @@ test.describe("composer", () => {
     await openTopic(page, "camille");
     await sendMessage(page, "/ciel check issues");
     await expect(page.locator(".msg.user .bubble").last()).toHaveText("/ciel check issues");
+  });
+  test("UC-send-1: the box clears and the bubble shows before the server answers", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    await post(page, "/dev/delay", { ms: 2500 });
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.fill("snappy one");
+    await box.press("Enter");
+    await expect(box).toHaveValue("", { timeout: 300 });
+    await expect(page.locator(".msg.user .bubble").last()).toHaveText("snappy one", { timeout: 300 });
+    await expect(page.locator(".msg.user .stamp.sending")).toBeVisible();
+    await expect(page.locator(".msg.agent").last()).toContainText("Echo: snappy one", { timeout: 8000 });
+    await expect(page.locator(".msg.user .bubble", { hasText: "snappy one" })).toHaveCount(1);
+    await expect(page.locator(".stamp.sending, .stamp.failed")).toHaveCount(0);
+  });
+
+  test("UC-send-2: a failed send says Not sent with Retry and Edit", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    await post(page, "/dev/fail-delivery", { on: true });
+    await sendMessage(page, "will fail");
+    const stamp = page.locator(".msg.user .stamp.failed").last();
+    await expect(stamp).toContainText("not sent: the worker did not start");
+    await expect(stamp.getByRole("button", { name: "Retry" })).toBeVisible();
+    await expect(stamp.getByRole("button", { name: "Edit" })).toBeVisible();
+    await post(page, "/dev/fail-delivery", { on: false });
+    await stamp.getByRole("button", { name: "Retry" }).click();
+    await expect(page.locator(".stamp.failed")).toHaveCount(0);
+    await expect(page.locator(".msg.agent").last()).toContainText("Echo: will fail", { timeout: 8000 });
+  });
+
+  test("UC-send-2: Edit on a failed send puts the text back in the box and removes the bubble", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    await post(page, "/dev/fail-delivery", { on: true });
+    await sendMessage(page, "fix me");
+    await page.locator(".msg.user .stamp.failed").last().getByRole("button", { name: "Edit" }).click();
+    await expect(page.locator("#msgbox")).toHaveValue("fix me");
+    await expect(page.locator(".msg.user .bubble", { hasText: "fix me" })).toHaveCount(0);
+  });
+
+  test("UC-send-2: a send the network refused says Not sent and Retry sends it again", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    let refuse = true;
+    await page.route("**/api/threads/*/messages", async (route) => {
+      if (route.request().method() === "POST" && refuse) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "server down" }) });
+      return route.continue();
+    });
+    await sendMessage(page, "offline one");
+    const stamp = page.locator(".msg.user .stamp.failed").last();
+    await expect(stamp).toContainText("not sent: server down");
+    refuse = false;
+    await stamp.getByRole("button", { name: "Retry" }).click();
+    await expect(page.locator(".stamp.failed")).toHaveCount(0);
+    await expect(page.locator(".msg.agent").last()).toContainText("Echo: offline one", { timeout: 8000 });
+    await expect(page.locator(".msg.user .bubble", { hasText: "offline one" })).toHaveCount(1);
   });
 });

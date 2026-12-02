@@ -73,13 +73,21 @@ export function resultSummary(content: string): string {
   return `${lines} lines`;
 }
 
+const DELIVERIES = ["sending", "queued", "delivered", "failed"] as const;
+
+function deliveryOf(b: Record<string, unknown>): { delivery?: (typeof DELIVERIES)[number]; error?: string } {
+  const d = DELIVERIES.find((x) => x === b.delivery);
+  if (!d) return {};
+  return typeof b.error === "string" && b.error ? { delivery: d, error: b.error } : { delivery: d };
+}
+
 export function adaptEvent(raw: RawEvent): ConversationEvent | null {
   const b = obj(raw.body);
   const base = { id: raw.id, thread_id: raw.thread_id, seq: raw.seq, ts: raw.ts };
   const role = (raw.role === "user" || raw.role === "assistant" ? raw.role : "system") as ConversationEvent["role"];
   switch (raw.kind) {
     case "user_text":
-      return { ...base, kind: "user_text", role, body: { text: str(b.text), shell: b.shell === true, queued: b.queued === true } };
+      return { ...base, kind: "user_text", role, body: { text: str(b.text), shell: b.shell === true, queued: b.queued === true, ...deliveryOf(b) } };
     case "assistant_text":
       return { ...base, kind: "assistant_text", role, body: { text: str(b.text) } };
     case "tool_call":

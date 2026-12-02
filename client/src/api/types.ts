@@ -113,7 +113,10 @@ export interface UserTextBody {
   text: string;
   shell?: boolean;
   queued?: boolean;
+  delivery?: Delivery;
+  error?: string;
 }
+export type Delivery = "sending" | "queued" | "delivered" | "failed";
 export interface AssistantTextBody {
   text: string;
 }
@@ -294,7 +297,8 @@ export type StreamMessage =
   | { type: "item"; data: Item }
   | { type: "subagents"; data: { thread_id: number; agents: SubAgent[] } }
   | { type: "activity"; data: Activity }
-  | { type: "slots"; data: SlotsView };
+  | { type: "slots"; data: SlotsView }
+  | { type: "delivery"; data: { thread_id: number; event_id: number; state: Delivery; error?: string | null } };
 
 export interface SlotsView {
   slots: (number | null)[];
