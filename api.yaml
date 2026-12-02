@@ -3464,6 +3464,10 @@ components:
         thread_id:
           type: integer
           format: int64
+        tool:
+          oneOf:
+          - $ref: '#/components/schemas/ToolView'
+          - type: 'null'
         topic_closed:
           type: boolean
         topic_id:
@@ -4487,6 +4491,15 @@ components:
             type: string
           propertyNames:
             type: string
+    ToolView:
+      type: object
+      required:
+      - name
+      - input
+      properties:
+        input: {}
+        name:
+          type: string
     TopicKind:
       type: string
       enum:

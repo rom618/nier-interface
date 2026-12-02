@@ -73,6 +73,13 @@ pub struct ItemView {
     pub result: Option<ItemResult>,
     pub topic_closed: bool,
     pub questions: Option<serde_json::Value>,
+    pub tool: Option<ToolView>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct ToolView {
+    pub name: String,
+    pub input: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
@@ -129,6 +136,13 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
             .and_then(|p| p.get("questions").cloned()),
         _ => None,
     };
+    let tool = match (r.kind.as_str(), r.pending_id) {
+        ("permission", Some(pid)) => crate::db::pending::get(&state.pool, pid)
+            .await?
+            .and_then(|p| serde_json::from_str::<serde_json::Value>(&p.payload_json).ok())
+            .and_then(|p| Some(ToolView { name: p.get("tool_name")?.as_str()?.to_string(), input: p.get("tool_input").cloned().unwrap_or(serde_json::Value::Null) })),
+        _ => None,
+    };
     Ok(ItemView {
         id: r.id,
         kind: r.kind.clone(),
@@ -153,6 +167,7 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         result: r.result_json.as_deref().and_then(|j| serde_json::from_str(j).ok()),
         topic_closed,
         questions,
+        tool,
     })
 }
 
@@ -227,7 +242,11 @@ pub async fn mirror_pending(state: &AppState, thread_id: i64, pending_id: i64, k
     let text = if kind == "permission" { pending::permission_summary(payload) } else { payload.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string() };
     let mut choices = pending::normalize_choices(Some(payload));
     if kind == "permission" {
-        choices = ["allow:Allow", "allow_always:Allow always", "deny:Deny"].iter().filter_map(|s| s.split_once(':')).map(|(id, label)| Choice { id: id.into(), label: label.into() }).collect();
+        choices = vec![
+            Choice { id: "allow".into(), label: "Allow".into() },
+            Choice { id: pending::ALLOW_ALWAYS.into(), label: pending::always_label(payload) },
+            Choice { id: "deny".into(), label: "Deny".into() },
+        ];
     }
     let item = NewItem {
         kind: kind.into(),

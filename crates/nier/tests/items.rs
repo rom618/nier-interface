@@ -183,3 +183,85 @@ async fn allow_always_passes_the_suggestions_to_the_hook_decision() {
     let hook = nier::cli::hook::hook_output(&pending::decision_json(&d)).unwrap();
     assert_eq!(hook["hookSpecificOutput"]["decision"]["updatedPermissions"][0]["destination"], "session");
 }
+
+async fn open_permission(env: &common::Env, thread: i64, payload: serde_json::Value) -> serde_json::Value {
+    nier::services::pending::open(&env.state, thread, None, "permission", &payload).await.unwrap();
+    let (_, list) = env.call("GET", "/api/items", None).await;
+    list.as_array().unwrap().last().unwrap().clone()
+}
+
+fn always_label(item: &serde_json::Value) -> String {
+    item["choices"][1]["label"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn permission_item_exposes_the_tool_input() {
+    let (env, _topic, thread) = setup().await;
+    let edit = json!({"file_path": "/a/b.rs", "old_string": "x", "new_string": "y"});
+    let item = open_permission(&env, thread, json!({"tool_name": "Edit", "tool_input": edit})).await;
+    assert_eq!(item["tool"], json!({"name": "Edit", "input": edit}));
+    let multi = json!({"file_path": "/a/b.rs", "edits": [{"old_string": "1", "new_string": "2"}]});
+    let item = open_permission(&env, thread, json!({"tool_name": "MultiEdit", "tool_input": multi})).await;
+    assert_eq!(item["tool"]["input"]["edits"][0]["new_string"], "2");
+    let write = json!({"file_path": "/a/c.txt", "content": "hello"});
+    let item = open_permission(&env, thread, json!({"tool_name": "Write", "tool_input": write})).await;
+    assert_eq!(item["tool"], json!({"name": "Write", "input": write}));
+}
+
+#[tokio::test]
+async fn allow_always_label_names_the_rule() {
+    let (env, _topic, thread) = setup().await;
+    let rule = |tool: &str, content: &str, dest: &str| json!([{"type": "addRules", "rules": [{"toolName": tool, "ruleContent": content}], "behavior": "allow", "destination": dest}]);
+    let item = open_permission(&env, thread, json!({"tool_name": "WebFetch", "tool_input": {"url": "https://docs.rs/x"}, "permission_suggestions": rule("WebFetch", "domain:docs.rs", "localSettings")})).await;
+    assert_eq!(always_label(&item), "Allow always for the domain docs.rs");
+    let item = open_permission(&env, thread, json!({"tool_name": "Bash", "tool_input": {"command": "git status -s"}, "permission_suggestions": rule("Bash", "git status:*", "localSettings")})).await;
+    assert_eq!(always_label(&item), "Allow always: Bash(git status:*)");
+    let item = open_permission(&env, thread, json!({"tool_name": "Edit", "tool_input": {"file_path": "/a"}, "permission_suggestions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]})).await;
+    assert_eq!(always_label(&item), "Allow always: edits for this session");
+    let item = open_permission(&env, thread, json!({"tool_name": "Bash", "tool_input": {"command": "make test"}})).await;
+    assert_eq!(always_label(&item), "Allow always: Bash(make test)");
+    let ids: Vec<_> = item["choices"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["allow", "allow_always", "deny"]);
+}
+
+async fn held_permission(env: &common::Env, thread: i64) -> (tokio::task::JoinHandle<nier::services::pending::Decision>, i64) {
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    let worker_id: i64 = sqlx::query_scalar("SELECT id FROM workers WHERE thread_id = ?").bind(thread).fetch_one(&env.state.pool).await.unwrap();
+    let state = env.state.clone();
+    let payload = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}});
+    let held = tokio::spawn(async move { nier::services::pending::hold_permission(&state, thread, worker_id, payload).await.unwrap() });
+    for _ in 0..200 {
+        let (_, list) = env.call("GET", "/api/items", None).await;
+        if let Some(i) = list.as_array().and_then(|l| l.first()) {
+            return (held, i["id"].as_i64().unwrap());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("no permission item");
+}
+
+#[tokio::test]
+async fn allow_with_a_comment_sends_it_into_the_turn() {
+    let (env, _topic, thread) = setup().await;
+    let (held, id) = held_permission(&env, thread).await;
+    let (s, _) = env.call("POST", &format!("/api/items/{id}/answer"), Some(json!({"choice": "allow", "note": "fine, but use -l next time"}))).await;
+    assert_eq!(s, 200);
+    let d = held.await.unwrap();
+    assert!(d.allow && d.message.is_none());
+    let sent = env.wait_sent("nier-1", 2).await;
+    assert!(sent.iter().any(|t| t.contains("Comment on the permission you just got: fine, but use -l next time")), "{sent:?}");
+}
+
+#[tokio::test]
+async fn deny_with_a_comment_denies_with_that_text_and_sends_no_message() {
+    let (env, _topic, thread) = setup().await;
+    let (held, id) = held_permission(&env, thread).await;
+    let (s, _) = env.call("POST", &format!("/api/items/{id}/answer"), Some(json!({"choice": "deny", "note": "not in this folder"}))).await;
+    assert_eq!(s, 200);
+    let d = held.await.unwrap();
+    assert!(!d.allow);
+    assert_eq!(d.message.as_deref(), Some("not in this folder"));
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(env.engine.sent("nier-1").iter().all(|t| !t.contains("Comment on the permission")));
+}

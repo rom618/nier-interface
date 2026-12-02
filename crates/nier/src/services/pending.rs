@@ -234,7 +234,14 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
                 let allow = permission_allow.unwrap_or(false);
                 let message = (!allow).then(|| a.text.clone().unwrap_or_else(|| "The user refused in the Nier interface.".into()));
                 let updated_permissions = if allow && a.choice.as_deref() == Some(ALLOW_ALWAYS) { always_rules(&payload) } else { Vec::new() };
-                tx.send(Decision { allow, message, updated_permissions, updated_input: None }).is_ok()
+                let sent = tx.send(Decision { allow, message, updated_permissions, updated_input: None }).is_ok();
+                if sent && allow && let Some(note) = a.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                    let text = format!("Comment on the permission you just got: {note}");
+                    if let Err(e) = workers::send_message(state, row.thread_id, &text).await {
+                        tracing::warn!(error = %e, pending_id = id, "comment on an allowed permission was not delivered");
+                    }
+                }
+                sent
             }
             None => false,
         },
@@ -268,16 +275,61 @@ pub fn permission_allow(a: &AnswerIn) -> Option<bool> {
     }
 }
 
+fn rule_string(tool: &str, content: Option<&str>) -> String {
+    match content.filter(|c| !c.is_empty()) {
+        Some(c) => format!("{tool}({c})"),
+        None => tool.to_string(),
+    }
+}
+
 pub fn always_rules(payload: &Value) -> Vec<Value> {
     let suggested: Vec<Value> = payload.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default();
     if !suggested.is_empty() {
-        return suggested;
+        return suggested
+            .into_iter()
+            .map(|mut s| {
+                if s.get("type").and_then(Value::as_str) == Some("addRules") {
+                    s["destination"] = json!("session");
+                }
+                s
+            })
+            .collect();
     }
     let tool = payload.get("tool_name").and_then(Value::as_str);
     let command = payload.pointer("/tool_input/command").and_then(Value::as_str);
     match (tool, command) {
         (Some("Bash"), Some(c)) => vec![json!({"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": c}], "behavior": "allow", "destination": "session"})],
         _ => Vec::new(),
+    }
+}
+
+pub fn always_rule_strings(payload: &Value) -> Vec<String> {
+    always_rules(payload)
+        .iter()
+        .filter(|s| s.get("type").and_then(Value::as_str) == Some("addRules") && s.get("behavior").and_then(Value::as_str).is_none_or(|b| b == "allow"))
+        .flat_map(|s| s.get("rules").and_then(Value::as_array).cloned().unwrap_or_default())
+        .filter_map(|r| Some(rule_string(r.get("toolName").and_then(Value::as_str)?, r.get("ruleContent").and_then(Value::as_str))))
+        .collect()
+}
+
+fn clip_label(s: &str) -> String {
+    let cut: String = s.chars().take(70).collect();
+    if s.chars().count() > 70 { format!("{cut}...") } else { cut }
+}
+
+pub fn always_label(payload: &Value) -> String {
+    let rules = always_rule_strings(payload);
+    if let Some(domain) = rules.iter().find_map(|r| r.strip_prefix("WebFetch(domain:").and_then(|d| d.strip_suffix(')'))) {
+        return format!("Allow always for the domain {domain}");
+    }
+    if !rules.is_empty() {
+        return clip_label(&format!("Allow always: {}", rules.join(", ")));
+    }
+    let suggested = payload.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default();
+    match suggested.iter().find(|s| s.get("type").and_then(Value::as_str) == Some("setMode")).and_then(|s| s.get("mode").and_then(Value::as_str)) {
+        Some("acceptEdits") => "Allow always: edits for this session".into(),
+        Some(mode) => clip_label(&format!("Allow always: mode {mode} for this session")),
+        None => "Allow always: no rule to remember, same as Allow".into(),
     }
 }
 
@@ -345,6 +397,8 @@ mod tests {
     fn allow_always_uses_the_suggestions_or_an_exact_bash_rule() {
         let with = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}, "permission_suggestions": [{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "ls:*"}], "behavior": "allow", "destination": "session"}]});
         assert_eq!(always_rules(&with)[0]["rules"][0]["ruleContent"], "ls:*");
+        let local = json!({"tool_name": "Bash", "permission_suggestions": [{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "ls:*"}], "behavior": "allow", "destination": "localSettings"}]});
+        assert_eq!(always_rules(&local)[0]["destination"], "session");
         let bash = always_rules(&json!({"tool_name": "Bash", "tool_input": {"command": "make test"}}));
         assert_eq!(bash[0]["rules"][0]["ruleContent"], "make test");
         assert!(always_rules(&json!({"tool_name": "Write", "tool_input": {"file_path": "/x"}})).is_empty());
