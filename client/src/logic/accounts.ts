@@ -1,5 +1,5 @@
 import type { WorkerMeta, WorkerState } from "../api/types";
-import { toMs } from "./meta";
+import { cacheLife, keptNote, toMs } from "./meta";
 
 export type ThreadAccounts = Record<number, string | null>;
 
@@ -40,6 +40,8 @@ export interface AccountMark {
 const RUNNING: WorkerState[] = ["starting", "warm", "working"];
 
 export function cacheLeftMin(meta: WorkerMeta | undefined, state: WorkerState | undefined, now: number): number | null | undefined {
+  const life = cacheLife(meta, now);
+  if (life !== undefined) return life ? life.left : undefined;
   if (!meta || !meta.cache_warm) return undefined;
   const running = state !== undefined && RUNNING.includes(state);
   if (!meta.cache_expires_at) return running ? null : undefined;
@@ -56,11 +58,12 @@ export function nextTip(current: string, next: string, reason: string | null): s
 
 export function accountMark(current: string | null, route: ThreadRoute | undefined, meta: WorkerMeta | undefined, state: WorkerState | undefined, now: number): AccountMark {
   const left = current ? cacheLeftMin(meta, state, now) : undefined;
+  const life = current ? cacheLife(meta, now) : undefined;
   const warm = left !== undefined;
   const next = current && route?.next && route.next !== current ? route.next : null;
   return {
     framed: warm ? current : null,
-    frameTip: warm && current ? `cache warm on ${current}${left ? `, about ${left} min left` : ""}` : "",
+    frameTip: warm && current ? `cache warm on ${current}${left ? `, about ${left} min left` : ""}${life ? keptNote(life) : ""}` : "",
     next,
     nextTip: next && current ? nextTip(current, next, route?.reason ?? null) : "",
   };

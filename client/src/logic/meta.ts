@@ -31,7 +31,32 @@ export function chipView(meta: WorkerMeta | undefined, modelFallback: string | n
 
 export const toMs = (t: Ms): number => (t < 1e11 ? t * 1000 : t);
 
+export const clock = (ms: number): string => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+
+export interface CacheLife {
+  left: number;
+  keptUntil: number | null;
+}
+
+export function cacheLife(meta: WorkerMeta | undefined, now: number): CacheLife | null | undefined {
+  if (!meta || meta.cache_until == null) return undefined;
+  const until = toMs(meta.cache_until);
+  if (until <= now) return null;
+  const kept = meta.warm_until == null ? until : toMs(meta.warm_until);
+  return { left: Math.max(1, Math.round((until - now) / 60000)), keptUntil: kept - until >= 60000 ? kept : null };
+}
+
+export function keptNote(life: CacheLife): string {
+  return life.keptUntil ? `, Nier keeps it warm until ${clock(life.keptUntil)}` : "";
+}
+
 export function cacheLine(meta: WorkerMeta, now: number): string {
+  const life = cacheLife(meta, now);
+  if (life === null) return "cache cold";
+  if (life) return `cache warm, ${life.left} min left${keptNote(life)}`;
   if (!meta.cache_warm) return "cache cold";
   if (!meta.cache_expires_at) return "cache warm";
   const left = Math.max(0, Math.round((toMs(meta.cache_expires_at) - now) / 60000));

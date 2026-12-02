@@ -33,6 +33,10 @@ pub struct WorkerMeta {
     pub ctx_pct: f64,
     pub cache_warm: bool,
     pub cache_expires_at: Option<i64>,
+    #[serde(default)]
+    pub cache_until: Option<i64>,
+    #[serde(default)]
+    pub warm_until: Option<i64>,
     #[serde(default = "status_source")]
     pub source: String,
 }
@@ -52,6 +56,8 @@ pub fn estimate_meta(model: &str, effort: &str, ctx_used: i64) -> WorkerMeta {
         ctx_pct: (ctx_used as f64 * 100.0 / ctx_size as f64).round(),
         cache_warm: false,
         cache_expires_at: None,
+        cache_until: None,
+        warm_until: None,
         source: "estimate".into(),
     }
 }

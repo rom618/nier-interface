@@ -48,7 +48,48 @@ pub fn guards_allow(limits_json: &str, now_secs: i64) -> bool {
     ["five_hour", "seven_day"].iter().all(|w| v.pointer(&format!("/{w}/used_percentage")).and_then(Value::as_f64).is_none_or(|p| p < GUARD_PERCENT))
 }
 
-fn guards_ok(state: &AppState, now_ms: i64) -> bool {
+pub struct CacheInputs {
+    pub cache_warm: bool,
+    pub expires_at: Option<i64>,
+    pub warm_ok_at: i64,
+    pub warm_failed: bool,
+    pub paused: bool,
+    pub guards: bool,
+    pub context_tokens: i64,
+    pub last_activity: i64,
+}
+
+pub fn cache_view(i: &CacheInputs) -> (Option<i64>, Option<i64>) {
+    let reported = if i.cache_warm { i.expires_at } else { None };
+    let warmed = (i.warm_ok_at > 0).then_some(i.warm_ok_at + CACHE_TTL_MS);
+    let cache_until = match (reported, warmed) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    let Some(until) = cache_until else { return (None, None) };
+    let limit = warm_until_idle_ms(i.context_tokens);
+    if limit == 0 || i.warm_failed || i.paused || !i.guards {
+        return (cache_until, cache_until);
+    }
+    (cache_until, Some(until.max(i.last_activity + limit)))
+}
+
+pub fn apply_cache_view(s: &crate::services::workers::Status, meta: &mut crate::services::live::WorkerMeta, guards: bool) {
+    let (cache_until, warm_until) = cache_view(&CacheInputs {
+        cache_warm: meta.cache_warm,
+        expires_at: meta.cache_expires_at,
+        warm_ok_at: s.warm_ok_at,
+        warm_failed: s.warm_failed && s.last_warm >= s.last_activity,
+        paused: s.warm_paused,
+        guards,
+        context_tokens: s.context_tokens,
+        last_activity: s.last_activity,
+    });
+    meta.cache_until = cache_until;
+    meta.warm_until = warm_until;
+}
+
+pub fn guards_ok(state: &AppState, now_ms: i64) -> bool {
     std::fs::read_to_string(&state.config.rate_limits_path).map(|t| guards_allow(&t, now_ms / 1000)).unwrap_or(true)
 }
 
@@ -85,12 +126,29 @@ async fn warm_one(state: &AppState, running: &Arc<Running>, session: &str, now: 
         Err(e) => (false, 0, 0, 0, Some(e.clone())),
     };
     q::insert(&state.pool, &NewWarmup { thread_id: running.thread_id, topic_id: thread.topic_id, session_id: session, ts: now, ok, cache_read, input, output, reason: reason.as_deref() }).await?;
-    running.status.lock().unwrap().last_warm = now;
+    {
+        let mut s = running.status.lock().unwrap();
+        s.last_warm = now;
+        s.warm_failed = !ok;
+        if ok {
+            s.warm_ok_at = now;
+        }
+    }
+    crate::services::workers::refresh_cache_view(state, running, guards_ok(state, now));
     Ok(ok)
 }
 
 pub async fn tick(state: &AppState, now: i64) -> usize {
-    if !guards_ok(state, now) {
+    let guards = guards_ok(state, now);
+    for running in state.workers.all() {
+        let paused = match topics_q::get_thread(&state.pool, running.thread_id).await {
+            Ok(Some(thread)) => thread.state != "active" || crate::db::pending::count_open_for_thread(&state.pool, thread.id).await.unwrap_or(1) > 0,
+            _ => true,
+        };
+        running.status.lock().unwrap().warm_paused = paused;
+        crate::services::workers::refresh_cache_view(state, &running, guards);
+    }
+    if !guards {
         return 0;
     }
     let mut warmed = 0;
@@ -98,14 +156,10 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
         let (ctx, idle, since, session, blocked) = {
             let s = running.status.lock().unwrap();
             let since = now - s.last_activity.max(s.last_warm);
-            (s.context_tokens, now - s.last_activity, since, s.session_id.clone(), s.working || s.stopping || !s.open_tools.is_empty())
+            (s.context_tokens, now - s.last_activity, since, s.session_id.clone(), s.working || s.stopping || !s.open_tools.is_empty() || s.warm_paused)
         };
         let Some(session) = session else { continue };
         if blocked || !should_warm(ctx, idle, since) {
-            continue;
-        }
-        let Ok(Some(thread)) = topics_q::get_thread(&state.pool, running.thread_id).await else { continue };
-        if thread.state != "active" || crate::db::pending::count_open_for_thread(&state.pool, thread.id).await.unwrap_or(1) > 0 {
             continue;
         }
         if warm_one(state, &running, &session, now).await.unwrap_or(false) {
@@ -161,6 +215,29 @@ mod tests {
         assert!(!should_warm(300_000, 58 * m, 58 * m));
         assert!(!should_warm(300_000, 90 * m, 90 * m));
         assert!(!should_warm(300_000, 3 * 60 * m, 61 * m));
+    }
+
+    fn inputs() -> CacheInputs {
+        CacheInputs { cache_warm: true, expires_at: Some(10 * 3600 * 1000), warm_ok_at: 0, warm_failed: false, paused: false, guards: true, context_tokens: 300_000, last_activity: 9 * 3600 * 1000 }
+    }
+
+    #[test]
+    fn cache_view_plans_the_warm_window() {
+        let h = 3600 * 1000;
+        assert_eq!(cache_view(&inputs()), (Some(10 * h), Some(14 * h)));
+        assert_eq!(cache_view(&CacheInputs { context_tokens: 100_000, ..inputs() }), (Some(10 * h), Some(11 * h)));
+        assert_eq!(cache_view(&CacheInputs { context_tokens: 10_000, ..inputs() }), (Some(10 * h), Some(10 * h)));
+        assert_eq!(cache_view(&CacheInputs { warm_ok_at: 10 * h - 60_000, ..inputs() }), (Some(11 * h - 60_000), Some(14 * h)));
+    }
+
+    #[test]
+    fn cache_view_promises_nothing_when_warming_stops() {
+        let h = 3600 * 1000;
+        for i in [CacheInputs { warm_failed: true, ..inputs() }, CacheInputs { paused: true, ..inputs() }, CacheInputs { guards: false, ..inputs() }] {
+            assert_eq!(cache_view(&i), (Some(10 * h), Some(10 * h)));
+        }
+        assert_eq!(cache_view(&CacheInputs { cache_warm: false, ..inputs() }), (None, None));
+        assert_eq!(cache_view(&CacheInputs { expires_at: None, ..inputs() }), (None, None));
     }
 
     #[test]

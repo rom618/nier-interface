@@ -4935,6 +4935,11 @@ components:
           - integer
           - 'null'
           format: int64
+        cache_until:
+          type:
+          - integer
+          - 'null'
+          format: int64
         cache_warm:
           type: boolean
         ctx_pct:
@@ -4954,6 +4959,11 @@ components:
           type: string
         source:
           type: string
+        warm_until:
+          type:
+          - integer
+          - 'null'
+          format: int64
     WorkerSnapshot:
       type: object
       required:

@@ -61,6 +61,9 @@ pub struct Status {
     pub session_id: Option<String>,
     pub context_tokens: i64,
     pub last_warm: i64,
+    pub warm_ok_at: i64,
+    pub warm_failed: bool,
+    pub warm_paused: bool,
     pub turn: crate::services::activity::TurnState,
     pub skills: Vec<(String, String)>,
     pub compacting_since: Option<i64>,
@@ -101,6 +104,9 @@ impl Running {
                 session_id: None,
                 context_tokens: 0,
                 last_warm: 0,
+                warm_ok_at: 0,
+                warm_failed: false,
+                warm_paused: false,
                 turn: Default::default(),
                 skills: Vec::new(),
                 compacting_since: None,
@@ -805,14 +811,31 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
 
 pub fn set_meta(state: &AppState, thread_id: i64, worker_id: i64, meta: crate::services::live::WorkerMeta) {
     let Some(running) = state.workers.get(thread_id).filter(|r| r.worker_id == worker_id) else { return };
+    let guards = crate::services::warming::guards_ok(state, crate::db::now_ms());
     let changed = {
         let mut s = running.status.lock().unwrap();
+        let mut meta = meta;
+        crate::services::warming::apply_cache_view(&s, &mut meta, guards);
         let changed = s.meta.as_ref() != Some(&meta);
         s.meta = Some(meta.clone());
-        changed
+        changed.then_some(meta)
     };
-    if changed {
+    if let Some(meta) = changed {
         state.bus.send(StreamMsg::WorkerMeta { thread_id, meta });
+    }
+}
+
+pub fn refresh_cache_view(state: &AppState, running: &Running, guards: bool) {
+    let changed = {
+        let mut s = running.status.lock().unwrap();
+        let Some(mut meta) = s.meta.clone() else { return };
+        crate::services::warming::apply_cache_view(&s, &mut meta, guards);
+        let changed = s.meta.as_ref() != Some(&meta);
+        s.meta = Some(meta.clone());
+        changed.then_some(meta)
+    };
+    if let Some(meta) = changed {
+        state.bus.send(StreamMsg::WorkerMeta { thread_id: running.thread_id, meta });
     }
 }
 

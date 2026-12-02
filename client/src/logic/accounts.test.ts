@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorkerMeta } from "../api/types";
 import { accountMark, accountsFromRows, routesFromRows } from "./accounts";
+import { clock } from "./meta";
 
 describe("accounts", () => {
   it("maps each thread to the account that serves it, null when unknown", () => {
@@ -32,6 +33,13 @@ const meta = (over: Partial<WorkerMeta> = {}): WorkerMeta => ({
 });
 
 describe("accountMark", () => {
+  it("names the time Nier keeps the cache warm, and drops the frame once the real cache time passed", () => {
+    const kept = T + 4 * 3600000;
+    const m = accountMark("Rom", undefined, meta({ cache_until: T + 30 * 60000, warm_until: kept }), "warm", T);
+    expect(m.frameTip).toBe(`cache warm on Rom, about 30 min left, Nier keeps it warm until ${clock(kept)}`);
+    expect(accountMark("Rom", undefined, meta({ cache_until: T - 60000, warm_until: kept }), "working", T).framed).toBeNull();
+  });
+
   it("frames the current account while the cache is warm and says how long is left", () => {
     const m = accountMark("Rom Ciel", undefined, meta(), "warm", T);
     expect(m.framed).toBe("Rom Ciel");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkerMeta } from "../api/types";
-import { appliesNote, cacheLine, chipView, pctLevel, shortModel } from "./meta";
+import { appliesNote, cacheLine, chipView, clock, pctLevel, shortModel } from "./meta";
 
 const T = 1_800_000_000_000;
 const meta: WorkerMeta = { model_id: "claude-opus-4-7[1m]", model_name: "Opus 4.7", effort: "medium", ctx_used: 68000, ctx_size: 200000, ctx_pct: 34, cache_warm: true, cache_expires_at: T + 4 * 60000, source: "status" };
@@ -30,6 +30,13 @@ describe("meta", () => {
     expect(cacheLine({ ...meta, cache_warm: false }, 0)).toBe("cache cold");
     expect(cacheLine({ ...meta, cache_expires_at: null }, 0)).toBe("cache warm");
     expect(cacheLine({ ...meta, cache_expires_at: T / 1000 + 240 }, T)).toBe("cache warm, 4 min left");
+  });
+
+  it("UC-context-2: the cache line follows Nier's cache times and says how long Nier keeps it warm", () => {
+    const kept = T + 3 * 3600000;
+    expect(cacheLine({ ...meta, cache_until: T + 40 * 60000, warm_until: kept }, T)).toBe(`cache warm, 40 min left, Nier keeps it warm until ${clock(kept)}`);
+    expect(cacheLine({ ...meta, cache_until: T + 40 * 60000, warm_until: T + 40 * 60000 }, T)).toBe("cache warm, 40 min left");
+    expect(cacheLine({ ...meta, cache_until: T - 1000, warm_until: kept }, T)).toBe("cache cold");
   });
 
   it("UC-model-2: a change that waits for the turn says so", () => {

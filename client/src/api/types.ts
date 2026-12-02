@@ -102,6 +102,8 @@ export interface WorkerMeta {
   ctx_pct: number;
   cache_warm: boolean;
   cache_expires_at: Ms | null;
+  cache_until?: Ms | null;
+  warm_until?: Ms | null;
   source: "status" | "estimate";
 }
 
