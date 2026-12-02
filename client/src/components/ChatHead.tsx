@@ -1,6 +1,6 @@
 import { setEngine } from "../api/client";
 import { flat } from "../logic/threads";
-import { openThread, openTopicInfo, setRail, showSide, toggleArchive, togglePause, toggleDone } from "../store/actions";
+import { openThread, openTopicInfo, setRail, showSide, startMove, toggleArchive, togglePause, toggleDone } from "../store/actions";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
 import { set, useStore } from "../store/store";
 import { IconAgent, IconCheck, IconChevDown, IconFiles, IconLeft, IconMore, IconTodo } from "./Icon";
@@ -146,6 +146,16 @@ export function ChatHead() {
               }}
             >
               Topic info
+            </button>
+            <button
+              id="moveThread"
+              role="menuitem"
+              onClick={() => {
+                close();
+                startMove();
+              }}
+            >
+              Move to topic
             </button>
             <button
               id="pause"

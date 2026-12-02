@@ -103,6 +103,16 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   with held messages it calls `POST /api/threads/{id}/held/send`. With no held message, Up is the history.
   Fake server: `/dev/hold` turns holding on, `/dev/steal-held` empties the list without telling the
   client; held messages flush as one message when the scripted turn ends.
+- Proposals that apply (WP11): opening a `proposal` card (rail, for-later list) fetches `GET
+  /api/items/{id}/preview` and shows "Accept will: <summary>" (`ProposalPreview`, `store.previews`).
+  Accept calls the normal answer route; the server applies it and returns the closed item with `result
+  {summary, name, topic_id, thread_id, created}`, which the client shows as a toast ("Created <name>",
+  "Sent to <name>" for route items) with an Open button (`resultToast`). Toasts take an optional action
+  (`ToastAction`) and are drawn bottom center on desktop, top on the phone.
+- Move a thread: ChatHead More menu "Move to topic" sets `store.pickTarget`, the Switcher then lists the
+  other topics only (no pin, no Sort) and a pick calls `POST /api/threads/{id}/move {topic_id, dry_run:
+  true}`; `MoveSheet` shows the summary and plan, Apply repeats it with `dry_run` false, reloads the topics
+  and toasts "Moved to <topic>" with Undo, which opens Sort on the Applied tab (`store.sortTab`).
 - Stream refresh: stream messages that arrive while `refresh()` is fetching are buffered and replayed after
   its snapshot is applied, so a snapshot older than a message never wins.
 - Composer keys (`logic/keys.ts` pure rules, `Composer.tsx` runs them): Ctrl+C clears text (kept in the

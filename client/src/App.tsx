@@ -4,6 +4,7 @@ import { Header } from "./components/Header";
 import { Help } from "./components/Help";
 import { SlotBar } from "./components/SlotBar";
 import { MetaMenu } from "./components/MetaMenu";
+import { MoveSheet } from "./components/MoveSheet";
 import { HistorySearch, Rewind } from "./components/SmallModals";
 import { Sort } from "./components/Sort";
 import { Stats } from "./components/Stats";
@@ -14,7 +15,7 @@ import { UsageStrip } from "./components/UsageMeter";
 import { useMobile } from "./components/Primitives";
 import { installKeyboard } from "./keyboard";
 import { init, loadTheme, setRail, stopStream } from "./store/actions";
-import { useStore } from "./store/store";
+import { set, useStore } from "./store/store";
 
 export function App() {
   const view = useStore((s) => s.view);
@@ -59,10 +60,18 @@ export function App() {
       {modal === "rewind" && <Rewind />}
       {modal === "info" && <TopicInfo />}
       {modal === "meta" && <MetaMenu />}
+      {modal === "move" && <MoveSheet />}
       <div className={`toast${toast ? " show" : ""}`} id="toast" role="status">
         <span id="toastT">{toast?.text}</span>
-        <button id="toastGo" onClick={() => setRail(true)}>
-          View
+        <button
+          id="toastGo"
+          onClick={() => {
+            if (toast?.action) toast.action.run();
+            else setRail(true);
+            set({ toast: null });
+          }}
+        >
+          {toast?.action?.label ?? "View"}
         </button>
       </div>
     </div>

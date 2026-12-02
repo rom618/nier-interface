@@ -3,7 +3,7 @@ import * as api from "../api/client";
 import type { AcceptAllLine, AppliedView, ProposalView } from "../api/types";
 import { NEEDS_TARGET, TITLES, actionsFor, canAccept, canUndo, groupProposals, isSession, previewLines, sessionLabel, sessionProposals, whenLabel } from "../logic/sort";
 import { refresh } from "../store/actions";
-import { set } from "../store/store";
+import { getState, set } from "../store/store";
 import { IconLeft } from "./Icon";
 import { Btn, IconBtn, LinkBtn } from "./Primitives";
 import { UndoControl } from "./Undo";
@@ -144,7 +144,7 @@ function Applied({ onChanged }: { onChanged: () => void }) {
 }
 
 export function Sort() {
-  const [tab, setTab] = useState<Tab>("proposals");
+  const [tab, setTab] = useState<Tab>(() => getState().sortTab);
   const [list, setList] = useState<ProposalView[] | null>(null);
   const [note, setNote] = useState("");
   const [preview, setPreview] = useState<AcceptAllLine[] | null>(null);

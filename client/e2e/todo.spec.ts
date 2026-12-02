@@ -54,4 +54,18 @@ test.describe("topic list as the macro TODO list", () => {
     await li.locator('[data-act="dismiss"]').click();
     await expect(pop.locator('.ri[data-id="4"]')).toHaveCount(0);
   });
+
+  test("UC-split-2: a proposal card shows what Accept will do, and Accept says what was created with Open", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the for-later menu is a desktop surface");
+    await start(page);
+    await page.locator("#laterChip").click();
+    const row = page.locator('#laterList .ri[data-id="14"]');
+    await row.locator(".rr").click();
+    await expect(row.locator('[data-preview="14"]')).toContainText('creates the thread "iPhone backup" in roberta');
+    await row.locator('[data-act="pick"]', { hasText: "Accept" }).click();
+    await expect(page.locator("#toastT")).toHaveText("Created iPhone backup");
+    await expect(page.locator("#toastGo")).toHaveText("Open");
+    await page.locator("#toastGo").click();
+    await expect(page.locator("#crumb")).toContainText("iPhone backup");
+  });
 });

@@ -362,6 +362,7 @@ details.task p{margin:0 0 var(--space-1)}
 .osbtns .osok{background:var(--os-accent);border-color:var(--os-accent);color:var(--os-accent-text)}
 .scrim{display:none}
 .toast{display:none}
+@media (min-width:768px){.toast.show{position:fixed;display:flex;align-items:center;gap:var(--space-3);bottom:var(--space-6);left:50%;transform:translateX(-50%);z-index:90;max-width:min(560px,90vw);background:var(--surface);box-shadow:var(--shadow-2);border-radius:var(--radius-m);padding:var(--space-2) var(--space-2) var(--space-2) var(--space-4)}.toast.show span{font-size:var(--text-s);line-height:1.4}.toast.show button{border:0;background:none;color:var(--accent);font-weight:600;padding:0 var(--space-3);min-height:var(--tap)}}
 
 .modal{position:fixed;inset:0;z-index:100;display:flex;align-items:flex-start;justify-content:center;padding-top:12vh;background:var(--scrim)}
 .mbox{width:min(560px,calc(100vw - 32px));background:var(--surface);border-radius:var(--radius-m);box-shadow:var(--shadow-2);max-height:70dvh;display:flex;flex-direction:column;overflow:hidden}
@@ -676,3 +677,5 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 ::highlight(find){background-color:var(--attn-soft);color:var(--text)}
 ::highlight(find-cur){background-color:var(--attn);color:var(--accent-text)}
 .msg.find-cur{outline:2px solid var(--attn);outline-offset:2px;border-radius:var(--radius-s)}
+.prev{margin:var(--space-1) 0 0;padding:var(--space-2) var(--space-3);background:var(--surface-2);border-radius:var(--radius-s);font-size:var(--text-s);color:var(--text-muted)}
+.mvplan{margin:0 0 var(--space-3);padding-left:var(--space-5);font-size:var(--text-s);color:var(--text-muted)}

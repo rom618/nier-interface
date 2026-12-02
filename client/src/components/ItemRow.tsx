@@ -8,6 +8,7 @@ import { dismissItem, pickItem, runScript, toggleOpenItem, unpick } from "../sto
 import { set, useStore } from "../store/store";
 import { Chev, LinkBtn } from "./Primitives";
 import { KindIcon } from "./Icon";
+import { ProposalPreview } from "./ProposalPreview";
 import { ScriptText } from "./ScriptText";
 
 const INLINE = ["check", "decision", "proposal", "later"];
@@ -101,6 +102,7 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
       </div>
       {item.run && <pre className="out">{item.run.lines.slice(-4).join("\n") || "starting..."}</pre>}
       {runNote && <div className="fst rx">{runNote}</div>}
+      {item.kind === "proposal" && open && !pick && !item.run && !item.topic_closed && <ProposalPreview item={item} />}
       {!item.run && open && !pick && !item.topic_closed && (
         <Controls item={item} short={short} note={note} toggleNote={toggleNote} commit={commit} />
       )}

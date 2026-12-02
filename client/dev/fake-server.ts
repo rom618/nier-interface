@@ -698,6 +698,19 @@ function turnTools() {
   }
 }
 
+function proposalName(item: Item): string {
+  const m = /\(([^)]+)\)/.exec(item.text);
+  return m ? m[1] : item.short;
+}
+
+function findTopicName(id: number): string {
+  return db.topics.find((t) => t.id === id)?.name ?? "";
+}
+
+function workingThreadId(id: number): boolean {
+  return db.workers[id]?.state === "working";
+}
+
 function flushHeld(id: number): number {
   const text = held.map((h) => h.text).join("\n\n");
   held = [];
@@ -1042,6 +1055,37 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const blocking = url.searchParams.get("blocking");
     return json(res, 200, db.items.filter((i) => (all || i.state !== "closed") && (!topic || i.topic_id === Number(topic)) && (blocking === null || i.blocking === (blocking === "true"))));
   }
+  if ((r = /^\/api\/items\/(\d+)\/preview$/.exec(path)) && m === "GET") {
+    const item = db.items.find((i) => i.id === Number(r![1]));
+    if (!item) return json(res, 404, { error: "no item" });
+    if (item.kind !== "proposal") return json(res, 400, { error: "not a proposal" });
+    return json(res, 200, { summary: `creates the thread "${proposalName(item)}" in ${findTopicName(item.topic_id)}` });
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/move$/.exec(path)) && m === "POST") {
+    const f = findThread(Number(r[1]));
+    if (!f) return json(res, 404, { error: "no thread" });
+    const b = await body(req);
+    const to = db.topics.find((t) => t.id === Number(b.topic_id));
+    if (!to) return json(res, 404, { error: "no topic" });
+    if (to.id === f.topic.id) return json(res, 409, { error: "the thread is already in that topic" });
+    if (f.topic.threads.length < 2) return json(res, 409, { error: "move the topic instead (merge)" });
+    if (workingThreadId(f.thread.id)) return json(res, 409, { error: "the thread is working" });
+    const summary = `move ${f.thread.title} from ${f.topic.name} to ${to.name}`;
+    if (b.dry_run !== false) return json(res, 200, { id: null, dry_run: true, changed: false, action: "move_thread", topic_id: to.id, summary, plan: [summary, "the worker restarts in the new topic folder"] });
+    const from = f.topic;
+    from.threads = from.threads.filter((x) => x.id !== f.thread.id);
+    f.thread.topic_id = to.id;
+    to.threads.push(f.thread);
+    const id = db.applied.reduce((n, a) => Math.max(n, a.id), 0) + 1;
+    db.applied.push({ id, action: "move_thread", actor: "rom", applied: Date.now(), summary, target: to.name, topic: from.name, topic_id: to.id });
+    const thr = f.thread;
+    undoers.set(id, () => {
+      to.threads = to.threads.filter((x) => x.id !== thr.id);
+      thr.topic_id = from.id;
+      from.threads.push(thr);
+    });
+    return json(res, 200, { id, dry_run: false, changed: true, action: "move_thread", topic_id: to.id, summary, plan: [summary] });
+  }
   if ((r = /^\/api\/items\/(\d+)\/answer$/.exec(path)) && m === "POST") {
     const item = db.items.find((i) => i.id === Number(r![1]));
     if (!item) return json(res, 404, { error: "no item" });
@@ -1056,6 +1100,17 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       const line = item.kind === "permission" ? `${labelOf(item, choice).toLowerCase()}: ${item.short}` : `answered: ${note ?? labelOf(item, choice)}`;
       closeItem(item, line);
       agentReact(item, choice ?? "");
+      return json(res, 200, item);
+    }
+    if (item.kind === "proposal" && choice === "accept") {
+      const f = findThread(item.thread_id);
+      const name = proposalName(item);
+      const nt = f ? db.topics.find((t) => t.id === f.topic.id) : undefined;
+      if (!nt) return json(res, 409, { error: "topic is gone" });
+      const newThread = thread(db.topics.flatMap((t) => t.threads).reduce((n, x) => Math.max(n, x.id), 0) + 1, nt.id, name, "active", "");
+      nt.threads.push(newThread);
+      item.result = { summary: `created the thread ${name}`, name, topic_id: nt.id, thread_id: newThread.id, created: true };
+      closeItem(item, `applied: created the thread ${name}`);
       return json(res, 200, item);
     }
     if (!choice && !note) return json(res, 400, { error: "choice or note is required" });

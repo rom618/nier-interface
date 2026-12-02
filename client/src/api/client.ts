@@ -26,7 +26,9 @@ import type {
   ProposalView,
   RawEvent,
   SearchHit,
+  ChangeOut,
   Held,
+  ItemPreview,
   SendMessageIn,
   SendMessageOut,
   SlotsView,
@@ -205,6 +207,11 @@ export const answerItem = (id: number, body: ItemAnswerIn) => request<Item>("POS
 export const runItem = (id: number) => request<Item>("POST", `/api/items/${id}/run`);
 
 export const dismissItem = (id: number) => request<Item>("POST", `/api/items/${id}/dismiss`);
+
+export const previewItem = (id: number) => request<ItemPreview>("GET", `/api/items/${id}/preview`);
+
+export const moveThread = (thread: number, topic_id: number, dry_run: boolean) =>
+  request<ChangeOut>("POST", `/api/threads/${thread}/move`, { topic_id, dry_run });
 
 export const undoItem = (id: number) => request<Item>("POST", `/api/items/${id}/undo`);
 

@@ -5,6 +5,7 @@ import type {
   WorkerState,
   ConversationEvent,
   HistoryEntry,
+  ChangeOut,
   Held,
   Item,
   StatsAccount,
@@ -23,10 +24,22 @@ import { syncPicks } from "../logic/outbox";
 import { deriveStates } from "../logic/threads";
 import type { TriageState } from "../logic/triage";
 
-export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta";
+export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move";
 export type ThemeChoice = "light" | "auto" | "dark";
 export type SideTab = "agents" | "files";
 export type AgMode = "auto" | "open" | "closed";
+
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
+export interface MoveSheet {
+  thread: number;
+  topicId: number;
+  topicName: string;
+  out: ChangeOut;
+}
 
 export interface State {
   loaded: boolean;
@@ -77,7 +90,11 @@ export interface State {
   openItemId: number | null;
   noteOpenId: number | null;
   viewScriptId: number | null;
-  toast: { text: string; key: number } | null;
+  toast: { text: string; key: number; action?: ToastAction } | null;
+  previews: Record<number, string>;
+  pickTarget: { thread: number } | null;
+  move: MoveSheet | null;
+  sortTab: "proposals" | "applied";
   obOpen: Record<number, boolean>;
   moreOpen: Record<string, boolean>;
   buttonNote: Record<number, string>;
@@ -133,6 +150,10 @@ const initial: State = {
   noteOpenId: null,
   viewScriptId: null,
   toast: null,
+  previews: {},
+  pickTarget: null,
+  move: null,
+  sortTab: "proposals",
   obOpen: {},
   moreOpen: {},
   buttonNote: {},

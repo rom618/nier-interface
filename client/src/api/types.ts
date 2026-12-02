@@ -260,6 +260,29 @@ export interface ItemClosed {
   log: string[];
 }
 
+export interface ItemResult {
+  summary: string;
+  name?: string | null;
+  topic_id?: number | null;
+  thread_id?: number | null;
+  created?: boolean;
+}
+
+export interface ChangeOut {
+  id: number | null;
+  dry_run: boolean;
+  changed: boolean;
+  action: string;
+  topic_id: number | null;
+  summary: string;
+  plan: string[];
+  hint?: string | null;
+}
+
+export interface ItemPreview {
+  summary: string;
+}
+
 export interface Item {
   id: number;
   kind: ItemKind;
@@ -282,6 +305,7 @@ export interface Item {
   topic_closed?: boolean;
   run?: ItemRun | null;
   closed?: ItemClosed | null;
+  result?: ItemResult | null;
   questions?: AskQuestion[] | null;
   form?: FormPart;
 }

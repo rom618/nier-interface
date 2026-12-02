@@ -4,7 +4,7 @@ import { fuzzy } from "../logic/keys";
 import { firstFree, slotOf } from "../logic/slots";
 import { type Group, flat, groupOf, markOf, topicState } from "../logic/threads";
 import { openCount, sortTopics, topicLabel } from "../logic/topics";
-import { moveTopic, openTopic, pinTopic, placeTopic, setModal, showSort, unpinSlot } from "../store/actions";
+import { cancelPick, chooseMoveTarget, moveTopic, openTopic, pinTopic, placeTopic, setModal, showSort, unpinSlot } from "../store/actions";
 import { useStore } from "../store/store";
 import { Chip, Ind, Modal } from "./Primitives";
 
@@ -29,6 +29,8 @@ export function Switcher() {
   const items = useStore((s) => s.items);
   const slots = useStore((s) => s.slots);
   const assign = useStore((s) => s.assignSlot);
+  const pick = useStore((s) => s.pickTarget);
+  const pickSource = useStore((s) => (s.pickTarget ? s.topics.find((t) => t.threads.some((x) => x.id === s.pickTarget!.thread)) : undefined));
   const needsOnly = useStore((s) => s.switcherNeeds);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -44,6 +46,7 @@ export function Switcher() {
     const groups = order.flatMap((g) => {
       const list = topics.filter((t) => {
         if (groupOf(t, items) !== g) return false;
+        if (pick && t.id === pickSource?.id) return false;
         if (g === "archive" && !query) return false;
         if (needsOnly && !onlyNeeds && !query && slots.includes(t.id)) return false;
         return !query || score(query, t) !== null;
@@ -55,10 +58,14 @@ export function Switcher() {
       return [{ g, list }];
     });
     return { groups, rows };
-  }, [topics, items, slots, needsOnly, onlyNeeds, query]);
+  }, [topics, items, slots, needsOnly, onlyNeeds, query, pick, pickSource]);
 
-  const close = () => setModal(null);
+  const close = () => (pick ? cancelPick() : setModal(null));
   const open = (t: Topic) => {
+    if (pick) {
+      void chooseMoveTarget(t);
+      return;
+    }
     const target = assign;
     close();
     if (target !== null) void placeTopic(t.id, target);
@@ -69,6 +76,11 @@ export function Switcher() {
   return (
     <Modal id="sw" onClose={close}>
       <div className="mbox">
+        {pick && (
+          <div className="swg" id="swPick">
+            Move this thread to which topic?
+          </div>
+        )}
         {assign !== null && (
           <div className="swg" id="swAssign">
             Slot {assign + 1} is empty: choose the topic that goes here
@@ -125,7 +137,7 @@ export function Switcher() {
                       {pos > -1 && <span className="swn">{pos + 1}</span>}
                       {last && <span className="swn swlast">{last}</span>}
                     </button>
-                    {pos > -1 ? (
+                    {pick ? null : pos > -1 ? (
                       <>
                         {free > -1 && (
                           <button className="swpin" onClick={() => moveTopic(t.id)}>
@@ -149,9 +161,11 @@ export function Switcher() {
             </div>
           ))}
           {!rows.length && <div className="swg">No match</div>}
-          <button className="swopen swsort" id="swSort" onClick={showSort}>
-            Sort topics
-          </button>
+          {!pick && (
+            <button className="swopen swsort" id="swSort" onClick={showSort}>
+              Sort topics
+            </button>
+          )}
         </div>
       </div>
     </Modal>

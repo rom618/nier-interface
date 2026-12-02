@@ -49,7 +49,7 @@ import { firstFree, moveToFree, normalize, normalizePinned, place, slotOf, swap,
 import { defaultThread, findThread, workerTurnUpdate } from "../logic/threads";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
 import { blockersOf, currentThread, currentTopicId } from "./selectors";
-import { type Modal, type SideTab, type ThemeChoice, getState, loadLocal, saveLocal, set } from "./store";
+import { type Modal, type SideTab, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "./store";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 let localId = -1;
@@ -63,9 +63,9 @@ function fail(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-export function toast(text: string) {
+export function toast(text: string, action?: ToastAction) {
   const key = Date.now();
-  set({ toast: { text, key } });
+  set({ toast: { text, key, action } });
   setTimeout(() => {
     if (getState().toast?.key === key) set({ toast: null });
   }, 4200);
@@ -843,7 +843,77 @@ export function showStats(on: boolean) {
 }
 
 export function showSort() {
-  set({ view: "sort", modal: null });
+  set({ view: "sort", modal: null, sortTab: "proposals" });
+}
+
+export function showApplied() {
+  set({ view: "sort", modal: null, sortTab: "applied" });
+}
+
+export function startMove() {
+  const cur = currentThread(getState());
+  if (!cur) return;
+  set({ pickTarget: { thread: cur.thread.id }, modal: "switcher", switcherNeeds: false, assignSlot: null });
+}
+
+export function cancelPick() {
+  set({ pickTarget: null, modal: null });
+}
+
+export async function chooseMoveTarget(topic: Topic) {
+  const pt = getState().pickTarget;
+  if (!pt) return;
+  try {
+    const out = await api.moveThread(pt.thread, topic.id, true);
+    set({ move: { thread: pt.thread, topicId: topic.id, topicName: topic.name, out }, pickTarget: null, modal: "move" });
+  } catch (e) {
+    set({ pickTarget: null, modal: null });
+    toast(`Cannot move: ${fail(e)}`);
+  }
+}
+
+export async function applyMove(): Promise<boolean> {
+  const mv = getState().move;
+  if (!mv) return false;
+  try {
+    await api.moveThread(mv.thread, mv.topicId, false);
+  } catch (e) {
+    toast(`Could not move: ${fail(e)}`);
+    return false;
+  }
+  set({ move: null, modal: null });
+  await refresh();
+  await openThread(mv.thread);
+  toast(`Moved to ${mv.topicName}`, { label: "Undo", run: showApplied });
+  return true;
+}
+
+export function loadPreview(id: number) {
+  if (getState().previews[id] !== undefined) return;
+  api
+    .previewItem(id)
+    .then((p) => set((s) => ({ previews: { ...s.previews, [id]: p.summary } })))
+    .catch(() => undefined);
+}
+
+function resultToast(item: Item) {
+  const r = item.result;
+  if (!r || item.closed?.fail) return;
+  const name = r.name ?? "";
+  const text = item.kind === "route" ? `Sent to ${name}` : r.created ? `Created ${name}` : r.summary;
+  const thread = r.thread_id ?? null;
+  const topic = r.topic_id ?? null;
+  void refresh();
+  const open = async () => {
+    if (thread !== null) {
+      if (!findThread(getState().topics, thread)) await refresh();
+      await openThread(thread);
+    } else if (topic !== null) {
+      if (!getState().topics.some((t) => t.id === topic)) await refresh();
+      openTopic(topic);
+    }
+  };
+  toast(text, thread !== null || topic !== null ? { label: "Open", run: () => void open() } : undefined);
 }
 
 function formOf(topic: number) {
@@ -972,7 +1042,9 @@ export async function pickItem(item: Item, choiceIndex: number, note: string) {
   set((s) => ({ picks: setPick(s.picks, item.id, pick), openItemId: null, noteOpenId: null }));
   if (item.blocking) return;
   try {
-    applyItem(await api.answerItem(item.id, { choice: c.ans, note: note || undefined }));
+    const done = await api.answerItem(item.id, { choice: c.ans, note: note || undefined });
+    applyItem(done);
+    resultToast(done);
   } catch (e) {
     set((s) => ({ picks: clearPick(s.picks, item.id) }));
     toast(`Answer not saved: ${fail(e)}`);
