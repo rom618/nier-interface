@@ -404,3 +404,30 @@ async fn ask_user_question_is_shown_as_a_form_and_its_answers_reach_claude_code(
     assert_eq!(d["updatedInput"]["questions"], questions);
     assert_eq!(d["updatedInput"]["answers"], json!({"Pick a color?": "Blue", "Pick fruits?": "Apple, Plum"}));
 }
+
+#[tokio::test]
+async fn status_line_hook_sets_the_meta_that_the_snapshot_and_the_stream_show() {
+    let rig = rig().await;
+    rig.env.call("POST", &format!("/api/threads/{}/messages", rig.thread), Some(json!({"text": "hi"}))).await;
+    rig.env.wait_events(rig.thread, 2).await;
+    let token = rig.env.engine.spec(&rig.env.engine.names()[0]).unwrap().env.iter().find(|(k, _)| k == "NIER_WORKER_TOKEN").unwrap().1.clone();
+    let c = caller(&rig, &token);
+    let mut rx = rig.env.state.bus.subscribe();
+    let stdin = json!({"model": {"id": "claude-haiku-5-5", "display_name": "Haiku 5.5"}, "effort": {"level": "low"}, "context_window": {"context_window_size": 200000, "used_percentage": 40}, "prompt_cache": {"warm": true, "expires_at": 1796000000}}).to_string();
+    hook::run_status(&stdin, &c).await;
+    let (_, snap) = rig.env.call("GET", "/api/workers", None).await;
+    let meta = &snap[rig.thread.to_string()]["meta"];
+    assert_eq!((meta["source"].as_str(), meta["model_name"].as_str(), meta["effort"].as_str(), meta["ctx_pct"].as_f64()), (Some("status"), Some("Haiku 5.5"), Some("low"), Some(40.0)));
+    assert_eq!(meta["ctx_used"], 80000);
+    let mut seen = 0;
+    while let Ok(m) = rx.try_recv() {
+        if matches!(m, nier::services::stream::StreamMsg::WorkerMeta { .. }) {
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 1);
+    hook::run_status(&stdin, &c).await;
+    while let Ok(m) = rx.try_recv() {
+        assert!(!matches!(m, nier::services::stream::StreamMsg::WorkerMeta { .. }), "unchanged meta is not sent again");
+    }
+}

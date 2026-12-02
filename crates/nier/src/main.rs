@@ -79,13 +79,19 @@ async fn mcp() -> anyhow::Result<()> {
 
 async fn hook() -> anyhow::Result<()> {
     use tokio::io::AsyncReadExt;
-    if std::env::args().nth(2).as_deref() != Some("permission") {
-        eprintln!("usage: nier hook permission");
+    let which = std::env::args().nth(2);
+    if !matches!(which.as_deref(), Some("permission" | "status")) {
+        eprintln!("usage: nier hook permission | status");
         std::process::exit(2);
     }
     let mut input = String::new();
     tokio::io::stdin().read_to_string(&mut input).await?;
     let Ok(caller) = nier::cli::uclient::SocketCaller::from_env() else { return Ok(()) };
+    if which.as_deref() == Some("status") {
+        nier::cli::hook::run_status(&input, &caller).await;
+        print!(" ");
+        return Ok(());
+    }
     if let Some(out) = nier::cli::hook::run(&input, &caller).await {
         println!("{out}");
     }

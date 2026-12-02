@@ -4065,6 +4065,21 @@ components:
       - type: object
         required:
         - thread_id
+        - meta
+        - type
+        properties:
+          meta:
+            $ref: '#/components/schemas/WorkerMeta'
+          thread_id:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - worker_meta
+      - type: object
+        required:
+        - thread_id
         - tasks
         - type
         properties:
@@ -4509,12 +4524,50 @@ components:
           - integer
           - 'null'
           format: int64
+    WorkerMeta:
+      type: object
+      required:
+      - model_id
+      - model_name
+      - effort
+      - ctx_used
+      - ctx_size
+      - ctx_pct
+      - cache_warm
+      properties:
+        cache_expires_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        cache_warm:
+          type: boolean
+        ctx_pct:
+          type: number
+          format: double
+        ctx_size:
+          type: integer
+          format: int64
+        ctx_used:
+          type: integer
+          format: int64
+        effort:
+          type: string
+        model_id:
+          type: string
+        model_name:
+          type: string
+        source:
+          type: string
     WorkerSnapshot:
       type: object
       required:
       - state
       - turn
+      - meta
       properties:
+        meta:
+          $ref: '#/components/schemas/WorkerMeta'
         state:
           type: string
         turn:

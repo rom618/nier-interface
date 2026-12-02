@@ -20,6 +20,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/history", get(history))
         .route("/internal/history/event", get(history_event))
         .route("/internal/items", get(topic_items))
+        .route("/internal/status", post(status))
         .with_state(state)
 }
 
@@ -74,6 +75,12 @@ async fn history_event(State(state): State<AppState>, headers: HeaderMap, Query(
     let worker = worker_of(&state, &headers).await?;
     let thread = crate::db::topics::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
     Ok(Json(json!({"event": conversation::history_event(&state, q.id, thread.topic_id).await?})))
+}
+
+async fn status(State(state): State<AppState>, headers: HeaderMap, Json(meta): Json<crate::services::live::WorkerMeta>) -> ServiceResult<Json<Value>> {
+    let worker = worker_of(&state, &headers).await?;
+    workers::set_meta(&state, worker.thread_id, worker.id, meta);
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn topic_items(State(state): State<AppState>, headers: HeaderMap) -> ServiceResult<Json<Value>> {

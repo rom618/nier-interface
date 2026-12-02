@@ -25,9 +25,54 @@ pub async fn run(stdin: &str, caller: &dyn InternalCaller) -> Option<Value> {
     hook_output(&answer)
 }
 
+pub fn status_meta(stdin: &str) -> Option<Value> {
+    let v: Value = serde_json::from_str(stdin).ok()?;
+    let num = |p: &str| v.pointer(p).and_then(Value::as_f64);
+    let text = |p: &str| v.pointer(p).and_then(Value::as_str).map(str::to_string);
+    let ctx_size = num("/context_window/context_window_size").unwrap_or(0.0) as i64;
+    let pct = num("/context_window/used_percentage").unwrap_or(0.0);
+    let usage = |k: &str| num(&format!("/context_window/current_usage/{k}")).unwrap_or(0.0);
+    let from_usage = (usage("input_tokens") + usage("cache_creation_input_tokens") + usage("cache_read_input_tokens")) as i64;
+    let ctx_used = if from_usage > 0 { from_usage } else { (pct * ctx_size as f64 / 100.0).round() as i64 };
+    let expires = v.pointer("/prompt_cache/expires_at").and_then(Value::as_i64).map(|t| if t < 100_000_000_000 { t * 1000 } else { t });
+    Some(json!({
+        "model_id": text("/model/id")?,
+        "model_name": text("/model/display_name").or_else(|| text("/model/id"))?,
+        "effort": text("/effort/level").unwrap_or_default(),
+        "ctx_used": ctx_used,
+        "ctx_size": ctx_size,
+        "ctx_pct": pct,
+        "cache_warm": v.pointer("/prompt_cache/warm").and_then(Value::as_bool).unwrap_or(false),
+        "cache_expires_at": expires,
+    }))
+}
+
+pub async fn run_status(stdin: &str, caller: &dyn InternalCaller) {
+    if let Some(meta) = status_meta(stdin) {
+        let _ = caller.call("POST", "/internal/status", Some(meta)).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_json_maps_to_meta() {
+        let stdin = json!({
+            "model": {"id": "claude-haiku-5-5", "display_name": "Haiku 5.5"},
+            "effort": {"level": "medium"},
+            "context_window": {"context_window_size": 1000000, "used_percentage": 4, "total_input_tokens": 36681, "current_usage": {"input_tokens": 2, "output_tokens": 45, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 36000}},
+            "prompt_cache": {"warm": true, "expires_at": 1796000000}
+        })
+        .to_string();
+        assert_eq!(
+            status_meta(&stdin).unwrap(),
+            json!({"model_id": "claude-haiku-5-5", "model_name": "Haiku 5.5", "effort": "medium", "ctx_used": 36102, "ctx_size": 1000000, "ctx_pct": 4.0, "cache_warm": true, "cache_expires_at": 1796000000000_i64})
+        );
+        assert!(status_meta("{}").is_none());
+        assert!(status_meta("not json").is_none());
+    }
 
     #[test]
     fn allow_and_deny_shapes() {

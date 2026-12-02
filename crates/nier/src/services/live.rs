@@ -1,7 +1,7 @@
 use crate::AppState;
 use crate::db::{events as events_q, pending as pending_q, topics::ThreadRow};
 use crate::error::ServiceResult;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use utoipa::ToSchema;
 
@@ -23,10 +23,62 @@ pub async fn thread_live(state: &AppState, thread: &ThreadRow) -> ServiceResult<
     Ok("idle")
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct WorkerMeta {
+    pub model_id: String,
+    pub model_name: String,
+    pub effort: String,
+    pub ctx_used: i64,
+    pub ctx_size: i64,
+    pub ctx_pct: f64,
+    pub cache_warm: bool,
+    pub cache_expires_at: Option<i64>,
+    #[serde(default = "status_source")]
+    pub source: String,
+}
+
+fn status_source() -> String {
+    "status".into()
+}
+
+pub fn estimate_meta(model: &str, effort: &str, ctx_used: i64) -> WorkerMeta {
+    let ctx_size = if model.contains("[1m]") { 1_000_000 } else { 200_000 };
+    WorkerMeta {
+        model_id: model.to_string(),
+        model_name: model.to_string(),
+        effort: effort.to_string(),
+        ctx_used,
+        ctx_size,
+        ctx_pct: (ctx_used as f64 * 100.0 / ctx_size as f64).round(),
+        cache_warm: false,
+        cache_expires_at: None,
+        source: "estimate".into(),
+    }
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct WorkerSnapshot {
     pub state: String,
     pub turn: bool,
+    pub meta: WorkerMeta,
+}
+
+pub async fn meta_of(state: &AppState, running: &crate::services::workers::Running) -> WorkerMeta {
+    let (known, last_model, ctx) = {
+        let s = running.status.lock().unwrap();
+        (s.meta.clone(), s.last_model.clone(), s.context_tokens)
+    };
+    if let Some(m) = known {
+        return m;
+    }
+    let (mut model, mut effort) = (state.config.default_model.clone(), state.config.default_effort.clone());
+    if let Ok(Some(thread)) = crate::db::topics::get_thread(&state.pool, running.thread_id).await
+        && let Ok(Some(topic)) = crate::db::topics::get_topic(&state.pool, thread.topic_id).await
+    {
+        model = topic.model.unwrap_or(model);
+        effort = topic.effort.unwrap_or(effort);
+    }
+    estimate_meta(last_model.as_deref().unwrap_or(&model), &effort, ctx)
 }
 
 pub async fn snapshot(state: &AppState) -> ServiceResult<BTreeMap<i64, WorkerSnapshot>> {
@@ -38,7 +90,8 @@ pub async fn snapshot(state: &AppState) -> ServiceResult<BTreeMap<i64, WorkerSna
         };
         let label = if stopping { "stopping" } else if working { "working" } else { "warm" };
         let turn = events_q::last_text_kind(&state.pool, running.thread_id).await?.as_deref() == Some("assistant_text");
-        out.insert(running.thread_id, WorkerSnapshot { state: label.into(), turn });
+        let meta = meta_of(state, &running).await;
+        out.insert(running.thread_id, WorkerSnapshot { state: label.into(), turn, meta });
     }
     Ok(out)
 }

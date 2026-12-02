@@ -172,3 +172,19 @@ async fn a_pi_topic_starts_a_pi_named_worker_and_pi_is_a_known_engine() {
     env.wait_events(thread, 2).await;
     assert_eq!(env.engine.names(), vec!["nier-pi-1".to_string()]);
 }
+
+#[tokio::test]
+async fn snapshot_has_an_estimate_before_the_first_status() {
+    let env = common::env().await;
+    let (topic, _) = warm_topic(&env).await;
+    env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"effort": "high", "model": "sonnet[1m]"}))).await;
+    wait_worker(&env, "nier-2").await;
+    let (s, snap) = env.call("GET", "/api/workers", None).await;
+    assert_eq!(s, 200);
+    let meta = snap.as_object().unwrap().values().next().unwrap()["meta"].clone();
+    assert_eq!(meta["source"], "estimate");
+    assert_eq!(meta["effort"], "high");
+    assert_eq!(meta["model_id"], "sonnet[1m]");
+    assert_eq!(meta["ctx_size"], 1_000_000);
+    assert_eq!(meta["ctx_used"], 0);
+}

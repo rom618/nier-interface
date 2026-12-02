@@ -55,11 +55,14 @@ pub struct ClaudeCodeEngine {
 }
 
 pub fn settings_json(nier_exe: &Path, cwd: &Path) -> String {
-    let command = format!("{} hook permission", tmux::shell_quote(&nier_exe.to_string_lossy()));
+    let quoted = tmux::shell_quote(&nier_exe.to_string_lossy());
+    let command = format!("{quoted} hook permission");
+    let status = format!("{quoted} hook status");
     let handoffs = format!("/{}/handoffs/**", cwd.to_string_lossy());
     json!({
         "permissions": {"allow": [format!("Write({handoffs})"), format!("Edit({handoffs})")]},
-        "hooks": {"PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 86400}]}]}
+        "hooks": {"PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 86400}]}]},
+        "statusLine": {"type": "command", "command": status}
     })
     .to_string()
 }

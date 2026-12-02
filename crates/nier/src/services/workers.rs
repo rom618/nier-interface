@@ -54,6 +54,8 @@ pub struct Status {
     pub compacting_since: Option<i64>,
     pub task_calls: HashSet<String>,
     pub restart_pending: bool,
+    pub meta: Option<crate::services::live::WorkerMeta>,
+    pub last_model: Option<String>,
 }
 
 pub struct Running {
@@ -89,6 +91,8 @@ impl Running {
                 compacting_since: None,
                 task_calls: HashSet::new(),
                 restart_pending: false,
+                meta: None,
+                last_model: None,
             }),
         })
     }
@@ -387,7 +391,8 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         EngineEventKind::Skills { list } => s.skills = list.clone(),
         EngineEventKind::Compacted => s.compacting_since = None,
         EngineEventKind::TurnEnd => s.awaiting_bootstrap = false,
-        EngineEventKind::Usage { input, cache_write, cache_read, output, .. } => {
+        EngineEventKind::Usage { model, input, cache_write, cache_read, output, .. } => {
+            s.last_model = Some(model.clone());
             s.context_tokens = input + cache_write + cache_read;
             s.turn.tokens += output;
         }
@@ -716,6 +721,19 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
         }
     }
     Ok(Restart::Now)
+}
+
+pub fn set_meta(state: &AppState, thread_id: i64, worker_id: i64, meta: crate::services::live::WorkerMeta) {
+    let Some(running) = state.workers.get(thread_id).filter(|r| r.worker_id == worker_id) else { return };
+    let changed = {
+        let mut s = running.status.lock().unwrap();
+        let changed = s.meta.as_ref() != Some(&meta);
+        s.meta = Some(meta.clone());
+        changed
+    };
+    if changed {
+        state.bus.send(StreamMsg::WorkerMeta { thread_id, meta });
+    }
 }
 
 pub fn on_turn_end(state: &AppState, running: &Running) {
