@@ -20,6 +20,7 @@ pub struct AppState {
     pub engine: Arc<dyn engine::Engine>,
     pub sink: Arc<dyn services::bugs::BugSink>,
     pub workers: Arc<services::workers::Registry>,
+    pub lanes: Arc<services::delivery::Lanes>,
     pub pending_waiters: Arc<services::pending::Waiters>,
     pub client_token: Arc<String>,
     pub signin: Arc<dyn services::auth::Signin>,
@@ -34,7 +35,7 @@ impl AppState {
             client_token: Arc::new(services::auth::random_token()),
             aether: Arc::new(services::stats::HttpAether::new(&config.aether_url, config.aether_key_path.clone())),
             accounts: Arc::new(services::stats::AccountCache::default()),
-            signin, pool, config, bus: services::stream::Bus::default(), engine, sink, workers: Arc::new(services::workers::Registry::default()), pending_waiters: Arc::new(services::pending::Waiters::default()),
+            signin, pool, config, bus: services::stream::Bus::default(), engine, sink, workers: Arc::new(services::workers::Registry::default()), lanes: Arc::new(services::delivery::Lanes::default()), pending_waiters: Arc::new(services::pending::Waiters::default()),
         }
     }
 }

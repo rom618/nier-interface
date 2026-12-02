@@ -351,6 +351,7 @@ pub fn results_block(rows: &[ItemRow]) -> String {
 
 pub async fn take_outbox_block(state: &AppState, topic_id: i64) -> ServiceResult<Option<(String, Vec<ItemRow>)>> {
     let rows: Vec<ItemRow> = q::outbox(&state.pool, topic_id).await?.into_iter().filter(|r| !r.blocking).collect();
+    let rows = state.lanes.claim_free(rows);
     if rows.is_empty() {
         return Ok(None);
     }

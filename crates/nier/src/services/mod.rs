@@ -9,6 +9,7 @@ pub mod bugs;
 pub mod buttons;
 pub mod commands;
 pub mod conversation;
+pub mod delivery;
 pub mod health;
 pub mod topic_change;
 pub mod transcript_change;

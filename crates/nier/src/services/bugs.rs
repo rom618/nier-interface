@@ -22,6 +22,7 @@ pub enum BugKind {
     StreamStalled,
     AgentRouteFailed,
     CompactNoBoundary,
+    DeliveryFailed,
 }
 
 impl BugKind {
@@ -45,6 +46,7 @@ impl BugKind {
             BugKind::StreamStalled => "StreamStalled",
             BugKind::AgentRouteFailed => "AgentRouteFailed",
             BugKind::CompactNoBoundary => "CompactNoBoundary",
+            BugKind::DeliveryFailed => "DeliveryFailed",
         }
     }
 

@@ -77,8 +77,10 @@ async fn second_worker_for_a_thread_is_refused_and_reported() {
     sqlx::query("INSERT INTO workers (id, thread_id, engine, tmux_name, token_hash, state, started, last_activity) VALUES (50, ?, 'fake', 'nier-50', 'h', 'warm', 1, 1)").bind(t).execute(&env.state.pool).await.unwrap();
     let spec = WorkerSpec { effort: None, name: "nier-50".into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: env.dir.path().join("w"), bootstrap: None, extra_dirs: vec![] };
     env.engine.start(spec).await.unwrap();
-    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
-    assert_eq!(s, 409);
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    assert_eq!(s, 200);
+    let failed = env.wait_delivery(t, v["event_id"].as_i64().unwrap(), "failed").await;
+    assert!(failed["body"]["error"].as_str().unwrap().contains("not tracked") || failed["body"]["error"].as_str().unwrap().contains("already"), "{failed}");
     assert_eq!(env.sink.count_of(BugKind::TwoWorkersOneThread), 1);
     let first = nier::db::workers::insert(&env.state.pool, t, "fake", "h2", 1).await.unwrap();
     assert!(matches!(first, nier::db::workers::InsertOutcome::LiveWorkerExists));
@@ -96,6 +98,7 @@ async fn stale_handoff_is_reported_and_still_used() {
     nier::services::conversation::append(&env.state, nier::services::conversation::Append { thread_id: t, kind: "user_text", role: "user", body: json!({"text": "newer than handoff"}), internal: false, source_uuid: None, ts: None }).await.unwrap();
     let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
     assert_eq!(s, 200);
+    env.settle(t).await;
     assert_eq!(env.sink.count_of(BugKind::HandoffStale), 1);
     assert!(env.engine.sent("nier-1")[0].contains("OLD HANDOFF"));
 }
@@ -139,8 +142,10 @@ async fn blocked_start_reports_bug_and_marks_worker_dead() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
     env.engine.set_block_start(true);
-    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
-    assert_eq!(s, 500);
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    assert_eq!(s, 200);
+    let failed = env.wait_delivery(t, v["event_id"].as_i64().unwrap(), "failed").await;
+    assert!(failed["body"]["error"].as_str().unwrap().contains("worker did not start"), "{failed}");
     assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 1);
     let state: String = sqlx::query_scalar("SELECT state FROM workers WHERE thread_id = ?").bind(t).fetch_one(&env.state.pool).await.unwrap();
     assert_eq!(state, "dead");

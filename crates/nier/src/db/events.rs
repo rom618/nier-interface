@@ -165,11 +165,11 @@ pub async fn mark_rewound(pool: &Pool, thread_id: i64, from_seq: i64, now: i64) 
 }
 
 pub async fn last_visible(pool: &Pool, thread_id: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
-    visible_page(pool, thread_id, None, limit).await
+    last_visible_after(pool, thread_id, 0, limit).await
 }
 
 pub async fn last_visible_after(pool: &Pool, thread_id: i64, after_seq: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
-    let mut rows: Vec<EventRow> = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND seq > ? ORDER BY seq DESC LIMIT ?"))
+    let mut rows: Vec<EventRow> = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND COALESCE(json_extract(body_json, '$.delivery'), '') NOT IN ('queued', 'failed') AND seq > ? ORDER BY seq DESC LIMIT ?"))
         .bind(thread_id)
         .bind(after_seq)
         .bind(limit)
@@ -191,7 +191,7 @@ pub async fn last_reset(pool: &Pool, thread_id: i64) -> Result<Option<(i64, i64,
 }
 
 pub async fn last_visible_ts(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
-    sqlx::query_scalar("SELECT MAX(ts) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND kind IN ('user_text', 'assistant_text')").bind(thread_id).fetch_one(pool).await
+    sqlx::query_scalar("SELECT MAX(ts) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND COALESCE(json_extract(body_json, '$.delivery'), '') NOT IN ('queued', 'failed') AND kind IN ('user_text', 'assistant_text')").bind(thread_id).fetch_one(pool).await
 }
 
 pub async fn claim_unconfirmed_user_text(pool: &Pool, thread_id: i64, text: &str, uuid: &str) -> Result<Option<i64>, DbError> {
@@ -209,11 +209,34 @@ pub async fn claim_unconfirmed_user_text(pool: &Pool, thread_id: i64, text: &str
 }
 
 pub async fn count_undelivered(pool: &Pool, thread_id: i64, older_than_ts: i64) -> Result<i64, DbError> {
-    sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'user_text' AND internal = 0 AND rewound_at IS NULL AND source_uuid IS NULL AND ts < ?")
+    sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'user_text' AND internal = 0 AND rewound_at IS NULL AND source_uuid IS NULL AND COALESCE(json_extract(body_json, '$.delivery'), '') <> 'failed' AND ts < ?")
         .bind(thread_id)
         .bind(older_than_ts)
         .fetch_one(pool)
         .await
+}
+
+pub async fn count_missing_echo(pool: &Pool, thread_id: i64, older_than_ts: i64) -> Result<i64, DbError> {
+    sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'user_text' AND internal = 0 AND rewound_at IS NULL AND source_uuid IS NULL AND COALESCE(json_extract(body_json, '$.delivery'), 'delivered') = 'delivered' AND ts < ?")
+        .bind(thread_id)
+        .bind(older_than_ts)
+        .fetch_one(pool)
+        .await
+}
+
+pub async fn set_delivery(pool: &Pool, id: i64, delivery: &str, error: Option<&str>) -> Result<(), DbError> {
+    match error {
+        Some(e) => sqlx::query("UPDATE events SET body_json = json_set(body_json, '$.delivery', ?, '$.error', ?) WHERE id = ?").bind(delivery).bind(e).bind(id).execute(pool).await?,
+        None => sqlx::query("UPDATE events SET body_json = json_remove(json_set(body_json, '$.delivery', ?), '$.error') WHERE id = ?").bind(delivery).bind(id).execute(pool).await?,
+    };
+    Ok(())
+}
+
+pub async fn withdraw(pool: &Pool, thread_id: i64, id: i64) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE events SET internal = 1 WHERE id = ? AND thread_id = ?").bind(id).bind(thread_id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM events_fts WHERE rowid = ?").bind(id).execute(&mut *tx).await?;
+    tx.commit().await
 }
 
 pub async fn last_text_kind(pool: &Pool, thread_id: i64) -> Result<Option<String>, DbError> {

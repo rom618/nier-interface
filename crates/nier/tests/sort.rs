@@ -691,6 +691,7 @@ async fn a_sort_run_topic_takes_no_slot_and_is_archived_with_its_worker_stopped_
     let topic = nier::db::topics::get_thread(&env.state.pool, thread).await.unwrap().unwrap().topic_id;
     let (_, slots) = env.call("GET", "/api/slots", None).await;
     assert!(!slots["slots"].as_array().unwrap().iter().any(|s| *s == json!(topic)));
+    env.settle(thread).await;
     let worker = workers_q::live_for_thread(&env.state.pool, thread).await.unwrap().unwrap();
     buttons::press(&env.state, &worker, "done", "all sorted", None).await.unwrap();
     let t = nier::db::topics::get_topic(&env.state.pool, topic).await.unwrap().unwrap();

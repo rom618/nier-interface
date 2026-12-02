@@ -125,6 +125,7 @@ async fn run_script_button_is_non_blocking_unless_the_worker_says_it_cannot_cont
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let thread = t["threads"][0]["id"].as_i64().unwrap();
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.settle(thread).await;
     let worker = nier::db::workers::live_for_thread(&env.state.pool, thread).await.unwrap().unwrap();
     let sdir = tempfile::tempdir().unwrap();
     let cmd = script(sdir.path(), "a.sh", "true");

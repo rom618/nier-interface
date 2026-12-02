@@ -15,8 +15,11 @@ async fn twenty_empty_slots_first_free_on_worker_start_and_sticky() {
     let (a, ta) = topic(&env, "a").await;
     let (b, tb) = topic(&env, "b").await;
     env.call("POST", &format!("/api/threads/{tb}/messages"), Some(json!({"text": "hi"}))).await;
+    env.settle(tb).await;
     env.call("POST", &format!("/api/threads/{ta}/messages"), Some(json!({"text": "hi"}))).await;
+    env.settle(ta).await;
     env.call("POST", &format!("/api/threads/{ta}/messages"), Some(json!({"text": "again"}))).await;
+    env.settle(ta).await;
     let (_, v) = env.call("GET", "/api/slots", None).await;
     assert_eq!(v["slots"][0], b);
     assert_eq!(v["slots"][1], a);
@@ -76,6 +79,7 @@ async fn archiving_frees_an_unpinned_slot() {
     let env = common::env().await;
     let (a, ta) = topic(&env, "a").await;
     env.call("POST", &format!("/api/threads/{ta}/messages"), Some(json!({"text": "hi"}))).await;
+    env.settle(ta).await;
     env.call("POST", &format!("/api/topics/{a}/archive"), None).await;
     let (_, v) = env.call("GET", "/api/slots", None).await;
     assert!(v["slots"][0].is_null());

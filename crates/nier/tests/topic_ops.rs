@@ -31,6 +31,7 @@ async fn mode_change_restarts_the_worker_with_the_new_mode_when_idle() {
     let (_, list) = env.call("GET", "/api/topics", None).await;
     assert_eq!(list[0]["perm_mode"], "accept edits");
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "again"}))).await;
+    env.settle(thread).await;
     assert_eq!(env.engine.spec("nier-2").unwrap().perm_mode, "acceptEdits");
     let (s, _) = env.call("POST", "/api/threads/999/mode", Some(json!({"mode": "plan"}))).await;
     assert_eq!(s, 404);

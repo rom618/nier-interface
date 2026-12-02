@@ -7,6 +7,7 @@ use serde_json::json;
 async fn say(env: &common::Env, thread: i64, text: &str) {
     let (s, _) = env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": text}))).await;
     assert_eq!(s, 200);
+    env.settle(thread).await;
 }
 
 fn kinds(events: &[serde_json::Value]) -> Vec<String> {
@@ -483,4 +484,67 @@ async fn ctrl_b_is_refused_on_pi() {
     assert_eq!(s, 409);
     assert_eq!(v["error"], "pi has no background commands");
     assert!(env.engine.pressed("nier-pi-1").is_empty());
+}
+
+#[tokio::test]
+async fn message_route_answers_before_the_worker_has_started() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.engine.set_start_delay(std::time::Duration::from_secs(2));
+    let began = std::time::Instant::now();
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hello"}))).await;
+    assert_eq!(s, 200);
+    assert!(began.elapsed() < std::time::Duration::from_millis(200), "{:?}", began.elapsed());
+    assert!(env.engine.names().is_empty());
+    let events = env.events(t).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["id"], v["event_id"]);
+    assert_eq!(events[0]["body"]["delivery"], "queued");
+    let done = env.wait_delivery(t, v["event_id"].as_i64().unwrap(), "delivered").await;
+    assert_eq!(done["body"]["text"], "hello");
+    env.wait_events(t, 2).await;
+    assert_eq!(env.engine.sent("nier-1").last().unwrap(), "hello");
+}
+
+#[tokio::test]
+async fn messages_are_delivered_in_order() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.engine.set_start_delay(std::time::Duration::from_millis(300));
+    let mut ids = Vec::new();
+    for text in ["one", "two", "three"] {
+        let (s, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": text}))).await;
+        assert_eq!(s, 200);
+        ids.push(v["event_id"].as_i64().unwrap());
+    }
+    for id in &ids {
+        env.wait_delivery(t, *id, "delivered").await;
+    }
+    let sent = env.engine.sent("nier-1");
+    assert_eq!(&sent[1..], ["one", "two", "three"]);
+    assert_eq!(env.engine.names().len(), 1);
+    assert!(env.sink.kinds().is_empty(), "{:?}", env.sink.kinds());
+}
+
+#[tokio::test]
+async fn a_delivery_message_is_streamed_with_its_state() {
+    use nier::services::stream::StreamMsg;
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let mut rx = env.state.bus.subscribe();
+    let (_, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    let id = v["event_id"].as_i64().unwrap();
+    let mut got = None;
+    for _ in 0..200 {
+        match tokio::time::timeout(std::time::Duration::from_millis(50), rx.recv()).await {
+            Ok(Ok(StreamMsg::Delivery { thread_id, event_id, state, error })) if event_id == id => {
+                got = Some((thread_id, state, error));
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(got, Some((t, "delivered".to_string(), None)));
+    let flat = serde_json::to_value(StreamMsg::Delivery { thread_id: t, event_id: id, state: "failed".into(), error: Some("x".into()) }).unwrap();
+    assert_eq!(flat, json!({"type": "delivery", "thread_id": t, "event_id": id, "state": "failed", "error": "x"}));
 }

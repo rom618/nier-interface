@@ -86,6 +86,29 @@ impl Env {
         page.as_array().unwrap().clone()
     }
 
+    pub async fn settle(&self, thread: i64) {
+        for _ in 0..400 {
+            let queued = self.events(thread).await.iter().any(|e| e["kind"] == "user_text" && e["body"]["delivery"] == "queued");
+            if !queued {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("messages of thread {thread} stayed queued");
+    }
+
+    pub async fn wait_delivery(&self, thread: i64, event_id: i64, state: &str) -> serde_json::Value {
+        for _ in 0..400 {
+            if let Some(e) = self.events(thread).await.into_iter().find(|e| e["id"] == event_id) {
+                if e["body"]["delivery"] == state {
+                    return e;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("event {event_id} never reached delivery {state}: {:?}", self.events(thread).await);
+    }
+
     pub async fn wait_events(&self, thread: i64, n: usize) -> Vec<serde_json::Value> {
         for _ in 0..200 {
             let e = self.events(thread).await;

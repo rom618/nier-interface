@@ -19,6 +19,7 @@ pub struct FakeEngine {
     silent: std::sync::atomic::AtomicBool,
     no_handoff: std::sync::atomic::AtomicBool,
     block_start: std::sync::atomic::AtomicBool,
+    start_delay_ms: AtomicU64,
 }
 
 impl FakeEngine {
@@ -36,6 +37,10 @@ impl FakeEngine {
 
     pub fn set_block_start(&self, v: bool) {
         self.block_start.store(v, Ordering::SeqCst);
+    }
+
+    pub fn set_start_delay(&self, delay: std::time::Duration) {
+        self.start_delay_ms.store(delay.as_millis() as u64, Ordering::SeqCst);
     }
 
     fn next_uuid(&self) -> String {
@@ -92,6 +97,10 @@ impl FakeEngine {
 #[async_trait]
 impl Engine for FakeEngine {
     async fn start(&self, spec: WorkerSpec) -> EngineResult<WorkerHandle> {
+        let delay = self.start_delay_ms.load(Ordering::SeqCst);
+        if delay > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        }
         if self.block_start.load(Ordering::SeqCst) {
             return Err(EngineError::StartBlocked);
         }

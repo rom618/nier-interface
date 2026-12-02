@@ -14,6 +14,7 @@ pub enum StreamMsg {
     Subagents { thread_id: i64, agents: Vec<crate::services::subagents::SubAgentView> },
     Activity(crate::services::activity::ActivityView),
     Slots { slots: Vec<Option<i64>>, pinned: Vec<bool> },
+    Delivery { thread_id: i64, event_id: i64, state: String, error: Option<String> },
 }
 
 impl StreamMsg {
@@ -27,6 +28,7 @@ impl StreamMsg {
             StreamMsg::Slots { .. } => "slots",
             StreamMsg::Activity(_) => "activity",
             StreamMsg::Subagents { .. } => "subagents",
+            StreamMsg::Delivery { .. } => "delivery",
         }
     }
 }
