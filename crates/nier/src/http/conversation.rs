@@ -1,6 +1,7 @@
 use crate::AppState;
 use crate::db::events::SearchHit;
 use crate::error::ServiceResult;
+use crate::services::commands::{self, CommandOut, CommandView};
 use crate::services::conversation::{self, EventView, RewindOut};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -39,7 +40,7 @@ pub struct MessageOut {
     pub event_id: i64,
 }
 
-#[utoipa::path(post, path = "/api/threads/{id}/messages", params(("id" = i64, Path)), request_body = MessageIn, responses((status = 200, body = MessageOut), (status = 400, description = "empty or over 100000 bytes"), (status = 404), (status = 409, description = "thread done or paused")))]
+#[utoipa::path(post, path = "/api/threads/{id}/messages", params(("id" = i64, Path)), request_body = MessageIn, responses((status = 200, body = MessageOut), (status = 400, description = "empty, over 100000 bytes, or a Nier or blocked slash command"), (status = 404), (status = 409, description = "thread done or paused")))]
 pub async fn post_message(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<MessageIn>) -> ServiceResult<Json<MessageOut>> {
     let event = crate::services::workers::send_message(&state, id, &body.text).await?;
     Ok(Json(MessageOut { event_id: event.id }))
@@ -71,4 +72,20 @@ pub async fn background(State(state): State<AppState>, Path(id): Path<i64>) -> S
 pub async fn interrupt(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<serde_json::Value>> {
     crate::services::workers::interrupt(&state, id).await?;
     Ok(Json(serde_json::json!({"interrupted": true})))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct CommandIn {
+    pub name: String,
+    pub arg: Option<String>,
+}
+
+#[utoipa::path(get, path = "/api/threads/{id}/commands", params(("id" = i64, Path)), responses((status = 200, body = Vec<CommandView>), (status = 404)))]
+pub async fn commands(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<Vec<CommandView>>> {
+    Ok(Json(commands::list(&state, id).await?))
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/command", params(("id" = i64, Path)), request_body = CommandIn, responses((status = 200, body = CommandOut), (status = 400, description = "unknown, blocked or client-only command"), (status = 404), (status = 409, description = "agent busy or no worker")))]
+pub async fn command(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<CommandIn>) -> ServiceResult<Json<CommandOut>> {
+    Ok(Json(commands::run(&state, id, &body.name, body.arg.as_deref()).await?))
 }

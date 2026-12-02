@@ -203,6 +203,22 @@ pub fn token_weight(input: i64, cache_write: i64, cache_read: i64, output: i64) 
     input as f64 + cache_write as f64 * 1.25 + cache_read as f64 * 0.1 + output as f64 * 5.0
 }
 
+pub async fn topic_points(state: &AppState, topic_id: i64) -> ServiceResult<f64> {
+    let mut ids: Vec<String> = q::sessions_by_topic(&state.pool).await?.into_iter().filter(|(t, _)| *t == topic_id).map(|(_, s)| s).collect();
+    ids.sort();
+    ids.dedup();
+    let from = (crate::db::now_ms()) - 35 * 86_400_000;
+    let mut total = 0.0;
+    for chunk in ids.chunks(100) {
+        let path = format!("/api/agent/usage/sessions?ids={}&from={from}", chunk.join(","));
+        let body = state.aether.get(&path).await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))?;
+        for s in body.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default() {
+            total += f(&s, "/points");
+        }
+    }
+    Ok(total)
+}
+
 pub async fn stats(state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAccount>> {
     let ledger = ledger(state).await?;
     let topics: HashMap<i64, String> = crate::db::topics::list_topics(&state.pool).await?.into_iter().map(|t| (t.id, t.name)).collect();

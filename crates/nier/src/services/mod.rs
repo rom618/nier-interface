@@ -7,6 +7,7 @@ pub mod auth;
 pub mod bootstrap;
 pub mod bugs;
 pub mod buttons;
+pub mod commands;
 pub mod conversation;
 pub mod health;
 pub mod topic_change;

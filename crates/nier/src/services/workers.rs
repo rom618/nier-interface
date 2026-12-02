@@ -450,6 +450,7 @@ pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> Servi
     if text.len() > MAX_MESSAGE_BYTES {
         return Err(ServiceError::BadRequest("text is longer than 100000 bytes".into()));
     }
+    crate::services::commands::check_message(text)?;
     let running = ensure(state, thread_id).await?;
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let outbox = crate::services::items::take_outbox_block(state, thread.topic_id).await?;

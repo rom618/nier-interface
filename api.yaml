@@ -1366,6 +1366,56 @@ paths:
         '404': {}
         '409':
           description: no worker running, pi, or no foreground command
+  /api/threads/{id}/command:
+    post:
+      tags:
+      - http::conversation
+      operationId: command
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommandIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandOut'
+        '400':
+          description: unknown, blocked or client-only command
+        '404': {}
+        '409':
+          description: agent busy or no worker
+  /api/threads/{id}/commands:
+    get:
+      tags:
+      - http::conversation
+      operationId: commands
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CommandView'
+        '404': {}
   /api/threads/{id}/done:
     post:
       tags:
@@ -1486,7 +1536,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/MessageOut'
         '400':
-          description: empty or over 100000 bytes
+          description: empty, over 100000 bytes, or a Nier or blocked slash command
         '404': {}
         '409':
           description: thread done or paused
@@ -2604,6 +2654,44 @@ components:
           type: array
           items:
             type: string
+    CommandIn:
+      type: object
+      required:
+      - name
+      properties:
+        arg:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+    CommandOut:
+      type: object
+      required:
+      - done
+      properties:
+        done:
+          type: boolean
+        note:
+          type:
+          - string
+          - 'null'
+    CommandView:
+      type: object
+      required:
+      - name
+      - desc
+      - kind
+      - client
+      properties:
+        client:
+          type: boolean
+        desc:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
     CreateIn:
       type: object
       required:
