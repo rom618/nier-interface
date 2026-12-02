@@ -4,6 +4,7 @@ import type { Held } from "../api/types";
 import { attachmentName, insertAt, mentionText } from "../logic/attach";
 import { fitHeight } from "../logic/autosize";
 import { drafts, recallList } from "../logic/drafts";
+import { replaceEmoji } from "../logic/emoji";
 import { ctrlCAction, isUltrathink, nextOccurrence, slashToken } from "../logic/keys";
 import { menuFor } from "../logic/commands";
 import { takeBackTarget } from "../logic/queue";
@@ -419,6 +420,7 @@ export function Composer() {
                 set({ shell: true });
                 v = v.slice(1);
               }
+              if (e.target.selectionStart === e.target.value.length) v = replaceEmoji(v);
               setValue(v);
               updateAc(v, e.target.selectionStart);
             }}
