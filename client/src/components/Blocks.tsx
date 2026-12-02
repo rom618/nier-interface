@@ -1,6 +1,7 @@
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { type Block, type ToolLine } from "../logic/events";
 import { useStore } from "../store/store";
+import { Md } from "./Md";
 
 function ToolRow({ line, open, onToggle, detail }: { line: ToolLine; open: boolean; onToggle: () => void; detail: boolean }) {
   const r = line.result;
@@ -39,14 +40,6 @@ function ToolsBlock({ tools, detail }: { tools: ToolLine[]; detail: boolean }) {
       </ul>
     </details>
   );
-}
-
-function Para({ text }: { text: string }) {
-  const parts: ReactNode[] = [];
-  text.split(/(`[^`]+`)/g).forEach((p, i) => {
-    parts.push(p.startsWith("`") && p.endsWith("`") && p.length > 2 ? <code key={i}>{p.slice(1, -1)}</code> : p);
-  });
-  return <p>{parts}</p>;
 }
 
 function FlowBlock({ block }: { block: Extract<Block, { type: "flow" }> }) {
@@ -105,7 +98,7 @@ export function Blocks({ blocks, detail, waiting }: { blocks: Block[]; detail: b
             return (
               <div className="msg agent" key={b.key}>
                 {b.parts.map((p, i) =>
-                  p.kind === "text" ? <Para key={i} text={p.text} /> : <ToolsBlock key={i} tools={p.tools} detail={detail} />,
+                  p.kind === "text" ? <Md key={i} source={p.text} /> : <ToolsBlock key={i} tools={p.tools} detail={detail} />,
                 )}
               </div>
             );

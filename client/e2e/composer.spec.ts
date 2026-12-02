@@ -35,7 +35,7 @@ test.describe("composer", () => {
     await box.press("Enter");
     const bubble = page.locator(".msg.user .bubble").last();
     await expect(bubble).toHaveCSS("white-space", "pre-wrap");
-    expect(await bubble.evaluate((el) => (el as HTMLElement).innerText)).toBe("one\ntwo");
+    await expect.poll(() => bubble.evaluate((el) => (el as HTMLElement).innerText)).toBe("one\ntwo");
   });
 
   test("UC-nier-9: typing in the box does not toggle the open item in the rail", async ({ page }) => {
@@ -75,5 +75,34 @@ test.describe("composer", () => {
     await box.press("Shift+Enter");
     await box.pressSequentially("second line");
     expect(await box.evaluate((el) => el.clientHeight)).toBeGreaterThan(60);
+  });
+
+  test("UC-nier-13: pasting an image attaches it to the topic and mentions it in the message", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.pressSequentially("look at this");
+    const put = page.waitForRequest((r) => r.method() === "PUT" && /\/folder\/in\/pasted-\d{8}-\d{6}\.png/.test(r.url()));
+    await box.evaluate((el) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], "image.png", { type: "image/png" }));
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await put;
+    await expect(box).toHaveValue(/^look at this @in\/pasted-\d{8}-\d{6}\.png $/);
+  });
+
+  test("UC-nier-14: an agent reply renders as formatted text, not one block", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    await page.request.post("/dev/assistant", { data: { thread_id: 9, text: "## Result\n\n- first **bold**\n- second `code`\n\n1. one\n2. two\n\n| a | b |\n|---|---|\n| 1 | 2 |" } });
+    await page.reload();
+    await openTopic(page, "camille");
+    const last = page.locator(".msg.agent").last();
+    await expect(last.locator("h3, h2")).toHaveCount(1, { timeout: 8000 });
+    await expect(last.locator("ul li")).toHaveCount(2);
+    await expect(last.locator("ol li")).toHaveCount(2);
+    await expect(last.locator("table td")).toHaveCount(2);
   });
 });

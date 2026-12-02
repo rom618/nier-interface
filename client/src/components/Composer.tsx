@@ -1,9 +1,10 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { listFiles } from "../api/client";
+import { ApiError, listFiles, uploadFile } from "../api/client";
+import { attachmentName, insertAt, mentionText } from "../logic/attach";
 import { fitHeight } from "../logic/autosize";
 import { drafts } from "../logic/drafts";
 import { userMessages } from "../logic/events";
-import { cycleMode, openAgents, sendComposer } from "../store/actions";
+import { cycleMode, openAgents, sendComposer, toast } from "../store/actions";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
 import { set, useStore } from "../store/store";
 import { IconSend } from "./Icon";
@@ -124,6 +125,42 @@ export function Composer() {
     }
     setAc(null);
     ta.current?.focus();
+  };
+
+  const attach = async (files: File[]) => {
+    const topic = cur?.topic.id;
+    if (topic === undefined || !files.length) return;
+    const box = ta.current;
+    const pos = box?.selectionStart ?? value.length;
+    const saved: string[] = [];
+    for (const f of files) {
+      const data = await f.arrayBuffer();
+      let done = false;
+      for (let attempt = 0; attempt < 5 && !done; attempt++) {
+        const name = attachmentName(f, new Date(), attempt);
+        if (!name) {
+          toast(`${f.name}: name not allowed`);
+          break;
+        }
+        try {
+          await uploadFile(topic, name, data, false);
+          saved.push(name);
+          done = true;
+        } catch (e) {
+          if (!(e instanceof ApiError && e.status === 409)) {
+            toast(`${name}: ${e instanceof Error ? e.message : "upload failed"}`);
+            break;
+          }
+        }
+      }
+    }
+    if (!saved.length) return;
+    const next = insertAt(box?.value ?? value, Math.min(pos, (box?.value ?? value).length), mentionText(saved));
+    setValue(next.value);
+    setTimeout(() => {
+      ta.current?.focus();
+      ta.current?.setSelectionRange(next.caret, next.caret);
+    }, 0);
   };
 
   const submit = async (text: string) => {
@@ -284,6 +321,21 @@ export function Composer() {
               updateAc(v, e.target.selectionStart);
             }}
             onKeyDown={onKeyDown}
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData.files);
+              if (!files.length) return;
+              e.preventDefault();
+              void attach(files);
+            }}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              const files = Array.from(e.dataTransfer.files);
+              if (!files.length) return;
+              e.preventDefault();
+              void attach(files);
+            }}
           />
           <button className="send" id="send" aria-label="Send" onClick={() => void submit(value)}>
             <IconSend />

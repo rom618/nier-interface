@@ -613,3 +613,21 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .ua.on .adot{background:var(--accent);border-color:var(--accent)}
 
 .tmore{list-style:none;padding:2px 0 2px 24px;font-size:var(--text-s);color:var(--text-muted)}
+.md>:last-child{margin-bottom:0}
+.md ol{margin:0 0 var(--space-3);padding-left:var(--space-5)}
+.md ul{margin:0 0 var(--space-3);padding-left:var(--space-5)}
+.md li>p{margin:0 0 var(--space-1)}
+.md li ul,.md li ol{margin:var(--space-1) 0}
+.md blockquote{margin:0 0 var(--space-3);padding:0 0 0 var(--space-3);border-left:3px solid var(--surface-2);color:var(--text-muted)}
+.md hr{border:0;border-top:1px solid var(--surface-2);margin:var(--space-3) 0}
+.md a{color:var(--accent);overflow-wrap:anywhere}
+.md h2,.md h3{margin:var(--space-4) 0 var(--space-1)}
+.md>:first-child{margin-top:0}
+.md pre{margin:0 0 var(--space-3);white-space:pre;overflow:auto;max-width:100%}
+.md pre code{background:none;padding:0}
+.md p{overflow-wrap:anywhere}
+.mdt{overflow:auto;max-width:100%;margin:0 0 var(--space-3)}
+.md table{border-collapse:collapse;font-size:var(--text-s)}
+.md th,.md td{border:1px solid var(--surface-2);padding:var(--space-1) var(--space-2);text-align:left;vertical-align:top}
+.md th{background:var(--surface-2)}
+.msg.agent .md+.md,.msg.agent .md+.tools,.msg.agent .tools+.md{margin-top:var(--space-3)}

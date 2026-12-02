@@ -55,6 +55,7 @@ state: 9s `topics/nier-interface.md`. Stage 1 plan: `~/claude/issues/cc_interfac
 - Only a person answers pending items: a request with a worker token reaching `/api` is refused and
   reported as bug `AnswerFromWorker`. Same-user processes cannot be fully kept out; the nier guard
   rule plus that bug are the defence.
+- Messages: agent text renders as markdown (`client/src/components/Md.tsx`: `marked` tokens drawn as React elements, raw html never becomes markup, links only http, https, mailto). Pasting or dropping a file on the composer uploads it to the topic `in/` and inserts `@in/<name>` (images are named `pasted-<time>.<ext>`).
 - Mid-turn messages: Claude Code records a message sent while the agent works as an `attachment` of type `queued_command` (not a `user` line); `engine/claude_code/transcript.rs` turns it into a user line so the echo of the message in the thread is claimed (`source_uuid`). The client's "queued" stamp follows the activity `queued` count (undelivered user lines), never a flag kept on the event.
 - Input to a worker goes only through tmux `load-buffer` + `paste-buffer -p` + Enter; the one bare
   key is Escape for a user interrupt.

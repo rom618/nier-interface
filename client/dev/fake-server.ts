@@ -759,6 +759,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       emit("button", { type: "button", thread_id: t, verb: String(b.verb), text: String(b.text) });
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/assistant") {
+      addEvent(Number(b.thread_id), "assistant_text", { text: String(b.text) }, "assistant");
+      return json(res, 200, { ok: true });
+    }
     if (path === "/dev/start-turn") {
       startTurn();
       return json(res, 200, { ok: true });
