@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 const MAX_HANDOFF_BYTES: usize = 20_000;
 const MAX_EVENT_BYTES: usize = 4_000;
 const MAX_NOTES_BYTES: usize = 1_500;
+pub const MAX_CHAT_TOPICS: usize = 80;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TailItem {
@@ -75,6 +76,7 @@ pub struct TopicBlock {
     pub open_total: i64,
     pub folder: String,
     pub scratch: String,
+    pub chat_topics: Option<Vec<(i64, String, Option<String>)>>,
 }
 
 pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
@@ -102,6 +104,20 @@ fn topic_section(t: &TopicBlock) -> String {
         out.push_str(&format!("Open items ({} in all, first {}):\n", t.open_total, t.open_items.len()));
         for (id, short) in &t.open_items {
             out.push_str(&format!("- #{id} {short}\n"));
+        }
+    }
+    if let Some(topics) = &t.chat_topics {
+        out.push_str("This is the user's free conversation, not a topic. Answer quick questions yourself, briefly. When a request is work for a topic, do not do it here: call signal with verb propose-route, text one short line for the card (for example: This goes to <topic>) and data {topic_id or new_topic, text}, where text is the message to send to that topic. Never send it yourself and never act before the user clicks. Use topic_list to look for the right topic.\n");
+        if topics.is_empty() {
+            out.push_str("Active topics: none\n");
+        } else {
+            out.push_str(&format!("Active topics (up to {}):\n", MAX_CHAT_TOPICS));
+            for (id, name, goal) in topics {
+                match goal.as_deref().filter(|g| !g.trim().is_empty()) {
+                    Some(g) => out.push_str(&format!("- #{id} {name}: {g}\n")),
+                    None => out.push_str(&format!("- #{id} {name}\n")),
+                }
+            }
         }
     }
     if let Some(notes) = t.notes.as_deref().filter(|n| !n.trim().is_empty()) {
@@ -196,6 +212,7 @@ mod tests {
             open_total: 14,
             folder: "/t/topics/12".into(),
             scratch: "/c/scratch/12".into(),
+            chat_topics: None,
         }
     }
 
@@ -232,6 +249,15 @@ mod tests {
         let t = tool_notes();
         assert!(t.contains("mcp__nier__topic_items") && t.contains("todo-for-you") && t.contains("check-this") && t.contains("item-done"));
         assert!(t.contains("propose-split") && t.contains("accepting it applies"));
+    }
+
+    #[test]
+    fn the_chat_section_lists_topics_and_says_never_to_route_alone() {
+        let block = TopicBlock { chat_topics: Some(vec![(4, "camille".into(), Some("media".into())), (9, "nier".into(), None)]), ..TopicBlock::default() };
+        let text = build(&block, &HandoffState::Missing, &[]);
+        assert!(text.contains("propose-route") && text.contains("never act before the user clicks"));
+        assert!(text.contains("- #4 camille: media") && text.contains("- #9 nier\n"));
+        assert!(!build(&TopicBlock::default(), &HandoffState::Missing, &[]).contains("free conversation"));
     }
 
     #[test]

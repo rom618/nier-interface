@@ -30,6 +30,7 @@ pub struct ItemRow {
     pub closed_line: Option<String>,
     pub closed_fail: bool,
     pub result_json: Option<String>,
+    pub target_topic_id: Option<i64>,
     pub created: i64,
     pub updated: i64,
 }
@@ -38,7 +39,7 @@ macro_rules! item_select {
     ($tail:literal) => {
         concat!(
             "SELECT id, kind, text, short, topic_id, thread_id, blocking, state, choice, note, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, \
-             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, created, updated FROM items ",
+             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, target_topic_id, created, updated FROM items ",
             $tail
         )
     };
@@ -63,12 +64,13 @@ pub struct NewItem {
     pub source_file: Option<String>,
     pub source_line: Option<i64>,
     pub source_text: Option<String>,
+    pub target_topic_id: Option<i64>,
 }
 
 pub async fn insert(pool: &Pool, n: &NewItem, now: i64) -> Result<ItemRow, DbError> {
     let id = sqlx::query(
-        "INSERT INTO items (kind, text, short, topic_id, thread_id, blocking, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, source_file, source_line, source_text, created, updated)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO items (kind, text, short, topic_id, thread_id, blocking, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, source_file, source_line, source_text, target_topic_id, created, updated)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&n.kind)
     .bind(&n.text)
@@ -87,6 +89,7 @@ pub async fn insert(pool: &Pool, n: &NewItem, now: i64) -> Result<ItemRow, DbErr
     .bind(&n.source_file)
     .bind(n.source_line)
     .bind(&n.source_text)
+    .bind(n.target_topic_id)
     .bind(now)
     .bind(now)
     .execute(pool)

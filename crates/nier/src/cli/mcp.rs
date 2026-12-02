@@ -23,6 +23,11 @@ pub fn tools() -> Value {
             "name": "topic_items",
             "description": "List the open later and check items of this topic (id, kind, text). Close one you finished with signal verb item-done, data {\"id\": <id>}.",
             "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "topic_list",
+            "description": "List the user's active topics (id, name, kind, goal, last active) so you can pick the one a request belongs to. Used in the Chat conversation with signal verb propose-route.",
+            "inputSchema": {"type": "object", "properties": {}}
         }
     ])
 }
@@ -73,6 +78,17 @@ pub async fn call_tool(name: &str, args: &Value, caller: &dyn InternalCaller) ->
             Ok((200, v)) => {
                 let lines: Vec<String> = v["items"].as_array().map(|items| items.iter().map(|i| format!("#{} [{}] {}", i["id"], i["kind"].as_str().unwrap_or(""), i["text"].as_str().unwrap_or(""))).collect()).unwrap_or_default();
                 text_result(if lines.is_empty() { "no open items".into() } else { lines.join("\n") }, false)
+            }
+            Ok((status, _)) => text_result(format!("listing failed ({status})"), true),
+            Err(e) => text_result(format!("nier is not reachable: {e}"), true),
+        },
+        "topic_list" => match caller.call("GET", "/internal/topics", None).await {
+            Ok((200, v)) => {
+                let lines: Vec<String> = v["topics"]
+                    .as_array()
+                    .map(|ts| ts.iter().map(|t| format!("#{} {} [{}]{}", t["id"], t["name"].as_str().unwrap_or(""), t["kind"].as_str().unwrap_or(""), t["goal"].as_str().filter(|g| !g.is_empty()).map(|g| format!(": {g}")).unwrap_or_default())).collect())
+                    .unwrap_or_default();
+                text_result(if lines.is_empty() { "no topics".into() } else { lines.join("\n") }, false)
             }
             Ok((status, _)) => text_result(format!("listing failed ({status})"), true),
             Err(e) => text_result(format!("nier is not reachable: {e}"), true),

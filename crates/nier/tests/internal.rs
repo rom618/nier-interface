@@ -258,7 +258,7 @@ async fn mcp_server_talks_to_the_socket() {
     assert_eq!(replies.len(), 7);
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "nier");
     let names: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["signal", "history_search", "history_event", "topic_items"]);
+    assert_eq!(names, ["signal", "history_search", "history_event", "topic_items", "topic_list"]);
     assert_eq!(replies[2]["result"]["isError"], false);
     assert_eq!(replies[3]["result"]["isError"], true);
     assert!(replies[4]["result"]["content"][0]["text"].as_str().unwrap().contains("(seq 1, "), "{:?}", replies[4]);
@@ -430,4 +430,23 @@ async fn status_line_hook_sets_the_meta_that_the_snapshot_and_the_stream_show() 
     while let Ok(m) = rx.try_recv() {
         assert!(!matches!(m, nier::services::stream::StreamMsg::WorkerMeta { .. }), "unchanged meta is not sent again");
     }
+}
+
+#[tokio::test]
+async fn topic_list_tool_lists_active_topics_without_chat_and_run_topics() {
+    let rig = rig().await;
+    rig.env.new_thread("camille").await;
+    rig.env.call("GET", "/api/chat", None).await;
+    let (_, archived) = rig.env.call("POST", "/api/topics", Some(json!({"name": "old-stuff", "kind": "task"}))).await;
+    rig.env.call("POST", &format!("/api/topics/{}/archive", archived["id"]), None).await;
+    let c = caller(&rig, "tok-alpha");
+    let (s, v) = c.call("GET", "/internal/topics", None).await.unwrap();
+    assert_eq!(s, 200);
+    let names: Vec<&str> = v["topics"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"camille") && names.contains(&"alpha"), "{names:?}");
+    assert!(!names.contains(&"Chat") && !names.contains(&"old-stuff"), "{names:?}");
+    let out = mcp::call_tool("topic_list", &json!({}), &c).await;
+    assert!(out["content"][0]["text"].as_str().unwrap().contains("camille"));
+    let none = SocketCaller { socket: rig.socket.clone(), token: "wrong".into() };
+    assert_eq!(none.call("GET", "/internal/topics", None).await.unwrap().0, 401);
 }

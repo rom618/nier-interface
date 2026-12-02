@@ -276,6 +276,9 @@ pub async fn answer(state: &AppState, id: i64, a: ItemAnswer, session: &str) -> 
         let row = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
         return view(state, row).await;
     }
+    if item.kind == "route" {
+        return answer_route(state, item, a.choice.as_deref()).await;
+    }
     if a.choice.as_deref() == Some("accept") && crate::services::proposals::applies(&item) {
         return accept_proposal(state, item).await;
     }
@@ -310,6 +313,24 @@ async fn accept_proposal(state: &AppState, item: ItemRow) -> ServiceResult<ItemV
     let json = serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?;
     if !q::close_with_result(&state.pool, item.id, &format!("applied: {}", out.summary), &json, now_ms()).await? {
         return Err(ServiceError::Conflict("item is not open".into()));
+    }
+    publish(state, q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?).await
+}
+
+async fn answer_route(state: &AppState, item: ItemRow, choice: Option<&str>) -> ServiceResult<ItemView> {
+    match choice {
+        Some("dismiss") => {
+            if !q::close_with_result(&state.pool, item.id, "not sent", "null", now_ms()).await? {
+                return Err(ServiceError::Conflict("item is not open".into()));
+            }
+        }
+        Some("send") => {
+            let out = crate::services::routing::send(state, &item).await?;
+            let result = ItemResult { summary: format!("sent to {}", out.name), name: Some(out.name.clone()), topic_id: Some(out.topic_id), thread_id: Some(out.thread_id), created: out.created };
+            let json = serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?;
+            q::close_with_result(&state.pool, item.id, &result.summary, &json, now_ms()).await?;
+        }
+        _ => return Err(ServiceError::BadRequest("choice must be send or dismiss".into())),
     }
     publish(state, q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?).await
 }

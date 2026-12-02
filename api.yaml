@@ -838,6 +838,18 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/WriteRow'
+  /api/chat:
+    get:
+      tags:
+      - http::chat
+      operationId: get
+      responses:
+        '200':
+          description: the one permanent free conversation (kind chat), created on first call
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatOut'
   /api/dev/root-test:
     post:
       tags:
@@ -2852,6 +2864,18 @@ components:
           items:
             type: integer
             format: int64
+    ChatOut:
+      type: object
+      required:
+      - topic_id
+      - thread_id
+      properties:
+        thread_id:
+          type: integer
+          format: int64
+        topic_id:
+          type: integer
+          format: int64
     Choice:
       type: object
       required:
@@ -4469,6 +4493,7 @@ components:
       - area
       - task
       - general
+      - chat
     TopicOut:
       type: object
       required:

@@ -24,6 +24,7 @@ pub mod pending;
 pub mod proposals;
 pub mod redact;
 pub mod retention;
+pub mod routing;
 pub mod scripts;
 pub mod slots;
 pub mod subagents;

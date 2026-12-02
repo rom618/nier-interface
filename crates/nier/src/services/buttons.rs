@@ -28,6 +28,7 @@ pub const REGISTRY: &[Verb] = &[
     Verb { name: "propose-merge", blocking: false, item: Some("proposal"), required: &["into"], choices: ACCEPT },
     Verb { name: "propose-kind", blocking: false, item: Some("proposal"), required: &["kind"], choices: ACCEPT },
     Verb { name: "propose-move", blocking: false, item: Some("proposal"), required: &["to"], choices: ACCEPT },
+    Verb { name: "propose-route", blocking: false, item: Some("route"), required: &["text"], choices: &[] },
     Verb { name: "propose-sort", blocking: false, item: None, required: &["folder", "action"], choices: &[] },
     Verb { name: "propose-session-sort", blocking: false, item: None, required: &["group", "action"], choices: &[] },
     Verb { name: "item-done", blocking: false, item: None, required: &["id"], choices: &[] },
@@ -130,10 +131,41 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
         let id = pending::open(state, worker.thread_id, Some(worker.id), "question", &body).await?;
         return Ok(json!({"shown": true, "pending_id": id}));
     }
+    let mut route_target: Option<(Option<i64>, Option<String>, String)> = None;
+    if verb == "propose-route" {
+        let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
+        let source = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
+        if source.kind != "chat" {
+            return Err(ServiceError::BadRequest("propose-route is for the Chat conversation".into()));
+        }
+        let d = data.as_ref();
+        let topic_id = d.and_then(|d| d.get("topic_id")).and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())));
+        let new_topic = d.and_then(|d| d.get("new_topic")).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        route_target = Some(match (topic_id, new_topic) {
+            (Some(id), None) => {
+                let t = topics_q::get_topic(&state.pool, id).await?.ok_or_else(|| ServiceError::BadRequest("data.topic_id is not a topic".into()))?;
+                if t.kind == "chat" || t.state == "archived" {
+                    return Err(ServiceError::BadRequest("data.topic_id must be an active topic other than Chat".into()));
+                }
+                (Some(t.id), None, t.name)
+            }
+            (None, Some(name)) => {
+                let name = crate::services::topics::valid_name(name)?;
+                if topics_q::get_topic_by_name(&state.pool, &name).await?.is_some() {
+                    return Err(ServiceError::BadRequest(format!("a topic named {name} exists: use its data.topic_id")));
+                }
+                (None, Some(name.clone()), name)
+            }
+            _ => return Err(ServiceError::BadRequest("give exactly one of data.topic_id or data.new_topic".into())),
+        });
+    }
     let mut item_id = None;
     if let Some(kind) = known.item {
         let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
-        let offered: Vec<pending::Choice> = if !choices.is_empty() {
+        let offered: Vec<pending::Choice> = if let Some((id, _, name)) = &route_target {
+            let send = if id.is_some() { format!("Send to {name}") } else { format!("Create {name} and send") };
+            vec![pending::Choice { id: "send".into(), label: send }, pending::Choice { id: "dismiss".into(), label: "Not now".into() }]
+        } else if !choices.is_empty() {
             choices
         } else {
             known.choices.iter().map(|(id, label)| pending::Choice { id: (*id).into(), label: (*label).into() }).collect()
@@ -148,12 +180,13 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
             thread_id: Some(worker.thread_id),
             blocking,
             choices_json: (!offered.is_empty()).then(|| serde_json::to_string(&offered).unwrap_or_default()),
-            allow_other: allow_other && !(kind == "proposal" || verb == "approve"),
+            allow_other: allow_other && !(kind == "proposal" || kind == "route" || verb == "approve"),
             cmd: str_of("cmd"),
-            name: str_of("name"),
+            name: route_target.as_ref().and_then(|(_, n, _)| n.clone()).or_else(|| str_of("name")),
+            target_topic_id: route_target.as_ref().and_then(|(id, _, _)| *id),
             what: str_of("what"),
             sudo: d.and_then(|d| d.get("sudo")).and_then(Value::as_bool).unwrap_or(false),
-            body: (kind == "proposal").then(|| json!({"verb": verb, "data": d}).to_string()),
+            body: if kind == "proposal" { Some(json!({"verb": verb, "data": d}).to_string()) } else if kind == "route" { str_of("text") } else { None },
             ..Default::default()
         };
         item_id = Some(items::create(state, n).await?.id);
@@ -173,7 +206,7 @@ mod tests {
 
     #[test]
     fn registry_knows_stage_one_and_two_verbs() {
-        for v in ["status", "done", "question", "blocked", "propose-topic", "propose-move", "problem"] {
+        for v in ["status", "done", "question", "blocked", "propose-topic", "propose-move", "propose-route", "problem"] {
             assert!(lookup(v).is_some(), "{v}");
         }
         assert!(lookup("nonsense").is_none());
@@ -202,10 +235,10 @@ mod tests {
 
     #[test]
     fn registry_covers_the_plan_list() {
-        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-move", "propose-sort", "propose-session-sort", "item-done", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
+        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-move", "propose-route", "propose-sort", "propose-session-sort", "item-done", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
             assert!(lookup(v).is_some(), "{v}");
         }
-        assert_eq!(REGISTRY.len(), 23);
+        assert_eq!(REGISTRY.len(), 24);
     }
 
     #[test]

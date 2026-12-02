@@ -114,6 +114,7 @@ pub async fn build_inputs(state: &AppState, dir: &Path, skip_topic: i64, only: O
     std::fs::create_dir_all(&inputs).map_err(|e| ServiceError::Internal(format!("inputs dir: {e}")))?;
     let mut index = Vec::new();
     let mut all = topics_q::list_topics(&state.pool).await?;
+    all.retain(|t| t.kind != "chat");
     all.sort_by(|a, b| a.name.cmp(&b.name));
     for topic in all {
         if topic.id == skip_topic || topic.state == "archived" || only.is_some_and(|o| !o.contains(&topic.id)) {
@@ -318,7 +319,7 @@ pub async fn refuse(state: &AppState, id: i64) -> ServiceResult<ProposalView> {
 }
 
 pub async fn input_count(state: &AppState) -> ServiceResult<usize> {
-    Ok(topics_q::list_topics(&state.pool).await?.iter().filter(|t| t.state != "archived").count())
+    Ok(topics_q::list_topics(&state.pool).await?.iter().filter(|t| t.state != "archived" && t.kind != "chat").count())
 }
 
 pub async fn list_filtered(state: &AppState, state_filter: Option<&str>, run: Option<i64>) -> ServiceResult<Vec<ProposalView>> {
@@ -439,7 +440,7 @@ pub struct WeeklyReport {
 
 pub async fn weekly(state: &AppState, now: i64) -> ServiceResult<WeeklyReport> {
     let mut report = WeeklyReport::default();
-    let topics: Vec<TopicRow> = topics_q::list_topics(&state.pool).await?.into_iter().filter(|t| t.state != "archived" && !t.name.starts_with("sort-")).collect();
+    let topics: Vec<TopicRow> = topics_q::list_topics(&state.pool).await?.into_iter().filter(|t| t.state != "archived" && t.kind != "chat" && !t.name.starts_with("sort-")).collect();
     let run_id = q::insert_run(&state.pool, None, topics.len() as i64, "weekly", now).await?;
     report.run_id = Some(run_id);
     for t in &topics {

@@ -21,6 +21,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/history/event", get(history_event))
         .route("/internal/items", get(topic_items))
         .route("/internal/status", post(status))
+        .route("/internal/topics", get(topic_list))
         .with_state(state)
 }
 
@@ -81,6 +82,12 @@ async fn status(State(state): State<AppState>, headers: HeaderMap, Json(meta): J
     let worker = worker_of(&state, &headers).await?;
     workers::set_meta(&state, worker.thread_id, worker.id, meta);
     Ok(Json(json!({"ok": true})))
+}
+
+async fn topic_list(State(state): State<AppState>, headers: HeaderMap) -> ServiceResult<Json<Value>> {
+    worker_of(&state, &headers).await?;
+    let list: Vec<Value> = crate::services::topics::chat_topic_list(&state, 200).await?.into_iter().map(|t| json!({"id": t.id, "name": t.name, "kind": t.kind, "goal": t.goal, "last_active": t.updated})).collect();
+    Ok(Json(json!({"topics": list})))
 }
 
 async fn topic_items(State(state): State<AppState>, headers: HeaderMap) -> ServiceResult<Json<Value>> {

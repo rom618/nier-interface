@@ -10,6 +10,7 @@ pub enum TopicKind {
     Area,
     Task,
     General,
+    Chat,
 }
 
 impl TopicKind {
@@ -18,6 +19,7 @@ impl TopicKind {
             TopicKind::Area => "area",
             TopicKind::Task => "task",
             TopicKind::General => "general",
+            TopicKind::Chat => "chat",
         }
     }
 }
@@ -170,6 +172,7 @@ fn doc_page_changed(page: &str, topic: &q::TopicRow) -> bool {
 pub async fn topic_block(state: &AppState, topic: &q::TopicRow) -> ServiceResult<crate::services::bootstrap::TopicBlock> {
     let items = q::open_todo_items(&state.pool, topic.id, BLOCK_ITEMS).await?;
     let open_total = q::open_todo_total(&state.pool, topic.id).await?;
+    let chat_topics = if topic.kind == TopicKind::Chat.as_str() { Some(chat_topic_list(state, crate::services::bootstrap::MAX_CHAT_TOPICS).await?.into_iter().map(|t| (t.id, t.name, t.goal)).collect()) } else { None };
     Ok(crate::services::bootstrap::TopicBlock {
         name: topic.name.clone(),
         id: topic.id,
@@ -180,7 +183,22 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow) -> ServiceResult
         open_total,
         folder: topic.folder.clone(),
         scratch: crate::services::topic_files::scratch_dir(&state.config, topic.id).to_string_lossy().into_owned(),
+        chat_topics,
     })
+}
+
+pub async fn chat_topic_list(state: &AppState, limit: usize) -> ServiceResult<Vec<q::TopicRow>> {
+    let mut out = Vec::new();
+    for t in q::list_topics(&state.pool).await? {
+        if t.state == "archived" || t.kind == TopicKind::Chat.as_str() || crate::services::sort::is_run_topic(state, t.id).await {
+            continue;
+        }
+        out.push(t);
+        if out.len() >= limit {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 pub async fn list(state: &AppState) -> ServiceResult<Vec<TopicView>> {
@@ -192,6 +210,30 @@ pub async fn list(state: &AppState) -> ServiceResult<Vec<TopicView>> {
 }
 
 pub async fn create(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>) -> ServiceResult<TopicView> {
+    if kind == TopicKind::Chat {
+        return Err(ServiceError::BadRequest("the Chat topic is made by GET /api/chat only".into()));
+    }
+    create_any(state, name, kind, parent_topic).await
+}
+
+pub const CHAT_NAME: &str = "Chat";
+
+pub async fn chat(state: &AppState) -> ServiceResult<(q::TopicRow, i64)> {
+    let topic = match q::chat_topic(&state.pool).await? {
+        Some(t) => t,
+        None => {
+            let mut name = CHAT_NAME.to_string();
+            while q::get_topic_by_name(&state.pool, &name).await?.is_some() {
+                name.push_str("-nier");
+            }
+            create_any(state, &name, TopicKind::Chat, None).await?.topic
+        }
+    };
+    let thread = q::threads_of_topic(&state.pool, topic.id).await?.into_iter().next().ok_or(ServiceError::NotFound)?;
+    Ok((topic, thread.id))
+}
+
+async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>) -> ServiceResult<TopicView> {
     let name = valid_name(name)?;
     let now = now_ms();
     if let Some(parent_id) = parent_topic {
