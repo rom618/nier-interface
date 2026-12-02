@@ -64,12 +64,12 @@ export function UsageMeter({ usage, active = null, mark }: { usage: UsageAccount
             onBlur={() => setTip(null)}
           >
             <i className="adot" aria-hidden="true" />
-            {a.name}
             {nxt && (
               <span className="anx" aria-hidden="true">
                 <IconArrowRight />
               </span>
             )}
+            {a.name}
             <span className="ubars">
               {barRows(a).map((r) => (
                 <span className="ubr" key={r.l}>
