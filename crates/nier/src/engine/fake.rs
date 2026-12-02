@@ -9,6 +9,7 @@ struct FakeWorker {
     rx: Option<mpsc::Receiver<EngineEvent>>,
     sent: Vec<String>,
     started_with: WorkerSpec,
+    pressed: Vec<Key>,
 }
 
 #[derive(Default)]
@@ -43,6 +44,10 @@ impl FakeEngine {
 
     pub fn sent(&self, name: &str) -> Vec<String> {
         self.workers.lock().unwrap().get(name).map(|w| w.sent.clone()).unwrap_or_default()
+    }
+
+    pub fn pressed(&self, name: &str) -> Vec<Key> {
+        self.workers.lock().unwrap().get(name).map(|w| w.pressed.clone()).unwrap_or_default()
     }
 
     pub fn spec(&self, name: &str) -> Option<WorkerSpec> {
@@ -93,7 +98,7 @@ impl Engine for FakeEngine {
         let (tx, rx) = mpsc::channel(256);
         let name = spec.name.clone();
         let bootstrap = spec.bootstrap.clone();
-        self.workers.lock().unwrap().insert(name.clone(), FakeWorker { alive: true, tx, rx: Some(rx), sent: Vec::new(), started_with: spec });
+        self.workers.lock().unwrap().insert(name.clone(), FakeWorker { alive: true, tx, rx: Some(rx), sent: Vec::new(), started_with: spec, pressed: Vec::new() });
         if let Some(text) = bootstrap {
             self.workers.lock().unwrap().get_mut(&name).unwrap().sent.push(text.clone());
             self.reply(&name, &text);
@@ -138,8 +143,11 @@ impl Engine for FakeEngine {
         std::fs::write(path, "handoff: fake conversation state\n").map_err(|e| EngineError::Failed(e.to_string()))
     }
 
-    async fn interrupt(&self, handle: &WorkerHandle) -> EngineResult<()> {
-        self.workers.lock().unwrap().get(&handle.name).map(|_| ()).ok_or_else(|| EngineError::NoWorker(handle.name.clone()))
+    async fn press(&self, handle: &WorkerHandle, key: Key) -> EngineResult<()> {
+        let mut workers = self.workers.lock().unwrap();
+        let w = workers.get_mut(&handle.name).ok_or_else(|| EngineError::NoWorker(handle.name.clone()))?;
+        w.pressed.push(key);
+        Ok(())
     }
 
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {

@@ -254,3 +254,17 @@ mod pi {
         assert!(tmux.sessions().is_empty());
     }
 }
+
+#[tokio::test]
+async fn ctrl_b_is_sent_as_tmux_c_b() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
+    let sp = spec(dir.path(), None);
+    transcript_soon(dir.path(), &sp);
+    let handle = engine.start(sp).await.unwrap();
+    engine.press(&handle, nier::engine::Key::CtrlB).await.unwrap();
+    let keys: Vec<Vec<String>> = tmux.calls().into_iter().filter(|c| c.args[0] == "send-keys").map(|c| c.args).collect();
+    assert_eq!(keys.len(), nier::engine::claude_code::adapter::CTRL_B_PRESSES);
+    assert!(keys.iter().all(|k| k[3] == "C-b"));
+}

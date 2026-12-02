@@ -40,8 +40,8 @@ impl Engine for MultiEngine {
         self.route(&handle.name).request_handoff(handle, path).await
     }
 
-    async fn interrupt(&self, handle: &WorkerHandle) -> EngineResult<()> {
-        self.route(&handle.name).interrupt(handle).await
+    async fn press(&self, handle: &WorkerHandle, key: Key) -> EngineResult<()> {
+        self.route(&handle.name).press(handle, key).await
     }
 
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {

@@ -2,7 +2,7 @@ pub mod transcript;
 
 use crate::engine::claude_code::tmux::{self, TmuxRunner};
 use crate::engine::claude_code::transcript::Tailer;
-use crate::engine::{Engine, EngineError, EngineEvent, EngineEventKind, EngineResult, WorkerHandle, WorkerSpec, handoff_prompt};
+use crate::engine::{Engine, EngineError, EngineEvent, EngineEventKind, EngineResult, Key, WorkerHandle, WorkerSpec, handoff_prompt};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -245,10 +245,15 @@ impl Engine for PiEngine {
         Err(EngineError::HandoffMissing)
     }
 
-    async fn interrupt(&self, h: &WorkerHandle) -> EngineResult<()> {
+    async fn press(&self, h: &WorkerHandle, key: Key) -> EngineResult<()> {
         self.rt(h)?;
-        self.run(tmux::press(&h.name, "Escape"), None).await?;
-        Ok(())
+        match key {
+            Key::Escape => {
+                self.run(tmux::press(&h.name, "Escape"), None).await?;
+                Ok(())
+            }
+            Key::CtrlB => Err(EngineError::Failed("pi has no background commands".into())),
+        }
     }
 
     async fn stop(&self, h: &WorkerHandle) -> EngineResult<()> {

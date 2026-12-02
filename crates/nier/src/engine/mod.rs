@@ -48,6 +48,12 @@ pub struct WorkerSpec {
     pub extra_dirs: Vec<PathBuf>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Escape,
+    CtrlB,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkerHandle {
     pub name: String,
@@ -93,7 +99,10 @@ pub trait Engine: Send + Sync {
     async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()>;
     async fn events(&self, handle: &WorkerHandle) -> EngineResult<mpsc::Receiver<EngineEvent>>;
     async fn request_handoff(&self, handle: &WorkerHandle, path: &Path) -> EngineResult<()>;
-    async fn interrupt(&self, handle: &WorkerHandle) -> EngineResult<()>;
+    async fn press(&self, handle: &WorkerHandle, key: Key) -> EngineResult<()>;
+    async fn interrupt(&self, handle: &WorkerHandle) -> EngineResult<()> {
+        self.press(handle, Key::Escape).await
+    }
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()>;
     async fn alive(&self, handle: &WorkerHandle) -> bool;
     async fn session_id(&self, handle: &WorkerHandle) -> Option<String>;

@@ -1,6 +1,6 @@
 use super::tmux::{self, TmuxRunner};
 use super::transcript::{Tailer, project_dir};
-use crate::engine::{Engine, EngineError, EngineEvent, EngineEventKind, EngineResult, WorkerHandle, WorkerSpec, handoff_prompt};
+use crate::engine::{Engine, EngineError, EngineEvent, EngineEventKind, EngineResult, Key, WorkerHandle, WorkerSpec, handoff_prompt};
 use async_trait::async_trait;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
+
+pub const CTRL_B_PRESSES: usize = 1;
 
 #[derive(Clone, Debug)]
 pub struct AdapterConfig {
@@ -247,9 +249,18 @@ impl Engine for ClaudeCodeEngine {
         Err(EngineError::HandoffMissing)
     }
 
-    async fn interrupt(&self, handle: &WorkerHandle) -> EngineResult<()> {
+    async fn press(&self, handle: &WorkerHandle, key: Key) -> EngineResult<()> {
         self.rt(handle)?;
-        self.tmux(tmux::press(&handle.name, "Escape"), None).await?;
+        match key {
+            Key::Escape => {
+                self.tmux(tmux::press(&handle.name, "Escape"), None).await?;
+            }
+            Key::CtrlB => {
+                for _ in 0..CTRL_B_PRESSES {
+                    self.tmux(tmux::press(&handle.name, "C-b"), None).await?;
+                }
+            }
+        }
         Ok(())
     }
 
