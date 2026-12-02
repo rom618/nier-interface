@@ -46,6 +46,8 @@ pub struct Status {
     pub context_tokens: i64,
     pub last_warm: i64,
     pub turn: crate::services::activity::TurnState,
+    pub skills: Vec<(String, String)>,
+    pub compacting_since: Option<i64>,
 }
 
 pub struct Running {
@@ -75,6 +77,8 @@ impl Running {
                 context_tokens: 0,
                 last_warm: 0,
                 turn: Default::default(),
+                skills: Vec::new(),
+                compacting_since: None,
             }),
         })
     }
@@ -336,6 +340,8 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
             s.fg_bash.remove(tool_use_id);
             s.turn.tool_result(tool_use_id, content);
         }
+        EngineEventKind::Skills { list } => s.skills = list.clone(),
+        EngineEventKind::Compacted => s.compacting_since = None,
         EngineEventKind::Usage { input, cache_write, cache_read, output, .. } => {
             s.context_tokens = input + cache_write + cache_read;
             s.turn.tokens += output;
@@ -359,6 +365,8 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
             bugs::report(state, BugKind::TranscriptUnreadable, None, message).await;
             None
         }
+        EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd => None,
+        EngineEventKind::Compacted => Some(Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "compact", "text": "Conversation compacted"}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::HarnessText { text } => Some(Append { thread_id, kind: "harness", role: "system", body: json!({"text": text}), internal: true, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
             Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: observed.internal, source_uuid: uuid, ts: event.ts })

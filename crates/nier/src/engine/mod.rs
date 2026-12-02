@@ -67,6 +67,9 @@ pub enum EngineEventKind {
     ToolCall { id: String, name: String, input: Value },
     ToolResult { tool_use_id: String, content: String, is_error: bool },
     Usage { model: String, input: i64, cache_write: i64, cache_read: i64, output: i64, message_id: String },
+    Compacted,
+    TurnEnd,
+    Skills { list: Vec<(String, String)> },
     Unknown { kind: String },
     Unreadable { message: String },
 }

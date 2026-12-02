@@ -62,7 +62,11 @@ pub fn parse_timestamp_ms(s: &str) -> Option<i64> {
 
 pub fn is_harness_text(text: &str) -> bool {
     let t = text.trim();
-    t.starts_with("<task-notification>") || (t.starts_with("<system-reminder>") && t.ends_with("</system-reminder>"))
+    t.starts_with("<task-notification>")
+        || t.starts_with("<command-name>")
+        || t.starts_with("<local-command-stdout>")
+        || t.starts_with("<local-command-caveat>")
+        || (t.starts_with("<system-reminder>") && t.ends_with("</system-reminder>"))
 }
 
 fn user_event(uuid: Option<&str>, text: &str, task_origin: bool) -> EngineEvent {
@@ -92,6 +96,43 @@ fn queued_command(v: &Value, uuid: Option<&str>) -> Vec<EngineEvent> {
         return Vec::new();
     }
     vec![user_event(uuid, &text, origin == "task-notification")]
+}
+
+fn system_event(v: &Value, uuid: Option<&str>) -> Vec<EngineEvent> {
+    match v.get("subtype").and_then(Value::as_str) {
+        Some("compact_boundary") => vec![EngineEvent::new(uuid.map(str::to_string), EngineEventKind::Compacted)],
+        Some("turn_duration") => vec![EngineEvent::new(None, EngineEventKind::TurnEnd)],
+        _ => Vec::new(),
+    }
+}
+
+pub fn parse_skill_lines(content: &str) -> Vec<(String, String)> {
+    content
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("- ")?;
+            let (name, desc) = rest.split_once(':').map(|(n, d)| (n.trim(), d.trim())).unwrap_or((rest.trim(), ""));
+            let valid = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'));
+            valid.then(|| (name.to_string(), desc.to_string()))
+        })
+        .collect()
+}
+
+fn skill_listing(v: &Value) -> Vec<EngineEvent> {
+    let Some(att) = v.get("attachment") else { return Vec::new() };
+    if att.get("type").and_then(Value::as_str) != Some("skill_listing") {
+        return Vec::new();
+    }
+    let mut list = att.get("content").and_then(Value::as_str).map(parse_skill_lines).unwrap_or_default();
+    if list.is_empty()
+        && let Some(names) = att.get("names").and_then(Value::as_array)
+    {
+        list = names.iter().filter_map(Value::as_str).map(|n| (n.to_string(), String::new())).collect();
+    }
+    if list.is_empty() {
+        return Vec::new();
+    }
+    vec![EngineEvent::new(None, EngineEventKind::Skills { list })]
 }
 
 fn flatten_content(v: &Value) -> String {
@@ -124,8 +165,16 @@ impl Parser {
         let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
         let uuid = v.get("uuid").and_then(Value::as_str).map(str::to_string);
         let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_timestamp_ms);
+        if kind == "system" {
+            let mut events = system_event(&v, uuid.as_deref());
+            for e in &mut events {
+                e.ts = ts;
+            }
+            return events;
+        }
         if kind == "attachment" {
             let mut events = queued_command(&v, uuid.as_deref());
+            events.extend(skill_listing(&v));
             for e in &mut events {
                 e.ts = ts;
             }
@@ -296,6 +345,41 @@ mod tests {
 
     fn kinds(events: &[EngineEvent]) -> Vec<&EngineEventKind> {
         events.iter().map(|e| &e.kind).collect()
+    }
+
+    #[test]
+    fn compact_boundary_is_compacted() {
+        let mut p = Parser::new();
+        let e = p.parse_line(&json!({"type": "system", "subtype": "compact_boundary", "uuid": "c1", "timestamp": "2026-12-02T12:04:55.248Z", "content": "Conversation compacted"}).to_string());
+        assert_eq!(kinds(&e), vec![&EngineEventKind::Compacted]);
+        assert_eq!(e[0].uuid.as_deref(), Some("c1"));
+        let summary = p.parse_line(&json!({"type": "user", "uuid": "c2", "isCompactSummary": true, "message": {"content": "This session is being continued"}}).to_string());
+        assert!(summary.is_empty());
+        for text in ["<command-name>/compact</command-name>\n <command-message>compact</command-message>", "<local-command-stdout>Compacted</local-command-stdout>", "<local-command-caveat>The command below</local-command-caveat>"] {
+            let e = p.parse_line(&json!({"type": "user", "uuid": "c3", "message": {"content": text}}).to_string());
+            assert!(matches!(e[0].kind, EngineEventKind::HarnessText { .. }), "{text}");
+        }
+    }
+
+    #[test]
+    fn turn_duration_is_turn_end() {
+        let mut p = Parser::new();
+        let e = p.parse_line(&json!({"type": "system", "subtype": "turn_duration", "uuid": "t1", "durationMs": 2123}).to_string());
+        assert_eq!(kinds(&e), vec![&EngineEventKind::TurnEnd]);
+        assert!(p.parse_line(&json!({"type": "system", "subtype": "stop_hook_summary", "uuid": "t2"}).to_string()).is_empty());
+    }
+
+    #[test]
+    fn skill_listing_gives_names() {
+        let mut p = Parser::new();
+        let content = "- burn: Sets up unattended work. Use when asked.\n- config: Change device config\n  continued line\n- odd name: skipped\n- bare";
+        let e = p.parse_line(&json!({"type": "attachment", "uuid": "s1", "attachment": {"type": "skill_listing", "content": content, "names": ["x"]}}).to_string());
+        assert_eq!(
+            kinds(&e),
+            vec![&EngineEventKind::Skills { list: vec![("burn".into(), "Sets up unattended work. Use when asked.".into()), ("config".into(), "Change device config".into()), ("bare".into(), String::new())] }]
+        );
+        let e = p.parse_line(&json!({"type": "attachment", "uuid": "s2", "attachment": {"type": "skill_listing", "names": ["a", "b"]}}).to_string());
+        assert_eq!(kinds(&e), vec![&EngineEventKind::Skills { list: vec![("a".into(), String::new()), ("b".into(), String::new())] }]);
     }
 
     #[test]
