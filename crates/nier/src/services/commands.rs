@@ -17,6 +17,8 @@ pub const NATIVE: &[(&str, &str, bool)] = &[
     ("context", "Show how full the context is", true),
     ("permissions", "Set the permission mode: default, accept edits, plan, auto", true),
     ("btw", "Ask a side question without adding it to the conversation", true),
+    ("model", "Choose the model: opus, sonnet, haiku, fable, default", true),
+    ("effort", "Choose the effort: low, medium, high, xhigh, max, default", true),
 ];
 
 pub const BLOCKED: &[&str] = &[
@@ -45,8 +47,6 @@ pub const BLOCKED: &[&str] = &[
     "quit",
     "bashes",
     "todos",
-    "model",
-    "effort",
 ];
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -112,7 +112,7 @@ async fn status_note(state: &AppState, thread_id: i64) -> ServiceResult<String> 
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
     let model = topic.model.clone().unwrap_or_else(|| state.config.default_model.clone());
-    let effort = Some(state.config.default_effort.clone()).filter(|e| !e.is_empty()).unwrap_or_else(|| "default".into());
+    let effort = topic.effort.clone().or_else(|| Some(state.config.default_effort.clone())).filter(|e| !e.is_empty()).unwrap_or_else(|| "default".into());
     let (context, session) = match state.workers.get(thread_id) {
         Some(r) => {
             let s = r.status.lock().unwrap();
