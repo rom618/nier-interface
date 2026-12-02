@@ -18,6 +18,7 @@ fn config(dir: &std::path::Path) -> AdapterConfig {
 
 fn spec(dir: &std::path::Path, bootstrap: Option<&str>) -> WorkerSpec {
     WorkerSpec {
+        effort: None,
         name: "nier-7".into(),
         cwd: dir.join("cwd"),
         model: "haiku".into(),

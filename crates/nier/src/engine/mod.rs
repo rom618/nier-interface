@@ -40,6 +40,7 @@ pub struct WorkerSpec {
     pub name: String,
     pub cwd: PathBuf,
     pub model: String,
+    pub effort: Option<String>,
     pub perm_mode: String,
     pub env: Vec<(String, String)>,
     pub settings_dir: PathBuf,

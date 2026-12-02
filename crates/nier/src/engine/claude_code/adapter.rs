@@ -76,6 +76,10 @@ pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, m
         "--permission-mode".into(),
         spec.perm_mode.clone(),
     ];
+    if let Some(e) = &spec.effort {
+        command.push("--effort".into());
+        command.push(e.clone());
+    }
     for dir in &spec.extra_dirs {
         command.push("--add-dir".into());
         command.push(dir.to_string_lossy().into_owned());
@@ -286,7 +290,7 @@ mod tests {
     use super::*;
 
     fn spec(extra: Vec<PathBuf>) -> WorkerSpec {
-        WorkerSpec { name: "nier-1".into(), cwd: "/t/topic".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/t/w".into(), bootstrap: None, extra_dirs: extra }
+        WorkerSpec { effort: None, name: "nier-1".into(), cwd: "/t/topic".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/t/w".into(), bootstrap: None, extra_dirs: extra }
     }
 
     fn cfg() -> AdapterConfig {

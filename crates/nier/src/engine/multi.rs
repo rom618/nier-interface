@@ -80,7 +80,7 @@ mod tests {
     async fn names_route_to_the_right_engine() {
         let (a, b) = (Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()));
         let multi = MultiEngine::new(a.clone(), b.clone());
-        let spec = |name: &str| WorkerSpec { name: name.into(), cwd: "/tmp".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/tmp/w".into(), bootstrap: None, extra_dirs: vec![] };
+        let spec = |name: &str| WorkerSpec { effort: None, name: name.into(), cwd: "/tmp".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/tmp/w".into(), bootstrap: None, extra_dirs: vec![] };
         multi.start(spec("nier-1")).await.unwrap();
         multi.start(spec("nier-pi-2")).await.unwrap();
         assert_eq!(a.names(), vec!["nier-1".to_string()]);
