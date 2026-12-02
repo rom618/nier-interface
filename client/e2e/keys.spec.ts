@@ -33,6 +33,17 @@ test.describe("keyboard", () => {
     await expect(page.locator("#crumb .area").first()).toHaveText("camille");
   });
 
+  test("UC-slots-4: Alt+digit switches while typing in the box", async ({ page }) => {
+    await start(page);
+    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator("#msgbox").click();
+    await page.keyboard.type("draft");
+    await page.keyboard.press("Alt+Digit3");
+    await expect(page.locator("#crumb .area").first()).toHaveText("nier");
+    await page.locator('.slot[data-topic="camille"]').click();
+    await expect(page.locator("#msgbox")).toHaveValue("draft");
+  });
+
   test("UC-slots-2: the key of an empty slot opens the switcher to choose what goes there", async ({ page }) => {
     await start(page);
     await page.locator('.slot[data-topic="camille"]').click();

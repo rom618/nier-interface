@@ -4,8 +4,10 @@ import { Modal } from "./Primitives";
 const NIER: [string, string][] = [
   ["1 - 0", "Jump to slot 1-10 (0 is slot 10), outside the composer"],
   ["Shift 1 - 0", "Jump to slot 11-20. An empty slot opens the topic switcher to choose what goes there"],
-  ["Alt 1 - 0", "Move the open topic to slot 1-10 (swaps with the topic there) and pin it"],
+  ["Alt 1 - 0", "Jump to slot 1-10 from anywhere, also while typing or with a window open"],
   ["Alt Shift 1 - 0", "The same for slots 11-20"],
+  ["Ctrl 1 - 0", "Move the open topic to slot 1-10 (swaps with the topic there) and pin it"],
+  ["Ctrl Shift 1 - 0", "The same for slots 11-20"],
   ["Up Down", "In a question: move between choices"],
   ["Space, Enter", "In a question: select the choice (nothing is sent yet)"],
   ["Left Right, Tab", "In a question: previous or next question, then Review"],
