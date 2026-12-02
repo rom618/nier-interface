@@ -2,7 +2,7 @@ import { chooseModelEffort, runNierCommand, setModal, toggleMeta } from "../stor
 import { useCurrent } from "../store/selectors";
 import { useStore } from "../store/store";
 import { tok } from "../logic/format";
-import { EFFORTS, MODELS, cacheLine, chipView, modelMatches, pctLevel } from "../logic/meta";
+import { EFFORTS, MODELS, OLDER_MODELS, cacheLine, chipView, modelLabel, modelMatches, pctLevel } from "../logic/meta";
 import { Btn, Chip, Modal, useNow } from "./Primitives";
 
 export function MetaChip() {
@@ -12,13 +12,16 @@ export function MetaChip() {
   if (!cur || !view) return null;
   const level = view.pct === null ? "ok" : pctLevel(view.pct);
   return (
-    <button id="metaChip" className={`metachip ${level}`} title="Model, effort, context (Alt P)" onClick={toggleMeta}>
-      <span className="mm">{view.model}</span> <span className="me">{view.effort}</span>
+    <button id="metaChip" className={`metachip ${level}`} title="Model, effort, context (Alt P)" aria-label={`${view.model}, ${view.effort} effort${view.pct !== null ? `, context ${view.pct}%` : ""}`} onClick={toggleMeta}>
+      <span className="mm">{view.model}</span>
+      {view.effort && <span className="me">{view.effort}</span>}
       {view.pct !== null && (
-        <>
-          {" "}
+        <span className="mctx" aria-hidden="true">
+          <span className={`ub${level === "high" ? " warn" : ""}`}>
+            <i style={{ width: `${Math.min(100, view.pct)}%` }} />
+          </span>
           <span className="mp">{view.pct}%</span>
-        </>
+        </span>
       )}
     </button>
   );
@@ -40,10 +43,23 @@ export function MetaMenu() {
           <h3>Model</h3>
           <div className="mrad" role="radiogroup" aria-label="Model">
             {[null, ...MODELS].map((m) => (
-              <Chip key={m ?? "default"} role="radio" aria-checked={modelMatches(meta, topic.model, m)} pressed={modelMatches(meta, topic.model, m)} data-model={m ?? "default"} onClick={() => void chooseModelEffort({ model: m })}>
-                {m ?? "default"}
+              <Chip key={m ?? "default"} role="radio" aria-checked={modelMatches(topic.model, m)} pressed={modelMatches(topic.model, m)} data-model={m ?? "default"} onClick={() => void chooseModelEffort({ model: m })}>
+                {m === null ? `Default (${modelLabel(topic.model_effective && !topic.model ? topic.model_effective : "opus")})` : modelLabel(m)}
               </Chip>
             ))}
+          </div>
+          <h3>Older models</h3>
+          <div className="mrad" role="radiogroup" aria-label="Older models">
+            {OLDER_MODELS.map((m) => (
+              <Chip key={m} role="radio" aria-checked={modelMatches(topic.model, m)} pressed={modelMatches(topic.model, m)} data-model={m} onClick={() => void chooseModelEffort({ model: m })}>
+                {modelLabel(m)}
+              </Chip>
+            ))}
+            {topic.model && !MODELS.includes(topic.model) && !OLDER_MODELS.includes(topic.model) && (
+              <Chip role="radio" aria-checked pressed data-model={topic.model}>
+                {modelLabel(topic.model)}
+              </Chip>
+            )}
           </div>
           <h3>Effort</h3>
           <div className="seg" role="radiogroup" aria-label="Effort">

@@ -389,7 +389,7 @@ test.describe("composer", () => {
     await start(page);
     await openTopic(page, "camille");
     const chip = page.locator("#metaChip");
-    await expect(chip).toHaveText("opus medium 34%");
+    await expect(chip).toHaveText("Opus 4.7medium34%");
     await chip.click();
     await expect(page.locator("#meta")).toBeVisible();
     await expect(page.locator("#metaCtx")).toContainText("68.0k / 200.0k tokens, 34%");
@@ -397,11 +397,15 @@ test.describe("composer", () => {
     const req = page.waitForRequest((r) => /\/api\/topics\/\d+\/model$/.test(r.url()) && r.method() === "POST");
     await page.locator('#meta [data-effort="high"]').click();
     expect((await req).postDataJSON()).toEqual({ effort: "high" });
-    await expect(chip).toHaveText("opus high 34%");
+    await expect(chip).toHaveText("Opus 4.7high34%");
     await expect(page.locator('#meta [data-effort="high"]')).toHaveAttribute("aria-checked", "true");
     await page.locator('#meta [data-model="sonnet"]').click();
-    await expect(chip).toHaveText("sonnet high 34%");
+    await expect(chip).toHaveText("Sonnet 4.7high34%");
     await expect(page.locator("#metaNote")).toHaveCount(0);
+    const older = page.waitForRequest((r) => /\/api\/topics\/\d+\/model$/.test(r.url()) && r.method() === "POST");
+    await page.locator('#meta [data-model="claude-opus-4-8"]').click();
+    expect((await older).postDataJSON()).toEqual({ model: "claude-opus-4-8" });
+    await expect(page.locator('#meta [data-model="claude-opus-4-8"]')).toHaveAttribute("aria-checked", "true");
   });
 
   test("UC-model-3: the context percentage turns amber at 80 or more and the menu runs Compact", async ({ page }) => {
@@ -410,7 +414,7 @@ test.describe("composer", () => {
     const chip = page.locator("#metaChip");
     await expect(chip).not.toHaveClass(/high/);
     await post(page, "/dev/meta", { thread_id: 9, meta: { ctx_pct: 85, ctx_used: 170000 } });
-    await expect(chip).toHaveText("opus medium 85%");
+    await expect(chip).toHaveText("Opus 4.7medium85%");
     await expect(chip).toHaveClass(/high/);
     await chip.click();
     await page.locator("#meta .btn", { hasText: "Compact" }).click();
@@ -447,7 +451,7 @@ test.describe("composer", () => {
     await start(page);
     await openTopic(page, "camille");
     await sendMessage(page, "/effort high");
-    await expect(page.locator("#metaChip")).toHaveText("opus high 34%");
+    await expect(page.locator("#metaChip")).toHaveText("Opus 4.7high34%");
     await expect(page.locator("#meta")).toHaveCount(0);
   });
 

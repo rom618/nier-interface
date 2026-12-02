@@ -590,7 +590,13 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .md ul{margin:0 0 var(--space-2);padding-left:var(--space-5)}
 .md pre{background:var(--surface-2);border-radius:var(--radius-s);padding:var(--space-2) var(--space-3);overflow:auto;font-size:var(--text-s)}
 .mbox.info{max-height:84dvh}
-.cmeta .metachip{font-variant-numeric:tabular-nums}
+.cmeta .metachip{font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;gap:var(--space-2)}
+.metachip .mm{color:var(--text);font-weight:600}
+.metachip .me{color:var(--text-muted);font-size:0.75rem;padding:1px var(--space-2);border:1px solid var(--border);border-radius:999px}
+.metachip .mctx{display:inline-flex;align-items:center;gap:var(--space-1)}
+.metachip .mctx .ub{width:44px}
+.metachip .mp{color:var(--text-muted);min-width:3ch;text-align:right}
+.ub.warn i{background:var(--attn)}
 .cmeta .metachip.high .mp{color:var(--attn);font-weight:600}
 .metam{padding:var(--space-4) var(--space-5) var(--space-5);display:flex;flex-direction:column;gap:var(--space-3);overflow:auto}
 .metam h3{margin:0;font-size:var(--text-s);font-weight:600;color:var(--text-muted)}
