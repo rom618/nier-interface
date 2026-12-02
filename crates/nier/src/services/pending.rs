@@ -335,7 +335,14 @@ pub fn always_label(payload: &Value) -> String {
         return clip_label(&format!("Allow always: {}", rules.join(", ")));
     }
     let suggested = payload.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default();
+    let dirs: Vec<&str> = suggested
+        .iter()
+        .filter(|s| s.get("type").and_then(Value::as_str) == Some("addDirectories"))
+        .flat_map(|s| s.get("directories").and_then(Value::as_array).into_iter().flatten())
+        .filter_map(Value::as_str)
+        .collect();
     match suggested.iter().find(|s| s.get("type").and_then(Value::as_str) == Some("setMode")).and_then(|s| s.get("mode").and_then(Value::as_str)) {
+        Some("acceptEdits") if !dirs.is_empty() => clip_label(&format!("Allow always: edits in {} for this session", dirs.join(", "))),
         Some("acceptEdits") => "Allow always: edits for this session".into(),
         Some(mode) => clip_label(&format!("Allow always: mode {mode} for this session")),
         None => "Allow always: no rule to remember, same as Allow".into(),

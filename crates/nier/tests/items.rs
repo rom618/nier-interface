@@ -218,6 +218,8 @@ async fn allow_always_label_names_the_rule() {
     assert_eq!(always_label(&item), "Allow always: Bash(git status:*)");
     let item = open_permission(&env, thread, json!({"tool_name": "Edit", "tool_input": {"file_path": "/a"}, "permission_suggestions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]})).await;
     assert_eq!(always_label(&item), "Allow always: edits for this session");
+    let item = open_permission(&env, thread, json!({"tool_name": "Bash", "tool_input": {"command": "mkdir /tmp/x"}, "permission_suggestions": [{"type": "addDirectories", "directories": ["/tmp"], "destination": "session"}, {"type": "setMode", "mode": "acceptEdits", "destination": "session"}]})).await;
+    assert_eq!(always_label(&item), "Allow always: edits in /tmp for this session");
     let item = open_permission(&env, thread, json!({"tool_name": "Bash", "tool_input": {"command": "make test"}})).await;
     assert_eq!(always_label(&item), "Allow always: Bash(make test)");
     let ids: Vec<_> = item["choices"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
