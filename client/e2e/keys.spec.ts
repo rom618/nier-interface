@@ -139,7 +139,7 @@ test.describe("keyboard", () => {
   test("Esc interrupts a working agent and Ctrl O shows details", async ({ page }) => {
     await start(page);
     await post(page, "/dev/start-turn", {});
-    await page.keyboard.press("3");
+    await page.keyboard.press("Alt+3");
     await expect(page.locator("#act .av")).toBeVisible();
     await expect(page.locator(".tcl li").first()).toBeVisible();
     await page.keyboard.press("Control+o");

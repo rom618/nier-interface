@@ -73,6 +73,16 @@ test.describe("blocking prompt", () => {
     await expect(page.locator("#prompt .ptab", { hasText: "Question" })).toHaveCount(0);
   });
 
+  test("a number key picks that option of the open question and goes on, like Claude Code", async ({ page, isMobile }) => {
+    test.skip(!!isMobile, "keyboard flow");
+    await start(page);
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.keyboard.press("2");
+    await expect(page.locator("#prompt .ptab.on")).toHaveText("Permission");
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.getByRole("radio", { name: "02:00, as before" })).toHaveAttribute("aria-checked", "true");
+  });
+
   test("a non-blocking pick waits in the outbox and goes with the next message", async ({ page }) => {
     await start(page);
     const row = page.locator("#laterChip");
