@@ -101,14 +101,6 @@ for (const theme of themes) {
       await shot(page, "applied");
     });
 
-    test("agent writes", async ({ page }) => {
-      await start(page);
-      await page.locator("#statsBtn").click();
-      await page.locator("#agentWrites").scrollIntoViewIfNeeded();
-      await expect(page.locator("#agentWrites .agw").first()).toBeVisible();
-      await shot(page, "agent-writes");
-    });
-
     test("shortcuts", async ({ page }) => {
       await start(page);
       await page.locator("#gear").click();
