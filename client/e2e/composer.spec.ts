@@ -53,7 +53,8 @@ test.describe("composer", () => {
     test.skip(isMobile, "the rail is a bottom sheet on the phone");
     await start(page);
     await openTopic(page, "camille");
-    if ((await page.locator("#rail").count()) === 0) await page.locator("#todoBtn").click();
+    await page.locator("#todoBtn").click();
+    await expect(page.locator("#v-chat")).toHaveAttribute("data-rail", "open");
     const rb = page.locator("#rb");
     await rb.evaluate((el) => {
       el.scrollTop = el.scrollHeight;

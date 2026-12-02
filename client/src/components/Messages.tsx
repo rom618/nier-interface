@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Activity, ConversationEvent } from "../api/types";
 import { groupEvents, visibleTools, waitingKeys } from "../logic/events";
 import { fmt, tok } from "../logic/format";
-import { interrupt } from "../store/actions";
-import { currentTopicId } from "../store/selectors";
+import { interrupt, openAgents } from "../store/actions";
+import { currentTopicId, useCurrentAgents } from "../store/selectors";
 import { useStore } from "../store/store";
 import { Blocks } from "./Blocks";
 import { History } from "./History";
@@ -52,6 +52,21 @@ export function ActivityBlock({ activity, now }: { activity: Activity; now: numb
   );
 }
 
+export function BackgroundLine() {
+  const agents = useCurrentAgents();
+  const running = agents.filter((a) => a.state === "running");
+  if (!running.length) return null;
+  const shells = running.filter((a) => a.kind === "shell").length;
+  const label = shells === running.length ? (shells === 1 ? "1 task in background" : `${shells} tasks in background`) : running.length === 1 ? "1 running in background" : `${running.length} running in background`;
+  return (
+    <button className="bgline" id="bgLine" onClick={() => openAgents()}>
+      <i className="spin" />
+      <span className="bgl">{label}</span>
+      <span className="bgd">{running.map((a) => a.desc).join(", ")}</span>
+    </button>
+  );
+}
+
 export function Messages({ thread, events, activity, now }: { thread: number; events: ConversationEvent[]; activity: Activity | null; now: number }) {
   const blocks = useMemo(() => groupEvents(events, Date.now()), [events]);
   const waiting = useMemo(() => waitingKeys(blocks, activity?.running ? activity.queued : 0), [blocks, activity?.running, activity?.queued]);
@@ -89,6 +104,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
         <History thread={thread} />
         <Blocks blocks={blocks} detail={detail} waiting={waiting} threadId={thread} />
         {activity?.running && <ActivityBlock activity={activity} now={now} />}
+        <BackgroundLine />
         <HeldList thread={thread} />
         <RouteCards topic={topicId} />
         <TaskList thread={thread} running={!!activity?.running} />

@@ -117,7 +117,7 @@ export async function init() {
     usageTimer = setInterval(pollUsage, 60000);
     api.getStats().then((stats) => set({ stats })).catch(() => undefined);
     const first = pickStart(topics, getState().slots);
-    set({ loaded: true, loadError: null, rail: !window.matchMedia("(max-width:767px)").matches });
+    set({ loaded: true, loadError: null, rail: false });
     if (first !== null) await openThread(first);
   } catch (e) {
     set({ loaded: true, loadError: fail(e) });

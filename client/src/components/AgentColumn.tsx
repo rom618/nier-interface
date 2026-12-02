@@ -54,8 +54,25 @@ function AgentRow({ a, now }: { a: SubAgent; now: number }) {
   );
 }
 
-function ordered(agents: SubAgent[]) {
-  return agents.filter((a) => a.state === "running").concat(agents.filter((a) => a.state !== "running"));
+function AgentList({ agents, now }: { agents: SubAgent[]; now: number }) {
+  const running = agents.filter((a) => a.state === "running");
+  const done = agents.filter((a) => a.state !== "running");
+  return (
+    <>
+      {running.map((a) => (
+        <AgentRow key={a.id} a={a} now={now} />
+      ))}
+      {!running.length && <div className="swg">Nothing running</div>}
+      {done.length > 0 && (
+        <details className="agdone">
+          <summary>Finished ({done.length})</summary>
+          {done.map((a) => (
+            <AgentRow key={a.id} a={a} now={now} />
+          ))}
+        </details>
+      )}
+    </>
+  );
 }
 
 export function AgentColumn() {
@@ -90,9 +107,9 @@ export function AgentColumn() {
           {tab === "files" ? (
             cur && <FilesPanel topic={cur.topic.id} />
           ) : agents.length ? (
-            ordered(agents).map((a) => <AgentRow key={a.id} a={a} now={now} />)
+            <AgentList agents={agents} now={now} />
           ) : (
-            <div className="swg">No sub-agents</div>
+            <div className="swg">No sub-agents or background tasks</div>
           )}
         </div>
       </div>
@@ -105,7 +122,7 @@ export function MarginAgents() {
   const now = useNow(1000);
   return (
     <div className="mgL" id="mgL">
-      {agents.length > 0 && ordered(agents).map((a) => <AgentRow key={a.id} a={a} now={now} />)}
+      {agents.length > 0 && <AgentList agents={agents} now={now} />}
     </div>
   );
 }

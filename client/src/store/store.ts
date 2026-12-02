@@ -138,7 +138,7 @@ const initial: State = {
   switcherNeeds: false,
   assignSlot: null,
   rail: false,
-  agMode: "auto",
+  agMode: "closed",
   agPhone: false,
   sideTab: "agents",
   history: {},

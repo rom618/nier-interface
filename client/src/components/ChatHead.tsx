@@ -45,7 +45,6 @@ export function ChatHead() {
       <Chip
         id="agChip"
         pressed={agOpen && sideTab === "agents"}
-        hidden={!(agents.length > 0 || agOpen)}
         onClick={() =>
           set(() => {
             const mobile = window.matchMedia("(max-width:767px)").matches;
@@ -55,7 +54,7 @@ export function ChatHead() {
       >
         {running ? <i className="spin" /> : <IconAgent />}
         <span className="cl">agents</span>
-        <span>{agents.length}</span>
+        <span>{agents.filter((a) => a.state === "running").length}</span>
       </Chip>
       <div className="crumb" id="crumb">
         {ag ? (

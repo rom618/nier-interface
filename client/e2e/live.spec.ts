@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { openTopic, post, start } from "./helpers";
 
 test.describe("live agent", () => {
-  test("a working agent shows live activity and sub-agents, their transcript opens", async ({ page, isMobile }) => {
+  test("a working agent shows live activity and sub-agents, their transcript opens", async ({ page }) => {
     await start(page);
     await post(page, "/dev/start-turn", {});
     await openTopic(page, "nier");
@@ -10,7 +10,7 @@ test.describe("live agent", () => {
     await expect(page.locator("#act .am")).toContainText("tokens");
     await expect(page.locator("#act .btn", { hasText: "Interrupt" })).toBeVisible();
     await expect(page.locator("#agChip")).toBeVisible({ timeout: 8000 });
-    if (isMobile) await page.locator("#agChip").click();
+    await page.locator("#agChip").click();
     const row = page.locator("#agbody .agr").first();
     await expect(row).toBeVisible({ timeout: 8000 });
     await row.click();
@@ -18,6 +18,20 @@ test.describe("live agent", () => {
     await expect(page.locator("#agview .agmeta")).toContainText("Explore");
     await page.locator("#agBack").click();
     await expect(page.locator("#agview")).toHaveCount(0);
+  });
+
+  test("UC-agents-2: background tasks show above the box, the chip counts running ones, finished ones fold", async ({ page }) => {
+    await start(page);
+    await post(page, "/dev/start-turn", {});
+    await openTopic(page, "nier");
+    await expect(page.locator("#bgLine")).toBeVisible({ timeout: 8000 });
+    await expect(page.locator("#bgLine")).toContainText("in background");
+    const running = await page.locator("#bgLine .bgl").textContent();
+    await page.locator("#bgLine").click();
+    await expect(page.locator("#agbody .agr").first()).toBeVisible();
+    const n = Number(running?.match(/\d+/)?.[0] ?? "0");
+    await expect(page.locator("#agChip span").last()).toHaveText(String(n));
+    await expect(page.locator("#agcol .agdone")).not.toHaveAttribute("open", "");
   });
 
   test("a new blocking item in another topic reaches the rail and the slot mark", async ({ page }) => {
@@ -29,7 +43,7 @@ test.describe("live agent", () => {
   test("a non-sudo script runs from the rail and closes with its log, a sudo one says why not", async ({ page, isMobile }) => {
     await start(page);
     await openTopic(page, "camille");
-    if (isMobile) await page.locator("#needChip").click();
+    await page.locator(isMobile ? "#needChip" : "#todoBtn").click();
     const row = page.locator('#rb .ri[data-id="20"]');
     await row.locator(".rr").click();
     await row.getByRole("button", { name: "Run", exact: true }).click();
@@ -48,7 +62,7 @@ test.describe("live agent", () => {
     });
     await start(page);
     await openTopic(page, "camille");
-    if (isMobile) await page.locator("#needChip").click();
+    await page.locator(isMobile ? "#needChip" : "#todoBtn").click();
     const withText = page.locator('#rb .ri[data-id="20"]');
     await withText.locator(".rr").click();
     await withText.getByText("view script").click();
@@ -63,7 +77,7 @@ test.describe("live agent", () => {
   test("UC-todo-script-dismiss: Not now on a script card removes it without running it", async ({ page, isMobile }) => {
     await start(page);
     await openTopic(page, "camille");
-    if (isMobile) await page.locator("#needChip").click();
+    await page.locator(isMobile ? "#needChip" : "#todoBtn").click();
     const row = page.locator('#rb .ri[data-id="20"]');
     await row.locator(".rr").click();
     await row.getByText("Not now").click();
