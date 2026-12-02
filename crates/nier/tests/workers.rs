@@ -548,3 +548,71 @@ async fn a_delivery_message_is_streamed_with_its_state() {
     let flat = serde_json::to_value(StreamMsg::Delivery { thread_id: t, event_id: id, state: "failed".into(), error: Some("x".into()) }).unwrap();
     assert_eq!(flat, json!({"type": "delivery", "thread_id": t, "event_id": id, "state": "failed", "error": "x"}));
 }
+
+async fn failed_message(env: &common::Env) -> (i64, i64) {
+    let t = env.new_thread("job").await;
+    env.engine.set_block_start(true);
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "please do it"}))).await;
+    assert_eq!(s, 200);
+    let id = v["event_id"].as_i64().unwrap();
+    env.wait_delivery(t, id, "failed").await;
+    (t, id)
+}
+
+#[tokio::test]
+async fn failed_delivery_is_marked_and_can_be_retried() {
+    let env = common::env().await;
+    let (t, id) = failed_message(&env).await;
+    let failed = env.wait_delivery(t, id, "failed").await;
+    assert!(failed["body"]["error"].as_str().unwrap().contains("worker did not start"), "{failed}");
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/messages/{id}/retry"), None).await;
+    assert_eq!((s.as_u16(), v), (200, json!({"queued": true})));
+    let again = env.wait_delivery(t, id, "failed").await;
+    assert!(again["body"]["error"].is_string());
+    env.engine.set_block_start(false);
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages/{id}/retry"), None).await;
+    assert_eq!(s, 200);
+    let done = env.wait_delivery(t, id, "delivered").await;
+    assert!(done["body"]["error"].is_null(), "{done}");
+    let events = env.wait_events(t, 2).await;
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1]["body"]["text"], "echo: please do it");
+    assert_eq!(env.engine.sent("nier-3").last().unwrap(), "please do it");
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/messages/{id}/retry"), None).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("only a message that failed can be retried")));
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages/99999/retry"), None).await;
+    assert_eq!(s, 404);
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages/{}/retry", events[1]["id"]), None).await;
+    assert_eq!(s, 404);
+}
+
+#[tokio::test]
+async fn withdraw_hides_a_failed_message() {
+    let env = common::env().await;
+    let (t, id) = failed_message(&env).await;
+    let (s, v) = env.call("DELETE", &format!("/api/threads/{t}/messages/{id}"), None).await;
+    assert_eq!((s.as_u16(), v), (200, json!({"withdrawn": true})));
+    assert!(env.events(t).await.is_empty());
+    let (_, hits) = env.call("GET", "/api/search?q=please", None).await;
+    assert!(hits.as_array().unwrap().is_empty(), "{hits}");
+    let (s, _) = env.call("DELETE", &format!("/api/threads/{t}/messages/{id}"), None).await;
+    assert_eq!(s, 404);
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages/{id}/retry"), None).await;
+    assert_eq!(s, 404);
+    env.engine.set_block_start(false);
+    let (_, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "fine"}))).await;
+    env.wait_delivery(t, v["event_id"].as_i64().unwrap(), "delivered").await;
+    let (s, v) = env.call("DELETE", &format!("/api/threads/{t}/messages/{}", v["event_id"]), None).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("only a message that failed can be withdrawn")));
+}
+
+#[tokio::test]
+async fn a_failed_message_does_not_block_the_next_one_and_is_not_reported_undelivered() {
+    let env = common::env().await;
+    let (t, _) = failed_message(&env).await;
+    env.engine.set_block_start(false);
+    let (_, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "next"}))).await;
+    env.wait_delivery(t, v["event_id"].as_i64().unwrap(), "delivered").await;
+    let report = workers::sweep_once(&env.state, nier::db::now_ms() + 3_600_000).await;
+    assert_eq!(report.undelivered, 0);
+}

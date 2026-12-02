@@ -46,6 +46,18 @@ pub async fn post_message(State(state): State<AppState>, Path(id): Path<i64>, Js
     Ok(Json(MessageOut { event_id: event.id }))
 }
 
+#[utoipa::path(post, path = "/api/threads/{id}/messages/{event_id}/retry", params(("id" = i64, Path), ("event_id" = i64, Path)), responses((status = 200, description = "{queued}"), (status = 404), (status = 409, description = "only a message that failed can be retried")))]
+pub async fn retry_message(State(state): State<AppState>, Path((id, event_id)): Path<(i64, i64)>) -> ServiceResult<Json<serde_json::Value>> {
+    crate::services::delivery::retry(&state, id, event_id).await?;
+    Ok(Json(serde_json::json!({"queued": true})))
+}
+
+#[utoipa::path(delete, path = "/api/threads/{id}/messages/{event_id}", params(("id" = i64, Path), ("event_id" = i64, Path)), responses((status = 200, description = "{withdrawn}"), (status = 404), (status = 409, description = "only a message that failed can be withdrawn")))]
+pub async fn withdraw_message(State(state): State<AppState>, Path((id, event_id)): Path<(i64, i64)>) -> ServiceResult<Json<serde_json::Value>> {
+    crate::services::delivery::withdraw(&state, id, event_id).await?;
+    Ok(Json(serde_json::json!({"withdrawn": true})))
+}
+
 #[derive(Deserialize, ToSchema)]
 pub struct RewindIn {
     pub event_id: i64,

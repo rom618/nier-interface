@@ -1540,6 +1540,54 @@ paths:
         '404': {}
         '409':
           description: thread done or paused
+  /api/threads/{id}/messages/{event_id}:
+    delete:
+      tags:
+      - http::conversation
+      operationId: withdraw_message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: event_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: '{withdrawn}'
+        '404': {}
+        '409':
+          description: only a message that failed can be withdrawn
+  /api/threads/{id}/messages/{event_id}/retry:
+    post:
+      tags:
+      - http::conversation
+      operationId: retry_message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: event_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: '{queued}'
+        '404': {}
+        '409':
+          description: only a message that failed can be retried
   /api/threads/{id}/mode:
     post:
       tags:
