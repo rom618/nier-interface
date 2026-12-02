@@ -54,6 +54,8 @@ const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 let localId = -1;
 let stream: { close(): void } | null = null;
 let streamSeen = false;
+let refreshing: Promise<void> | null = null;
+let refreshBuf: StreamMessage[] | null = null;
 let usageTimer: ReturnType<typeof setInterval> | undefined;
 
 function fail(e: unknown): string {
@@ -130,7 +132,9 @@ function pickStart(topics: Topic[], slots: (number | null)[]): number | null {
   return first ? defaultThread(first, undefined) : null;
 }
 
-export async function refresh() {
+async function runRefresh() {
+  const buf: StreamMessage[] = [];
+  refreshBuf = buf;
   try {
     const topics = await api.listTopics();
     set({ topics });
@@ -140,6 +144,19 @@ export async function refresh() {
     if (cur !== null) await loadThread(cur, true);
   } catch {
     return;
+  } finally {
+    refreshBuf = null;
+    for (const m of buf) handleStream(m);
+  }
+}
+
+export async function refresh() {
+  while (refreshing) await refreshing;
+  refreshing = runRefresh();
+  try {
+    await refreshing;
+  } finally {
+    refreshing = null;
   }
 }
 
@@ -308,6 +325,7 @@ function announceNew(item: Item) {
 }
 
 export function handleStream(m: StreamMessage) {
+  refreshBuf?.push(m);
   switch (m.type) {
     case "event": {
       const ev = adaptEvent(m.data.event);

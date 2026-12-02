@@ -42,10 +42,31 @@ test.describe("conversation", () => {
     await start(page);
     await page.locator("#swBtn").click();
     const row = page.locator(".swr").filter({ has: page.locator('.swopen[data-open="camille"]') });
-    await expect(async () => {
-      await post(page, "/dev/button", { thread_id: 9, verb: "status", text: "Importing volume 3 of 5" });
-      await expect(row).toContainText("Importing volume 3 of 5", { timeout: 1000 });
-    }).toPass({ timeout: 10000 });
+    await post(page, "/dev/button", { thread_id: 9, verb: "status", text: "Importing volume 3 of 5" });
+    await expect(row).toContainText("Importing volume 3 of 5");
+  });
+
+  test("UC-nier-6: a stream line that lands while the first refresh is in flight survives the refresh", async ({ page }) => {
+    let topicsCalls = 0;
+    let fulfilled: () => void = () => undefined;
+    const answered = new Promise<void>((r) => (fulfilled = r));
+    await page.route("**/api/topics", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      topicsCalls++;
+      if (topicsCalls !== 2) return route.fallback();
+      const stale = await route.fetch();
+      await post(page, "/dev/button", { thread_id: 9, verb: "status", text: "Importing volume 4 of 5" });
+      await page.waitForTimeout(500);
+      await route.fulfill({ response: stale });
+      fulfilled();
+    });
+    await start(page);
+    await answered;
+    await page.waitForTimeout(300);
+    await page.locator("#swBtn").click();
+    const row = page.locator(".swr").filter({ has: page.locator('.swopen[data-open="camille"]') });
+    await expect(row).toContainText("Importing volume 4 of 5");
+    expect(topicsCalls).toBeGreaterThanOrEqual(2);
   });
 
   test("slash commands and shell mode go through the composer", async ({ page }) => {

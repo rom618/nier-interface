@@ -13,7 +13,8 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   the real backend: `nier serve`, then `npm run dev` (proxies `/api` to `$VITE_API_TARGET`, else
   `http://$NIER_HTTP`, else 127.0.0.1:7340).
 - `npm run e2e`: Playwright at 1440x900 and 393x852 against `dist/` served by the fake server
-  (it builds first). Scenarios carry their plan ids (`UC-nier-1`, `2`, `4`, `6`).
+  (it builds first). Scenarios carry their plan ids (`UC-nier-1`, `2`, `4`, `6`). `E2E_PORT` moves the fake
+  server off 7341 when two runs overlap.
 - Screenshots for visual checks: `npx tsx dev/shots.ts /tmp/shots` (fake server running).
 - Desktop app: `npm run tauri build` (needs webkit2gtk-4.1; `-- --no-bundle` skips the packages) or `npm run tauri dev`.
   Never a plain `cargo build` in `src-tauri/`: that binary embeds no front-end and loads the
@@ -91,6 +92,8 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   message sets `delivered` or `failed` with a reason. A failed bubble says "not sent: <reason>" with
   Retry (retry route, or a new POST for a local failure) and Edit (text back in the box, message
   withdrawn). "sending" shows only after 1 s. Hooks for tests: `/dev/delay`, `/dev/fail-delivery`.
+- Stream refresh: stream messages that arrive while `refresh()` is fetching are buffered and replayed after
+  its snapshot is applied, so a snapshot older than a message never wins.
 - Composer keys (`logic/keys.ts` pure rules, `Composer.tsx` runs them): Ctrl+C clears text (kept in the
   per-thread cleared ring of `logic/drafts.ts`, 20, joined to the Up recall list with the last sent text),
   empty and working interrupts, a selection copies; Ctrl+S stashes the text (back after the next send or
