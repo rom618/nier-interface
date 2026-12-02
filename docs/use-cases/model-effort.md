@@ -1,0 +1,14 @@
+# Model, effort and context
+
+As rom, I want to see and change the model, effort and context use of a worker without leaving
+Nier, so that I never type /model into a hidden dialog.
+
+- UC-model-1 (live) Effort high on an idle Haiku topic restarts it on the same session, the status
+  says high and it still remembers a word given before.
+- UC-model-2 (live) A model switch during a turn applies after it and the next reply's usage names
+  the new model.
+- UC-model-3 (e2e) The chip shows model, effort and context; choosing high calls the route.
+- UC-context-1 (live) The chip shows the same percentage as the status line after the first reply.
+- Scenario: the percentage turns amber at 80%; the menu has Compact and Clear; "applies after this
+  turn" shows when busy. Bypass only in /permissions and this menu (decision D6).
+- Failure: an effort outside low, medium, high, xhigh, max or a malformed model is 400.

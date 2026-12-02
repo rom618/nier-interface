@@ -47,20 +47,20 @@ test("UC-slots-1: Ctrl+digit places the open topic in that slot and pins it", as
   }
 });
 
-test("UC-slots-2: Ctrl+Shift+digit places the open topic in slot 13", async ({ page }) => {
+test("UC-slots-1b: Ctrl+Shift+digit places the open topic in slot 13", async ({ page }) => {
   const { a, b } = await setup("sl2");
   try {
     await openByName(page, a.name);
     await page.locator("#msgbox").click();
     await page.keyboard.press("Control+Shift+Digit3");
     await expect.poll(async () => (await slotsNow())[12]).toBe(a.topicId);
-    await shot(page, "UC-slots-2");
+    await shot(page, "UC-slots-1b");
   } finally {
     await cleanup(a.topicId, b.topicId);
   }
 });
 
-test("UC-slots-3: a plain digit typed in the box types the digit and switches nothing", async ({ page }) => {
+test("UC-slots-5: a plain digit typed in the box types the digit and switches nothing", async ({ page }) => {
   const { a, b } = await setup("sl3");
   try {
     await openByName(page, a.name);
