@@ -33,6 +33,7 @@ pub struct Config {
     pub bug_repeat_secs: i64,
     pub docs_repos: Vec<PathBuf>,
     pub docs_pull: bool,
+    pub reader_repos: Vec<(String, PathBuf)>,
     pub todo_owner: String,
     pub polkit_agent: Option<bool>,
     pub warm_dir: PathBuf,
@@ -92,6 +93,11 @@ impl Config {
             bug_repeat_secs: 3600,
             docs_repos: std::env::var("NIER_DOCS_REPOS").map(|v| v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_else(|_| vec![PathBuf::from("/opt/overseer"), home.join("Playground/9s")]),
             docs_pull: true,
+            reader_repos: vec![
+                ("nier".to_string(), env_path("NIER_READER_NIER", || PathBuf::from("/opt/nier"))),
+                ("overseer".to_string(), env_path("NIER_READER_OVERSEER", || PathBuf::from("/opt/overseer"))),
+                ("9s".to_string(), env_path("NIER_READER_9S", || home.join("Playground/9s"))),
+            ],
             polkit_agent: std::env::var("NIER_POLKIT_AGENT").ok().and_then(|v| match v.trim() {
                 "1" | "true" | "yes" => Some(true),
                 "0" | "false" | "no" => Some(false),
@@ -129,6 +135,7 @@ impl Config {
         c.dsn_path = dir.join("ciel-dsn");
         c.docs_repos = vec![dir.join("docs")];
         c.docs_pull = false;
+        c.reader_repos = ["nier", "overseer", "9s"].iter().map(|n| (n.to_string(), dir.join("repos").join(n))).collect();
         c.todo_owner = "rom".into();
         c.warm_dir = dir.join("warm");
         c.rate_limits_path = dir.join("rate-limits.json");

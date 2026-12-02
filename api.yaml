@@ -1069,6 +1069,135 @@ paths:
         '404': {}
         '409':
           description: already answered
+  /api/reader/repos:
+    get:
+      tags:
+      - http::reader
+      operationId: repos
+      responses:
+        '200':
+          description: 'the fixed allow-list: nier, overseer, 9s'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RepoInfo'
+  /api/reader/{repo}/index:
+    get:
+      tags:
+      - http::reader
+      operationId: index
+      parameters:
+      - name: repo
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 'nier: sections rules, guidelines, skills, tools; docs repos: section topics with front matter summary and status'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepoIndex'
+        '404':
+          description: repo not in the allow-list or missing
+  /api/reader/{repo}/log:
+    get:
+      tags:
+      - http::reader
+      operationId: log
+      parameters:
+      - name: repo
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: the last 10 commits, newest first; empty when the folder is not a git repo
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CommitView'
+        '404': {}
+  /api/reader/{repo}/page:
+    get:
+      tags:
+      - http::reader
+      operationId: page
+      parameters:
+      - name: repo
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: a .md page without its front matter
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageView'
+        '400':
+          description: path outside the repo, hidden, or a link leaving the root
+        '404':
+          description: not found or not a .md file
+        '413':
+          description: over 1 MB
+  /api/reader/{repo}/refresh:
+    post:
+      tags:
+      - http::reader
+      operationId: refresh
+      parameters:
+      - name: repo
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: git pull --ff-only with a 20 s timeout; a failure is reported in the body, never as an error status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefreshOut'
+        '404': {}
+  /api/reader/{repo}/search:
+    get:
+      tags:
+      - http::reader
+      operationId: search
+      parameters:
+      - name: repo
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: q
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: file name, title and full-text matches, best first, at most 50; under 2 characters answers nothing
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SearchHit'
+        '404': {}
   /api/search:
     get:
       tags:
@@ -2967,6 +3096,16 @@ components:
         topic_id:
           type: integer
           format: int64
+    ChildPage:
+      type: object
+      required:
+      - path
+      - title
+      properties:
+        path:
+          type: string
+        title:
+          type: string
     Choice:
       type: object
       required:
@@ -3042,6 +3181,20 @@ components:
         kind:
           type: string
         name:
+          type: string
+    CommitView:
+      type: object
+      required:
+      - hash
+      - subject
+      - date
+      properties:
+        date:
+          type: integer
+          format: int64
+        hash:
+          type: string
+        subject:
           type: string
     CreateIn:
       type: object
@@ -3259,6 +3412,21 @@ components:
         topic_id:
           type: integer
           format: int64
+    Front:
+      type: object
+      properties:
+        name:
+          type:
+          - string
+          - 'null'
+        status:
+          type:
+          - string
+          - 'null'
+        summary:
+          type:
+          - string
+          - 'null'
     GroupAttachIn:
       type: object
       required:
@@ -3392,6 +3560,44 @@ components:
         skipped_other_owner:
           type: integer
           minimum: 0
+    IndexEntry:
+      type: object
+      required:
+      - path
+      - title
+      - children
+      properties:
+        children:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChildPage'
+        path:
+          type: string
+        status:
+          type:
+          - string
+          - 'null'
+        summary:
+          type:
+          - string
+          - 'null'
+        title:
+          type: string
+    IndexSection:
+      type: object
+      required:
+      - id
+      - title
+      - entries
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/IndexEntry'
+        id:
+          type: string
+        title:
+          type: string
     InfoIn:
       type: object
       properties:
@@ -3741,6 +3947,34 @@ components:
           type: boolean
         name:
           type: string
+    PageView:
+      type: object
+      required:
+      - repo
+      - path
+      - title
+      - text
+      - size
+      - mtime
+      properties:
+        front:
+          oneOf:
+          - $ref: '#/components/schemas/Front'
+          - type: 'null'
+        mtime:
+          type: integer
+          format: int64
+        path:
+          type: string
+        repo:
+          type: string
+        size:
+          type: integer
+          format: int64
+        text:
+          type: string
+        title:
+          type: string
     PendingView:
       type: object
       required:
@@ -3907,6 +4141,16 @@ components:
             - integer
             - 'null'
             format: int64
+    RefreshOut:
+      type: object
+      required:
+      - ok
+      - outcome
+      properties:
+        ok:
+          type: boolean
+        outcome:
+          type: string
     RefuseIn:
       type: object
       properties:
@@ -3943,6 +4187,28 @@ components:
         dry_run:
           type: boolean
       additionalProperties: false
+    RepoIndex:
+      type: object
+      required:
+      - repo
+      - sections
+      properties:
+        repo:
+          type: string
+        sections:
+          type: array
+          items:
+            $ref: '#/components/schemas/IndexSection'
+    RepoInfo:
+      type: object
+      required:
+      - name
+      - available
+      properties:
+        available:
+          type: boolean
+        name:
+          type: string
     RetentionIn:
       type: object
       properties:

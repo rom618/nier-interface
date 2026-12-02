@@ -23,6 +23,7 @@ pub mod migrate;
 pub mod pending;
 pub mod perm_rules;
 pub mod proposals;
+pub mod reader;
 pub mod redact;
 pub mod retention;
 pub mod routing;
