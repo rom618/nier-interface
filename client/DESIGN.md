@@ -16,7 +16,7 @@ live activity), `Composer` (slash, @ files, shell mode, recall), `Prompt` (selec
 `Switcher` (counts, needs-you filter), `Triage`, `Help`, `SmallModals` (history, rewind), `TaskList` (agent checklist under the spinner), `MetaChip` (muted `model effort %` in the composer meta line, percentage in `--attn` from 80) and `MetaMenu` (model radio, effort segment, context bar, Compact and Clear; bottom sheet on the phone),
 `Stats` (with `AgentWrites`), `Sort` (proposals, applied), `Undo` (dry-run then confirm),
 `FilesPanel` (side column tab), `TopicInfo`, `History` (earlier sessions), `Blocks` (message
-blocks shared by the live thread and history), `Md` (markdown notes and previews).
+blocks shared by the live thread and history), `Md` (markdown notes and previews; an optional `link` callback makes relative links clickable), `Reader` (the Nier reader: repo tabs, recent changes, page list with search, page view, Ask to change this; one pane at a time on the phone).
 
 One layout switch at 768 px: header slots and usage bars on desktop, slot bar at the bottom and a
 usage strip on top on the phone; the rail becomes a bottom sheet and sub-agents a full screen.

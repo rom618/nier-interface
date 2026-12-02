@@ -152,6 +152,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   single global key handler.
 - `dev/fake-server.ts`: serves the same API with scripted data, a simulated working agent with
   sub-agents, and `/dev/*` hooks for tests.
+- Reader (`components/Reader.tsx`, `store/reader.ts`, `logic/reader.ts`, `state.reader`, `view: "reader"`): the Nier logo toggles it, the docs chip of a topic with a `doc_page` opens `<repo>/<path>` through `parseDocPage`, and the existing Files chip stays the way into the Files tab. The list comes from `GET /api/reader/{repo}/index`, search from `/search` (200 ms debounce, answers of an older query dropped), pages from `/page`. `resolveLink` (unit tested) turns a relative markdown link into a repo path (drops `#` and `?`, refuses absolute paths, other schemes, `..` past the root, hidden parts and non-`.md`); `Md` gets a `link` callback and draws a clickable link only for a page, other links keep the old rules. Refresh calls `POST /api/reader/{repo}/refresh` and always reloads. "Ask to change this" calls `openChatWith`, which appends `Please change \`<repo>/<path>\`: ` to the Chat draft and opens Chat; nothing is sent. On the phone the list and the page are two panes (`reader.pane`). The fake server (`dev/fake-server.ts`) serves fixed reader fixtures for `e2e/reader.spec.ts`.
 
 ## Conventions
 

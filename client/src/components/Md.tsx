@@ -6,9 +6,12 @@ import { CodeBlock } from "./CodeBlock";
 import { Diagram, Tex } from "./Diagram";
 import "../md.css";
 
+export type PageLink = (href: string) => (() => void) | null;
+
 interface Ctx {
   folder: string | null;
   math: MathSpan[];
+  link?: PageLink;
 }
 
 function currentFolder(): string | null {
@@ -77,6 +80,21 @@ function inline(tokens: Token[] | undefined, prefix: string, ctx: Ctx): ReactNod
         return <br key={key} />;
       case "link": {
         const l = t as Tokens.Link;
+        const go = ctx.link?.(l.href);
+        if (go)
+          return (
+            <a
+              key={key}
+              href={l.href}
+              className="mdpage"
+              onClick={(e) => {
+                e.preventDefault();
+                go();
+              }}
+            >
+              {inline(l.tokens, key, ctx)}
+            </a>
+          );
         const href = safeHref(l.href);
         return href ? (
           <a key={key} href={href} target="_blank" rel="noreferrer noopener">
@@ -177,7 +195,7 @@ function blocks(tokens: Token[], prefix: string, ctx: Ctx): ReactNode[] {
   return out;
 }
 
-export function Md({ source }: { source: string }) {
+export function Md({ source, link }: { source: string; link?: PageLink }) {
   const p = parseWithMath(source);
-  return <div className="md">{blocks(p.tokens, "m", { folder: currentFolder(), math: p.math })}</div>;
+  return <div className="md">{blocks(p.tokens, "m", { folder: currentFolder(), math: p.math, link })}</div>;
 }

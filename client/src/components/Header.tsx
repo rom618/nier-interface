@@ -1,5 +1,6 @@
 import { accountMark } from "../logic/accounts";
 import { setModal, setTheme, showStats } from "../store/actions";
+import { toggleReader } from "../store/reader";
 import { useStore } from "../store/store";
 import { IconCheck, IconGear, IconStats } from "./Icon";
 import { IconBtn, MenuWrap, useMobile, useNow } from "./Primitives";
@@ -19,7 +20,9 @@ export function Header() {
   const mobile = useMobile();
   return (
     <header className="top" id="top">
-      <div className="brand">Nier</div>
+      <button type="button" className="brand" id="brand" aria-label="Nier reader" aria-pressed={view === "reader"} onClick={toggleReader}>
+        Nier
+      </button>
       {!mobile && <SlotBar />}
       <UsageMeter usage={usage} active={current} mark={mark} />
       <IconBtn id="statsBtn" aria-label="Stats" aria-pressed={view === "stats"} onClick={() => showStats(view !== "stats")}>

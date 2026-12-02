@@ -18,6 +18,7 @@ import type {
   Topic,
 } from "../api/types";
 import { routeFor } from "../logic/commands";
+import { drafts } from "../logic/drafts";
 import { appliesNote } from "../logic/meta";
 import { takeBackTarget, withHeld, withoutHeld } from "../logic/queue";
 import { matchLocalSend, mergeEvent, replaceLocal, setDelivery } from "../logic/events";
@@ -894,6 +895,14 @@ export async function toggleChat() {
     return;
   }
   if (cur) beforeChat = cur.thread.id;
+  const thread = await chatThread();
+  if (thread === null) return;
+  await openThread(thread);
+  focusComposer();
+}
+
+async function chatThread(): Promise<number | null> {
+  const s = getState();
   const known = s.topics.find(isChatTopic);
   let thread = known ? defaultThread(known, s.lastThread[known.id]) : null;
   if (thread === null) {
@@ -903,11 +912,23 @@ export async function toggleChat() {
       if (!findThread(getState().topics, thread)) await refresh();
     } catch (e) {
       toast(`Could not open Chat: ${fail(e)}`);
-      return;
+      return null;
     }
   }
+  return thread;
+}
+
+export async function openChatWith(text: string) {
+  const cur = currentThread(getState());
+  if (cur && !isChatTopic(cur.topic)) beforeChat = cur.thread.id;
+  const thread = await chatThread();
+  if (thread === null) return;
+  const old = drafts.get(thread).trim();
+  const draft = old ? `${old}\n${text}` : text;
+  drafts.set(thread, draft);
+  set({ modal: null, view: "chat" });
   await openThread(thread);
-  focusComposer();
+  setTimeout(() => window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: draft })), 50);
 }
 
 function focusComposer() {

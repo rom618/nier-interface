@@ -113,3 +113,13 @@ const kindPaths: Record<string, ReactNode> = {
 export function KindIcon({ kind }: { kind: string }) {
   return <Svg>{kindPaths[kind] ?? kindPaths.later}</Svg>;
 }
+export const IconRefresh = () => (
+  <Svg>
+    <path d="M20 12a8 8 0 1 1-2.5-5.8M20 4v5h-5" />
+  </Svg>
+);
+export const IconBook = () => (
+  <Svg>
+    <path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h10" />
+  </Svg>
+);

@@ -165,6 +165,56 @@ const topicView = (t: FTopic): TopicView => {
   };
 };
 
+const READER_PAGES: Record<string, Record<string, string>> = {
+  nier: {
+    "AGENTS.md": "# Agent rules (nier)\n\nRules for every agent. See [the guidelines](guidelines/README.md) and [coding](guidelines/coding.md#tests).\n",
+    "guidelines/README.md": "# Guidelines\n\nHow code is written. Back to [the rules](../AGENTS.md), or the [outside repo](../../x.md).\n",
+    "guidelines/coding.md": "# Coding\n\nWrite tests first.\n",
+    "skills/ciel/SKILL.md": "# Ciel\n\nReviews issues.\n",
+    "tools/README.md": "# Tools\n\nScripts for agents.\n",
+  },
+  overseer: {
+    "topics/nier-interface.md": "# Nier interface\n\nSee the [details](nier-interface/design.md) and [CI](ci.md). A [web link](https://example.com/x) and a [file](notes.txt).\n",
+    "topics/nier-interface/index.md": "# Nier interface folder\n\nSee [design](design.md).\n",
+    "topics/nier-interface/design.md": "# Design\n\nBack to [the topic](../nier-interface.md). Unique needle word: zanzibar.\n",
+    "topics/ci.md": "# CI\n\nCI and deploys.\n",
+  },
+  "9s": { "topics/app.md": "# App\n\nA personal app.\n" },
+};
+
+const READER_INDEX: Record<string, unknown> = {
+  nier: {
+    repo: "nier",
+    sections: [
+      { id: "rules", title: "Agent rules", entries: [{ path: "AGENTS.md", title: "Agent rules (nier)", children: [] }] },
+      {
+        id: "guidelines",
+        title: "Guidelines",
+        entries: [
+          { path: "guidelines/README.md", title: "Guidelines", summary: "How code is written.", children: [] },
+          { path: "guidelines/coding.md", title: "Coding", summary: "Write tests first.", children: [] },
+        ],
+      },
+      { id: "skills", title: "Skills", entries: [{ path: "skills/ciel/SKILL.md", title: "ciel", summary: "Reviews issues.", children: [] }] },
+      { id: "tools", title: "Tools", entries: [{ path: "tools/README.md", title: "guard.sh", summary: "hard blocks", children: [] }] },
+    ],
+  },
+  overseer: {
+    repo: "overseer",
+    sections: [
+      {
+        id: "topics",
+        title: "Topics",
+        entries: [
+          { path: "topics/nier-interface.md", title: "nier-interface", summary: "Nier, live on mikaela", status: "active", children: [{ path: "topics/nier-interface/design.md", title: "Design" }] },
+          { path: "topics/ci.md", title: "ci", summary: "CI and deploys", status: "dormant", children: [] },
+        ],
+      },
+    ],
+  },
+  "9s": { repo: "9s", sections: [{ id: "topics", title: "Topics", entries: [{ path: "topics/app.md", title: "app", summary: "A personal app", status: "active", children: [] }] }] },
+};
+
 function seed(): Db {
   const now = Date.now();
   const topics: FTopic[] = [
@@ -1103,6 +1153,29 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const topic = url.searchParams.get("topic");
     const blocking = url.searchParams.get("blocking");
     return json(res, 200, db.items.filter((i) => (all || i.state !== "closed") && (!topic || i.topic_id === Number(topic)) && (blocking === null || i.blocking === (blocking === "true"))));
+  }
+  if (path === "/api/reader/repos" && m === "GET") return json(res, 200, Object.keys(READER_INDEX).map((name) => ({ name, available: true })));
+  if ((r = /^\/api\/reader\/([^/]+)\/(index|page|search|log|refresh)$/.exec(path))) {
+    const repo = decodeURIComponent(r[1]);
+    if (!READER_INDEX[repo]) return json(res, 404, { error: "not found" });
+    if (r[2] === "index" && m === "GET") return json(res, 200, READER_INDEX[repo]);
+    if (r[2] === "log" && m === "GET") return json(res, 200, [{ hash: "abc1234", subject: `docs: update ${repo}`, date: Date.now() - 3600_000 }]);
+    if (r[2] === "refresh" && m === "POST") return json(res, 200, { ok: true, outcome: "Already up to date." });
+    if (r[2] === "page" && m === "GET") {
+      const p = url.searchParams.get("path") ?? "";
+      if (p.split("/").some((x) => x === ".." || x.startsWith("."))) return json(res, 400, { error: "path is outside the repository or hidden" });
+      const text = READER_PAGES[repo]?.[p];
+      if (text === undefined) return json(res, 404, { error: "not found" });
+      return json(res, 200, { repo, path: p, title: p, front: null, text, size: text.length, mtime: 0 });
+    }
+    if (r[2] === "search" && m === "GET") {
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      if (q.length < 2) return json(res, 200, []);
+      const hits = Object.entries(READER_PAGES[repo] ?? {})
+        .filter(([p, t]) => p.toLowerCase().includes(q) || t.toLowerCase().includes(q))
+        .map(([p, t]) => ({ path: p, title: p, snippet: t.toLowerCase().includes(q) ? t.slice(0, 60) : null, score: 1 }));
+      return json(res, 200, hits);
+    }
   }
   if (path === "/api/chat" && m === "GET") {
     let chat = db.topics.find((t) => t.kind === "chat");

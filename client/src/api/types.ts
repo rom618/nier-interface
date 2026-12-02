@@ -579,3 +579,66 @@ export interface AcceptAllLine {
   target?: string | null;
   result: string;
 }
+
+export interface ReaderFront {
+  name?: string | null;
+  summary?: string | null;
+  status?: string | null;
+}
+
+export interface ReaderRepo {
+  name: string;
+  available: boolean;
+}
+
+export interface ReaderChild {
+  path: string;
+  title: string;
+}
+
+export interface ReaderEntry {
+  path: string;
+  title: string;
+  summary?: string | null;
+  status?: string | null;
+  children: ReaderChild[];
+}
+
+export interface ReaderSection {
+  id: string;
+  title: string;
+  entries: ReaderEntry[];
+}
+
+export interface ReaderIndex {
+  repo: string;
+  sections: ReaderSection[];
+}
+
+export interface ReaderPage {
+  repo: string;
+  path: string;
+  title: string;
+  front?: ReaderFront | null;
+  text: string;
+  size: number;
+  mtime: Ms;
+}
+
+export interface ReaderHit {
+  path: string;
+  title: string;
+  snippet?: string | null;
+  score: number;
+}
+
+export interface ReaderCommit {
+  hash: string;
+  subject: string;
+  date: Ms;
+}
+
+export interface ReaderRefresh {
+  ok: boolean;
+  outcome: string;
+}
