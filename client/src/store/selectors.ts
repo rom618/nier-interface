@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import type { ConversationEvent, SubAgent } from "../api/types";
 import { findThread } from "../logic/threads";
 import { type State, useStore } from "./store";
+import { expandForms } from "../logic/promptForm";
 
 export function currentThread(s: State): { thread: Thread; topic: Topic } | null {
   return s.current === null ? null : findThread(s.topics, s.current);
@@ -17,9 +18,9 @@ export function currentTopicId(s: State): number | null {
 }
 
 export function blockersOf(s: State, topic: number | null): Item[] {
-  return s.items
-    .filter((t) => !t.closed && t.blocking && t.topic_id === topic)
-    .sort((a, b) => a.created - b.created);
+  return expandForms(
+    s.items.filter((t) => !t.closed && t.blocking && t.topic_id === topic).sort((a, b) => a.created - b.created),
+  );
 }
 
 export const NO_EVENTS: ConversationEvent[] = [];

@@ -2400,6 +2400,14 @@ components:
           type:
           - boolean
           - 'null'
+        answers:
+          type:
+          - object
+          - 'null'
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
         choice:
           type:
           - string
@@ -2920,6 +2928,14 @@ components:
     ItemAnswer:
       type: object
       properties:
+        answers:
+          type:
+          - object
+          - 'null'
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
         choice:
           type:
           - string
@@ -2987,6 +3003,7 @@ components:
           type:
           - string
           - 'null'
+        questions: {}
         run:
           oneOf:
           - $ref: '#/components/schemas/RunView'

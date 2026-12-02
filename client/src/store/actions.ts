@@ -29,6 +29,7 @@ import {
   choicesOf,
   clampIdx,
   cursorOf,
+  formSends,
   go,
   goTo,
   initialForm,
@@ -649,7 +650,20 @@ export function promptConfirm() {
   const i = cursorOf(form, item);
   const next = select(form, list, i);
   const free = !!choicesOf(item)[i]?.free;
-  setForm(t, free ? next : go(next, list.length, 1));
+  setForm(t, free || item.form?.multi ? next : go(next, list.length, 1));
+}
+
+export function promptPick(i: number) {
+  const s = getState();
+  const t = currentTopicId(s);
+  if (t === null) return;
+  const list = blockersOf(s, t);
+  const form = formOf(t);
+  const item = list[form.idx];
+  if (!item || item.kind === "script") return;
+  const next = select(form, list, i);
+  const stay = !!choicesOf(item)[i]?.free || !!item.form?.multi;
+  setForm(t, stay ? next : go(next, list.length, 1));
 }
 
 export function promptCursor(dir: 1 | -1) {
@@ -680,8 +694,15 @@ export async function sendAnswers() {
   const list = blockersOf(s, t);
   const form = formOf(t);
   const ready = readyAnswers(list, form);
-  if (!ready.length) return;
-  setForm(t, afterSend(form, ready.map((r) => r.item.id)));
+  const forms = formSends(list, form);
+  if (!ready.length && !forms.length) return;
+  setForm(t, afterSend(form, [...ready.map((r) => r.item.id), ...forms.flatMap((f) => f.ids)]));
+  for (const f of forms) {
+    const parent = s.items.find((i) => i.id === f.parent);
+    if (!parent) continue;
+    const label = Object.values(f.answers).join(" / ");
+    await commitAnswer(parent, { ans: "", label, note: "" }, { answers: f.answers });
+  }
   for (const r of ready) {
     await commitAnswer(r.item, { ans: r.choice.ans ?? "", label: r.choice.label, note: r.choice.free ? r.text : "" }, payloadFor(r.item, r));
   }

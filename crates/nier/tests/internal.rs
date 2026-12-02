@@ -171,18 +171,18 @@ async fn permission_is_held_until_answered_allow_and_deny() {
     let id = open_pending_via_db(&rig).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!held.is_finished());
-    let out = pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None }, "sess").await.unwrap();
+    let out = pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None, answers: None }, "sess").await.unwrap();
     assert!(out.delivered);
     let (s, v) = held.await.unwrap();
     assert_eq!((s, v), (200, json!({"allow": true})));
-    assert!(matches!(pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None }, "sess").await, Err(nier::error::ServiceError::Conflict(_))));
+    assert!(matches!(pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None, answers: None }, "sess").await, Err(nier::error::ServiceError::Conflict(_))));
 
     let c = caller(&rig, "tok-alpha");
     let held = tokio::spawn(async move { c.call("POST", "/internal/permission", Some(json!({"tool_name": "Bash", "tool_input": {"command": "rm x"}}))).await.unwrap() });
     for _ in 0..200 {
         let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM pending WHERE answered IS NULL").fetch_all(&rig.env.state.pool).await.unwrap();
         if let Some(id) = ids.first() {
-            pending::answer(&rig.env.state, *id, AnswerIn { allow: Some(false), choice: None, text: None }, "sess").await.unwrap();
+            pending::answer(&rig.env.state, *id, AnswerIn { allow: Some(false), choice: None, text: None, answers: None }, "sess").await.unwrap();
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -211,7 +211,7 @@ async fn permission_hook_that_vanishes_is_reported_and_stays_visible() {
     let views = pending::list_open(&rig.env.state).await.unwrap();
     assert_eq!(views.len(), 1);
     assert!(views[0].needs_you);
-    let out = pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None }, "sess").await.unwrap();
+    let out = pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None, answers: None }, "sess").await.unwrap();
     assert!(!out.delivered);
 }
 
@@ -222,11 +222,11 @@ async fn question_button_opens_pending_and_answer_reaches_the_worker() {
     let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "question", "text": "Which db?"}))).await.unwrap();
     assert_eq!(s, 200);
     let id = v["pending_id"].as_i64().unwrap();
-    let out = pending::answer(&rig.env.state, id, AnswerIn { allow: None, choice: Some("sqlite".into()), text: None }, "sess").await.unwrap();
+    let out = pending::answer(&rig.env.state, id, AnswerIn { allow: None, choice: Some("sqlite".into()), text: None, answers: None }, "sess").await.unwrap();
     assert!(out.answered && out.delivered);
     let events = rig.env.wait_events(rig.thread, 3).await;
     assert!(events.iter().any(|e| e["kind"] == "user_text" && e["body"]["text"].as_str().unwrap().contains("sqlite")));
-    assert!(matches!(pending::answer(&rig.env.state, id, AnswerIn { allow: None, choice: None, text: None }, "s").await, Err(nier::error::ServiceError::Conflict(_))));
+    assert!(matches!(pending::answer(&rig.env.state, id, AnswerIn { allow: None, choice: None, text: None, answers: None }, "s").await, Err(nier::error::ServiceError::Conflict(_))));
 }
 
 #[tokio::test]
@@ -275,7 +275,7 @@ async fn hook_command_prints_decision_after_answer_and_nothing_when_unreachable(
     let payload = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}, "session_id": "s"}).to_string();
     let run = tokio::spawn(async move { hook::run(&payload, &c).await });
     let id = open_pending_via_db(&rig).await;
-    pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None }, "sess").await.unwrap();
+    pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None, answers: None }, "sess").await.unwrap();
     let out = run.await.unwrap().unwrap();
     assert_eq!(out["hookSpecificOutput"]["decision"]["behavior"], "allow");
     let dead = SocketCaller { socket: rig.env.dir.path().join("none.sock"), token: "t".into() };
@@ -379,4 +379,28 @@ async fn topic_items_needs_a_known_worker_token() {
     let rig = rig().await;
     let (s, _) = caller(&rig, "wrong").call("GET", "/internal/items", None).await.unwrap();
     assert_eq!(s, 401);
+}
+
+#[tokio::test]
+async fn ask_user_question_is_shown_as_a_form_and_its_answers_reach_claude_code() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let questions = json!([
+        {"question": "Pick a color?", "header": "Color", "options": [{"label": "Red", "description": "warm"}, {"label": "Blue", "description": "cold"}], "multiSelect": false},
+        {"question": "Pick fruits?", "header": "Fruit", "options": [{"label": "Apple"}, {"label": "Pear"}, {"label": "Plum"}], "multiSelect": true}
+    ]);
+    let payload = json!({"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": {"questions": questions}, "session_id": "s"}).to_string();
+    let run = tokio::spawn(async move { hook::run(&payload, &c).await });
+    open_pending_via_db(&rig).await;
+    let (_, list) = rig.env.call("GET", "/api/items", None).await;
+    let item = list.as_array().unwrap().iter().find(|i| i["blocking"] == true).unwrap().clone();
+    assert_eq!(item["kind"], "question", "an AskUserQuestion must be a question form, not a permission or a refusal");
+    assert_eq!(item["questions"], questions);
+    let (s, _) = rig.env.call("POST", &format!("/api/items/{}/answer", item["id"]), Some(json!({"answers": {"Pick a color?": "Blue", "Pick fruits?": "Apple, Plum"}}))).await;
+    assert_eq!(s, 200);
+    let out = run.await.unwrap().unwrap();
+    let d = &out["hookSpecificOutput"]["decision"];
+    assert_eq!(d["behavior"], "allow");
+    assert_eq!(d["updatedInput"]["questions"], questions);
+    assert_eq!(d["updatedInput"]["answers"], json!({"Pick a color?": "Blue", "Pick fruits?": "Apple, Plum"}));
 }

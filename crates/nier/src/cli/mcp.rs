@@ -6,7 +6,7 @@ pub fn tools() -> Value {
     json!([
         {
             "name": "signal",
-            "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user.",
+            "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user. To ask the user questions with options, use AskUserQuestion as usual: Nier shows it as the same form.",
             "inputSchema": {"type": "object", "properties": {"verb": {"type": "string"}, "text": {"type": "string"}, "data": {"type": "object"}}, "required": ["verb", "text"]}
         },
         {

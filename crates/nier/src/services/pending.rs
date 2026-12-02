@@ -7,16 +7,18 @@ use crate::services::stream::StreamMsg;
 use crate::services::workers;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use tokio::sync::oneshot;
 use utoipa::ToSchema;
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
 pub struct AnswerIn {
     pub allow: Option<bool>,
     pub choice: Option<String>,
     pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -85,11 +87,12 @@ impl From<PendingRow> for PendingView {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Decision {
     pub updated_permissions: Vec<Value>,
     pub allow: bool,
     pub message: Option<String>,
+    pub updated_input: Option<Value>,
 }
 
 #[derive(Default)]
@@ -124,6 +127,7 @@ struct HoldGuard {
     state: AppState,
     id: i64,
     thread_id: i64,
+    kind: &'static str,
     armed: bool,
 }
 
@@ -132,39 +136,65 @@ impl Drop for HoldGuard {
         if !self.armed {
             return;
         }
-        let (state, id, thread_id) = (self.state.clone(), self.id, self.thread_id);
+        let (state, id, thread_id, kind) = (self.state.clone(), self.id, self.thread_id, self.kind);
         tokio::spawn(async move {
             state.pending_waiters.take(id);
             let _ = q::mark_hook_lost(&state.pool, id).await;
             bugs::report(&state, BugKind::PermissionHookLost, None, &format!("permission hook of pending {id} ended without an answer")).await;
-            state.bus.send(StreamMsg::Pending { pending_id: id, thread_id, kind: "permission".into(), open: true });
+            state.bus.send(StreamMsg::Pending { pending_id: id, thread_id, kind: kind.into(), open: true });
         });
     }
 }
 
-pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i64, payload: Value) -> ServiceResult<Decision> {
-    if let Some(decision) = redirect_tool(&payload) {
-        return Ok(decision);
+pub const ASK_TOOL: &str = "AskUserQuestion";
+
+pub fn ask_form(payload: &Value) -> Option<Value> {
+    if payload.get("tool_name").and_then(Value::as_str) != Some(ASK_TOOL) {
+        return None;
     }
-    let id = q::insert(&state.pool, worker_thread, Some(worker_id), "permission", &payload.to_string(), now_ms()).await?;
+    let questions = payload.pointer("/tool_input/questions").and_then(Value::as_array).filter(|q| !q.is_empty())?;
+    let text = match questions.len() {
+        1 => questions[0].get("question").and_then(Value::as_str).unwrap_or("Question").to_string(),
+        n => format!("{n} questions: {}", questions.iter().filter_map(|q| q.get("header").and_then(Value::as_str)).collect::<Vec<_>>().join(", ")),
+    };
+    Some(json!({"verb": "question", "text": text, "questions": questions, "blocking": true, "choices": [], "allow_other": true, "session_id": payload.get("session_id")}))
+}
+
+pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i64, payload: Value) -> ServiceResult<Decision> {
+    let (kind, stored) = match ask_form(&payload) {
+        Some(form) => ("question", form),
+        None => ("permission", payload),
+    };
+    let id = q::insert(&state.pool, worker_thread, Some(worker_id), kind, &stored.to_string(), now_ms()).await?;
     let rx = state.pending_waiters.add(id);
-    let mut guard = HoldGuard { state: state.clone(), id, thread_id: worker_thread, armed: true };
-    state.bus.send(StreamMsg::Pending { pending_id: id, thread_id: worker_thread, kind: "permission".into(), open: true });
-    crate::services::items::mirror_pending(state, worker_thread, id, "permission", &payload).await?;
+    let mut guard = HoldGuard { state: state.clone(), id, thread_id: worker_thread, kind, armed: true };
+    state.bus.send(StreamMsg::Pending { pending_id: id, thread_id: worker_thread, kind: kind.into(), open: true });
+    crate::services::items::mirror_pending(state, worker_thread, id, kind, &stored).await?;
     let decision = rx.await;
     guard.armed = false;
     decision.map_err(|_| ServiceError::Internal("pending was dropped".into()))
 }
 
-const ASK_TOOLS: [&str; 1] = ["AskUserQuestion"];
+pub fn form_decision(payload: &Value, a: &AnswerIn) -> Decision {
+    let questions = payload.get("questions").cloned().unwrap_or(Value::Null);
+    match &a.answers {
+        Some(answers) if !answers.is_empty() => Decision { allow: true, updated_input: Some(json!({"questions": questions, "answers": answers})), ..Default::default() },
+        _ => Decision {
+            allow: false,
+            message: Some(match a.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                Some(t) => format!("The user did not pick answers and wrote instead: {t}"),
+                None => "The user declined to answer these questions.".into(),
+            }),
+            ..Default::default()
+        },
+    }
+}
 
-pub fn redirect_tool(payload: &Value) -> Option<Decision> {
-    let tool = payload.get("tool_name").and_then(Value::as_str)?;
-    ASK_TOOLS.contains(&tool).then(|| Decision {
-        allow: false,
-        message: Some("Questions to the user go through the signal tool in Nier: press the `question` verb with the question as text, and put the options in that text. Do not use AskUserQuestion here.".into()),
-        updated_permissions: Vec::new(),
-    })
+pub fn form_answers_text(a: &AnswerIn) -> String {
+    match &a.answers {
+        Some(m) if !m.is_empty() => m.iter().map(|(q, v)| format!("{q} -> {v}")).collect::<Vec<_>>().join("; "),
+        _ => a.text.clone().unwrap_or_else(|| "declined".into()),
+    }
 }
 
 pub fn format_question_answer(payload: &Value, a: &AnswerIn) -> String {
@@ -189,8 +219,9 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
     if row.kind == "permission" && permission_allow.is_none() {
         return Err(ServiceError::BadRequest("allow, or choice allow, allow_always or deny, is required for a permission".into()));
     }
-    if row.kind == "question" && a.choice.is_none() && a.text.is_none() {
-        return Err(ServiceError::BadRequest("choice or text is required for a question".into()));
+    let is_form = row.kind == "question" && payload.get("questions").is_some();
+    if row.kind == "question" && a.choice.is_none() && a.text.is_none() && a.answers.is_none() {
+        return Err(ServiceError::BadRequest("answers, choice or text is required for a question".into()));
     }
     let stored = serde_json::to_string(&a).map_err(|e| ServiceError::Internal(e.to_string()))?;
     if !q::answer(&state.pool, id, &stored, session, now_ms()).await? {
@@ -203,9 +234,13 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
                 let allow = permission_allow.unwrap_or(false);
                 let message = (!allow).then(|| a.text.clone().unwrap_or_else(|| "The user refused in the Nier interface.".into()));
                 let updated_permissions = if allow && a.choice.as_deref() == Some(ALLOW_ALWAYS) { always_rules(&payload) } else { Vec::new() };
-                tx.send(Decision { allow, message, updated_permissions }).is_ok()
+                tx.send(Decision { allow, message, updated_permissions, updated_input: None }).is_ok()
             }
             None => false,
+        },
+        "question" if is_form => match state.pending_waiters.take(id) {
+            Some(tx) => tx.send(form_decision(&payload, &a)).is_ok(),
+            None => workers::send_message(state, row.thread_id, &format!("Answers to your earlier questions (the form had closed): {}", form_answers_text(&a))).await.is_ok(),
         },
         _ => {
             let text = format_question_answer(&payload, &a);
@@ -216,6 +251,7 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
         ("permission", Some(true)) if a.choice.as_deref() == Some(ALLOW_ALWAYS) => "allowed always".to_string(),
         ("permission", Some(true)) => "allowed".to_string(),
         ("permission", _) => "denied".to_string(),
+        _ if is_form => form_answers_text(&a),
         _ => a.choice.clone().or(a.text.clone()).unwrap_or_default(),
     };
     crate::services::items::close_for_pending(state, id, &line).await?;
@@ -253,6 +289,9 @@ pub fn decision_json(d: &Decision) -> Value {
     if !d.updated_permissions.is_empty() {
         v["updated_permissions"] = json!(d.updated_permissions);
     }
+    if let Some(i) = &d.updated_input {
+        v["updated_input"] = i.clone();
+    }
     v
 }
 
@@ -263,16 +302,26 @@ mod tests {
     #[test]
     fn question_answer_text() {
         let p = json!({"text": "Which db?"});
-        let a = AnswerIn { allow: None, choice: Some("sqlite".into()), text: Some("because".into()) };
+        let a = AnswerIn { allow: None, choice: Some("sqlite".into()), text: Some("because".into()), answers: None };
         assert_eq!(format_question_answer(&p, &a), "Answer to your question \"Which db?\": sqlite / because");
     }
 
     #[test]
-    fn ask_user_question_is_denied_with_a_pointer_to_the_question_verb() {
-        let d = redirect_tool(&json!({"tool_name": "AskUserQuestion", "tool_input": {}})).unwrap();
-        assert!(!d.allow);
-        assert!(d.message.unwrap().contains("`question`"));
-        assert!(redirect_tool(&json!({"tool_name": "Bash"})).is_none());
+    fn ask_user_question_becomes_a_form_answered_through_updated_input() {
+        let qs = json!([{"question": "Pick a color?", "header": "Color", "options": [{"label": "Red"}, {"label": "Blue"}], "multiSelect": false}, {"question": "Fruits?", "header": "Fruit", "options": [{"label": "Apple"}, {"label": "Pear"}], "multiSelect": true}]);
+        let form = ask_form(&json!({"tool_name": "AskUserQuestion", "tool_input": {"questions": qs}})).unwrap();
+        assert_eq!(form["text"], "2 questions: Color, Fruit");
+        assert_eq!(form["questions"], qs);
+        assert!(ask_form(&json!({"tool_name": "Bash", "tool_input": {"command": "ls"}})).is_none());
+        assert!(ask_form(&json!({"tool_name": "AskUserQuestion", "tool_input": {"questions": []}})).is_none());
+        let answers: BTreeMap<String, String> = [("Pick a color?".to_string(), "Blue".to_string()), ("Fruits?".to_string(), "Apple, Pear".to_string())].into();
+        let d = form_decision(&form, &AnswerIn { answers: Some(answers), ..Default::default() });
+        assert!(d.allow);
+        let v = decision_json(&d);
+        assert_eq!(v["updated_input"]["questions"], qs);
+        assert_eq!(v["updated_input"]["answers"]["Fruits?"], "Apple, Pear");
+        let declined = form_decision(&form, &AnswerIn { text: Some("let's talk".into()), ..Default::default() });
+        assert!(!declined.allow && declined.message.unwrap().contains("let's talk"));
     }
 
     #[test]
@@ -299,16 +348,16 @@ mod tests {
         let bash = always_rules(&json!({"tool_name": "Bash", "tool_input": {"command": "make test"}}));
         assert_eq!(bash[0]["rules"][0]["ruleContent"], "make test");
         assert!(always_rules(&json!({"tool_name": "Write", "tool_input": {"file_path": "/x"}})).is_empty());
-        let a = |c: &str| AnswerIn { allow: None, choice: Some(c.into()), text: None };
+        let a = |c: &str| AnswerIn { allow: None, choice: Some(c.into()), text: None, answers: None };
         assert_eq!((permission_allow(&a("allow_always")), permission_allow(&a("deny")), permission_allow(&a("nope"))), (Some(true), Some(false), None));
-        assert_eq!(permission_allow(&AnswerIn { allow: Some(true), choice: None, text: None }), Some(true));
+        assert_eq!(permission_allow(&AnswerIn { allow: Some(true), choice: None, text: None, answers: None }), Some(true));
     }
 
     #[test]
     fn decision_shapes() {
-        assert_eq!(decision_json(&Decision { allow: true, message: None, updated_permissions: vec![] }), json!({"allow": true}));
-        assert_eq!(decision_json(&Decision { allow: false, message: Some("no".into()), updated_permissions: vec![] }), json!({"allow": false, "message": "no"}));
-        let always = decision_json(&Decision { allow: true, message: None, updated_permissions: vec![json!({"type": "setMode"})] });
+        assert_eq!(decision_json(&Decision { allow: true, message: None, updated_permissions: vec![], updated_input: None }), json!({"allow": true}));
+        assert_eq!(decision_json(&Decision { allow: false, message: Some("no".into()), updated_permissions: vec![], updated_input: None }), json!({"allow": false, "message": "no"}));
+        let always = decision_json(&Decision { allow: true, message: None, updated_permissions: vec![json!({"type": "setMode"})], updated_input: None });
         assert_eq!(always["updated_permissions"][0]["type"], "setMode");
     }
 }

@@ -62,12 +62,15 @@ pub struct ItemView {
     pub run: Option<RunView>,
     pub closed: Option<ClosedView>,
     pub topic_closed: bool,
+    pub questions: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 pub struct ItemAnswer {
     pub choice: Option<String>,
     pub note: Option<String>,
+    #[serde(default)]
+    pub answers: Option<std::collections::BTreeMap<String, String>>,
 }
 
 pub fn short_of(text: &str) -> String {
@@ -109,6 +112,13 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
             body = script_text(Path::new(&topic.folder), cmd);
         }
     }
+    let questions = match (r.kind.as_str(), r.pending_id) {
+        ("question", Some(pid)) => crate::db::pending::get(&state.pool, pid)
+            .await?
+            .and_then(|p| serde_json::from_str::<serde_json::Value>(&p.payload_json).ok())
+            .and_then(|p| p.get("questions").cloned()),
+        _ => None,
+    };
     Ok(ItemView {
         id: r.id,
         kind: r.kind.clone(),
@@ -131,6 +141,7 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         run: r.run_state.clone().map(|state| RunView { state, exit_code: r.exit_code, log_path: r.log_path.clone(), lines: log.clone() }),
         closed: (r.state == "closed").then(|| ClosedView { line: r.closed_line.clone().unwrap_or_default(), fail: r.closed_fail, blocking: r.blocking, log }),
         topic_closed,
+        questions,
     })
 }
 
@@ -246,9 +257,9 @@ pub async fn answer(state: &AppState, id: i64, a: ItemAnswer, session: &str) -> 
                 Some("deny") => false,
                 _ => return Err(ServiceError::BadRequest("choice must be allow, allow_always or deny".into())),
             };
-            AnswerIn { allow: Some(allow), choice: a.choice.clone(), text: a.note.clone() }
+            AnswerIn { allow: Some(allow), choice: a.choice.clone(), text: a.note.clone(), answers: None }
         } else {
-            AnswerIn { allow: None, choice: a.choice.clone(), text: a.note.clone() }
+            AnswerIn { allow: None, choice: a.choice.clone(), text: a.note.clone(), answers: a.answers.clone() }
         };
         pending::answer(state, pending_id, body, session).await?;
         let row = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;

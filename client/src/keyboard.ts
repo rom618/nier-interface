@@ -1,7 +1,7 @@
 import { getState, set } from "./store/store";
 import { globalKeyAction, isTypingTarget, letterKeys } from "./logic/keys";
 import { rowChoices } from "./logic/outbox";
-import { cursorOf, initialForm } from "./logic/promptForm";
+import { choicesOf, cursorOf, initialForm } from "./logic/promptForm";
 import {
   backgroundIt,
   interrupt,
@@ -10,6 +10,7 @@ import {
   placeCurrent,
   openTriage,
   promptCursor,
+  promptPick,
   promptGo,
   promptConfirm,
   promptSelect,
@@ -74,6 +75,15 @@ function promptKey(e: KeyboardEvent): boolean {
     e.preventDefault();
     promptCursor(k === "ArrowDown" ? 1 : -1);
     return true;
+  }
+  const typing = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
+  if (!typing && /^[1-9]$/.test(k) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    const i = Number(k) - 1;
+    if (i < choicesOf(item).length) {
+      e.preventDefault();
+      promptPick(i);
+      return true;
+    }
   }
   if (k === "Enter") {
     if (onBtn) return false;

@@ -6,9 +6,13 @@ import {
   answerText,
   choicesOf,
   cursorOf,
+  expandForms,
+  formSends,
   initialForm,
   isAnswered,
+  isPicked,
   readyAnswers,
+  wantsFree,
 } from "../logic/promptForm";
 import {
   promptClamp,
@@ -39,9 +43,7 @@ export function usePrompt(): { items: Item[]; form: FormState; topic: number | n
   const topic = useStore(currentTopicId);
   const all = useStore((s) => s.items);
   const forms = useStore((s) => s.forms);
-  const items = all
-    .filter((t) => !t.closed && t.blocking && t.topic_id === topic)
-    .sort((a, b) => a.created - b.created);
+  const items = expandForms(all.filter((t) => !t.closed && t.blocking && t.topic_id === topic).sort((a, b) => a.created - b.created));
   const form = (topic !== null && forms[topic]) || initialForm();
   return { items, form, topic };
 }
@@ -59,16 +61,16 @@ export function Prompt() {
     promptClamp();
   }, [n]);
 
-  const sel = idx < n ? form.answers[items[idx].id]?.sel : undefined;
-  const wantsInput = idx < n && sel !== undefined && !!choicesOf(items[idx])[sel]?.free;
+  const wantsInput = idx < n && wantsFree(items[idx], form);
   useEffect(() => {
     if (wantsInput) inputRef.current?.focus();
   }, [wantsInput, idx]);
 
   if (!n) return null;
   const ready = readyAnswers(items, form);
-  const cnt = ready.length;
+  const cnt = ready.length + formSends(items, form).length;
   const item = idx < n ? items[idx] : null;
+  const preview = previewOf(item, form);
 
   return (
     <div className="prompt" id="prompt">
@@ -76,7 +78,7 @@ export function Prompt() {
         <div className="ptabs" role="tablist">
           {items.map((t, i) => (
             <button key={t.id} className={`ptab${i === idx ? " on" : ""}`} role="tab" aria-selected={i === idx} onClick={() => promptTab(i)}>
-              {TABN[t.kind]}
+              {t.form ? t.form.header : TABN[t.kind]}
               {isAnswered(t, form) && (
                 <>
                   {" "}
@@ -135,17 +137,33 @@ export function Prompt() {
             )
           ) : (
             <>
-              <div className="opts" role="radiogroup">
-                {choicesOf(item).map((c, i) => {
-                  const on = sel === i;
-                  const kb = form.answers[item.id]?.kb && cursorOf(form, item) === i;
-                  return (
-                    <button key={c.label} className={`opt${on ? " on" : ""}${kb ? " cur" : ""}`} role="radio" aria-checked={on} onClick={() => promptSelect(i)}>
-                      <i className="rd" />
-                      {c.label}
-                    </button>
-                  );
-                })}
+              {item.form?.multi && <div className="prhint">Select all that apply</div>}
+              <div className={`optwrap${preview !== undefined ? " withpv" : ""}`}>
+                <div className="opts" role={item.form?.multi ? "group" : "radiogroup"}>
+                  {choicesOf(item).map((c, i) => {
+                    const on = isPicked(item, form, i);
+                    const kb = form.answers[item.id]?.kb && cursorOf(form, item) === i;
+                    return (
+                      <button
+                        key={c.label}
+                        className={`opt${on ? " on" : ""}${kb ? " cur" : ""}${c.desc ? " hasd" : ""}`}
+                        role={item.form?.multi ? "checkbox" : "radio"}
+                        aria-checked={on}
+                        onClick={() => promptSelect(i)}
+                      >
+                        <i className={item.form?.multi ? "cb" : "rd"} />
+                        <span className="optt">
+                          <span className="optl">
+                            {item.form ? <span className="optn">{i + 1}.</span> : null}
+                            {c.label}
+                          </span>
+                          {c.desc && <span className="optd">{c.desc}</span>}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {preview !== undefined && <pre className="optpv">{preview || " "}</pre>}
               </div>
               {wantsInput && (
                 <input
@@ -181,6 +199,13 @@ export function Prompt() {
       )}
     </div>
   );
+}
+
+function previewOf(item: Item | null, form: FormState): string | undefined {
+  if (!item?.form || item.form.multi) return undefined;
+  const cs = choicesOf(item);
+  if (!cs.some((c) => c.preview)) return undefined;
+  return cs[cursorOf(form, item)]?.preview ?? "";
 }
 
 export function promptOpen(): boolean {

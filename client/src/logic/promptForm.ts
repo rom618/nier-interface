@@ -1,10 +1,12 @@
-import type { Item, ItemAnswerIn } from "../api/types";
+import type { AskOption, Item, ItemAnswerIn } from "../api/types";
 import { rowChoices } from "./outbox";
 
 export interface Choice {
   label: string;
   ans?: string;
   free?: boolean;
+  desc?: string;
+  preview?: string;
 }
 
 export interface Answer {
@@ -12,6 +14,7 @@ export interface Answer {
   cur?: number;
   free?: string;
   kb?: boolean;
+  multi?: number[];
 }
 
 export interface FormState {
@@ -21,8 +24,41 @@ export interface FormState {
 
 export const initialForm = (): FormState => ({ idx: 0, answers: {} });
 
+export function formId(parent: number, index: number): number {
+  return -(parent * 1000 + index + 1);
+}
+
+export function expandForms(items: Item[]): Item[] {
+  return items.flatMap((item) => {
+    const qs = item.kind === "question" ? item.questions : null;
+    if (!qs || !qs.length) return [item];
+    return qs.map((q, index) => ({
+      ...item,
+      id: formId(item.id, index),
+      text: q.question,
+      short: q.header || q.question,
+      choices: [],
+      allow_other: true,
+      form: {
+        parent: item.id,
+        index,
+        count: qs.length,
+        question: q.question,
+        header: q.header || `Q${index + 1}`,
+        multi: !!q.multiSelect,
+        options: (q.options || []).map((o: AskOption) => ({ label: o.label, description: o.description, preview: o.preview })),
+      },
+    }));
+  });
+}
+
 export function choicesOf(item: Item): Choice[] {
   if (item.kind === "script") return [];
+  if (item.form) {
+    return item.form.options
+      .map((o): Choice => ({ label: o.label, ans: o.label, desc: o.description, preview: o.preview }))
+      .concat([{ label: "Other", free: true }]);
+  }
   const base: Choice[] = rowChoices(item).map((c) => ({ label: c.label, ans: c.ans }));
   if (item.kind === "permission" || item.allow_other === false) return base;
   return base.concat([{ label: item.kind === "question" ? "Other" : "Comment", free: true }]);
@@ -31,6 +67,12 @@ export function choicesOf(item: Item): Choice[] {
 export function isAnswered(item: Item, form: FormState): boolean {
   if (item.kind === "script") return false;
   const a = form.answers[item.id];
+  if (item.form?.multi) {
+    const cs = choicesOf(item);
+    const picked = (a?.multi ?? []).filter((i) => cs[i]);
+    if (!picked.length) return false;
+    return picked.every((i) => !cs[i].free || !!(a?.free ?? "").trim());
+  }
   if (!a || a.sel === undefined) return false;
   const c = choicesOf(item)[a.sel];
   return !!c && (!c.free || !!(a.free ?? "").trim());
@@ -38,6 +80,15 @@ export function isAnswered(item: Item, form: FormState): boolean {
 
 export function answerText(item: Item, form: FormState): string {
   const a = form.answers[item.id];
+  if (item.form?.multi) {
+    const cs = choicesOf(item);
+    return (a?.multi ?? [])
+      .filter((i) => cs[i])
+      .sort((x, y) => x - y)
+      .map((i) => (cs[i].free ? (a?.free ?? "").trim() : cs[i].label))
+      .filter(Boolean)
+      .join(", ");
+  }
   const c = choicesOf(item)[a?.sel ?? -1];
   if (!c) return "";
   return c.free ? (a.free ?? "").trim() : c.label;
@@ -55,7 +106,46 @@ export function select(form: FormState, items: Item[], i: number): FormState {
   const item = items[form.idx];
   if (!item || item.kind === "script") return form;
   const prev = form.answers[item.id] ?? {};
+  if (item.form?.multi) {
+    const cur = prev.multi ?? [];
+    const multi = cur.includes(i) ? cur.filter((x) => x !== i) : [...cur, i];
+    return { ...form, answers: { ...form.answers, [item.id]: { ...prev, sel: i, cur: i, multi } } };
+  }
   return { ...form, answers: { ...form.answers, [item.id]: { ...prev, sel: i, cur: i } } };
+}
+
+export function isPicked(item: Item, form: FormState, i: number): boolean {
+  const a = form.answers[item.id];
+  return item.form?.multi ? !!a?.multi?.includes(i) : a?.sel === i;
+}
+
+export function wantsFree(item: Item, form: FormState): boolean {
+  const a = form.answers[item.id];
+  const cs = choicesOf(item);
+  if (item.form?.multi) return (a?.multi ?? []).some((i) => cs[i]?.free);
+  return a?.sel !== undefined && !!cs[a.sel]?.free;
+}
+
+export interface FormSend {
+  parent: number;
+  ids: number[];
+  answers: Record<string, string>;
+}
+
+export function formSends(items: Item[], form: FormState): FormSend[] {
+  const groups = new Map<number, Item[]>();
+  for (const it of items) {
+    if (!it.form) continue;
+    groups.set(it.form.parent, [...(groups.get(it.form.parent) ?? []), it]);
+  }
+  const out: FormSend[] = [];
+  for (const [parent, parts] of groups) {
+    if (parts.length !== parts[0].form!.count || !parts.every((p) => isAnswered(p, form))) continue;
+    const answers: Record<string, string> = {};
+    for (const p of parts) answers[p.form!.question] = answerText(p, form);
+    out.push({ parent, ids: parts.map((p) => p.id), answers });
+  }
+  return out;
 }
 
 export function setFree(form: FormState, itemId: number, text: string): FormState {
@@ -87,7 +177,7 @@ export interface ReadyAnswer {
 
 export function readyAnswers(items: Item[], form: FormState): ReadyAnswer[] {
   return items
-    .filter((i) => isAnswered(i, form))
+    .filter((i) => !i.form && isAnswered(i, form))
     .map((item) => ({ item, text: answerText(item, form), choice: choicesOf(item)[form.answers[item.id]!.sel!] }));
 }
 

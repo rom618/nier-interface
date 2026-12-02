@@ -221,11 +221,37 @@ export interface Item {
   topic_closed?: boolean;
   run?: ItemRun | null;
   closed?: ItemClosed | null;
+  questions?: AskQuestion[] | null;
+  form?: FormPart;
+}
+
+export interface AskOption {
+  label: string;
+  description?: string;
+  preview?: string;
+}
+
+export interface AskQuestion {
+  question: string;
+  header?: string;
+  options: AskOption[];
+  multiSelect?: boolean;
+}
+
+export interface FormPart {
+  parent: number;
+  index: number;
+  count: number;
+  question: string;
+  header: string;
+  multi: boolean;
+  options: AskOption[];
 }
 
 export interface ItemAnswerIn {
   choice?: string;
   note?: string;
+  answers?: Record<string, string>;
 }
 
 export interface SearchHit {

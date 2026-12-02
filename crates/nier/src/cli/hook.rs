@@ -7,6 +7,9 @@ pub fn hook_output(answer: &Value) -> Option<Value> {
     if allow && let Some(rules) = answer.get("updated_permissions").filter(|r| r.as_array().is_some_and(|a| !a.is_empty())) {
         decision["updatedPermissions"] = rules.clone();
     }
+    if allow && let Some(input) = answer.get("updated_input").filter(|i| i.is_object()) {
+        decision["updatedInput"] = input.clone();
+    }
     if !allow {
         decision["message"] = answer.get("message").cloned().unwrap_or_else(|| json!("The user refused in the Nier interface."));
     }
