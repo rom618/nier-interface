@@ -5,6 +5,7 @@ import type {
   WorkerState,
   ConversationEvent,
   HistoryEntry,
+  Held,
   Item,
   StatsAccount,
   TaskLine,
@@ -48,6 +49,8 @@ export interface State {
   meta: Record<number, WorkerMeta>;
   metaApplies: Record<number, string>;
   showTasks: boolean;
+  held: Record<number, Held[]>;
+  hold: Record<number, boolean>;
   commands: Record<number, CommandView[]>;
   current: number | null;
   lastThread: Record<number, number>;
@@ -101,6 +104,8 @@ const initial: State = {
   meta: {},
   metaApplies: {},
   showTasks: true,
+  held: {},
+  hold: {},
   commands: {},
   current: null,
   lastThread: {},

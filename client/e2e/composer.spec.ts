@@ -463,4 +463,79 @@ test.describe("composer", () => {
     expect(box!.y + box!.height).toBeLessThanOrEqual(vp.height + 1);
     await expect(page.locator('#meta [data-effort="max"]')).toBeVisible();
   });
+
+  const holdTurn = async (page: import("@playwright/test").Page) => {
+    await start(page);
+    await post(page, "/dev/hold", { on: true });
+    await post(page, "/dev/start-turn", {});
+    await openTopic(page, "nier");
+    await expect(page.locator("#act .av")).toBeVisible();
+  };
+
+  test("UC-queue-8: Up in an empty box takes back the queued message", async ({ page, isMobile }) => {
+    test.skip(isMobile, "keys are for the desktop client");
+    await holdTurn(page);
+    await sendMessage(page, "check the lock file too");
+    const held = page.locator("#held [data-held]");
+    await expect(held).toHaveCount(1);
+    await expect(held).toContainText("check the lock file too");
+    await expect(held).toContainText("Up to edit");
+    await expect(page.locator(".msg.user:not([data-held]) .bubble").filter({ hasText: "check the lock file too" })).toHaveCount(0);
+    await page.locator("#msgbox").press("ArrowUp");
+    await expect(page.locator("#msgbox")).toHaveValue("check the lock file too");
+    await expect(held).toHaveCount(0);
+    const rows = (await (await page.request.get("/api/threads/6/held")).json()) as unknown[];
+    expect(rows).toHaveLength(0);
+  });
+
+  test("UC-queue-8: without a held message Up still recalls the previous message", async ({ page, isMobile }) => {
+    test.skip(isMobile, "keys are for the desktop client");
+    await start(page);
+    await openTopic(page, "camille");
+    await sendMessage(page, "first line");
+    await expect(page.locator(".msg.user .bubble").last()).toHaveText("first line");
+    await page.locator("#msgbox").press("ArrowUp");
+    await expect(page.locator("#msgbox")).toHaveValue("first line");
+  });
+
+  test("UC-queue-8: taking back a message the server already sent says Already sent and keeps a copy", async ({ page, isMobile }) => {
+    test.skip(isMobile, "keys are for the desktop client");
+    await holdTurn(page);
+    await sendMessage(page, "too late to take back");
+    await expect(page.locator("#held [data-held]")).toHaveCount(1);
+    await post(page, "/dev/steal-held", {});
+    await page.locator("#msgbox").press("ArrowUp");
+    await expect(page.locator("#msgbox")).toHaveValue("too late to take back");
+    await expect(page.locator("#toast")).toContainText("Already sent");
+  });
+
+  test("UC-queue-3: Ctrl+Enter with text during a turn sends it now instead of holding it", async ({ page, isMobile }) => {
+    test.skip(isMobile, "keys are for the desktop client");
+    await holdTurn(page);
+    const box = page.locator("#msgbox");
+    await box.fill("use the other branch");
+    await box.press("Control+Enter");
+    await expect(page.locator(".msg.user .bubble").last()).toHaveText("use the other branch");
+    await expect(page.locator("#held [data-held]")).toHaveCount(0);
+    await expect(box).toHaveValue("");
+  });
+
+  test("UC-queue-3: Ctrl+Enter in an empty box sends the queued messages now", async ({ page, isMobile }) => {
+    test.skip(isMobile, "keys are for the desktop client");
+    await holdTurn(page);
+    await sendMessage(page, "queued note");
+    await expect(page.locator("#held [data-held]")).toHaveCount(1);
+    await page.locator("#msgbox").press("Control+Enter");
+    await expect(page.locator("#held [data-held]")).toHaveCount(0);
+    await expect(page.locator(".msg.user .bubble").last()).toHaveText("queued note");
+  });
+
+  test("UC-queue-1: a held message becomes a normal message when the turn ends", async ({ page }) => {
+    await holdTurn(page);
+    await sendMessage(page, "after you finish");
+    await expect(page.locator("#held [data-held]")).toHaveCount(1);
+    await page.locator('#act [data-act="interrupt"]').click();
+    await expect(page.locator("#held [data-held]")).toHaveCount(0);
+    await expect(page.locator(".msg.user .bubble").last()).toHaveText("after you finish");
+  });
 });

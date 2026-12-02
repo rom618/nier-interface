@@ -26,6 +26,7 @@ import type {
   ProposalView,
   RawEvent,
   SearchHit,
+  Held,
   SendMessageIn,
   SendMessageOut,
   SlotsView,
@@ -155,6 +156,13 @@ export async function listEvents(thread: number, before_seq?: number, limit = 20
 
 export const sendMessage = (thread: number, body: SendMessageIn) =>
   request<SendMessageOut>("POST", `/api/threads/${thread}/messages`, body);
+
+export const listHeld = (thread: number) => request<Held[]>("GET", `/api/threads/${thread}/held`);
+
+export const takeBackHeld = (thread: number, heldId: number) =>
+  request<{ text: string }>("DELETE", `/api/threads/${thread}/held/${heldId}`);
+
+export const sendHeldNow = (thread: number) => request<{ event_id: number }>("POST", `/api/threads/${thread}/held/send`);
 
 export const retryMessage = (thread: number, eventId: number) =>
   request<{ queued: boolean }>("POST", `/api/threads/${thread}/messages/${eventId}/retry`);

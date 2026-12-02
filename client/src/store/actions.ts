@@ -19,6 +19,7 @@ import type {
 } from "../api/types";
 import { routeFor } from "../logic/commands";
 import { appliesNote } from "../logic/meta";
+import { takeBackTarget, withHeld, withoutHeld } from "../logic/queue";
 import { matchLocalSend, mergeEvent, replaceLocal, setDelivery } from "../logic/events";
 import {
   type Pick,
@@ -84,12 +85,14 @@ async function loadWorkers() {
     const workers: Record<number, WorkerState> = {};
     const turn: Record<number, boolean> = {};
     const meta: Record<number, WorkerMeta> = {};
+    const hold: Record<number, boolean> = {};
     for (const [id, w] of Object.entries(snap)) {
       workers[Number(id)] = w.state;
       turn[Number(id)] = w.turn;
+      hold[Number(id)] = !!w.hold;
       if (w.meta) meta[Number(id)] = w.meta;
     }
-    set({ workers, turn, meta });
+    set({ workers, turn, meta, hold });
   } catch {
     return;
   }
@@ -185,6 +188,10 @@ export async function loadThread(id: number, force = false) {
     .then((h) => set((st) => ({ history: { ...st.history, [id]: h } })))
     .catch(() => undefined);
   loadCommands(id);
+  api
+    .listHeld(id)
+    .then((items) => set((st) => ({ held: { ...st.held, [id]: items } })))
+    .catch(() => undefined);
   api
     .getTasks(id)
     .then((tasks) => set((st) => ({ tasks: { ...st.tasks, [id]: tasks } })))
@@ -334,6 +341,12 @@ export function handleStream(m: StreamMessage) {
     }
     case "pending":
       break;
+    case "held":
+      set((s) => ({
+        held: { ...s.held, [m.data.thread_id]: m.data.items },
+        hold: m.data.items.length ? { ...s.hold, [m.data.thread_id]: true } : s.hold,
+      }));
+      break;
     case "delivery":
       patchDelivery(m.data.thread_id, m.data.event_id, m.data.state, m.data.error);
       break;
@@ -401,20 +414,30 @@ function patchDelivery(thread: number, eventId: number, state: Delivery, error?:
   });
 }
 
-const inFlight = new Map<number, { thread: number; text: string; shell: boolean }>();
+const inFlight = new Map<number, { thread: number; text: string; shell: boolean; now: boolean }>();
 
 function postLocal(thread: number, id: number) {
   const job = inFlight.get(id);
   if (!job) return;
   api
-    .sendMessage(thread, { text: job.shell ? `!${job.text}` : job.text })
+    .sendMessage(thread, { text: job.shell ? `!${job.text}` : job.text, ...(job.now ? { now: true } : {}) })
     .then((out) => {
       inFlight.delete(id);
       const list = getState().events[thread] ?? [];
       const mine = list.find((e) => e.id === id);
-      if (mine && mine.kind === "user_text") {
+      if (out.held_id !== undefined) {
+        const heldItem = { id: out.held_id, text: job.text, created: Date.now() };
+        set((s) => ({
+          events: { ...s.events, [thread]: (s.events[thread] ?? []).filter((e) => e.id !== id) },
+          held: { ...s.held, [thread]: withHeld(s.held[thread] ?? [], heldItem) },
+          hold: { ...s.hold, [thread]: true },
+        }));
+        return;
+      }
+      const realId = out.event_id;
+      if (realId !== undefined && mine && mine.kind === "user_text") {
         const body = { ...mine.body, delivery: mine.body.delivery === "delivered" ? "delivered" : "queued" } as typeof mine.body;
-        set((s) => ({ events: { ...s.events, [thread]: replaceLocal(list, id, { ...mine, id: out.event_id, body }) } }));
+        set((s) => ({ events: { ...s.events, [thread]: replaceLocal(list, id, { ...mine, id: realId, body }) } }));
       }
     })
     .catch((e) => {
@@ -423,7 +446,7 @@ function postLocal(thread: number, id: number) {
     });
 }
 
-export function sendComposer(text: string, shell: boolean): boolean {
+export function sendComposer(text: string, shell: boolean, now = false): boolean {
   const s = getState();
   const cur = currentThread(s);
   if (!cur) return false;
@@ -435,11 +458,31 @@ export function sendComposer(text: string, shell: boolean): boolean {
     return true;
   }
   const id = localId;
-  inFlight.set(id, { thread, text: v, shell });
+  inFlight.set(id, { thread, text: v, shell, now });
   localEvent(thread, "user_text", { text: v, shell, queued: s.workers[thread] === "working", delivery: "sending" }, "user");
   set((st) => ({ turn: { ...st.turn, [thread]: false } }));
   postLocal(thread, id);
   return true;
+}
+
+export function takeBackHeld(thread: number): string | null {
+  const list = getState().held[thread] ?? [];
+  const target = takeBackTarget(list, "", 0);
+  if (!target) return null;
+  set((s) => ({ held: { ...s.held, [thread]: withoutHeld(s.held[thread] ?? [], target.id) } }));
+  api.takeBackHeld(thread, target.id).catch((e) => {
+    if (e instanceof api.ApiError && e.status === 409) {
+      toast("Already sent");
+      return;
+    }
+    set((s) => ({ held: { ...s.held, [thread]: withHeld(s.held[thread] ?? [], target) } }));
+    toast(`Could not take it back: ${fail(e)}`);
+  });
+  return target.text;
+}
+
+export function sendHeldNow(thread: number) {
+  api.sendHeldNow(thread).catch((e) => toast(fail(e)));
 }
 
 export function retrySend(thread: number, eventId: number) {
@@ -447,7 +490,7 @@ export function retrySend(thread: number, eventId: number) {
     const list = getState().events[thread] ?? [];
     const ev = list.find((e) => e.id === eventId);
     if (!ev || ev.kind !== "user_text") return;
-    inFlight.set(eventId, { thread, text: ev.body.text, shell: !!ev.body.shell });
+    inFlight.set(eventId, { thread, text: ev.body.text, shell: !!ev.body.shell, now: false });
     patchDelivery(thread, eventId, "sending");
     postLocal(thread, eventId);
     return;

@@ -1,18 +1,22 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, listFiles, uploadFile } from "../api/client";
+import type { Held } from "../api/types";
 import { attachmentName, insertAt, mentionText } from "../logic/attach";
 import { fitHeight } from "../logic/autosize";
 import { drafts, recallList } from "../logic/drafts";
 import { ctrlCAction, isUltrathink, nextOccurrence, slashToken } from "../logic/keys";
 import { menuFor } from "../logic/commands";
+import { takeBackTarget } from "../logic/queue";
 import { userMessages } from "../logic/events";
-import { cycleMode, interrupt, openAgents, sendComposer, setModal, toast } from "../store/actions";
+import { cycleMode, interrupt, openAgents, sendComposer, sendHeldNow, setModal, takeBackHeld, toast } from "../store/actions";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
 import { IconSend } from "./Icon";
 import { MetaChip } from "./MetaMenu";
 import { Outbox } from "./Rail";
 import { Prompt, usePrompt } from "./Prompt";
+
+const NO_HELD: Held[] = [];
 
 interface Ac {
   type: "slash" | "file";
@@ -29,6 +33,8 @@ export function Composer() {
   const commands = useStore((s) => (s.current === null ? undefined : s.commands[s.current]));
   const detail = useStore((s) => s.detail);
   const agents = useCurrentAgents();
+  const heldList = useStore((s) => (s.current === null ? NO_HELD : s.held[s.current] ?? NO_HELD));
+  const heldCount = heldList.length;
   const { items: blockers } = usePrompt();
   const [value, setValueRaw] = useState("");
   const [ac, setAc] = useState<Ac | null>(null);
@@ -166,11 +172,11 @@ export function Composer() {
     }, 0);
   };
 
-  const submit = (text: string) => {
+  const submit = (text: string, now = false) => {
     const t = text.trim();
     if (!t) return;
     setAc(null);
-    if (!sendComposer(t, shell)) return;
+    if (!sendComposer(t, shell, now)) return;
     drafts.pushCleared(threadId, t);
     const back = drafts.takeStash(threadId);
     setStashed(false);
@@ -206,6 +212,13 @@ export function Composer() {
     }
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const k = e.key.toLowerCase();
+      if (e.key === "Enter" && !asking) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (box.value.trim()) submit(box.value, true);
+        else if (threadId !== null && heldCount > 0) sendHeldNow(threadId);
+        return;
+      }
       if (k === "c") {
         const act = ctrlCAction({
           hasSelection: box.selectionStart !== box.selectionEnd,
@@ -299,6 +312,15 @@ export function Composer() {
     if (e.key === "ArrowLeft" && !box.value && agents.length) {
       e.preventDefault();
       openAgents();
+      return;
+    }
+    if (e.key === "ArrowUp" && threadId !== null && takeBackTarget(heldList, box.value, box.selectionStart)) {
+      e.preventDefault();
+      const text = takeBackHeld(threadId);
+      if (text !== null) {
+        setValue(text);
+        setTimeout(() => ta.current?.setSelectionRange(text.length, text.length), 0);
+      }
       return;
     }
     if (e.key === "ArrowUp" && box.selectionStart === 0 && history.length) {

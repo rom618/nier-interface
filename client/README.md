@@ -92,6 +92,17 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   message sets `delivered` or `failed` with a reason. A failed bubble says "not sent: <reason>" with
   Retry (retry route, or a new POST for a local failure) and Edit (text back in the box, message
   withdrawn). "sending" shows only after 1 s. Hooks for tests: `/dev/delay`, `/dev/fail-delivery`.
+- Queue (WP9): the server decides whether a message sent during a turn is held. `POST
+  /api/threads/{id}/messages` answers `{event_id}` (delivered or queued as before) or `{held_id}` (held in
+  Nier): the local bubble then turns into a gray, dashed held bubble under the spinner (`HeldList`,
+  `store.held`, filled by `GET /api/threads/{id}/held` on thread open and the `held {thread_id, items}`
+  stream message; `store.hold` comes from `hold` in `GET /api/workers` and turns true when a held answer
+  arrives). Up in an empty box at caret 0 takes the last held message back (`logic/queue.ts`
+  `takeBackTarget`, removed at once, `DELETE /api/threads/{id}/held/{held_id}`; 409 toasts "Already sent"
+  and keeps the text as a copy). Ctrl+Enter with text sends with `now: true` (never held); in an empty box
+  with held messages it calls `POST /api/threads/{id}/held/send`. With no held message, Up is the history.
+  Fake server: `/dev/hold` turns holding on, `/dev/steal-held` empties the list without telling the
+  client; held messages flush as one message when the scripted turn ends.
 - Stream refresh: stream messages that arrive while `refresh()` is fetching are buffered and replayed after
   its snapshot is applied, so a snapshot older than a message never wins.
 - Composer keys (`logic/keys.ts` pure rules, `Composer.tsx` runs them): Ctrl+C clears text (kept in the

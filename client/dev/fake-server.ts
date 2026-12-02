@@ -103,7 +103,9 @@ interface Db {
 const scriptLogs = new Map<number, string[]>();
 const undoers = new Map<number, () => void>();
 let db: Db = seed();
-const hooks = { delay: 0, failDelivery: false };
+const hooks = { delay: 0, failDelivery: false, hold: false };
+let held: { id: number; text: string; created: number }[] = [];
+let heldId = 1;
 const failing = new Set<number>();
 const clients = new Set<ServerResponse>();
 const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -696,6 +698,15 @@ function turnTools() {
   }
 }
 
+function flushHeld(id: number): number {
+  const text = held.map((h) => h.text).join("\n\n");
+  held = [];
+  emit("held", { type: "held", thread_id: id, items: [] });
+  const ev = addEvent(id, "user_text", { text, shell: false, queued: false, delivery: "delivered" }, "user");
+  reply(id, text, false);
+  return ev.id;
+}
+
 function endTurn(interrupted: boolean) {
   turnTools();
   syncTasks(interrupted ? tasksAt(elapsed()) : tasksAt(TURN_LEN));
@@ -706,6 +717,7 @@ function endTurn(interrupted: boolean) {
   if (interrupted) addEvent(t, "notice", { text: "Interrupted" }, "system");
   addEvent(t, "assistant_text", { text: interrupted ? "Interrupted. Tests 1 to 3 pass, test 4 was running." : "Test 4 passes: the hook waits and the answer comes back through it. Sub-agents found three hook call sites; the slow transcript test needs a look." }, "assistant");
   setWorker(t, "warm");
+  if (held.length) flushHeld(t);
   for (const p of pend) emitMeta(p);
   emit("activity", { type: "activity", thread_id: t, running: false, verb: "", started: 0, elapsed_ms: 0, tokens: 0, queued: 0, tools: [] });
   emit("subagents", { type: "subagents", thread_id: t, agents: buildAgents() });
@@ -840,6 +852,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       db = seed();
       hooks.delay = 0;
       hooks.failDelivery = false;
+      hooks.hold = false;
+      held = [];
+      heldId = 1;
       failing.clear();
       for (const c of clients) c.end();
       clients.clear();
@@ -847,6 +862,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/dev/delay") {
       hooks.delay = Number(b.ms ?? 0);
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/hold") {
+      hooks.hold = b.on !== false;
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/steal-held") {
+      held = [];
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/fail-delivery") {
@@ -895,7 +918,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (path === "/api/workers" && m === "GET") {
     const out: Record<number, unknown> = {};
-    for (const [id, w] of Object.entries(db.workers)) out[Number(id)] = { ...w, meta: metaFor(Number(id)) };
+    for (const [id, w] of Object.entries(db.workers)) out[Number(id)] = { ...w, meta: metaFor(Number(id)), hold: hooks.hold };
     return json(res, 200, out);
   }
   if ((r = /^\/api\/topics\/(\d+)\/model$/.exec(path)) && m === "POST") {
@@ -948,6 +971,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (slash && FAKE_BLOCKED.includes(slash)) return json(res, 400, { error: `/${slash} is not available in Nier: it opens a Claude Code dialog Nier cannot show` });
     const queued = id === WORKING_THREAD && db.turn.running;
     const shell = text.startsWith("!");
+    if (hooks.hold && queued && !shell && b.now !== true) {
+      const h = { id: heldId++, text, created: Date.now() };
+      held.push(h);
+      emit("held", { type: "held", thread_id: id, items: held });
+      return json(res, 200, { held_id: h.id });
+    }
     if (hooks.delay > 0) await new Promise((ok) => setTimeout(ok, hooks.delay));
     const ev = addEvent(id, "user_text", { text: shell ? text.slice(1) : text, shell, queued, delivery: "queued" }, "user");
     if (hooks.failDelivery) {
@@ -959,6 +988,20 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     deliver(f.topic.id, outboxOf(f.topic.id).filter((i) => !i.blocking));
     if (!queued) reply(id, shell ? text.slice(1) : text, shell);
     return json(res, 200, { event_id: ev.id });
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/held$/.exec(path)) && m === "GET") {
+    return json(res, 200, Number(r[1]) === WORKING_THREAD ? held : []);
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/held\/send$/.exec(path)) && m === "POST") {
+    if (!held.length) return json(res, 409, { error: "nothing is queued" });
+    return json(res, 200, { event_id: flushHeld(Number(r[1])) });
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/held\/(\d+)$/.exec(path)) && m === "DELETE") {
+    const i = held.findIndex((h) => h.id === Number(r![2]));
+    if (i < 0) return json(res, 409, { error: "already sent" });
+    const [h] = held.splice(i, 1);
+    emit("held", { type: "held", thread_id: Number(r[1]), items: held });
+    return json(res, 200, { text: h.text });
   }
   if ((r = /^\/api\/threads\/(\d+)\/messages\/(\d+)\/retry$/.exec(path)) && m === "POST") {
     const id = Number(r[1]);

@@ -6,6 +6,7 @@ import { interrupt } from "../store/actions";
 import { useStore } from "../store/store";
 import { Blocks } from "./Blocks";
 import { History } from "./History";
+import { HeldList } from "./HeldList";
 import { Btn } from "./Primitives";
 import { TaskList } from "./TaskList";
 
@@ -85,6 +86,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
         <History thread={thread} />
         <Blocks blocks={blocks} detail={detail} waiting={waiting} threadId={thread} />
         {activity?.running && <ActivityBlock activity={activity} now={now} />}
+        <HeldList thread={thread} />
         <TaskList thread={thread} running={!!activity?.running} />
       </div>
     </div>

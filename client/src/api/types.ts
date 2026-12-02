@@ -115,6 +115,7 @@ export interface WorkerSnapshot {
   state: WorkerState;
   turn: boolean;
   meta?: WorkerMeta | null;
+  hold?: boolean;
 }
 
 export type PermMode = "default" | "accept edits" | "plan" | "auto";
@@ -226,9 +227,16 @@ export interface CommandOut {
 
 export interface SendMessageIn {
   text: string;
+  now?: boolean;
 }
 export interface SendMessageOut {
-  event_id: number;
+  event_id?: number;
+  held_id?: number;
+}
+export interface Held {
+  id: number;
+  text: string;
+  created: number;
 }
 
 export type ItemKind = string;
@@ -327,6 +335,7 @@ export type StreamMessage =
   | { type: "worker_meta"; data: { thread_id: number; meta: WorkerMeta } }
   | { type: "tasks"; data: { thread_id: number; tasks: TaskLine[] } }
   | { type: "slots"; data: SlotsView }
+  | { type: "held"; data: { thread_id: number; items: Held[] } }
   | { type: "delivery"; data: { thread_id: number; event_id: number; state: Delivery; error?: string | null } };
 
 export interface SlotsView {
