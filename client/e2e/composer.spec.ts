@@ -384,4 +384,83 @@ test.describe("composer", () => {
     await expect(page.locator(".msg.user .bubble").last()).toHaveText("please ultrathink about this");
     await expect(page.locator("#ultraTag")).toBeHidden();
   });
+
+  test("UC-model-3: the chip shows model, effort and context, choosing high calls the route", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const chip = page.locator("#metaChip");
+    await expect(chip).toHaveText("opus medium 34%");
+    await chip.click();
+    await expect(page.locator("#meta")).toBeVisible();
+    await expect(page.locator("#metaCtx")).toContainText("68.0k / 200.0k tokens, 34%");
+    await expect(page.locator("#metaCache")).toContainText("cache warm");
+    const req = page.waitForRequest((r) => /\/api\/topics\/\d+\/model$/.test(r.url()) && r.method() === "POST");
+    await page.locator('#meta [data-effort="high"]').click();
+    expect((await req).postDataJSON()).toEqual({ effort: "high" });
+    await expect(chip).toHaveText("opus high 34%");
+    await expect(page.locator('#meta [data-effort="high"]')).toHaveAttribute("aria-checked", "true");
+    await page.locator('#meta [data-model="sonnet"]').click();
+    await expect(chip).toHaveText("sonnet high 34%");
+    await expect(page.locator("#metaNote")).toHaveCount(0);
+  });
+
+  test("UC-model-3: the context percentage turns amber at 80 or more and the menu runs Compact", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const chip = page.locator("#metaChip");
+    await expect(chip).not.toHaveClass(/high/);
+    await post(page, "/dev/meta", { thread_id: 9, meta: { ctx_pct: 85, ctx_used: 170000 } });
+    await expect(chip).toHaveText("opus medium 85%");
+    await expect(chip).toHaveClass(/high/);
+    await chip.click();
+    await page.locator("#meta .btn", { hasText: "Compact" }).click();
+    await expect(page.locator("#meta")).toHaveCount(0);
+    await expect(page.locator(".marker").last()).toHaveText("Conversation compacted");
+  });
+
+  test("UC-model-3: a change during a turn says it applies after the turn", async ({ page }) => {
+    await start(page);
+    await post(page, "/dev/start-turn", {});
+    await openTopic(page, "nier");
+    await expect(page.locator("#act .av")).toBeVisible();
+    await page.locator("#metaChip").click();
+    await page.locator('#meta [data-effort="max"]').click();
+    await expect(page.locator("#metaNote")).toHaveText("applies after this turn");
+  });
+
+  test("UC-model-3: Alt+P opens the model menu from the box and Esc closes it", async ({ page, isMobile }) => {
+    test.skip(isMobile, "keys are for the desktop client");
+    await start(page);
+    await openTopic(page, "camille");
+    await page.locator("#msgbox").click();
+    await page.keyboard.press("Alt+p");
+    await expect(page.locator("#meta")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#meta")).toHaveCount(0);
+    await page.locator("#msgbox").click();
+    await page.keyboard.type("/effort ");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#meta")).toBeVisible();
+  });
+
+  test("UC-model-3: /effort high sets the effort without opening the menu", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    await sendMessage(page, "/effort high");
+    await expect(page.locator("#metaChip")).toHaveText("opus high 34%");
+    await expect(page.locator("#meta")).toHaveCount(0);
+  });
+
+  test("UC-model-3: on a phone the menu fits the screen", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "phone only");
+    await start(page);
+    await openTopic(page, "camille");
+    await page.locator("#metaChip").click();
+    const box = await page.locator("#meta .mbox").boundingBox();
+    const vp = page.viewportSize()!;
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(vp.width);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(vp.height + 1);
+    await expect(page.locator('#meta [data-effort="max"]')).toBeVisible();
+  });
 });

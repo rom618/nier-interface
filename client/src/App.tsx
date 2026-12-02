@@ -3,6 +3,7 @@ import { ChatScreen } from "./components/ChatScreen";
 import { Header } from "./components/Header";
 import { Help } from "./components/Help";
 import { SlotBar } from "./components/SlotBar";
+import { MetaMenu } from "./components/MetaMenu";
 import { HistorySearch, Rewind } from "./components/SmallModals";
 import { Sort } from "./components/Sort";
 import { Stats } from "./components/Stats";
@@ -57,6 +58,7 @@ export function App() {
       {modal === "history" && <HistorySearch />}
       {modal === "rewind" && <Rewind />}
       {modal === "info" && <TopicInfo />}
+      {modal === "meta" && <MetaMenu />}
       <div className={`toast${toast ? " show" : ""}`} id="toast" role="status">
         <span id="toastT">{toast?.text}</span>
         <button id="toastGo" onClick={() => setRail(true)}>

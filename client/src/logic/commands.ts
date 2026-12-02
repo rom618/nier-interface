@@ -15,7 +15,7 @@ export function menuFor(query: string, commands: CommandView[]): CommandView[] {
   return [...prefix, ...fuzzy];
 }
 
-export const CLIENT_COMMANDS = ["agents", "help", "rewind", "resume", "tasks", "context", "permissions"];
+export const CLIENT_COMMANDS = ["agents", "help", "rewind", "resume", "tasks", "context", "permissions", "model", "effort"];
 export const SERVER_COMMANDS = ["compact", "clear", "status", "cost"];
 
 export type SlashRoute = "client" | "server" | "message";

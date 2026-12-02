@@ -30,6 +30,10 @@ export interface TopicView {
   folder: string;
   engine: string;
   perm_mode: string;
+  model?: string | null;
+  effort?: string | null;
+  model_effective?: string | null;
+  effort_effective?: string | null;
   created: Ms;
   last_line?: string | null;
   goal?: string | null;
@@ -63,6 +67,10 @@ export interface Topic {
   folder: string;
   engine: string;
   perm_mode: PermMode;
+  model?: string | null;
+  effort?: string | null;
+  model_effective?: string | null;
+  effort_effective?: string | null;
   goal: string;
   doc_page: string;
   notes: string;
@@ -85,9 +93,28 @@ export interface RawEvent {
 
 export type WorkerState = "starting" | "warm" | "working" | "stopping" | "cold" | "dead";
 
+export interface WorkerMeta {
+  model_id: string;
+  model_name: string;
+  effort: string;
+  ctx_used: number;
+  ctx_size: number;
+  ctx_pct: number;
+  cache_warm: boolean;
+  cache_expires_at: Ms | null;
+  source: "status" | "estimate";
+}
+
+export interface ModelOut {
+  model: string | null;
+  effort: string | null;
+  applies: "now" | "after_turn" | "next_start";
+}
+
 export interface WorkerSnapshot {
   state: WorkerState;
   turn: boolean;
+  meta?: WorkerMeta | null;
 }
 
 export type PermMode = "default" | "accept edits" | "plan" | "auto";
@@ -297,6 +324,7 @@ export type StreamMessage =
   | { type: "item"; data: Item }
   | { type: "subagents"; data: { thread_id: number; agents: SubAgent[] } }
   | { type: "activity"; data: Activity }
+  | { type: "worker_meta"; data: { thread_id: number; meta: WorkerMeta } }
   | { type: "tasks"; data: { thread_id: number; tasks: TaskLine[] } }
   | { type: "slots"; data: SlotsView }
   | { type: "delivery"; data: { thread_id: number; event_id: number; state: Delivery; error?: string | null } };

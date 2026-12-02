@@ -162,3 +162,12 @@ describe("composer keys", () => {
     expect(isUltrathink("ultrathinking")).toBe(false);
   });
 });
+
+describe("meta key", () => {
+  it("UC-model-3: Alt+P opens the model menu from anywhere in the chat view, also while typing", () => {
+    expect(globalKeyAction({ key: "p", code: "KeyP", altKey: true }, idle)?.type).toBe("meta");
+    expect(globalKeyAction({ key: "p", code: "KeyP", altKey: true }, { ...idle, typing: true, inComposer: true })?.type).toBe("meta");
+    expect(globalKeyAction({ key: "p", code: "KeyP", altKey: true }, { ...idle, chatView: false })).toBeNull();
+    expect(globalKeyAction({ key: "p", code: "KeyP" }, idle)).toBeNull();
+  });
+});

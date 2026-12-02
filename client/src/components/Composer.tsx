@@ -10,6 +10,7 @@ import { cycleMode, interrupt, openAgents, sendComposer, setModal, toast } from 
 import { useCurrent, useCurrentAgents } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
 import { IconSend } from "./Icon";
+import { MetaChip } from "./MetaMenu";
 import { Outbox } from "./Rail";
 import { Prompt, usePrompt } from "./Prompt";
 
@@ -358,6 +359,7 @@ export function Composer() {
           jump to: type a character
         </span>
         <span className="sp" />
+        <MetaChip />
         <button id="agBtn" hidden={!agents.length} onClick={() => openAgents()}>
           &larr; {running ? `${running} agent${running > 1 ? "s" : ""} running` : "agents"}
         </button>

@@ -24,6 +24,7 @@ export type GlobalAction =
   | { type: "find" }
   | { type: "jump"; dir: -1 | 1 }
   | { type: "tasks" }
+  | { type: "meta" }
   | { type: "background" }
   | { type: "triage" }
   | { type: "help" }
@@ -119,6 +120,7 @@ export function globalKeyAction(e: KeyLike, ctx: KeyContext): GlobalAction | nul
     if (ctx.triage) return null;
     if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !ctx.typing && !ctx.modalOpen && ctx.chatView)
       return { type: "jump", dir: e.key === "ArrowUp" ? -1 : 1 };
+    if (e.code === "KeyP" && !e.shiftKey && ctx.chatView) return { type: "meta" };
     const at = slotIndexFromCode(e.code, !!e.shiftKey);
     return at === null ? null : { type: "slot", index: at };
   }

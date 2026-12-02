@@ -21,6 +21,7 @@ import {
   setFind,
   setModal,
   toggleDetail,
+  toggleMeta,
   toggleTasks,
   triBack,
   triPick,
@@ -244,6 +245,11 @@ function onKeyDown(e: KeyboardEvent) {
     e.preventDefault();
     if (modalOpen) setModal(null);
     openSlot(action.index);
+    return;
+  }
+  if (action?.type === "meta") {
+    e.preventDefault();
+    toggleMeta();
     return;
   }
   if (action?.type === "jump") {

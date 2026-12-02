@@ -16,6 +16,7 @@ const NIER: [string, string][] = [
   ["t", "Go through what other topics block on you, one at a time, then review and send"],
   ["j k", "Move through the rail rows. Enter expands, a letter key picks a choice"],
   ["Alt", "Hold to show the slot numbers"],
+  ["Alt P", "Model, effort and context menu. Also /model, /effort, /context"],
 ];
 
 const CC: [string, string][] = [

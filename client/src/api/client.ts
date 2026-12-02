@@ -3,6 +3,7 @@ import { isRunTopic } from "../logic/topics";
 import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
 import type {
   CommandOut,
+  ModelOut,
   RewindOut,
   CommandView,
   AcceptAllLine,
@@ -172,6 +173,9 @@ export const interruptThread = (thread: number) => request<void>("POST", `/api/t
 
 export const rewindThread = (thread: number, event_id: number, dry_run: boolean) =>
   request<RewindOut>("POST", `/api/threads/${thread}/rewind`, { event_id, dry_run });
+
+export const setModelEffort = (topic: number, body: { model?: string | null; effort?: string | null }) =>
+  request<ModelOut>("POST", `/api/topics/${topic}/model`, body);
 
 export const getTasks = (thread: number) => request<TaskLine[]>("GET", `/api/threads/${thread}/tasks`);
 

@@ -12,11 +12,13 @@ import type {
   PermMode,
   RewindOut,
   StreamMessage,
+  WorkerMeta,
   WorkerState,
   Thread,
   Topic,
 } from "../api/types";
 import { routeFor } from "../logic/commands";
+import { appliesNote } from "../logic/meta";
 import { matchLocalSend, mergeEvent, replaceLocal, setDelivery } from "../logic/events";
 import {
   type Pick,
@@ -79,11 +81,13 @@ async function loadWorkers() {
     const snap = await api.getWorkers();
     const workers: Record<number, WorkerState> = {};
     const turn: Record<number, boolean> = {};
+    const meta: Record<number, WorkerMeta> = {};
     for (const [id, w] of Object.entries(snap)) {
       workers[Number(id)] = w.state;
       turn[Number(id)] = w.turn;
+      if (w.meta) meta[Number(id)] = w.meta;
     }
-    set({ workers, turn });
+    set({ workers, turn, meta });
   } catch {
     return;
   }
@@ -328,6 +332,9 @@ export function handleStream(m: StreamMessage) {
     case "subagents":
       set((s) => ({ subagents: { ...s.subagents, [m.data.thread_id]: m.data.agents } }));
       break;
+    case "worker_meta":
+      set((s) => ({ meta: { ...s.meta, [m.data.thread_id]: m.data.meta } }));
+      break;
     case "tasks":
       set((s) => ({ tasks: { ...s.tasks, [m.data.thread_id]: m.data.tasks } }));
       break;
@@ -448,7 +455,18 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
   const arg = rawArg.toLowerCase();
   const route = routeFor(cmd, getState().commands[thread] ?? []);
   if (route === "server") return runServerCommand(thread, cmd, rawArg);
-  if (cmd === "context") return runServerCommand(thread, "status", "");
+  if (cmd === "context") {
+    set({ modal: "meta" });
+    return true;
+  }
+  if (cmd === "model" || cmd === "effort") {
+    if (!rawArg) {
+      set({ modal: "meta" });
+      return true;
+    }
+    await chooseModelEffort(cmd === "model" ? { model: arg === "default" ? null : arg } : { effort: arg === "default" ? null : arg });
+    return true;
+  }
   if (cmd === "resume") {
     const h = document.getElementById("history");
     h?.setAttribute("open", "");
@@ -545,6 +563,31 @@ export function denyPrompt() {
     return;
   }
   setForm(t, clearAnswer(form, item.id));
+}
+
+export async function chooseModelEffort(patch: { model?: string | null; effort?: string | null }) {
+  const cur = currentThread(getState());
+  if (!cur) return;
+  const topic = cur.topic.id;
+  const thread = cur.thread.id;
+  try {
+    const out = await api.setModelEffort(topic, patch);
+    set((s) => ({
+      topics: s.topics.map((t) => (t.id === topic ? { ...t, model: out.model, effort: out.effort, model_effective: out.model ?? t.model_effective, effort_effective: out.effort ?? t.effort_effective } : t)),
+      metaApplies: { ...s.metaApplies, [thread]: appliesNote(out.applies) },
+    }));
+  } catch (e) {
+    toast(`Not changed: ${fail(e)}`);
+  }
+}
+
+export function runNierCommand(name: string) {
+  const cur = currentThread(getState());
+  if (cur) void runServerCommand(cur.thread.id, name, "");
+}
+
+export function toggleMeta() {
+  set((s) => ({ modal: s.modal === "meta" ? null : "meta" }));
 }
 
 export function toggleTasks() {

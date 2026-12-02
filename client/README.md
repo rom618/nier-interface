@@ -72,6 +72,14 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   `store.tasks`; `TaskList` draws it under the spinner (and at the end of an idle thread while a task is
   open), at most 5 rows plus "N more" (`logic/tasks.ts`). Ctrl+T and `/tasks` toggle `store.showTasks`
   (no modal). Fake server: scripted turn emits `tasks`, `/dev/tasks` sets a list.
+- Model, effort, context (WP10): `MetaChip` in the composer meta line shows `opus medium 34%` from
+  `store.meta` (`GET /api/workers` `meta` and the `worker_meta` stream message; before the first status
+  it falls back to the topic's `model_effective` and `effort_effective`); the percentage turns `--attn` at
+  80 or more (`logic/meta.ts`). Click, Alt+P, `/model`, `/effort` or `/context` without argument opens
+  `MetaMenu` (model radio, 5-way effort, context bar, cache warm or cold, Compact and Clear); a choice
+  calls `POST /api/topics/{id}/model` and the reply's `applies` shows "applies after this turn". `/model
+  opus` and `/effort high` set it directly. Phone: the menu is a bottom sheet. Fake server: `/dev/meta`
+  sets a thread's meta. The chip is hidden while a question blocks the box (the meta line is).
 - Esc: `logic/keys.ts` `escAction` is the pure matrix (menu, modal, agent view, prompt, working, shell,
   Esc Esc clear or rewind, blur); `keyboard.ts` only executes the answer.
 - Rewind (Esc Esc on an empty box, `/rewind`): pick a message, `POST /api/threads/{id}/rewind` with

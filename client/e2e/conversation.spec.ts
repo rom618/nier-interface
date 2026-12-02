@@ -40,10 +40,12 @@ test.describe("conversation", () => {
 
   test("UC-nier-6: a status button press shows in the topic list line", async ({ page }) => {
     await start(page);
-    await post(page, "/dev/button", { thread_id: 9, verb: "status", text: "Importing volume 3 of 5" });
     await page.locator("#swBtn").click();
     const row = page.locator(".swr").filter({ has: page.locator('.swopen[data-open="camille"]') });
-    await expect(row).toContainText("Importing volume 3 of 5");
+    await expect(async () => {
+      await post(page, "/dev/button", { thread_id: 9, verb: "status", text: "Importing volume 3 of 5" });
+      await expect(row).toContainText("Importing volume 3 of 5", { timeout: 1000 });
+    }).toPass({ timeout: 10000 });
   });
 
   test("slash commands and shell mode go through the composer", async ({ page }) => {

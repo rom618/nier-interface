@@ -17,6 +17,7 @@ import type {
   ThreadRow,
   TopicView,
   UsageAccount,
+  WorkerMeta,
   WorkerState,
 } from "../src/api/types";
 
@@ -56,6 +57,8 @@ interface FTopic {
   state: string;
   engine: string;
   perm_mode: string;
+  model?: string | null;
+  effort?: string | null;
   goal: string;
   doc_page: string;
   notes: string;
@@ -92,6 +95,8 @@ interface Db {
   itemId: number;
   turn: { n: number; start: number; running: boolean; emitted: Record<number, number>; bg: number[]; bgInfo: { n: number; at: number; arg: string; out: string[] }[] };
   lastEnd: number;
+  metaOver: Record<number, Partial<WorkerMeta>>;
+  metaPending: number[];
   tasks: { id: string; text: string; state: "todo" | "run" | "done" }[];
 }
 
@@ -134,6 +139,10 @@ const topicView = (t: FTopic): TopicView => {
   folder: `~/.local/share/nier/topics/${t.id}`,
   engine: t.engine,
   perm_mode: t.perm_mode,
+  model: t.model ?? null,
+  effort: t.effort ?? null,
+  model_effective: t.model ?? "opus",
+  effort_effective: t.effort ?? "medium",
   created: 0,
   updated: t.last_activity,
   goal: t.goal,
@@ -368,6 +377,8 @@ function seed(): Db {
     turn: { n: 0, start: 0, running: false, emitted: {}, bg: [], bgInfo: [] },
     lastEnd: now,
     tasks: [],
+    metaOver: {},
+    metaPending: [],
   };
 }
 
@@ -564,6 +575,28 @@ function tasksAt(e: number): Db["tasks"] {
   });
 }
 
+function metaFor(threadId: number): WorkerMeta {
+  const f = findThread(threadId);
+  const model = f?.topic.model ?? "opus";
+  const used = 68000;
+  const base: WorkerMeta = {
+    model_id: `claude-${model}-4-7`,
+    model_name: model,
+    effort: f?.topic.effort ?? "medium",
+    ctx_used: used,
+    ctx_size: 200000,
+    ctx_pct: 34,
+    cache_warm: true,
+    cache_expires_at: Date.now() + 4 * 60000,
+    source: "status",
+  };
+  return { ...base, ...db.metaOver[threadId] };
+}
+
+function emitMeta(threadId: number) {
+  emit("worker_meta", { type: "worker_meta", thread_id: threadId, meta: metaFor(threadId) });
+}
+
 function syncTasks(list: Db["tasks"]) {
   if (JSON.stringify(list) === JSON.stringify(db.tasks)) return;
   db.tasks = list;
@@ -666,12 +699,14 @@ function turnTools() {
 function endTurn(interrupted: boolean) {
   turnTools();
   syncTasks(interrupted ? tasksAt(elapsed()) : tasksAt(TURN_LEN));
+  const pend = db.metaPending.splice(0);
   db.turn.running = false;
   db.lastEnd = Date.now();
   const t = WORKING_THREAD;
   if (interrupted) addEvent(t, "notice", { text: "Interrupted" }, "system");
   addEvent(t, "assistant_text", { text: interrupted ? "Interrupted. Tests 1 to 3 pass, test 4 was running." : "Test 4 passes: the hook waits and the answer comes back through it. Sub-agents found three hook call sites; the slow transcript test needs a look." }, "assistant");
   setWorker(t, "warm");
+  for (const p of pend) emitMeta(p);
   emit("activity", { type: "activity", thread_id: t, running: false, verb: "", started: 0, elapsed_ms: 0, tokens: 0, queued: 0, tools: [] });
   emit("subagents", { type: "subagents", thread_id: t, agents: buildAgents() });
 }
@@ -835,6 +870,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       startTurn();
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/meta") {
+      const t = Number(b.thread_id ?? WORKING_THREAD);
+      db.metaOver[t] = { ...db.metaOver[t], ...(b.meta as Partial<WorkerMeta>) };
+      emitMeta(t);
+      return json(res, 200, { ok: true });
+    }
     if (path === "/dev/tasks") {
       db.tasks = b.tasks as Db["tasks"];
       emit("tasks", { type: "tasks", thread_id: Number(b.thread_id ?? WORKING_THREAD), tasks: db.tasks });
@@ -852,7 +893,31 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!findThread(Number(r[1]))) return json(res, 404, { error: "no such thread" });
     return json(res, 200, Number(r[1]) === WORKING_THREAD ? db.tasks : []);
   }
-  if (path === "/api/workers" && m === "GET") return json(res, 200, db.workers);
+  if (path === "/api/workers" && m === "GET") {
+    const out: Record<number, unknown> = {};
+    for (const [id, w] of Object.entries(db.workers)) out[Number(id)] = { ...w, meta: metaFor(Number(id)) };
+    return json(res, 200, out);
+  }
+  if ((r = /^\/api\/topics\/(\d+)\/model$/.exec(path)) && m === "POST") {
+    const t = db.topics.find((x) => x.id === Number(r![1]));
+    if (!t) return json(res, 404, { error: "no such topic" });
+    const b = await body(req);
+    const efforts = ["low", "medium", "high", "xhigh", "max"];
+    const models = ["opus", "sonnet", "haiku", "fable"];
+    if (typeof b.effort === "string" && !efforts.includes(b.effort)) return json(res, 400, { error: `effort must be one of ${efforts.join(", ")}` });
+    if (typeof b.model === "string" && !models.includes(b.model) && !/^claude-[a-z0-9-]+(\[1m\])?$/.test(b.model)) return json(res, 400, { error: "model is an alias or a full id" });
+    if ("model" in b) t.model = (b.model as string | null) ?? null;
+    if ("effort" in b) t.effort = (b.effort as string | null) ?? null;
+    let applies = "now";
+    for (const th of t.threads) {
+      if (!db.workers[th.id]) continue;
+      if (th.id === WORKING_THREAD && db.turn.running) {
+        applies = "after_turn";
+        db.metaPending.push(th.id);
+      } else emitMeta(th.id);
+    }
+    return json(res, 200, { model: t.model ?? null, effort: t.effort ?? null, applies });
+  }
   if (path === "/api/topics" && m === "POST") {
     const b = await body(req);
     if (db.topics.some((t) => t.name === b.name)) return json(res, 409, { error: "exists" });

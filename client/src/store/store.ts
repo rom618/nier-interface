@@ -11,6 +11,7 @@ import type {
   SubAgent,
   Topic,
   UsageAccount,
+  WorkerMeta,
 } from "../api/types";
 import type { ThreadAccounts } from "../logic/accounts";
 import type { Picks } from "../logic/outbox";
@@ -21,7 +22,7 @@ import { syncPicks } from "../logic/outbox";
 import { deriveStates } from "../logic/threads";
 import type { TriageState } from "../logic/triage";
 
-export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info";
+export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta";
 export type ThemeChoice = "light" | "auto" | "dark";
 export type SideTab = "agents" | "files";
 export type AgMode = "auto" | "open" | "closed";
@@ -44,6 +45,8 @@ export interface State {
   pinned: boolean[];
   subagents: Record<number, SubAgent[]>;
   tasks: Record<number, TaskLine[]>;
+  meta: Record<number, WorkerMeta>;
+  metaApplies: Record<number, string>;
   showTasks: boolean;
   commands: Record<number, CommandView[]>;
   current: number | null;
@@ -95,6 +98,8 @@ const initial: State = {
   pinned: normalizePinned([]),
   subagents: {},
   tasks: {},
+  meta: {},
+  metaApplies: {},
   showTasks: true,
   commands: {},
   current: null,
