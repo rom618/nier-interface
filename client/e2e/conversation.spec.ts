@@ -88,3 +88,76 @@ test.describe("conversation", () => {
     await expect(page.locator("#done")).toHaveText("Done");
   });
 });
+
+test.describe("reply rendering", () => {
+  const say = async (page: import("@playwright/test").Page, text: string) => {
+    await page.request.post("/dev/assistant", { data: { thread_id: 1, text } });
+    await expect(page.locator(".msg.agent").last()).toBeVisible();
+  };
+
+  test("UC-render-1: a rust block shows colored code with a copy button", async ({ page }) => {
+    await start(page);
+    await say(page, "```rust\nfn main() {\n    let s = \"hi\";\n}\n```");
+    const code = page.locator(".msg.agent").last().locator(".code");
+    await expect(code.locator(".hljs-keyword").first()).toBeVisible();
+    const kw = await code.locator(".hljs-keyword").first().evaluate((el) => getComputedStyle(el).color);
+    const plain = await code.locator("pre").evaluate((el) => getComputedStyle(el).color);
+    expect(kw).not.toBe(plain);
+    await expect(code.locator('[data-act="copy-code"]')).toHaveCount(1);
+  });
+
+  test("UC-render-1: mermaid and math render, an svg fence is an image, under the app CSP", async ({ page }) => {
+    await page.route("**/", async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({
+        response: res,
+        headers: { ...res.headers(), "content-security-policy": "default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:" },
+      });
+    });
+    const errors: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "error" && /Content Security Policy/i.test(m.text())) errors.push(m.text());
+    });
+    await start(page);
+    await say(
+      page,
+      "```mermaid\ngraph TD\n  A[Start] --> B[Done]\n```\n\n```mermaid\nnot a diagram at all\n```\n\nenergy $$E=mc^2$$ and \\(a^2+b^2\\) here\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"><rect width=\"20\" height=\"20\"/></svg>\n```",
+    );
+    const msg = page.locator(".msg.agent").last();
+    await expect(msg.locator('.diagram[data-state="ready"] svg')).toHaveCount(1, { timeout: 15000 });
+    await expect(msg.locator('.diagram[data-state="failed"] pre')).toContainText("not a diagram at all", { timeout: 15000 });
+    await expect(msg.locator('.math[data-state="ready"] .katex')).toHaveCount(2, { timeout: 15000 });
+    await expect(msg.locator("img.mdsvg")).toHaveAttribute("src", /^data:image\/svg\+xml/);
+    expect(await msg.locator('svg[width="20"]').count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("UC-render-2: a topic path in a reply opens the file viewer", async ({ page }) => {
+    await start(page);
+    await say(page, "I wrote out/notes.md for you.");
+    await page.locator(".msg.agent").last().locator('.mdfile[data-path="out/notes.md"]').click();
+    await expect(page.locator("#filePreview")).toContainText("timer fires at 02:00");
+  });
+
+  test("UC-render-3: owner/repo#12 links to the GitHub issue", async ({ page }) => {
+    await start(page);
+    await say(page, "tracked in rom618/nier#12 today");
+    await expect(page.locator(".msg.agent").last().locator("a")).toHaveAttribute("href", "https://github.com/rom618/nier/issues/12");
+  });
+
+  test("UC-render-4: typing :tada: in the box turns it into the emoji", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.pressSequentially("ship :tada: now :nope:");
+    await expect(box).toHaveValue(`ship ${String.fromCodePoint(0x1f389)} now :nope:`);
+  });
+
+  test("UC-render-4: :heart: renders as an emoji", async ({ page }) => {
+    await start(page);
+    await say(page, "thanks :heart: :tada:");
+    await expect(page.locator(".msg.agent").last()).toContainText(String.fromCodePoint(0x2764, 0xfe0f));
+    await expect(page.locator(".msg.agent").last()).not.toContainText(":heart:");
+  });
+});

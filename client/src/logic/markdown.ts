@@ -1,12 +1,147 @@
 import { type Token, type Tokens, lexer } from "marked";
+import { emojiFor } from "./emoji";
 
 export type { Token, Tokens };
 
+export interface MathSpan {
+  tex: string;
+  display: boolean;
+}
+
+export interface Parsed {
+  tokens: Token[];
+  math: MathSpan[];
+}
+
+const OPEN = String.fromCharCode(0xe000);
+const CLOSE = String.fromCharCode(0xe001);
+export const MATH_RE = new RegExp(`${OPEN}(\\d+)${CLOSE}`, "g");
+
+const CODE_PART = /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)/;
+
+function pullMath(src: string, math: MathSpan[]): string {
+  const keep = (tex: string, display: boolean) => {
+    math.push({ tex: tex.trim(), display });
+    return `${OPEN}${math.length - 1}${CLOSE}`;
+  };
+  return src
+    .split(CODE_PART)
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : part
+            .replace(/\$\$([\s\S]+?)\$\$/g, (_m, t: string) => keep(t, true))
+            .replace(/\\\(([\s\S]+?)\\\)/g, (_m, t: string) => keep(t, false))
+            .replace(/\\\[([\s\S]+?)\\\]/g, (_m, t: string) => keep(t, true)),
+    )
+    .join("");
+}
+
 export function parseMarkdown(src: string): Token[] {
-  return lexer(src.replace(/\r/g, ""), { gfm: true, breaks: true });
+  return parseWithMath(src).tokens;
+}
+
+export function parseWithMath(src: string): Parsed {
+  const math: MathSpan[] = [];
+  const clean = pullMath(src.replace(/\r/g, ""), math);
+  return { tokens: lexer(clean, { gfm: true, breaks: true }), math };
 }
 
 export function safeHref(href: string): string | null {
   const h = href.trim();
   return /^(https?:\/\/|mailto:|#|\/)/i.test(h) ? h : null;
 }
+
+export const TOPIC_DIRS = ["in", "out", "work", "pending", "scratch-out"];
+
+export function topicPath(raw: string, folder: string | null): string | null {
+  let p = raw.trim();
+  if (folder && p.startsWith(`${folder}/`)) p = p.slice(folder.length + 1);
+  else if (p.startsWith("/") || p.startsWith("./")) return null;
+  const parts = p.split("/");
+  if (parts.length < 2 || parts.some((x) => x === "" || x === "..")) return null;
+  if (!TOPIC_DIRS.includes(parts[0])) return null;
+  if (!parts.slice(1).every((x) => /^[\w.@+-]+$/.test(x))) return null;
+  return p;
+}
+
+export function issueUrl(owner: string, repo: string, n: string): string {
+  return `https://github.com/${owner}/${repo}/issues/${n}`;
+}
+
+export type Seg =
+  | { kind: "text"; text: string }
+  | { kind: "file"; text: string; path: string }
+  | { kind: "issue"; text: string; href: string }
+  | { kind: "math"; index: number };
+
+const SCAN = new RegExp(
+  [
+    `(${OPEN}\\d+${CLOSE})`,
+    ":([a-z0-9_+-]+):",
+    "(?<![\\w/.-])([A-Za-z0-9][\\w.-]*)/([A-Za-z0-9][\\w.-]*)#(\\d+)\\b",
+    "(?<![\\w/.~-])((?:/[\\w.@+-]+)+|(?:in|out|work|pending|scratch-out)(?:/[\\w.@+-]+)+)",
+  ].join("|"),
+  "g",
+);
+
+export function splitText(text: string, folder: string | null): Seg[] {
+  const out: Seg[] = [];
+  let last = 0;
+  const push = (s: string) => {
+    if (!s) return;
+    const prev = out[out.length - 1];
+    if (prev && prev.kind === "text") prev.text += s;
+    else out.push({ kind: "text", text: s });
+  };
+  for (const m of text.matchAll(SCAN)) {
+    const at = m.index ?? 0;
+    push(text.slice(last, at));
+    last = at + m[0].length;
+    if (m[1]) {
+      const idx = Number(m[1].slice(1, -1));
+      out.push({ kind: "math", index: idx });
+    } else if (m[2]) {
+      const e = emojiFor(m[2]);
+      push(e ?? m[0]);
+    } else if (m[3]) {
+      out.push({ kind: "issue", text: m[0], href: issueUrl(m[3], m[4], m[5]) });
+    } else if (m[6]) {
+      let raw = m[6];
+      let tail = "";
+      const t = /[.,;:]+$/.exec(raw);
+      if (t) {
+        tail = t[0];
+        raw = raw.slice(0, -tail.length);
+      }
+      const p = topicPath(raw, folder);
+      if (p) {
+        out.push({ kind: "file", text: raw, path: p });
+        push(tail);
+      } else push(m[0]);
+    }
+  }
+  push(text.slice(last));
+  return out;
+}
+
+const FILE_EVENT = "nier-open-file";
+let pendingOpen: string | null = null;
+
+export function requestOpenFile(path: string, reveal: () => void): void {
+  pendingOpen = path;
+  reveal();
+  window.dispatchEvent(new CustomEvent(FILE_EVENT, { detail: path }));
+}
+
+export function takePendingOpen(): string | null {
+  const p = pendingOpen;
+  pendingOpen = null;
+  return p;
+}
+
+export function clearPendingOpen(path: string): void {
+  if (pendingOpen === path) pendingOpen = null;
+}
+
+export { FILE_EVENT };

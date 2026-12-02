@@ -10,3 +10,8 @@ read well.
 - UC-render-4 (e2e) `:heart:` renders as an emoji.
 - Failure: unknown code language shows plain; a diagram that fails to parse shows its source; the
   main bundle grows by under 60 KB gzipped (diagram and math load only when used).
+- How it works: code fences are colored by highlight.js (about 20 languages, unknown ones stay
+  plain); `out/x.md`, `in/`, `work/`, `pending/`, `scratch-out/` paths (also in backticks, or absolute
+  inside the topic folder) open the Files viewer; `$$..$$`, `\[..\]` and `\(..\)` are math
+  (katex), a mermaid fence is a diagram, both loaded on first use; an svg fence is shown as an
+  image; `:name:` shortcodes (about 190) turn into emoji in replies and while typing in the box.

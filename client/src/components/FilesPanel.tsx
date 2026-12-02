@@ -3,6 +3,7 @@ import * as api from "../api/client";
 import type { FileEntry, FolderDir } from "../api/types";
 import { baseName, fmtSize, imageType, newestFirst, notBackedUp, previewKind, validUploadName } from "../logic/files";
 import { ageStr, minutesSince } from "../logic/format";
+import { FILE_EVENT, clearPendingOpen, takePendingOpen } from "../logic/markdown";
 import { toast } from "../store/actions";
 import { Md } from "./Md";
 import { Btn, LinkBtn, Modal } from "./Primitives";
@@ -166,6 +167,30 @@ export function FilesPanel({ topic }: { topic: number }) {
       setPreview({ entry: e, error: err instanceof api.ApiError && err.status === 413 ? "Too large to preview. Open it on desktop." : msg(err) });
     }
   };
+
+  const showRef = useRef(show);
+  showRef.current = show;
+
+  useEffect(() => {
+    const open = (path: string) => {
+      const dir = path.split("/")[0];
+      const entry: FileEntry = { path, size: 0, mtime: Date.now(), dir, backed_up: true };
+      if (previewKind(path) === "other") {
+        void api
+          .openFolderFile(topic, path)
+          .catch((err: unknown) => toast(err instanceof api.ApiError && err.status === 409 ? "No display on the Nier machine" : `Could not open: ${msg(err)}`));
+      } else void showRef.current(entry);
+    };
+    const pending = takePendingOpen();
+    if (pending) open(pending);
+    const on = (e: Event) => {
+      const path = (e as CustomEvent<string>).detail;
+      clearPendingOpen(path);
+      open(path);
+    };
+    window.addEventListener(FILE_EVENT, on);
+    return () => window.removeEventListener(FILE_EVENT, on);
+  }, [topic]);
 
   const section = (dir: FolderDir, title: string, extra?: React.ReactNode) => {
     const list = lists[dir];

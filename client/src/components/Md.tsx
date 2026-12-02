@@ -1,18 +1,78 @@
-import type { ReactNode } from "react";
-import { type Token, type Tokens, parseMarkdown, safeHref } from "../logic/markdown";
+import { Fragment, type ReactNode } from "react";
+import { type MathSpan, type Seg, type Token, type Tokens, parseWithMath, requestOpenFile, safeHref, splitText, topicPath } from "../logic/markdown";
+import { findThread } from "../logic/threads";
+import { getState, set } from "../store/store";
+import { CodeBlock } from "./CodeBlock";
+import { Diagram, Tex } from "./Diagram";
+import "../md.css";
 
-function inline(tokens: Token[] | undefined, prefix: string): ReactNode[] {
+interface Ctx {
+  folder: string | null;
+  math: MathSpan[];
+}
+
+function currentFolder(): string | null {
+  const s = getState();
+  if (s.current === null) return null;
+  return findThread(s.topics, s.current)?.topic.folder ?? null;
+}
+
+function revealFiles() {
+  const mobile = typeof window !== "undefined" && window.matchMedia("(max-width:767px)").matches;
+  set(mobile ? { sideTab: "files", agPhone: true, agSel: null } : { sideTab: "files", agMode: "open", agSel: null });
+}
+
+function FileLink({ path, text }: { path: string; text: string }) {
+  return (
+    <button type="button" className="mdfile" data-path={path} title={`Open ${path}`} onClick={() => requestOpenFile(path, revealFiles)}>
+      {text}
+    </button>
+  );
+}
+
+function segs(list: Seg[], key: string, ctx: Ctx): ReactNode[] {
+  return list.map((g, i) => {
+    const k = `${key}.s${i}`;
+    switch (g.kind) {
+      case "text":
+        return g.text;
+      case "file":
+        return <FileLink key={k} path={g.path} text={g.text} />;
+      case "issue":
+        return (
+          <a key={k} href={g.href} target="_blank" rel="noreferrer noopener">
+            {g.text}
+          </a>
+        );
+      case "math": {
+        const m = ctx.math[g.index];
+        return m ? <Tex key={k} tex={m.tex} display={m.display} /> : "";
+      }
+    }
+  });
+}
+
+function inline(tokens: Token[] | undefined, prefix: string, ctx: Ctx): ReactNode[] {
   return (tokens ?? []).map((t, i) => {
     const key = `${prefix}.${i}`;
     switch (t.type) {
       case "strong":
-        return <strong key={key}>{inline((t as Tokens.Strong).tokens, key)}</strong>;
+        return <strong key={key}>{inline((t as Tokens.Strong).tokens, key, ctx)}</strong>;
       case "em":
-        return <em key={key}>{inline((t as Tokens.Em).tokens, key)}</em>;
+        return <em key={key}>{inline((t as Tokens.Em).tokens, key, ctx)}</em>;
       case "del":
-        return <del key={key}>{inline((t as Tokens.Del).tokens, key)}</del>;
-      case "codespan":
-        return <code key={key}>{(t as Tokens.Codespan).text}</code>;
+        return <del key={key}>{inline((t as Tokens.Del).tokens, key, ctx)}</del>;
+      case "codespan": {
+        const text = (t as Tokens.Codespan).text;
+        const p = topicPath(text, ctx.folder);
+        return p ? (
+          <code key={key}>
+            <FileLink path={p} text={text} />
+          </code>
+        ) : (
+          <code key={key}>{text}</code>
+        );
+      }
       case "br":
         return <br key={key} />;
       case "link": {
@@ -20,10 +80,10 @@ function inline(tokens: Token[] | undefined, prefix: string): ReactNode[] {
         const href = safeHref(l.href);
         return href ? (
           <a key={key} href={href} target="_blank" rel="noreferrer noopener">
-            {inline(l.tokens, key)}
+            {inline(l.tokens, key, ctx)}
           </a>
         ) : (
-          <span key={key}>{inline(l.tokens, key)}</span>
+          <span key={key}>{inline(l.tokens, key, ctx)}</span>
         );
       }
       case "image":
@@ -31,7 +91,7 @@ function inline(tokens: Token[] | undefined, prefix: string): ReactNode[] {
       case "escape":
       case "text": {
         const x = t as Tokens.Text;
-        return x.tokens?.length ? <span key={key}>{inline(x.tokens, key)}</span> : x.text;
+        return x.tokens?.length ? <span key={key}>{inline(x.tokens, key, ctx)}</span> : <Fragment key={key}>{segs(splitText(x.text, ctx.folder), key, ctx)}</Fragment>;
       }
       default:
         return (t as { raw?: string }).raw ?? "";
@@ -39,7 +99,7 @@ function inline(tokens: Token[] | undefined, prefix: string): ReactNode[] {
   });
 }
 
-function blocks(tokens: Token[], prefix: string): ReactNode[] {
+function blocks(tokens: Token[], prefix: string, ctx: Ctx): ReactNode[] {
   const out: ReactNode[] = [];
   tokens.forEach((t, i) => {
     const key = `${prefix}.${i}`;
@@ -49,29 +109,34 @@ function blocks(tokens: Token[], prefix: string): ReactNode[] {
       case "heading": {
         const h = t as Tokens.Heading;
         const Tag = (h.depth <= 1 ? "h2" : "h3") as "h2" | "h3";
-        out.push(<Tag key={key}>{inline(h.tokens, key)}</Tag>);
+        out.push(<Tag key={key}>{inline(h.tokens, key, ctx)}</Tag>);
         return;
       }
       case "paragraph":
-        out.push(<p key={key}>{inline((t as Tokens.Paragraph).tokens, key)}</p>);
+        out.push(<p key={key}>{inline((t as Tokens.Paragraph).tokens, key, ctx)}</p>);
         return;
       case "text": {
         const x = t as Tokens.Text;
-        out.push(<p key={key}>{x.tokens?.length ? inline(x.tokens, key) : x.text}</p>);
+        out.push(<p key={key}>{x.tokens?.length ? inline(x.tokens, key, ctx) : segs(splitText(x.text, ctx.folder), key, ctx)}</p>);
         return;
       }
-      case "code":
-        out.push(<pre key={key}>{(t as Tokens.Code).text}</pre>);
+      case "code": {
+        const c = t as Tokens.Code;
+        const lang = (c.lang ?? "").trim().split(/\s+/)[0].toLowerCase();
+        if (lang === "mermaid") out.push(<Diagram key={key} source={c.text} />);
+        else if (lang === "svg") out.push(<img key={key} className="mdsvg" alt="svg" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.text)}`} />);
+        else out.push(<CodeBlock key={key} code={c.text} lang={lang} />);
         return;
+      }
       case "blockquote":
-        out.push(<blockquote key={key}>{blocks((t as Tokens.Blockquote).tokens, key)}</blockquote>);
+        out.push(<blockquote key={key}>{blocks((t as Tokens.Blockquote).tokens, key, ctx)}</blockquote>);
         return;
       case "hr":
         out.push(<hr key={key} />);
         return;
       case "list": {
         const l = t as Tokens.List;
-        const items = l.items.map((it, j) => <li key={`${key}.${j}`}>{blocks(it.tokens, `${key}.${j}`)}</li>);
+        const items = l.items.map((it, j) => <li key={`${key}.${j}`}>{blocks(it.tokens, `${key}.${j}`, ctx)}</li>);
         out.push(l.ordered ? <ol key={key} start={typeof l.start === "number" ? l.start : undefined}>{items}</ol> : <ul key={key}>{items}</ul>);
         return;
       }
@@ -84,7 +149,7 @@ function blocks(tokens: Token[], prefix: string): ReactNode[] {
                 <tr>
                   {tb.header.map((c, j) => (
                     <th key={j} style={{ textAlign: c.align ?? undefined }}>
-                      {inline(c.tokens, `${key}.h${j}`)}
+                      {inline(c.tokens, `${key}.h${j}`, ctx)}
                     </th>
                   ))}
                 </tr>
@@ -94,7 +159,7 @@ function blocks(tokens: Token[], prefix: string): ReactNode[] {
                   <tr key={j}>
                     {r.map((c, k) => (
                       <td key={k} style={{ textAlign: c.align ?? undefined }}>
-                        {inline(c.tokens, `${key}.${j}.${k}`)}
+                        {inline(c.tokens, `${key}.${j}.${k}`, ctx)}
                       </td>
                     ))}
                   </tr>
@@ -113,5 +178,6 @@ function blocks(tokens: Token[], prefix: string): ReactNode[] {
 }
 
 export function Md({ source }: { source: string }) {
-  return <div className="md">{blocks(parseMarkdown(source), "m")}</div>;
+  const p = parseWithMath(source);
+  return <div className="md">{blocks(p.tokens, "m", { folder: currentFolder(), math: p.math })}</div>;
 }
