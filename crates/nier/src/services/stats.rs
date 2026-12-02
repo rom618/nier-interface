@@ -122,6 +122,64 @@ const NARROW_MS: i64 = 60_000;
 #[derive(Default)]
 pub struct AccountCache {
     map: std::sync::Mutex<HashMap<String, (i64, Option<String>, Option<i64>)>>,
+    routes: std::sync::Mutex<HashMap<String, (i64, RouteInfo)>>,
+}
+
+impl AccountCache {
+    pub fn expire_routes(&self) {
+        self.routes.lock().unwrap().clear();
+    }
+}
+
+pub const ROUTE_TTL_MS: i64 = 30_000;
+const ROUTE_IDS_MAX: usize = 50;
+const ROUTE_REASONS: [&str; 5] = ["sticky", "current_limited", "sticky_expired", "new_session", "no_account"];
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RouteInfo {
+    pub current: Option<String>,
+    pub next: Option<String>,
+    pub reason: Option<String>,
+    pub sticky_until: Option<i64>,
+}
+
+pub fn parse_route(body: &Value) -> HashMap<String, RouteInfo> {
+    let text = |s: &Value, k: &str| s.get(k).and_then(Value::as_str).map(str::to_string);
+    let mut out = HashMap::new();
+    for s in body.get("sessions").and_then(Value::as_array).into_iter().flatten() {
+        let Some(id) = s.get("session").and_then(Value::as_str) else { continue };
+        out.insert(
+            id.to_string(),
+            RouteInfo {
+                current: text(s, "current"),
+                next: text(s, "next"),
+                reason: text(s, "reason").filter(|r| ROUTE_REASONS.contains(&r.as_str())),
+                sticky_until: s.get("stickyUntil").and_then(Value::as_i64),
+            },
+        );
+    }
+    out
+}
+
+async fn routes_for(state: &AppState, ids: &[String], now: i64) -> HashMap<String, RouteInfo> {
+    let stale: Vec<String> = {
+        let cache = state.accounts.routes.lock().unwrap();
+        let mut v: Vec<String> = ids.iter().filter(|s| cache.get(*s).is_none_or(|(at, _)| now - at >= ROUTE_TTL_MS)).cloned().collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    let mut found: HashMap<String, RouteInfo> = HashMap::new();
+    for chunk in stale.chunks(ROUTE_IDS_MAX) {
+        if let Ok(body) = state.aether.get(&format!("/api/agent/usage/route?sessions={}", chunk.join(","))).await {
+            found.extend(parse_route(&body));
+        }
+    }
+    let mut cache = state.accounts.routes.lock().unwrap();
+    for id in &stale {
+        cache.insert(id.clone(), (now, found.get(id).cloned().unwrap_or_default()));
+    }
+    ids.iter().map(|id| (id.clone(), cache.get(id).map(|(_, r)| r.clone()).unwrap_or_default())).collect()
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -129,6 +187,9 @@ pub struct ThreadAccount {
     pub thread_id: i64,
     pub account: Option<String>,
     pub last_at: Option<i64>,
+    pub next: Option<String>,
+    pub reason: Option<String>,
+    pub sticky_until: Option<i64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -184,14 +245,20 @@ pub async fn thread_accounts(state: &AppState, now: i64) -> ServiceResult<Vec<Th
             found.insert(id.to_string(), result);
         }
     }
-    let mut cache = state.accounts.map.lock().unwrap();
-    for id in &stale {
-        let (account, last) = found.get(id).cloned().unwrap_or((None, None));
-        cache.insert(id.clone(), (now, account, last));
+    {
+        let mut cache = state.accounts.map.lock().unwrap();
+        for id in &stale {
+            let (account, last) = found.get(id).cloned().unwrap_or((None, None));
+            cache.insert(id.clone(), (now, account, last));
+        }
     }
+    let session_ids: Vec<String> = rows.iter().map(|(_, s)| s.clone()).collect();
+    let routes = routes_for(state, &session_ids, now).await;
+    let cache = state.accounts.map.lock().unwrap();
     Ok(rows.into_iter().map(|(thread_id, s)| {
         let (_, account, last_at) = cache.get(&s).cloned().unwrap_or((0, None, None));
-        ThreadAccount { thread_id, account, last_at }
+        let route = routes.get(&s).cloned().unwrap_or_default();
+        ThreadAccount { thread_id, account: account.or(route.current), last_at, next: route.next, reason: route.reason, sticky_until: route.sticky_until }
     }).collect())
 }
 
@@ -333,5 +400,39 @@ mod account_tests {
         assert_eq!(served_by(&json!({"accounts": []})), Served::Nobody);
         assert_eq!(served_by(&json!({"accounts": ["A", "B"]})), Served::One("A".into(), None));
         assert_eq!(served_by(&json!({"accounts": ["A", "B"], "currentAccount": "B", "lastAt": 3})), Served::One("B".into(), Some(3)));
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_route_maps_each_reason_and_drops_unknown_ones() {
+        let body = json!({"now": 1, "sessions": [
+            {"session": "a", "current": "Rom", "next": "Rom", "reason": "sticky", "stickyUntil": 99},
+            {"session": "b", "current": "Rom Ciel", "next": "Rom", "reason": "current_limited", "stickyUntil": null},
+            {"session": "c", "current": "Rom", "next": "Rom Ciel", "reason": "sticky_expired"},
+            {"session": "d", "current": null, "next": "Rom", "reason": "new_session"},
+            {"session": "e", "current": null, "next": null, "reason": "no_account"},
+            {"session": "f", "current": "Rom", "next": "Rom", "reason": "something_new"},
+            {"current": "Rom"}
+        ]});
+        let m = parse_route(&body);
+        assert_eq!(m.len(), 6);
+        let r = |id: &str| m[id].clone();
+        assert_eq!(r("a"), RouteInfo { current: Some("Rom".into()), next: Some("Rom".into()), reason: Some("sticky".into()), sticky_until: Some(99) });
+        assert_eq!((r("b").next, r("b").reason, r("b").sticky_until), (Some("Rom".into()), Some("current_limited".into()), None));
+        assert_eq!(r("c").reason.as_deref(), Some("sticky_expired"));
+        assert_eq!((r("d").current, r("d").reason.as_deref()), (None, Some("new_session")));
+        assert_eq!((r("e").next, r("e").reason.as_deref()), (None, Some("no_account")));
+        assert_eq!(r("f").reason, None);
+    }
+
+    #[test]
+    fn parse_route_of_an_unexpected_body_is_empty() {
+        assert!(parse_route(&json!({"error": "x"})).is_empty());
+        assert!(parse_route(&json!(null)).is_empty());
     }
 }

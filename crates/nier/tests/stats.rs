@@ -119,12 +119,19 @@ async fn a_topic_whose_calls_aether_has_not_attributed_points_to_yet_is_listed_w
 
 struct AccountsAether {
     calls: Mutex<Vec<String>>,
+    route: Mutex<Option<Value>>,
 }
 
 #[async_trait]
 impl AetherApi for AccountsAether {
     async fn get(&self, path: &str) -> Result<Value, String> {
         self.calls.lock().unwrap().push(path.to_string());
+        if path.starts_with("/api/agent/usage/route") {
+            return match self.route.lock().unwrap().clone() {
+                Some(v) => Ok(v),
+                None => Err("aether answered 404".into()),
+            };
+        }
         let from: i64 = path.rsplit("from=").next().unwrap().parse().unwrap();
         let accounts = if from < chrono_now() - 3_600_000 * 24 { json!(["Rom", "Rom Ciel"]) } else { json!(["Rom Ciel"]) };
         Ok(json!({"sessions": [{"sessionId": "session-nier-1", "points": 1.0, "requests": 4, "lastAt": chrono_now() - 5000, "accounts": accounts}]}))
@@ -138,7 +145,7 @@ fn chrono_now() -> i64 {
 #[tokio::test]
 async fn thread_accounts_name_the_account_of_the_latest_request_and_are_cached() {
     let mut env = common::env().await;
-    let fake = Arc::new(AccountsAether { calls: Mutex::new(Vec::new()) });
+    let fake = Arc::new(AccountsAether { calls: Mutex::new(Vec::new()), route: Mutex::new(None) });
     env.state.aether = fake.clone();
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let thread = t["threads"][0]["id"].as_i64().unwrap();
@@ -149,7 +156,32 @@ async fn thread_accounts_name_the_account_of_the_latest_request_and_are_cached()
     assert_eq!(list[0]["thread_id"], thread);
     assert_eq!(list[0]["account"], "Rom Ciel");
     let calls = fake.calls.lock().unwrap().len();
-    assert_eq!(calls, 2);
+    assert_eq!(calls, 3);
     env.call("GET", "/api/accounts/threads", None).await;
     assert_eq!(fake.calls.lock().unwrap().len(), calls);
+}
+
+#[tokio::test]
+async fn thread_accounts_carry_the_next_account_and_reason_and_survive_a_route_failure() {
+    let mut env = common::env().await;
+    let fake = Arc::new(AccountsAether { calls: Mutex::new(Vec::new()), route: Mutex::new(None) });
+    env.state.aether = fake.clone();
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    let (s, list) = env.call("GET", "/api/accounts/threads", None).await;
+    assert_eq!(s, 200, "{list}");
+    assert_eq!(list[0]["account"], "Rom Ciel");
+    assert!(list[0]["next"].is_null() && list[0]["reason"].is_null());
+
+    *fake.route.lock().unwrap() = Some(json!({"now": 1, "sessions": [
+        {"session": "session-nier-1", "current": "Rom Ciel", "lastRequestAt": 5, "sticky": false, "next": "Rom", "reason": "current_limited", "stickyUntil": null}
+    ]}));
+    env.state.accounts.expire_routes();
+    let (s, list) = env.call("GET", "/api/accounts/threads", None).await;
+    assert_eq!(s, 200, "{list}");
+    assert_eq!((list[0]["account"].as_str(), list[0]["next"].as_str(), list[0]["reason"].as_str()), (Some("Rom Ciel"), Some("Rom"), Some("current_limited")));
+    let route_calls: Vec<String> = fake.calls.lock().unwrap().iter().filter(|c| c.starts_with("/api/agent/usage/route")).cloned().collect();
+    assert_eq!(route_calls.last().unwrap(), "/api/agent/usage/route?sessions=session-nier-1");
 }

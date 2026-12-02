@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { UsageAccount } from "../api/types";
+import type { AccountMark } from "../logic/accounts";
 import { scale } from "../logic/format";
+import { IconArrowRight } from "./Icon";
 
 const cls = (p: number) => (scale(p) === "good" ? "" : ` ${scale(p)}`);
 
@@ -26,40 +28,61 @@ export function UsageTip({ list, x, y }: { list: UsageAccount[]; x: number; y: n
   );
 }
 
-export function UsageMeter({ usage, active = null }: { usage: UsageAccount[]; active?: string | null }) {
-  const [tip, setTip] = useState<{ list: UsageAccount[]; x: number; y: number } | null>(null);
+export function UsageMeter({ usage, active = null, mark }: { usage: UsageAccount[]; active?: string | null; mark?: AccountMark }) {
+  const [tip, setTip] = useState<{
+    list: UsageAccount[];
+    x: number;
+    y: number;
+  } | null>(null);
   const show = (el: HTMLElement, list: UsageAccount[]) => {
     const r = el.getBoundingClientRect();
-    setTip({ list, x: Math.max(8, Math.min(r.left, window.innerWidth - 268)), y: r.bottom + 6 });
+    setTip({
+      list,
+      x: Math.max(8, Math.min(r.left, window.innerWidth - 268)),
+      y: r.bottom + 6,
+    });
   };
   return (
     <div className="umeter" id="umeter">
-      {usage.map((a) => (
-        <button
-          key={a.name}
-          className={`ua${a.name === active ? " on" : ""}`}
-          aria-label={`${a.name} usage${a.name === active ? ", serving this conversation" : ""}`}
-          aria-current={a.name === active ? "true" : undefined}
-          data-active={a.name === active ? "true" : "false"}
-          onPointerEnter={(e) => show(e.currentTarget, [a])}
-          onPointerLeave={() => setTip(null)}
-          onFocus={(e) => show(e.currentTarget, [a])}
-          onBlur={() => setTip(null)}
-        >
-          <i className="adot" aria-hidden="true" />
-          {a.name}
-          <span className="ubars">
-            {barRows(a).map((r) => (
-              <span className="ubr" key={r.l}>
-                <span className={`ub${cls(r.p)}`}>
-                  <i style={{ width: `${r.p}%` }} />
-                </span>
-                <span className="up">{r.p}%</span>
+      {usage.map((a) => {
+        const warm = mark?.framed === a.name;
+        const nxt = mark?.next === a.name;
+        const tip = warm ? mark.frameTip : nxt ? mark.nextTip : undefined;
+        return (
+          <button
+            key={a.name}
+            className={`ua${a.name === active ? " on" : ""}${warm ? " warm" : ""}${nxt ? " nxt" : ""}`}
+            title={tip}
+            aria-label={`${a.name} usage${a.name === active ? ", serving this conversation" : ""}${tip ? `, ${tip}` : ""}`}
+            aria-current={a.name === active ? "true" : undefined}
+            data-active={a.name === active ? "true" : "false"}
+            data-warm={warm ? "true" : "false"}
+            data-next={nxt ? "true" : "false"}
+            onPointerEnter={(e) => show(e.currentTarget, [a])}
+            onPointerLeave={() => setTip(null)}
+            onFocus={(e) => show(e.currentTarget, [a])}
+            onBlur={() => setTip(null)}
+          >
+            <i className="adot" aria-hidden="true" />
+            {a.name}
+            {nxt && (
+              <span className="anx" aria-hidden="true">
+                <IconArrowRight />
               </span>
-            ))}
-          </span>
-        </button>
-      ))}
+            )}
+            <span className="ubars">
+              {barRows(a).map((r) => (
+                <span className="ubr" key={r.l}>
+                  <span className={`ub${cls(r.p)}`}>
+                    <i style={{ width: `${r.p}%` }} />
+                  </span>
+                  <span className="up">{r.p}%</span>
+                </span>
+              ))}
+            </span>
+          </button>
+        );
+      })}
       {tip && <UsageTip {...tip} />}
     </div>
   );

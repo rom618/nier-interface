@@ -1,4 +1,4 @@
-import { accountsFromRows } from "../logic/accounts";
+import { accountsFromRows, routesFromRows } from "../logic/accounts";
 import * as api from "../api/client";
 import { adaptEvent } from "../api/adapt";
 import { openStream } from "../api/stream";
@@ -111,7 +111,7 @@ export async function init() {
     await loadSlots();
     const pollUsage = () => {
       api.getUsage().then((usage) => set({ usage })).catch(() => undefined);
-      api.getThreadAccounts().then((rows) => set({ threadAccounts: accountsFromRows(rows) })).catch(() => undefined);
+      api.getThreadAccounts().then((rows) => set({ threadAccounts: accountsFromRows(rows), threadRoutes: routesFromRows(rows) })).catch(() => undefined);
     };
     void pollUsage();
     usageTimer = setInterval(pollUsage, 60000);

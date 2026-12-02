@@ -10,7 +10,7 @@ Tokens live in `src/tokens.css` (light, dark via `prefers-color-scheme` or `data
   tap target `--tap` (44 px).
 
 Components (`src/components/`): `Primitives` (Btn, LinkBtn, IconBtn, Chip, Chev, Ind, MenuWrap,
-Modal), `Icon`, `Header`, `SlotBar`, `UsageMeter`, `ChatScreen`, `ChatHead`, `Messages` (blocks and
+Modal), `Icon`, `Header`, `SlotBar`, `UsageMeter` (dot on the serving account, frame while its cache is warm, arrow on a different next account), `ChatScreen`, `ChatHead`, `Messages` (blocks and
 live activity), `Composer` (slash, @ files, shell mode, recall), `Prompt` (select, review, send),
 `ItemRow` (rail and later rows), `Rail`, `LaterList`, `AgentColumn` (list and transcript view),
 `Switcher` (counts, needs-you filter), `Triage`, `Help`, `SmallModals` (history, rewind), `TaskList` (agent checklist under the spinner), `MetaChip` (muted `model effort %` in the composer meta line, percentage in `--attn` from 80) and `MetaMenu` (model radio, effort segment, context bar, Compact and Clear; bottom sheet on the phone),

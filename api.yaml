@@ -4560,6 +4560,19 @@ components:
           - integer
           - 'null'
           format: int64
+        next:
+          type:
+          - string
+          - 'null'
+        reason:
+          type:
+          - string
+          - 'null'
+        sticky_until:
+          type:
+          - integer
+          - 'null'
+          format: int64
         thread_id:
           type: integer
           format: int64

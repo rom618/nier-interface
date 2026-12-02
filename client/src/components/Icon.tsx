@@ -19,6 +19,11 @@ export const IconChat = () => (
     <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" />
   </Svg>
 );
+export const IconArrowRight = () => (
+  <Svg>
+    <path d="M5 12h14M13 6l6 6-6 6" />
+  </Svg>
+);
 export const IconChevDown = () => (
   <Svg>
     <path d="M6 9l6 6 6-6" />

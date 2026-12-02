@@ -1,21 +1,27 @@
+import { accountMark } from "../logic/accounts";
 import { setModal, setTheme, showStats } from "../store/actions";
 import { useStore } from "../store/store";
 import { IconCheck, IconGear, IconStats } from "./Icon";
-import { IconBtn, MenuWrap, useMobile } from "./Primitives";
+import { IconBtn, MenuWrap, useMobile, useNow } from "./Primitives";
 import { SlotBar } from "./SlotBar";
 import { UsageMeter } from "./UsageMeter";
 
 export function Header() {
   const view = useStore((s) => s.view);
   const usage = useStore((s) => s.usage);
-  const active = useStore((s) => (s.current === null ? null : (s.threadAccounts[s.current] ?? null)));
+  const current = useStore((s) => (s.current === null ? null : (s.threadAccounts[s.current] ?? null)));
+  const route = useStore((s) => (s.current === null ? undefined : s.threadRoutes[s.current]));
+  const meta = useStore((s) => (s.current === null ? undefined : s.meta[s.current]));
+  const worker = useStore((s) => (s.current === null ? undefined : s.workers[s.current]));
+  const now = useNow(30000);
+  const mark = accountMark(current, route, meta, worker, now);
   const theme = useStore((s) => s.theme);
   const mobile = useMobile();
   return (
     <header className="top" id="top">
       <div className="brand">Nier</div>
       {!mobile && <SlotBar />}
-      <UsageMeter usage={usage} active={active} />
+      <UsageMeter usage={usage} active={current} mark={mark} />
       <IconBtn id="statsBtn" aria-label="Stats" aria-pressed={view === "stats"} onClick={() => showStats(view !== "stats")}>
         <IconStats />
       </IconBtn>
