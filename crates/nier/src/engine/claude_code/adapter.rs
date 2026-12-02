@@ -130,6 +130,7 @@ impl ClaudeCodeEngine {
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
         env.push(("CLAUDE_CODE_ENABLE_TASKS".into(), "1".into()));
         env.push(("CLAUDE_CODE_ENABLE_TODO_TOOLS".into(), "1".into()));
+        env.push(("CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS".into(), "120000".into()));
         env
     }
 

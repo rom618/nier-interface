@@ -93,6 +93,7 @@ async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: 
     match result {
         Ok(()) => {
             publish(state, thread_id, event_id, "delivered", None).await;
+            crate::services::workers::background_for_message(state, thread_id);
             if let Some(rows) = &outbox {
                 if let Err(e) = crate::services::items::finalize_sent(state, rows).await {
                     tracing::error!(error = %e, "outbox rows were not closed after delivery");

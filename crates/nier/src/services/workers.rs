@@ -695,6 +695,33 @@ pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     Err(ServiceError::Conflict("Claude Code accepts Ctrl+B only after the command has run a few seconds; try again".into()))
 }
 
+pub fn background_for_message(state: &AppState, thread_id: i64) {
+    let Some(running) = state.workers.get(thread_id) else { return };
+    if running.handle.name.starts_with(crate::engine::multi::PI_PREFIX) {
+        return;
+    }
+    let (ids, oldest) = {
+        let s = running.status.lock().unwrap();
+        (s.fg_bash.keys().cloned().collect::<Vec<_>>(), s.fg_bash.values().min().copied())
+    };
+    let Some(oldest) = oldest else { return };
+    let state = state.clone();
+    tokio::spawn(async move {
+        let wait = (oldest + CTRL_B_READY_MS - now_ms()).max(0) as u64;
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+        for _ in 0..3 {
+            let still = state.workers.get(thread_id).is_some_and(|r| {
+                let s = r.status.lock().unwrap();
+                ids.iter().any(|id| s.fg_bash.contains_key(id))
+            });
+            if !still || background(&state, thread_id).await.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    });
+}
+
 async fn wait_backgrounded(state: &AppState, running: &Running, before: u64) -> bool {
     let deadline = std::time::Instant::now() + Duration::from_millis(state.config.background_wait_ms);
     loop {

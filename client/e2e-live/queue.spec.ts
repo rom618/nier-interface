@@ -1,5 +1,7 @@
 import { archive, arrivalIdxs, expect, newTopic, openByName, press, shot, startBusy, test, textOf, transcriptLines, turnEndIdxs, waitTranscript, waitUntil } from "./live";
 
+test.skip(!process.env.NIER_HOLD_ENGINES, "the hold is off: run with NIER_HOLD_ENGINES=claude-code and a test instance started with it");
+
 const word = (p: string) => `${p}${Date.now() % 1000000}`;
 const ask = (w: string) => `Reply with exactly the word ${w} and nothing else.`;
 
