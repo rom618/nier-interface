@@ -65,14 +65,27 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   `adapt.ts` (wire shapes to the client model).
 - Slash commands: the menu is `GET /api/threads/{id}/commands` (`store.commands`, reloaded on thread
   open and when the worker turns warm), never a static list. `logic/commands.ts` routes a typed command:
-  client entries (agents, help, rewind, resume, tasks, context, permissions) run locally, server natives
+  client entries (agents, help, rewind, resume, tasks, context, permissions, btw) run locally, server natives
   (compact, clear, status, cost) go to `POST /api/threads/{id}/command` and show the note as a system
   line, everything else (skills, unknown) is sent as text. `marker` events (compact, clear, rewind) draw
   as a centered divider.
 - Agent checklist: `GET /api/threads/{id}/tasks` on thread open and the `tasks` stream message fill
   `store.tasks`; `TaskList` draws it under the spinner (and at the end of an idle thread while a task is
-  open), at most 5 rows plus "N more" (`logic/tasks.ts`). Ctrl+T and `/tasks` toggle `store.showTasks`
-  (no modal). Fake server: scripted turn emits `tasks`, `/dev/tasks` sets a list.
+  open), at most 5 rows plus "N more" (`logic/tasks.ts`). Ctrl+T toggles `store.showTasks` (no modal);
+  `/tasks` opens the agents column (WP16). Fake server: scripted turn emits `tasks`, `/dev/tasks` sets a list.
+- Permission prompts (WP15): an item with `tool {name, input}` for Edit, MultiEdit or Write draws
+  `DiffView` (`logic/diff.ts` line diff, tokens `--diff-add`, `--diff-del`) instead of the command line.
+  Every permission has a Comment field (`takesComment`) that rides as `note` with Allow, Allow always or
+  Deny. The Allow always row text is the item's own choice label (the backend names the rule). On a
+  single-select AskUserQuestion tab a "Chat about this" row (outside the numbered options) answers the
+  parent item with `{note: CHAT_TEXT}` (no `answers`, so the backend denies the form with the text) and
+  focuses the box. `/permissions` without argument opens `PermPanel` (mode radio, saved rules from
+  `GET /api/topics/{id}/permissions` with Remove = `DELETE .../{rule_id}`); `/permissions plan` still sets
+  the mode directly. Fake server: `/dev/item` adds a pending item, `/dev/state` returns `answers`.
+- Background list and /btw (WP16): sub-agents with `kind: "shell"` draw as non-clickable rows
+  (command, running or done, elapsed). `/btw <question>` calls `POST /api/threads/{id}/btw` and shows
+  `SideAnswer` (spinner, answer or error; Esc, Space or Enter close, c copies); nothing enters the
+  conversation. Fake server: `/dev/shell`, `/dev/btw {ms}`.
 - Model, effort, context (WP10): `MetaChip` in the composer meta line shows `opus medium 34%` from
   `store.meta` (`GET /api/workers` `meta` and the `worker_meta` stream message; before the first status
   it falls back to the topic's `model_effective` and `effort_effective`); the percentage turns `--attn` at

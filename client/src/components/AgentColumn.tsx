@@ -23,7 +23,23 @@ export function elapsedOf(a: SubAgent, now: number): number {
   return ((a.ended ?? now) - a.started) / 1000;
 }
 
+function ShellRow({ a, now }: { a: SubAgent; now: number }) {
+  const running = a.state === "running";
+  return (
+    <div className="agr shell" data-shell={a.id}>
+      <Ind mark={running ? "working" : "ok"} />
+      <span className="agt">
+        <span className="agn">{a.desc}</span>
+        <span className="agm">
+          {running ? "running" : "done"}, {fmtS(elapsedOf(a, now))}
+        </span>
+      </span>
+    </div>
+  );
+}
+
 function AgentRow({ a, now }: { a: SubAgent; now: number }) {
+  if (a.kind === "shell") return <ShellRow a={a} now={now} />;
   return (
     <button className="agr" data-ag={a.id} onClick={() => set({ agSel: a.id, agPhone: false })}>
       <Ind mark={a.state === "running" ? "working" : a.state === "failed" ? "fail" : "ok"} />

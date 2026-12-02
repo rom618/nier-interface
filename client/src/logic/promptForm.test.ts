@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Item } from "../api/types";
 import {
   afterSend,
+  chatOffered,
+  expandForms,
   choicesOf,
   go,
   initialForm,
@@ -81,5 +83,26 @@ describe("prompt form", () => {
     f = afterSend(f, [1]);
     expect(f.idx).toBe(0);
     expect(isAnswered(q, f)).toBe(false);
+  });
+  it("UC-perm-2: a permission offers a comment that rides with Allow and with Deny", () => {
+    let f = select(initialForm(), [perm], 0);
+    f = setFree(f, perm.id, "  only in src  ");
+    expect(payloadFor(perm, readyAnswers([perm], f)[0])).toEqual({ choice: "allow", note: "only in src" });
+    f = select(f, [perm], 2);
+    expect(payloadFor(perm, readyAnswers([perm], f)[0])).toEqual({ choice: "deny", note: "only in src" });
+    expect(isAnswered(perm, f)).toBe(true);
+  });
+  it("UC-ask-2: Chat about this is offered on single-select questions only", () => {
+    const ask: Item = {
+      ...q,
+      questions: [
+        { question: "A?", options: [{ label: "x" }, { label: "y" }] },
+        { question: "B?", multiSelect: true, options: [{ label: "x" }, { label: "y" }] },
+      ],
+    };
+    const [one, two] = expandForms([ask]);
+    expect(chatOffered(one)).toBe(true);
+    expect(chatOffered(two)).toBe(false);
+    expect(chatOffered(perm)).toBe(false);
   });
 });

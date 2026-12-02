@@ -312,7 +312,23 @@ export interface Item {
   closed?: ItemClosed | null;
   result?: ItemResult | null;
   questions?: AskQuestion[] | null;
+  tool?: ToolInput | null;
   form?: FormPart;
+}
+
+export interface ToolInput {
+  name: string;
+  input: Record<string, unknown>;
+}
+
+export interface PermRule {
+  id: number;
+  rule: string;
+}
+
+export interface PermissionsView {
+  mode: PermMode;
+  rules: PermRule[];
 }
 
 export interface AskOption {
@@ -424,6 +440,7 @@ export interface SubAgent {
   tokens: number;
   background: boolean;
   now: string;
+  kind?: "agent" | "shell";
 }
 
 export interface SubAgentStep {

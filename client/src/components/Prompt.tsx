@@ -1,10 +1,12 @@
 import { useEffect, useRef } from "react";
 import type { Item } from "../api/types";
+import { diffOf } from "../logic/diff";
 import { ageStr, minutesSince } from "../logic/format";
 import {
   type FormState,
   answerText,
   choicesOf,
+  chatOffered,
   cursorOf,
   expandForms,
   formSends,
@@ -12,9 +14,11 @@ import {
   isAnswered,
   isPicked,
   readyAnswers,
+  takesComment,
   wantsFree,
 } from "../logic/promptForm";
 import {
+  promptChat,
   promptClamp,
   promptFree,
   promptGo,
@@ -27,6 +31,7 @@ import {
 import { blockersOf, currentTopicId } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
 import { Btn, LinkBtn, useNow } from "./Primitives";
+import { DiffView } from "./DiffView";
 import { ScriptText } from "./ScriptText";
 
 const TABN: Record<string, string> = {
@@ -118,7 +123,11 @@ export function Prompt() {
             )}{" "}
             <span className="prw">waiting {ageStr(minutesSince(item.created, now))}</span>
           </p>
-          {item.kind === "permission" && item.cmd?.trim() && <pre className="cmd">{item.cmd}</pre>}
+          {item.kind === "permission" && item.tool && diffOf(item.tool) ? (
+            <DiffView tool={item.tool} />
+          ) : (
+            item.kind === "permission" && item.cmd?.trim() && <pre className="cmd">{item.cmd}</pre>
+          )}
           {item.kind === "script" ? (
             item.run ? (
               <pre className="out">{item.run.lines.slice(-4).join("\n") || "starting..."}</pre>
@@ -165,6 +174,29 @@ export function Prompt() {
                 </div>
                 {preview !== undefined && <pre className="optpv">{preview || " "}</pre>}
               </div>
+              {chatOffered(item) && (
+                <button className="opt chat" data-act="chat" onClick={() => void promptChat(item)}>
+                  <span className="optt">
+                    <span className="optl">Chat about this</span>
+                    <span className="optd">Skip the questions and talk about them in the chat</span>
+                  </span>
+                </button>
+              )}
+              {takesComment(item) && (
+                <input
+                  className="pfin pcom"
+                  placeholder="Comment (optional)"
+                  aria-label="Comment"
+                  value={form.answers[item.id]?.free ?? ""}
+                  onChange={(e) => promptFree(item.id, e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
+                      e.preventDefault();
+                      promptGo(1);
+                    }
+                  }}
+                />
+              )}
               {wantsInput && (
                 <input
                   ref={inputRef}

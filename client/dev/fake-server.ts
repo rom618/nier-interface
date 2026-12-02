@@ -96,6 +96,10 @@ interface Db {
   turn: { n: number; start: number; running: boolean; emitted: Record<number, number>; bg: number[]; bgInfo: { n: number; at: number; arg: string; out: string[] }[] };
   lastEnd: number;
   metaOver: Record<number, Partial<WorkerMeta>>;
+  rules: Record<number, { id: number; rule: string }[]>;
+  answers: { id: number; choice: string | null; note: string | null; has_answers: boolean }[];
+  ruleId: number;
+  btwDelay: number;
   metaPending: number[];
   tasks: { id: string; text: string; state: "todo" | "run" | "done" }[];
 }
@@ -381,6 +385,10 @@ function seed(): Db {
     lastEnd: now,
     tasks: [],
     metaOver: {},
+    rules: {},
+    answers: [],
+    ruleId: 1,
+    btwDelay: 300,
     metaPending: [],
   };
 }
@@ -518,7 +526,7 @@ function deliver(topicId: number, rows: Item[]) {
 
 const outboxOf = (topic: number) => db.items.filter((i) => i.topic_id === topic && i.state === "selected");
 
-function agentReact(item: Item, ans: string) {
+function agentReact(item: Item, ans: string, note: string | null = null) {
   const t = item.thread_id;
   setWorker(t, "working");
   later(500, () => {
@@ -531,6 +539,8 @@ function agentReact(item: Item, ans: string) {
       } else {
         addEvent(t, "assistant_text", { text: `Understood, I did not run it: ${item.short}.` }, "assistant");
       }
+    } else if (note?.startsWith("The user wants to talk")) {
+      addEvent(t, "assistant_text", { text: "Sure, what would you like to discuss?" }, "assistant");
     } else {
       addEvent(t, "assistant_text", { text: `Got it, ${item.short}: ${labelOf(item, ans)}.` }, "assistant");
     }
@@ -647,7 +657,7 @@ function buildAgents(): SubAgent[] {
     }
     for (const b of db.turn.bgInfo) {
       if (b.n !== n) continue;
-      out.push({ id: `${n}bg${b.at}`, thread_id: WORKING_THREAD, type: "Background", desc: b.arg, prompt: "Run a background command.", model: "shell", state: runningTurn ? "running" : "done", started: startMs + b.at * 1000, ended: runningTurn ? null : startMs + TURN_LEN * 1000, tokens: 0, background: true, now: "running in the background" });
+      out.push({ id: `${n}bg${b.at}`, thread_id: WORKING_THREAD, type: "Background", desc: b.arg, prompt: "Run a background command.", model: "shell", state: runningTurn ? "running" : "done", started: startMs + b.at * 1000, ended: runningTurn ? null : startMs + TURN_LEN * 1000, tokens: 0, background: true, now: "running in the background", kind: "shell" });
     }
   }
   return out;
@@ -760,7 +770,8 @@ const FAKE_NIER_COMMANDS: [string, string, boolean][] = [
   ["help", "Show all shortcuts", true],
   ["rewind", "Go back to an earlier message", true],
   ["resume", "Resume an earlier conversation", true],
-  ["tasks", "Show the agent's checklist", true],
+  ["tasks", "Show sub-agents and background tasks", true],
+  ["btw", "Ask a side question without adding it to the conversation", true],
   ["context", "Show how full the context is", true],
   ["permissions", "Set the permission mode: default, accept edits, plan, auto", true],
 ];
@@ -933,7 +944,29 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       emit("tasks", { type: "tasks", thread_id: Number(b.thread_id ?? WORKING_THREAD), tasks: db.tasks });
       return json(res, 200, { ok: true });
     }
-    if (path === "/dev/state") return json(res, 200, { items: db.items, topics: db.topics, events: db.events, workers: db.workers });
+    if (path === "/dev/item") {
+      const topic = db.topics.find((t) => t.id === Number(b.topic_id ?? 5));
+      if (!topic) return json(res, 404, { error: "no topic" });
+      const base = (b.item ?? {}) as Partial<Item>;
+      const item: Item = {
+        id: db.itemId++, kind: "permission", text: "Permission", short: "permission", topic_id: topic.id, thread_id: topic.threads[0].id, blocking: true, created: Date.now(), state: "open",
+        choices: [{ id: "allow", label: "Allow" }, { id: "allow_always", label: "Allow always" }, { id: "deny", label: "Deny" }], allow_other: false, sudo: false, topic_closed: false, selected: null, ...base,
+      };
+      db.items.unshift(item);
+      publish(item);
+      emit("pending", { type: "pending", pending_id: item.id, thread_id: item.thread_id, kind: item.kind, open: true });
+      return json(res, 200, { id: item.id });
+    }
+    if (path === "/dev/shell") {
+      db.turn.bgInfo.push({ n: db.turn.n, at: db.turn.bgInfo.length + 20, arg: String(b.command ?? "sleep 600"), out: [] });
+      emit("subagents", { type: "subagents", thread_id: WORKING_THREAD, agents: buildAgents() });
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/btw") {
+      db.btwDelay = Number(b.ms ?? 300);
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/state") return json(res, 200, { items: db.items, topics: db.topics, events: db.events, workers: db.workers, answers: db.answers });
     return json(res, 404, { error: "unknown dev route" });
   }
 
@@ -1123,9 +1156,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       if (item.kind === "permission" && choice !== "allow" && choice !== "allow_always" && choice !== "deny") return json(res, 400, { error: "choice must be allow, allow_always or deny" });
       if (item.kind === "question" && !choice && !note) return json(res, 400, { error: "choice or note is required for a question" });
       item.selected = { choice, note };
+      db.answers.push({ id: item.id, choice, note, has_answers: typeof b.answers === "object" && b.answers !== null });
+      if (item.kind === "permission" && choice === "allow_always") (db.rules[item.topic_id] ??= []).push({ id: db.ruleId++, rule: `Bash(${(item.cmd ?? "").split(" ").slice(0, 2).join(" ")}:*)` });
       const line = item.kind === "permission" ? `${labelOf(item, choice).toLowerCase()}: ${item.short}` : `answered: ${note ?? labelOf(item, choice)}`;
       closeItem(item, line);
-      agentReact(item, choice ?? "");
+      agentReact(item, choice ?? "", note);
       return json(res, 200, item);
     }
     if (item.kind === "route") {
@@ -1306,6 +1341,25 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if ((r = /^\/api\/threads\/(\d+)\/subagents$/.exec(path))) {
     return json(res, 200, Number(r[1]) === WORKING_THREAD ? buildAgents() : []);
+  }
+  if ((r = /^\/api\/topics\/(\d+)\/permissions$/.exec(path)) && m === "GET") {
+    const t = db.topics.find((x) => x.id === Number(r![1]));
+    if (!t) return json(res, 404, { error: "no such topic" });
+    return json(res, 200, { mode: t.perm_mode, rules: db.rules[t.id] ?? [] });
+  }
+  if ((r = /^\/api\/topics\/(\d+)\/permissions\/(\d+)$/.exec(path)) && m === "DELETE") {
+    const list = db.rules[Number(r[1])] ?? [];
+    if (!list.some((x) => x.id === Number(r![2]))) return json(res, 404, { error: "no such rule" });
+    db.rules[Number(r[1])] = list.filter((x) => x.id !== Number(r![2]));
+    return json(res, 200, { removed: true, applies: "now" });
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/btw$/.exec(path)) && m === "POST") {
+    const b = await body(req);
+    const q = String(b.question ?? "");
+    if (!findThread(Number(r[1]))) return json(res, 404, { error: "no such thread" });
+    if (q === "fail") return json(res, 409, { error: "no session yet" });
+    await new Promise((ok) => setTimeout(ok, db.btwDelay));
+    return json(res, 200, { answer: `Miso. (side answer to: ${q})` });
   }
   if ((r = /^\/api\/subagents\/([^/]+)\/transcript$/.exec(path))) return json(res, 200, transcriptOf(decodeURIComponent(r[1])));
   if ((r = /^\/api\/topics\/(\d+)$/.exec(path)) && m === "PATCH") {

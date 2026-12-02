@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openTopic, start } from "./helpers";
+import { openTopic, post, sendMessage, start } from "./helpers";
 
 const CMD = "ssh roberta systemctl --user daemon-reload && \\\nssh roberta systemctl --user restart backup.timer";
 
@@ -121,5 +121,124 @@ test.describe("blocking prompt", () => {
     await expect(page.locator("#act .tcl li:not(.tmore)")).toHaveCount(4);
     await expect(page.locator("#act .tmore")).toHaveText("8 earlier steps");
     await expect(page.locator("#act .tcl li").last()).toContainText("cmd 11");
+  });
+});
+
+const EDIT_TOOL = { name: "Edit", input: { file_path: "/home/rom/app/src/main.rs", old_string: "let port = 80;\nrun(port);", new_string: "let port = 8080;\nrun(port);" } };
+
+async function addPermission(page: import("@playwright/test").Page, item: Record<string, unknown>) {
+  await post(page, "/dev/item", { topic_id: 5, item });
+  await openTopic(page, "nier");
+}
+
+async function answersOf(page: import("@playwright/test").Page) {
+  const st = (await (await page.request.get("/dev/state")).json()) as { answers: { id: number; choice: string | null; note: string | null; has_answers: boolean }[] };
+  return st.answers;
+}
+
+test.describe("permission prompts", () => {
+  test("UC-perm-3: an edit permission shows a colored diff", async ({ page }) => {
+    await start(page);
+    await addPermission(page, { text: "Edit main.rs", short: "edit main.rs", tool: EDIT_TOOL, cmd: "Edit /home/rom/app/src/main.rs", choices: [{ id: "allow", label: "Allow" }, { id: "allow_always", label: "Allow always: edits for this session" }, { id: "deny", label: "Deny" }] });
+    const diff = page.locator("#prompt [data-testid=diff]");
+    await expect(diff).toContainText("/home/rom/app/src/main.rs");
+    await expect(diff.locator(".dl.del")).toHaveText("-let port = 80;");
+    await expect(diff.locator(".dl.add")).toHaveText("+let port = 8080;");
+    await expect(diff.locator(".dl.same")).toHaveText(" run(port);");
+    await expect(page.locator("#prompt .cmd")).toHaveCount(0);
+    const add = await diff.locator(".dl.add").evaluate((el) => getComputedStyle(el).color);
+    const del = await diff.locator(".dl.del").evaluate((el) => getComputedStyle(el).color);
+    expect(add).not.toBe(del);
+    await expect(page.getByRole("radio", { name: "Allow always: edits for this session" })).toBeVisible();
+  });
+
+  test("UC-perm-2: a comment goes with Deny, and with Allow", async ({ page }) => {
+    await start(page);
+    await addPermission(page, { text: "Run ls", short: "run ls", cmd: "ls -la" });
+    await page.getByRole("radio", { name: "Deny" }).click();
+    await page.getByLabel("Comment").fill("use rg instead");
+    await page.getByRole("tab", { name: "Review" }).click();
+    await page.getByRole("button", { name: /Send answers/ }).click();
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    expect((await answersOf(page))[0]).toMatchObject({ choice: "deny", note: "use rg instead" });
+    await post(page, "/dev/item", { topic_id: 5, item: { text: "Run pwd", short: "run pwd", cmd: "pwd" } });
+    await page.getByRole("radio", { name: "Allow", exact: true }).click();
+    await page.getByLabel("Comment").fill("fine, but only here");
+    await page.getByRole("tab", { name: "Review" }).click();
+    await page.getByRole("button", { name: /Send answers/ }).click();
+    await expect.poll(async () => (await answersOf(page)).length).toBe(2);
+    expect((await answersOf(page))[1]).toMatchObject({ choice: "allow", note: "fine, but only here" });
+  });
+
+  test("UC-perm-1: Allow always saves a rule that /permissions lists and removes", async ({ page }) => {
+    await start(page);
+    await addPermission(page, { text: "Run make", short: "run make", cmd: "make test" });
+    await page.getByRole("radio", { name: "Allow always" }).click();
+    await page.keyboard.press("Control+Enter");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    await sendMessage(page, "/permissions");
+    const panel = page.locator("#perms");
+    await expect(panel).toBeVisible();
+    await expect(panel.locator(".prr code")).toHaveText("Bash(make test:*)");
+    await expect(panel.getByRole("radio", { name: "auto" })).toBeVisible();
+    await panel.getByRole("button", { name: "Remove" }).click();
+    await expect(panel.locator(".prr")).toHaveCount(0);
+    await expect(panel.locator("#permNote")).toContainText("Removed");
+    const rules = (await (await page.request.get("/api/topics/5/permissions")).json()) as { rules: unknown[] };
+    expect(rules.rules).toHaveLength(0);
+  });
+
+  test("UC-perm-1: /permissions plan still sets the mode without the panel", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "nier");
+    await sendMessage(page, "/permissions plan");
+    await expect(page.locator("#perms")).toHaveCount(0);
+    await expect(page.locator(".sysline", { hasText: "Permission mode: plan" })).toBeVisible();
+  });
+});
+
+const FORM = {
+  kind: "question",
+  text: "Questions",
+  short: "questions",
+  choices: [],
+  allow_other: true,
+  questions: [
+    { question: "Which database?", header: "Database", options: [{ label: "SQLite" }, { label: "Postgres" }] },
+    { question: "Which extras?", header: "Extras", multiSelect: true, options: [{ label: "Auth" }, { label: "Logs" }] },
+  ],
+};
+
+test.describe("ask forms", () => {
+  test("UC-ask-2: Chat about this denies the form with the message and focuses the box", async ({ page }) => {
+    await start(page);
+    await addPermission(page, FORM);
+    await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Chat about this/ })).toBeVisible();
+    await page.getByRole("tab", { name: "Extras" }).click();
+    await expect(page.getByRole("button", { name: /Chat about this/ })).toHaveCount(0);
+    await page.getByRole("tab", { name: "Database" }).click();
+    await page.getByRole("button", { name: /Chat about this/ }).click();
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    expect((await answersOf(page))[0]).toMatchObject({ choice: null, note: "The user wants to talk about these questions in the chat first.", has_answers: false });
+    await expect(page.locator("#prompt")).toHaveCount(0);
+    await expect(page.locator("#msgbox")).toBeFocused();
+    await expect(page.locator(".msg.agent").last()).toContainText("what would you like to discuss");
+  });
+
+  test("UC-ask-1: the form keeps its options, number keys and Review", async ({ page, isMobile }) => {
+    test.skip(!!isMobile, "keyboard flow");
+    await start(page);
+    await addPermission(page, FORM);
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.keyboard.press("2");
+    await expect(page.locator("#prompt .ptab.on")).toContainText("Extras");
+    await page.keyboard.press("1");
+    await expect(page.getByRole("checkbox", { name: "1.Auth" })).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("tab", { name: /Database/ }).click();
+    await expect(page.getByRole("radio", { name: "2.Postgres" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("radio")).toHaveCount(3);
+    await page.getByRole("tab", { name: "Review" }).click();
+    await expect(page.locator(".rvr", { hasText: "Which database?" })).toContainText("Postgres");
   });
 });

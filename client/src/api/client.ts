@@ -23,6 +23,7 @@ import type {
   ItemAnswerIn,
   NewTopicIn,
   PermMode,
+  PermissionsView,
   ProposalView,
   RawEvent,
   SearchHit,
@@ -189,6 +190,14 @@ export const setModelEffort = (topic: number, body: { model?: string | null; eff
   request<ModelOut>("POST", `/api/topics/${topic}/model`, body);
 
 export const getTasks = (thread: number) => request<TaskLine[]>("GET", `/api/threads/${thread}/tasks`);
+
+export const getPermissions = (topic: number) => request<PermissionsView>("GET", `/api/topics/${topic}/permissions`);
+
+export const removePermRule = (topic: number, rule: number) =>
+  request<{ removed: boolean; applies?: string }>("DELETE", `/api/topics/${topic}/permissions/${rule}`);
+
+export const askSide = (thread: number, question: string) =>
+  request<{ answer: string }>("POST", `/api/threads/${thread}/btw`, { question });
 
 export const getCommands = (thread: number) => request<CommandView[]>("GET", `/api/threads/${thread}/commands`);
 

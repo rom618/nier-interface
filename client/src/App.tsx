@@ -5,6 +5,8 @@ import { Help } from "./components/Help";
 import { SlotBar } from "./components/SlotBar";
 import { MetaMenu } from "./components/MetaMenu";
 import { MoveSheet } from "./components/MoveSheet";
+import { PermPanel } from "./components/PermPanel";
+import { SideAnswer } from "./components/SideAnswer";
 import { HistorySearch, Rewind } from "./components/SmallModals";
 import { Sort } from "./components/Sort";
 import { Stats } from "./components/Stats";
@@ -61,6 +63,8 @@ export function App() {
       {modal === "info" && <TopicInfo />}
       {modal === "meta" && <MetaMenu />}
       {modal === "move" && <MoveSheet />}
+      {modal === "perms" && <PermPanel />}
+      {modal === "side" && <SideAnswer />}
       <div className={`toast${toast ? " show" : ""}`} id="toast" role="status">
         <span id="toastT">{toast?.text}</span>
         <button

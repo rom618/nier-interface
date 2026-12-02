@@ -24,7 +24,7 @@ import { syncPicks } from "../logic/outbox";
 import { deriveStates } from "../logic/threads";
 import type { TriageState } from "../logic/triage";
 
-export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move";
+export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side";
 export type ThemeChoice = "light" | "auto" | "dark";
 export type SideTab = "agents" | "files";
 export type AgMode = "auto" | "open" | "closed";
@@ -72,6 +72,7 @@ export interface State {
   triage: TriageState | null;
   view: "chat" | "stats" | "sort";
   modal: Modal;
+  side: { thread: number; question: string; answer?: string; error?: string } | null;
   switcherNeeds: boolean;
   assignSlot: number | null;
   rail: boolean;
@@ -131,6 +132,7 @@ const initial: State = {
   triage: null,
   view: "chat",
   modal: null,
+  side: null,
   switcherNeeds: false,
   assignSlot: null,
   rail: false,

@@ -684,3 +684,18 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .routecard{align-self:flex-start;max-width:min(560px,100%);display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3) var(--space-4);background:var(--surface-2);border-radius:var(--radius-m)}
 .rcbody{margin:0;padding:var(--space-2) var(--space-3);background:var(--surface);border-radius:var(--radius-s);font:var(--text-s)/1.45 var(--font-mono);white-space:pre-wrap;color:var(--text-muted)}
 .rcacts{display:flex;align-items:center;gap:var(--space-4)}
+.diffv{border:1px solid var(--border);border-radius:var(--radius-s);overflow:hidden;background:var(--bg)}
+.diffp{padding:var(--space-1) var(--space-3);font-size:var(--text-s);color:var(--text-muted);border-bottom:1px solid var(--border)}
+.diffb{margin:0;max-height:240px;overflow:auto;font-size:var(--text-s);line-height:1.5}
+.diffb .dl{padding:0 var(--space-3);white-space:pre-wrap;overflow-wrap:anywhere}
+.diffb .dl.add{color:var(--diff-add);background:color-mix(in srgb,var(--diff-add) 12%,transparent)}
+.diffb .dl.del{color:var(--diff-del);background:color-mix(in srgb,var(--diff-del) 12%,transparent)}
+.diffb .dm{display:inline-block;width:1.5ch;user-select:none}
+.opt.chat{border-style:dashed}
+.permc{display:flex;flex-direction:column;gap:var(--space-2)}
+.btwbox{padding:var(--space-5);display:flex;flex-direction:column;gap:var(--space-3);overflow:auto}
+.btwq{color:var(--text-muted);font-size:var(--text-s)}
+.btwa{white-space:pre-wrap;overflow-wrap:anywhere}
+.permm .seg{margin-bottom:var(--space-3)}
+.prr{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-2) 0;border-bottom:1px solid var(--border)}
+.prr code{flex:1;min-width:0;overflow-wrap:anywhere;font-size:var(--text-s)}

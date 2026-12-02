@@ -30,11 +30,13 @@ import {
   setPick,
 } from "../logic/outbox";
 import {
+  CHAT_TEXT,
   afterSend,
   choicesOf,
   clampIdx,
   clearAnswer,
   cursorOf,
+  expandForms,
   formSends,
   go,
   goTo,
@@ -537,7 +539,15 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
     return true;
   }
   if (cmd === "tasks") {
-    toggleTasks();
+    openAgents();
+    return true;
+  }
+  if (cmd === "btw") {
+    if (!rawArg) {
+      toast("Usage: /btw <question>");
+      return true;
+    }
+    void askSide(thread, rawArg);
     return true;
   }
   if (cmd === "agents") {
@@ -554,6 +564,10 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
   }
   if (cmd === "permissions") {
     const mode = PERM_MODES.find((m) => arg && m.startsWith(arg)) ?? (arg === "edits" ? "accept edits" : undefined);
+    if (!arg) {
+      openPerms();
+      return true;
+    }
     if (mode) await applyMode(thread, mode);
     const cur = currentThread(getState());
     localEvent(
@@ -1045,7 +1059,53 @@ export async function sendAnswers() {
     await commitAnswer(parent, { ans: "", label, note: "" }, { answers: f.answers });
   }
   for (const r of ready) {
-    await commitAnswer(r.item, { ans: r.choice.ans ?? "", label: r.choice.label, note: r.choice.free ? r.text : "" }, payloadFor(r.item, r));
+    await commitAnswer(r.item, { ans: r.choice.ans ?? "", label: r.choice.label, note: r.choice.free ? r.text : r.comment }, payloadFor(r.item, r));
+  }
+}
+
+export async function promptChat(item: Item) {
+  const f = item.form;
+  if (!f) return;
+  const parent = getState().items.find((i) => i.id === f.parent);
+  if (!parent) return;
+  const t = currentTopicId(getState());
+  if (t !== null) {
+    const form = formOf(t);
+    const ids = expandForms([parent]).map((p) => p.id);
+    setForm(t, afterSend(form, ids));
+  }
+  await commitAnswer(parent, { ans: "", label: "Chat about this", note: "" }, { note: CHAT_TEXT });
+  setTimeout(() => document.getElementById("msgbox")?.focus(), 0);
+}
+
+export function chooseMode(mode: PermMode) {
+  const cur = currentThread(getState());
+  if (cur) void applyMode(cur.thread.id, mode);
+}
+
+export function openPerms() {
+  set({ modal: "perms" });
+}
+
+export async function removeRule(topic: number, rule: number): Promise<string | null> {
+  try {
+    const out = await api.removePermRule(topic, rule);
+    return out.applies ?? null;
+  } catch (e) {
+    toast(`Rule not removed: ${fail(e)}`);
+    return null;
+  }
+}
+
+export async function askSide(thread: number, question: string) {
+  set({ modal: "side", side: { thread, question } });
+  try {
+    const out = await api.askSide(thread, question);
+    const cur = getState().side;
+    if (cur && cur.question === question) set({ side: { ...cur, answer: out.answer } });
+  } catch (e) {
+    const cur = getState().side;
+    if (cur && cur.question === question) set({ side: { ...cur, error: fail(e) } });
   }
 }
 

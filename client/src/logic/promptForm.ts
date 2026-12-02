@@ -180,12 +180,18 @@ export interface ReadyAnswer {
   item: Item;
   text: string;
   choice: Choice;
+  comment: string;
 }
 
 export function readyAnswers(items: Item[], form: FormState): ReadyAnswer[] {
   return items
     .filter((i) => !i.form && isAnswered(i, form))
-    .map((item) => ({ item, text: answerText(item, form), choice: choicesOf(item)[form.answers[item.id]!.sel!] }));
+    .map((item) => ({
+      item,
+      text: answerText(item, form),
+      choice: choicesOf(item)[form.answers[item.id]!.sel!],
+      comment: takesComment(item) ? (form.answers[item.id]?.free ?? "").trim() : "",
+    }));
 }
 
 export function afterSend(form: FormState, sent: number[]): FormState {
@@ -200,5 +206,12 @@ export function clampIdx(form: FormState, count: number): FormState {
 
 export function payloadFor(_item: Item, ready: ReadyAnswer): ItemAnswerIn {
   if (ready.choice.free) return { note: ready.text };
+  if (ready.comment) return { choice: ready.choice.ans, note: ready.comment };
   return { choice: ready.choice.ans };
 }
+
+export const CHAT_TEXT = "The user wants to talk about these questions in the chat first.";
+
+export const takesComment = (item: Item): boolean => item.kind === "permission";
+
+export const chatOffered = (item: Item): boolean => !!item.form && !item.form.multi;
