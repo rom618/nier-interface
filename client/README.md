@@ -15,7 +15,9 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
 - `npm run e2e`: Playwright at 1440x900 and 393x852 against `dist/` served by the fake server
   (it builds first). Scenarios carry their plan ids (`UC-nier-1`, `2`, `4`, `6`).
 - Screenshots for visual checks: `npx tsx dev/shots.ts /tmp/shots` (fake server running).
-- Desktop app: `npm run tauri build` (needs webkit2gtk-4.1) or `npm run tauri dev`. One window per
+- Desktop app: `npm run tauri build` (needs webkit2gtk-4.1; `-- --no-bundle` skips the packages) or `npm run tauri dev`.
+  Never a plain `cargo build` in `src-tauri/`: that binary embeds no front-end and loads the
+  `devUrl` (`localhost:5173`), so the window shows "Connection refused" (2026-12-02). One window per
   user session: launching it again focuses the open window (`tauri-plugin-single-instance`, keyed on
   the identifier over the user's session bus, so rom and work each get their own). Each user runs
   their own Nier, so the port is not fixed. The app resolves the backend address with the
