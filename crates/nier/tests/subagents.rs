@@ -22,6 +22,7 @@ async fn subagents_are_listed_and_browsable_read_only() {
     assert_eq!(list.as_array().unwrap().len(), 1);
     assert_eq!(list[0]["id"], format!("{t}-zz9"));
     assert_eq!(list[0]["type"], "Explore");
+    assert_eq!(list[0]["kind"], "agent");
     assert_eq!(list[0]["state"], "running");
     assert_eq!(list[0]["tokens"], 3);
     assert_eq!(list[0]["now"], "Bash ls");
@@ -34,4 +35,52 @@ async fn subagents_are_listed_and_browsable_read_only() {
     assert_eq!(s, 404);
     let (s, _) = env.call("GET", "/api/threads/999/subagents", None).await;
     assert_eq!(s, 404);
+}
+
+async fn shells(env: &common::Env, t: i64) -> Vec<serde_json::Value> {
+    let (s, list) = env.call("GET", &format!("/api/threads/{t}/subagents"), None).await;
+    assert_eq!(s, 200);
+    list.as_array().unwrap().iter().filter(|a| a["kind"] == "shell").cloned().collect()
+}
+
+async fn wait_shells(env: &common::Env, t: i64, n: usize, state: &str) -> Vec<serde_json::Value> {
+    for _ in 0..200 {
+        let l = shells(env, t).await;
+        if l.len() == n && l.iter().all(|a| a["state"] == state) {
+            return l;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("shells never became {state}: {:?}", shells(env, t).await);
+}
+
+#[tokio::test]
+async fn background_shell_is_listed_until_its_notification() {
+    use nier::engine::EngineEventKind;
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(t, 2).await;
+    env.engine.push("nier-1", EngineEventKind::ToolCall { id: "tu1".into(), name: "Bash".into(), input: json!({"command": "sleep 100", "run_in_background": true}) });
+    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "tu1".into(), content: "Command running in background with ID: bmm1x. Output is being written to: /tmp/x/bmm1x.output.".into(), is_error: false });
+    env.engine.push("nier-1", EngineEventKind::ToolCall { id: "tu2".into(), name: "Bash".into(), input: json!({"command": "make watch"}) });
+    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "tu2".into(), content: "Command was manually backgrounded by user with ID: bz9. Output is being written to: /tmp/x/bz9.output".into(), is_error: false });
+    env.engine.push("nier-1", EngineEventKind::ToolCall { id: "tu3".into(), name: "Bash".into(), input: json!({"command": "ls"}) });
+    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "tu3".into(), content: "a\nb".into(), is_error: false });
+    let running = wait_shells(&env, t, 2, "running").await;
+    assert_eq!(running.len(), 2, "{running:?}");
+    assert_eq!((running[0]["desc"].as_str(), running[0]["id"].as_str(), running[0]["background"].as_bool()), (Some("sleep 100"), Some(format!("{t}-sh-bmm1x").as_str()), Some(true)));
+    assert_eq!(running[1]["desc"], "make watch");
+    assert!(running[0]["started"].as_i64().unwrap() > 0 && running[0]["ended"].is_null());
+    let note = "<task-notification>\n<task-id>bmm1x</task-id>\n<tool-use-id>tu1</tool-use-id>\n<status>completed</status>\n<summary>Background command \"x\" completed (exit code 0)</summary>\n</task-notification>";
+    env.engine.push("nier-1", EngineEventKind::HarnessText { text: note.into() });
+    for _ in 0..200 {
+        if shells(&env, t).await.iter().any(|a| a["state"] == "done") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let after = shells(&env, t).await;
+    assert_eq!(after.iter().map(|a| a["state"].as_str().unwrap()).collect::<Vec<_>>(), ["done", "running"]);
+    assert!(after[0]["ended"].as_i64().unwrap() >= after[0]["started"].as_i64().unwrap());
 }

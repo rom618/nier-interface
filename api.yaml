@@ -4424,6 +4424,7 @@ components:
       - id
       - thread_id
       - type
+      - kind
       - desc
       - prompt
       - model
@@ -4443,6 +4444,8 @@ components:
           - 'null'
           format: int64
         id:
+          type: string
+        kind:
           type: string
         model:
           type: string

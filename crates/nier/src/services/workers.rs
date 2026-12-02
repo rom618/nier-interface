@@ -34,7 +34,19 @@ impl InternalTracker {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct BgShell {
+    pub id: String,
+    pub command: String,
+    pub started: i64,
+    pub ended: Option<i64>,
+}
+
+const MAX_BG_SHELLS: usize = 50;
+
 pub struct Status {
+    pub bg_shells: Vec<BgShell>,
+    pub bash_cmds: HashMap<String, String>,
     pub working: bool,
     pub open_tools: HashSet<String>,
     pub fg_bash: HashMap<String, i64>,
@@ -73,6 +85,8 @@ impl Running {
             thread_id,
             handle,
             status: Mutex::new(Status {
+                bg_shells: Vec::new(),
+                bash_cmds: HashMap::new(),
                 working: false,
                 open_tools: HashSet::new(),
                 fg_bash: HashMap::new(),
@@ -348,6 +362,7 @@ struct Observed {
     internal: bool,
     working_changed: Option<bool>,
     tasks_changed: bool,
+    shells_changed: bool,
 }
 
 fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
@@ -355,6 +370,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
     let internal = s.tracker.observe(kind);
     let before = s.working;
     let mut tasks_changed = false;
+    let mut shells_changed = false;
     s.last_activity = now;
     s.last_growth = now;
     match kind {
@@ -380,8 +396,11 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
             if crate::services::tasks::is_task_tool(name) {
                 s.task_calls.insert(id.clone());
             }
-            if name == "Bash" && input.get("run_in_background").and_then(Value::as_bool) != Some(true) {
-                s.fg_bash.insert(id.clone(), now);
+            if name == "Bash" {
+                if input.get("run_in_background").and_then(Value::as_bool) != Some(true) {
+                    s.fg_bash.insert(id.clone(), now);
+                }
+                s.bash_cmds.insert(id.clone(), input.get("command").and_then(Value::as_str).unwrap_or("").to_string());
             }
             s.turn.tool_call(id, name, input);
             s.working = true;
@@ -391,11 +410,29 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
             s.open_tools.remove(tool_use_id);
             s.fg_bash.remove(tool_use_id);
             tasks_changed = s.task_calls.remove(tool_use_id);
+            let command = s.bash_cmds.remove(tool_use_id);
             if content.starts_with(crate::services::activity::BG_RESULT_PREFIX) {
                 s.bg_confirmed += 1;
             }
+            if let Some(id) = crate::services::activity::background_id(content)
+                && !s.bg_shells.iter().any(|b| b.id == id)
+            {
+                s.bg_shells.push(BgShell { id, command: command.unwrap_or_default(), started: now, ended: None });
+                if s.bg_shells.len() > MAX_BG_SHELLS {
+                    s.bg_shells.remove(0);
+                }
+                shells_changed = true;
+            }
             s.turn.tool_result(tool_use_id, content);
             s.turn_open = true;
+        }
+        EngineEventKind::HarnessText { text } => {
+            if let Some(done) = crate::services::activity::notification_done(text)
+                && let Some(shell) = s.bg_shells.iter_mut().find(|b| b.id == done && b.ended.is_none())
+            {
+                shell.ended = Some(now);
+                shells_changed = true;
+            }
         }
         EngineEventKind::Skills { list } => s.skills = list.clone(),
         EngineEventKind::Compacted => s.compacting_since = None,
@@ -407,7 +444,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         }
         _ => {}
     }
-    Observed { internal, working_changed: (s.working != before).then_some(s.working), tasks_changed }
+    Observed { internal, working_changed: (s.working != before).then_some(s.working), tasks_changed, shells_changed }
 }
 
 async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
@@ -477,6 +514,9 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     }
     if observed.tasks_changed {
         crate::services::tasks::publish(state, thread_id).await;
+    }
+    if observed.shells_changed {
+        crate::services::subagents::publish(state, thread_id).await;
     }
     if !observed.internal {
         crate::services::activity::publish(state, running).await;

@@ -10,6 +10,28 @@ use utoipa::ToSchema;
 const OUT_TAIL_LINES: usize = 5;
 const MAX_TOOLS: usize = 30;
 pub const BG_RESULT_PREFIX: &str = "Command was manually backgrounded by user with ID: ";
+pub const BG_START_PREFIX: &str = "Command running in background with ID: ";
+
+pub fn background_id(content: &str) -> Option<String> {
+    let rest = content.strip_prefix(BG_RESULT_PREFIX).or_else(|| content.strip_prefix(BG_START_PREFIX))?;
+    let id: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+    (!id.is_empty()).then_some(id)
+}
+
+pub fn notification_done(text: &str) -> Option<String> {
+    let t = text.trim();
+    if !t.starts_with("<task-notification>") {
+        return None;
+    }
+    let tag = |name: &str| {
+        let open = format!("<{name}>");
+        let start = t.find(&open)? + open.len();
+        let end = t[start..].find(&format!("</{name}>"))? + start;
+        Some(t[start..end].trim().to_string())
+    };
+    let status = tag("status")?;
+    (status != "running").then(|| tag("task-id")).flatten()
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct ToolAct {

@@ -3,6 +3,7 @@ use crate::db::{topics as topics_q, transcripts as transcripts_q, workers as wor
 use crate::engine::claude_code::subagents::{self as sa, Step};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::stream::StreamMsg;
+use crate::services::workers::BgShell;
 use serde::Serialize;
 use std::path::PathBuf;
 use utoipa::ToSchema;
@@ -12,6 +13,7 @@ pub struct SubAgentView {
     pub id: String,
     pub thread_id: i64,
     #[serde(rename = "type")]
+    pub agent_type: String,
     pub kind: String,
     pub desc: String,
     pub prompt: String,
@@ -25,7 +27,7 @@ pub struct SubAgentView {
 }
 
 fn view(thread_id: i64, s: sa::SubAgentInfo) -> SubAgentView {
-    SubAgentView { id: format!("{thread_id}-{}", s.agent_id), thread_id, kind: s.kind, desc: s.desc, prompt: s.prompt, model: s.model, state: s.state, started: s.started, ended: s.ended, tokens: s.tokens, background: s.background, now: s.now }
+    SubAgentView { id: format!("{thread_id}-{}", s.agent_id), thread_id, agent_type: s.kind, kind: "agent".into(), desc: s.desc, prompt: s.prompt, model: s.model, state: s.state, started: s.started, ended: s.ended, tokens: s.tokens, background: s.background, now: s.now }
 }
 
 async fn thread_cwd(state: &AppState, thread_id: i64) -> ServiceResult<PathBuf> {
@@ -52,8 +54,36 @@ pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgen
         };
         out.extend(found.into_iter().map(|s| view(thread_id, s)));
     }
+    if let Some(running) = state.workers.get(thread_id) {
+        let shells = running.status.lock().unwrap().bg_shells.clone();
+        out.extend(shells.into_iter().map(|b| shell_view(thread_id, b)));
+    }
     out.sort_by_key(|a| a.started);
     Ok(out)
+}
+
+fn shell_view(thread_id: i64, b: BgShell) -> SubAgentView {
+    SubAgentView {
+        id: format!("{thread_id}-sh-{}", b.id),
+        thread_id,
+        agent_type: "shell".into(),
+        kind: "shell".into(),
+        desc: b.command,
+        prompt: String::new(),
+        model: String::new(),
+        state: if b.ended.is_some() { "done" } else { "running" }.into(),
+        started: b.started,
+        ended: b.ended,
+        tokens: 0,
+        background: true,
+        now: String::new(),
+    }
+}
+
+pub async fn publish(state: &AppState, thread_id: i64) {
+    if let Ok(agents) = list(state, thread_id).await {
+        state.bus.send(StreamMsg::Subagents { thread_id, agents });
+    }
 }
 
 pub async fn transcript(state: &AppState, id: &str) -> ServiceResult<Vec<Step>> {
