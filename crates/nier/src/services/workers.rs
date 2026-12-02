@@ -2,7 +2,7 @@ use crate::AppState;
 use crate::db::events as events_q;
 use crate::db::workers::{self as q, InsertOutcome};
 use crate::db::{now_ms, pending as pending_q, topics as topics_q};
-use crate::engine::{EngineError, EngineEvent, EngineEventKind, INTERNAL_MARKER, WorkerHandle, WorkerSpec};
+use crate::engine::{EngineError, EngineEvent, EngineEventKind, INTERNAL_MARKER, Key, WorkerHandle, WorkerSpec};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bootstrap::{self, HandoffState, TailItem};
 use crate::services::bugs::{self, BugKind};
@@ -35,6 +35,7 @@ impl InternalTracker {
 pub struct Status {
     pub working: bool,
     pub open_tools: HashSet<String>,
+    pub fg_bash: HashSet<String>,
     pub last_activity: i64,
     pub last_growth: i64,
     pub tracker: InternalTracker,
@@ -63,6 +64,7 @@ impl Running {
             status: Mutex::new(Status {
                 working: false,
                 open_tools: HashSet::new(),
+                fg_bash: HashSet::new(),
                 last_activity: now,
                 last_growth: now,
                 tracker: InternalTracker::default(),
@@ -311,6 +313,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
             s.working = false;
             s.open_tools.clear();
+            s.fg_bash.clear();
         }
         EngineEventKind::UserText { .. } => {
             if !before {
@@ -322,11 +325,15 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         EngineEventKind::AssistantText { stop_reason, .. } if stop_reason.as_deref() != Some("tool_use") => s.working = false,
         EngineEventKind::ToolCall { id, name, input } => {
             s.open_tools.insert(id.clone());
+            if name == "Bash" && input.get("run_in_background").and_then(Value::as_bool) != Some(true) {
+                s.fg_bash.insert(id.clone());
+            }
             s.turn.tool_call(id, name, input);
             s.working = true;
         }
         EngineEventKind::ToolResult { tool_use_id, content, .. } => {
             s.open_tools.remove(tool_use_id);
+            s.fg_bash.remove(tool_use_id);
             s.turn.tool_result(tool_use_id, content);
         }
         EngineEventKind::Usage { input, cache_write, cache_read, output, .. } => {
@@ -467,6 +474,18 @@ pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> Servi
 pub async fn interrupt(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict("no worker is running".into()))?;
     state.engine.interrupt(&running.handle).await.map_err(|e| ServiceError::Internal(e.to_string()))
+}
+
+pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {
+    topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict("no worker is running".into()))?;
+    if running.handle.name.starts_with(crate::engine::multi::PI_PREFIX) {
+        return Err(ServiceError::Conflict("pi has no background commands".into()));
+    }
+    if running.status.lock().unwrap().fg_bash.is_empty() {
+        return Err(ServiceError::Conflict("no command is running in the foreground".into()));
+    }
+    state.engine.press(&running.handle, Key::CtrlB).await.map_err(|e| ServiceError::Internal(e.to_string()))
 }
 
 pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {

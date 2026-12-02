@@ -423,3 +423,64 @@ async fn worker_is_started_with_the_topic_scratch_dir_as_extra_dir() {
     assert!(spec.extra_dirs[0].is_dir());
     assert!(!spec.cwd.starts_with(&spec.extra_dirs[0]));
 }
+
+fn bash(id: &str, background: bool) -> EngineEventKind {
+    EngineEventKind::ToolCall { id: id.into(), name: "Bash".into(), input: json!({"command": "sleep 60", "run_in_background": background}) }
+}
+
+#[tokio::test]
+async fn ctrl_b_needs_a_foreground_bash() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let path = format!("/api/threads/{t}/background");
+    let (s, _) = env.call("POST", &path, None).await;
+    assert_eq!(s, 409);
+    let (s, _) = env.call("POST", "/api/threads/999/background", None).await;
+    assert_eq!(s, 404);
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.engine.push("nier-1", EngineEventKind::ToolCall { id: "r".into(), name: "Read".into(), input: json!({"file_path": "a"}) });
+    env.wait_events(t, 3).await;
+    let (s, v) = env.call("POST", &path, None).await;
+    assert_eq!(s, 409);
+    assert_eq!(v["error"], "no command is running in the foreground");
+    env.engine.push("nier-1", bash("b1", false));
+    env.wait_events(t, 4).await;
+    let (s, v) = env.call("POST", &path, None).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["backgrounded"], true);
+    assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::CtrlB]);
+    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "b1".into(), content: "Command running in background".into(), is_error: false });
+    env.wait_events(t, 5).await;
+    let (s, _) = env.call("POST", &path, None).await;
+    assert_eq!(s, 409);
+}
+
+#[tokio::test]
+async fn ctrl_b_ignores_a_bash_that_started_in_the_background() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.engine.push("nier-1", bash("b1", true));
+    env.wait_events(t, 3).await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/background"), None).await;
+    assert_eq!(s, 409);
+    assert!(env.engine.pressed("nier-1").is_empty());
+}
+
+#[tokio::test]
+async fn ctrl_b_is_refused_on_pi() {
+    let env = common::env().await;
+    let (_, tp) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let (id, t) = (tp["id"].as_i64().unwrap(), tp["threads"][0]["id"].as_i64().unwrap());
+    env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.engine.push("nier-pi-1", bash("b1", false));
+    env.wait_events(t, 3).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/background"), None).await;
+    assert_eq!(s, 409);
+    assert_eq!(v["error"], "pi has no background commands");
+    assert!(env.engine.pressed("nier-pi-1").is_empty());
+}

@@ -9,6 +9,7 @@ use utoipa::ToSchema;
 
 const OUT_TAIL_LINES: usize = 5;
 const MAX_TOOLS: usize = 30;
+pub const BG_RESULT_PREFIX: &str = "Command running in background";
 
 #[derive(Clone, Debug, Default)]
 pub struct ToolAct {
@@ -18,6 +19,7 @@ pub struct ToolAct {
     pub res: String,
     pub out: Vec<String>,
     pub running: bool,
+    pub background: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -114,12 +116,15 @@ impl TurnState {
         if self.tools.len() >= MAX_TOOLS {
             self.tools.remove(0);
         }
-        self.tools.push(ToolAct { id: id.into(), name: name.into(), arg: tool_arg(name, input), res: String::new(), out: Vec::new(), running: true });
+        self.tools.push(ToolAct { id: id.into(), name: name.into(), arg: tool_arg(name, input), res: String::new(), out: Vec::new(), running: true, background: input.get("run_in_background").and_then(Value::as_bool) == Some(true) });
     }
 
     pub fn tool_result(&mut self, id: &str, content: &str) {
         if let Some(t) = self.tools.iter_mut().find(|t| t.id == id) {
             t.running = false;
+            if t.name == "Bash" && content.starts_with(BG_RESULT_PREFIX) {
+                t.background = true;
+            }
             t.res = result_summary(content);
             t.out = out_tail(content);
         }
@@ -150,7 +155,7 @@ pub async fn build(state: &AppState, running: &Running) -> ServiceResult<Activit
         started: turn.started,
         elapsed_ms: if working && turn.started > 0 { (now - turn.started).max(0) } else { 0 },
         tokens: turn.tokens,
-        tools: turn.tools.iter().map(|t| ActivityTool { id: t.id.clone(), name: t.name.clone(), arg: t.arg.clone(), res: t.res.clone(), out: t.out.clone(), running: t.running, background: false }).collect(),
+        tools: turn.tools.iter().map(|t| ActivityTool { id: t.id.clone(), name: t.name.clone(), arg: t.arg.clone(), res: t.res.clone(), out: t.out.clone(), running: t.running, background: t.background }).collect(),
         queued,
     })
 }
@@ -172,6 +177,20 @@ pub async fn publish(state: &AppState, running: &Running) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn background_bash_is_marked() {
+        let mut t = TurnState::default();
+        t.start(1);
+        t.tool_call("1", "Bash", &json!({"command": "sleep 60", "run_in_background": true}));
+        t.tool_call("2", "Bash", &json!({"command": "sleep 70"}));
+        t.tool_call("3", "Bash", &json!({"command": "ls"}));
+        assert!(t.tools[0].background && !t.tools[1].background && !t.tools[2].background);
+        t.tool_result("2", &format!("{BG_RESULT_PREFIX} with ID: abc"));
+        t.tool_result("3", "a b");
+        assert!(t.tools[1].background && !t.tools[1].running);
+        assert!(!t.tools[2].background);
+    }
 
     #[test]
     fn verbs_follow_the_last_running_tool() {

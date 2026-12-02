@@ -1348,6 +1348,24 @@ paths:
                 - $ref: '#/components/schemas/ActivityView'
                 - type: 'null'
         '404': {}
+  /api/threads/{id}/background:
+    post:
+      tags:
+      - http::conversation
+      operationId: background
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: '{backgrounded}'
+        '404': {}
+        '409':
+          description: no worker running, pi, or no foreground command
   /api/threads/{id}/done:
     post:
       tags:

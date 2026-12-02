@@ -45,6 +45,12 @@ pub async fn post_message(State(state): State<AppState>, Path(id): Path<i64>, Js
     Ok(Json(MessageOut { event_id: event.id }))
 }
 
+#[utoipa::path(post, path = "/api/threads/{id}/background", params(("id" = i64, Path)), responses((status = 200, description = "{backgrounded}"), (status = 404), (status = 409, description = "no worker running, pi, or no foreground command")))]
+pub async fn background(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<serde_json::Value>> {
+    crate::services::workers::background(&state, id).await?;
+    Ok(Json(serde_json::json!({"backgrounded": true})))
+}
+
 #[utoipa::path(post, path = "/api/threads/{id}/interrupt", params(("id" = i64, Path)), responses((status = 200), (status = 409, description = "no worker running")))]
 pub async fn interrupt(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<serde_json::Value>> {
     crate::services::workers::interrupt(&state, id).await?;
