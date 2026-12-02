@@ -17,6 +17,7 @@ use std::time::Duration;
 const INTERRUPT_NOTICE: &str = "[Request interrupted by user";
 const MAX_TOOL_RESULT_BYTES: usize = 20_000;
 const COMPACT_TIMEOUT_MS: i64 = 10 * 60_000;
+const CTRL_B_READY_MS: i64 = 15_000;
 
 #[derive(Default)]
 pub struct InternalTracker {
@@ -36,7 +37,8 @@ impl InternalTracker {
 pub struct Status {
     pub working: bool,
     pub open_tools: HashSet<String>,
-    pub fg_bash: HashSet<String>,
+    pub fg_bash: HashMap<String, i64>,
+    pub bg_confirmed: u64,
     pub last_activity: i64,
     pub last_growth: i64,
     pub tracker: InternalTracker,
@@ -67,7 +69,8 @@ impl Running {
             status: Mutex::new(Status {
                 working: false,
                 open_tools: HashSet::new(),
-                fg_bash: HashSet::new(),
+                fg_bash: HashMap::new(),
+                bg_confirmed: 0,
                 last_activity: now,
                 last_growth: now,
                 tracker: InternalTracker::default(),
@@ -337,7 +340,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         EngineEventKind::ToolCall { id, name, input } => {
             s.open_tools.insert(id.clone());
             if name == "Bash" && input.get("run_in_background").and_then(Value::as_bool) != Some(true) {
-                s.fg_bash.insert(id.clone());
+                s.fg_bash.insert(id.clone(), now);
             }
             s.turn.tool_call(id, name, input);
             s.working = true;
@@ -345,6 +348,9 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         EngineEventKind::ToolResult { tool_use_id, content, .. } => {
             s.open_tools.remove(tool_use_id);
             s.fg_bash.remove(tool_use_id);
+            if content.starts_with(crate::services::activity::BG_RESULT_PREFIX) {
+                s.bg_confirmed += 1;
+            }
             s.turn.tool_result(tool_use_id, content);
         }
         EngineEventKind::Skills { list } => s.skills = list.clone(),
@@ -522,10 +528,38 @@ pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     if running.handle.name.starts_with(crate::engine::multi::PI_PREFIX) {
         return Err(ServiceError::Conflict("pi has no background commands".into()));
     }
-    if running.status.lock().unwrap().fg_bash.is_empty() {
+    let (before, oldest) = {
+        let s = running.status.lock().unwrap();
+        (s.bg_confirmed, s.fg_bash.values().min().copied())
+    };
+    let Some(oldest) = oldest else {
         return Err(ServiceError::Conflict("no command is running in the foreground".into()));
+    };
+    let press = || async { state.engine.press(&running.handle, Key::CtrlB).await.map_err(|e| ServiceError::Internal(e.to_string())) };
+    press().await?;
+    if wait_backgrounded(state, &running, before).await {
+        return Ok(());
     }
-    state.engine.press(&running.handle, Key::CtrlB).await.map_err(|e| ServiceError::Internal(e.to_string()))
+    if now_ms() - oldest >= CTRL_B_READY_MS {
+        press().await?;
+        if wait_backgrounded(state, &running, before).await {
+            return Ok(());
+        }
+    }
+    Err(ServiceError::Conflict("Claude Code accepts Ctrl+B only after the command has run a few seconds; try again".into()))
+}
+
+async fn wait_backgrounded(state: &AppState, running: &Running, before: u64) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_millis(state.config.background_wait_ms);
+    loop {
+        if running.status.lock().unwrap().bg_confirmed > before {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
 }
 
 async fn stop_without_handoff(state: &AppState, running: &Running) {

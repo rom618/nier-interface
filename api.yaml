@@ -1365,7 +1365,7 @@ paths:
           description: '{backgrounded}'
         '404': {}
         '409':
-          description: no worker running, pi, or no foreground command
+          description: no worker running, pi, no foreground command, or Claude Code did not move it to the background within about 3 s (it ignores Ctrl+B in a command younger than about 15 s)
   /api/threads/{id}/command:
     post:
       tags:

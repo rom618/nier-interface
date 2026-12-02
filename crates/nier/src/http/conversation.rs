@@ -74,7 +74,7 @@ pub async fn rewind(State(state): State<AppState>, Path(id): Path<i64>, Json(bod
     Ok(Json(crate::services::conversation::rewind(&state, id, body.event_id, body.dry_run).await?))
 }
 
-#[utoipa::path(post, path = "/api/threads/{id}/background", params(("id" = i64, Path)), responses((status = 200, description = "{backgrounded}"), (status = 404), (status = 409, description = "no worker running, pi, or no foreground command")))]
+#[utoipa::path(post, path = "/api/threads/{id}/background", params(("id" = i64, Path)), responses((status = 200, description = "{backgrounded}"), (status = 404), (status = 409, description = "no worker running, pi, no foreground command, or Claude Code did not move it to the background within about 3 s (it ignores Ctrl+B in a command younger than about 15 s)")))]
 pub async fn background(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<serde_json::Value>> {
     crate::services::workers::background(&state, id).await?;
     Ok(Json(serde_json::json!({"backgrounded": true})))

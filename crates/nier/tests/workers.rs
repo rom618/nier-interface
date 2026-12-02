@@ -447,11 +447,14 @@ async fn ctrl_b_needs_a_foreground_bash() {
     assert_eq!(v["error"], "no command is running in the foreground");
     env.engine.push("nier-1", bash("b1", false));
     env.wait_events(t, 4).await;
-    let (s, v) = env.call("POST", &path, None).await;
+    let confirm = async {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "b1".into(), content: "Command was manually backgrounded by user with ID: abc".into(), is_error: false });
+    };
+    let ((s, v), _) = tokio::join!(env.call("POST", &path, None), confirm);
     assert_eq!(s, 200);
     assert_eq!(v["backgrounded"], true);
     assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::CtrlB]);
-    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "b1".into(), content: "Command was manually backgrounded by user with ID: abc".into(), is_error: false });
     env.wait_events(t, 5).await;
     let (s, _) = env.call("POST", &path, None).await;
     assert_eq!(s, 409);
@@ -613,6 +616,40 @@ async fn a_failed_message_does_not_block_the_next_one_and_is_not_reported_undeli
     env.engine.set_block_start(false);
     let (_, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "next"}))).await;
     env.wait_delivery(t, v["event_id"].as_i64().unwrap(), "delivered").await;
+    env.wait_events(t, 3).await;
     let report = workers::sweep_once(&env.state, nier::db::now_ms() + 3_600_000).await;
     assert_eq!(report.undelivered, 0);
+}
+
+#[tokio::test]
+async fn ctrl_b_that_claude_code_ignores_is_not_reported_as_done() {
+    let env = common::env_with(|c| c.background_wait_ms = 150).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.engine.push("nier-1", bash("b1", false));
+    env.wait_events(t, 3).await;
+    let began = std::time::Instant::now();
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/background"), None).await;
+    assert_eq!(s, 409);
+    assert_eq!(v["error"], "Claude Code accepts Ctrl+B only after the command has run a few seconds; try again");
+    assert!(began.elapsed() >= std::time::Duration::from_millis(150));
+    assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::CtrlB]);
+}
+
+#[tokio::test]
+async fn ctrl_b_on_an_old_command_presses_again_once_before_giving_up() {
+    let env = common::env_with(|c| c.background_wait_ms = 100).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.engine.push("nier-1", bash("b1", false));
+    env.wait_events(t, 3).await;
+    let running = env.state.workers.get(t).unwrap();
+    for v in running.status.lock().unwrap().fg_bash.values_mut() {
+        *v = nier::db::now_ms() - 20_000;
+    }
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/background"), None).await;
+    assert_eq!(s, 409);
+    assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::CtrlB, nier::engine::Key::CtrlB]);
 }
