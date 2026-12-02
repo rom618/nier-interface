@@ -256,6 +256,27 @@ test.describe("keyboard", () => {
     await expect(page.locator("[id=help], .mbox")).toHaveCount(0);
   });
 
+  test("UC-tasks-1: a checklist update that lands while the thread's task list is loading wins over the older list", async ({ page }) => {
+    let released: () => void = () => undefined;
+    const done = new Promise<void>((r) => (released = r));
+    let calls = 0;
+    await page.route("**/api/threads/6/tasks", async (route) => {
+      calls++;
+      if (calls !== 1) return route.fallback();
+      const stale = await route.fetch();
+      await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "first", state: "done" }, { id: "2", text: "second", state: "done" }] });
+      await page.waitForTimeout(400);
+      await route.fulfill({ response: stale });
+      released();
+    });
+    await start(page);
+    await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "first", state: "done" }, { id: "2", text: "second", state: "todo" }] });
+    await page.keyboard.press("Alt+3");
+    await done;
+    await page.waitForTimeout(300);
+    await expect(page.locator("#tasklist")).toHaveCount(0);
+  });
+
   test("UC-tasks-1: an idle thread keeps the checklist while a task is open and drops it when all are done", async ({ page }) => {
     await start(page);
     await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "first", state: "done" }, { id: "2", text: "second", state: "todo" }] });

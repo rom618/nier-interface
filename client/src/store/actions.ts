@@ -192,18 +192,38 @@ export async function loadThread(id: number, force = false) {
     .then((h) => set((st) => ({ history: { ...st.history, [id]: h } })))
     .catch(() => undefined);
   loadCommands(id);
+  const heldAt = liveStamp("held", id);
   api
     .listHeld(id)
-    .then((items) => set((st) => ({ held: { ...st.held, [id]: items } })))
+    .then((items) => {
+      if (liveStamp("held", id) === heldAt) set((st) => ({ held: { ...st.held, [id]: items } }));
+    })
     .catch(() => undefined);
+  const tasksAt = liveStamp("tasks", id);
   api
     .getTasks(id)
-    .then((tasks) => set((st) => ({ tasks: { ...st.tasks, [id]: tasks } })))
+    .then((tasks) => {
+      if (liveStamp("tasks", id) === tasksAt) set((st) => ({ tasks: { ...st.tasks, [id]: tasks } }));
+    })
     .catch(() => undefined);
+  const agentsAt = liveStamp("subagents", id);
   api
     .listSubAgents(id)
-    .then((agents) => set((st) => ({ subagents: { ...st.subagents, [id]: agents } })))
+    .then((agents) => {
+      if (liveStamp("subagents", id) === agentsAt) set((st) => ({ subagents: { ...st.subagents, [id]: agents } }));
+    })
     .catch(() => undefined);
+}
+
+const liveStamps: Record<string, number> = {};
+let liveCounter = 0;
+
+function liveStamp(kind: string, thread: number): number {
+  return liveStamps[`${kind}:${thread}`] ?? 0;
+}
+
+function markLive(kind: string, thread: number) {
+  liveStamps[`${kind}:${thread}`] = ++liveCounter;
 }
 
 function loadCommands(id: number) {
@@ -346,6 +366,7 @@ export function handleStream(m: StreamMessage) {
     case "pending":
       break;
     case "held":
+      markLive("held", m.data.thread_id);
       set((s) => ({
         held: { ...s.held, [m.data.thread_id]: m.data.items },
         hold: m.data.items.length ? { ...s.hold, [m.data.thread_id]: true } : s.hold,
@@ -365,12 +386,14 @@ export function handleStream(m: StreamMessage) {
       set((s) => ({ activity: { ...s.activity, [m.data.thread_id]: m.data.running ? m.data : null } }));
       break;
     case "subagents":
+      markLive("subagents", m.data.thread_id);
       set((s) => ({ subagents: { ...s.subagents, [m.data.thread_id]: m.data.agents } }));
       break;
     case "worker_meta":
       set((s) => ({ meta: { ...s.meta, [m.data.thread_id]: m.data.meta } }));
       break;
     case "tasks":
+      markLive("tasks", m.data.thread_id);
       set((s) => ({ tasks: { ...s.tasks, [m.data.thread_id]: m.data.tasks } }));
       break;
     case "slots":
