@@ -648,3 +648,12 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .md th,.md td{border:1px solid var(--surface-2);padding:var(--space-1) var(--space-2);text-align:left;vertical-align:top}
 .md th{background:var(--surface-2)}
 .msg.agent .md+.md,.msg.agent .md+.tools,.msg.agent .tools+.md{margin-top:var(--space-3)}
+
+.findbar{max-width:760px;margin:0 auto var(--space-2);display:flex;align-items:center;gap:var(--space-2);padding:var(--space-1) var(--space-2);background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-s);width:calc(100% - 2 * var(--space-4))}
+.findbar input{flex:1;min-width:0;border:0;background:none;color:var(--text);font:inherit;font-size:var(--text-s);min-height:28px;outline:none}
+.findbar .fcount{font-size:var(--text-s);color:var(--text-muted);white-space:nowrap}
+.findbar button{border:0;background:none;color:var(--text-muted);min-width:28px;min-height:28px;border-radius:var(--radius-s);font:inherit}
+.findbar button:hover{background:var(--surface-2);color:var(--text)}
+::highlight(find){background-color:var(--attn-soft);color:var(--text)}
+::highlight(find-cur){background-color:var(--attn);color:var(--accent-text)}
+.msg.find-cur{outline:2px solid var(--attn);outline-offset:2px;border-radius:var(--radius-s)}

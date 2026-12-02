@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { escAction, fuzzy, globalKeyAction, letterKeys, slotIndexFromCode } from "./keys";
+import {
+  ctrlCAction,
+  escAction,
+  fuzzy,
+  globalKeyAction,
+  isUltrathink,
+  jumpIndex,
+  letterKeys,
+  nextOccurrence,
+  slashToken,
+  slotIndexFromCode,
+} from "./keys";
 
 const idle = { typing: false, inComposer: false, modalOpen: false, chatView: true };
 
@@ -31,9 +42,10 @@ describe("global keys", () => {
       type: "killLine",
     });
   });
-  it("maps Ctrl O, F, T, B", () => {
+  it("maps Ctrl O, R, F, T, B", () => {
     expect(globalKeyAction({ key: "o", ctrlKey: true }, idle)?.type).toBe("detail");
-    expect(globalKeyAction({ key: "f", ctrlKey: true }, idle)?.type).toBe("history");
+    expect(globalKeyAction({ key: "r", ctrlKey: true }, idle)?.type).toBe("history");
+    expect(globalKeyAction({ key: "f", ctrlKey: true }, idle)?.type).toBe("find");
     expect(globalKeyAction({ key: "t", ctrlKey: true }, idle)?.type).toBe("tasks");
     expect(globalKeyAction({ key: "b", ctrlKey: true }, idle)?.type).toBe("background");
   });
@@ -110,5 +122,43 @@ describe("escAction, first matching rule wins", () => {
     ["9b a single Esc with text idle: blur", { boxEmpty: false }, "blur"],
   ])("%s", (_name, ctx, want) => {
     expect(escAction({ ...base, ...ctx })).toBe(want);
+  });
+});
+
+describe("composer keys", () => {
+  it("Ctrl C with a selection copies, with text clears, empty and working interrupts, empty and idle does nothing", () => {
+    expect(ctrlCAction({ hasSelection: true, boxEmpty: false, working: true })).toBe("copy");
+    expect(ctrlCAction({ hasSelection: false, boxEmpty: false, working: true })).toBe("clear");
+    expect(ctrlCAction({ hasSelection: false, boxEmpty: true, working: true })).toBe("interrupt");
+    expect(ctrlCAction({ hasSelection: false, boxEmpty: true, working: false })).toBe("none");
+  });
+  it("Alt Up and Alt Down jump between your messages only outside the box", () => {
+    expect(globalKeyAction({ key: "ArrowUp", altKey: true }, idle)).toEqual({ type: "jump", dir: -1 });
+    expect(globalKeyAction({ key: "ArrowDown", altKey: true }, idle)).toEqual({ type: "jump", dir: 1 });
+    expect(globalKeyAction({ key: "ArrowUp", altKey: true }, { ...idle, typing: true, inComposer: true })).toBeNull();
+  });
+  it("a jump goes to the previous or next message by position and stops at the ends", () => {
+    const tops = [0, 100, 300];
+    expect(jumpIndex(tops, 300, -1)).toBe(1);
+    expect(jumpIndex(tops, 150, -1)).toBe(1);
+    expect(jumpIndex(tops, 0, -1)).toBe(0);
+    expect(jumpIndex(tops, 100, 1)).toBe(2);
+    expect(jumpIndex(tops, 300, 1)).toBeNull();
+    expect(jumpIndex([], 0, 1)).toBeNull();
+  });
+  it("Ctrl ] then a character finds the next occurrence after the caret", () => {
+    expect(nextOccurrence("hello world", 0, "o")).toBe(4);
+    expect(nextOccurrence("hello world", 4, "o")).toBe(7);
+    expect(nextOccurrence("hello world", 7, "o")).toBeNull();
+  });
+  it("a slash after a space starts a command token, a slash inside a word does not", () => {
+    expect(slashToken("/mo", 3)).toEqual({ from: 0, query: "mo", atStart: true });
+    expect(slashToken("please /co", 10)).toEqual({ from: 7, query: "co", atStart: false });
+    expect(slashToken("and/or", 6)).toBeNull();
+    expect(slashToken("see src/app", 11)).toBeNull();
+  });
+  it("ultrathink is recognised as a whole word, in any case", () => {
+    expect(isUltrathink("please ULTRATHINK about it")).toBe(true);
+    expect(isUltrathink("ultrathinking")).toBe(false);
   });
 });

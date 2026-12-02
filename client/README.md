@@ -74,6 +74,19 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
 - Rewind (Esc Esc on an empty box, `/rewind`): pick a message, `POST /api/threads/{id}/rewind` with
   `dry_run` true shows how many later messages leave, Restore repeats it with `dry_run` false, reloads
   the thread and puts the text in the box.
+- Sending never waits: `sendComposer` is synchronous, it adds a local event (negative id, delivery
+  `sending`), the box clears, and the POST runs in the background. The reply of the POST or a streamed
+  `event` swaps the local id for the real one (`replaceLocal`, `matchLocalSend`); a streamed `delivery`
+  message sets `delivered` or `failed` with a reason. A failed bubble says "not sent: <reason>" with
+  Retry (retry route, or a new POST for a local failure) and Edit (text back in the box, message
+  withdrawn). "sending" shows only after 1 s. Hooks for tests: `/dev/delay`, `/dev/fail-delivery`.
+- Composer keys (`logic/keys.ts` pure rules, `Composer.tsx` runs them): Ctrl+C clears text (kept in the
+  per-thread cleared ring of `logic/drafts.ts`, 20, joined to the Up recall list with the last sent text),
+  empty and working interrupts, a selection copies; Ctrl+S stashes the text (back after the next send or
+  on Ctrl+S in an empty box); Ctrl+R prompt history modal; Ctrl+F `FindBar` (matches drawn with the CSS
+  Custom Highlight API, a `find-cur` outline on the message where it is missing); Alt+Up/Down jump between
+  your messages outside the box; `?` in an empty box opens Help; `/` after a space opens the commands menu
+  mid-prompt; Ctrl+] then a character moves the caret on pi topics; "ultrathink" shows a tag.
 - `src/logic/`: pure, unit-tested rules (keys, slot assignment, prompt form, batching outbox,
   event grouping, triage, thread state derivation, topic list, files, history paging, markdown
   notes, sort proposals and undo, backend address).

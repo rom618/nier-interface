@@ -655,6 +655,10 @@ export async function swapSlots(a: number, b: number) {
   await putSlots(swap(s.slots, a, b));
 }
 
+export function setFind(find: boolean) {
+  set({ find });
+}
+
 export function setModal(modal: Modal, needs = false) {
   set({ modal, switcherNeeds: needs, assignSlot: null });
 }

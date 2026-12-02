@@ -21,6 +21,8 @@ export type GlobalAction =
   | { type: "switcher" }
   | { type: "detail" }
   | { type: "history" }
+  | { type: "find" }
+  | { type: "jump"; dir: -1 | 1 }
   | { type: "tasks" }
   | { type: "background" }
   | { type: "triage" }
@@ -52,6 +54,47 @@ export function escAction(c: EscContext): EscAction {
   return "blur";
 }
 
+export type CtrlCAction = "copy" | "clear" | "interrupt" | "none";
+
+export function ctrlCAction(c: { hasSelection: boolean; boxEmpty: boolean; working: boolean }): CtrlCAction {
+  if (c.hasSelection) return "copy";
+  if (!c.boxEmpty) return "clear";
+  return c.working ? "interrupt" : "none";
+}
+
+export function jumpIndex(tops: number[], from: number, dir: -1 | 1): number | null {
+  if (!tops.length) return null;
+  if (dir < 0) {
+    for (let i = tops.length - 1; i >= 0; i--) if (tops[i] < from - 2) return i;
+    return 0;
+  }
+  for (let i = 0; i < tops.length; i++) if (tops[i] > from + 2) return i;
+  return null;
+}
+
+export function nextOccurrence(text: string, caret: number, ch: string): number | null {
+  const i = text.indexOf(ch, caret + 1);
+  return i < 0 ? null : i;
+}
+
+export interface SlashToken {
+  from: number;
+  query: string;
+  atStart: boolean;
+}
+
+export function slashToken(text: string, caret: number): SlashToken | null {
+  const before = text.slice(0, caret);
+  const m = /(^|\s)\/(\S*)$/.exec(before);
+  if (!m) return null;
+  const from = before.length - m[2].length - 1;
+  return { from, query: m[2], atStart: from === 0 };
+}
+
+export function isUltrathink(text: string): boolean {
+  return /\bultrathink\b/i.test(text);
+}
+
 export function slotIndexFromCode(code: string | undefined, shift: boolean): number | null {
   const m = /^Digit(\d)$/.exec(code ?? "");
   if (!m) return null;
@@ -66,13 +109,16 @@ export function globalKeyAction(e: KeyLike, ctx: KeyContext): GlobalAction | nul
     const k = e.key.toLowerCase();
     if (k === "k") return ctx.inComposer ? { type: "killLine" } : { type: "switcher" };
     if (k === "o") return { type: "detail" };
-    if (k === "f") return { type: "history" };
+    if (k === "r") return { type: "history" };
+    if (k === "f") return { type: "find" };
     if (k === "t") return { type: "tasks" };
     if (k === "b") return { type: "background" };
     return null;
   }
   if (e.altKey) {
     if (ctx.triage) return null;
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !ctx.typing && !ctx.modalOpen && ctx.chatView)
+      return { type: "jump", dir: e.key === "ArrowUp" ? -1 : 1 };
     const at = slotIndexFromCode(e.code, !!e.shiftKey);
     return at === null ? null : { type: "slot", index: at };
   }

@@ -5,6 +5,7 @@ import { useStore } from "../store/store";
 import { AgentColumn, AgentView, MarginAgents, useAgentsOpen } from "./AgentColumn";
 import { ChatHead } from "./ChatHead";
 import { Composer } from "./Composer";
+import { FindBar } from "./FindBar";
 import { MarginLater } from "./LaterList";
 import { Messages } from "./Messages";
 import { useNow } from "./Primitives";
@@ -41,6 +42,7 @@ export function ChatScreen() {
             </div>
           </div>
         )}
+        <FindBar />
         <Composer />
       </section>
       <Rail />

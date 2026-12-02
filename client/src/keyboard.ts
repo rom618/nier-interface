@@ -1,6 +1,6 @@
 import { getState, set } from "./store/store";
 import { drafts } from "./logic/drafts";
-import { escAction, globalKeyAction, isTypingTarget, letterKeys } from "./logic/keys";
+import { escAction, globalKeyAction, isTypingTarget, jumpIndex, letterKeys } from "./logic/keys";
 import { rowChoices } from "./logic/outbox";
 import { choicesOf, cursorOf, initialForm } from "./logic/promptForm";
 import {
@@ -18,6 +18,7 @@ import {
   promptSelect,
   runScript,
   sendAnswers,
+  setFind,
   setModal,
   toggleDetail,
   triBack,
@@ -35,6 +36,16 @@ function altOn(on: boolean) {
   set({ alt: on });
   clearTimeout(altTimer);
   if (on) altTimer = setTimeout(() => set({ alt: false }), 2500);
+}
+
+function jumpMessage(dir: -1 | 1) {
+  const th = document.getElementById("thread");
+  if (!th) return;
+  const base = th.getBoundingClientRect().top;
+  const tops = Array.from(th.querySelectorAll<HTMLElement>(".msg.user")).map((el) => el.getBoundingClientRect().top - base + th.scrollTop);
+  const i = jumpIndex(tops, th.scrollTop, dir);
+  th.scrollTop = i === null ? th.scrollHeight : tops[i];
+  th.dispatchEvent(new Event("scroll"));
 }
 
 function promptKey(e: KeyboardEvent): boolean {
@@ -234,6 +245,11 @@ function onKeyDown(e: KeyboardEvent) {
     openSlot(action.index);
     return;
   }
+  if (action?.type === "jump") {
+    e.preventDefault();
+    jumpMessage(action.dir);
+    return;
+  }
   if (action?.type === "placeSlot") {
     e.preventDefault();
     placeCurrent(action.index);
@@ -247,6 +263,10 @@ function onKeyDown(e: KeyboardEvent) {
     if (action.type === "switcher") setModal("switcher");
     else if (action.type === "detail") toggleDetail();
     else if (action.type === "history") setModal("history");
+    else if (action.type === "find") {
+      setFind(true);
+      document.getElementById("findInput")?.focus();
+    }
     else if (action.type === "tasks") setModal("tasks");
     else if (action.type === "background") backgroundIt();
     return;

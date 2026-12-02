@@ -199,4 +199,189 @@ test.describe("composer", () => {
     await expect(page.locator(".msg.agent").last()).toContainText("Echo: offline one", { timeout: 8000 });
     await expect(page.locator(".msg.user .bubble", { hasText: "offline one" })).toHaveCount(1);
   });
+  test("UC-composer-1: Ctrl+C clears the typed text and Up brings it back", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.fill("draft to lose");
+    await box.press("Control+c");
+    await expect(box).toHaveValue("");
+    await box.press("ArrowUp");
+    await expect(box).toHaveValue("draft to lose");
+  });
+
+  test("UC-composer-1: Ctrl+C with a selection copies and keeps the text", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.fill("keep this");
+    await box.press("Control+a");
+    await box.press("Control+c");
+    await expect(box).toHaveValue("keep this");
+  });
+
+  test("UC-composer-2: Esc Esc clears the box and the cleared text can be recalled with Up", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.fill("cleared by escape");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(box).toHaveValue("");
+    await box.click();
+    await box.press("ArrowUp");
+    await expect(box).toHaveValue("cleared by escape");
+  });
+
+  test("UC-composer-3: Ctrl+S stashes the text and it returns after the next send", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.fill("put aside");
+    await box.press("Control+s");
+    await expect(box).toHaveValue("");
+    await expect(page.locator("#stashTag")).toBeVisible();
+    await box.fill("quick question");
+    await box.press("Enter");
+    await expect(box).toHaveValue("put aside");
+    await expect(page.locator("#stashTag")).toBeHidden();
+  });
+
+  test("UC-composer-3: Ctrl+S in an empty box brings the stash back", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.fill("aside again");
+    await box.press("Control+s");
+    await box.press("Control+s");
+    await expect(box).toHaveValue("aside again");
+    await expect(page.locator("#stashTag")).toBeHidden();
+  });
+
+  test("UC-composer-4: Ctrl+R opens the prompt history search", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    await page.locator("#msgbox").click();
+    await page.keyboard.press("Control+r");
+    await expect(page.locator("#hs")).toBeVisible();
+  });
+
+  test("UC-composer-5: Ctrl+F finds in the conversation, Enter and Shift+Enter move, Esc closes", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    await page.keyboard.press("Control+f");
+    const input = page.locator("#findInput");
+    await expect(input).toBeFocused();
+    await input.fill("a");
+    await expect(page.locator("#findCount")).toHaveText(/^1 of \d+$/);
+    await input.press("Enter");
+    await expect(page.locator("#findCount")).toHaveText(/^2 of \d+$/);
+    await input.press("Shift+Enter");
+    await expect(page.locator("#findCount")).toHaveText(/^1 of \d+$/);
+    const marked = await page.evaluate(() => {
+      const css = CSS as unknown as { highlights?: Map<string, { size: number }> };
+      return css.highlights ? (css.highlights.get("find-cur")?.size ?? 0) : 1;
+    });
+    expect(marked).toBe(1);
+    await input.fill("zzzzqq");
+    await expect(page.locator("#findCount")).toHaveText("no matches");
+    await input.press("Escape");
+    await expect(page.locator("#findbar")).toHaveCount(0);
+  });
+
+  test("UC-composer-6: Alt+Up and Alt+Down outside the box jump between your own messages", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    await sendMessage(page, "first mark");
+    await expect(page.locator(".msg.agent").last()).toContainText("Echo: first mark", { timeout: 8000 });
+    const long = "filler ".repeat(120);
+    for (let n = 0; n < 8; n++) await post(page, "/dev/assistant", { thread_id: 9, text: `${long} ${n}` });
+    await sendMessage(page, "second mark");
+    await expect(page.locator(".msg.agent").last()).toContainText("Echo: second mark", { timeout: 8000 });
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const thread = page.locator("#thread");
+    const bottom = await thread.evaluate((el) => el.scrollTop);
+    await page.keyboard.press("Alt+ArrowUp");
+    const first = page.locator(".msg.user .bubble", { hasText: "first mark" });
+    await expect
+      .poll(async () => {
+        const t = (await thread.boundingBox())!.y;
+        const b = (await first.boundingBox())!.y;
+        return Math.abs(b - t) < 30;
+      })
+      .toBe(true);
+    const afterUp = await thread.evaluate((el) => el.scrollTop);
+    expect(afterUp).toBeLessThan(bottom);
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect.poll(() => thread.evaluate((el) => el.scrollTop)).toBeGreaterThan(afterUp);
+  });
+
+  test("UC-composer-7: ? in an empty box opens the help and in a box with text types the character", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.press("?");
+    await expect(page.locator("#help")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#help")).toHaveCount(0);
+    await box.click();
+    await box.pressSequentially("why?");
+    await expect(box).toHaveValue("why?");
+  });
+
+  test("UC-composer-8: a slash after a space opens the commands menu and Tab takes the top match", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.pressSequentially("please run /comp");
+    const menu = page.locator("#ac");
+    await expect(menu).toContainText("/compact");
+    await box.press("Tab");
+    await expect(box).toHaveValue("please run /compact ");
+    await expect(menu).toHaveCount(0);
+  });
+
+  test("UC-composer-9: a slash inside a word does not open the menu", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.pressSequentially("and/or src/co");
+    await expect(page.locator("#ac")).toHaveCount(0);
+  });
+
+  test("UC-composer-10: on pi, Ctrl+] then a character moves the caret to its next occurrence", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "kuro");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.fill("hello world");
+    await box.press("Home");
+    await box.press("Control+]");
+    await expect(page.locator("#jumpTag")).toBeVisible();
+    await box.press("o");
+    await expect(page.locator("#jumpTag")).toBeHidden();
+    await expect(box).toHaveValue("hello world");
+    expect(await box.evaluate((el) => (el as HTMLTextAreaElement).selectionStart)).toBe(4);
+  });
+
+  test("UC-composer-11: the word ultrathink shows a small tag and is still sent as typed", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await expect(page.locator("#ultraTag")).toBeHidden();
+    await box.fill("please ultrathink about this");
+    await expect(page.locator("#ultraTag")).toBeVisible();
+    await box.press("Enter");
+    await expect(page.locator(".msg.user .bubble").last()).toHaveText("please ultrathink about this");
+    await expect(page.locator("#ultraTag")).toBeHidden();
+  });
 });

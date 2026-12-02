@@ -60,6 +60,7 @@ export interface State {
   agSel: string | null;
   detail: boolean;
   shell: boolean;
+  find: boolean;
   alt: boolean;
   theme: ThemeChoice;
   newItemId: number | null;
@@ -108,6 +109,7 @@ const initial: State = {
   agSel: null,
   detail: false,
   shell: false,
+  find: false,
   alt: false,
   theme: "auto",
   newItemId: null,

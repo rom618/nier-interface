@@ -2,12 +2,13 @@ import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from
 import { ApiError, listFiles, uploadFile } from "../api/client";
 import { attachmentName, insertAt, mentionText } from "../logic/attach";
 import { fitHeight } from "../logic/autosize";
-import { drafts } from "../logic/drafts";
+import { drafts, recallList } from "../logic/drafts";
+import { ctrlCAction, isUltrathink, nextOccurrence, slashToken } from "../logic/keys";
 import { menuFor } from "../logic/commands";
 import { userMessages } from "../logic/events";
-import { cycleMode, openAgents, sendComposer, toast } from "../store/actions";
+import { cycleMode, interrupt, openAgents, sendComposer, setModal, toast } from "../store/actions";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
-import { set, useStore } from "../store/store";
+import { getState, set, useStore } from "../store/store";
 import { IconSend } from "./Icon";
 import { Outbox } from "./Rail";
 import { Prompt, usePrompt } from "./Prompt";
@@ -17,6 +18,7 @@ interface Ac {
   items: [string, string][];
   sel: number;
   from: number;
+  mid?: boolean;
 }
 
 export function Composer() {
@@ -29,6 +31,9 @@ export function Composer() {
   const { items: blockers } = usePrompt();
   const [value, setValueRaw] = useState("");
   const [ac, setAc] = useState<Ac | null>(null);
+  const [stashed, setStashed] = useState(false);
+  const [jumpArmed, setJumpArmed] = useState(false);
+  const jumpRef = useRef(false);
   const hist = useRef<{ idx: number }>({ idx: -1 });
   const ta = useRef<HTMLTextAreaElement>(null);
   const fileSeq = useRef(0);
@@ -42,6 +47,9 @@ export function Composer() {
 
   useEffect(() => {
     setValueRaw(drafts.get(threadId));
+    setStashed(drafts.stashed(threadId) !== "");
+    jumpRef.current = false;
+    setJumpArmed(false);
     setAc(null);
     hist.current.idx = -1;
   }, [threadId]);
@@ -49,6 +57,7 @@ export function Composer() {
   useEffect(() => {
     const on = (e: Event) => {
       const text = (e as CustomEvent<string>).detail;
+      if (!text) drafts.pushCleared(threadId, valueRef.current);
       setValue(text);
       if (text) setTimeout(() => ta.current?.focus(), 0);
     };
@@ -77,12 +86,13 @@ export function Composer() {
     return () => ro.disconnect();
   }, []);
 
-  const history = userMessages(events ?? []);
+  const history = recallList(userMessages(events ?? []), drafts.cleared(threadId));
 
   const updateAc = (v: string, caret: number) => {
-    if (!shell && /^\/\S*$/.test(v)) {
-      const items = menuFor(v.slice(1), commands ?? []).map((c) => ["/" + c.name, c.desc] as [string, string]);
-      setAc(items.length ? { type: "slash", items, sel: 0, from: 0 } : null);
+    const tok = shell ? null : slashToken(v, caret);
+    if (tok && (!tok.atStart || /^\/\S*$/.test(v))) {
+      const items = menuFor(tok.query, commands ?? []).map((c) => ["/" + c.name, c.desc] as [string, string]);
+      setAc(items.length ? { type: "slash", items, sel: 0, from: tok.from, mid: !tok.atStart } : null);
       return;
     }
     const before = v.slice(0, caret);
@@ -105,7 +115,12 @@ export function Composer() {
     if (!ac) return;
     const it = ac.items[i];
     if (!it) return;
-    if (ac.type === "slash") setValue(it[0] + " ");
+    if (ac.type === "slash" && ac.mid) {
+      const pos = ta.current?.selectionStart ?? value.length;
+      const head = value.slice(0, ac.from) + it[0] + " ";
+      setValue(head + value.slice(pos));
+      setTimeout(() => ta.current?.setSelectionRange(head.length, head.length), 0);
+    } else if (ac.type === "slash") setValue(it[0] + " ");
     else {
       const pos = ta.current?.selectionStart ?? value.length;
       setValue(value.slice(0, ac.from) + it[0] + " " + value.slice(pos));
@@ -155,7 +170,10 @@ export function Composer() {
     if (!t) return;
     setAc(null);
     if (!sendComposer(t, shell)) return;
-    setValue("");
+    drafts.pushCleared(threadId, t);
+    const back = drafts.takeStash(threadId);
+    setStashed(false);
+    setValue(back);
     hist.current.idx = -1;
   };
 
@@ -170,6 +188,69 @@ export function Composer() {
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const box = e.currentTarget;
+    if (jumpRef.current) {
+      jumpRef.current = false;
+      setJumpArmed(false);
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const at = nextOccurrence(box.value, box.selectionStart, e.key);
+        if (at !== null) box.setSelectionRange(at, at);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === "c") {
+        const act = ctrlCAction({
+          hasSelection: box.selectionStart !== box.selectionEnd,
+          boxEmpty: !box.value,
+          working: !!agentsWorking(),
+        });
+        if (act === "clear") {
+          e.preventDefault();
+          drafts.pushCleared(threadId, box.value);
+          setValue("");
+          setAc(null);
+        } else if (act === "interrupt") {
+          e.preventDefault();
+          interrupt();
+        }
+        return;
+      }
+      if (k === "s") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (box.value) {
+          drafts.stash(threadId, box.value);
+          setStashed(true);
+          setValue("");
+          setAc(null);
+        } else {
+          const back = drafts.takeStash(threadId);
+          if (back) {
+            setStashed(false);
+            setValue(back);
+          }
+        }
+        return;
+      }
+      if (e.key === "]" && cur?.topic.engine === "pi") {
+        e.preventDefault();
+        jumpRef.current = true;
+        setJumpArmed(true);
+        return;
+      }
+    }
+    if (e.key === "?" && !box.value && !shell && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      setModal("help");
+      return;
+    }
     if (ac) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -184,7 +265,7 @@ export function Composer() {
       }
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        if (ac.type === "slash") {
+        if (ac.type === "slash" && !ac.mid) {
           const it = ac.items[ac.sel];
           setAc(null);
           submit(it[0]);
@@ -242,6 +323,11 @@ export function Composer() {
     }
   };
 
+  const agentsWorking = () => {
+    const s = getState();
+    return threadId !== null && (!!s.activity[threadId]?.running || s.workers[threadId] === "working");
+  };
+
   const running = agents.filter((a) => a.state === "running").length;
   const asking = blockers.length > 0;
 
@@ -261,6 +347,15 @@ export function Composer() {
         </span>
         <span id="engineNote" hidden={cur?.topic.engine !== "pi"}>
           pi, no permission prompts
+        </span>
+        <span id="stashTag" hidden={!stashed}>
+          stashed
+        </span>
+        <span id="ultraTag" hidden={!isUltrathink(value)}>
+          ultrathink
+        </span>
+        <span id="jumpTag" hidden={!jumpArmed}>
+          jump to: type a character
         </span>
         <span className="sp" />
         <button id="agBtn" hidden={!agents.length} onClick={() => openAgents()}>
