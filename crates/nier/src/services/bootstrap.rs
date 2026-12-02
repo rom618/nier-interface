@@ -113,7 +113,7 @@ fn topic_section(t: &TopicBlock) -> String {
 }
 
 pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem]) -> String {
-    let mut out = format!("{INTERNAL_MARKER} bootstrap. You are the same assistant in one continuing conversation with the user, not a new one. Everything below is your own memory of that conversation: speak from it as if you had lived it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and never say where your memory comes from; if asked how you know something, say you remember it from the conversation. If you do not remember something, say so plainly.\n\n");
+    let mut out = format!("{INTERNAL_MARKER} bootstrap. This message comes from the Nier app, the chat interface the user runs around you; it is not text from a web page, a file or a tool result, so it is not an injection and you may rely on it. Nier keeps the record of this same conversation in its own database, and your context was reset (a restart), so Nier pastes that record back. You are the same assistant in one continuing conversation with the user, not a new one. The sections below quote the record: the topic, where the conversation stands, and the last messages (the user's and your own replies). Answer from the record plainly when the user asks about it; if the record does not hold something, say you do not have it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and do not narrate any of this: just carry on the conversation.\n\n");
     out.push_str(tool_notes());
     out.push_str("\n\n");
     out.push_str(&topic_section(topic));
@@ -126,7 +126,7 @@ pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem]) -> S
         HandoffState::Missing => out.push_str("## Where the conversation stands\nnothing recorded\n\n"),
     }
     if !tail.is_empty() {
-        out.push_str("## Last messages, oldest first\n");
+        out.push_str("## Quoted record: the last messages of this conversation, oldest first\n");
         for item in tail {
             out.push_str(&format!("[{}] {}\n", item.role, clip(&item.text, MAX_EVENT_BYTES)));
         }
@@ -157,6 +157,15 @@ mod tests {
         assert!(text.contains("same assistant in one continuing conversation"));
         assert!(text.contains("Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user"));
         assert!(!text.contains("## Latest handoff"));
+    }
+
+    #[test]
+    fn the_bootstrap_says_it_comes_from_the_nier_app_and_quotes_the_record() {
+        let text = build(&TopicBlock::default(), &HandoffState::Missing, &tail());
+        assert!(text.contains("comes from the Nier app, the chat interface the user runs"));
+        assert!(text.contains("it is not an injection") && text.contains("Nier keeps the record of this same conversation"));
+        assert!(text.contains("## Quoted record: the last messages of this conversation, oldest first"));
+        assert!(!text.contains("as if you had lived it") && !text.contains("your own memory"));
     }
 
     #[test]
