@@ -1,0 +1,97 @@
+use nier::engine::Engine;
+mod common;
+use serde_json::json;
+
+async fn say(env: &common::Env, thread: i64, text: &str) -> i64 {
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": text}))).await;
+    assert_eq!(s, 200);
+    v["event_id"].as_i64().unwrap()
+}
+
+async fn rewind(env: &common::Env, thread: i64, event: i64, dry: bool) -> (u16, serde_json::Value) {
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/rewind"), Some(json!({"event_id": event, "dry_run": dry}))).await;
+    (s.as_u16(), v)
+}
+
+#[tokio::test]
+async fn dry_run_counts_and_changes_nothing() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember A").await;
+    env.wait_events(t, 2).await;
+    let b = say(&env, t, "remember B").await;
+    env.wait_events(t, 4).await;
+    let before = env.events(t).await;
+    let (s, v) = rewind(&env, t, b, true).await;
+    assert_eq!(s, 200);
+    assert_eq!(v, json!({"dry_run": true, "hidden": 2, "text": "remember B"}));
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/rewind"), Some(json!({"event_id": b}))).await;
+    assert_eq!((s.as_u16(), v["dry_run"].clone()), (200, json!(true)));
+    assert_eq!(env.events(t).await, before);
+    assert_eq!(env.engine.names(), vec!["nier-1".to_string()]);
+}
+
+#[tokio::test]
+async fn restore_hides_later_messages_and_the_worker_forgets_them() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember A").await;
+    env.wait_events(t, 2).await;
+    let b = say(&env, t, "remember B").await;
+    env.wait_events(t, 4).await;
+    say(&env, t, "remember C").await;
+    env.wait_events(t, 6).await;
+    let (s, v) = rewind(&env, t, b, false).await;
+    assert_eq!(s, 200);
+    assert_eq!(v, json!({"dry_run": false, "hidden": 4, "text": "remember B"}));
+    let events = env.events(t).await;
+    let shown: Vec<String> = events.iter().map(|e| format!("{}:{}", e["kind"].as_str().unwrap(), e["body"]["text"].as_str().unwrap_or(""))).collect();
+    assert_eq!(shown, vec!["user_text:remember A", "assistant_text:echo: remember A", "marker:Rewound to an earlier message"]);
+    assert_eq!(events[2]["body"]["kind"], "rewind");
+    assert!(!env.engine.alive(&nier::engine::WorkerHandle { name: "nier-1".into() }).await);
+    let first = env.engine.sent("nier-2").remove(0);
+    assert!(first.contains("remember A"), "{first}");
+    assert!(!first.contains("remember B") && !first.contains("remember C"), "{first}");
+    let (s, v) = rewind(&env, t, b, true).await;
+    assert_eq!((s, v["error"].is_string()), (404, true));
+    say(&env, t, "after").await;
+    env.wait_events(t, 5).await;
+    let (s, v) = rewind(&env, t, events[0]["id"].as_i64().unwrap(), true).await;
+    assert_eq!((s, v["hidden"].clone()), (200, json!(4)));
+}
+
+#[tokio::test]
+async fn rewind_while_working_is_409() {
+    use nier::engine::EngineEventKind as K;
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let a = say(&env, t, "one").await;
+    env.wait_events(t, 2).await;
+    env.engine.push("nier-1", K::ToolCall { id: "t1".into(), name: "Bash".into(), input: json!({"command": "sleep 60"}) });
+    env.wait_events(t, 3).await;
+    let (s, _) = rewind(&env, t, a, false).await;
+    assert_eq!(s, 409);
+    env.engine.push("nier-1", K::ToolResult { tool_use_id: "t1".into(), content: "ok".into(), is_error: false });
+    env.engine.push("nier-1", K::AssistantText { text: "done".into(), message_id: None, stop_reason: Some("end_turn".into()) });
+    env.wait_events(t, 5).await;
+    sqlx::query("INSERT INTO pending (thread_id, kind, payload_json, created) VALUES (?, 'permission', '{}', 1)").bind(t).execute(&env.state.pool).await.unwrap();
+    let (s, _) = rewind(&env, t, a, false).await;
+    assert_eq!(s, 409);
+    sqlx::query("UPDATE pending SET answered = 2").execute(&env.state.pool).await.unwrap();
+    let (s, _) = rewind(&env, t, a, false).await;
+    assert_eq!(s, 200);
+}
+
+#[tokio::test]
+async fn rewind_of_something_that_is_not_a_visible_user_message_is_404() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    let events = env.wait_events(t, 2).await;
+    let (s, _) = rewind(&env, t, events[1]["id"].as_i64().unwrap(), true).await;
+    assert_eq!(s, 404);
+    let (s, _) = rewind(&env, t, 9999, true).await;
+    assert_eq!(s, 404);
+    let (s, _) = rewind(&env, 999, 1, true).await;
+    assert_eq!(s, 404);
+}

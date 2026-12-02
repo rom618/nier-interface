@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 
 const OUT_TAIL_LINES: usize = 5;
 const MAX_TOOLS: usize = 30;
-pub const BG_RESULT_PREFIX: &str = "Command running in background";
+pub const BG_RESULT_PREFIX: &str = "Command was manually backgrounded by user with ID: ";
 
 #[derive(Clone, Debug, Default)]
 pub struct ToolAct {

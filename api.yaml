@@ -1555,6 +1555,34 @@ paths:
               schema:
                 $ref: '#/components/schemas/ThreadRow'
         '404': {}
+  /api/threads/{id}/rewind:
+    post:
+      tags:
+      - http::conversation
+      operationId: rewind
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RewindIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RewindOut'
+        '404':
+          description: no such thread or visible user message
+        '409':
+          description: agent working or a prompt is open
   /api/threads/{id}/subagents:
     get:
       tags:
@@ -3369,6 +3397,30 @@ components:
             $ref: '#/components/schemas/Deletion'
         dry_run:
           type: boolean
+    RewindIn:
+      type: object
+      required:
+      - event_id
+      properties:
+        dry_run:
+          type: boolean
+        event_id:
+          type: integer
+          format: int64
+    RewindOut:
+      type: object
+      required:
+      - dry_run
+      - hidden
+      - text
+      properties:
+        dry_run:
+          type: boolean
+        hidden:
+          type: integer
+          format: int64
+        text:
+          type: string
     RootTestIn:
       type: object
       required:

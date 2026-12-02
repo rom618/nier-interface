@@ -1,11 +1,11 @@
 use crate::AppState;
 use crate::db::events::SearchHit;
 use crate::error::ServiceResult;
-use crate::services::conversation::{self, EventView};
+use crate::services::conversation::{self, EventView, RewindOut};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
-use utoipa::IntoParams;
+use utoipa::{IntoParams, ToSchema};
 
 #[derive(Deserialize, IntoParams)]
 pub struct PageQuery {
@@ -43,6 +43,22 @@ pub struct MessageOut {
 pub async fn post_message(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<MessageIn>) -> ServiceResult<Json<MessageOut>> {
     let event = crate::services::workers::send_message(&state, id, &body.text).await?;
     Ok(Json(MessageOut { event_id: event.id }))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct RewindIn {
+    pub event_id: i64,
+    #[serde(default = "yes")]
+    pub dry_run: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/rewind", params(("id" = i64, Path)), request_body = RewindIn, responses((status = 200, body = RewindOut), (status = 404, description = "no such thread or visible user message"), (status = 409, description = "agent working or a prompt is open")))]
+pub async fn rewind(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<RewindIn>) -> ServiceResult<Json<RewindOut>> {
+    Ok(Json(crate::services::conversation::rewind(&state, id, body.event_id, body.dry_run).await?))
 }
 
 #[utoipa::path(post, path = "/api/threads/{id}/background", params(("id" = i64, Path)), responses((status = 200, description = "{backgrounded}"), (status = 404), (status = 409, description = "no worker running, pi, or no foreground command")))]

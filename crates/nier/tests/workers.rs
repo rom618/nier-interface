@@ -450,7 +450,7 @@ async fn ctrl_b_needs_a_foreground_bash() {
     assert_eq!(s, 200);
     assert_eq!(v["backgrounded"], true);
     assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::CtrlB]);
-    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "b1".into(), content: "Command running in background".into(), is_error: false });
+    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "b1".into(), content: "Command was manually backgrounded by user with ID: abc".into(), is_error: false });
     env.wait_events(t, 5).await;
     let (s, _) = env.call("POST", &path, None).await;
     assert_eq!(s, 409);

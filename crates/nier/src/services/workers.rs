@@ -205,22 +205,22 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
         }
         q::set_state(&state.pool, row.id, "dead").await?;
     }
-    start_worker(state, &thread).await
+    start_worker(state, &thread, false).await
 }
 
-async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> ServiceResult<Arc<Running>> {
+async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow, rewound: bool) -> ServiceResult<Arc<Running>> {
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
     let folder = std::path::PathBuf::from(&topic.folder);
     let had_previous = q::count_for_thread(&state.pool, thread.id).await? > 0;
     let tail = tail_for(state, thread.id).await?;
     crate::services::slots::ensure_slot(state, topic.id).await?;
-    let handoff = bootstrap::latest_handoff(&folder);
+    let handoff = if rewound { None } else { bootstrap::latest_handoff(&folder) };
     if let Some(h) = &handoff {
         let last_ts = events_q::last_visible_ts(&state.pool, thread.id).await?;
         if bootstrap::is_stale(h.modified_ms, last_ts) {
             bugs::report(state, BugKind::HandoffStale, None, &format!("handoff {} is older than the last visible event", h.path.display())).await;
         }
-    } else if had_previous && !tail.is_empty() {
+    } else if had_previous && !tail.is_empty() && !rewound {
         bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("thread {} restarted without a handoff file", thread.id)).await;
     }
     let handoff_state = match handoff {
@@ -486,6 +486,21 @@ pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {
         return Err(ServiceError::Conflict("no command is running in the foreground".into()));
     }
     state.engine.press(&running.handle, Key::CtrlB).await.map_err(|e| ServiceError::Internal(e.to_string()))
+}
+
+pub async fn restart_after_rewind(state: &AppState, thread_id: i64) -> ServiceResult<()> {
+    let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let _guard = state.workers.start_lock.lock().await;
+    if let Some(running) = state.workers.get(thread_id) {
+        running.status.lock().unwrap().stopping = true;
+        let _ = state.engine.stop(&running.handle).await;
+        mark_dead(state, &running).await;
+        broadcast_state(state, thread_id, "cold");
+    }
+    if matches!(thread.state.as_str(), "done" | "paused") {
+        return Ok(());
+    }
+    start_worker(state, &thread, true).await.map(|_| ())
 }
 
 pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {

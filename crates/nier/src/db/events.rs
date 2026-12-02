@@ -137,7 +137,7 @@ pub async fn get(pool: &Pool, id: i64) -> Result<Option<EventRow>, DbError> {
 }
 
 pub async fn visible_page(pool: &Pool, thread_id: i64, before_seq: Option<i64>, limit: i64) -> Result<Vec<EventRow>, DbError> {
-    let mut rows: Vec<EventRow> = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND seq < ? ORDER BY seq DESC LIMIT ?"))
+    let mut rows: Vec<EventRow> = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND seq < ? ORDER BY seq DESC LIMIT ?"))
         .bind(thread_id)
         .bind(before_seq.unwrap_or(i64::MAX))
         .bind(limit)
@@ -148,7 +148,20 @@ pub async fn visible_page(pool: &Pool, thread_id: i64, before_seq: Option<i64>, 
 }
 
 pub async fn visible_after(pool: &Pool, thread_id: i64, after_id: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
-    sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND id > ? ORDER BY id LIMIT ?")).bind(thread_id).bind(after_id).bind(limit).fetch_all(pool).await
+    sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND id > ? ORDER BY id LIMIT ?")).bind(thread_id).bind(after_id).bind(limit).fetch_all(pool).await
+}
+
+pub async fn live_user_text(pool: &Pool, thread_id: i64, event_id: i64) -> Result<Option<EventRow>, DbError> {
+    sqlx::query_as(event_select!("WHERE id = ? AND thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND kind = 'user_text'")).bind(event_id).bind(thread_id).fetch_optional(pool).await
+}
+
+pub async fn count_messages_from(pool: &Pool, thread_id: i64, from_seq: i64) -> Result<i64, DbError> {
+    sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND kind IN ('user_text', 'assistant_text') AND seq >= ?").bind(thread_id).bind(from_seq).fetch_one(pool).await
+}
+
+pub async fn mark_rewound(pool: &Pool, thread_id: i64, from_seq: i64, now: i64) -> Result<u64, DbError> {
+    let r = sqlx::query("UPDATE events SET rewound_at = ? WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND seq >= ?").bind(now).bind(thread_id).bind(from_seq).execute(pool).await?;
+    Ok(r.rows_affected())
 }
 
 pub async fn last_visible(pool: &Pool, thread_id: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
@@ -156,12 +169,12 @@ pub async fn last_visible(pool: &Pool, thread_id: i64, limit: i64) -> Result<Vec
 }
 
 pub async fn last_visible_ts(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
-    sqlx::query_scalar("SELECT MAX(ts) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND kind IN ('user_text', 'assistant_text')").bind(thread_id).fetch_one(pool).await
+    sqlx::query_scalar("SELECT MAX(ts) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND kind IN ('user_text', 'assistant_text')").bind(thread_id).fetch_one(pool).await
 }
 
 pub async fn claim_unconfirmed_user_text(pool: &Pool, thread_id: i64, text: &str, uuid: &str) -> Result<Option<i64>, DbError> {
     let id: Option<i64> = sqlx::query_scalar(
-        "SELECT id FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind IN ('user_text', 'results') AND internal = 0 AND source_uuid IS NULL
+        "SELECT id FROM events WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND kind IN ('user_text', 'results') AND internal = 0 AND source_uuid IS NULL
          AND trim(COALESCE(json_extract(body_json, '$.sent_text'), json_extract(body_json, '$.text')), ' ' || char(9) || char(10) || char(13)) = ? ORDER BY seq LIMIT 1",
     )
     .bind(thread_id)
@@ -174,7 +187,7 @@ pub async fn claim_unconfirmed_user_text(pool: &Pool, thread_id: i64, text: &str
 }
 
 pub async fn count_undelivered(pool: &Pool, thread_id: i64, older_than_ts: i64) -> Result<i64, DbError> {
-    sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'user_text' AND internal = 0 AND source_uuid IS NULL AND ts < ?")
+    sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'user_text' AND internal = 0 AND rewound_at IS NULL AND source_uuid IS NULL AND ts < ?")
         .bind(thread_id)
         .bind(older_than_ts)
         .fetch_one(pool)
@@ -182,11 +195,11 @@ pub async fn count_undelivered(pool: &Pool, thread_id: i64, older_than_ts: i64) 
 }
 
 pub async fn last_text_kind(pool: &Pool, thread_id: i64) -> Result<Option<String>, DbError> {
-    sqlx::query_scalar("SELECT kind FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND kind IN ('user_text', 'assistant_text') ORDER BY seq DESC LIMIT 1").bind(thread_id).fetch_optional(pool).await
+    sqlx::query_scalar("SELECT kind FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND kind IN ('user_text', 'assistant_text') ORDER BY seq DESC LIMIT 1").bind(thread_id).fetch_optional(pool).await
 }
 
 pub async fn last_event_kind(pool: &Pool, thread_id: i64) -> Result<Option<String>, DbError> {
-    sqlx::query_scalar("SELECT kind FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind IN ('user_text', 'assistant_text', 'tool_call', 'tool_result') ORDER BY seq DESC LIMIT 1")
+    sqlx::query_scalar("SELECT kind FROM events WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND kind IN ('user_text', 'assistant_text', 'tool_call', 'tool_result') ORDER BY seq DESC LIMIT 1")
         .bind(thread_id)
         .fetch_optional(pool)
         .await

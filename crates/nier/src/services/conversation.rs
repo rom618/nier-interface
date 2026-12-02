@@ -36,6 +36,35 @@ pub struct Append {
     pub ts: Option<i64>,
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct RewindOut {
+    pub dry_run: bool,
+    pub hidden: i64,
+    pub text: String,
+}
+
+pub async fn rewind(state: &AppState, thread_id: i64, event_id: i64, dry_run: bool) -> ServiceResult<RewindOut> {
+    topics::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let target = q::live_user_text(&state.pool, thread_id, event_id).await?.ok_or(ServiceError::NotFound)?;
+    let hidden = q::count_messages_from(&state.pool, thread_id, target.seq).await?;
+    let text = serde_json::from_str::<Value>(&target.body_json).ok().and_then(|b| b.get("text").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+    let out = RewindOut { dry_run, hidden, text };
+    let busy = state.workers.get(thread_id).is_some_and(|r| {
+        let s = r.status.lock().unwrap();
+        s.working || !s.open_tools.is_empty() || s.stopping
+    }) || crate::db::pending::count_open_for_thread(&state.pool, thread_id).await? > 0;
+    if busy {
+        return Err(ServiceError::Conflict("the agent is working; rewind when it is idle".into()));
+    }
+    if dry_run {
+        return Ok(out);
+    }
+    q::mark_rewound(&state.pool, thread_id, target.seq, now_ms()).await?;
+    append(state, Append { thread_id, kind: "marker", role: "system", body: serde_json::json!({"kind": "rewind", "text": "Rewound to an earlier message"}), internal: false, source_uuid: None, ts: None }).await?;
+    crate::services::workers::restart_after_rewind(state, thread_id).await?;
+    Ok(out)
+}
+
 pub const MAX_MESSAGE_BYTES: usize = 100_000;
 
 pub fn searchable_text(kind: &str, body: &Value) -> Option<String> {
