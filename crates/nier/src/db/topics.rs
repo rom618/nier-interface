@@ -15,6 +15,7 @@ pub struct TopicRow {
     pub created: i64,
     pub updated: i64,
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub goal: Option<String>,
     pub notes: Option<String>,
     pub doc_page: Option<String>,
@@ -56,7 +57,7 @@ pub struct ThreadRow {
 
 macro_rules! topic_select {
     ($tail:literal) => {
-        concat!("SELECT id, name, kind, state, folder, engine, perm_mode, created, updated, model, goal, notes, doc_page, private FROM topics ", $tail)
+        concat!("SELECT id, name, kind, state, folder, engine, perm_mode, created, updated, model, effort, goal, notes, doc_page, private FROM topics ", $tail)
     };
 }
 
@@ -256,6 +257,16 @@ pub async fn set_perm_mode(pool: &Pool, id: i64, mode: &str, now: i64) -> Result
 
 pub async fn set_engine(pool: &Pool, id: i64, engine: &str, now: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE topics SET engine = ?, updated = ? WHERE id = ?").bind(engine).bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn set_model_value(pool: &Pool, id: i64, model: Option<&str>, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE topics SET model = ?, updated = ? WHERE id = ?").bind(model).bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn set_effort(pool: &Pool, id: i64, effort: Option<&str>, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE topics SET effort = ?, updated = ? WHERE id = ?").bind(effort).bind(now).bind(id).execute(pool).await?;
     Ok(())
 }
 

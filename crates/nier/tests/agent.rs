@@ -277,7 +277,15 @@ async fn uc_agent_7_cli_writes_a_0600_file_refuses_overwrite_and_stores_only_the
 }
 
 async fn press(env: &common::Env, thread: i64, folder: &str, action: &str, target: Option<&str>) {
-    let worker = workers_q::live_for_thread(&env.state.pool, thread).await.unwrap().unwrap();
+    let mut worker = None;
+    for _ in 0..400 {
+        worker = workers_q::live_for_thread(&env.state.pool, thread).await.unwrap();
+        if worker.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let worker = worker.expect("the run's worker never started");
     let mut data = json!({"folder": folder, "action": action});
     if let Some(t) = target {
         data["target"] = json!(t);

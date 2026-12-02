@@ -302,7 +302,7 @@ mod tests {
     use super::*;
 
     fn topic(id: i64, name: &str) -> TopicRow {
-        TopicRow { id, name: name.into(), kind: "task".into(), state: "active".into(), folder: String::new(), engine: "claude-code".into(), perm_mode: "auto".into(), created: 0, updated: 0, model: None, goal: None, notes: None, doc_page: None, private: false }
+        TopicRow { id, name: name.into(), kind: "task".into(), state: "active".into(), folder: String::new(), engine: "claude-code".into(), perm_mode: "auto".into(), created: 0, updated: 0, model: None, effort: None, goal: None, notes: None, doc_page: None, private: false }
     }
 
     #[test]

@@ -146,7 +146,7 @@ async fn died_worker_found_at_send_time_is_reported_too() {
 async fn orphan_session_is_killed_and_reported() {
     use nier::engine::{Engine, WorkerSpec};
     let env = common::env().await;
-    let spec = WorkerSpec { effort: None, name: "nier-99".into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: env.dir.path().join("w"), bootstrap: None, extra_dirs: vec![] };
+    let spec = WorkerSpec { effort: None, name: "nier-99".into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: env.dir.path().join("w"), bootstrap: None, extra_dirs: vec![], resume: None };
     env.engine.start(spec).await.unwrap();
     let report = workers::sweep_once(&env.state, nier::db::now_ms()).await;
     assert_eq!(report.orphans, 1);

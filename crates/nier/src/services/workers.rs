@@ -53,6 +53,7 @@ pub struct Status {
     pub skills: Vec<(String, String)>,
     pub compacting_since: Option<i64>,
     pub task_calls: HashSet<String>,
+    pub restart_pending: bool,
 }
 
 pub struct Running {
@@ -87,6 +88,7 @@ impl Running {
                 skills: Vec::new(),
                 compacting_since: None,
                 task_calls: HashSet::new(),
+                restart_pending: false,
             }),
         })
     }
@@ -220,18 +222,15 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
         }
         q::set_state(&state.pool, row.id, "dead").await?;
     }
-    start_worker(state, &thread).await
+    start_worker(state, &thread, None).await
 }
 
-async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> ServiceResult<Arc<Running>> {
-    let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    let folder = std::path::PathBuf::from(&topic.folder);
+async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRow, topic: &topics_q::TopicRow, folder: &std::path::Path) -> ServiceResult<String> {
     let had_previous = q::count_for_thread(&state.pool, thread.id).await? > 0;
     let reset = events_q::last_reset(&state.pool, thread.id).await?;
     let tail_after = reset.as_ref().filter(|(_, _, kind)| kind == "clear").map(|(seq, _, _)| *seq);
     let tail = tail_for(state, thread.id, tail_after).await?;
-    crate::services::slots::ensure_slot(state, topic.id).await?;
-    let handoff = bootstrap::latest_handoff(&folder).filter(|h| reset.as_ref().is_none_or(|(_, ts, _)| h.modified_ms >= *ts));
+    let handoff = bootstrap::latest_handoff(folder).filter(|h| reset.as_ref().is_none_or(|(_, ts, _)| h.modified_ms >= *ts));
     let rewound = reset.as_ref().is_some_and(|(_, _, kind)| kind == "rewind");
     if let Some(h) = &handoff {
         let last_ts = events_q::last_visible_ts(&state.pool, thread.id).await?;
@@ -245,9 +244,28 @@ async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> Service
         Some(h) => HandoffState::Present { text: h.text },
         None => HandoffState::Missing,
     };
-    let block = crate::services::topics::topic_block(state, &topic).await?;
-    let text = bootstrap::build(&block, &handoff_state, &tail);
+    let block = crate::services::topics::topic_block(state, topic).await?;
+    Ok(bootstrap::build(&block, &handoff_state, &tail))
+}
 
+async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow, resume: Option<String>) -> ServiceResult<Arc<Running>> {
+    if let Some(session) = &resume {
+        match start_worker_inner(state, thread, Some(session.clone())).await {
+            Ok(r) => return Ok(r),
+            Err(e) => tracing::warn!(error = %e, thread = thread.id, "resume failed, starting cold"),
+        }
+    }
+    start_worker_inner(state, thread, None).await
+}
+
+async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resume: Option<String>) -> ServiceResult<Arc<Running>> {
+    let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let folder = std::path::PathBuf::from(&topic.folder);
+    crate::services::slots::ensure_slot(state, topic.id).await?;
+    let text = match &resume {
+        Some(_) => None,
+        None => Some(bootstrap_text(state, thread, &topic, &folder).await?),
+    };
     let token = new_token();
     let now = now_ms();
     let worker_id = match q::insert(&state.pool, thread.id, &topic.engine, &token_hash(&token), now).await? {
@@ -263,16 +281,18 @@ async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> Service
     }
     let scratch = areas.scratch;
     let name = if topic.engine == "pi" { format!("{}{worker_id}", crate::engine::multi::PI_PREFIX) } else { format!("nier-{worker_id}") };
+    let spec_had_bootstrap = text.is_some();
     let spec = WorkerSpec {
         name: name.clone(),
         cwd: folder,
         model: topic.model.clone().unwrap_or_else(|| state.config.default_model.clone()),
-        effort: Some(state.config.default_effort.clone()).filter(|e| !e.is_empty()),
+        effort: topic.effort.clone().or_else(|| Some(state.config.default_effort.clone())).filter(|e| !e.is_empty()),
         perm_mode: crate::services::topic_ops::claude_mode(&topic.perm_mode).to_string(),
         env: vec![("NIER_WORKER_TOKEN".into(), token)],
         settings_dir: state.config.workers_dir.join(worker_id.to_string()),
-        bootstrap: Some(text),
+        bootstrap: text,
         extra_dirs: vec![scratch],
+        resume: resume.map(|session| crate::engine::Resume { session }),
     };
     let handle = match state.engine.start(spec).await {
         Ok(h) => h,
@@ -286,7 +306,7 @@ async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow) -> Service
     };
     let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
     let running = Running::new(worker_id, thread.id, handle.clone(), now, false);
-    running.status.lock().unwrap().awaiting_bootstrap = topic.engine == "claude-code";
+    running.status.lock().unwrap().awaiting_bootstrap = topic.engine == "claude-code" && spec_had_bootstrap;
     state.workers.insert(running.clone());
     q::set_state(&state.pool, worker_id, "warm").await?;
     save_session(state, &running).await;
@@ -448,6 +468,14 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
         crate::services::activity::publish(state, running).await;
     }
     save_session(state, running).await;
+    let ended = match &event.kind {
+        EngineEventKind::TurnEnd => true,
+        EngineEventKind::UserText { text } => text.starts_with(INTERRUPT_NOTICE),
+        _ => false,
+    };
+    if ended {
+        on_turn_end(state, running);
+    }
 }
 
 fn mark_working(running: &Running) -> bool {
@@ -605,7 +633,7 @@ pub async fn restart_after_rewind(state: &AppState, thread_id: i64) -> ServiceRe
     if matches!(thread.state.as_str(), "done" | "paused") {
         return Ok(());
     }
-    start_worker(state, &thread).await.map(|_| ())
+    start_worker(state, &thread, None).await.map(|_| ())
 }
 
 fn is_busy(running: &Running) -> bool {
@@ -652,6 +680,54 @@ pub async fn clear_context(state: &AppState, thread_id: i64) -> ServiceResult<()
         stop_without_handoff(state, &running).await;
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restart {
+    NoWorker,
+    Now,
+    AfterTurn,
+}
+
+pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<Restart> {
+    let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let Some(running) = state.workers.get(thread_id) else { return Ok(Restart::NoWorker) };
+    let waiting = pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0;
+    if is_busy(&running) || waiting {
+        running.status.lock().unwrap().restart_pending = true;
+        return Ok(Restart::AfterTurn);
+    }
+    running.status.lock().unwrap().restart_pending = false;
+    let session = running.status.lock().unwrap().session_id.clone();
+    let is_pi = running.handle.name.starts_with(crate::engine::multi::PI_PREFIX);
+    match session {
+        Some(session) if !is_pi => {
+            let _guard = state.workers.start_lock.lock().await;
+            if state.workers.get(thread_id).is_none_or(|r| r.worker_id != running.worker_id) {
+                return Ok(Restart::Now);
+            }
+            stop_without_handoff(state, &running).await;
+            if !matches!(thread.state.as_str(), "done" | "paused") {
+                start_worker(state, &thread, Some(session)).await?;
+            }
+        }
+        _ => {
+            swap(state, &running).await;
+        }
+    }
+    Ok(Restart::Now)
+}
+
+pub fn on_turn_end(state: &AppState, running: &Running) {
+    let restart = std::mem::take(&mut running.status.lock().unwrap().restart_pending);
+    if restart {
+        let (state, thread_id) = (state.clone(), running.thread_id);
+        tokio::spawn(async move {
+            if let Err(e) = restart_resume(&state, thread_id).await {
+                tracing::warn!(error = %e, thread_id, "restart after the turn failed");
+            }
+        });
+    }
 }
 
 pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {

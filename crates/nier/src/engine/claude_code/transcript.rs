@@ -309,12 +309,19 @@ impl Tailer<Parser> {
     pub fn new(path: PathBuf) -> Self {
         Self::with_parser(path, Parser::new())
     }
+
+    pub fn starting_at(path: PathBuf, offset: u64) -> Self {
+        let mut tailer = Self::with_parser(path, Parser::new());
+        tailer.offset = offset;
+        tailer
+    }
 }
 
 impl<P: LineParser> Tailer<P> {
     pub fn with_parser(path: PathBuf, parser: P) -> Self {
         Self { path, offset: 0, partial: Vec::new(), parser }
     }
+
 
     pub fn poll(&mut self) -> std::io::Result<Vec<EngineEvent>> {
         let mut file = std::fs::File::open(&self.path)?;

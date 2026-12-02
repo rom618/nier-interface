@@ -2053,6 +2053,34 @@ paths:
       responses:
         '200': {}
         '404': {}
+  /api/topics/{id}/model:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: model
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelIn'
+        required: true
+      responses:
+        '200':
+          description: an absent field stays, null returns to the default; applies is now, after_turn or next_start
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelOut'
+        '400':
+          description: invalid model or effort
+        '404': {}
   /api/topics/{id}/outbox:
     get:
       tags:
@@ -3313,6 +3341,32 @@ components:
       properties:
         mode:
           type: string
+    ModelIn:
+      type: object
+      properties:
+        effort:
+          type:
+          - string
+          - 'null'
+        model:
+          type:
+          - string
+          - 'null'
+    ModelOut:
+      type: object
+      required:
+      - applies
+      properties:
+        applies:
+          type: string
+        effort:
+          type:
+          - string
+          - 'null'
+        model:
+          type:
+          - string
+          - 'null'
     MoveIn:
       type: object
       required:
@@ -4214,6 +4268,10 @@ components:
           type:
           - string
           - 'null'
+        effort:
+          type:
+          - string
+          - 'null'
         engine:
           type: string
         folder:
@@ -4256,10 +4314,15 @@ components:
         - blocking_items
         - needs_you
         - started
+        - model_effective
         properties:
           blocking_items:
             type: integer
             format: int64
+          effort_effective:
+            type:
+            - string
+            - 'null'
           last_activity:
             type:
             - integer
@@ -4269,6 +4332,8 @@ components:
             type:
             - string
             - 'null'
+          model_effective:
+            type: string
           needs_you:
             type: boolean
           open_items:

@@ -22,6 +22,7 @@ pub struct AdapterConfig {
     pub ready_wait: Duration,
     pub stop_grace: Duration,
     pub handoff_wait: Duration,
+    pub resume_settle: Duration,
 }
 
 impl AdapterConfig {
@@ -36,6 +37,7 @@ impl AdapterConfig {
             ready_wait: Duration::from_secs(45),
             stop_grace: Duration::from_secs(8),
             handoff_wait: Duration::from_secs(180),
+            resume_settle: Duration::from_millis(1500),
         }
     }
 }
@@ -86,6 +88,10 @@ pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, m
         command.push("--add-dir".into());
         command.push(dir.to_string_lossy().into_owned());
     }
+    if let Some(r) = &spec.resume {
+        command.push("--resume".into());
+        command.push(r.session.clone());
+    }
     command
 }
 
@@ -113,6 +119,35 @@ impl ClaudeCodeEngine {
         Ok(())
     }
 
+    fn worker_env(&self, spec: &WorkerSpec) -> Vec<(String, String)> {
+        let mut env = spec.env.clone();
+        env.push(("CACHE_KEEPALIVE_DISABLE".into(), "1".into()));
+        env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
+        env.push(("CLAUDE_CODE_ENABLE_TASKS".into(), "1".into()));
+        env.push(("CLAUDE_CODE_ENABLE_TODO_TOOLS".into(), "1".into()));
+        env
+    }
+
+    async fn start_resumed(&self, spec: &WorkerSpec, resume: &crate::engine::Resume, dir: &Path, settings: &Path, mcp: &Path) -> EngineResult<WorkerHandle> {
+        let path = dir.join(format!("{}.jsonl", resume.session));
+        let offset = std::fs::metadata(&path).map_err(|e| EngineError::Failed(format!("session file to resume: {e}")))?.len();
+        let command = claude_command(&self.cfg, spec, settings, mcp);
+        let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &self.worker_env(spec), &command), None).await?;
+        if !created.success {
+            return Err(EngineError::Failed("tmux new-session failed".into()));
+        }
+        let handle = WorkerHandle { name: spec.name.clone() };
+        tokio::time::sleep(self.cfg.resume_settle).await;
+        if !self.alive(&handle).await {
+            let _ = self.kill(&spec.name).await;
+            return Err(EngineError::StartBlocked);
+        }
+        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(resume.session.clone())), rx: Mutex::new(None), task: Mutex::new(None) });
+        self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
+        self.spawn_tail(&rt, path, offset);
+        Ok(handle)
+    }
+
     fn rt(&self, handle: &WorkerHandle) -> EngineResult<Arc<WorkerRt>> {
         self.workers.lock().unwrap().get(&handle.name).cloned().ok_or_else(|| EngineError::NoWorker(handle.name.clone()))
     }
@@ -136,12 +171,12 @@ impl ClaudeCodeEngine {
         Ok(())
     }
 
-    fn spawn_tail(&self, rt: &Arc<WorkerRt>, path: PathBuf) {
+    fn spawn_tail(&self, rt: &Arc<WorkerRt>, path: PathBuf, offset: u64) {
         let (tx, rx) = mpsc::channel(1024);
         *rt.rx.lock().unwrap() = Some(rx);
         let poll = self.cfg.poll;
         let task = tokio::spawn(async move {
-            let mut tailer = Tailer::new(path);
+            let mut tailer = Tailer::starting_at(path, offset);
             let mut failing = false;
             loop {
                 match tailer.poll() {
@@ -180,14 +215,12 @@ impl Engine for ClaudeCodeEngine {
         std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd)).map_err(|e| EngineError::Failed(e.to_string()))?;
         std::fs::write(&mcp, mcp_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
         let dir = project_dir(&self.cfg.projects_dir, &spec.cwd);
+        if let Some(resume) = &spec.resume {
+            return self.start_resumed(&spec, resume, &dir, &settings, &mcp).await;
+        }
         let known = entry_names(&dir);
-        let mut env = spec.env.clone();
-        env.push(("CACHE_KEEPALIVE_DISABLE".into(), "1".into()));
-        env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
-        env.push(("CLAUDE_CODE_ENABLE_TASKS".into(), "1".into()));
-        env.push(("CLAUDE_CODE_ENABLE_TODO_TOOLS".into(), "1".into()));
         let command = claude_command(&self.cfg, &spec, &settings, &mcp);
-        let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &env, &command), None).await?;
+        let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &self.worker_env(&spec), &command), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
         }
@@ -208,7 +241,7 @@ impl Engine for ClaudeCodeEngine {
         };
         let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.clone())), rx: Mutex::new(None), task: Mutex::new(None) });
         self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
-        self.spawn_tail(&rt, dir.join(format!("{session}.jsonl")));
+        self.spawn_tail(&rt, dir.join(format!("{session}.jsonl")), 0);
         if let Some(text) = &spec.bootstrap
             && let Err(e) = self.paste(&spec.name, text).await
         {
@@ -223,7 +256,7 @@ impl Engine for ClaudeCodeEngine {
         let path = project_dir(&self.cfg.projects_dir, cwd).join(format!("{session}.jsonl"));
         let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.to_string())), rx: Mutex::new(None), task: Mutex::new(None) });
         self.workers.lock().unwrap().insert(name.to_string(), rt.clone());
-        self.spawn_tail(&rt, path);
+        self.spawn_tail(&rt, path, 0);
         Ok(WorkerHandle { name: name.to_string() })
     }
 
@@ -303,7 +336,7 @@ mod tests {
     use super::*;
 
     fn spec(extra: Vec<PathBuf>) -> WorkerSpec {
-        WorkerSpec { effort: None, name: "nier-1".into(), cwd: "/t/topic".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/t/w".into(), bootstrap: None, extra_dirs: extra }
+        WorkerSpec { effort: None, name: "nier-1".into(), cwd: "/t/topic".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/t/w".into(), bootstrap: None, extra_dirs: extra, resume: None }
     }
 
     fn cfg() -> AdapterConfig {

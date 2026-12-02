@@ -1,6 +1,93 @@
+use nier::engine::Engine;
 mod common;
 use nier::engine::EngineEventKind;
 use serde_json::json;
+
+async fn wait_worker(env: &common::Env, name: &str) {
+    for _ in 0..200 {
+        if env.engine.spec(name).is_some() && env.engine.live_names().await.contains(&name.to_string()) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("worker {name} never started");
+}
+
+async fn warm_topic(env: &common::Env) -> (i64, i64) {
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let (topic, thread) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    (topic, thread)
+}
+
+#[tokio::test]
+async fn effort_on_an_idle_worker_restarts_it_on_the_same_session() {
+    let env = common::env().await;
+    let (topic, _) = warm_topic(&env).await;
+    let (s, v) = env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"effort": "high"}))).await;
+    assert_eq!((s.as_u16(), v["applies"].as_str(), v["effort"].as_str()), (200, Some("now"), Some("high")));
+    wait_worker(&env, "nier-2").await;
+    let spec = env.engine.spec("nier-2").unwrap();
+    assert_eq!(spec.effort.as_deref(), Some("high"));
+    assert_eq!(spec.resume.unwrap().session, "session-nier-1");
+    assert_eq!(spec.bootstrap, None);
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!((list[0]["effort"].as_str(), list[0]["effort_effective"].as_str(), list[0]["model_effective"].as_str()), (Some("high"), Some("high"), Some("opus")));
+    let (_, v) = env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"effort": null}))).await;
+    assert_eq!(v["effort"], json!(null));
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(list[0]["effort_effective"], "medium");
+}
+
+#[tokio::test]
+async fn model_and_effort_values_are_checked_and_unknown_topics_are_404() {
+    let env = common::env().await;
+    let (topic, _) = warm_topic(&env).await;
+    for body in [json!({"effort": "ultra"}), json!({"model": "gpt-5"})] {
+        let (s, _) = env.call("POST", &format!("/api/topics/{topic}/model"), Some(body)).await;
+        assert_eq!(s, 400);
+    }
+    let (s, v) = env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({}))).await;
+    assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("next_start")));
+    assert_eq!(env.engine.names(), vec!["nier-1".to_string()]);
+    let (s, _) = env.call("POST", "/api/topics/999/model", Some(json!({"effort": "low"}))).await;
+    assert_eq!(s, 404);
+    let (s, v) = env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"model": "sonnet"}))).await;
+    assert_eq!((s.as_u16(), v["model"].as_str()), (200, Some("sonnet")));
+    wait_worker(&env, "nier-2").await;
+    assert_eq!(env.engine.spec("nier-2").unwrap().model, "sonnet");
+}
+
+#[tokio::test]
+async fn a_busy_worker_restarts_after_its_turn() {
+    let env = common::env().await;
+    let (topic, thread) = warm_topic(&env).await;
+    env.engine.push("nier-1", EngineEventKind::ToolCall { id: "t".into(), name: "Bash".into(), input: json!({}) });
+    env.wait_events(thread, 3).await;
+    let (s, v) = env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"model": "haiku"}))).await;
+    assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("after_turn")));
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(env.engine.names(), vec!["nier-1".to_string()]);
+    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "t".into(), content: "x".into(), is_error: false });
+    env.engine.push("nier-1", EngineEventKind::AssistantText { text: "done".into(), message_id: None, stop_reason: Some("end_turn".into()) });
+    env.engine.push("nier-1", EngineEventKind::TurnEnd);
+    wait_worker(&env, "nier-2").await;
+    let spec = env.engine.spec("nier-2").unwrap();
+    assert_eq!(spec.model, "haiku");
+    assert_eq!(spec.resume.unwrap().session, "session-nier-1");
+}
+
+#[tokio::test]
+async fn mode_change_keeps_the_context() {
+    let env = common::env().await;
+    let (_, thread) = warm_topic(&env).await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "plan"}))).await;
+    assert_eq!(s, 200);
+    wait_worker(&env, "nier-2").await;
+    assert!(env.engine.sent("nier-1").iter().all(|t| !t.contains("[nier-internal] handoff")));
+    assert!(env.engine.spec("nier-2").unwrap().resume.is_some());
+}
 
 #[tokio::test]
 async fn mode_change_restarts_the_worker_with_the_new_mode_when_idle() {
@@ -21,18 +108,12 @@ async fn mode_change_restarts_the_worker_with_the_new_mode_when_idle() {
     env.wait_events(thread, 5).await;
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "accept edits"}))).await;
     assert_eq!((s.as_u16(), v["mode"].as_str()), (200, Some("accept edits")));
-    for _ in 0..100 {
-        if env.state.workers.is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    assert!(env.state.workers.is_empty());
+    wait_worker(&env, "nier-2").await;
     let (_, list) = env.call("GET", "/api/topics", None).await;
     assert_eq!(list[0]["perm_mode"], "accept edits");
-    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "again"}))).await;
-    env.settle(thread).await;
-    assert_eq!(env.engine.spec("nier-2").unwrap().perm_mode, "acceptEdits");
+    let spec = env.engine.spec("nier-2").unwrap();
+    assert_eq!(spec.perm_mode, "acceptEdits");
+    assert_eq!(spec.resume.unwrap().session, "session-nier-1");
     let (s, _) = env.call("POST", "/api/threads/999/mode", Some(json!({"mode": "plan"}))).await;
     assert_eq!(s, 404);
     let _ = topic;

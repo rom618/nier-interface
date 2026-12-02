@@ -46,6 +46,12 @@ pub struct WorkerSpec {
     pub settings_dir: PathBuf,
     pub bootstrap: Option<String>,
     pub extra_dirs: Vec<PathBuf>,
+    pub resume: Option<Resume>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resume {
+    pub session: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

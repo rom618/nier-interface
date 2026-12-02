@@ -36,9 +36,61 @@ pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceRe
     }
     q::set_perm_mode(&state.pool, topic.id, mode, now_ms()).await?;
     for t in q::threads_of_topic(&state.pool, topic.id).await? {
-        workers::retire_thread(state, t.id).await;
+        workers::restart_resume(state, t.id).await?;
     }
     Ok(mode.to_string())
+}
+
+pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+pub const MODEL_ALIASES: &[&str] = &["opus", "sonnet", "haiku", "fable"];
+
+#[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
+pub struct ModelOut {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub applies: String,
+}
+
+pub fn valid_model(model: &str) -> bool {
+    let base = model.strip_suffix("[1m]").unwrap_or(model);
+    if MODEL_ALIASES.contains(&base) {
+        return true;
+    }
+    base.strip_prefix("claude-").is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+}
+
+pub async fn set_model_effort(state: &AppState, topic_id: i64, model: Option<Option<String>>, effort: Option<Option<String>>) -> ServiceResult<ModelOut> {
+    if let Some(Some(m)) = &model
+        && !valid_model(m)
+    {
+        return Err(ServiceError::BadRequest(format!("model must be one of {} (optionally with [1m]) or a full id like claude-opus-4-7", MODEL_ALIASES.join(", "))));
+    }
+    if let Some(Some(e)) = &effort
+        && !EFFORTS.contains(&e.as_str())
+    {
+        return Err(ServiceError::BadRequest(format!("effort must be one of {}", EFFORTS.join(", "))));
+    }
+    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let new_model = model.unwrap_or_else(|| topic.model.clone());
+    let new_effort = effort.unwrap_or_else(|| topic.effort.clone());
+    let changed = new_model != topic.model || new_effort != topic.effort;
+    if new_model != topic.model {
+        q::set_model_value(&state.pool, topic_id, new_model.as_deref(), now_ms()).await?;
+    }
+    if new_effort != topic.effort {
+        q::set_effort(&state.pool, topic_id, new_effort.as_deref(), now_ms()).await?;
+    }
+    let mut applies = "next_start";
+    if changed {
+        for t in q::threads_of_topic(&state.pool, topic_id).await? {
+            match workers::restart_resume(state, t.id).await? {
+                workers::Restart::AfterTurn => applies = "after_turn",
+                workers::Restart::Now if applies != "after_turn" => applies = "now",
+                _ => {}
+            }
+        }
+    }
+    Ok(ModelOut { model: new_model, effort: new_effort, applies: applies.into() })
 }
 
 pub async fn set_engine(state: &AppState, topic_id: i64, engine: &str) -> ServiceResult<String> {
@@ -123,6 +175,23 @@ mod tests {
         assert!(rank(files, "zzz").is_empty());
         let many: Vec<String> = (0..200).map(|i| format!("f{i}.txt")).collect();
         assert_eq!(rank(many, "f").len(), FILE_LIMIT);
+    }
+
+    #[test]
+    fn effort_must_be_one_of_five() {
+        assert_eq!(EFFORTS.len(), 5);
+        assert!(EFFORTS.contains(&"xhigh"));
+        assert!(!EFFORTS.contains(&"ultra"));
+    }
+
+    #[test]
+    fn model_is_an_alias_or_a_full_id() {
+        for ok in ["opus", "sonnet", "haiku", "fable", "opus[1m]", "claude-opus-4-7", "claude-haiku-5-5[1m]"] {
+            assert!(valid_model(ok), "{ok}");
+        }
+        for bad in ["", "gpt-5", "claude-", "claude-Opus", "opus 4", "claude-x;rm", "[1m]"] {
+            assert!(!valid_model(bad), "{bad}");
+        }
     }
 
     #[test]

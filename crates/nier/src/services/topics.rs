@@ -40,6 +40,8 @@ pub struct TopicView {
     pub needs_you: bool,
     pub started: bool,
     pub last_activity: Option<i64>,
+    pub model_effective: String,
+    pub effort_effective: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
@@ -111,6 +113,8 @@ pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicVi
     let threads = thread_views(state, q::threads_of_topic(&state.pool, topic.id).await?).await?;
     let last_activity = q::last_visible_activity(&state.pool, topic.id).await?;
     let counts = q::item_counts(&state.pool, topic.id, now_ms() - STALE_ITEM_MS, last_activity).await?;
+    let model_effective = topic.model.clone().unwrap_or_else(|| state.config.default_model.clone());
+    let effort_effective = topic.effort.clone().or_else(|| Some(state.config.default_effort.clone()).filter(|e| !e.is_empty()));
     Ok(TopicView {
         topic,
         last_line,
@@ -120,6 +124,8 @@ pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicVi
         needs_you: needs_you(counts.blocking, counts.stale),
         started: last_activity.is_some(),
         last_activity,
+        model_effective,
+        effort_effective,
     })
 }
 
@@ -317,7 +323,7 @@ mod tests {
     }
 
     fn row(id: i64, name: &str) -> q::TopicRow {
-        q::TopicRow { id, name: name.into(), kind: "task".into(), state: "active".into(), folder: String::new(), engine: "claude".into(), perm_mode: "default".into(), created: 0, updated: 0, model: None, goal: None, notes: None, doc_page: None, private: false }
+        q::TopicRow { id, name: name.into(), kind: "task".into(), state: "active".into(), folder: String::new(), engine: "claude".into(), perm_mode: "default".into(), created: 0, updated: 0, model: None, effort: None, goal: None, notes: None, doc_page: None, private: false }
     }
 
     #[test]
