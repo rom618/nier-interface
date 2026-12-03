@@ -90,6 +90,14 @@ async fn make_topic(state: &AppState, name: &str, kind: TopicKind, goal: Option<
     Ok((topic_id, thread_id))
 }
 
+pub fn slot_of(item: &ItemRow) -> Option<i64> {
+    let (verb, data) = parsed(item)?;
+    if !matches!(verb.as_str(), "propose-topic" | "propose-move" | "propose-merge" | "propose-split") {
+        return None;
+    }
+    data.get("slot").and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+}
+
 pub async fn apply(state: &AppState, item: &ItemRow, dry_run: bool) -> ServiceResult<ApplyOut> {
     let (verb, data) = parsed(item).ok_or_else(|| ServiceError::BadRequest("this proposal carries nothing Nier can apply".into()))?;
     let source = match item.topic_id {

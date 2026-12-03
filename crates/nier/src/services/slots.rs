@@ -58,6 +58,26 @@ pub async fn put(state: &AppState, slots: Vec<Option<i64>>) -> ServiceResult<Slo
     publish(state).await
 }
 
+pub async fn place(state: &AppState, topic_id: i64, slot: i64) -> ServiceResult<SlotsView> {
+    if !(1..=SLOT_COUNT as i64).contains(&slot) {
+        return Err(ServiceError::BadRequest(format!("slot must be 1 to {SLOT_COUNT}")));
+    }
+    let current = q::all(&state.pool).await?;
+    let i = slot as usize - 1;
+    if current[i].2 && current[i].1 != Some(topic_id) {
+        return Err(ServiceError::Conflict(format!("slot {slot} is pinned")));
+    }
+    let mut slots: Vec<Option<i64>> = current.iter().map(|r| r.1).collect();
+    if let Some(j) = slots.iter().position(|t| *t == Some(topic_id)) {
+        if current[j].2 && j != i {
+            return Err(ServiceError::Conflict(format!("the topic is pinned in slot {}", j + 1)));
+        }
+        slots[j] = slots[i];
+    }
+    slots[i] = Some(topic_id);
+    put(state, slots).await
+}
+
 pub async fn pin(state: &AppState, slot: i64, pinned: bool) -> ServiceResult<SlotsView> {
     if !(1..=SLOT_COUNT as i64).contains(&slot) {
         return Err(ServiceError::NotFound);

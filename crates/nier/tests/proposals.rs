@@ -226,3 +226,20 @@ async fn accepting_a_move_proposal_moves_the_thread_and_carries_its_context() {
     let folder = env.topic_folder("other").await;
     assert!(std::fs::read_dir(folder.join("handoffs")).map(|d| d.count()).unwrap_or(0) >= 1, "the handoff follows the thread");
 }
+
+#[tokio::test]
+async fn a_proposal_with_a_slot_puts_the_topic_in_that_slot() {
+    let env = common::env().await;
+    let (_, thread) = topic(&env, "src", "task").await;
+    let item = propose(&env, thread, "propose-topic", json!({"name": "paper", "slot": 7})).await;
+    let (_, p) = env.call("GET", &format!("/api/items/{item}/preview"), None).await;
+    assert!(p.to_string().contains("slot 7"), "{p}");
+    let (s, v) = accept(&env, item).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["result"]["summary"].as_str().unwrap().contains("in slot 7"), "{v}");
+    let target = v["result"]["topic_id"].as_i64().unwrap();
+    let (_, slots) = env.call("GET", "/api/slots", None).await;
+    assert_eq!(slots["slots"][6].as_i64(), Some(target), "{slots}");
+    let placed = slots["slots"].as_array().unwrap().iter().filter(|t| t.as_i64() == Some(target)).count();
+    assert_eq!(placed, 1);
+}

@@ -327,7 +327,13 @@ pub async fn answer(state: &AppState, id: i64, a: ItemAnswer, session: &str) -> 
 }
 
 async fn accept_proposal(state: &AppState, item: ItemRow) -> ServiceResult<ItemView> {
-    let out = crate::services::proposals::apply(state, &item, false).await?;
+    let mut out = crate::services::proposals::apply(state, &item, false).await?;
+    if let (Some(slot), Some(topic_id)) = (crate::services::proposals::slot_of(&item), out.topic_id) {
+        match crate::services::slots::place(state, topic_id, slot).await {
+            Ok(_) => out.summary = format!("{}, in slot {slot}", out.summary),
+            Err(e) => out.summary = format!("{} (slot {slot} not set: {e})", out.summary),
+        }
+    }
     let result = ItemResult { summary: out.summary.clone(), name: out.name.clone(), topic_id: out.topic_id, thread_id: out.thread_id, created: out.created };
     let json = serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?;
     if !q::close_with_result(&state.pool, item.id, &format!("applied: {}", out.summary), &json, now_ms()).await? {
@@ -362,7 +368,11 @@ pub async fn preview(state: &AppState, id: i64) -> ServiceResult<String> {
     if !crate::services::proposals::applies(&item) {
         return Ok("this older proposal has nothing Nier applies; accepting tells the agent".into());
     }
-    Ok(crate::services::proposals::apply(state, &item, true).await?.summary)
+    let summary = crate::services::proposals::apply(state, &item, true).await?.summary;
+    Ok(match crate::services::proposals::slot_of(&item) {
+        Some(slot) => format!("{summary}, and puts it in slot {slot}"),
+        None => summary,
+    })
 }
 
 pub async fn undo(state: &AppState, id: i64) -> ServiceResult<ItemView> {

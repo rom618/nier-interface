@@ -4487,6 +4487,9 @@ components:
       - days
       - counter
       - outside
+      - week_start_ms
+      - week_reset_ms
+      - month_used
       - bonus
       - unused
       - price_eur
@@ -4508,6 +4511,9 @@ components:
           type: string
         month_label:
           type: string
+        month_used:
+          type: number
+          format: double
         outside:
           type: number
           format: double
@@ -4521,6 +4527,12 @@ components:
         unused:
           type: number
           format: double
+        week_reset_ms:
+          type: integer
+          format: int64
+        week_start_ms:
+          type: integer
+          format: int64
     StatsTopicRow:
       type: object
       required:
