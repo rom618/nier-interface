@@ -174,6 +174,22 @@ export function Prompt() {
                 </div>
                 {preview !== undefined && <pre className="optpv">{preview || " "}</pre>}
               </div>
+              {wantsInput && (
+                <input
+                  ref={inputRef}
+                  className="pfin"
+                  placeholder="Your answer"
+                  aria-label="Your answer"
+                  value={form.answers[item.id]?.free ?? ""}
+                  onChange={(e) => promptFree(item.id, e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
+                      e.preventDefault();
+                      promptGo(1);
+                    }
+                  }}
+                />
+              )}
               {chatOffered(item) && (
                 <button className="opt chat" data-act="chat" onClick={() => void promptChat(item)}>
                   <span className="optt">
@@ -187,22 +203,6 @@ export function Prompt() {
                   className="pfin pcom"
                   placeholder="Comment (optional)"
                   aria-label="Comment"
-                  value={form.answers[item.id]?.free ?? ""}
-                  onChange={(e) => promptFree(item.id, e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
-                      e.preventDefault();
-                      promptGo(1);
-                    }
-                  }}
-                />
-              )}
-              {wantsInput && (
-                <input
-                  ref={inputRef}
-                  className="pfin"
-                  placeholder="Your answer"
-                  aria-label="Your answer"
                   value={form.answers[item.id]?.free ?? ""}
                   onChange={(e) => promptFree(item.id, e.target.value)}
                   onKeyDown={(e) => {

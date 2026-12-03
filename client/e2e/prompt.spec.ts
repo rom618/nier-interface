@@ -219,6 +219,23 @@ test.describe("ask forms", () => {
     await chat.scrollIntoViewIfNeeded();
     expect(await chat.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
     expect(await page.locator("#prompt").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    const box = await page.locator("#prompt").boundingBox();
+    const head = await page.locator("#prompt .prh").boundingBox();
+    expect(head && box && head.y >= box.y - 1 && head.y < box.y + 20).toBe(true);
+    await page.locator("#prompt").screenshot({ path: "test-results/prompt-long.png" });
+  });
+
+  test("UC-ask-2: Other puts the answer box right under the options, as wide as they are", async ({ page }) => {
+    await start(page);
+    await addPermission(page, FORM);
+    await page.locator("#prompt .opt", { hasText: "Other" }).click();
+    const input = page.getByRole("textbox", { name: "Your answer" });
+    await expect(input).toBeVisible();
+    const ib = await input.boundingBox();
+    const cb = await page.getByRole("button", { name: /Chat about this/ }).boundingBox();
+    const ob = await page.locator("#prompt .opts").boundingBox();
+    expect(ib && cb && ib.y < cb.y).toBe(true);
+    expect(ib && ob && Math.abs(ib.x - ob.x) < 2 && Math.abs(ib.width - ob.width) < 2).toBe(true);
   });
 
   test("UC-ask-2: Chat about this denies the form with the message and focuses the box", async ({ page }) => {
