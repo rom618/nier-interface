@@ -262,7 +262,7 @@ function seed(): Db {
   push(1, "tool_result", { tool_use_id: "r-a", content: "Nov 29 02:00:03 backup.service: Failed to acquire lock", is_error: false }, "assistant", t0 + 1200);
   push(1, "tool_call", { id: "r-b", name: "Bash", input: { command: "systemctl --user list-timers backup.timer" } }, "assistant", t0 + 1300);
   push(1, "tool_result", { tool_use_id: "r-b", content: "backup.timer  next Tue 02:00  last Mon 02:00", is_error: false }, "assistant", t0 + 1400);
-  push(1, "tool_call", { id: "r-c", name: "Bash", input: { command: "cat ~/.config/systemd/user/backup.timer" } }, "assistant", t0 + 1500);
+  push(1, "tool_call", { id: "r-c", name: "Bash", input: { command: "cat ~/.config/systemd/user/backup.timer ~/.config/systemd/user/backup.service ~/.config/systemd/user/nightly-update.service ~/.config/systemd/user/nightly-update.timer | grep -nE 'OnCalendar|Persistent|ExecStart'" } }, "assistant", t0 + 1500);
   push(1, "tool_result", { tool_use_id: "r-c", content: "OnCalendar=*-*-* 02:00:00", is_error: false }, "assistant", t0 + 1600);
   push(1, "assistant_text", { text: "The service fires at 02:00, while the nightly update still holds the package lock, and the timer has no `Persistent=true`, so a missed run is skipped instead of caught up. All three failures line up with the update window." }, "assistant", t0 + 2000);
   push(1, "button", { verb: "decided", text: "Decided: backup runs after updates, with Persistent=true", data: null, blocking: false }, "assistant", t0 + 2500);
@@ -400,12 +400,12 @@ function seed(): Db {
       { id: 9, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "~/Playground/newapp-docs", transcript_ids: "[51]", action: "attach_session", target: "newapp", reason: "Docs of the new project", state: "pending", created: now },
     ],
     usage: [
-      { name: "Rom", rows: [{ l: "5h", p: 62, r: "resets 14:20" }, { l: "7d", p: 41, r: "resets Mon 09:00" }, { l: "month", p: 52, r: "resets on the 8th" }] },
-      { name: "Rom Ciel", rows: [{ l: "5h", p: 92, r: "resets 13:05" }, { l: "7d", p: 71, r: "resets Tue 18:00" }, { l: "month", p: 80, r: "resets on the 15th" }] },
+      { name: "Rom", rows: [{ l: "5h", p: 62, r: "resets 14:20" }, { l: "7d", p: 41, r: "resets Mon 09:00" }] },
+      { name: "Rom Ciel", rows: [{ l: "5h", p: 92, r: "resets 13:05" }, { l: "7d", p: 71, r: "resets Tue 18:00" }] },
     ],
     stats: [
       {
-        key: "rom", label: "Rom", days: 30, counter: 56, outside: 14.6, outside_other: 3.2, week_start_ms: now - 3 * 86_400_000, week_reset_ms: now + 4 * 86_400_000, month_used: 210, bonus: 28.57, unused: 22, price_eur: 21.6, month_label: "November 2026",
+        key: "rom", label: "Rom", days: 30, counter: 56, outside: 14.6, outside_other: 3.2, week_start_ms: now - 3 * 86_400_000, week_reset_ms: now + 4 * 86_400_000, month_used: 210, bonus: 28.57, unused: 22, price_eur: 21.6, month_label: "November 2026", month_end_ms: now + 4 * 86_400_000,
         topics: [
           { name: "roberta", points: 9.8, models: [30, 62, 8], warm_points: 0.9 },
           { name: "nier", points: 8.6, models: [55, 40, 5], warm_points: 1.4 },
@@ -420,7 +420,7 @@ function seed(): Db {
         ],
       },
       {
-        key: "work", label: "Rom Ciel", days: 30, counter: 19, outside: 6.1, outside_other: 0, week_start_ms: now - 2 * 86_400_000, week_reset_ms: now + 5 * 86_400_000, month_used: 19, bonus: 0, unused: 48.57, price_eur: 21.6, month_label: "November 2026",
+        key: "work", label: "Rom Ciel", days: 30, counter: 19, outside: 6.1, outside_other: 0, week_start_ms: now - 2 * 86_400_000, week_reset_ms: now + 5 * 86_400_000, month_used: 19, bonus: 0, unused: 48.57, price_eur: 21.6, month_label: "November 2026", month_end_ms: now + 4 * 86_400_000,
         topics: [
           { name: "aether", points: 4.1, models: [30, 65, 5], warm_points: 0.3 },
           { name: "kuro", points: 3.5, models: [0, 70, 30], warm_points: 0.2 },

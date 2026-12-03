@@ -10,6 +10,7 @@ import { History } from "./History";
 import { HeldList } from "./HeldList";
 import { RouteCards } from "./RouteCards";
 import { Btn } from "./Primitives";
+import { IconArrowDown } from "./Icon";
 import { TaskList } from "./TaskList";
 
 export function ActivityBlock({ activity, now }: { activity: Activity; now: number }) {
@@ -78,6 +79,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
   const stick = useRef(true);
   const lastTop = useRef(0);
   const lastThread = useRef<number | null>(null);
+  const [away, setAway] = useState(false);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -88,10 +90,13 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
       lastThread.current = thread;
       stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
       lastTop.current = el.scrollTop;
+      setAway(!stick.current);
       return;
     }
+    if (stick.current && el.scrollTop < lastTop.current - 1 && el.scrollHeight - el.scrollTop - el.clientHeight >= 40) stick.current = false;
     if (stick.current) el.scrollTop = el.scrollHeight;
     lastTop.current = el.scrollTop;
+    setAway(!stick.current && el.scrollHeight - el.scrollTop - el.clientHeight > 200);
   });
 
   useEffect(() => {
@@ -102,6 +107,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
       if (dist < 40) stick.current = true;
       else if (el.scrollTop < lastTop.current - 1) stick.current = false;
       lastTop.current = el.scrollTop;
+      setAway(dist > 200);
       if (lastThread.current === null) return;
       if (stick.current) savedScroll.delete(lastThread.current);
       else savedScroll.set(lastThread.current, el.scrollTop);
@@ -128,6 +134,22 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
         <RouteCards topic={topicId} />
         <TaskList thread={thread} running={!!activity?.running} />
       </div>
+      {away && (
+        <button
+          className="tobottom"
+          id="toBottom"
+          aria-label="Jump to the latest message"
+          title="Jump to the latest message"
+          onClick={() => {
+            const el = ref.current;
+            if (!el) return;
+            stick.current = true;
+            el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+          }}
+        >
+          <IconArrowDown />
+        </button>
+      )}
     </div>
   );
 }

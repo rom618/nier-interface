@@ -45,6 +45,16 @@ test.describe("keyboard", () => {
     await expect(page.locator("#msgbox")).toHaveValue("draft");
   });
 
+  test("UC-slots-2: clicking an empty slot opens the switcher to choose what goes there", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the slot bar is a strip on the phone");
+    await start(page);
+    await page.locator('.slot.empty[data-i="8"]').click();
+    await expect(page.locator("#swAssign")).toContainText("Slot 9 is empty");
+    await page.keyboard.type("mephisto");
+    await page.keyboard.press("Enter");
+    await expect(page.locator('.slot[data-i="8"]')).toHaveAttribute("data-topic", "mephisto");
+  });
+
   test("UC-slots-2: the key of an empty slot opens the switcher to choose what goes there", async ({ page }) => {
     await start(page);
     await page.locator('.slot[data-topic="camille"]').click();
@@ -84,6 +94,19 @@ test.describe("keyboard", () => {
     await expect(page.locator("body.alt")).toHaveCount(1);
     await page.keyboard.up("Alt");
     await expect(page.locator("body.alt")).toHaveCount(0);
+  });
+
+  test("holding Ctrl alone shows the slot numbers, a Ctrl shortcut does not", async ({ page }) => {
+    await start(page);
+    await page.keyboard.down("Control");
+    await expect(page.locator("body.alt")).toHaveCount(1);
+    await page.keyboard.up("Control");
+    await expect(page.locator("body.alt")).toHaveCount(0);
+    await page.keyboard.down("Control");
+    await page.keyboard.press("k");
+    await page.waitForTimeout(600);
+    await expect(page.locator("body.alt")).toHaveCount(0);
+    await page.keyboard.up("Control");
   });
 
   test("Ctrl K opens the switcher, Enter opens, Ctrl K in the composer kills the line", async ({ page }) => {

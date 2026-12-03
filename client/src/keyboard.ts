@@ -35,6 +35,13 @@ import { blockersOf, currentThread, currentTopicId } from "./store/selectors";
 let lastEsc = 0;
 let altTimer: ReturnType<typeof setTimeout> | undefined;
 
+let ctrlTimer: ReturnType<typeof setTimeout> | undefined;
+
+function ctrlHold(on: boolean) {
+  clearTimeout(ctrlTimer);
+  if (on) ctrlTimer = setTimeout(() => altOn(true), 400);
+}
+
 function altOn(on: boolean) {
   set({ alt: on });
   clearTimeout(altTimer);
@@ -199,6 +206,11 @@ function onKeyDown(e: KeyboardEvent) {
     altOn(true);
     return;
   }
+  if (e.key === "Control") {
+    if (!e.repeat && !e.altKey && !e.shiftKey && !e.metaKey) ctrlHold(true);
+    return;
+  }
+  ctrlHold(false);
 
   if (e.key === "Escape") {
     const cur = currentThread(s);
@@ -310,8 +322,15 @@ function onKeyDown(e: KeyboardEvent) {
 export function installKeyboard(): () => void {
   const up = (e: KeyboardEvent) => {
     if (e.key === "Alt") altOn(false);
+    if (e.key === "Control") {
+      ctrlHold(false);
+      altOn(false);
+    }
   };
-  const blur = () => altOn(false);
+  const blur = () => {
+    ctrlHold(false);
+    altOn(false);
+  };
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("keyup", up);
   window.addEventListener("blur", blur);

@@ -54,7 +54,8 @@ test.describe("sort, engine and usage", () => {
       await expect(page.locator(".ua").first().locator(".ubr")).toHaveCount(2);
       await page.locator(".ua").first().hover();
     }
-    await expect(page.locator("#utip")).toContainText("month");
+    await expect(page.locator("#utip")).toContainText("7d");
+    await expect(page.locator("#utip")).not.toContainText("month");
   });
 });
 

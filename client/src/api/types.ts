@@ -497,6 +497,7 @@ export interface StatsAccount {
   unused: number;
   price_eur: number;
   month_label: string;
+  month_end_ms: number;
   topics: StatsTopicRow[];
 }
 

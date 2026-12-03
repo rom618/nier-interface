@@ -23,6 +23,10 @@ function resetText(ms: number): string {
   return new Date(ms).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+function dayText(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short" });
+}
+
 function ModelSplit({ models, width }: { models: number[]; width: number }) {
   const [o, so, h] = modelShares(models);
   return (
@@ -91,6 +95,13 @@ export function Stats() {
               Not Claude Code {a.outside_other.toFixed(1)} pts, {m.eur(a.outside_other)} EUR
             </span>
           </div>
+        </div>
+        <div id="monthCard" className="sum month">
+          <b>{Math.round((a.month_used / m.capacity) * 100)}%</b>
+          <span>
+            of this billing month's plan used ({a.month_used.toFixed(0)} of {m.capacity.toFixed(0)} pts){a.month_end_ms > 0 && `, renews ${dayText(a.month_end_ms)}`}
+            {a.bonus > 0 && `. Early weekly resets added ${a.bonus.toFixed(0)} free pts, so it can pass 100%`}
+          </span>
         </div>
         <div className="sech">
           <h3>Topics</h3>

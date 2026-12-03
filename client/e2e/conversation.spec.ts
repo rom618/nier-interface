@@ -60,6 +60,37 @@ test.describe("conversation", () => {
     await expect.poll(dist).toBeLessThan(4);
   });
 
+  test("UC-nier-2: away from the end a button above the box jumps to the latest message", async ({ page }) => {
+    await start(page);
+    for (let i = 0; i < 20; i++) await post(page, "/api/threads/9/messages", { text: `line ${i} ${"x".repeat(60)}` });
+    await openTopic(page, "camille");
+    await expect(page.locator(".msg.user .bubble").last()).toContainText("line 19");
+    const thread = page.locator("#thread");
+    const dist = () => thread.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+    await expect(page.locator("#toBottom")).toHaveCount(0);
+    await thread.evaluate((el) => (el.scrollTop = el.scrollHeight - el.clientHeight - 600));
+    await expect.poll(dist).toBeGreaterThan(500);
+    await expect(page.locator("#toBottom")).toBeVisible();
+    await page.locator("#toBottom").click();
+    await expect.poll(dist).toBeLessThan(4);
+    await expect(page.locator("#toBottom")).toHaveCount(0);
+    await thread.evaluate((el) => (el.scrollTop = 0));
+    await expect(page.locator("#toBottom")).toBeVisible();
+    await page.waitForTimeout(1500);
+    expect(await thread.evaluate((el) => el.scrollTop)).toBeLessThan(50);
+  });
+
+  test("UC-tools-1: an opened command row shows the whole command", async ({ page }) => {
+    await start(page);
+    await page.locator(".tools summary").first().click();
+    const row = page.locator(".tools li", { hasText: "nightly-update.timer" });
+    await row.locator(".trl").click();
+    const targ = row.locator(".targ");
+    await expect(targ).toContainText("ExecStart");
+    expect(await targ.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    await expect(row.locator(".to")).toBeVisible();
+  });
+
   test("UC-nier-6: a status button press shows in the topic list line", async ({ page }) => {
     await start(page);
     await page.locator("#swBtn").click();

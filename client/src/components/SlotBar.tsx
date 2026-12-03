@@ -33,7 +33,23 @@ export function SlotBar() {
           const t = tid === null ? null : topics.find((x) => x.id === tid);
           if (!t) {
             return (
-              <button key={i} className="slot empty" data-i={i} tabIndex={-1} aria-hidden="true">
+              <button
+                key={i}
+                className="slot empty"
+                data-i={i}
+                tabIndex={-1}
+                aria-label={`Slot ${i + 1}, empty: choose a topic`}
+                title="Choose a topic for this slot"
+                onClick={() => openSlot(i)}
+                onDragOver={(e) => {
+                  if (drag.current !== null) e.preventDefault();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (drag.current !== null && drag.current !== i) swapSlots(drag.current, i);
+                  drag.current = null;
+                }}
+              >
                 <span className="sn">{i + 1}</span>
               </button>
             );

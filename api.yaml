@@ -4495,6 +4495,7 @@ components:
       - unused
       - price_eur
       - month_label
+      - month_end_ms
       - topics
       properties:
         bonus:
@@ -4510,6 +4511,9 @@ components:
           type: string
         label:
           type: string
+        month_end_ms:
+          type: integer
+          format: int64
         month_label:
           type: string
         month_used:

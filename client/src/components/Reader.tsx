@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReaderCommit, ReaderEntry, ReaderHit, ReaderIndex } from "../api/types";
 import { commitAge, resolveLink, statusTone, REPOS } from "../logic/reader";
 import { askToChange, closeReader, followLink, loadIndex, loadLog, openPage, openReader, refreshRepo, runSearch, showPageList } from "../store/reader";
-import { useStore } from "../store/store";
+import { loadLocal, saveLocal, useStore } from "../store/store";
 import { IconBook, IconLeft, IconRefresh, IconSearch } from "./Icon";
 import { Md, type PageLink } from "./Md";
 import { Btn, IconBtn, useMobile } from "./Primitives";
@@ -38,7 +38,36 @@ function EntryRow({ entry, current, onOpen }: { entry: ReaderEntry; current: str
   );
 }
 
-function Nav({ index, current, hits, q, onOpen }: { index: ReaderIndex | undefined; current: string | null; hits: ReaderHit[] | null; q: string; onOpen: (path: string) => void }) {
+const OPEN_KEY = "nier-reader-open";
+
+function loadOpen(): Set<string> {
+  try {
+    return new Set(JSON.parse(loadLocal(OPEN_KEY) ?? "[]") as string[]);
+  } catch {
+    return new Set();
+  }
+}
+
+function Nav({ repo, index, current, hits, q, onOpen }: { repo: string; index: ReaderIndex | undefined; current: string | null; hits: ReaderHit[] | null; q: string; onOpen: (path: string) => void }) {
+  const [opened, setOpened] = useState<Set<string>>(loadOpen);
+  const [shut, setShut] = useState<Set<string>>(() => new Set());
+  useEffect(() => setShut(new Set()), [current]);
+  const toggle = (key: string, on: boolean) => {
+    setShut((cur) => {
+      const next = new Set(cur);
+      if (on) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+    setOpened((cur) => {
+      if (cur.has(key) === on) return cur;
+      const next = new Set(cur);
+      if (on) next.add(key);
+      else next.delete(key);
+      saveLocal(OPEN_KEY, JSON.stringify([...next]));
+      return next;
+    });
+  };
   if (hits !== null && q.trim().length >= 2) {
     return (
       <ul className="rlist" id="readerHits">
@@ -61,17 +90,38 @@ function Nav({ index, current, hits, q, onOpen }: { index: ReaderIndex | undefin
   return (
     <>
       {index.sections.map((sec) => (
-        <section key={sec.id} className="rsec" data-section={sec.id}>
-          <h3>{sec.title}</h3>
+        <SectionFold
+          key={sec.id}
+          id={sec.id}
+          title={sec.title}
+          count={sec.entries.length}
+          open={opened.has(`${repo}:${sec.id}`) || (!shut.has(`${repo}:${sec.id}`) && !!current && sec.entries.some((e) => e.path === current || e.children.some((c) => c.path === current)))}
+          onToggle={(on) => toggle(`${repo}:${sec.id}`, on)}
+        >
           {!sec.entries.length && <p className="rempty">Nothing here</p>}
           <ul className="rlist">
             {sec.entries.map((e) => (
               <EntryRow key={`${sec.id}:${e.title}:${e.path}`} entry={e} current={current} onOpen={onOpen} />
             ))}
           </ul>
-        </section>
+        </SectionFold>
       ))}
     </>
+  );
+}
+
+function SectionFold({ id, title, count, open, onToggle, children }: { id: string; title: string; count: number; open: boolean; onToggle: (on: boolean) => void; children: React.ReactNode }) {
+  return (
+    <section className={`rsec${open ? " open" : ""}`} data-section={id}>
+      <h3>
+        <button className="rfold" aria-expanded={open} onClick={() => onToggle(!open)}>
+          <span className="rchev" aria-hidden="true" />
+          {title}
+          <span className="rcount">{count}</span>
+        </button>
+      </h3>
+      {open && children}
+    </section>
   );
 }
 
@@ -158,7 +208,7 @@ export function Reader() {
               <IconSearch />
               <input id="readerSearch" type="search" placeholder="Search" aria-label="Search pages" value={draft} onChange={(e) => onSearch(e.target.value)} />
             </label>
-            <Nav index={index} current={r.path} hits={r.hits} q={r.q} onOpen={open} />
+            <Nav repo={r.repo} index={index} current={r.path} hits={r.hits} q={r.q} onOpen={open} />
           </nav>
           <article className="rpage" aria-label="Page">
             <div className="rph">

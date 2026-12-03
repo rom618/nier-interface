@@ -73,6 +73,7 @@ pub struct StatsAccount {
     pub unused: f64,
     pub price_eur: f64,
     pub month_label: String,
+    pub month_end_ms: i64,
     pub topics: Vec<StatsTopicRow>,
 }
 
@@ -103,9 +104,6 @@ pub async fn usage(state: &AppState, now_ms: f64) -> ServiceResult<Vec<UsageAcco
     let mut out = Vec::new();
     for a in ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default() {
         let name = a.get("account").and_then(Value::as_str).unwrap_or("").to_string();
-        let capacity = f(&a, "/month/capacityPoints");
-        let used = f(&a, "/month/usedPoints");
-        let month_end = f(&a, "/month/end");
         let live_acc = live.iter().find(|l| l.get("name").and_then(Value::as_str) == Some(name.as_str()));
         let mut rows = Vec::new();
         rows.extend(window_row("5h", live_acc.and_then(|l| l.get("fiveHour")), now_ms));
@@ -113,7 +111,6 @@ pub async fn usage(state: &AppState, now_ms: f64) -> ServiceResult<Vec<UsageAcco
             Some(r) => rows.push(r),
             None => rows.push(UsageRow { l: "7d".into(), p: f(&a, "/runningWindow/usedPct"), r: relative(f(&a, "/runningWindow/resetAt") - now_ms) }),
         }
-        rows.push(UsageRow { l: "month".into(), p: if capacity > 0.0 { (used / capacity * 1000.0).round() / 10.0 } else { 0.0 }, r: relative(month_end - now_ms) });
         out.push(UsageAccount { name, rows });
     }
     Ok(out)
@@ -383,6 +380,7 @@ pub async fn stats(state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAcco
             unused: f(a, "/month/unusedPoints"),
             price_eur: f(a, "/billing/priceEur"),
             month_label: a.pointer("/month/key").and_then(Value::as_str).unwrap_or("").to_string(),
+            month_end_ms: f(a, "/month/end") as i64,
             topics: topics_out,
         });
     }

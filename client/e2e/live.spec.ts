@@ -125,7 +125,9 @@ test.describe("live agent", () => {
     await start(page);
     await page.locator("#statsBtn").click();
     await expect(page.locator("#weekCard")).toContainText("56%");
-    await expect(page.locator("#topicTable")).toContainText("Outside Nier");
+    await expect(page.locator("#topicTable")).toContainText("Claude Code outside Nier");
+    await expect(page.locator("#topicTable")).toContainText("Not Claude Code");
+    await expect(page.locator("#monthCard")).toContainText("of this billing month");
     await page.locator("#acctSeg button", { hasText: "Rom Ciel" }).click();
     await expect(page.locator("#weekCard")).toContainText("19%");
     await page.locator("#ledgerBox summary").click();

@@ -24,6 +24,11 @@ export const IconArrowRight = () => (
     <path d="M5 12h14M13 6l6 6-6 6" />
   </Svg>
 );
+export const IconArrowDown = () => (
+  <Svg>
+    <path d="M12 5v14M6 13l6 6 6-6" />
+  </Svg>
+);
 export const IconChevDown = () => (
   <Svg>
     <path d="M6 9l6 6 6-6" />
