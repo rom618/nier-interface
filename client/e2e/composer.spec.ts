@@ -94,6 +94,18 @@ test.describe("composer", () => {
     await expect(box).toHaveValue(/^look at this @in\/pasted-\d{8}-\d{6}\.png $/);
   });
 
+  test("UC-attach-1: the paperclip picks files, uploads them to the topic and mentions them", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    const put = page.waitForRequest((r) => r.method() === "PUT" && /\/folder\/in\/notes\.txt/.test(r.url()));
+    const chooser = page.waitForEvent("filechooser");
+    await page.locator("#attachBtn").click();
+    await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+    await put;
+    await expect(box).toHaveValue(/@in\/notes\.txt/);
+  });
+
   test("UC-nier-14: an agent reply renders as formatted text, not one block", async ({ page }) => {
     await start(page);
     await openTopic(page, "camille");

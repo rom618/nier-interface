@@ -12,7 +12,7 @@ import { userMessages } from "../logic/events";
 import { cycleMode, interrupt, openAgents, sendComposer, sendHeldNow, setModal, takeBackHeld, toast } from "../store/actions";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
-import { IconSend } from "./Icon";
+import { IconAttach, IconSend } from "./Icon";
 import { MetaChip } from "./MetaMenu";
 import { Outbox } from "./Rail";
 import { Prompt, usePrompt } from "./Prompt";
@@ -44,6 +44,7 @@ export function Composer() {
   const jumpRef = useRef(false);
   const hist = useRef<{ idx: number }>({ idx: -1 });
   const ta = useRef<HTMLTextAreaElement>(null);
+  const fileIn = useRef<HTMLInputElement>(null);
   const fileSeq = useRef(0);
   const threadId = cur?.thread.id ?? null;
   const mode = cur?.topic.perm_mode ?? "auto";
@@ -422,6 +423,25 @@ export function Composer() {
           </div>
         )}
         <div className={`cbox${shell ? " shell" : ""}`} id="cbox">
+          {!shell && (
+            <>
+              <button type="button" className="attachb" id="attachBtn" aria-label="Add files" title="Add files (or paste, or drop them on the box)" onClick={() => fileIn.current?.click()}>
+                <IconAttach />
+              </button>
+              <input
+                ref={fileIn}
+                id="attachIn"
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = "";
+                  void attach(files);
+                }}
+              />
+            </>
+          )}
           <textarea
             ref={ta}
             id="msgbox"

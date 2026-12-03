@@ -242,6 +242,8 @@ details.task p{margin:0 0 var(--space-1)}
 .cbox{max-width:760px;margin:0 auto;background:var(--surface-2);border-radius:var(--radius-m);display:flex;align-items:flex-end;gap:var(--space-2);padding:var(--space-1) var(--space-2) var(--space-1) var(--space-4)}
 .cbox textarea{flex:1;border:0;background:none;resize:none;overflow-y:hidden;min-height:48px;padding:var(--space-3) 0;font-size:var(--text-m);line-height:1.4;outline:none}
 .cbox textarea::placeholder{color:var(--text-muted)}
+.attachb{border:0;background:none;color:var(--text-muted);width:var(--tap);height:var(--tap);margin:0 0 2px calc(var(--space-2) * -1);border-radius:50%;display:grid;place-items:center;flex:none}
+.attachb:hover{background:var(--surface);color:var(--text)}
 .send{border:0;border-radius:50%;width:var(--tap);height:var(--tap);margin-bottom:2px;background:var(--accent);color:var(--accent-text);display:grid;place-items:center;flex:none}
 .send:hover{filter:brightness(1.07)}
 
