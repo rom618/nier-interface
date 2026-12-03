@@ -86,7 +86,7 @@ pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
 }
 
 pub fn tool_notes() -> &'static str {
-    "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, check-this and item-done among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script), \
+    "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, check-this and item-done among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; a script that needs root gets data.sudo true and Nier runs it as root after the user confirms in the system password dialog, so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script), \
      the propose-topic, propose-split, propose-thread, propose-merge, propose-kind and propose-move verbs make a card for the user; accepting it applies the change at once (you are not told, and nothing is applied before the click); \
      the user's numbered windows or slots (1 to 20) are the slot bar at the top of Nier, one topic per slot, opened with the digit keys: to put a topic in slot N, add data.slot N to propose-topic, propose-move, propose-merge or propose-split (the slot takes the topic the card creates or moves to), then tell the user to press N after accepting; \
      mcp__nier__history_search (search this topic's earlier conversation; it returns whole messages to quote), mcp__nier__history_event (read one message in full) and mcp__nier__topic_items (the open items of this topic). \
@@ -249,6 +249,7 @@ mod tests {
     fn tool_notes_name_the_item_tool_and_verbs() {
         let t = tool_notes();
         assert!(t.contains("mcp__nier__topic_items") && t.contains("todo-for-you") && t.contains("check-this") && t.contains("item-done"));
+        assert!(t.contains("data.sudo true") && t.contains("never ask the user to run sudo in a terminal"));
         assert!(t.contains("propose-split") && t.contains("accepting it applies"));
     }
 
