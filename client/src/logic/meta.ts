@@ -69,6 +69,10 @@ export function keptNote(life: CacheLife): string {
   return life.keptUntil ? `, Nier keeps it warm until ${clock(life.keptUntil)}` : "";
 }
 
+export function keptShort(life: CacheLife): string {
+  return life.keptUntil ? ` (kept to ${clock(life.keptUntil)})` : "";
+}
+
 export function cacheLine(meta: WorkerMeta, now: number): string {
   const life = cacheLife(meta, now);
   if (life === null) return "cache cold";

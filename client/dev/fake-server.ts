@@ -400,8 +400,8 @@ function seed(): Db {
       { id: 9, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "~/Playground/newapp-docs", transcript_ids: "[51]", action: "attach_session", target: "newapp", reason: "Docs of the new project", state: "pending", created: now },
     ],
     usage: [
-      { name: "Rom", rows: [{ l: "5h", p: 62, r: "resets 14:20" }, { l: "7d", p: 41, r: "resets Mon 09:00" }] },
-      { name: "Rom Ciel", rows: [{ l: "5h", p: 92, r: "resets 13:05" }, { l: "7d", p: 71, r: "resets Tue 18:00" }] },
+      { name: "Rom", rows: [{ l: "5h", p: 62, r: "2h 10m" }, { l: "7d", p: 41, r: "4d 13h" }, { l: "month", p: 102, r: "4d 13h" }] },
+      { name: "Rom Ciel", rows: [{ l: "5h", p: 92, r: "55m" }, { l: "7d", p: 71, r: "5d 2h" }, { l: "month", p: 31, r: "24d" }] },
     ],
     stats: [
       {

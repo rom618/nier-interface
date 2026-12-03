@@ -166,7 +166,7 @@ const initial: State = {
   hold: {},
   commands: {},
   current: null,
-  lastThread: {},
+  lastThread: loadLastThreads(),
   picks: {},
   forms: {},
   triage: null,
@@ -238,6 +238,17 @@ export function saveLocal(key: string, value: string) {
     localStorage.setItem(key, value);
   } catch {
     return;
+  }
+}
+
+export function loadLastThreads(): Record<number, number> {
+  try {
+    const v = JSON.parse(loadLocal("nier-last-thread") ?? "{}") as Record<string, unknown>;
+    const out: Record<number, number> = {};
+    for (const [k, t] of Object.entries(v)) if (typeof t === "number") out[Number(k)] = t;
+    return out;
+  } catch {
+    return {};
   }
 }
 

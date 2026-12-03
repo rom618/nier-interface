@@ -17,11 +17,14 @@ export function UsageTip({ list, x, y, note }: { list: UsageAccount[]; x: number
       {note && <div className="unote" id="utipNote">{note}</div>}
       {list.map((a) =>
         a.rows.map((r) => (
-          <div key={a.name + r.l}>
+          <div className="ur" key={a.name + r.l}>
             <b>
-              {a.name} {r.l}
-            </b>{" "}
-            {r.p}%<span>{r.r}</span>
+              {list.length > 1 ? `${a.name} ` : ""}{r.l === "month" ? "billing month" : r.l}
+            </b>
+            <em>
+              {r.p}% {r.l === "month" ? "of plan used" : "used"}
+            </em>
+            <span>{r.r ? `${r.l === "month" ? "renews in" : "resets in"} ${r.r}` : ""}</span>
           </div>
         )),
       )}
@@ -40,7 +43,7 @@ export function UsageMeter({ usage, active = null, mark }: { usage: UsageAccount
     const r = el.getBoundingClientRect();
     setTip({
       list,
-      x: Math.max(8, Math.min(r.left, window.innerWidth - 268)),
+      x: Math.max(8, Math.min(r.left, window.innerWidth - 428)),
       y: r.bottom + 6,
       note,
     });

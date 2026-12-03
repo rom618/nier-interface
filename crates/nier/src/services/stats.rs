@@ -111,6 +111,10 @@ pub async fn usage(state: &AppState, now_ms: f64) -> ServiceResult<Vec<UsageAcco
             Some(r) => rows.push(r),
             None => rows.push(UsageRow { l: "7d".into(), p: f(&a, "/runningWindow/usedPct"), r: relative(f(&a, "/runningWindow/resetAt") - now_ms) }),
         }
+        let capacity = f(&a, "/month/capacityPoints");
+        if capacity > 0.0 {
+            rows.push(UsageRow { l: "month".into(), p: (f(&a, "/month/usedPoints") / capacity * 1000.0).round() / 10.0, r: relative(f(&a, "/month/end") - now_ms) });
+        }
         out.push(UsageAccount { name, rows });
     }
     Ok(out)

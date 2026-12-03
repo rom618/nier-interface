@@ -70,11 +70,12 @@ async fn usage_and_stats_group_aether_points_by_topic_with_warmup_share() {
     assert_eq!(s, 200);
     assert_eq!(usage[0]["name"], "Rom");
     let labels: Vec<_> = usage[0]["rows"].as_array().unwrap().iter().map(|r| r["l"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["5h", "7d"]);
+    assert_eq!(labels, ["5h", "7d", "month"]);
+    assert_eq!(usage[0]["rows"][2]["p"], 50.0);
     assert_eq!(usage[0]["rows"][0]["p"], 33.0);
     assert_eq!(usage[0]["rows"][1]["p"], 97.0);
     let ciel: Vec<_> = usage[1]["rows"].as_array().unwrap().iter().map(|r| r["l"].as_str().unwrap()).collect();
-    assert_eq!(ciel, ["7d"]);
+    assert_eq!(ciel, ["7d", "month"]);
     assert_eq!(usage[1]["rows"][0]["p"], 5.0);
 
     let (s, stats) = env.call("GET", "/api/stats", None).await;

@@ -54,8 +54,9 @@ test.describe("sort, engine and usage", () => {
       await expect(page.locator(".ua").first().locator(".ubr")).toHaveCount(2);
       await page.locator(".ua").first().hover();
     }
-    await expect(page.locator("#utip")).toContainText("7d");
-    await expect(page.locator("#utip")).not.toContainText("month");
+    await expect(page.locator("#utip")).toContainText("7d41% used");
+    await expect(page.locator("#utip")).toContainText("billing month102% of plan used");
+    await expect(page.locator("#utip")).toContainText("renews in 4d 13h");
   });
 });
 

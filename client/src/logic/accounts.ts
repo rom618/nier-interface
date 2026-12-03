@@ -1,5 +1,5 @@
 import type { WorkerMeta, WorkerState } from "../api/types";
-import { cacheLife, keptNote, toMs } from "./meta";
+import { cacheLife, keptShort, toMs } from "./meta";
 
 export type ThreadAccounts = Record<number, string | null>;
 
@@ -63,7 +63,7 @@ export function accountMark(current: string | null, route: ThreadRoute | undefin
   const next = current && route?.next && route.next !== current ? route.next : null;
   return {
     framed: warm ? current : null,
-    frameTip: warm && current ? `cache warm on ${current}${left ? `, about ${left} min left` : ""}${life ? keptNote(life) : ""}` : "",
+    frameTip: warm && current ? `cache warm${left ? `, ${left} min left` : ""}${life ? keptShort(life) : ""}` : "",
     next,
     nextTip: next && current ? nextTip(current, next, route?.reason ?? null) : "",
   };

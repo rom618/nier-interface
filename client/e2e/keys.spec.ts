@@ -100,6 +100,19 @@ test.describe("keyboard", () => {
     expect(await page.locator('.slot[aria-label$="idle"]').count()).toBeGreaterThan(0);
   });
 
+  test("a topic reopens on the thread you used last, also after a restart", async ({ page }) => {
+    await start(page);
+    await page.locator('.slot[data-topic="roberta"]').click();
+    await page.locator("#crumb .tpick").click();
+    await page.locator('[data-thread="2"]').click();
+    await expect(page.locator("#crumb .tpick")).toContainText("sudoers entry");
+    await page.locator('.slot[data-topic="camille"]').click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("camille");
+    await page.reload();
+    await page.locator('.slot[data-topic="roberta"]').click();
+    await expect(page.locator("#crumb .tpick")).toContainText("sudoers entry");
+  });
+
   test("Alt shows the slot numbers", async ({ page }) => {
     await start(page);
     await page.keyboard.down("Alt");

@@ -36,14 +36,14 @@ describe("accountMark", () => {
   it("names the time Nier keeps the cache warm, and drops the frame once the real cache time passed", () => {
     const kept = T + 4 * 3600000;
     const m = accountMark("Rom", undefined, meta({ cache_until: T + 30 * 60000, warm_until: kept }), "warm", T);
-    expect(m.frameTip).toBe(`cache warm on Rom, about 30 min left, Nier keeps it warm until ${clock(kept)}`);
+    expect(m.frameTip).toBe(`cache warm, 30 min left (kept to ${clock(kept)})`);
     expect(accountMark("Rom", undefined, meta({ cache_until: T - 60000, warm_until: kept }), "working", T).framed).toBeNull();
   });
 
   it("frames the current account while the cache is warm and says how long is left", () => {
     const m = accountMark("Rom Ciel", undefined, meta(), "warm", T);
     expect(m.framed).toBe("Rom Ciel");
-    expect(m.frameTip).toBe("cache warm on Rom Ciel, about 4 min left");
+    expect(m.frameTip).toBe("cache warm, 4 min left");
   });
 
   it("frames nothing when the cache is cold, the meta is missing or no account is known", () => {
@@ -56,11 +56,11 @@ describe("accountMark", () => {
     expect(accountMark("Rom", undefined, meta(), "cold", T).framed).toBe("Rom");
     expect(accountMark("Rom", undefined, meta(), undefined, T + 5 * 60000).framed).toBeNull();
     expect(accountMark("Rom", undefined, meta({ cache_expires_at: null }), "dead", T).framed).toBeNull();
-    expect(accountMark("Rom", undefined, meta({ cache_expires_at: null }), "working", T).frameTip).toBe("cache warm on Rom");
+    expect(accountMark("Rom", undefined, meta({ cache_expires_at: null }), "working", T).frameTip).toBe("cache warm");
   });
 
   it("reads an expiry given in seconds", () => {
-    expect(accountMark("Rom", undefined, meta({ cache_expires_at: T / 1000 + 120 }), "warm", T).frameTip).toBe("cache warm on Rom, about 2 min left");
+    expect(accountMark("Rom", undefined, meta({ cache_expires_at: T / 1000 + 120 }), "warm", T).frameTip).toBe("cache warm, 2 min left");
   });
 
   it("marks the next account only when it differs from the current one", () => {

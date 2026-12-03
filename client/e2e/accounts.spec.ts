@@ -31,7 +31,7 @@ test.describe("account indicator", () => {
     const ciel = page.locator("#umeter .ua", { hasText: "Rom Ciel" });
     await expect(ciel).toHaveAttribute("data-warm", "true");
     await ciel.hover();
-    await expect(page.locator("#utipNote")).toHaveText(/^cache warm on Rom Ciel, about \d min left$/);
+    await expect(page.locator("#utipNote")).toHaveText(/^cache warm, \d min left$/);
     await expect(page.locator("#umeter .ua[data-warm=true]")).toHaveCount(1);
     await page.screenshot({ path: "test-results/header-warm.png", clip: { x: 0, y: 0, width: 1440, height: 64 } });
   });

@@ -265,6 +265,7 @@ export async function openThread(id: number) {
     lastThread: { ...s.lastThread, [f.topic.id]: id },
     forms: { ...s.forms, [f.topic.id]: { ...(s.forms[f.topic.id] ?? initialForm()), idx: 0 } },
   }));
+  saveLocal("nier-last-thread", JSON.stringify(getState().lastThread));
   await loadThread(id);
 }
 
