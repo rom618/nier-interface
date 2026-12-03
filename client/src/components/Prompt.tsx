@@ -30,7 +30,7 @@ import {
 } from "../store/actions";
 import { blockersOf, currentTopicId } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
-import { Btn, LinkBtn, useNow } from "./Primitives";
+import { Btn, useNow } from "./Primitives";
 import { DiffView } from "./DiffView";
 import { ScriptText } from "./ScriptText";
 
@@ -97,6 +97,7 @@ export function Prompt() {
           </button>
         </div>
         <div className="prnav2">
+          {item && <span className="prw">waiting {ageStr(minutesSince(item.created, now))}</span>}
           <Btn small variant="ghost" disabled={idx === 0} onClick={() => promptGo(-1)}>
             Previous
           </Btn>
@@ -113,16 +114,15 @@ export function Prompt() {
       </div>
       {item ? (
         <>
-          <p className="prq">
-            {item.kind === "script" ? (
-              <>
-                <b>{item.name}</b> {item.what}
-              </>
-            ) : (
-              item.text
-            )}{" "}
-            <span className="prw">waiting {ageStr(minutesSince(item.created, now))}</span>
-          </p>
+          {item.kind === "script" ? (
+            <div className="prq scr">
+              <code className="prname">{item.name}</code>
+              {item.what && <span>{item.what}</span>}
+            </div>
+          ) : (
+            <p className="prq">{item.text}</p>
+          )}
+          <span className="prw prage">waiting {ageStr(minutesSince(item.created, now))}</span>
           {item.kind === "permission" && item.tool && diffOf(item.tool) ? (
             <DiffView tool={item.tool} />
           ) : (
@@ -133,12 +133,17 @@ export function Prompt() {
               <pre className="out">{item.run.lines.slice(-4).join("\n") || "starting..."}</pre>
             ) : (
               <>
-                <div className="actions">
+                <div className="actions practs">
                   <Btn small variant="primary" onClick={() => void runScript(item)}>
-                    {item.sudo ? "Run, asks your password" : "Run"}
+                    {item.sudo ? "Run as root" : "Run"}
                   </Btn>
-                  <LinkBtn onClick={() => set({ viewScriptId: viewScript === item.id ? null : item.id })}>view script</LinkBtn>
-                  <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>Not now</LinkBtn>
+                  <Btn small onClick={() => set({ viewScriptId: viewScript === item.id ? null : item.id })}>
+                    {viewScript === item.id ? "Hide script" : "View script"}
+                  </Btn>
+                  <Btn small variant="ghost" data-act="dismiss" onClick={() => dismissItem(item.id)}>
+                    Not now
+                  </Btn>
+                  {item.sudo && <span className="prw">asks your password first</span>}
                 </div>
                 {itemNote[item.id] && <div className="fst">{itemNote[item.id]}</div>}
                 {viewScript === item.id && <ScriptText item={item} />}
@@ -201,7 +206,7 @@ export function Prompt() {
               {takesComment(item) && (
                 <input
                   className="pfin pcom"
-                  placeholder="Comment (optional)"
+                  placeholder="Add a comment (optional)"
                   aria-label="Comment"
                   value={form.answers[item.id]?.free ?? ""}
                   onChange={(e) => promptFree(item.id, e.target.value)}
