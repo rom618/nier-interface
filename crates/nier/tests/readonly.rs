@@ -145,7 +145,7 @@ async fn a_gate_request_does_not_touch_the_database_sessions() {
 async fn mirror_mode_makes_every_person_read_only() {
     let env = common::env_with(|c| c.mirror = true).await;
     let (s, v) = env.call("GET", "/api/me", None).await;
-    assert_eq!((s.as_u16(), v), (200, json!({"read_only": true, "mirror": true, "as_of": null})));
+    assert_eq!((s.as_u16(), v), (200, json!({"read_only": true, "mirror": true, "as_of": 0})));
     let (s, _) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     assert_eq!(s, 403);
     let (s, _) = env.call_with("GET", "/api/topics", None, &[("cookie", "nier_session=abc")]).await;

@@ -441,6 +441,9 @@ export function handleStream(m: StreamMessage) {
       markLive("tasks", m.data.thread_id);
       set((s) => ({ tasks: { ...s.tasks, [m.data.thread_id]: m.data.tasks } }));
       break;
+    case "snapshot":
+      void pollMe();
+      break;
     case "slots":
       applySlots(m.data);
       break;

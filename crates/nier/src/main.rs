@@ -46,7 +46,28 @@ async fn build_state() -> anyhow::Result<AppState> {
     Ok(state)
 }
 
+async fn serve_mirror() -> anyhow::Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let config = Arc::new(Config::from_env());
+    let swap = db::Swap::default();
+    let pool = db::connect_mirror(&config.db_path, &swap).await.map_err(|e| anyhow::anyhow!("{}: {e}", config.db_path.display()))?;
+    nier::services::mirror_watch::ensure_known(&pool).await.map_err(|e| anyhow::anyhow!(e))?;
+    let state = AppState::new(pool, config.clone(), Arc::new(nier::engine::fake::FakeEngine::new()), Arc::new(nier::services::bugs::LogSink));
+    let listener = tokio::net::TcpListener::bind(&config.http_addr).await.map_err(|e| anyhow::anyhow!("{}: {e}", config.http_addr))?;
+    nier::services::mirror_watch::spawn(state.clone(), swap);
+    tracing::info!(addr = %config.http_addr, db = %config.db_path.display(), "nier mirror listening");
+    let router = nier::router(state);
+    if let Some(addr) = config.extra_http_addr.clone() {
+        nier::services::extra_listener::spawn(addr, router.clone());
+    }
+    axum::serve(listener, router).await?;
+    Ok(())
+}
+
 async fn serve() -> anyhow::Result<()> {
+    if Config::from_env().mirror {
+        return serve_mirror().await;
+    }
     let state = build_state().await?;
     let listener = tokio::net::TcpListener::bind(&state.config.http_addr).await.map_err(|e| anyhow::anyhow!("{}: {e} (is another nier serve running?)", state.config.http_addr))?;
     nier::services::workers::rebuild(&state).await?;

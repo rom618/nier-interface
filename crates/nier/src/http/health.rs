@@ -10,10 +10,14 @@ pub struct HealthOut {
     pub ok: bool,
     pub workers: usize,
     pub db: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mirror: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub as_of: Option<i64>,
 }
 
 #[utoipa::path(get, path = "/api/health", responses((status = 200, body = HealthOut)))]
 pub async fn get(State(state): State<AppState>) -> Json<HealthOut> {
     let h = health::check(&state).await;
-    Json(HealthOut { ok: h.ok, workers: h.workers, db: h.db })
+    Json(HealthOut { ok: h.ok, workers: h.workers, db: h.db, mirror: h.mirror.then_some(true), as_of: h.as_of })
 }

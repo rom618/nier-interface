@@ -81,6 +81,13 @@ test.describe("read-only view", () => {
     await expect(page.locator("#mirrorBanner")).toHaveText("Copy from 09:30, mikaela is offline");
   });
 
+  test("UC-phone-7: a snapshot message from the stream refreshes the banner and the topics at once", async ({ page }) => {
+    await start(page, { me: { read_only: true, mirror: true, as_of: new Date(2026, 11, 3, 9, 5).getTime() } });
+    await expect(page.locator("#mirrorBanner")).toHaveText("Copy from 09:05, mikaela is offline");
+    await post(page, "/dev/me", { as_of: new Date(2026, 11, 3, 9, 40).getTime(), snapshot: true });
+    await expect(page.locator("#mirrorBanner")).toHaveText("Copy from 09:40, mikaela is offline");
+  });
+
   test("UC-phone-7: no banner outside mirror mode", async ({ page }) => {
     await start(page, { me: RO });
     await expect(page.locator("#mirrorBanner")).toHaveCount(0);

@@ -3484,8 +3484,17 @@ components:
       - workers
       - db
       properties:
+        as_of:
+          type:
+          - integer
+          - 'null'
+          format: int64
         db:
           type: boolean
+        mirror:
+          type:
+          - boolean
+          - 'null'
         ok:
           type: boolean
         workers:
@@ -4821,6 +4830,18 @@ components:
             type: string
             enum:
             - tasks
+      - type: object
+        required:
+        - as_of
+        - type
+        properties:
+          as_of:
+            type: integer
+            format: int64
+          type:
+            type: string
+            enum:
+            - snapshot
     SubAgentView:
       type: object
       required:

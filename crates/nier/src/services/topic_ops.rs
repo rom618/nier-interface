@@ -2,7 +2,7 @@ use crate::AppState;
 use crate::db::{now_ms, topics as q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::workers;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub const MODES: &[&str] = &["default", "accept edits", "plan", "auto"];
 pub const ENGINES: &[&str] = &["claude-code", "pi"];
@@ -161,7 +161,7 @@ pub fn rank(files: Vec<String>, q: &str) -> Vec<String> {
 
 pub async fn files(state: &AppState, topic_id: i64, query: &str) -> ServiceResult<Vec<String>> {
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
-    let folder = PathBuf::from(&topic.folder);
+    let folder = crate::services::topic_files::folder_of(&state.config, &topic);
     if !folder.is_dir() {
         return Ok(Vec::new());
     }

@@ -224,6 +224,7 @@ pub const CHAT_NAME: &str = "Chat";
 pub async fn chat(state: &AppState) -> ServiceResult<(q::TopicRow, i64)> {
     let topic = match q::chat_topic(&state.pool).await? {
         Some(t) => t,
+        None if state.config.mirror => return Err(ServiceError::NotFound),
         None => {
             let mut name = CHAT_NAME.to_string();
             while q::get_topic_by_name(&state.pool, &name).await?.is_some() {

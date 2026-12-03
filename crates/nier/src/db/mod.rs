@@ -36,6 +36,40 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     Ok(pool)
 }
 
+#[derive(Clone, Default)]
+pub struct Swap(std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>);
+
+impl Swap {
+    pub fn mark(&self) {
+        *self.0.lock().unwrap() = Some(std::time::Instant::now());
+    }
+
+    fn is_stale(&self, age: std::time::Duration) -> bool {
+        self.0.lock().unwrap().is_some_and(|at| age >= at.elapsed())
+    }
+}
+
+pub async fn connect_mirror(path: &Path, swap: &Swap) -> Result<SqlitePool, sqlx::Error> {
+    let options = SqliteConnectOptions::new().filename(path).read_only(true).immutable(true).foreign_keys(true);
+    let swap = swap.clone();
+    SqlitePoolOptions::new()
+        .max_connections(8)
+        .before_acquire(move |_, meta| {
+            let stale = swap.is_stale(meta.age);
+            Box::pin(async move { Ok(!stale) })
+        })
+        .connect_with(options)
+        .await
+}
+
+pub fn known_migration() -> i64 {
+    sqlx::migrate!("./migrations").migrations.iter().map(|m| m.version).max().unwrap_or(0)
+}
+
+pub async fn applied_migration(pool: &SqlitePool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, Option<i64>>("SELECT MAX(version) FROM _sqlx_migrations WHERE success = 1").fetch_one(pool).await.map(|v| v.unwrap_or(0))
+}
+
 pub async fn ping(pool: &SqlitePool) -> bool {
     sqlx::query_scalar::<_, i64>("SELECT 1").fetch_one(pool).await.is_ok()
 }

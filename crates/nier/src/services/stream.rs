@@ -18,6 +18,7 @@ pub enum StreamMsg {
     WorkerMeta { thread_id: i64, meta: crate::services::live::WorkerMeta },
     Held { thread_id: i64, items: Vec<crate::db::held::HeldRow> },
     Tasks { thread_id: i64, tasks: Vec<crate::services::tasks::TaskLine> },
+    Snapshot { as_of: i64 },
 }
 
 impl StreamMsg {
@@ -35,6 +36,7 @@ impl StreamMsg {
             StreamMsg::Tasks { .. } => "tasks",
             StreamMsg::Held { .. } => "held",
             StreamMsg::WorkerMeta { .. } => "worker_meta",
+            StreamMsg::Snapshot { .. } => "snapshot",
         }
     }
 }

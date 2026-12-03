@@ -388,6 +388,7 @@ export type StreamMessage =
   | { type: "activity"; data: Activity }
   | { type: "worker_meta"; data: { thread_id: number; meta: WorkerMeta } }
   | { type: "tasks"; data: { thread_id: number; tasks: TaskLine[] } }
+  | { type: "snapshot"; data: { as_of: number } }
   | { type: "slots"; data: SlotsView }
   | { type: "held"; data: { thread_id: number; items: Held[] } }
   | { type: "delivery"; data: { thread_id: number; event_id: number; state: Delivery; error?: string | null } };

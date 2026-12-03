@@ -27,6 +27,7 @@ pub struct AppState {
     pub aether: Arc<dyn services::stats::AetherApi>,
     pub accounts: Arc<services::stats::AccountCache>,
     pub side: Arc<dyn services::side::SideRunner>,
+    pub snapshot: Arc<services::mirror_watch::Snapshot>,
 }
 
 impl AppState {
@@ -37,6 +38,7 @@ impl AppState {
             aether: Arc::new(services::stats::HttpAether::new(&config.aether_url, config.aether_key_path.clone())),
             accounts: Arc::new(services::stats::AccountCache::default()),
             side: services::side::real(),
+            snapshot: Arc::new(services::mirror_watch::Snapshot::default()),
             signin, pool, config, bus: services::stream::Bus::default(), engine, sink, workers: Arc::new(services::workers::Registry::default()), lanes: Arc::new(services::delivery::Lanes::default()), pending_waiters: Arc::new(services::pending::Waiters::default()),
         }
     }
@@ -143,7 +145,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(http::health::get))
         .route("/auth/ciel", get(http::auth::ciel))
         .merge(protected)
-        .merge(http::agent::router(state.clone()))
+        .merge(if state.config.mirror { Router::new() } else { http::agent::router(state.clone()) })
         .fallback(http::web::fallback)
         .with_state(state)
 }

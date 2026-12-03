@@ -192,9 +192,13 @@ pub fn list_dir(areas: &Areas, dir: &str) -> ServiceResult<Vec<FileEntry>> {
     Ok(out)
 }
 
+pub fn folder_of(cfg: &Config, topic: &q::TopicRow) -> PathBuf {
+    if cfg.mirror { topic_dir(cfg, topic.id) } else { PathBuf::from(&topic.folder) }
+}
+
 pub async fn areas_of(state: &AppState, id: i64) -> ServiceResult<Areas> {
     let topic = q::get_topic(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
-    Ok(Areas::of(&state.config, id, &topic.folder))
+    Ok(Areas::new(folder_of(&state.config, &topic), scratch_dir(&state.config, id)))
 }
 
 pub async fn list(state: &AppState, topic_id: i64, dir: &str) -> ServiceResult<Vec<FileEntry>> {

@@ -126,6 +126,10 @@ pub async fn report(state: &AppState, kind: BugKind, discriminator: Option<&str>
 }
 
 pub async fn report_with(state: &AppState, kind: BugKind, discriminator: Option<&str>, message: &str, context: BugContext) {
+    if state.config.mirror {
+        tracing::warn!(kind = kind.name(), message = %message, "bug (mirror, not recorded)");
+        return;
+    }
     let fingerprint = kind.fingerprint(discriminator);
     let now = now_ms();
     let recorded = match q::record(&state.pool, &fingerprint, kind.name(), now).await {

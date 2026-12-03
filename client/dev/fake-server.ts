@@ -939,6 +939,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/dev/me") {
       Object.assign(me, b);
+      if (b.snapshot === true && me.as_of !== null) emit("snapshot", { as_of: me.as_of });
+      delete (me as Record<string, unknown>).snapshot;
       return json(res, 200, me);
     }
     if (path === "/dev/delay") {
