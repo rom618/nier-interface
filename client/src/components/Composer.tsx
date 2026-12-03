@@ -16,6 +16,14 @@ import { IconAttach, IconSend } from "./Icon";
 import { MetaChip } from "./MetaMenu";
 import { Outbox } from "./Rail";
 import { Prompt, usePrompt } from "./Prompt";
+import { type UndoStack, newStack, record, redo, undo } from "../logic/undo";
+
+const undoStacks = new Map<number | null, UndoStack>();
+const stackOf = (id: number | null) => {
+  let s = undoStacks.get(id);
+  if (!s) undoStacks.set(id, (s = newStack()));
+  return s;
+};
 
 const NO_HELD: Held[] = [];
 
@@ -49,9 +57,19 @@ export function Composer() {
   const threadId = cur?.thread.id ?? null;
   const mode = cur?.topic.perm_mode ?? "auto";
 
-  const setValue = (v: string) => {
+  const setValue = (v: string, typed = false) => {
+    record(stackOf(threadId), drafts.get(threadId), v, Date.now(), typed);
     setValueRaw(v);
     drafts.set(threadId, v);
+  };
+  const applyUndo = (redoing: boolean) => {
+    const cur = drafts.get(threadId);
+    const v = redoing ? redo(stackOf(threadId), cur) : undo(stackOf(threadId), cur);
+    if (v === null) return;
+    setValueRaw(v);
+    drafts.set(threadId, v);
+    setAc(null);
+    setTimeout(() => ta.current?.setSelectionRange(v.length, v.length), 0);
   };
 
   useEffect(() => {
@@ -356,6 +374,12 @@ export function Composer() {
       } else recall(hist.current.idx);
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) {
+      e.preventDefault();
+      e.stopPropagation();
+      applyUndo(e.key.toLowerCase() === "y" || e.shiftKey);
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       e.stopPropagation();
@@ -456,7 +480,7 @@ export function Composer() {
                 v = v.slice(1);
               }
               if (e.target.selectionStart === e.target.value.length) v = replaceEmoji(v);
-              setValue(v);
+              setValue(v, true);
               updateAc(v, e.target.selectionStart);
             }}
             onKeyDown={onKeyDown}

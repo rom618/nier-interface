@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { markLabel, markOf, topicState } from "../logic/threads";
 import { firstFree } from "../logic/slots";
-import { openSlot, setModal, setRail, swapSlots, toggleChat } from "../store/actions";
+import { openSlot, setModal, setRail, swapSlots, toggleChat, unpinSlot } from "../store/actions";
 import { isChatTopic } from "../logic/topics";
 import { useStore } from "../store/store";
 import { IconChat, IconSearch } from "./Icon";
@@ -66,6 +66,11 @@ export function SlotBar() {
               draggable
               aria-label={`Slot ${i + 1}, ${t.name}, ${markLabel(mark)}`}
               onClick={() => openSlot(i)}
+              onAuxClick={(e) => {
+                if (e.button !== 1) return;
+                e.preventDefault();
+                void unpinSlot(i);
+              }}
               onDragStart={(e) => {
                 drag.current = i;
                 try {
@@ -86,6 +91,18 @@ export function SlotBar() {
               <span className="sn">{i + 1}</span>
               <span className="sl">{t.name}</span>
               <Ind mark={mark} />
+              <span
+                className="sx"
+                role="button"
+                aria-label={`Close slot ${i + 1}, ${t.name}`}
+                title="Close this slot (middle-click works too). The topic stays; it comes back when it needs you, or with Ctrl K"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void unpinSlot(i);
+                }}
+              >
+                {"\u00d7"}
+              </span>
             </button>
           );
         })}

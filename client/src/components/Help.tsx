@@ -16,12 +16,14 @@ const NIER: [string, string][] = [
   ["Ctrl K, g", "Switch to any topic, pin it to a slot. In the composer Ctrl K kills to end of line, as in Claude Code"],
   ["t", "Go through what other topics block on you, one at a time, then review and send"],
   ["j k", "Move through the rail rows. Enter expands, a letter key picks a choice"],
-  ["Alt", "Hold to show the slot numbers"],
+  ["Alt, Ctrl", "Hold to show the slot numbers (Ctrl after half a second)"],
+  ["Middle-click, x", "On a slot: close it. The topic stays and comes back to a slot when it needs you, or through Ctrl K"],
   ["Alt P", "Model, effort and context menu. Also /model, /effort, /context"],
 ];
 
 const CC: [string, string][] = [
   ["Enter", "Send. Shift+Enter adds a line"],
+  ["Ctrl Z, Ctrl Shift Z", "In the box: undo and redo, pastes and cleared text included (Ctrl Y redoes too)"],
   ["Ctrl Enter", "Send now, into the running turn. In an empty box: send the queued messages now"],
   ["Esc", "Closes a menu or window, leaves an agent view, denies a permission or clears a question's pick, interrupts while working (your text stays), leaves shell mode, else leaves the composer"],
   ["Esc Esc", "Idle with text: clear the box. Idle and empty: rewind the conversation to before an earlier message"],

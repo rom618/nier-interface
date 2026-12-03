@@ -331,10 +331,15 @@ export function installKeyboard(): () => void {
     ctrlHold(false);
     altOn(false);
   };
+  const early = (e: KeyboardEvent) => {
+    if (e.key !== "Control") ctrlHold(false);
+  };
+  window.addEventListener("keydown", early, true);
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("keyup", up);
   window.addEventListener("blur", blur);
   return () => {
+    window.removeEventListener("keydown", early, true);
     document.removeEventListener("keydown", onKeyDown);
     document.removeEventListener("keyup", up);
     window.removeEventListener("blur", blur);

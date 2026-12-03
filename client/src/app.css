@@ -835,3 +835,6 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .lbstage{flex:1;position:relative;overflow:hidden;touch-action:none;cursor:grab}
 .lbstage:active{cursor:grabbing}
 .lbstage img{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;user-select:none}
+.slot .sx{display:none;position:absolute;right:0;top:50%;transform:translateY(-50%);width:18px;height:18px;border-radius:50%;align-items:center;justify-content:center;font-size:13px;line-height:1;color:var(--text-muted);background:var(--surface-2)}
+.slot .sx:hover{color:var(--text);background:var(--border)}
+@media (hover:hover){.slot:hover .sx{display:inline-flex}.slot:hover .ind{visibility:hidden}}

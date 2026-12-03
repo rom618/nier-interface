@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { post, sendMessage, start } from "./helpers";
+import { openTopic, post, sendMessage, start } from "./helpers";
 
 test.describe("keyboard", () => {
   test.skip(({ isMobile }) => !!isMobile, "keys are for the desktop client");
@@ -113,6 +113,42 @@ test.describe("keyboard", () => {
     await expect(page.locator("#crumb .tpick")).toContainText("sudoers entry");
   });
 
+  test("a slot closes with its x or a middle-click, and the topic stays reachable", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the slot bar is a strip on the phone");
+    await start(page);
+    const kuro = page.locator('.slot[data-topic="kuro"]');
+    await kuro.hover();
+    await kuro.locator(".sx").click();
+    await expect(page.locator('.slot[data-topic="kuro"]')).toHaveCount(0);
+    await expect(page.locator("#crumb .area").first()).not.toHaveText("kuro");
+    await page.locator('.slot[data-topic="mephisto"]').click({ button: "middle" });
+    await expect(page.locator('.slot[data-topic="mephisto"]')).toHaveCount(0);
+    await page.keyboard.press("Control+k");
+    await expect(page.locator("#swq")).toBeFocused();
+    await page.keyboard.type("kuro");
+    await page.locator('.swopen[data-open="kuro"]').click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("kuro");
+  });
+
+  test("Ctrl Z in the box undoes a paste and Ctrl Shift Z redoes it, also after the box was cleared by sending", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await page.keyboard.type("hello");
+    await page.keyboard.insertText(" WRONG PASTE");
+    await expect(box).toHaveValue("hello WRONG PASTE");
+    await page.keyboard.press("Control+z");
+    await expect(box).toHaveValue("hello");
+    await page.keyboard.press("Control+Shift+z");
+    await expect(box).toHaveValue("hello WRONG PASTE");
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Enter");
+    await expect(box).toHaveValue("");
+    await page.keyboard.press("Control+z");
+    await expect(box).toHaveValue("hello");
+  });
+
   test("Alt shows the slot numbers", async ({ page }) => {
     await start(page);
     await page.keyboard.down("Alt");
@@ -127,6 +163,14 @@ test.describe("keyboard", () => {
     await expect(page.locator("body.alt")).toHaveCount(1);
     await page.keyboard.up("Control");
     await expect(page.locator("body.alt")).toHaveCount(0);
+    await page.keyboard.down("Control");
+    await page.keyboard.press("k");
+    await page.waitForTimeout(600);
+    await expect(page.locator("body.alt")).toHaveCount(0);
+    await page.keyboard.up("Control");
+    await page.keyboard.press("Escape");
+    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator("#msgbox").click();
     await page.keyboard.down("Control");
     await page.keyboard.press("k");
     await page.waitForTimeout(600);
