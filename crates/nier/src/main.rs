@@ -52,7 +52,6 @@ async fn serve_mirror() -> anyhow::Result<()> {
     let config = Arc::new(Config::from_env());
     let swap = db::Swap::default();
     let pool = db::connect_mirror(&config.db_path, &swap).await.map_err(|e| anyhow::anyhow!("{}: {e}", config.db_path.display()))?;
-    nier::services::mirror_watch::ensure_known(&pool).await.map_err(|e| anyhow::anyhow!(e))?;
     let state = AppState::new(pool, config.clone(), Arc::new(nier::engine::fake::FakeEngine::new()), Arc::new(nier::services::bugs::LogSink));
     let listener = tokio::net::TcpListener::bind(&config.http_addr).await.map_err(|e| anyhow::anyhow!("{}: {e}", config.http_addr))?;
     nier::services::mirror_watch::spawn(state.clone(), swap);

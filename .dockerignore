@@ -1,0 +1,11 @@
+.git
+target
+client/node_modules
+client/dist
+client/test-results
+client/playwright-report
+client/src-tauri
+client/e2e
+client/e2e-live
+client/dev
+docs

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+src="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+host="${NIER_MIRROR_SERVER:-roberta}"
+url="${NIER_MIRROR_URL:-https://nier.wuling.dev}"
+stack=/srv/home-server/stacks/nier-mirror/compose.yaml
+sock="$(mktemp -u "${XDG_RUNTIME_DIR:-/tmp}/nier-mirror-deploy.XXXXXX")"
+revision="$(git -C "$src" rev-parse --short HEAD)"
+[ -z "$(git -C "$src" status --porcelain)" ] || revision="$revision-dirty"
+
+docker build --network host -q -t nier-mirror:local "$src" >/dev/null
+port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+docker tag nier-mirror:local "127.0.0.1:$port/nier-mirror:latest"
+trap 'ssh -S "$sock" -O exit "$host" 2>/dev/null || true; docker image rm "127.0.0.1:$port/nier-mirror:latest" >/dev/null 2>&1 || true' EXIT
+ssh -o ExitOnForwardFailure=yes -M -S "$sock" -fN -L "$port:127.0.0.1:5000" "$host"
+docker push -q "127.0.0.1:$port/nier-mirror:latest"
+healthy() {
+    for _ in $(seq 30); do
+        ssh "$host" 'ip=$(docker inspect -f "{{.NetworkSettings.Networks.proxy.IPAddress}}" nier-mirror 2>/dev/null); [ -n "$ip" ] && curl -fsS --max-time 3 "http://$ip:7340/api/health" | grep -q "\"mirror\":true"' >/dev/null 2>&1 \
+            && curl -fsS --max-time 5 -o /dev/null "$url/api/health" 2>/dev/null && return 0
+        sleep 1
+    done
+    return 1
+}
+if ssh "$host" "test -f $stack"; then
+    previous="$(ssh "$host" "docker inspect -f '{{.Image}}' nier-mirror 2>/dev/null" || true)"
+    ssh "$host" "docker compose -f $stack pull -q nier-mirror && docker compose -f $stack up -d nier-mirror"
+    if ! healthy; then
+        echo "health check failed after deploying $revision" >&2
+        if [ -n "$previous" ]; then
+            ssh "$host" "docker tag $previous 127.0.0.1:5000/nier-mirror:latest && docker compose -f $stack up -d nier-mirror"
+            healthy && echo "rolled back to the previous image" >&2 || echo "rollback is not healthy either" >&2
+        fi
+        exit 1
+    fi
+    ssh "$host" "docker ps --filter name=^nier-mirror\$ --format '{{.Names}} {{.Status}}'"
+else
+    echo "image pushed; the stack is not on the server yet (bin/hs push in home-server starts it)"
+fi
+echo "deployed nier-mirror $revision"

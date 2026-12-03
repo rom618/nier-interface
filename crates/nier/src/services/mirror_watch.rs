@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 pub const INTERVAL: Duration = Duration::from_secs(30);
+const NEWER: &str = "the snapshot is at";
+pub const WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct Snapshot {
@@ -46,7 +48,7 @@ pub async fn ensure_known(pool: &crate::db::Pool) -> Result<(), String> {
     let applied = crate::db::applied_migration(pool).await.map_err(|e| format!("cannot read the snapshot's migrations: {e}"))?;
     let known = crate::db::known_migration();
     if applied > known {
-        return Err(format!("the snapshot is at migration {applied}, this binary knows up to {known}: build a newer nier"));
+        return Err(format!("{NEWER} migration {applied}, this binary knows up to {known}: build a newer nier"));
     }
     Ok(())
 }
@@ -74,9 +76,39 @@ impl Watch {
     }
 }
 
+pub async fn wait_for_db(state: &AppState, swap: &Swap, every: Duration) -> Result<(), String> {
+    let mut unreadable = 0;
+    loop {
+        if state.config.db_path.exists() {
+            match ensure_known(&state.pool).await {
+                Ok(()) => return Ok(()),
+                Err(e) if e.starts_with(NEWER) => return Err(e),
+                Err(e) => {
+                    unreadable += 1;
+                    swap.mark();
+                    if unreadable >= 12 {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+        tokio::time::sleep(every).await;
+    }
+}
+
 pub fn spawn(state: AppState, swap: Swap) -> tokio::task::JoinHandle<()> {
     let mut watch = Watch::start(&state);
     tokio::spawn(async move {
+        if !state.config.db_path.exists() {
+            tracing::warn!(path = %state.config.db_path.display(), "waiting for the first snapshot");
+        }
+        if let Err(e) = wait_for_db(&state, &swap, WAIT).await {
+            tracing::error!(error = %e, "snapshot refused");
+            std::process::exit(1);
+        }
+        if watch.last.is_none() {
+            watch = Watch::start(&state);
+        }
         loop {
             tokio::time::sleep(INTERVAL).await;
             if watch.poll(&state, &swap) {

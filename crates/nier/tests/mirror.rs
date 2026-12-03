@@ -169,3 +169,36 @@ async fn a_snapshot_from_a_newer_binary_is_refused() {
     let m = mirror_of(&ok).await;
     assert!(mirror_watch::ensure_known(&m.state.pool).await.is_ok());
 }
+
+#[tokio::test]
+async fn uc_phone_11_a_mirror_without_a_snapshot_answers_health_not_ok_and_serves_once_the_file_appears() {
+    let env = seeded().await.0;
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = Config::for_dir(dir.path());
+    config.mirror = true;
+    let swap = Swap::default();
+    let pool = db::connect_mirror(&config.db_path, &swap).await.unwrap();
+    let mut state = AppState::new(pool, Arc::new(config), Arc::new(FakeEngine::new()), Arc::new(MemorySink::default()));
+    state.client_token = Arc::new(common::CLIENT_TOKEN.to_string());
+    let m = Mirror { dir, state, swap, engine: Arc::new(FakeEngine::new()) };
+
+    let (s, v) = m.call("GET", "/api/health", None).await;
+    assert_eq!(s, 200);
+    assert_eq!((v["ok"].clone(), v["mirror"].clone(), v["as_of"].clone()), (json!(false), json!(true), json!(0)));
+
+    let waiter = {
+        let (state, swap) = (m.state.clone(), m.swap.clone());
+        tokio::spawn(async move { mirror_watch::wait_for_db(&state, &swap, std::time::Duration::from_millis(20)).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!waiter.is_finished());
+    vacuum(&env, &m.state.config.db_path).await;
+    let waited = waiter.await.unwrap();
+    assert!(waited.is_ok(), "{waited:?}");
+
+    let (s, v) = m.call("GET", "/api/health", None).await;
+    assert_eq!((s, v["ok"].clone()), (200, json!(true)));
+    let (s, v) = m.call("GET", "/api/topics", None).await;
+    assert_eq!(s, 200);
+    assert_eq!(v[0]["name"], "job");
+}

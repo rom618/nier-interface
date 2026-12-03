@@ -52,14 +52,11 @@ impl Swap {
 pub async fn connect_mirror(path: &Path, swap: &Swap) -> Result<SqlitePool, sqlx::Error> {
     let options = SqliteConnectOptions::new().filename(path).read_only(true).immutable(true).foreign_keys(true);
     let swap = swap.clone();
-    SqlitePoolOptions::new()
-        .max_connections(8)
-        .before_acquire(move |_, meta| {
-            let stale = swap.is_stale(meta.age);
-            Box::pin(async move { Ok(!stale) })
-        })
-        .connect_with(options)
-        .await
+    let pool = SqlitePoolOptions::new().max_connections(8).acquire_timeout(std::time::Duration::from_secs(3)).before_acquire(move |_, meta| {
+        let stale = swap.is_stale(meta.age);
+        Box::pin(async move { Ok(!stale) })
+    });
+    if path.exists() { pool.connect_with(options).await } else { Ok(pool.connect_lazy_with(options)) }
 }
 
 pub async fn vacuum_into(live: &Path, dest: &Path) -> Result<(), sqlx::Error> {
