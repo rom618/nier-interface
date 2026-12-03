@@ -222,8 +222,8 @@ export function Prompt() {
             const a = t.kind === "script" ? (t.run ? "running" : "not run yet") : isAnswered(t, form) ? answerText(t, form) : "not answered";
             return (
               <button key={t.id} className="rvr" onClick={() => promptTab(i)}>
-                <span>{t.kind === "script" ? t.name : t.text}</span>
-                <span className="rva">{a}</span>
+                <span className="rvq">{t.kind === "script" ? t.name : t.text}</span>
+                <span className={`rva${a === "not answered" || a === "not run yet" ? " none" : ""}`}>{a}</span>
               </button>
             );
           })}

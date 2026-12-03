@@ -269,4 +269,21 @@ test.describe("ask forms", () => {
     await page.getByRole("tab", { name: "Review" }).click();
     await expect(page.locator(".rvr", { hasText: "Which database?" })).toContainText("Postgres");
   });
+
+  test("UC-ask-1: Review puts each answer under its question, left-aligned and full width", async ({ page }) => {
+    await start(page);
+    const q = "Messages between Claude sessions on kuro and mikaela: may a session on kuro message a session on mikaela on its own? Today kuro can never start anything on mikaela.";
+    await addPermission(page, { ...FORM, questions: [{ question: q, header: "Direction", options: [{ label: "Replies only" }, { label: "Two-way" }] }, FORM.questions[1]] });
+    await page.locator("#prompt .opt", { hasText: "Other" }).click();
+    await page.getByRole("textbox", { name: "Your answer" }).fill("start from the beginning. both machines use claude code, so the relay should be generic and not specific to kuro, as mikaela may want to talk to other machines too.");
+    await page.getByRole("tab", { name: "Review" }).click();
+    const row = page.locator(".rvr").first();
+    const qb = await row.locator(".rvq").boundingBox();
+    const ab = await row.locator(".rva").boundingBox();
+    const rb = await row.boundingBox();
+    expect(qb && ab && ab.y >= qb.y + qb.height - 1).toBe(true);
+    expect(ab && rb && ab.width > rb.width * 0.8).toBe(true);
+    expect(await row.locator(".rva").evaluate((el) => getComputedStyle(el).textAlign)).toBe("left");
+    await page.locator("#prompt").screenshot({ path: "test-results/prompt-review.png" });
+  });
 });
