@@ -840,3 +840,7 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 @media (hover:hover){.slot:hover .sx{display:inline-flex}.slot:hover .ind{visibility:hidden}}
 .imgchip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:999px;padding:0 var(--space-2);margin:0 2px;font:inherit;font-size:var(--text-s);line-height:1.6;cursor:zoom-in;vertical-align:baseline}
 .imgchip:hover{border-color:var(--text-muted)}
+
+body.ro :is(#done,#more,#modeBtn,#metaChip,#sortBtn,#swSort,.sx,.swpin,#fileDrop,.fconf,#readerRefresh,[data-act=interrupt],[data-act=sendtopic],[data-act=triage],[data-act=obsend],[data-act=obreview],.goall,.outbox,.obx,.ra,.rx .acts,.rx .dnote,.rr .lnk,.practs,[data-pr=send],.opt.chat,.pfin,.pcom){display:none}
+body.ro .prompt .opt{pointer-events:none;opacity:0.7}
+.composer.ro{padding-top:var(--space-2)}

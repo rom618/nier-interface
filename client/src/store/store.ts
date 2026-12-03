@@ -141,6 +141,9 @@ export interface State {
   obOpen: Record<number, boolean>;
   moreOpen: Record<string, boolean>;
   buttonNote: Record<number, string>;
+  readOnly: boolean;
+  mirror: boolean;
+  asOf: number | null;
 }
 
 const initial: State = {
@@ -206,6 +209,9 @@ const initial: State = {
   obOpen: {},
   moreOpen: {},
   buttonNote: {},
+  readOnly: false,
+  mirror: false,
+  asOf: null,
 };
 
 let state: State = initial;

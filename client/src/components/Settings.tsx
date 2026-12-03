@@ -31,6 +31,7 @@ function Row({ title, hint, children }: { title: string; hint?: string; children
 export function Settings() {
   const theme = useStore((s) => s.theme);
   const prefs = useStore((s) => s.prefs);
+  const readOnly = useStore((s) => s.readOnly);
   const [server, setServer] = useState<string>("checking");
   useEffect(() => {
     health()
@@ -117,11 +118,13 @@ export function Settings() {
             Show
           </button>
         </Row>
+        {!readOnly && (
         <Row title="Sort folders" hint="Review proposals to file old folders and sessions into topics">
           <button className="btn" id="sortBtn" onClick={showSort}>
             Open
           </button>
         </Row>
+        )}
 
         <h3 className="seth">About</h3>
         <Row title="Nier" hint={`${desktop ? "Desktop app" : "Web"} 0.1.0`}>

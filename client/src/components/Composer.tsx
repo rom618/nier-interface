@@ -62,6 +62,7 @@ export function Composer() {
   const agents = useCurrentAgents();
   const heldList = useStore((s) => (s.current === null ? NO_HELD : s.held[s.current] ?? NO_HELD));
   const heldCount = heldList.length;
+  const readOnly = useStore((s) => s.readOnly);
   const { items: blockers } = usePrompt();
   const [value, setValueRaw] = useState("");
   const [ac, setAc] = useState<Ac | null>(null);
@@ -428,6 +429,17 @@ export function Composer() {
 
   const running = agents.filter((a) => a.state === "running").length;
   const asking = blockers.length > 0;
+
+  if (readOnly) {
+    return (
+      <div className="composer ro">
+        <Prompt />
+        <div className="sysline" id="roNote">
+          Read-only on this device
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={`composer${asking ? " asking" : ""}`}>

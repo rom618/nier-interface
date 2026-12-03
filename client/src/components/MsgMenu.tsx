@@ -1,4 +1,5 @@
 import { fillComposer, openRewindAt, toast } from "../store/actions";
+import { useStore } from "../store/store";
 import { MenuWrap } from "./Primitives";
 
 export interface MsgMenuProps {
@@ -15,6 +16,7 @@ const quote = (text: string) =>
     .join("\n") + "\n\n";
 
 export function MsgMenu({ text, rewindId, user }: MsgMenuProps) {
+  const readOnly = useStore((s) => s.readOnly);
   const copy = () => {
     const done = navigator.clipboard?.writeText(text);
     if (!done) return toast("Copy is not available here");
@@ -34,7 +36,7 @@ export function MsgMenu({ text, rewindId, user }: MsgMenuProps) {
     >
       {(close) => (
         <>
-          {rewindId !== null && (
+          {rewindId !== null && !readOnly && (
             <button
               role="menuitem"
               data-act="rewind-here"
@@ -56,6 +58,7 @@ export function MsgMenu({ text, rewindId, user }: MsgMenuProps) {
           >
             Copy text
           </button>
+          {!readOnly && (
           <button
             role="menuitem"
             data-act="quote-msg"
@@ -66,7 +69,8 @@ export function MsgMenu({ text, rewindId, user }: MsgMenuProps) {
           >
             Quote in reply
           </button>
-          {user && (
+          )}
+          {user && !readOnly && (
             <button
               role="menuitem"
               data-act="reuse-msg"

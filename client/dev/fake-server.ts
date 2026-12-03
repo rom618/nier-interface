@@ -108,6 +108,7 @@ const scriptLogs = new Map<number, string[]>();
 const undoers = new Map<number, () => void>();
 let db: Db = seed();
 const hooks = { delay: 0, failDelivery: false, hold: false };
+const me = { read_only: false, mirror: false, as_of: null as number | null };
 let held: { id: number; text: string; created: number }[] = [];
 let heldId = 1;
 let routeTarget = 0;
@@ -928,12 +929,17 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       hooks.delay = 0;
       hooks.failDelivery = false;
       hooks.hold = false;
+      Object.assign(me, { read_only: false, mirror: false, as_of: null });
       held = [];
       heldId = 1;
       failing.clear();
       for (const c of clients) c.end();
       clients.clear();
       return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/me") {
+      Object.assign(me, b);
+      return json(res, 200, me);
     }
     if (path === "/dev/delay") {
       hooks.delay = Number(b.ms ?? 0);
@@ -1029,6 +1035,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 
   if (!path.startsWith("/api/")) return serveStatic(req, res);
 
+  if (path === "/api/me" && m === "GET") return json(res, 200, me);
   if (path === "/api/health" && m === "GET") return json(res, 200, { ok: true, workers: 1, db: true });
   if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics.map(topicView));
   if ((r = /^\/api\/threads\/(\d+)\/tasks$/.exec(path)) && m === "GET") {

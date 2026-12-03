@@ -54,6 +54,7 @@ import { defaultThread, findThread, workerTurnUpdate } from "../logic/threads";
 import { isChatTopic, listedTopics } from "../logic/topics";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
 import { blockersOf, currentThread, currentTopicId } from "./selectors";
+import { type Me, meChanged } from "../logic/readonly";
 import { type Modal, type SideTab, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "./store";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
@@ -63,6 +64,7 @@ let streamSeen = false;
 let refreshing: Promise<void> | null = null;
 let refreshBuf: StreamMessage[] | null = null;
 let usageTimer: ReturnType<typeof setInterval> | undefined;
+let meTimer: ReturnType<typeof setInterval> | undefined;
 
 function fail(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -84,6 +86,25 @@ async function loadItems(): Promise<Item[]> {
   }
 }
 
+function applyMe(me: Me) {
+  api.setReadOnly(me.read_only);
+  document.body.classList.toggle("ro", me.read_only);
+  set({ readOnly: me.read_only, mirror: me.mirror, asOf: me.as_of });
+}
+
+async function loadMe() {
+  applyMe(await api.getMe());
+}
+
+async function pollMe() {
+  const s = getState();
+  if (!s.mirror) return;
+  const before: Me = { read_only: s.readOnly, mirror: s.mirror, as_of: s.asOf };
+  const me = await api.getMe();
+  applyMe(me);
+  if (meChanged(before, me)) await refresh();
+}
+
 async function refreshTurn(thread: number) {
   try {
     const snap = await api.getWorkers();
@@ -96,7 +117,7 @@ async function refreshTurn(thread: number) {
 
 export function markCurrentRead() {
   const t = getState().current;
-  if (t === null) return;
+  if (t === null || getState().readOnly) return;
   set((s) => ({ turn: { ...s.turn, [t]: false } }));
   void api.markRead(t).catch(() => undefined);
 }
@@ -121,6 +142,7 @@ async function loadWorkers() {
 }
 
 export async function init() {
+  await loadMe();
   try {
     const topics = await api.listTopics();
     set({ topics });
@@ -134,6 +156,7 @@ export async function init() {
     };
     void pollUsage();
     usageTimer = setInterval(pollUsage, 60000);
+    meTimer = setInterval(() => void pollMe(), 60000);
     api.getStats().then((stats) => set({ stats })).catch(() => undefined);
     const first = pickStart(topics, getState().slots);
     set({ loaded: true, loadError: null, rail: false });
@@ -188,6 +211,7 @@ export async function refresh() {
 
 export function stopStream() {
   clearInterval(usageTimer);
+  clearInterval(meTimer);
   stream?.close();
   stream = null;
 }
@@ -256,7 +280,7 @@ export async function openThread(id: number) {
   const f = findThread(getState().topics, id);
   if (!f) return;
   saveLocal("nier-thread", String(id));
-  void api.markRead(id).catch(() => undefined);
+  if (!getState().readOnly) void api.markRead(id).catch(() => undefined);
   set((s) => ({
     turn: { ...s.turn, [id]: false },
     current: id,
@@ -428,7 +452,7 @@ export function handleStream(m: StreamMessage) {
         turn: workerTurnUpdate(s.workers[t], m.data.state, s.turn, t),
       }));
       if (ended) {
-        if (t === getState().current && document.hasFocus()) void api.markRead(t).catch(() => undefined);
+        if (t === getState().current && document.hasFocus() && !getState().readOnly) void api.markRead(t).catch(() => undefined);
         else void refreshTurn(t);
       }
       if (m.data.state === "warm" && m.data.thread_id === getState().current) loadCommands(m.data.thread_id);

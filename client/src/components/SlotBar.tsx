@@ -14,6 +14,7 @@ export function SlotBar() {
   const current = useStore((s) => s.current);
   const view = useStore((s) => s.view);
   const picks = useStore((s) => s.picks);
+  const readOnly = useStore((s) => s.readOnly);
   const drag = useRef<number | null>(null);
   const curTopic = topics.find((t) => t.threads.some((x) => x.id === current))?.id ?? null;
 
@@ -46,7 +47,7 @@ export function SlotBar() {
                 }}
                 onDrop={(e) => {
                   e.preventDefault();
-                  if (drag.current !== null && drag.current !== i) swapSlots(drag.current, i);
+                  if (!readOnly && drag.current !== null && drag.current !== i) swapSlots(drag.current, i);
                   drag.current = null;
                 }}
               >
@@ -63,11 +64,11 @@ export function SlotBar() {
               title={`${t.name}: ${markLabel(mark)}`}
               data-i={i}
               data-topic={t.name}
-              draggable
+              draggable={!readOnly}
               aria-label={`Slot ${i + 1}, ${t.name}, ${markLabel(mark)}`}
               onClick={() => openSlot(i)}
               onAuxClick={(e) => {
-                if (e.button !== 1) return;
+                if (e.button !== 1 || readOnly) return;
                 e.preventDefault();
                 void unpinSlot(i);
               }}
@@ -84,7 +85,7 @@ export function SlotBar() {
               }}
               onDrop={(e) => {
                 e.preventDefault();
-                if (drag.current !== null && drag.current !== i) swapSlots(drag.current, i);
+                if (!readOnly && drag.current !== null && drag.current !== i) swapSlots(drag.current, i);
                 drag.current = null;
               }}
             >

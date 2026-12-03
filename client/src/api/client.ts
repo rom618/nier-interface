@@ -1,4 +1,5 @@
 import { normalizeBase } from "../logic/base";
+import { type Me, NOT_READ_ONLY, blocksWrite } from "../logic/readonly";
 import { isRunTopic } from "../logic/topics";
 import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
 import type {
@@ -80,6 +81,11 @@ export function resolveBase(): Promise<string> {
 
 export const apiBase = () => base;
 
+let readOnly = false;
+export const setReadOnly = (v: boolean) => {
+  readOnly = v;
+};
+
 type Fetch = typeof fetch;
 let cachedFetch: Fetch | null = null;
 let cachedToken: string | null | undefined;
@@ -112,6 +118,7 @@ export async function authHeaders(): Promise<Record<string, string>> {
 }
 
 export async function rawFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  if (blocksWrite(readOnly, init.method ?? "GET")) throw new ApiError(403, "read-only (this view is read-only)");
   const f = await transport();
   await resolveBase();
   const headers = { ...(await authHeaders()), ...((init.headers as Record<string, string>) ?? {}) };
@@ -151,6 +158,14 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 }
 
 export const health = () => request<HealthOut>("GET", "/api/health");
+
+export const getMe = async (): Promise<Me> => {
+  try {
+    return await request<Me>("GET", "/api/me");
+  } catch {
+    return NOT_READ_ONLY;
+  }
+};
 
 export const listTopics = async (): Promise<Topic[]> => (await request<TopicView[]>("GET", "/api/topics")).map(adaptTopic).filter((t) => !isRunTopic(t));
 

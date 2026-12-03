@@ -21,6 +21,7 @@ import { Triage } from "./components/Triage";
 import { UsageStrip } from "./components/UsageMeter";
 import { useMobile } from "./components/Primitives";
 import { installKeyboard } from "./keyboard";
+import { mirrorLine } from "./logic/readonly";
 import { init, loadTheme, markCurrentRead, setRail, stopStream } from "./store/actions";
 import { set, useStore } from "./store/store";
 
@@ -31,6 +32,8 @@ export function App() {
   const toast = useStore((s) => s.toast);
   const live = useStore((s) => s.live);
   const alt = useStore((s) => s.alt);
+  const mirror = useStore((s) => s.mirror);
+  const asOf = useStore((s) => s.asOf);
   const mobile = useMobile();
 
   useEffect(() => {
@@ -58,6 +61,11 @@ export function App() {
       {!live && (
         <div className="sysline" role="status" id="offline">
           Connection lost, retrying
+        </div>
+      )}
+      {mirror && (
+        <div className="sysline" role="status" id="mirrorBanner">
+          {mirrorLine(asOf)}
         </div>
       )}
       <main>

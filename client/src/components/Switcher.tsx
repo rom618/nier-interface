@@ -29,6 +29,7 @@ export function Switcher() {
   const topics = useMemo(() => listedTopics(allTopics), [allTopics]);
   const items = useStore((s) => s.items);
   const slots = useStore((s) => s.slots);
+  const readOnly = useStore((s) => s.readOnly);
   const assign = useStore((s) => s.assignSlot);
   const pick = useStore((s) => s.pickTarget);
   const pickSource = useStore((s) => (s.pickTarget ? s.topics.find((t) => t.threads.some((x) => x.id === s.pickTarget!.thread)) : undefined));
@@ -139,7 +140,7 @@ export function Switcher() {
                       {pos > -1 && <span className="swn">{pos + 1}</span>}
                       {last && <span className="swn swlast">{last}</span>}
                     </button>
-                    {pick ? null : pos > -1 ? (
+                    {pick || readOnly ? null : pos > -1 ? (
                       <>
                         {free > -1 && (
                           <button className="swpin" onClick={() => moveTopic(t.id)}>
@@ -163,7 +164,7 @@ export function Switcher() {
             </div>
           ))}
           {!rows.length && <div className="swg">No match</div>}
-          {!pick && (
+          {!pick && !readOnly && (
             <button className="swopen swsort" id="swSort" onClick={showSort}>
               Sort topics
             </button>
