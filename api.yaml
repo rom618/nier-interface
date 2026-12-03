@@ -1024,6 +1024,17 @@ paths:
                 $ref: '#/components/schemas/ItemView'
         '404': {}
         '409': {}
+  /api/me:
+    get:
+      tags:
+      - http::me
+      operationId: get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeView'
   /api/pending:
     get:
       tags:
@@ -3841,6 +3852,21 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LargeMove'
+    MeView:
+      type: object
+      required:
+      - read_only
+      - mirror
+      properties:
+        as_of:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        mirror:
+          type: boolean
+        read_only:
+          type: boolean
     MergeIn:
       type: object
       required:

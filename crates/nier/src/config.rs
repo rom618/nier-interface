@@ -45,6 +45,9 @@ pub struct Config {
     pub sort_weekly: bool,
     pub hold_engines: Vec<String>,
     pub held_flush_secs: i64,
+    pub gate_secret: Option<String>,
+    pub extra_http_addr: Option<String>,
+    pub mirror: bool,
 }
 
 fn home() -> PathBuf {
@@ -53,6 +56,10 @@ fn home() -> PathBuf {
 
 fn env_path(name: &str, default: impl FnOnce() -> PathBuf) -> PathBuf {
     std::env::var_os(name).map(PathBuf::from).unwrap_or_else(default)
+}
+
+fn read_secret(path: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(path).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
 impl Config {
@@ -110,6 +117,9 @@ impl Config {
             warm_wait_secs: 90,
             hold_engines: std::env::var("NIER_HOLD_ENGINES").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             held_flush_secs: 120,
+            gate_secret: read_secret(&env_path("NIER_GATE_SECRET_FILE", || home.join(".config/nier/gate-secret"))),
+            extra_http_addr: std::env::var("NIER_HTTP_EXTRA").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
+            mirror: std::env::args().nth(1).as_deref() == Some("serve") && std::env::args().any(|a| a == "--mirror"),
             sort_weekly: std::env::var("NIER_SORT_WEEKLY").is_ok_and(|v| v == "1"),
             sort_model: std::env::var("NIER_SORT_MODEL").unwrap_or_else(|_| "opus".into()),
             todo_owner: std::env::var("NIER_TODO_OWNER").ok().filter(|v| !v.is_empty()).or_else(|| std::env::var("USER").ok().filter(|v| !v.is_empty())).unwrap_or_else(|| "rom".into()),
@@ -141,6 +151,9 @@ impl Config {
         c.rate_limits_path = dir.join("rate-limits.json");
         c.aether_key_path = dir.join("aether-key");
         c.warm_wait_secs = 3;
+        c.gate_secret = None;
+        c.extra_http_addr = None;
+        c.mirror = false;
         c
     }
 }

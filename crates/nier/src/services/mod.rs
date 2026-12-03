@@ -4,6 +4,8 @@ pub mod agent_keys;
 pub mod agent_log;
 pub mod agent_spec;
 pub mod auth;
+pub mod extra_listener;
+pub mod me;
 pub mod bootstrap;
 pub mod bugs;
 pub mod buttons;

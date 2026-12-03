@@ -12,7 +12,10 @@ pub const APP_NAME: &str = "nier";
 #[derive(Clone, Debug)]
 pub struct Person {
     pub session: String,
+    pub read_only: bool,
 }
+
+pub const GATE_SESSION: &str = "gate";
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Redeemed {
@@ -102,17 +105,26 @@ pub fn ensure_client_token(path: &Path) -> std::io::Result<String> {
     Ok(token)
 }
 
-pub async fn person_from_headers(state: &AppState, client_header: Option<&str>, cookie: Option<&str>) -> ServiceResult<Option<Person>> {
+pub async fn person_from_headers(state: &AppState, client_header: Option<&str>, gate_header: Option<&str>, cookie: Option<&str>) -> ServiceResult<Option<Person>> {
+    let mirror = state.config.mirror;
     if let Some(t) = client_header
         && constant_time_eq(t, &state.client_token)
     {
-        return Ok(Some(Person { session: "client".into() }));
+        return Ok(Some(Person { session: "client".into(), read_only: mirror }));
+    }
+    if let (Some(secret), Some(g)) = (state.config.gate_secret.as_deref(), gate_header)
+        && constant_time_eq(g, secret)
+    {
+        return Ok(Some(Person { session: GATE_SESSION.into(), read_only: true }));
+    }
+    if mirror {
+        return Ok(None);
     }
     if let Some(c) = cookie {
         let id_hash = hash(c);
         if q::get(&state.pool, &id_hash).await?.is_some() {
             q::touch(&state.pool, &id_hash, now_ms()).await?;
-            return Ok(Some(Person { session: id_hash }));
+            return Ok(Some(Person { session: id_hash, read_only: false }));
         }
     }
     Ok(None)

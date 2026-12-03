@@ -66,7 +66,11 @@ async fn serve() -> anyhow::Result<()> {
             tracing::error!(error = %e, "internal socket stopped");
         }
     });
-    axum::serve(listener, nier::router(state)).await?;
+    let router = nier::router(state.clone());
+    if let Some(addr) = state.config.extra_http_addr.clone() {
+        nier::services::extra_listener::spawn(addr, router.clone());
+    }
+    axum::serve(listener, router).await?;
     Ok(())
 }
 
