@@ -62,6 +62,10 @@ fn env_path(name: &str, default: impl FnOnce() -> PathBuf) -> PathBuf {
     std::env::var_os(name).map(PathBuf::from).unwrap_or_else(default)
 }
 
+pub fn gate_secret(env: Option<String>, file: &std::path::Path) -> Option<String> {
+    env.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).or_else(|| read_secret(file))
+}
+
 fn read_secret(path: &std::path::Path) -> Option<String> {
     std::fs::read_to_string(path).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
@@ -121,7 +125,7 @@ impl Config {
             warm_wait_secs: 90,
             hold_engines: std::env::var("NIER_HOLD_ENGINES").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             held_flush_secs: 120,
-            gate_secret: read_secret(&env_path("NIER_GATE_SECRET_FILE", || home.join(".config/nier/gate-secret"))),
+            gate_secret: gate_secret(std::env::var("NIER_GATE_SECRET").ok(), &env_path("NIER_GATE_SECRET_FILE", || home.join(".config/nier/gate-secret"))),
             extra_http_addr: std::env::var("NIER_HTTP_EXTRA").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
             mirror_config_path: env_path("NIER_MIRROR_CONFIG", || home.join(".config/nier/mirror.json")),
             mirror_state_path: env_path("NIER_MIRROR_STATE", || home.join(".local/state/nier/mirror-state")),
@@ -167,5 +171,22 @@ impl Config {
         c.mirror_state_path = dir.join("mirror-state");
         c.mirror_tmp_dir = dir.join("mirror-tmp");
         c
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gate_secret_prefers_the_environment_then_the_file_and_ignores_blanks() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("gate");
+        assert_eq!(gate_secret(None, &file), None);
+        std::fs::write(&file, "from-file\n").unwrap();
+        assert_eq!(gate_secret(None, &file).as_deref(), Some("from-file"));
+        assert_eq!(gate_secret(Some(" from-env \n".into()), &file).as_deref(), Some("from-env"));
+        assert_eq!(gate_secret(Some("  ".into()), &file).as_deref(), Some("from-file"));
+        assert_eq!(gate_secret(Some(String::new()), &dir.path().join("none")), None);
     }
 }
