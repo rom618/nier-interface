@@ -88,6 +88,18 @@ test.describe("keyboard", () => {
     await expect(page.locator("#crumb .area").first()).toHaveText("camille");
   });
 
+  test("a slot with a new reply shows a filled blue dot and a bold name", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the slot bar is a strip on the phone");
+    await start(page);
+    const slot = page.locator('.slot[data-topic="dotfiles"]');
+    await expect(slot).toHaveAttribute("aria-label", /your turn/);
+    await expect(slot).toHaveClass(/unread/);
+    await expect(slot.locator(".dot.new")).toBeVisible();
+    expect(await slot.locator(".sl").evaluate((el) => getComputedStyle(el).fontWeight)).toBe("700");
+    await expect(page.locator('.slot.unread[aria-label$="idle"]')).toHaveCount(0);
+    expect(await page.locator('.slot[aria-label$="idle"]').count()).toBeGreaterThan(0);
+  });
+
   test("Alt shows the slot numbers", async ({ page }) => {
     await start(page);
     await page.keyboard.down("Alt");

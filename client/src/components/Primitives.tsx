@@ -6,7 +6,7 @@ export function Ind({ mark }: { mark: Mark | "ok" | "fail" }) {
     <span className="ind">
       {mark === "needs" && <i className="dot" />}
       {mark === "working" && <i className="spin" />}
-      {mark === "turn" && <i className="dot hollow" />}
+      {mark === "turn" && <i className="dot new" />}
       {mark === "ok" && <span className="okc">{"\u2713"}</span>}
       {mark === "fail" && <span className="bad">{"\u2715"}</span>}
     </span>

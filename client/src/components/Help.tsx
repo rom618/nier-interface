@@ -78,9 +78,9 @@ export function Help() {
           </div>
           <div className="kr">
             <span className="lg">
-              <i className="dot hollow" />
+              <i className="dot new" />
             </span>
-            <span>Your turn: the agent finished its reply</span>
+            <span>New reply (blue): the agent finished and waits for your next message; the slot name turns bold</span>
           </div>
           <div className="kr">
             <span className="lg">

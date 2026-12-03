@@ -59,7 +59,8 @@ export function SlotBar() {
           return (
             <button
               key={i}
-              className={`slot${on ? " active" : ""}`}
+              className={`slot${on ? " active" : ""}${mark === "turn" || mark === "needs" ? " unread" : ""}`}
+              title={`${t.name}: ${markLabel(mark)}`}
               data-i={i}
               data-topic={t.name}
               draggable
