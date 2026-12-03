@@ -24,6 +24,9 @@ impl AetherApi for FakeAether {
                 {"name": "Rom", "fiveHour": {"usedPct": 33.04, "resetAt": "2026-11-30T11:20:00.000Z"}, "sevenDay": {"usedPct": 97, "resetAt": "2026-11-30T22:00:00.000Z"}}
             ]}}));
         }
+        if path.starts_with("/api/agent/usage/totals?account=Rom&") {
+            return Ok(json!({"accounts": [{"account": "Rom", "outsideAether": {"points": 4.0}}]}));
+        }
         if path.starts_with("/api/agent/ledger") {
             return Ok(json!({"accounts": [
                 {"account": "Rom", "billing": {"priceEur": 21.6}, "month": {"key": "2026-11-17", "start": 0, "end": 4_000_000_000_000_i64, "days": 30, "capacityPoints": 400.0, "usedPoints": 200.0, "outsidePoints": 1.5, "bonusPoints": 100.0, "unusedPoints": 2.0}, "runningWindow": {"usedPct": 80, "resetAt": 4_000_000_000_000_i64}},
@@ -80,6 +83,7 @@ async fn usage_and_stats_group_aether_points_by_topic_with_warmup_share() {
     let rom = &stats[0];
     assert_eq!((rom["label"].as_str(), rom["counter"].as_f64(), rom["outside"].as_f64(), rom["bonus"].as_f64(), rom["price_eur"].as_f64()), (Some("Rom"), Some(80.0), Some(70.0), Some(100.0), Some(21.6)));
     assert_eq!(rom["month_used"].as_f64(), Some(200.0));
+    assert_eq!((rom["outside_other"].as_f64(), stats[1]["outside_other"].as_f64()), (Some(4.0), Some(0.0)));
     assert_eq!(rom["topics"].as_array().unwrap().len(), 1);
     let row = &rom["topics"][0];
     assert_eq!(row["name"], "job");

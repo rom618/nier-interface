@@ -11,9 +11,10 @@ export function barRows(a: UsageAccount) {
   return top.length ? top : a.rows.slice(0, 2);
 }
 
-export function UsageTip({ list, x, y }: { list: UsageAccount[]; x: number; y: number }) {
+export function UsageTip({ list, x, y, note }: { list: UsageAccount[]; x: number; y: number; note?: string }) {
   return (
     <div className="utip" id="utip" style={{ left: x, top: y }}>
+      {note && <div className="unote" id="utipNote">{note}</div>}
       {list.map((a) =>
         a.rows.map((r) => (
           <div key={a.name + r.l}>
@@ -33,13 +34,15 @@ export function UsageMeter({ usage, active = null, mark }: { usage: UsageAccount
     list: UsageAccount[];
     x: number;
     y: number;
+    note?: string;
   } | null>(null);
-  const show = (el: HTMLElement, list: UsageAccount[]) => {
+  const show = (el: HTMLElement, list: UsageAccount[], note?: string) => {
     const r = el.getBoundingClientRect();
     setTip({
       list,
       x: Math.max(8, Math.min(r.left, window.innerWidth - 268)),
       y: r.bottom + 6,
+      note,
     });
   };
   return (
@@ -47,20 +50,19 @@ export function UsageMeter({ usage, active = null, mark }: { usage: UsageAccount
       {usage.map((a) => {
         const warm = mark?.framed === a.name;
         const nxt = mark?.next === a.name;
-        const tip = warm ? mark.frameTip : nxt ? mark.nextTip : undefined;
+        const tip = [warm ? mark.frameTip : a.name === active && mark ? "cache cold" : "", nxt ? mark.nextTip : ""].filter(Boolean).join(". ") || undefined;
         return (
           <button
             key={a.name}
             className={`ua${a.name === active ? " on" : ""}${warm ? " warm" : ""}${nxt ? " nxt" : ""}`}
-            title={tip}
             aria-label={`${a.name} usage${a.name === active ? ", serving this conversation" : ""}${tip ? `, ${tip}` : ""}`}
             aria-current={a.name === active ? "true" : undefined}
             data-active={a.name === active ? "true" : "false"}
             data-warm={warm ? "true" : "false"}
             data-next={nxt ? "true" : "false"}
-            onPointerEnter={(e) => show(e.currentTarget, [a])}
+            onPointerEnter={(e) => show(e.currentTarget, [a], tip)}
             onPointerLeave={() => setTip(null)}
-            onFocus={(e) => show(e.currentTarget, [a])}
+            onFocus={(e) => show(e.currentTarget, [a], tip)}
             onBlur={() => setTip(null)}
           >
             <i className="adot" aria-hidden="true" />

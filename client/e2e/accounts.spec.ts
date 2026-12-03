@@ -30,7 +30,8 @@ test.describe("account indicator", () => {
     await start(page);
     const ciel = page.locator("#umeter .ua", { hasText: "Rom Ciel" });
     await expect(ciel).toHaveAttribute("data-warm", "true");
-    await expect(ciel).toHaveAttribute("title", /^cache warm on Rom Ciel, about \d min left$/);
+    await ciel.hover();
+    await expect(page.locator("#utipNote")).toHaveText(/^cache warm on Rom Ciel, about \d min left$/);
     await expect(page.locator("#umeter .ua[data-warm=true]")).toHaveCount(1);
     await page.screenshot({ path: "test-results/header-warm.png", clip: { x: 0, y: 0, width: 1440, height: 64 } });
   });
@@ -43,6 +44,8 @@ test.describe("account indicator", () => {
     for (let thread_id = 1; thread_id <= 20; thread_id++) await page.request.post("/dev/meta", { data: { thread_id, meta: { cache_warm: false } } });
     await expect(page.locator("#umeter .ua[data-warm=true]")).toHaveCount(0);
     await expect(page.locator("#umeter .ua[data-active=true]")).toHaveCount(1);
+    await page.locator("#umeter .ua[data-active=true]").hover();
+    await expect(page.locator("#utipNote")).toHaveText("cache cold");
     await page.screenshot({ path: "test-results/header-cold.png", clip: { x: 0, y: 0, width: 1440, height: 64 } });
   });
 
@@ -52,7 +55,8 @@ test.describe("account indicator", () => {
     await start(page);
     const rom = page.locator("#umeter .ua", { hasText: "Rom" }).filter({ hasNotText: "Rom Ciel" });
     await expect(rom).toHaveAttribute("data-next", "true");
-    await expect(rom).toHaveAttribute("title", "Rom Ciel is at its limit: next message goes to Rom, cache starts cold");
+    await rom.hover();
+    await expect(page.locator("#utipNote")).toHaveText("Rom Ciel is at its limit: next message goes to Rom, cache starts cold");
     await expect(page.locator("#umeter .ua[data-next=true]")).toHaveCount(1);
     await page.screenshot({ path: "test-results/header-next.png", clip: { x: 0, y: 0, width: 1440, height: 64 } });
   });

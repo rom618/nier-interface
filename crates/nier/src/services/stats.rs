@@ -65,6 +65,7 @@ pub struct StatsAccount {
     pub days: f64,
     pub counter: f64,
     pub outside: f64,
+    pub outside_other: f64,
     pub week_start_ms: i64,
     pub week_reset_ms: i64,
     pub month_used: f64,
@@ -365,12 +366,16 @@ pub async fn stats(state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAcco
         topics_out.sort_by(|x, y| y.points.partial_cmp(&x.points).unwrap_or(std::cmp::Ordering::Equal));
         let week = f(a, "/runningWindow/usedPct");
         let nier: f64 = topics_out.iter().map(|t| t.points).sum();
+        let outside = (week - nier).max(0.0);
+        let totals = state.aether.get(&format!("/api/agent/usage/totals?account={}&from={start}", label.replace(' ', "%20"))).await.ok();
+        let not_aether = totals.as_ref().and_then(|t| t.get("accounts")?.as_array()?.iter().find(|x| x.get("account").and_then(Value::as_str) == Some(label.as_str())).cloned()).map(|x| f(&x, "/outsideAether/points")).unwrap_or(0.0);
         out.push(StatsAccount {
             key: label.to_lowercase().replace(' ', "-"),
             label,
             days: f(a, "/month/days"),
             counter: week,
-            outside: (week - nier).max(0.0),
+            outside,
+            outside_other: not_aether.min(outside),
             week_start_ms: *start,
             week_reset_ms: f(a, "/runningWindow/resetAt") as i64,
             month_used: f(a, "/month/usedPoints"),

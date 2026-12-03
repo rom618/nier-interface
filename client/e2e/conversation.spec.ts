@@ -38,6 +38,28 @@ test.describe("conversation", () => {
     expect(atEnd).toBe(true);
   });
 
+  test("UC-nier-2: scrolling up a little stays put while new lines arrive, and the end follows again", async ({ page, isMobile }) => {
+    test.skip(isMobile, "mouse wheel");
+    await start(page);
+    for (let i = 0; i < 12; i++) await post(page, "/api/threads/9/messages", { text: `line ${i} ${"x".repeat(60)}` });
+    await openTopic(page, "camille");
+    await expect(page.locator(".msg.user .bubble").last()).toContainText("line 11");
+    const thread = page.locator("#thread");
+    const dist = () => thread.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+    await thread.hover();
+    await page.mouse.wheel(0, -60);
+    await expect.poll(dist).toBeGreaterThan(20);
+    await post(page, "/api/threads/9/messages", { text: "arrives while reading" });
+    await expect(page.locator(".msg.agent").last()).toContainText("Echo: arrives while reading");
+    await page.waitForTimeout(300);
+    expect(await dist()).toBeGreaterThan(20);
+    await page.mouse.wheel(0, 5000);
+    await expect.poll(dist).toBeLessThan(4);
+    await post(page, "/api/threads/9/messages", { text: "follows again" });
+    await expect(page.locator(".msg.agent").last()).toContainText("Echo: follows again");
+    await expect.poll(dist).toBeLessThan(4);
+  });
+
   test("UC-nier-6: a status button press shows in the topic list line", async ({ page }) => {
     await start(page);
     await page.locator("#swBtn").click();

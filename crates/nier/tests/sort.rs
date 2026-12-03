@@ -705,3 +705,37 @@ async fn a_sort_run_topic_takes_no_slot_and_is_archived_with_its_worker_stopped_
     let (_, slots) = env.call("GET", "/api/slots", None).await;
     assert!(!slots["slots"].as_array().unwrap().iter().any(|s| *s == json!(topic)));
 }
+
+#[tokio::test]
+async fn a_merged_topic_hands_its_slot_to_the_target_or_frees_it() {
+    let env = fixture().await;
+    let (_, thread) = start(&env).await;
+    let (_, topics) = env.call("GET", "/api/topics", None).await;
+    let (alpha, beta, gamma) = (topic_id(&topics, "alpha"), topic_id(&topics, "beta"), topic_id(&topics, "gamma"));
+    let mut slots = vec![Value::Null; 20];
+    slots[3] = json!(beta);
+    slots[5] = json!(alpha);
+    slots[8] = json!(gamma);
+    let (s, v) = env.call("PUT", "/api/slots", Some(json!({"slots": slots}))).await;
+    assert_eq!(s, 200, "{v}");
+    env.call("POST", "/api/slots/4/pin", Some(json!({"pinned": true}))).await;
+    press(&env, thread, "beta", "merge_into", Some("alpha"), "x").await.unwrap();
+    let (_, props) = env.call("GET", "/api/sort/proposals", None).await;
+    let id = props.as_array().unwrap().iter().find(|p| p["topic"] == "beta").unwrap()["id"].as_i64().unwrap();
+    let (s, v) = env.call("POST", &format!("/api/sort/proposals/{id}/accept"), None).await;
+    assert_eq!(s, 200, "{v}");
+    let (_, v) = env.call("GET", "/api/slots", None).await;
+    assert_eq!((v["slots"][3].clone(), v["pinned"][3].clone(), v["slots"][5].as_i64()), (Value::Null, json!(false), Some(alpha)), "{v}");
+    let mut slots = vec![Value::Null; 20];
+    slots[8] = json!(gamma);
+    env.call("PUT", "/api/slots", Some(json!({"slots": slots}))).await;
+    env.call("POST", "/api/slots/9/pin", Some(json!({"pinned": true}))).await;
+    press(&env, thread, "gamma", "merge_into", Some("alpha"), "x").await.unwrap();
+    let (_, props) = env.call("GET", "/api/sort/proposals?state=pending", None).await;
+    let id = props.as_array().unwrap().iter().find(|p| p["topic"] == "gamma").unwrap()["id"].as_i64().unwrap();
+    let (s, v) = env.call("POST", &format!("/api/sort/proposals/{id}/accept"), None).await;
+    assert_eq!(s, 200, "{v}");
+    let (_, v) = env.call("GET", "/api/slots", None).await;
+    assert_eq!((v["slots"][8].as_i64(), v["pinned"][8].clone()), (Some(alpha), json!(true)), "{v}");
+    assert_eq!(v["slots"].as_array().unwrap().iter().filter(|t| t.as_i64() == Some(alpha)).count(), 1);
+}

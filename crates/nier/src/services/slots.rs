@@ -95,3 +95,9 @@ pub async fn release(state: &AppState, topic_id: i64) -> ServiceResult<()> {
     publish(state).await?;
     Ok(())
 }
+
+pub async fn hand_over(state: &AppState, from: i64, to: i64) -> ServiceResult<()> {
+    q::hand_over(&state.pool, from, to).await?;
+    publish(state).await?;
+    Ok(())
+}

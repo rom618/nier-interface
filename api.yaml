@@ -4487,6 +4487,7 @@ components:
       - days
       - counter
       - outside
+      - outside_other
       - week_start_ms
       - week_reset_ms
       - month_used
@@ -4515,6 +4516,9 @@ components:
           type: number
           format: double
         outside:
+          type: number
+          format: double
+        outside_other:
           type: number
           format: double
         price_eur:

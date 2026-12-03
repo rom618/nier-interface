@@ -53,6 +53,8 @@ export function Stats() {
   const m = statsMath(a);
   const c = scaleVar(a.counter);
   const outsideC = `color-mix(in srgb,${c} 45%,var(--track))`;
+  const otherC = `color-mix(in srgb,${c} 20%,var(--track))`;
+  const cc = Math.max(0, a.outside - a.outside_other);
   const max = a.topics.length ? a.topics[0].points : 1;
 
   return (
@@ -73,16 +75,20 @@ export function Stats() {
             <b>{Math.round(a.counter)}%</b>
             <span>of this week's limit used{a.week_reset_ms > 0 && `, resets ${resetText(a.week_reset_ms)}`}</span>
           </div>
-          <div className="track" role="img" aria-label={`Nier ${m.nierPts.toFixed(1)} points, outside Nier ${a.outside.toFixed(1)} points`}>
+          <div className="track" role="img" aria-label={`Nier ${m.nierPts.toFixed(1)} points, other agent sessions ${cc.toFixed(1)} points, not Claude Code ${a.outside_other.toFixed(1)} points`}>
             <i style={{ width: `${m.nierPts}%`, background: c }} />
-            <i style={{ width: `${a.outside}%`, background: outsideC }} />
+            <i style={{ width: `${cc}%`, background: outsideC }} />
+            <i style={{ width: `${a.outside_other}%`, background: otherC }} />
           </div>
           <div className="legend">
             <span style={{ "--c": c } as React.CSSProperties}>
               Nier {m.nierPts.toFixed(1)} pts, {m.eur(m.nierPts)} EUR
             </span>
             <span style={{ "--c": outsideC } as React.CSSProperties}>
-              Outside Nier {a.outside.toFixed(1)} pts, {m.eur(a.outside)} EUR
+              Claude Code outside Nier {cc.toFixed(1)} pts, {m.eur(cc)} EUR
+            </span>
+            <span style={{ "--c": otherC } as React.CSSProperties}>
+              Not Claude Code {a.outside_other.toFixed(1)} pts, {m.eur(a.outside_other)} EUR
             </span>
           </div>
         </div>
@@ -113,11 +119,18 @@ export function Stats() {
               <span className="eur wm">{m.eur(t.warm_points)}</span>
             </div>
           ))}
-          <div className="srow outside">
-            <span className="nm" title="Terminal Claude Code, other apps, and anything Nier could not tie to a topic">Outside Nier</span>
+          <div className="srow outside" id="outsideCc">
+            <span className="nm" title="Claude Code and other agents through aether that no topic holds: terminal sessions, pi, scripts">Claude Code outside Nier</span>
             <span />
-            <span className="num">{a.outside.toFixed(1)}</span>
-            <span className="eur">{m.eur(a.outside)}</span>
+            <span className="num">{cc.toFixed(1)}</span>
+            <span className="eur">{m.eur(cc)}</span>
+            <span className="wm" />
+          </div>
+          <div className="srow outside" id="outsideOther">
+            <span className="nm" title="Use that did not pass through aether: claude.ai, the phone and desktop apps">Not Claude Code</span>
+            <span />
+            <span className="num">{a.outside_other.toFixed(1)}</span>
+            <span className="eur">{m.eur(a.outside_other)}</span>
             <span className="wm" />
           </div>
           <div className="srow total">

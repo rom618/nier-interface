@@ -76,6 +76,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
   const topicId = useStore(currentTopicId);
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const lastTop = useRef(0);
   const lastThread = useRef<number | null>(null);
 
   useLayoutEffect(() => {
@@ -85,23 +86,35 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
       const saved = savedScroll.get(thread);
       el.scrollTop = saved ?? el.scrollHeight;
       lastThread.current = thread;
-      stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+      stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      lastTop.current = el.scrollTop;
       return;
     }
-    if (stick.current || el.scrollHeight - el.scrollTop - el.clientHeight < 140) el.scrollTop = el.scrollHeight;
+    if (stick.current) el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
   });
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     const on = () => {
-      stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+      const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (dist < 40) stick.current = true;
+      else if (el.scrollTop < lastTop.current - 1) stick.current = false;
+      lastTop.current = el.scrollTop;
       if (lastThread.current === null) return;
       if (stick.current) savedScroll.delete(lastThread.current);
       else savedScroll.set(lastThread.current, el.scrollTop);
     };
+    const up = (e: WheelEvent) => {
+      if (e.deltaY < 0 && el.scrollHeight > el.clientHeight) stick.current = false;
+    };
     el.addEventListener("scroll", on);
-    return () => el.removeEventListener("scroll", on);
+    el.addEventListener("wheel", up, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", on);
+      el.removeEventListener("wheel", up);
+    };
   }, []);
 
   return (

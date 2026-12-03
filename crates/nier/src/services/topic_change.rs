@@ -353,6 +353,7 @@ async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id:
         sq::move_threads(&state.pool, topic.id, area.id).await?;
         let root = before.threads.iter().filter(|t| t.depth == 0).map(|t| t.id).min();
         tq::set_moved_to(&state.pool, topic.id, root).await?;
+        crate::services::slots::hand_over(state, topic.id, area.id).await?;
         topics::set_topic_archived(state, topic.id, true).await?;
         ServiceResult::Ok(())
     }
@@ -397,6 +398,7 @@ async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id
         sq::merge_threads(&state.pool, &from_ids, into_thread, into.id).await?;
         sq::move_items(&state.pool, topic.id, into.id).await?;
         tq::set_moved_to(&state.pool, topic.id, Some(into_thread)).await?;
+        crate::services::slots::hand_over(state, topic.id, into.id).await?;
         topics::set_topic_archived(state, topic.id, true).await?;
         ServiceResult::Ok(())
     }
