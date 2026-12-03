@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type RewindTarget, rewindTargets, userMessages } from "../logic/events";
 import { rewindTo, setModal } from "../store/actions";
 import { useCurrentEvents } from "../store/selectors";
+import { useStore } from "../store/store";
 
 import { Btn, Modal } from "./Primitives";
 
@@ -52,6 +53,7 @@ export function HistorySearch() {
 export function Rewind() {
   const events = useCurrentEvents();
   const targets = rewindTargets(events);
+  const start = useStore((s) => s.rewindPick);
   const [pick, setPick] = useState<{ target: RewindTarget; hidden: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const choose = async (target: RewindTarget) => {
@@ -60,6 +62,10 @@ export function Rewind() {
     setBusy(false);
     if (out) setPick({ target, hidden: out.hidden });
   };
+  useEffect(() => {
+    const t = start === null ? undefined : targets.find((x) => x.id === start);
+    if (t) void choose(t);
+  }, [start]);
   const restore = async () => {
     if (!pick) return;
     setBusy(true);

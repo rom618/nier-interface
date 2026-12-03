@@ -840,7 +840,15 @@ export function setFind(find: boolean) {
 }
 
 export function setModal(modal: Modal, needs = false) {
-  set({ modal, switcherNeeds: needs, assignSlot: null });
+  set({ modal, switcherNeeds: needs, assignSlot: null, rewindPick: null });
+}
+
+export function openRewindAt(eventId: number) {
+  set({ modal: "rewind", switcherNeeds: false, assignSlot: null, rewindPick: eventId });
+}
+
+export function fillComposer(text: string) {
+  window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: text }));
 }
 
 export function openTriage() {

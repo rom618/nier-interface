@@ -69,8 +69,23 @@ export function Composer() {
       setValue(text);
       if (text) setTimeout(() => ta.current?.focus(), 0);
     };
+    const onQuote = (e: Event) => {
+      const q = (e as CustomEvent<string>).detail;
+      const cur = valueRef.current;
+      setValue(cur.trim() ? `${cur.replace(/\s+$/, "")}\n\n${q}` : q);
+      setTimeout(() => {
+        const el = ta.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }, 0);
+    };
     window.addEventListener("nier-fill-composer", on);
-    return () => window.removeEventListener("nier-fill-composer", on);
+    window.addEventListener("nier-quote-composer", onQuote);
+    return () => {
+      window.removeEventListener("nier-fill-composer", on);
+      window.removeEventListener("nier-quote-composer", onQuote);
+    };
   }, [threadId]);
 
   useLayoutEffect(() => {

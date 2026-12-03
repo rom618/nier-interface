@@ -3,6 +3,7 @@ import { type Block, type ToolLine } from "../logic/events";
 import { editFailed, retrySend } from "../store/actions";
 import { useStore } from "../store/store";
 import { Md } from "./Md";
+import { MsgMenu } from "./MsgMenu";
 
 function ToolRow({ line, open, onToggle, detail }: { line: ToolLine; open: boolean; onToggle: () => void; detail: boolean }) {
   const r = line.result;
@@ -97,9 +98,23 @@ export function Blocks({
   waiting?: Set<string>;
   threadId?: number;
 }) {
+  const nextUser: (number | null)[] = [];
+  let after: number | null = null;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    nextUser[i] = after;
+    const b = blocks[i];
+    if (b.type === "user" && b.id > 0 && !b.shell && b.delivery !== "failed") after = b.id;
+  }
+  const menus = threadId !== undefined;
+  const [sel, setSel] = useState<string | null>(null);
+  const pick = (key: string) => (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest("a,button,summary,input,textarea")) return;
+    setSel((cur) => (cur === key ? null : key));
+  };
+  const selCls = (key: string) => (menus && sel === key ? " sel" : "");
   return (
     <>
-      {blocks.map((b) => {
+      {blocks.map((b, bi) => {
         switch (b.type) {
           case "day":
             return (
@@ -109,8 +124,11 @@ export function Blocks({
             );
           case "user":
             return (
-              <div className="msg user" key={b.key} data-seq={b.seq}>
-                <div className={`bubble${b.shell ? " sh" : ""}`}>{b.shell ? `! ${b.text}` : b.text}</div>
+              <div className={`msg user${selCls(b.key)}`} key={b.key} data-seq={b.seq} onClick={menus ? pick(b.key) : undefined}>
+                <div className="urow">
+                  {menus && <MsgMenu text={b.text} user={!b.shell} rewindId={b.id > 0 && !b.shell && b.delivery !== "failed" ? b.id : null} />}
+                  <div className={`bubble${b.shell ? " sh" : ""}`}>{b.shell ? `! ${b.text}` : b.text}</div>
+                </div>
                 {b.delivery === "failed" ? (
                   <div className="stamp failed" role="alert">
                     <span>not sent: {b.error || "unknown error"}</span>
@@ -130,7 +148,14 @@ export function Blocks({
             );
           case "agent":
             return (
-              <div className="msg agent" key={b.key}>
+              <div className={`msg agent${selCls(b.key)}`} key={b.key} onClick={menus ? pick(b.key) : undefined}>
+                {menus && (
+                  <MsgMenu
+                    text={b.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n")}
+                    user={false}
+                    rewindId={nextUser[bi]}
+                  />
+                )}
                 {b.parts.map((p, i) =>
                   p.kind === "text" ? <Md key={i} source={p.text} /> : <ToolsBlock key={i} tools={p.tools} detail={detail} />,
                 )}

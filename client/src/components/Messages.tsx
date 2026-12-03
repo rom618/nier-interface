@@ -67,6 +67,8 @@ export function BackgroundLine() {
   );
 }
 
+const savedScroll = new Map<number, number>();
+
 export function Messages({ thread, events, activity, now }: { thread: number; events: ConversationEvent[]; activity: Activity | null; now: number }) {
   const blocks = useMemo(() => groupEvents(events, Date.now()), [events]);
   const waiting = useMemo(() => waitingKeys(blocks, activity?.running ? activity.queued : 0), [blocks, activity?.running, activity?.queued]);
@@ -80,9 +82,10 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
     const el = ref.current;
     if (!el) return;
     if (lastThread.current !== thread && events.length) {
-      el.scrollTop = el.scrollHeight;
+      const saved = savedScroll.get(thread);
+      el.scrollTop = saved ?? el.scrollHeight;
       lastThread.current = thread;
-      stick.current = true;
+      stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
       return;
     }
     if (stick.current || el.scrollHeight - el.scrollTop - el.clientHeight < 140) el.scrollTop = el.scrollHeight;
@@ -93,6 +96,9 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
     if (!el) return;
     const on = () => {
       stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+      if (lastThread.current === null) return;
+      if (stick.current) savedScroll.delete(lastThread.current);
+      else savedScroll.set(lastThread.current, el.scrollTop);
     };
     el.addEventListener("scroll", on);
     return () => el.removeEventListener("scroll", on);
