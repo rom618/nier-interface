@@ -111,6 +111,7 @@ export interface State {
   view: "chat" | "stats" | "sort" | "reader" | "settings";
   reader: ReaderState;
   modal: Modal;
+  lightbox: { topic: number; paths: string[]; index: number } | null;
   rewindPick: number | null;
   side: { thread: number; question: string; answer?: string; error?: string } | null;
   switcherNeeds: boolean;
@@ -175,6 +176,7 @@ const initial: State = {
   view: "chat",
   reader: initialReader,
   modal: null,
+  lightbox: null,
   rewindPick: null,
   side: null,
   switcherNeeds: false,

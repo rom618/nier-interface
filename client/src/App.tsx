@@ -6,6 +6,7 @@ import { SlotBar } from "./components/SlotBar";
 import { MetaMenu } from "./components/MetaMenu";
 import { MoveSheet } from "./components/MoveSheet";
 import { Settings } from "./components/Settings";
+import { Lightbox } from "./components/Images";
 import { Reader } from "./components/Reader";
 import { PermPanel } from "./components/PermPanel";
 import { SideAnswer } from "./components/SideAnswer";
@@ -60,6 +61,7 @@ export function App() {
       </main>
       {mobile && <SlotBar />}
       {modal === "switcher" && <Switcher />}
+      <Lightbox />
       {modal === "help" && <Help />}
       {modal === "triage" && <Triage />}
       {modal === "history" && <HistorySearch />}

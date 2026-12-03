@@ -4,6 +4,9 @@ import { editFailed, retrySend } from "../store/actions";
 import { useStore } from "../store/store";
 import { Md } from "./Md";
 import { MsgMenu } from "./MsgMenu";
+import { ImageStrip } from "./Images";
+import { imagePaths } from "../logic/images";
+import { findThread } from "../logic/threads";
 
 function ToolRow({ line, open, onToggle, detail }: { line: ToolLine; open: boolean; onToggle: () => void; detail: boolean }) {
   const r = line.result;
@@ -106,6 +109,8 @@ export function Blocks({
     if (b.type === "user" && b.id > 0 && !b.shell && b.delivery !== "failed") after = b.id;
   }
   const menus = threadId !== undefined;
+  const topic = useStore((s) => (s.current === null ? null : (findThread(s.topics, s.current)?.topic.id ?? null)));
+  const folder = useStore((s) => (s.current === null ? null : (findThread(s.topics, s.current)?.topic.folder ?? null)));
   const [sel, setSel] = useState<string | null>(null);
   const pick = (key: string) => (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest("a,button,summary,input,textarea")) return;
@@ -129,6 +134,7 @@ export function Blocks({
                   {menus && <MsgMenu text={b.text} user={!b.shell} rewindId={b.id > 0 && !b.shell && b.delivery !== "failed" ? b.id : null} />}
                   <div className={`bubble${b.shell ? " sh" : ""}`}>{b.shell ? `! ${b.text}` : b.text}</div>
                 </div>
+                {!b.shell && <ImageStrip topic={topic} paths={imagePaths(b.text, folder)} />}
                 {b.delivery === "failed" ? (
                   <div className="stamp failed" role="alert">
                     <span>not sent: {b.error || "unknown error"}</span>
@@ -159,6 +165,7 @@ export function Blocks({
                 {b.parts.map((p, i) =>
                   p.kind === "text" ? <Md key={i} source={p.text} /> : <ToolsBlock key={i} tools={p.tools} detail={detail} />,
                 )}
+                <ImageStrip topic={topic} paths={imagePaths(b.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n"), folder)} />
               </div>
             );
           case "chip":
