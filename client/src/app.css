@@ -802,3 +802,13 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
   .rhead .seg{order:3;width:100%}
   .rhead .seg button{flex:1}
 }
+.seth{margin:var(--space-6) 0 var(--space-2);font-size:var(--text-s);font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em}
+.seth:first-of-type{margin-top:0}
+.setrow{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4);padding:var(--space-3) 0;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.setl{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 220px}
+.setl span{font-size:var(--text-s);color:var(--text-muted)}
+.setc{flex:none}
+.setv{color:var(--text-muted);font-size:var(--text-s)}
+:root[data-glass],:root[data-glass] body{background:transparent}
+:root[data-glass] .app{background:color-mix(in srgb,var(--bg) var(--glass-bg),transparent)}
+:root[data-glass] .convo,:root[data-glass] .rpanel{background:color-mix(in srgb,var(--surface) var(--glass-surface),transparent)}

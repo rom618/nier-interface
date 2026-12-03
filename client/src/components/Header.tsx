@@ -1,9 +1,9 @@
 import { accountMark } from "../logic/accounts";
-import { setModal, setTheme, showStats } from "../store/actions";
+import { showSettings, showStats } from "../store/actions";
 import { toggleReader } from "../store/reader";
 import { useStore } from "../store/store";
-import { IconCheck, IconGear, IconStats } from "./Icon";
-import { IconBtn, MenuWrap, useMobile, useNow } from "./Primitives";
+import { IconGear, IconStats } from "./Icon";
+import { IconBtn, useMobile, useNow } from "./Primitives";
 import { SlotBar } from "./SlotBar";
 import { UsageMeter } from "./UsageMeter";
 
@@ -16,7 +16,6 @@ export function Header() {
   const worker = useStore((s) => (s.current === null ? undefined : s.workers[s.current]));
   const now = useNow(30000);
   const mark = accountMark(current, route, meta, worker, now);
-  const theme = useStore((s) => s.theme);
   const mobile = useMobile();
   return (
     <header className="top" id="top">
@@ -28,35 +27,9 @@ export function Header() {
       <IconBtn id="statsBtn" aria-label="Stats" aria-pressed={view === "stats"} onClick={() => showStats(view !== "stats")}>
         <IconStats />
       </IconBtn>
-      <MenuWrap
-        trigger={({ open, toggle }) => (
-          <IconBtn id="gear" aria-label="Settings" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
-            <IconGear />
-          </IconBtn>
-        )}
-      >
-        {(close) => (
-          <>
-            <button
-              role="menuitem"
-              id="helpBtn"
-              onClick={() => {
-                close();
-                setModal("help");
-              }}
-            >
-              Shortcuts
-            </button>
-            <span className="mh">Theme</span>
-            {(["light", "auto", "dark"] as const).map((t) => (
-              <button key={t} role="menuitemradio" aria-pressed={theme === t} data-theme-set={t} onClick={() => setTheme(t)}>
-                {t[0].toUpperCase() + t.slice(1)}
-                <IconCheck className="ck" />
-              </button>
-            ))}
-          </>
-        )}
-      </MenuWrap>
+      <IconBtn id="gear" aria-label="Settings" aria-pressed={view === "settings"} onClick={() => showSettings(view !== "settings")}>
+        <IconGear />
+      </IconBtn>
     </header>
   );
 }

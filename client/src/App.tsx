@@ -5,6 +5,7 @@ import { Help } from "./components/Help";
 import { SlotBar } from "./components/SlotBar";
 import { MetaMenu } from "./components/MetaMenu";
 import { MoveSheet } from "./components/MoveSheet";
+import { Settings } from "./components/Settings";
 import { Reader } from "./components/Reader";
 import { PermPanel } from "./components/PermPanel";
 import { SideAnswer } from "./components/SideAnswer";
@@ -55,7 +56,7 @@ export function App() {
         </div>
       )}
       <main>
-        {view === "chat" ? <ChatScreen /> : view === "stats" ? <Stats /> : view === "reader" ? <Reader /> : <Sort />}
+        {view === "chat" ? <ChatScreen /> : view === "stats" ? <Stats /> : view === "reader" ? <Reader /> : view === "settings" ? <Settings /> : <Sort />}
       </main>
       {mobile && <SlotBar />}
       {modal === "switcher" && <Switcher />}

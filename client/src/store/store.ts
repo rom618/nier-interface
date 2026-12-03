@@ -1,3 +1,4 @@
+import { DEFAULT_PREFS, type Prefs } from "../logic/prefs";
 import { useSyncExternalStore } from "react";
 import type {
   Activity,
@@ -107,7 +108,7 @@ export interface State {
   picks: Picks;
   forms: Record<number, FormState>;
   triage: TriageState | null;
-  view: "chat" | "stats" | "sort" | "reader";
+  view: "chat" | "stats" | "sort" | "reader" | "settings";
   reader: ReaderState;
   modal: Modal;
   rewindPick: number | null;
@@ -125,6 +126,7 @@ export interface State {
   find: boolean;
   alt: boolean;
   theme: ThemeChoice;
+  prefs: Prefs;
   newItemId: number | null;
   railCur: number | null;
   openItemId: number | null;
@@ -188,6 +190,7 @@ const initial: State = {
   find: false,
   alt: false,
   theme: "auto",
+  prefs: { ...DEFAULT_PREFS },
   newItemId: null,
   railCur: null,
   openItemId: null,

@@ -1,3 +1,4 @@
+import { GLASS, TEXT_PX, parsePrefs, type Prefs } from "../logic/prefs";
 import { accountsFromRows, routesFromRows } from "../logic/accounts";
 import * as api from "../api/client";
 import { adaptEvent } from "../api/adapt";
@@ -905,6 +906,35 @@ export function setTheme(t: ThemeChoice) {
 
 export function loadTheme() {
   setTheme((loadLocal("nier-theme") as ThemeChoice) || "auto");
+  const prefs = parsePrefs(loadLocal("nier-prefs"));
+  applyPrefs(prefs);
+  set({ prefs, detail: prefs.detailOpen });
+}
+
+function applyPrefs(p: Prefs) {
+  const root = document.documentElement;
+  const g = GLASS[p.glass];
+  if (g) {
+    root.setAttribute("data-glass", p.glass);
+    root.style.setProperty("--glass-bg", `${g.bg}%`);
+    root.style.setProperty("--glass-surface", `${g.surface}%`);
+  } else {
+    root.removeAttribute("data-glass");
+    root.style.removeProperty("--glass-bg");
+    root.style.removeProperty("--glass-surface");
+  }
+  root.style.fontSize = `${TEXT_PX[p.textSize]}px`;
+}
+
+export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
+  const prefs = { ...getState().prefs, [key]: value };
+  set(key === "detailOpen" ? { prefs, detail: value as boolean } : { prefs });
+  applyPrefs(prefs);
+  saveLocal("nier-prefs", JSON.stringify(prefs));
+}
+
+export function showSettings(on: boolean) {
+  set({ view: on ? "settings" : "chat", modal: null });
 }
 
 export function toggleDetail() {
