@@ -720,7 +720,8 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .diffb .dl.add{color:var(--diff-add);background:color-mix(in srgb,var(--diff-add) 12%,transparent)}
 .diffb .dl.del{color:var(--diff-del);background:color-mix(in srgb,var(--diff-del) 12%,transparent)}
 .diffb .dm{display:inline-block;width:1.5ch;user-select:none}
-.opt.chat{border-style:dashed}
+.opt.chat{border-style:dashed;padding-top:var(--space-2);padding-bottom:var(--space-2);flex-shrink:0}
+.prompt>*,.opts>*{flex-shrink:0}
 .permc{display:flex;flex-direction:column;gap:var(--space-2)}
 .btwbox{padding:var(--space-5);display:flex;flex-direction:column;gap:var(--space-3);overflow:auto}
 .btwq{color:var(--text-muted);font-size:var(--text-s)}

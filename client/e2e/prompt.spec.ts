@@ -210,6 +210,17 @@ const FORM = {
 };
 
 test.describe("ask forms", () => {
+  test("UC-ask-2: with long options the panel scrolls and Chat about this keeps its full height", async ({ page }) => {
+    await page.setViewportSize({ width: 1700, height: 700 });
+    await start(page);
+    const long = "kuro sessions answer messages from mikaela and send results back, but never start a conversation themselves. Seamless for the usual use.";
+    await addPermission(page, { ...FORM, questions: [{ question: "Which way?", header: "Way", options: [1, 2, 3, 4].map((n) => ({ label: `Option ${n}`, description: long })) }] });
+    const chat = page.getByRole("button", { name: /Chat about this/ });
+    await chat.scrollIntoViewIfNeeded();
+    expect(await chat.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    expect(await page.locator("#prompt").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  });
+
   test("UC-ask-2: Chat about this denies the form with the message and focuses the box", async ({ page }) => {
     await start(page);
     await addPermission(page, FORM);
