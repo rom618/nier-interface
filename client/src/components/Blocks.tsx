@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { type Block, type ToolLine } from "../logic/events";
 import { editFailed, retrySend } from "../store/actions";
-import { useStore } from "../store/store";
+import { set, useStore } from "../store/store";
 import { Md } from "./Md";
 import { MsgMenu } from "./MsgMenu";
 import { ImageStrip } from "./Images";
-import { imagePaths } from "../logic/images";
+import { imagePaths, splitImages } from "../logic/images";
 import { findThread } from "../logic/threads";
 
 function ToolRow({ line, open, onToggle, detail }: { line: ToolLine; open: boolean; onToggle: () => void; detail: boolean }) {
@@ -132,7 +132,27 @@ export function Blocks({
               <div className={`msg user${selCls(b.key)}`} key={b.key} data-seq={b.seq} onClick={menus ? pick(b.key) : undefined}>
                 <div className="urow">
                   {menus && <MsgMenu text={b.text} user={!b.shell} rewindId={b.id > 0 && !b.shell && b.delivery !== "failed" ? b.id : null} />}
-                  <div className={`bubble${b.shell ? " sh" : ""}`}>{b.shell ? `! ${b.text}` : b.text}</div>
+                  <div className={`bubble${b.shell ? " sh" : ""}`}>
+                    {b.shell
+                      ? `! ${b.text}`
+                      : splitImages(b.text, folder).map((p, i) =>
+                          p.kind === "text" ? (
+                            p.text
+                          ) : (
+                            <button
+                              key={i}
+                              className="imgchip"
+                              title={p.path}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (topic !== null) set({ lightbox: { topic, paths: imagePaths(b.text, folder), index: p.index } });
+                              }}
+                            >
+                              Image {p.index + 1}
+                            </button>
+                          ),
+                        )}
+                  </div>
                 </div>
                 {!b.shell && <ImageStrip topic={topic} paths={imagePaths(b.text, folder)} />}
                 {b.delivery === "failed" ? (

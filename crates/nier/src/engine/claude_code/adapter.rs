@@ -100,6 +100,10 @@ pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, m
     command
 }
 
+pub(crate) fn no_line_continuation(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.trim_end_matches([' ', '\t']).ends_with('\\') { std::borrow::Cow::Owned(format!("{} ", text.trim_end_matches([' ', '\t']))) } else { std::borrow::Cow::Borrowed(text) }
+}
+
 fn entry_names(dir: &Path) -> HashSet<String> {
     std::fs::read_dir(dir).map(|rd| rd.filter_map(|e| e.ok()).filter_map(|e| e.file_name().to_str().map(str::to_string)).collect()).unwrap_or_default()
 }
@@ -164,6 +168,7 @@ impl ClaudeCodeEngine {
 
     async fn paste(&self, name: &str, text: &str) -> EngineResult<()> {
         let buffer = format!("{name}-in");
+        let text = no_line_continuation(text);
         let loaded = self.tmux(tmux::load_buffer(&buffer), Some(text.as_bytes().to_vec())).await?;
         if !loaded.success {
             return Err(EngineError::Failed("tmux load-buffer failed".into()));
@@ -347,6 +352,14 @@ mod tests {
 
     fn cfg() -> AdapterConfig {
         AdapterConfig::new("claude".into(), "/p".into(), "/n".into(), "/s".into())
+    }
+
+    #[test]
+    fn a_trailing_backslash_is_not_sent_as_a_line_continuation() {
+        assert_eq!(super::no_line_continuation("its blurry\\"), "its blurry\\ ");
+        assert_eq!(super::no_line_continuation("its blurry\\  "), "its blurry\\ ");
+        assert_eq!(super::no_line_continuation("a\\b"), "a\\b");
+        assert_eq!(super::no_line_continuation("plain"), "plain");
     }
 
     #[test]

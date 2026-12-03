@@ -5,9 +5,10 @@ export interface Prefs {
   glass: Glass;
   textSize: TextSize;
   detailOpen: boolean;
+  blur: boolean;
 }
 
-export const DEFAULT_PREFS: Prefs = { glass: "off", textSize: "default", detailOpen: false };
+export const DEFAULT_PREFS: Prefs = { glass: "off", textSize: "default", detailOpen: false, blur: true };
 
 export const GLASS: Record<Glass, { bg: number; surface: number } | null> = {
   off: null,
@@ -25,6 +26,7 @@ export function parsePrefs(raw: string | null): Prefs {
       glass: v.glass && v.glass in GLASS ? v.glass : DEFAULT_PREFS.glass,
       textSize: v.textSize && v.textSize in TEXT_PX ? v.textSize : DEFAULT_PREFS.textSize,
       detailOpen: typeof v.detailOpen === "boolean" ? v.detailOpen : DEFAULT_PREFS.detailOpen,
+      blur: typeof v.blur === "boolean" ? v.blur : DEFAULT_PREFS.blur,
     };
   } catch {
     return { ...DEFAULT_PREFS };

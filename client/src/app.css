@@ -838,3 +838,5 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .slot .sx{display:none;position:absolute;right:0;top:50%;transform:translateY(-50%);width:18px;height:18px;border-radius:50%;align-items:center;justify-content:center;font-size:13px;line-height:1;color:var(--text-muted);background:var(--surface-2)}
 .slot .sx:hover{color:var(--text);background:var(--border)}
 @media (hover:hover){.slot:hover .sx{display:inline-flex}.slot:hover .ind{visibility:hidden}}
+.imgchip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:999px;padding:0 var(--space-2);margin:0 2px;font:inherit;font-size:var(--text-s);line-height:1.6;cursor:zoom-in;vertical-align:baseline}
+.imgchip:hover{border-color:var(--text-muted)}

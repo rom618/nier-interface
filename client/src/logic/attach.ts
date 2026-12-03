@@ -35,3 +35,42 @@ export function insertAt(value: string, pos: number, text: string): { value: str
   const added = `${lead}${text} `;
   return { value: before + added + after, caret: before.length + added.length };
 }
+
+export type ImageLabels = Record<string, string>;
+
+const LABEL = /\[Image #(\d+)\]/g;
+
+export function isImageName(name: string): boolean {
+  return /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i.test(name);
+}
+
+export function nextLabel(value: string, labels: ImageLabels): string {
+  let n = 0;
+  for (const m of value.matchAll(LABEL)) n = Math.max(n, Number(m[1]));
+  for (const k of Object.keys(labels)) {
+    const m = /#(\d+)/.exec(k);
+    if (m && value.includes(k)) n = Math.max(n, Number(m[1]));
+  }
+  return `[Image #${n + 1}]`;
+}
+
+export function mentionWithLabels(names: string[], value: string, labels: ImageLabels): { text: string; labels: ImageLabels } {
+  const out: string[] = [];
+  const next = { ...labels };
+  let cur = value;
+  for (const n of names) {
+    if (!isImageName(n)) {
+      out.push(`@in/${n}`);
+      continue;
+    }
+    const label = nextLabel(cur, next);
+    next[label] = `in/${n}`;
+    out.push(label);
+    cur += ` ${label}`;
+  }
+  return { text: out.join(" "), labels: next };
+}
+
+export function expandLabels(text: string, labels: ImageLabels): string {
+  return text.replace(LABEL, (all) => (labels[all] ? `@${labels[all]}` : all));
+}

@@ -3,6 +3,26 @@ import { topicPath } from "./markdown";
 
 const CANDIDATE = /@?(?:\/[\w.@+-]+)*[\w.@+-]*\/[\w.@+-]+\.(?:png|jpe?g|gif|webp|svg|bmp|avif)\b/gi;
 
+export type TextPart = { kind: "text"; text: string } | { kind: "image"; index: number; path: string };
+
+export function splitImages(text: string, folder: string | null): TextPart[] {
+  const paths = imagePaths(text, folder);
+  if (!paths.length) return [{ kind: "text", text }];
+  const out: TextPart[] = [];
+  let last = 0;
+  for (const m of text.matchAll(CANDIDATE)) {
+    const raw = m[0].startsWith("@") ? m[0].slice(1) : m[0];
+    const p = topicPath(raw, folder);
+    const index = p ? paths.indexOf(p) : -1;
+    if (index < 0) continue;
+    if (m.index! > last) out.push({ kind: "text", text: text.slice(last, m.index) });
+    out.push({ kind: "image", index, path: p! });
+    last = m.index! + m[0].length;
+  }
+  if (last < text.length) out.push({ kind: "text", text: text.slice(last) });
+  return out;
+}
+
 export function imagePaths(text: string, folder: string | null): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(CANDIDATE)) {

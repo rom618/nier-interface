@@ -72,6 +72,19 @@ export function Settings() {
             onPick={(v) => setPref("glass", v)}
           />
         </Row>
+        {desktop && prefs.glass !== "off" && (
+          <Row title="Blur behind" hint="Frosted or clear view of what is behind the window">
+            <Seg
+              id="setBlur"
+              value={prefs.blur ? "on" : "off"}
+              options={[
+                ["on", "Frosted"],
+                ["off", "Clear"],
+              ]}
+              onPick={(v) => setPref("blur", v === "on")}
+            />
+          </Row>
+        )}
         <Row title="Text size">
           <Seg<TextSize>
             id="setText"

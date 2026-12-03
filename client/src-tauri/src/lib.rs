@@ -52,6 +52,23 @@ fn client_token() -> Result<String, String> {
     read_token(&token_path()?)
 }
 
+fn blur_dispatch(blur: bool) -> String {
+    format!("hl.dsp.window.set_prop({{ prop = \"no_blur\", value = \"{}\", window = \"class:^(nier-client)$\" }})", if blur { 0 } else { 1 })
+}
+
+#[tauri::command]
+fn set_window_blur(blur: bool) -> Result<bool, String> {
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+        return Ok(false);
+    }
+    let out = std::process::Command::new("hyprctl").args(["dispatch", &blur_dispatch(blur)]).output().map_err(|e| format!("hyprctl: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() || !text.trim().starts_with("ok") {
+        return Err(format!("hyprctl: {}", text.trim()));
+    }
+    Ok(true)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -64,14 +81,20 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![client_token, client_http])
+        .invoke_handler(tauri::generate_handler![client_token, client_http, set_window_blur])
         .run(tauri::generate_context!())
         .expect("error while running the nier client");
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{read_token, resolve_http};
+    use super::{blur_dispatch, read_token, resolve_http};
+
+    #[test]
+    fn blur_dispatch_names_the_nier_window_and_inverts_no_blur() {
+        assert_eq!(blur_dispatch(false), r#"hl.dsp.window.set_prop({ prop = "no_blur", value = "1", window = "class:^(nier-client)$" })"#);
+        assert!(blur_dispatch(true).contains(r#"value = "0""#));
+    }
 
     #[test]
     fn reads_and_trims_the_token_file() {

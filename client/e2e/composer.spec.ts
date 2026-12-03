@@ -91,7 +91,13 @@ test.describe("composer", () => {
       el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
     });
     await put;
-    await expect(box).toHaveValue(/^look at this @in\/pasted-\d{8}-\d{6}\.png $/);
+    await expect(box).toHaveValue("look at this [Image #1] ");
+    const sent = page.waitForRequest((r) => r.method() === "POST" && /\/messages$/.test(r.url()));
+    await page.keyboard.press("Enter");
+    expect((await sent).postDataJSON().text).toMatch(/^look at this @in\/pasted-\d{8}-\d{6}\.png$/);
+    const bubble = page.locator(".msg.user .bubble").last();
+    await expect(bubble.locator(".imgchip")).toHaveText("Image 1");
+    await expect(bubble).not.toContainText("pasted-");
   });
 
   test("UC-attach-1: the paperclip picks files, uploads them to the topic and mentions them", async ({ page }) => {

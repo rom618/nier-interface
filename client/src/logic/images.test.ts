@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitView, imagePaths, zoomAt } from "./images";
+import { fitView, imagePaths, splitImages, zoomAt } from "./images";
 
 describe("imagePaths", () => {
   it("finds topic images in a message, with or without @ and the folder prefix", () => {
@@ -21,5 +21,19 @@ describe("zoom", () => {
     expect(zoomAt({ scale: 10, x: 0, y: 0 }, 4, 0, 0).scale).toBe(12);
     expect(fitView(2000, 1000, 1000, 1000)).toEqual({ scale: 0.5, x: 0, y: 250 });
     expect(fitView(100, 100, 1000, 500).scale).toBe(1);
+  });
+});
+
+describe("splitImages", () => {
+  it("turns image paths into numbered parts and keeps the rest as text", () => {
+    expect(splitImages("look @in/a.png then out/b.jpg and in/a.png", "/t")).toEqual([
+      { kind: "text", text: "look " },
+      { kind: "image", index: 0, path: "in/a.png" },
+      { kind: "text", text: " then " },
+      { kind: "image", index: 1, path: "out/b.jpg" },
+      { kind: "text", text: " and " },
+      { kind: "image", index: 0, path: "in/a.png" },
+    ]);
+    expect(splitImages("no images here", "/t")).toEqual([{ kind: "text", text: "no images here" }]);
   });
 });

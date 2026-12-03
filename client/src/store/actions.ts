@@ -924,6 +924,7 @@ function applyPrefs(p: Prefs) {
     root.style.removeProperty("--glass-surface");
   }
   root.style.fontSize = `${TEXT_PX[p.textSize]}px`;
+  if (api.isDesktop()) void import("@tauri-apps/api/core").then((m) => m.invoke("set_window_blur", { blur: p.blur })).catch(() => undefined);
 }
 
 export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attachmentName, insertAt, mentionText, pastedName } from "./attach";
+import { attachmentName, expandLabels, insertAt, mentionText, mentionWithLabels, pastedName } from "./attach";
 
 const at = new Date(2026, 11, 2, 9, 5, 7);
 
@@ -21,5 +21,20 @@ describe("attach", () => {
     expect(insertAt("look", 4, "@in/a.png")).toEqual({ value: "look @in/a.png ", caret: 15 });
     expect(insertAt("a b", 2, "@in/x")).toEqual({ value: "a @in/x b", caret: 8 });
     expect(insertAt("", 0, "@in/x").value).toBe("@in/x ");
+  });
+});
+
+describe("image labels", () => {
+  it("names pasted images [Image #n] in the box and expands them to paths on send", () => {
+    const a = mentionWithLabels(["pasted-1.png", "notes.txt"], "look", {});
+    expect(a.text).toBe("[Image #1] @in/notes.txt");
+    const b = mentionWithLabels(["pasted-2.jpg"], "look [Image #1] @in/notes.txt", a.labels);
+    expect(b.text).toBe("[Image #2]");
+    expect(expandLabels("look [Image #1] and [Image #2], not [Image #9]", b.labels)).toBe("look @in/pasted-1.png and @in/pasted-2.jpg, not [Image #9]");
+  });
+  it("starts again at 1 when the box no longer holds a label", () => {
+    const a = mentionWithLabels(["x.png"], "", { "[Image #1]": "in/old.png" });
+    expect(a.text).toBe("[Image #1]");
+    expect(a.labels["[Image #1]"]).toBe("in/x.png");
   });
 });

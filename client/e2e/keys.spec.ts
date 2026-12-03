@@ -149,6 +149,20 @@ test.describe("keyboard", () => {
     await expect(box).toHaveValue("hello");
   });
 
+  test("backslash then Enter in the box adds a new line instead of sending, as in Claude Code", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camille");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await page.keyboard.type("its blurry\\");
+    await page.keyboard.press("Enter");
+    await expect(box).toHaveValue("its blurry\n");
+    await page.keyboard.type("in the settings");
+    await page.keyboard.press("Enter");
+    await expect(box).toHaveValue("");
+    await expect(page.locator(".msg.user .bubble").last()).toHaveText("its blurry\nin the settings");
+  });
+
   test("Alt shows the slot numbers", async ({ page }) => {
     await start(page);
     await page.keyboard.down("Alt");

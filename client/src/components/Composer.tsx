@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, listFiles, uploadFile } from "../api/client";
 import type { Held } from "../api/types";
-import { attachmentName, insertAt, mentionText } from "../logic/attach";
+import { type ImageLabels, attachmentName, expandLabels, insertAt, mentionWithLabels } from "../logic/attach";
 import { fitHeight } from "../logic/autosize";
 import { drafts, recallList } from "../logic/drafts";
 import { replaceEmoji } from "../logic/emoji";
@@ -17,6 +17,24 @@ import { MetaChip } from "./MetaMenu";
 import { Outbox } from "./Rail";
 import { Prompt, usePrompt } from "./Prompt";
 import { type UndoStack, newStack, record, redo, undo } from "../logic/undo";
+
+const LABELS_KEY = "nier-image-labels";
+function loadLabels(id: number | null): ImageLabels {
+  try {
+    return (JSON.parse(localStorage.getItem(LABELS_KEY) ?? "{}") as Record<string, ImageLabels>)[String(id)] ?? {};
+  } catch {
+    return {};
+  }
+}
+function saveLabels(id: number | null, labels: ImageLabels) {
+  try {
+    const all = JSON.parse(localStorage.getItem(LABELS_KEY) ?? "{}") as Record<string, ImageLabels>;
+    all[String(id)] = labels;
+    localStorage.setItem(LABELS_KEY, JSON.stringify(all));
+  } catch {
+    return;
+  }
+}
 
 const undoStacks = new Map<number | null, UndoStack>();
 const stackOf = (id: number | null) => {
@@ -52,6 +70,12 @@ export function Composer() {
   const jumpRef = useRef(false);
   const hist = useRef<{ idx: number }>({ idx: -1 });
   const ta = useRef<HTMLTextAreaElement>(null);
+  const caretNext = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (caretNext.current === null || !ta.current) return;
+    ta.current.setSelectionRange(caretNext.current, caretNext.current);
+    caretNext.current = null;
+  });
   const fileIn = useRef<HTMLInputElement>(null);
   const fileSeq = useRef(0);
   const threadId = cur?.thread.id ?? null;
@@ -199,7 +223,10 @@ export function Composer() {
       }
     }
     if (!saved.length) return;
-    const next = insertAt(box?.value ?? value, Math.min(pos, (box?.value ?? value).length), mentionText(saved));
+    const cur0 = box?.value ?? value;
+    const m = mentionWithLabels(saved, cur0, loadLabels(threadId));
+    saveLabels(threadId, m.labels);
+    const next = insertAt(cur0, Math.min(pos, cur0.length), m.text);
     setValue(next.value);
     setTimeout(() => {
       ta.current?.focus();
@@ -208,7 +235,7 @@ export function Composer() {
   };
 
   const submit = (text: string, now = false) => {
-    const t = text.trim();
+    const t = expandLabels(text.trim(), loadLabels(threadId));
     if (!t) return;
     setAc(null);
     if (!sendComposer(t, shell, now)) return;
@@ -332,6 +359,13 @@ export function Composer() {
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
+      const at = box.selectionStart;
+      if (at === box.selectionEnd && at > 0 && box.value[at - 1] === "\\") {
+        const v = box.value.slice(0, at - 1) + "\n" + box.value.slice(at);
+        caretNext.current = at;
+        setValue(v);
+        return;
+      }
       submit(box.value);
       return;
     }
