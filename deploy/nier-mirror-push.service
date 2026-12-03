@@ -1,0 +1,9 @@
+[Unit]
+Description=Push the Nier read-only mirror to roberta
+After=nier.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/Playground/nier-interface/target/release/nier mirror push
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+Nice=10

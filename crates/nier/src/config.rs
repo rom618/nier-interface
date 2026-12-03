@@ -49,6 +49,9 @@ pub struct Config {
     pub extra_http_addr: Option<String>,
     pub mirror: bool,
     pub web_dir: Option<PathBuf>,
+    pub mirror_config_path: PathBuf,
+    pub mirror_state_path: PathBuf,
+    pub mirror_tmp_dir: PathBuf,
 }
 
 fn home() -> PathBuf {
@@ -120,6 +123,9 @@ impl Config {
             held_flush_secs: 120,
             gate_secret: read_secret(&env_path("NIER_GATE_SECRET_FILE", || home.join(".config/nier/gate-secret"))),
             extra_http_addr: std::env::var("NIER_HTTP_EXTRA").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
+            mirror_config_path: env_path("NIER_MIRROR_CONFIG", || home.join(".config/nier/mirror.json")),
+            mirror_state_path: env_path("NIER_MIRROR_STATE", || home.join(".local/state/nier/mirror-state")),
+            mirror_tmp_dir: env_path("NIER_MIRROR_TMP", || home.join(".cache/nier/mirror")),
             web_dir: std::env::var_os("NIER_WEB_DIR").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()).or_else(|| Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))).filter(|p| p.join("index.html").is_file())),
             mirror: std::env::args().nth(1).as_deref() == Some("serve") && std::env::args().any(|a| a == "--mirror"),
             sort_weekly: std::env::var("NIER_SORT_WEEKLY").is_ok_and(|v| v == "1"),
@@ -157,6 +163,9 @@ impl Config {
         c.extra_http_addr = None;
         c.mirror = false;
         c.web_dir = None;
+        c.mirror_config_path = dir.join("mirror.json");
+        c.mirror_state_path = dir.join("mirror-state");
+        c.mirror_tmp_dir = dir.join("mirror-tmp");
         c
     }
 }

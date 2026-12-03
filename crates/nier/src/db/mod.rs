@@ -62,6 +62,14 @@ pub async fn connect_mirror(path: &Path, swap: &Swap) -> Result<SqlitePool, sqlx
         .await
 }
 
+pub async fn vacuum_into(live: &Path, dest: &Path) -> Result<(), sqlx::Error> {
+    let options = SqliteConnectOptions::new().filename(live).read_only(true).busy_timeout(std::time::Duration::from_secs(30));
+    let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await?;
+    let result = sqlx::query("VACUUM INTO ?").bind(dest.to_string_lossy().into_owned()).execute(&pool).await;
+    pool.close().await;
+    result.map(|_| ())
+}
+
 pub fn known_migration() -> i64 {
     sqlx::migrate!("./migrations").migrations.iter().map(|m| m.version).max().unwrap_or(0)
 }

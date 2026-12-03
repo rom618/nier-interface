@@ -18,8 +18,9 @@ async fn main() -> anyhow::Result<()> {
         "agent-key" => agent_key().await,
         "migrate" => migrate().await,
         "open" | "topics" => open_cmd(&command).await,
+        "mirror" => mirror_cmd().await,
         _ => {
-            eprintln!("usage: nier serve | mcp | hook permission | agent-key | open | topics | migrate");
+            eprintln!("usage: nier serve | mcp | hook permission | agent-key | open | topics | migrate | mirror push");
             std::process::exit(2);
         }
     }
@@ -196,4 +197,16 @@ async fn open_cmd(command: &str) -> anyhow::Result<()> {
         }
     };
     std::process::exit(nier::cli::open::run(&Config::from_env(), cmd).await?);
+}
+
+async fn mirror_cmd() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let cmd = match nier::cli::mirror::parse(&args) {
+        Ok(c) => c,
+        Err(usage) => {
+            eprintln!("{usage}");
+            std::process::exit(2);
+        }
+    };
+    std::process::exit(nier::cli::mirror::run(&Config::from_env(), cmd).await);
 }
