@@ -5,6 +5,7 @@ pub mod chat;
 pub mod conversation;
 pub mod health;
 pub mod me;
+pub mod web;
 pub mod held;
 pub mod topic_files;
 pub mod history;

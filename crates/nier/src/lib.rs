@@ -144,5 +144,6 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/ciel", get(http::auth::ciel))
         .merge(protected)
         .merge(http::agent::router(state.clone()))
+        .fallback(http::web::fallback)
         .with_state(state)
 }

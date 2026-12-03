@@ -48,6 +48,7 @@ pub struct Config {
     pub gate_secret: Option<String>,
     pub extra_http_addr: Option<String>,
     pub mirror: bool,
+    pub web_dir: Option<PathBuf>,
 }
 
 fn home() -> PathBuf {
@@ -119,6 +120,7 @@ impl Config {
             held_flush_secs: 120,
             gate_secret: read_secret(&env_path("NIER_GATE_SECRET_FILE", || home.join(".config/nier/gate-secret"))),
             extra_http_addr: std::env::var("NIER_HTTP_EXTRA").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
+            web_dir: std::env::var_os("NIER_WEB_DIR").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()).or_else(|| Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))).filter(|p| p.join("index.html").is_file())),
             mirror: std::env::args().nth(1).as_deref() == Some("serve") && std::env::args().any(|a| a == "--mirror"),
             sort_weekly: std::env::var("NIER_SORT_WEEKLY").is_ok_and(|v| v == "1"),
             sort_model: std::env::var("NIER_SORT_MODEL").unwrap_or_else(|_| "opus".into()),
@@ -154,6 +156,7 @@ impl Config {
         c.gate_secret = None;
         c.extra_http_addr = None;
         c.mirror = false;
+        c.web_dir = None;
         c
     }
 }

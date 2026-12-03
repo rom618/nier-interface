@@ -6,6 +6,7 @@ pub mod agent_spec;
 pub mod auth;
 pub mod extra_listener;
 pub mod me;
+pub mod web;
 pub mod bootstrap;
 pub mod bugs;
 pub mod buttons;
