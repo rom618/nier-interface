@@ -1,3 +1,5 @@
+import { installExternalLinks } from "./logic/links";
+import { isDesktop } from "./api/client";
 import { useEffect } from "react";
 import { ChatScreen } from "./components/ChatScreen";
 import { Header } from "./components/Header";
@@ -35,9 +37,11 @@ export function App() {
     loadTheme();
     void init();
     const off = installKeyboard();
+    const offLinks = isDesktop() ? installExternalLinks((url) => import("@tauri-apps/plugin-opener").then((m) => m.openUrl(url))) : () => undefined;
     window.addEventListener("focus", markCurrentRead);
     return () => {
       off();
+      offLinks();
       window.removeEventListener("focus", markCurrentRead);
       stopStream();
     };
