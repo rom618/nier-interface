@@ -14,6 +14,26 @@ export function statsMath(a: StatsAccount) {
   return { rate, eur, nierPts, warm, capacity, used, net };
 }
 
+export function modelShares(models: number[]): number[] {
+  const sum = models.reduce((s, m) => s + m, 0);
+  return models.map((m) => (sum > 0 ? Math.round((m / sum) * 100) : 0));
+}
+
+function resetText(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function ModelSplit({ models, width }: { models: number[]; width: number }) {
+  const [o, so, h] = modelShares(models);
+  return (
+    <div className="split" style={{ width: `${width}%` }} role="img" aria-label={`Opus ${o}%, Sonnet ${so}%, Haiku ${h}%`}>
+      <i style={{ width: `${o}%`, background: "var(--m-opus)" }} />
+      <i style={{ width: `${so}%`, background: "var(--m-sonnet)" }} />
+      <i style={{ width: `${h}%`, background: "var(--m-haiku)" }} />
+    </div>
+  );
+}
+
 export function Stats() {
   const stats = useStore((s) => s.stats);
   const [key, setKey] = useState<string | null>(null);
@@ -50,8 +70,8 @@ export function Stats() {
         </div>
         <div id="weekCard">
           <div className="sum">
-            <b>{a.counter}%</b>
-            <span>of this week, Anthropic counter</span>
+            <b>{Math.round(a.counter)}%</b>
+            <span>of this week's limit used{a.week_reset_ms > 0 && `, resets ${resetText(a.week_reset_ms)}`}</span>
           </div>
           <div className="track" role="img" aria-label={`Nier ${m.nierPts.toFixed(1)} points, outside Nier ${a.outside.toFixed(1)} points`}>
             <i style={{ width: `${m.nierPts}%`, background: c }} />
@@ -86,11 +106,7 @@ export function Stats() {
             <div className="srow" key={t.name}>
               <span className="nm">{t.name}</span>
               <span className="mod">
-                <div className="split" style={{ width: `${(t.points / max) * 100}%` }} role="img" aria-label={`Opus ${t.models[0]}%, Sonnet ${t.models[1]}%, Haiku ${t.models[2]}%`}>
-                  <i style={{ width: `${t.models[0]}%`, background: "var(--m-opus)" }} />
-                  <i style={{ width: `${t.models[1]}%`, background: "var(--m-sonnet)" }} />
-                  <i style={{ width: `${t.models[2]}%`, background: "var(--m-haiku)" }} />
-                </div>
+                <ModelSplit models={t.models} width={(t.points / max) * 100} />
               </span>
               <span className="num">{t.points.toFixed(1)}</span>
               <span className="eur">{m.eur(t.points)}</span>
@@ -98,7 +114,7 @@ export function Stats() {
             </div>
           ))}
           <div className="srow outside">
-            <span className="nm">Outside Nier</span>
+            <span className="nm" title="Terminal Claude Code, other apps, and anything Nier could not tie to a topic">Outside Nier</span>
             <span />
             <span className="num">{a.outside.toFixed(1)}</span>
             <span className="eur">{m.eur(a.outside)}</span>
@@ -132,6 +148,8 @@ export function Stats() {
               <dd>
                 {m.used.toFixed(2)} pts, {(m.used * m.rate).toFixed(2)} EUR
               </dd>
+              <dt>Points used so far</dt>
+              <dd>{a.month_used.toFixed(1)} pts</dd>
               <dt>Bonus from free resets</dt>
               <dd>+{a.bonus.toFixed(2)} pts</dd>
               <dt>Unused at reset</dt>
@@ -146,7 +164,7 @@ export function Stats() {
             </dl>
           </div>
         </details>
-        <p className="note">1 point = 1% of an account's weekly limit. Per-topic points are estimates.</p>
+        <p className="note">This week only (since the last reset). 1 point = 1% of an account's weekly limit. Per-topic points are estimates. The month ledger counts the billing month.</p>
       </div>
     </section>
   );

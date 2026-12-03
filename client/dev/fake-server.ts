@@ -405,7 +405,7 @@ function seed(): Db {
     ],
     stats: [
       {
-        key: "rom", label: "Rom", days: 30, counter: 56, outside: 14.6, bonus: 28.57, unused: 22, price_eur: 21.6, month_label: "November 2026",
+        key: "rom", label: "Rom", days: 30, counter: 56, outside: 14.6, week_start_ms: now - 3 * 86_400_000, week_reset_ms: now + 4 * 86_400_000, month_used: 210, bonus: 28.57, unused: 22, price_eur: 21.6, month_label: "November 2026",
         topics: [
           { name: "roberta", points: 9.8, models: [30, 62, 8], warm_points: 0.9 },
           { name: "nier", points: 8.6, models: [55, 40, 5], warm_points: 1.4 },
@@ -420,7 +420,7 @@ function seed(): Db {
         ],
       },
       {
-        key: "work", label: "Rom Ciel", days: 30, counter: 19, outside: 6.1, bonus: 0, unused: 48.57, price_eur: 21.6, month_label: "November 2026",
+        key: "work", label: "Rom Ciel", days: 30, counter: 19, outside: 6.1, week_start_ms: now - 2 * 86_400_000, week_reset_ms: now + 5 * 86_400_000, month_used: 19, bonus: 0, unused: 48.57, price_eur: 21.6, month_label: "November 2026",
         topics: [
           { name: "aether", points: 4.1, models: [30, 65, 5], warm_points: 0.3 },
           { name: "kuro", points: 3.5, models: [0, 70, 30], warm_points: 0.2 },

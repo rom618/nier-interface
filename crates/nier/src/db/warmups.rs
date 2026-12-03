@@ -80,6 +80,12 @@ pub async fn warm_usage_by_session(pool: &Pool) -> Result<Vec<TokenSums>, DbErro
     sqlx::query_as("SELECT session_id, topic_id, COALESCE(SUM(input), 0) AS input, 0 AS cache_write, COALESCE(SUM(cache_read), 0) AS cache_read, COALESCE(SUM(output), 0) AS output FROM warmups WHERE ok = 1 GROUP BY session_id, topic_id").fetch_all(pool).await
 }
 
-pub async fn sessions_by_topic(pool: &Pool) -> Result<Vec<(i64, String)>, DbError> {
-    sqlx::query_as("SELECT t.topic_id, w.session_id FROM workers w JOIN threads t ON t.id = w.thread_id WHERE w.session_id IS NOT NULL GROUP BY t.topic_id, w.session_id").fetch_all(pool).await
+pub async fn sessions_by_topic(pool: &Pool, since_ms: i64) -> Result<Vec<(i64, String)>, DbError> {
+    sqlx::query_as(
+        "SELECT t.topic_id, w.session_id FROM workers w JOIN threads t ON t.id = w.thread_id WHERE w.session_id IS NOT NULL \
+         UNION SELECT topic_id, session_id FROM transcripts WHERE topic_id IS NOT NULL AND state = 'linked' AND agent_id = '' AND (ended IS NULL OR ended >= ?)",
+    )
+    .bind(since_ms)
+    .fetch_all(pool)
+    .await
 }

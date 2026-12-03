@@ -65,6 +65,9 @@ pub struct StatsAccount {
     pub days: f64,
     pub counter: f64,
     pub outside: f64,
+    pub week_start_ms: i64,
+    pub week_reset_ms: i64,
+    pub month_used: f64,
     pub bonus: f64,
     pub unused: f64,
     pub price_eur: f64,
@@ -271,7 +274,7 @@ pub fn token_weight(input: i64, cache_write: i64, cache_read: i64, output: i64) 
 }
 
 pub async fn topic_points(state: &AppState, topic_id: i64) -> ServiceResult<f64> {
-    let mut ids: Vec<String> = q::sessions_by_topic(&state.pool).await?.into_iter().filter(|(t, _)| *t == topic_id).map(|(_, s)| s).collect();
+    let mut ids: Vec<String> = q::sessions_by_topic(&state.pool, crate::db::now_ms() - 35 * 86_400_000).await?.into_iter().filter(|(t, _)| *t == topic_id).map(|(_, s)| s).collect();
     ids.sort();
     ids.dedup();
     let from = (crate::db::now_ms()) - 35 * 86_400_000;
@@ -286,57 +289,73 @@ pub async fn topic_points(state: &AppState, topic_id: i64) -> ServiceResult<f64>
     Ok(total)
 }
 
+fn account_share(s: &Value, label: &str) -> Option<(f64, [f64; 3])> {
+    let models = |v: &Value| [f(v, "/byModel/opus/points"), f(v, "/byModel/sonnet/points"), f(v, "/byModel/haiku/points")];
+    if let Some(list) = s.get("byAccount").and_then(Value::as_array) {
+        let a = list.iter().find(|a| a.get("account").and_then(Value::as_str) == Some(label))?;
+        return Some((f(a, "/points"), models(a)));
+    }
+    let first = s.get("accounts").and_then(Value::as_array).and_then(|v| v.first()).and_then(Value::as_str);
+    (first == Some(label)).then(|| (f(s, "/points"), models(s)))
+}
+
 pub async fn stats(state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAccount>> {
     let ledger = ledger(state).await?;
+    let accounts = ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default();
+    let week_ms = 7.0 * 86_400_000.0;
+    let starts: Vec<i64> = accounts.iter().map(|a| a.pointer("/runningWindow/start").and_then(Value::as_f64).unwrap_or(now_ms - week_ms) as i64).collect();
+    let since = starts.iter().copied().min().unwrap_or(now_ms as i64 - week_ms as i64);
     let topics: HashMap<i64, String> = crate::db::topics::list_topics(&state.pool).await?.into_iter().map(|t| (t.id, t.name)).collect();
-    let by_topic = q::sessions_by_topic(&state.pool).await?;
+    let by_topic = q::sessions_by_topic(&state.pool, since).await?;
     let mut session_ids: Vec<String> = by_topic.iter().map(|(_, s)| s.clone()).collect();
     session_ids.sort();
     session_ids.dedup();
-    let real: HashMap<String, (i64, f64, f64)> = {
-        let mut m: HashMap<String, (i64, f64, f64)> = HashMap::new();
+    let real: HashMap<String, (f64, f64)> = {
+        let mut m: HashMap<String, (f64, f64)> = HashMap::new();
         for r in q::real_usage_by_session(&state.pool).await? {
-            let e = m.entry(r.session_id.clone()).or_insert((r.topic_id, 0.0, 0.0));
-            e.1 += token_weight(r.input, r.cache_write, r.cache_read, r.output);
-            e.2 += token_weight(0, r.cache_write, 0, 0);
+            let e = m.entry(r.session_id.clone()).or_insert((0.0, 0.0));
+            e.0 += token_weight(r.input, r.cache_write, r.cache_read, r.output);
+            e.1 += token_weight(0, r.cache_write, 0, 0);
         }
         m
     };
     let warm: HashMap<String, f64> = q::warm_usage_by_session(&state.pool).await?.into_iter().map(|r| (r.session_id, token_weight(r.input, 0, r.cache_read, r.output))).collect();
-    let mut session_info: HashMap<String, Value> = HashMap::new();
-    let from = (now_ms as i64) - 35 * 86_400_000;
-    for chunk in session_ids.chunks(100) {
-        let path = format!("/api/agent/usage/sessions?ids={}&from={from}", chunk.join(","));
-        let body = state.aether.get(&path).await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))?;
-        for s in body.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default() {
-            if let Some(id) = s.get("sessionId").and_then(Value::as_str) {
-                session_info.insert(id.to_string(), s.clone());
+    let topic_of_session: HashMap<&String, i64> = by_topic.iter().map(|(t, s)| (s, *t)).collect();
+    let mut by_start: HashMap<i64, HashMap<String, Value>> = HashMap::new();
+    for start in &starts {
+        if by_start.contains_key(start) {
+            continue;
+        }
+        let mut info = HashMap::new();
+        for chunk in session_ids.chunks(200) {
+            let path = format!("/api/agent/usage/sessions?ids={}&from={start}", chunk.join(","));
+            let body = state.aether.get(&path).await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))?;
+            for s in body.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default() {
+                if let Some(id) = s.get("sessionId").and_then(Value::as_str) {
+                    info.insert(id.to_string(), s.clone());
+                }
             }
         }
+        by_start.insert(*start, info);
     }
-    let topic_of_session: HashMap<&String, i64> = by_topic.iter().map(|(t, s)| (s, *t)).collect();
     let mut out = Vec::new();
-    for a in ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default() {
+    for (a, start) in accounts.iter().zip(&starts) {
         let label = a.get("account").and_then(Value::as_str).unwrap_or("").to_string();
         let mut rows: HashMap<String, StatsTopicRow> = HashMap::new();
-        for (id, s) in &session_info {
-            let names: Vec<&str> = s.get("accounts").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-            if names.first() != Some(&label.as_str()) {
-                continue;
-            }
-            let points = f(s, "/points");
+        for (id, s) in by_start.get(start).into_iter().flatten() {
             if !has_usage(s) {
                 continue;
             }
+            let Some((points, models)) = account_share(s, &label) else { continue };
             let Some(topic) = topic_of_session.get(id).and_then(|t| topics.get(t)) else { continue };
-            let (_, real_w, cw_w) = real.get(id).copied().unwrap_or((0, 0.0, 0.0));
+            let (real_w, cw_w) = real.get(id).copied().unwrap_or((0.0, 0.0));
             let warm_w = warm.get(id).copied().unwrap_or(0.0);
             let total_w = real_w + warm_w;
             let row = rows.entry(topic.clone()).or_insert(StatsTopicRow { name: topic.clone(), points: 0.0, models: [0.0; 3], warm_points: 0.0, cache_write_points: 0.0 });
             row.points += points;
-            row.models[0] += f(s, "/byModel/opus/points");
-            row.models[1] += f(s, "/byModel/sonnet/points");
-            row.models[2] += f(s, "/byModel/haiku/points");
+            for (m, add) in row.models.iter_mut().zip(models) {
+                *m += add;
+            }
             if total_w > 0.0 {
                 row.warm_points += points * warm_w / total_w;
                 row.cache_write_points += points * cw_w / total_w;
@@ -344,15 +363,20 @@ pub async fn stats(state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAcco
         }
         let mut topics_out: Vec<StatsTopicRow> = rows.into_values().collect();
         topics_out.sort_by(|x, y| y.points.partial_cmp(&x.points).unwrap_or(std::cmp::Ordering::Equal));
+        let week = f(a, "/runningWindow/usedPct");
+        let nier: f64 = topics_out.iter().map(|t| t.points).sum();
         out.push(StatsAccount {
             key: label.to_lowercase().replace(' ', "-"),
             label,
-            days: f(&a, "/month/days"),
-            counter: f(&a, "/month/usedPoints"),
-            outside: f(&a, "/month/outsidePoints"),
-            bonus: f(&a, "/month/bonusPoints"),
-            unused: f(&a, "/month/unusedPoints"),
-            price_eur: f(&a, "/billing/priceEur"),
+            days: f(a, "/month/days"),
+            counter: week,
+            outside: (week - nier).max(0.0),
+            week_start_ms: *start,
+            week_reset_ms: f(a, "/runningWindow/resetAt") as i64,
+            month_used: f(a, "/month/usedPoints"),
+            bonus: f(a, "/month/bonusPoints"),
+            unused: f(a, "/month/unusedPoints"),
+            price_eur: f(a, "/billing/priceEur"),
             month_label: a.pointer("/month/key").and_then(Value::as_str).unwrap_or("").to_string(),
             topics: topics_out,
         });

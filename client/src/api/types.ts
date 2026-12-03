@@ -489,6 +489,9 @@ export interface StatsAccount {
   days: number;
   counter: number;
   outside: number;
+  week_start_ms: number;
+  week_reset_ms: number;
+  month_used: number;
   bonus: number;
   unused: number;
   price_eur: number;
