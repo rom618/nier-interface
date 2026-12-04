@@ -816,6 +816,7 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 :root[data-glass],:root[data-glass] body{background:transparent}
 :root[data-glass] .app{background:color-mix(in srgb,var(--bg) var(--glass-bg),transparent)}
 :root[data-glass] .convo,:root[data-glass] .rpanel{background:color-mix(in srgb,var(--surface) var(--glass-surface),transparent)}
+:root[data-glass] .rg{background:transparent;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .imgstrip{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-2)}
 .msg.user .imgstrip{justify-content:flex-end}
 .thumb{border:1px solid var(--border);background:var(--surface-2);padding:0;border-radius:var(--radius-s);overflow:hidden;cursor:zoom-in;width:160px;height:110px;display:grid;place-items:center}
