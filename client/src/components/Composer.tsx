@@ -9,7 +9,7 @@ import { ctrlCAction, isUltrathink, nextOccurrence, slashToken } from "../logic/
 import { menuFor } from "../logic/commands";
 import { takeBackTarget } from "../logic/queue";
 import { userMessages } from "../logic/events";
-import { cycleMode, interrupt, openAgents, sendComposer, sendHeldNow, setModal, takeBackHeld, toast } from "../store/actions";
+import { cycleMode, interrupt, openAgents, reopenClosedSlot, sendComposer, sendHeldNow, setModal, takeBackHeld, toast } from "../store/actions";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
 import { IconAttach, IconSend } from "./Icon";
@@ -90,11 +90,12 @@ export function Composer() {
   const applyUndo = (redoing: boolean) => {
     const cur = drafts.get(threadId);
     const v = redoing ? redo(stackOf(threadId), cur) : undo(stackOf(threadId), cur);
-    if (v === null) return;
+    if (v === null) return false;
     setValueRaw(v);
     drafts.set(threadId, v);
     setAc(null);
     setTimeout(() => ta.current?.setSelectionRange(v.length, v.length), 0);
+    return true;
   };
 
   useEffect(() => {
@@ -412,7 +413,8 @@ export function Composer() {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) {
       e.preventDefault();
       e.stopPropagation();
-      applyUndo(e.key.toLowerCase() === "y" || e.shiftKey);
+      const redoing = e.key.toLowerCase() === "y" || e.shiftKey;
+      if (!applyUndo(redoing) && !redoing) reopenClosedSlot();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {

@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { markLabel, markOf, topicState } from "../logic/threads";
 import { firstFree } from "../logic/slots";
-import { openSlot, setModal, setRail, swapSlots, toggleChat, unpinSlot } from "../store/actions";
+import { closeSlot, openSlot, setModal, setRail, swapSlots, toggleChat } from "../store/actions";
 import { isChatTopic } from "../logic/topics";
 import { useStore } from "../store/store";
 import { IconChat, IconSearch } from "./Icon";
@@ -70,7 +70,7 @@ export function SlotBar() {
               onAuxClick={(e) => {
                 if (e.button !== 1 || readOnly) return;
                 e.preventDefault();
-                void unpinSlot(i);
+                void closeSlot(i);
               }}
               onDragStart={(e) => {
                 drag.current = i;
@@ -99,7 +99,7 @@ export function SlotBar() {
                 title="Close this slot (middle-click works too). The topic stays; it comes back when it needs you, or with Ctrl K"
                 onClick={(e) => {
                   e.stopPropagation();
-                  void unpinSlot(i);
+                  void closeSlot(i);
                 }}
               >
                 {"\u00d7"}

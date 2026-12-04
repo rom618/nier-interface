@@ -49,7 +49,7 @@ import {
   select,
   setFree,
 } from "../logic/promptForm";
-import { firstFree, moveToFree, normalize, normalizePinned, place, slotOf, swap, unpin } from "../logic/slots";
+import { firstFree, moveToFree, normalize, normalizePinned, place, reopenIndex, slotOf, swap, unpin } from "../logic/slots";
 import { defaultThread, findThread, workerTurnUpdate } from "../logic/threads";
 import { isChatTopic, listedTopics } from "../logic/topics";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
@@ -843,6 +843,49 @@ export async function pinTopic(id: number) {
 }
 
 export const moveTopic = (id: number) => commitSlots(moveToFree(getState().slots, id));
+
+const closedSlots: { topic: number; index: number; pinned: boolean }[] = [];
+
+export async function closeSlot(i: number) {
+  const s = getState();
+  const topic = s.slots[i];
+  if (topic == null) return;
+  closedSlots.push({ topic, index: i, pinned: !!s.pinned[i] });
+  if (closedSlots.length > 20) closedSlots.shift();
+  await unpinSlot(i);
+}
+
+export function reopenClosedSlot(): boolean {
+  const s = getState();
+  while (closedSlots.length) {
+    const c = closedSlots.pop()!;
+    const t = s.topics.find((x) => x.id === c.topic);
+    if (!t || t.state === "archived") continue;
+    const at = reopenIndex(s.slots, c.topic, c.index);
+    if (at < 0) {
+      toast("No free slot to reopen it in");
+      closedSlots.push(c);
+      return true;
+    }
+    void (async () => {
+      if (!s.slots.includes(c.topic)) {
+        const next = s.slots.slice();
+        next[at] = c.topic;
+        await putSlots(next);
+        if (c.pinned) {
+          try {
+            applySlots(await api.pinSlot(at, true));
+          } catch {
+            return openTopic(c.topic);
+          }
+        }
+      }
+      openTopic(c.topic);
+    })();
+    return true;
+  }
+  return false;
+}
 
 export async function unpinSlot(i: number) {
   try {

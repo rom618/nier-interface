@@ -70,6 +70,12 @@ export function overflowCount(slots: Slots, unslotted: number): number {
   return firstFree(slots) < 0 ? unslotted : 0;
 }
 
+export function reopenIndex(slots: Slots, topic: number, index: number): number {
+  if (slots.includes(topic)) return slotOf(slots, topic);
+  if (index >= 0 && index < SLOT_COUNT && slots[index] === null) return index;
+  return firstFree(slots);
+}
+
 export function normalizePinned(pinned: boolean[] | undefined): boolean[] {
   const out = (pinned ?? []).slice(0, SLOT_COUNT);
   while (out.length < SLOT_COUNT) out.push(false);

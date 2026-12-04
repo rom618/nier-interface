@@ -18,6 +18,7 @@ const NIER: [string, string][] = [
   ["j k", "Move through the rail rows. Enter expands, a letter key picks a choice"],
   ["Alt, Ctrl", "Hold to show the slot numbers (Ctrl after half a second)"],
   ["Middle-click, x", "On a slot: close it. The topic stays and comes back to a slot when it needs you, or through Ctrl K"],
+  ["Ctrl Z", "Reopen the slot you closed last (in the message box: once there is nothing left to undo)"],
   ["Alt P", "Model, effort and context menu. Also /model, /effort, /context"],
 ];
 

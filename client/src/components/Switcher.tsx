@@ -4,7 +4,7 @@ import { fuzzy } from "../logic/keys";
 import { firstFree, slotOf } from "../logic/slots";
 import { type Group, flat, groupOf, markOf, topicState } from "../logic/threads";
 import { listedTopics, openCount, sortTopics, topicLabel } from "../logic/topics";
-import { cancelPick, chooseMoveTarget, moveTopic, openTopic, pinTopic, placeTopic, setModal, showSort, unpinSlot } from "../store/actions";
+import { cancelPick, chooseMoveTarget, moveTopic, openTopic, pinTopic, placeTopic, setModal, showSort, closeSlot } from "../store/actions";
 import { useStore } from "../store/store";
 import { Chip, Ind, Modal } from "./Primitives";
 
@@ -147,7 +147,7 @@ export function Switcher() {
                             Move to {free + 1}
                           </button>
                         )}
-                        <button className="swpin" onClick={() => unpinSlot(pos)}>
+                        <button className="swpin" onClick={() => closeSlot(pos)}>
                           Unpin
                         </button>
                       </>

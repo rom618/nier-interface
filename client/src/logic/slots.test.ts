@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { emptySlots, ensureSlot, moveToFree, normalize, overflowCount, pin, place, swap, unpin } from "./slots";
+import { emptySlots, ensureSlot, moveToFree, normalize, overflowCount, pin, place, reopenIndex, swap, unpin } from "./slots";
+
+describe("reopen a closed slot", () => {
+  it("goes back to its old slot when free", () => {
+    expect(reopenIndex(emptySlots(), 7, 4)).toBe(4);
+  });
+  it("takes the first free slot when the old one is taken", () => {
+    const s = emptySlots();
+    s[4] = 9;
+    expect(reopenIndex(s, 7, 4)).toBe(0);
+  });
+  it("keeps the slot the topic already has", () => {
+    const s = emptySlots();
+    s[2] = 7;
+    expect(reopenIndex(s, 7, 4)).toBe(2);
+  });
+  it("returns -1 when all slots are full", () => {
+    const s = emptySlots().map((_, i) => i + 100);
+    expect(reopenIndex(s, 7, 4)).toBe(-1);
+  });
+});
 
 describe("slot assignment", () => {
   it("starts with 20 empty slots", () => {

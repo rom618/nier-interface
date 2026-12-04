@@ -30,7 +30,8 @@ export type GlobalAction =
   | { type: "triage" }
   | { type: "help" }
   | { type: "agents" }
-  | { type: "killLine" };
+  | { type: "killLine" }
+  | { type: "reopenSlot" };
 
 export interface EscContext {
   menuOpen: boolean;
@@ -115,6 +116,7 @@ export function globalKeyAction(e: KeyLike, ctx: KeyContext): GlobalAction | nul
     if (k === "f") return { type: "find" };
     if (k === "t") return { type: "tasks" };
     if (k === "b") return { type: "background" };
+    if (k === "z" && !e.shiftKey && !ctx.typing) return { type: "reopenSlot" };
     return null;
   }
   if (e.altKey) {

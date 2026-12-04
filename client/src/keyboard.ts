@@ -10,6 +10,7 @@ import {
   openAgents,
   openSlot,
   placeCurrent,
+  reopenClosedSlot,
   openTriage,
   promptCursor,
   promptPick,
@@ -294,6 +295,7 @@ function onKeyDown(e: KeyboardEvent) {
     }
     else if (action.type === "tasks") toggleTasks();
     else if (action.type === "background") backgroundIt();
+    else if (action.type === "reopenSlot") reopenClosedSlot();
     return;
   }
 
