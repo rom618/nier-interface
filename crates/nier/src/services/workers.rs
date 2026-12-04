@@ -444,6 +444,12 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
                 }
                 shells_changed = true;
             }
+            if let Some(stopped) = crate::services::activity::stopped_id(content)
+                && let Some(shell) = s.bg_shells.iter_mut().find(|b| b.id == stopped && b.ended.is_none())
+            {
+                shell.ended = Some(now);
+                shells_changed = true;
+            }
             s.turn.tool_result(tool_use_id, content);
             s.turn_open = true;
         }

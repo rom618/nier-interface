@@ -25,6 +25,20 @@ pub fn background_id(content: &str) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
+pub fn stopped_id(content: &str) -> Option<String> {
+    let t = content.trim();
+    if let Some(rest) = t.strip_prefix("Successfully killed shell: ") {
+        let id: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+        return (!id.is_empty()).then_some(id);
+    }
+    let v: Value = serde_json::from_str(t).ok()?;
+    let msg = v.get("message").and_then(Value::as_str)?;
+    if !msg.starts_with("Successfully stopped task") {
+        return None;
+    }
+    v.get("task_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
 pub fn notification_done(text: &str) -> Option<String> {
     let t = text.trim();
     if !t.starts_with("<task-notification>") {
@@ -206,6 +220,15 @@ pub async fn publish(state: &AppState, running: &Running) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn stopped_tasks_are_recognised() {
+        let r = r#"{"message":"Successfully stopped task: b1jadk9dp (while pgrep ...)","task_id":"b1jadk9dp","task_type":"local_bash"}"#;
+        assert_eq!(stopped_id(r).as_deref(), Some("b1jadk9dp"));
+        assert_eq!(stopped_id("Successfully killed shell: b7 (sleep 9)").as_deref(), Some("b7"));
+        assert_eq!(stopped_id(r#"{"message":"Task not found","task_id":"b1"}"#), None);
+        assert_eq!(stopped_id("ok"), None);
+    }
 
     #[test]
     fn background_ids_come_from_every_wording() {
