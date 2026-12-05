@@ -99,9 +99,12 @@ pub struct HistoryEntry {
     pub settles_at: Option<i64>,
 }
 
-pub fn import_state(origin: &str, events: i64, user_msgs: i64, mtime: Option<i64>, now: i64) -> &'static str {
+pub fn import_state(origin: &str, events: i64, user_msgs: i64, fully_read: bool, mtime: Option<i64>, now: i64) -> &'static str {
     if origin != "terminal" || events > 0 || user_msgs == 0 {
         return "done";
+    }
+    if fully_read {
+        return "merged";
     }
     match mtime {
         Some(m) if now - m < SETTLE_MS => "settling",
@@ -932,8 +935,9 @@ pub async fn history(state: &AppState, thread_id: i64) -> ServiceResult<Vec<Hist
     for r in q::list_for_thread(&state.pool, thread_id).await?.into_iter().filter(|r| r.origin == "terminal") {
         let events = events_q::count_of_transcript(&state.pool, r.id).await?;
         let mtime = std::fs::metadata(&r.path).ok().map(|m| ms_of(m.modified()));
-        let state = import_state(&r.origin, events, r.user_msgs, mtime, now);
-        let last_change = (state != "done").then_some(mtime.or(r.ended)).flatten();
+        let fully_read = r.imported_offset >= r.bytes && r.bytes > 0;
+        let state = import_state(&r.origin, events, r.user_msgs, fully_read, mtime, now);
+        let last_change = (state != "done" && state != "merged").then_some(mtime.or(r.ended)).flatten();
         let settles_at = (state == "settling").then(|| mtime.map(|m| m + SETTLE_MS)).flatten();
         out.push(HistoryEntry { transcript_id: r.id, engine: r.engine, session_id: r.session_id, origin: r.origin, started: r.started, ended: r.ended, title: r.title, user_msgs: r.user_msgs, events, import_state: state.to_string(), last_change, settles_at });
     }
@@ -974,12 +978,15 @@ mod tests {
     #[test]
     fn import_state_tells_a_busy_terminal_session_from_an_imported_one() {
         let now = 10 * SETTLE_MS;
-        assert_eq!(import_state("terminal", 0, 14, Some(now - 1000), now), "settling");
-        assert_eq!(import_state("terminal", 0, 14, Some(now - SETTLE_MS - 1), now), "queued");
-        assert_eq!(import_state("terminal", 0, 14, None, now), "queued");
-        assert_eq!(import_state("terminal", 30, 14, Some(now - 1000), now), "done");
-        assert_eq!(import_state("terminal", 0, 0, Some(now - 1000), now), "done");
-        assert_eq!(import_state("nier", 0, 3, Some(now - 1000), now), "done");
+        assert_eq!(import_state("terminal", 0, 14, false, Some(now - 1000), now), "settling");
+        assert_eq!(import_state("terminal", 0, 14, false, Some(now - SETTLE_MS - 1), now), "queued");
+        assert_eq!(import_state("terminal", 0, 14, false, None, now), "queued");
+        assert_eq!(import_state("terminal", 30, 14, false, Some(now - 1000), now), "done");
+        assert_eq!(import_state("terminal", 30, 14, true, Some(now - 1000), now), "done");
+        assert_eq!(import_state("terminal", 0, 0, true, Some(now - 1000), now), "done");
+        assert_eq!(import_state("nier", 0, 3, true, Some(now - 1000), now), "done");
+        assert_eq!(import_state("terminal", 0, 14, true, Some(now - 1000), now), "merged");
+        assert_eq!(import_state("terminal", 0, 14, true, None, now), "merged");
     }
 
     use super::*;

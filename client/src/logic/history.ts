@@ -36,6 +36,7 @@ export function pagePath(transcript: number, after: number | undefined, limit = 
 }
 
 export function importNotice(e: Pick<HistoryEntry, "import_state" | "last_change">, now: number): string | null {
+  if (e.import_state === "merged") return "Its messages are shown under the session that continued it.";
   if (e.import_state !== "settling" && e.import_state !== "queued") return null;
   const when = e.last_change ? ` Last changed ${ageStr(minutesSince(e.last_change, now))} ago.` : "";
   if (e.import_state === "settling") return `Running in a terminal, shown here once it has been quiet for 10 minutes.${when}`;

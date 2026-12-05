@@ -37,6 +37,7 @@ describe("import notice", () => {
   });
   it("is empty for imported sessions and old servers", () => {
     expect(importNotice({ import_state: "done", last_change: null }, now)).toBeNull();
+    expect(importNotice({ import_state: "merged", last_change: null }, now)).toBe("Its messages are shown under the session that continued it.");
     expect(importNotice({}, now)).toBeNull();
   });
 });

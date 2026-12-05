@@ -533,7 +533,7 @@ export interface HistoryEntry {
   title?: string | null;
   user_msgs: number;
   events: number;
-  import_state?: "done" | "settling" | "queued";
+  import_state?: "done" | "settling" | "queued" | "merged";
   last_change?: Ms | null;
   settles_at?: Ms | null;
 }
