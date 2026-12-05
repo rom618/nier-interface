@@ -210,6 +210,10 @@ pub async fn last_of_latest_terminal(pool: &Pool, thread_id: i64, limit: i64) ->
     Ok(rows)
 }
 
+pub async fn count_visible_since(pool: &Pool, thread_id: i64, after_ts: i64) -> Result<i64, DbError> {
+    sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND COALESCE(json_extract(body_json, '$.delivery'), '') NOT IN ('queued', 'failed') AND ts > ?").bind(thread_id).bind(after_ts).fetch_one(pool).await
+}
+
 pub async fn last_visible_ts(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
     sqlx::query_scalar("SELECT MAX(ts) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND COALESCE(json_extract(body_json, '$.delivery'), '') NOT IN ('queued', 'failed') AND kind IN ('user_text', 'assistant_text')").bind(thread_id).fetch_one(pool).await
 }

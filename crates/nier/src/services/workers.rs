@@ -192,17 +192,18 @@ pub async fn has_open_tool_call(state: &AppState, thread_id: i64) -> bool {
 
 const TAIL_LEN: i64 = 20;
 
-async fn tail_for(state: &AppState, thread_id: i64, after_seq: Option<i64>) -> ServiceResult<Vec<TailItem>> {
+async fn tail_for(state: &AppState, thread_id: i64, after_seq: Option<i64>) -> ServiceResult<(Vec<TailItem>, i64)> {
     let mut rows = match after_seq {
         Some(seq) => events_q::last_visible_after(&state.pool, thread_id, seq, TAIL_LEN).await?,
         None => events_q::last_visible(&state.pool, thread_id, TAIL_LEN).await?,
     };
-    if after_seq.is_none() && (rows.len() as i64) < TAIL_LEN {
+    let live_rows = rows.len() as i64;
+    if after_seq.is_none() && live_rows < TAIL_LEN {
         let mut earlier = events_q::last_of_latest_terminal(&state.pool, thread_id, TAIL_LEN - rows.len() as i64).await?;
         earlier.append(&mut rows);
         rows = earlier;
     }
-    Ok(rows
+    let items = rows
         .into_iter()
         .filter_map(|r| {
             let body: Value = serde_json::from_str(&r.body_json).unwrap_or(Value::Null);
@@ -212,7 +213,8 @@ async fn tail_for(state: &AppState, thread_id: i64, after_seq: Option<i64>) -> S
                 _ => None,
             }
         })
-        .collect())
+        .collect();
+    Ok((items, live_rows))
 }
 
 async fn mark_dead(state: &AppState, r: &Running) {
@@ -264,14 +266,17 @@ async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRow, topic: &
     let had_previous = q::count_for_thread(&state.pool, thread.id).await? > 0;
     let reset = events_q::last_reset(&state.pool, thread.id).await?;
     let tail_after = reset.as_ref().filter(|(_, _, kind)| kind == "clear").map(|(seq, _, _)| *seq);
-    let tail = tail_for(state, thread.id, tail_after).await?;
+    let (tail, live_rows) = tail_for(state, thread.id, tail_after).await?;
     let terminal_end = events_q::latest_terminal_end(&state.pool, thread.id).await?;
     let handoff = bootstrap::latest_handoff(folder).filter(|h| reset.as_ref().is_none_or(|(_, ts, _)| h.modified_ms >= *ts) && terminal_end.is_none_or(|t| h.modified_ms >= t));
     let rewound = reset.as_ref().is_some_and(|(_, _, kind)| kind == "rewind");
     if let Some(h) = &handoff {
         let last_ts = events_q::last_visible_ts(&state.pool, thread.id).await?;
         if bootstrap::is_stale(h.modified_ms, last_ts) {
-            bugs::report(state, BugKind::HandoffStale, None, &format!("handoff {} is older than the last visible event", h.path.display())).await;
+            let newer = events_q::count_visible_since(&state.pool, thread.id, h.modified_ms).await?;
+            if newer > live_rows {
+                bugs::report(state, BugKind::HandoffStale, None, &format!("handoff {} is older than the last visible event and the bootstrap tail lost {} newer events", h.path.display(), newer - live_rows)).await;
+            }
         }
     } else if had_previous && !tail.is_empty() && !rewound {
         bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("thread {} restarted without a handoff file", thread.id)).await;

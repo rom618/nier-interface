@@ -95,11 +95,32 @@ async fn stale_handoff_is_reported_and_still_used() {
     let file = std::fs::File::create(hd.join("old.md")).unwrap();
     std::io::Write::write_all(&mut &file, b"OLD HANDOFF").unwrap();
     file.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
-    nier::services::conversation::append(&env.state, nier::services::conversation::Append { thread_id: t, kind: "user_text", role: "user", body: json!({"text": "newer than handoff"}), internal: false, source_uuid: None, ts: None }).await.unwrap();
+    for i in 0..25 {
+        nier::services::conversation::append(&env.state, nier::services::conversation::Append { thread_id: t, kind: "user_text", role: "user", body: json!({"text": format!("newer than handoff {i}")}), internal: false, source_uuid: None, ts: None }).await.unwrap();
+    }
     let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
     assert_eq!(s, 200);
     env.settle(t).await;
     assert_eq!(env.sink.count_of(BugKind::HandoffStale), 1);
+    assert!(env.engine.sent("nier-1")[0].contains("OLD HANDOFF"));
+}
+
+#[tokio::test]
+async fn stale_handoff_with_all_newer_messages_in_the_tail_is_not_reported() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let hd = env.topic_folder("job").await.join("handoffs");
+    std::fs::create_dir_all(&hd).unwrap();
+    let file = std::fs::File::create(hd.join("old.md")).unwrap();
+    std::io::Write::write_all(&mut &file, b"OLD HANDOFF").unwrap();
+    file.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
+    for i in 0..3 {
+        nier::services::conversation::append(&env.state, nier::services::conversation::Append { thread_id: t, kind: "user_text", role: "user", body: json!({"text": format!("newer than handoff {i}")}), internal: false, source_uuid: None, ts: None }).await.unwrap();
+    }
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    assert_eq!(s, 200);
+    env.settle(t).await;
+    assert_eq!(env.sink.count_of(BugKind::HandoffStale), 0);
     assert!(env.engine.sent("nier-1")[0].contains("OLD HANDOFF"));
 }
 
