@@ -418,9 +418,20 @@ async fn nier_sessions_have_a_row_and_are_never_imported() {
     assert!(fx.events_of(after.id).await.is_empty());
     let alpha_h = fx.history(ids.alpha.1).await;
     assert!(!sessions(&alpha_h).contains(&session));
-    let own = fx.history(t).await;
-    assert_eq!(own.len(), 1);
-    assert_eq!(own[0]["origin"], "nier");
+    assert!(fx.history(t).await.is_empty());
+}
+
+#[tokio::test]
+async fn uc_history_11_nier_sessions_are_not_listed_in_history() {
+    let (fx, ids) = fixture().await;
+    fx.scan(false).await;
+    let before = sessions(&fx.history(ids.alpha.1).await).len();
+    assert!(before > 0);
+    tq::upsert_nier(&fx.env.state.pool, "claude-code", "session-nier-x", ids.alpha.0, ids.alpha.1, "/x", 1).await.unwrap();
+    let h = fx.history(ids.alpha.1).await;
+    assert_eq!(h.len(), before);
+    assert!(!sessions(&h).contains(&"session-nier-x"));
+    assert!(h.iter().all(|e| e["origin"] == "terminal"));
 }
 
 #[tokio::test]

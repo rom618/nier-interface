@@ -929,7 +929,7 @@ pub async fn history(state: &AppState, thread_id: i64) -> ServiceResult<Vec<Hist
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let mut out = Vec::new();
     let now = now_ms();
-    for r in q::list_for_thread(&state.pool, thread_id).await? {
+    for r in q::list_for_thread(&state.pool, thread_id).await?.into_iter().filter(|r| r.origin == "terminal") {
         let events = events_q::count_of_transcript(&state.pool, r.id).await?;
         let mtime = std::fs::metadata(&r.path).ok().map(|m| ms_of(m.modified()));
         let state = import_state(&r.origin, events, r.user_msgs, mtime, now);
