@@ -49,6 +49,8 @@ async fn chat_worker_knows_the_active_topics_and_the_routing_rule() {
     let boot = env.engine.spec(&env.engine.names()[0]).unwrap().bootstrap.unwrap();
     assert!(boot.contains("propose-route") && boot.contains("camille"), "{boot}");
     assert!(!boot.contains("#1 Chat"));
+    assert!(boot.contains("do it here with that skill and send no route card") && boot.contains("try the skill first"), "{boot}");
+    assert!(boot.contains("cleared after an hour of quiet") && boot.contains("history_search"), "{boot}");
 }
 
 #[tokio::test]
@@ -133,4 +135,97 @@ async fn dismiss_sends_nothing() {
     assert_eq!(env.engine.names().len(), 1);
     let (s, _) = env.call("POST", &format!("/api/items/{item}/answer"), Some(json!({"choice": "send"}))).await;
     assert_eq!(s, 409);
+}
+
+const HOUR_MS: i64 = 3_600_000;
+
+async fn quiet_chat() -> (common::Env, i64) {
+    let env = common::env_with(|c| c.idle_swap_secs = 1_000_000).await;
+    let (_, thread) = chat(&env).await;
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "remember the zebrafish"}))).await;
+    env.wait_events(thread, 2).await;
+    env.settle(thread).await;
+    (env, thread)
+}
+
+fn clears(events: &[Value]) -> Vec<Value> {
+    events.iter().filter(|e| e["kind"] == "marker" && e["body"]["kind"] == "clear").cloned().collect()
+}
+
+#[tokio::test]
+async fn uc_chat_clear_1_a_quiet_hour_clears_once_and_stops_the_worker() {
+    let (env, thread) = quiet_chat().await;
+    assert_eq!(env.state.workers.len(), 1);
+    let now = nier::db::now_ms() + 2 * HOUR_MS;
+    nier::services::workers::sweep_once(&env.state, now).await;
+    let marks = clears(&env.events(thread).await);
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0]["body"]["text"], "Context cleared after an hour of quiet");
+    assert_eq!(env.state.workers.len(), 0);
+    nier::services::workers::sweep_once(&env.state, now + HOUR_MS).await;
+    assert_eq!(clears(&env.events(thread).await).len(), 1);
+}
+
+#[tokio::test]
+async fn uc_chat_clear_1b_a_new_message_after_the_clear_starts_a_new_quiet_period() {
+    let (env, thread) = quiet_chat().await;
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 2 * HOUR_MS).await;
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "back again"}))).await;
+    env.settle(thread).await;
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 10 * 60_000).await;
+    assert_eq!(clears(&env.events(thread).await).len(), 1);
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 2 * HOUR_MS).await;
+    assert_eq!(clears(&env.events(thread).await).len(), 2);
+}
+
+#[tokio::test]
+async fn uc_chat_clear_1c_zero_turns_it_off() {
+    let env = common::env_with(|c| {
+        c.idle_swap_secs = 1_000_000;
+        c.chat_idle_clear_secs = 0;
+    })
+    .await;
+    let (_, thread) = chat(&env).await;
+    warm(&env, thread).await;
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 100 * HOUR_MS).await;
+    assert!(clears(&env.events(thread).await).is_empty());
+}
+
+#[tokio::test]
+async fn uc_chat_clear_2_ten_quiet_minutes_clear_nothing() {
+    let (env, thread) = quiet_chat().await;
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 10 * 60_000).await;
+    assert!(clears(&env.events(thread).await).is_empty());
+    assert_eq!(env.state.workers.len(), 1);
+}
+
+#[tokio::test]
+async fn uc_chat_clear_3_a_normal_topic_is_never_cleared_by_quiet() {
+    let env = common::env_with(|c| c.idle_swap_secs = 1_000_000).await;
+    let t = env.new_thread("job").await;
+    warm(&env, t).await;
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 2 * HOUR_MS).await;
+    assert!(clears(&env.events(t).await).is_empty());
+    assert_eq!(env.state.workers.len(), 1);
+}
+
+#[tokio::test]
+async fn uc_chat_clear_4_an_open_pending_item_blocks_the_clear() {
+    let (env, thread) = quiet_chat().await;
+    sqlx::query("INSERT INTO pending (thread_id, kind, payload_json, created) VALUES (?, 'permission', '{}', 1)").bind(thread).execute(&env.state.pool).await.unwrap();
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 2 * HOUR_MS).await;
+    assert!(clears(&env.events(thread).await).is_empty());
+    assert_eq!(env.state.workers.len(), 1);
+}
+
+#[tokio::test]
+async fn uc_chat_clear_5_events_before_the_marker_stay_in_the_page_and_in_search() {
+    let (env, thread) = quiet_chat().await;
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 2 * HOUR_MS).await;
+    let events = env.events(thread).await;
+    assert!(events.iter().any(|e| e["kind"] == "user_text" && e["body"]["text"] == "remember the zebrafish"), "{events:?}");
+    assert_eq!(clears(&events).len(), 1);
+    let (s, hits) = env.call("GET", "/api/search?q=zebrafish", None).await;
+    assert_eq!(s, 200);
+    assert!(!hits.as_array().unwrap().is_empty(), "{hits}");
 }

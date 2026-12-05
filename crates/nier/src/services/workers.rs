@@ -828,17 +828,58 @@ pub async fn compact(state: &AppState, thread_id: i64, focus: Option<&str>) -> S
 }
 
 pub async fn clear_context(state: &AppState, thread_id: i64) -> ServiceResult<()> {
+    clear_context_with(state, thread_id, "Context cleared").await
+}
+
+pub async fn clear_context_with(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<()> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let running = state.workers.get(thread_id);
     if running.as_ref().is_some_and(|r| is_busy(r)) || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
         return Err(ServiceError::Conflict("the agent is working; run /clear when it is idle".into()));
     }
-    conversation::append(state, Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "clear", "text": "Context cleared"}), internal: false, source_uuid: None, ts: None }).await?;
+    conversation::append(state, Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "clear", "text": text}), internal: false, source_uuid: None, ts: None }).await?;
     let _guard = state.workers.start_lock.lock().await;
     if let Some(running) = state.workers.get(thread_id) {
         stop_without_handoff(state, &running).await;
     }
     Ok(())
+}
+
+async fn chat_thread_is_quiet(state: &AppState, thread_id: i64, now: i64) -> ServiceResult<bool> {
+    if state.workers.get(thread_id).is_some_and(|r| is_busy(&r)) || state.lanes.busy(thread_id) {
+        return Ok(false);
+    }
+    if pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 || !crate::db::held::list(&state.pool, thread_id).await?.is_empty() {
+        return Ok(false);
+    }
+    let Some(last) = events_q::last_visible_ts(&state.pool, thread_id).await? else { return Ok(false) };
+    if now - last < state.config.chat_idle_clear_secs * 1000 {
+        return Ok(false);
+    }
+    Ok(events_q::last_reset(&state.pool, thread_id).await?.is_none_or(|(_, ts, _)| ts < last))
+}
+
+pub async fn clear_quiet_chat(state: &AppState, now: i64) -> usize {
+    if state.config.chat_idle_clear_secs <= 0 {
+        return 0;
+    }
+    let Ok(Some(topic)) = topics_q::chat_topic(&state.pool).await else { return 0 };
+    let Ok(threads) = topics_q::threads_of_topic(&state.pool, topic.id).await else { return 0 };
+    let mut cleared = 0;
+    for thread in threads {
+        if !matches!(chat_thread_is_quiet(state, thread.id, now).await, Ok(true)) {
+            continue;
+        }
+        match clear_context_with(state, thread.id, "Context cleared after an hour of quiet").await {
+            Ok(()) => {
+                tracing::info!(thread_id = thread.id, "chat context cleared after a quiet hour");
+                cleared += 1;
+            }
+            Err(ServiceError::Conflict(_)) => {}
+            Err(e) => tracing::warn!(error = %e, thread_id = thread.id, "chat idle clear failed"),
+        }
+    }
+    cleared
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1059,6 +1100,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             report.swapped += 1;
         }
     }
+    clear_quiet_chat(state, now).await;
     report
 }
 
