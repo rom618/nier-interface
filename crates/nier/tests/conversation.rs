@@ -70,6 +70,30 @@ async fn claim_echo_sets_uuid_once() {
 }
 
 #[tokio::test]
+async fn merged_queued_echo_claims_every_message_of_the_run() {
+    let env = common::env().await;
+    let t = thread(&env, "a").await;
+    let a = conversation::append(&env.state, text(t, "user_text", "a", false, None)).await.unwrap().unwrap();
+    let b = conversation::append(&env.state, text(t, "user_text", "b", false, None)).await.unwrap().unwrap();
+    assert_eq!(conversation::claim_echo(&env.state, t, "a\nb", "u1").await.unwrap(), Some(a.id));
+    let uuids: Vec<Option<String>> = sqlx::query_scalar("SELECT source_uuid FROM events WHERE thread_id = ? AND kind = 'user_text' ORDER BY seq").bind(t).fetch_all(&env.state.pool).await.unwrap();
+    assert_eq!(uuids, vec![Some("u1".to_string()), Some("u1#2".to_string())]);
+    assert_eq!(b.id, a.id + 1);
+    assert_eq!(conversation::claim_echo(&env.state, t, "a\nb", "u2").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn reversed_merged_echo_claims_nothing() {
+    let env = common::env().await;
+    let t = thread(&env, "a").await;
+    conversation::append(&env.state, text(t, "user_text", "a", false, None)).await.unwrap();
+    conversation::append(&env.state, text(t, "user_text", "b", false, None)).await.unwrap();
+    assert_eq!(conversation::claim_echo(&env.state, t, "b\na", "u1").await.unwrap(), None);
+    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND source_uuid IS NULL").bind(t).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(open, 2);
+}
+
+#[tokio::test]
 async fn stream_delivers_visible_events_only() {
     let env = common::env().await;
     let t = thread(&env, "a").await;

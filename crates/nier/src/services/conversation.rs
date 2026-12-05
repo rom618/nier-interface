@@ -117,7 +117,59 @@ pub async fn append(state: &AppState, a: Append) -> ServiceResult<Option<EventVi
 
 pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str) -> ServiceResult<Option<i64>> {
     let (text, _) = redact::redact("user_text", text.trim(), &redact::live_paths(state));
-    Ok(q::claim_unconfirmed_user_text(&state.pool, thread_id, text.trim(), uuid).await?)
+    let text = text.trim();
+    if let Some(id) = q::claim_unconfirmed_user_text(&state.pool, thread_id, text, uuid).await? {
+        return Ok(Some(id));
+    }
+    let candidates = q::unclaimed_user_texts(&state.pool, thread_id, MERGED_ECHO_CANDIDATES).await?;
+    match merged_run(&candidates, text) {
+        Some(ids) => Ok(q::claim_run(&state.pool, &ids, uuid).await?),
+        None => Ok(None),
+    }
+}
+
+const MERGED_ECHO_CANDIDATES: i64 = 10;
+
+pub fn merged_run(candidates: &[(i64, String)], text: &str) -> Option<Vec<i64>> {
+    for start in 0..candidates.len() {
+        let mut joined = candidates[start].1.clone();
+        for end in start + 1..candidates.len() {
+            joined.push('\n');
+            joined.push_str(&candidates[end].1);
+            if joined == text {
+                return Some(candidates[start..=end].iter().map(|(id, _)| *id).collect());
+            }
+            if joined.len() >= text.len() {
+                break;
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod merged_run_tests {
+    use super::merged_run;
+
+    fn c(items: &[(i64, &str)]) -> Vec<(i64, String)> {
+        items.iter().map(|(i, t)| (*i, t.to_string())).collect()
+    }
+
+    #[test]
+    fn finds_the_first_consecutive_run() {
+        let list = c(&[(1, "x"), (2, "a"), (3, "b"), (4, "c")]);
+        assert_eq!(merged_run(&list, "a\nb"), Some(vec![2, 3]));
+        assert_eq!(merged_run(&list, "a\nb\nc"), Some(vec![2, 3, 4]));
+    }
+
+    #[test]
+    fn order_and_single_texts_do_not_match() {
+        let list = c(&[(1, "a"), (2, "b")]);
+        assert_eq!(merged_run(&list, "b\na"), None);
+        assert_eq!(merged_run(&list, "a"), None);
+        assert_eq!(merged_run(&list, "a\nc"), None);
+        assert_eq!(merged_run(&[], "a\nb"), None);
+    }
 }
 
 pub const HISTORY_HIT_CHARS: usize = 2000;

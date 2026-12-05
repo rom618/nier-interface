@@ -232,6 +232,31 @@ pub async fn claim_unconfirmed_user_text(pool: &Pool, thread_id: i64, text: &str
     Ok((done.rows_affected() == 1).then_some(id))
 }
 
+pub async fn unclaimed_user_texts(pool: &Pool, thread_id: i64, limit: i64) -> Result<Vec<(i64, String)>, DbError> {
+    sqlx::query_as(
+        "SELECT id, trim(COALESCE(json_extract(body_json, '$.sent_text'), json_extract(body_json, '$.text')), ' ' || char(9) || char(10) || char(13)) FROM events
+         WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND kind = 'user_text' AND internal = 0 AND source_uuid IS NULL ORDER BY seq LIMIT ?",
+    )
+    .bind(thread_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn claim_run(pool: &Pool, ids: &[i64], uuid: &str) -> Result<Option<i64>, DbError> {
+    let mut tx = pool.begin().await?;
+    for (n, id) in ids.iter().enumerate() {
+        let value = if n == 0 { uuid.to_string() } else { format!("{uuid}#{}", n + 1) };
+        let done = sqlx::query("UPDATE events SET source_uuid = ? WHERE id = ? AND source_uuid IS NULL").bind(value).bind(id).execute(&mut *tx).await?;
+        if done.rows_affected() != 1 {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+    }
+    tx.commit().await?;
+    Ok(ids.first().copied())
+}
+
 pub async fn count_undelivered(pool: &Pool, thread_id: i64, older_than_ts: i64) -> Result<i64, DbError> {
     sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'user_text' AND internal = 0 AND rewound_at IS NULL AND source_uuid IS NULL AND COALESCE(json_extract(body_json, '$.delivery'), '') <> 'failed' AND ts < ?")
         .bind(thread_id)
