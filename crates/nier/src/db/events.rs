@@ -273,6 +273,14 @@ pub async fn count_missing_echo(pool: &Pool, thread_id: i64, older_than_ts: i64)
         .await
 }
 
+pub async fn delivered_unechoed(pool: &Pool, thread_id: i64, before_ts: i64) -> Result<Vec<i64>, DbError> {
+    sqlx::query_scalar("SELECT id FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'user_text' AND internal = 0 AND rewound_at IS NULL AND source_uuid IS NULL AND json_extract(body_json, '$.delivery') = 'delivered' AND ts < ? ORDER BY seq")
+        .bind(thread_id)
+        .bind(before_ts)
+        .fetch_all(pool)
+        .await
+}
+
 pub async fn set_delivery(pool: &Pool, id: i64, delivery: &str, error: Option<&str>) -> Result<(), DbError> {
     match error {
         Some(e) => sqlx::query("UPDATE events SET body_json = json_set(body_json, '$.delivery', ?, '$.error', ?) WHERE id = ?").bind(delivery).bind(e).bind(id).execute(pool).await?,

@@ -726,3 +726,49 @@ async fn a_reply_is_unread_until_the_thread_is_marked_read_and_stays_read() {
     let (s, _) = env.call("POST", "/api/threads/999/read", Some(serde_json::json!({}))).await;
     assert_eq!(s, 404);
 }
+
+async fn pasted_without_echo(env: &common::Env, t: i64, text: &str) -> i64 {
+    let ev = nier::services::conversation::append(&env.state, nier::services::conversation::Append { thread_id: t, kind: "user_text", role: "user", body: json!({"text": text, "delivery": "delivered"}), internal: false, source_uuid: None, ts: None })
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    ev.id
+}
+
+#[tokio::test]
+async fn a_message_pasted_into_a_worker_that_died_is_handed_over_to_the_cold_worker() {
+    let env = common::env_with(|c| c.undelivered_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "boot").await;
+    env.wait_events(t, 2).await;
+    let lost = pasted_without_echo(&env, t, "lost in the crash").await;
+    env.engine.die("nier-1");
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms()).await.died, 1);
+    say(&env, t, "next").await;
+    env.wait_delivery(t, lost, "handed_over").await;
+    assert!(env.engine.spec("nier-2").unwrap().bootstrap.unwrap().contains("lost in the crash"));
+    workers::sweep_once(&env.state, nier::db::now_ms() + 10_000).await;
+    assert_eq!(env.sink.count_of(BugKind::MessageNotDelivered), 0);
+}
+
+#[tokio::test]
+async fn a_message_pasted_before_a_resume_restart_fails_with_a_retryable_error() {
+    let env = common::env_with(|c| c.undelivered_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "boot").await;
+    let events = env.wait_events(t, 2).await;
+    let topic = events[0]["topic_id"].as_i64();
+    let lost = pasted_without_echo(&env, t, "never read").await;
+    let topic_id: i64 = match topic {
+        Some(v) => v,
+        None => sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(t).fetch_one(&env.state.pool).await.unwrap(),
+    };
+    let (s, _) = env.call("POST", &format!("/api/topics/{topic_id}/model"), Some(json!({"effort": "high"}))).await;
+    assert_eq!(s, 200);
+    let failed = env.wait_delivery(t, lost, "failed").await;
+    assert_eq!(failed["body"]["error"], "the agent restarted before reading this message; retry it");
+    assert!(env.engine.spec("nier-2").unwrap().resume.is_some());
+    workers::sweep_once(&env.state, nier::db::now_ms() + 10_000).await;
+    assert_eq!(env.sink.count_of(BugKind::MessageNotDelivered), 0);
+}

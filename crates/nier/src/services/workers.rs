@@ -299,10 +299,25 @@ async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow, resume: Op
     start_worker_inner(state, thread, None).await
 }
 
+const RESTART_BEFORE_READ: &str = "the agent restarted before reading this message; retry it";
+
+async fn release_unechoed(state: &AppState, thread_id: i64, resumed: bool) -> ServiceResult<()> {
+    let ids = events_q::delivered_unechoed(&state.pool, thread_id, now_ms()).await?;
+    for id in ids {
+        if resumed {
+            crate::services::delivery::publish(state, thread_id, id, "failed", Some(RESTART_BEFORE_READ)).await;
+        } else {
+            crate::services::delivery::publish(state, thread_id, id, "handed_over", None).await;
+        }
+    }
+    Ok(())
+}
+
 async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resume: Option<String>) -> ServiceResult<Arc<Running>> {
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
     let folder = std::path::PathBuf::from(&topic.folder);
     crate::services::slots::ensure_slot(state, topic.id).await?;
+    release_unechoed(state, thread.id, resume.is_some()).await?;
     let text = match &resume {
         Some(_) => None,
         None => Some(bootstrap_text(state, thread, &topic, &folder).await?),
