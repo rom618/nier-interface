@@ -3064,6 +3064,10 @@ components:
       properties:
         dry_run:
           type: boolean
+        thread:
+          type:
+          - string
+          - 'null'
         topic:
           type: string
       additionalProperties: false
@@ -3474,6 +3478,10 @@ components:
           type: boolean
         group:
           type: string
+        thread:
+          type:
+          - string
+          - 'null'
         topic:
           type: string
       additionalProperties: false

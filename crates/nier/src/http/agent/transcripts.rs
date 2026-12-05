@@ -29,6 +29,8 @@ pub struct ScanBody {
 #[serde(deny_unknown_fields)]
 pub struct AttachIn {
     pub topic: String,
+    #[serde(default)]
+    pub thread: Option<String>,
     #[serde(default = "yes")]
     pub dry_run: bool,
 }
@@ -46,6 +48,8 @@ pub struct CullIn {
 pub struct GroupAttachIn {
     pub group: String,
     pub topic: String,
+    #[serde(default)]
+    pub thread: Option<String>,
     #[serde(default = "yes")]
     pub dry_run: bool,
 }
@@ -68,7 +72,7 @@ pub async fn scan(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJ
 #[utoipa::path(post, path = "/api/agent/transcripts/{id}/attach", tag = "agent", operation_id = "agent_transcripts_attach", params(("id" = i64, Path)), request_body = AttachIn, responses((status = 200, body = TranscriptChangeOut), (status = 400), (status = 404), (status = 409)))]
 pub async fn attach(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<AttachIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/transcripts/{id}/attach", body.dry_run, async {
-        let out = transcript_change::attach(&state, &[id], &body.topic, &actor(&key), body.dry_run).await?;
+        let out = transcript_change::attach(&state, &[id], &body.topic, body.thread.as_deref(), &actor(&key), body.dry_run).await?;
         done(&out, format!("attach transcript {id}: {}", out.summary), out.id)
     })
     .await
@@ -86,7 +90,7 @@ pub async fn cull(State(state): State<AppState>, WriteKey(key): WriteKey, Path(i
 #[utoipa::path(post, path = "/api/agent/transcripts/groups/attach", tag = "agent", operation_id = "agent_transcripts_groups_attach", request_body = GroupAttachIn, responses((status = 200, body = TranscriptChangeOut), (status = 404, description = "no unsorted session has that start cwd"), (status = 409)))]
 pub async fn groups_attach(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<GroupAttachIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/transcripts/groups/attach", body.dry_run, async {
-        let out = transcript_change::attach_group(&state, &body.group, &body.topic, &actor(&key), body.dry_run).await?;
+        let out = transcript_change::attach_group(&state, &body.group, &body.topic, body.thread.as_deref(), &actor(&key), body.dry_run).await?;
         done(&out, format!("group {}: {}", body.group, out.summary), out.id)
     })
     .await

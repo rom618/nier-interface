@@ -120,12 +120,13 @@ routes:
 - id: sessions.attach
   method: POST
   path: /api/agent/transcripts/{id}/attach
-  does: link a terminal session (and its subagents) to a topic and import its events; recorded for undo
+  does: link a terminal session (and its subagents) to a topic, or to one of its threads, and import its events; recorded for undo
   when: an unsorted session belongs to a topic
   params:
     id: transcript id
   body:
     dry_run: default true; false applies
+    thread: thread id or exact title in that topic; default the topic's first thread
     topic: 'required: topic id or exact name to attach to'
   destructive: true
   answer:
@@ -137,7 +138,7 @@ routes:
     action: attach_session
     summary: attached 1 session(s) to dotfiles
     plan:
-    - link 1 session(s) (and their subagents) to the first thread of dotfiles
+    - link 1 session(s) (and their subagents) to thread Main of dotfiles
     - import their events once the files are 10 minutes old
     hint: nothing changed yet; send dry_run false to apply
   errors:
@@ -154,6 +155,7 @@ routes:
   body:
     dry_run: default true; false applies
     group: 'required: start folder or sort group key of the sessions'
+    thread: thread id or exact title in that topic; default the topic's first thread
     topic: 'required: topic id or exact name to attach to'
   destructive: true
   answer:

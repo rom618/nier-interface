@@ -2,6 +2,7 @@ use crate::AppState;
 use crate::db::agent::AppliedRow;
 use crate::db::events as events_q;
 use crate::db::now_ms;
+use crate::db::topics as topics_q;
 use crate::db::transcripts::{self as q, TranscriptRow};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::agent::{clamp_limit, resolve_topic};
@@ -149,21 +150,44 @@ pub async fn record_mirror(state: &AppState, row: &TranscriptRow, culled: bool) 
     Ok(())
 }
 
-pub async fn attach(state: &AppState, ids: &[i64], topic_ref: &str, actor: &str, dry_run: bool) -> ServiceResult<TranscriptChangeOut> {
-    attach_with(state, ids, topic_ref, actor, None, dry_run).await
+pub async fn attach(state: &AppState, ids: &[i64], topic_ref: &str, thread_ref: Option<&str>, actor: &str, dry_run: bool) -> ServiceResult<TranscriptChangeOut> {
+    attach_with(state, ids, topic_ref, thread_ref, actor, None, dry_run).await
 }
 
-pub async fn attach_with(state: &AppState, ids: &[i64], topic_ref: &str, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<TranscriptChangeOut> {
+async fn resolve_thread(state: &AppState, topic_id: i64, thread_ref: Option<&str>) -> ServiceResult<(i64, Option<String>)> {
+    let Some(r) = thread_ref else {
+        let id = q::first_thread(&state.pool, topic_id).await?.ok_or_else(|| ServiceError::BadRequest("the topic has no thread".into()))?;
+        return Ok((id, None));
+    };
+    let threads = topics_q::threads_of_topic(&state.pool, topic_id).await?;
+    if let Ok(id) = r.trim().parse::<i64>()
+        && let Some(t) = threads.iter().find(|t| t.id == id)
+    {
+        return Ok((t.id, Some(t.title.clone())));
+    }
+    let named: Vec<_> = threads.iter().filter(|t| t.title == r).collect();
+    match named.as_slice() {
+        [] => Err(ServiceError::NotFound),
+        [t] => Ok((t.id, Some(t.title.clone()))),
+        many => Err(ServiceError::Conflict(format!("several threads are titled {r}: ids {}", many.iter().map(|t| t.id.to_string()).collect::<Vec<_>>().join(", ")))),
+    }
+}
+
+pub async fn attach_with(state: &AppState, ids: &[i64], topic_ref: &str, thread_ref: Option<&str>, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<TranscriptChangeOut> {
     let topic = resolve_topic(state, topic_ref).await?;
-    let thread = q::first_thread(&state.pool, topic.id).await?.ok_or_else(|| ServiceError::BadRequest("the topic has no thread".into()))?;
-    let rows: Vec<TranscriptRow> = with_children(state, ids).await?.into_iter().filter(|r| !(r.state == "linked" && r.topic_id == Some(topic.id))).collect();
+    let (thread, thread_title) = resolve_thread(state, topic.id, thread_ref).await?;
+    let rows: Vec<TranscriptRow> = with_children(state, ids).await?.into_iter().filter(|r| !(r.state == "linked" && r.thread_id == Some(thread))).collect();
     let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
     let mains = rows.iter().filter(|r| r.parent_id.is_none()).count();
     if rows.is_empty() {
         return Ok(out(dry_run, None, false, "attach_session", ids, format!("already attached to {}", topic.name), vec![]));
     }
     let summary = format!("attached {mains} session(s) to {}", topic.name);
-    let plan = vec![format!("link {mains} session(s) (and their subagents) to the first thread of {}", topic.name), "import their events once the files are 10 minutes old".to_string()];
+    let target = match &thread_title {
+        Some(t) => format!("thread {t} of {}", topic.name),
+        None => format!("the first thread of {}", topic.name),
+    };
+    let plan = vec![format!("link {mains} session(s) (and their subagents) to {target}"), "import their events once the files are 10 minutes old".to_string()];
     if dry_run {
         return Ok(out(true, None, true, "attach_session", ids, summary, plan));
     }
@@ -183,12 +207,12 @@ pub async fn attach_with(state: &AppState, ids: &[i64], topic_ref: &str, actor: 
     Ok(out(false, Some(applied), true, "attach_session", ids, summary, plan))
 }
 
-pub async fn attach_group(state: &AppState, group: &str, topic_ref: &str, actor: &str, dry_run: bool) -> ServiceResult<TranscriptChangeOut> {
+pub async fn attach_group(state: &AppState, group: &str, topic_ref: &str, thread_ref: Option<&str>, actor: &str, dry_run: bool) -> ServiceResult<TranscriptChangeOut> {
     let ids: Vec<i64> = q::list_by_state(&state.pool, "unsorted", 100_000).await?.into_iter().filter(|r| r.parent_id.is_none() && r.origin == "terminal" && group_matches(r, group)).map(|r| r.id).collect();
     if ids.is_empty() {
         return Err(ServiceError::NotFound);
     }
-    attach(state, &ids, topic_ref, actor, dry_run).await
+    attach(state, &ids, topic_ref, thread_ref, actor, dry_run).await
 }
 
 pub async fn cull(state: &AppState, id: i64, reason: &str, actor: &str, dry_run: bool) -> ServiceResult<TranscriptChangeOut> {

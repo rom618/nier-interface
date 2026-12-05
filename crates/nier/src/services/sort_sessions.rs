@@ -224,7 +224,7 @@ pub async fn apply_group(state: &AppState, p: &ProposalRow, action: &str, target
     match action {
         "attach_session" => {
             let topic = resolve_target(state, target).await?;
-            let out = transcript_change::attach_with(state, &ids, &topic.name, actor, Some(p.id), dry_run).await?;
+            let out = transcript_change::attach_with(state, &ids, &topic.name, None, actor, Some(p.id), dry_run).await?;
             Ok(change_of(out, Some(topic.id)))
         }
         "new_topic" => {
@@ -241,7 +241,7 @@ pub async fn apply_group(state: &AppState, p: &ProposalRow, action: &str, target
             if topic_state != "active" {
                 topics_q::set_topic_state(&state.pool, view.topic.id, topic_state, now_ms()).await?;
             }
-            let out = transcript_change::attach_with(state, &ids, &view.topic.name, actor, Some(p.id), false).await?;
+            let out = transcript_change::attach_with(state, &ids, &view.topic.name, None, actor, Some(p.id), false).await?;
             let mut change = change_of(out, Some(view.topic.id));
             change.action = "new_topic".into();
             change.summary = format!("new topic {name}: {}", change.summary);

@@ -153,6 +153,42 @@ async fn attach_imports_into_the_topic_history_and_undo_detaches() {
 }
 
 #[tokio::test]
+async fn uc_attach_thread_1_attach_to_a_chosen_thread_and_undo_detaches() {
+    let (fx, ids, key) = ready().await;
+    let second = nier::db::topics::insert_thread(&fx.env.state.pool, ids.beta.0, None, "Second line", 0, 1).await.unwrap();
+    let row = fx.row("c-unsorted").await;
+    let path = format!("/api/agent/transcripts/{}/attach", row.id);
+    let (s, plan) = fx.call(&key, "POST", &path, Some(json!({"topic": "beta", "thread": "Second line"}))).await;
+    assert_eq!(s, 200, "{plan}");
+    assert!(plan["plan"][0].as_str().unwrap().contains("thread Second line of beta"), "{plan}");
+    assert_eq!(fx.row("c-unsorted").await.state, "unsorted");
+    let (s, v) = fx.call(&key, "POST", &path, Some(json!({"topic": "beta", "thread": "Second line", "dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    let applied = v["id"].as_i64().unwrap();
+    let after = fx.row("c-unsorted").await;
+    assert_eq!((after.state.as_str(), after.topic_id, after.thread_id), ("linked", Some(ids.beta.0), Some(second.id)));
+    let (_, again) = fx.call(&key, "POST", &path, Some(json!({"topic": "beta", "thread": second.id.to_string(), "dry_run": false}))).await;
+    assert_eq!(again["changed"], false);
+    let (s, v) = fx.call(&key, "POST", &format!("/api/agent/undo/{applied}"), Some(json!({"dry_run": false}))).await;
+    assert_eq!((s, v["undone"].as_bool()), (200, Some(true)), "{v}");
+    let back = fx.row("c-unsorted").await;
+    assert_eq!((back.state.as_str(), back.topic_id, back.thread_id), ("unsorted", None, None));
+    let (s, v) = fx.call(&key, "POST", &path, Some(json!({"topic": "beta", "dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(fx.row("c-unsorted").await.thread_id, Some(ids.beta.1));
+}
+
+#[tokio::test]
+async fn uc_attach_thread_2_an_unknown_thread_is_404_and_changes_nothing() {
+    let (fx, _ids, key) = ready().await;
+    let row = fx.row("c-unsorted").await;
+    let path = format!("/api/agent/transcripts/{}/attach", row.id);
+    let (s, v) = fx.call(&key, "POST", &path, Some(json!({"topic": "beta", "thread": "nope", "dry_run": false}))).await;
+    assert_eq!(s, 404, "{v}");
+    assert_eq!(fx.row("c-unsorted").await.state, "unsorted");
+}
+
+#[tokio::test]
 async fn cull_and_its_undo_and_the_guards() {
     let (fx, _ids, key) = ready().await;
     let row = fx.row("c-unsorted").await;
