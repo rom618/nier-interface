@@ -1,4 +1,4 @@
-use super::transcript::{Parser, project_dir};
+use super::transcript::{Parser, parse_timestamp_ms, project_dir};
 use crate::engine::EngineEventKind;
 use serde::Serialize;
 use serde_json::Value;
@@ -74,6 +74,10 @@ fn summary_of(content: &str) -> String {
 }
 
 pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
+    describe_active(agent_id, jsonl).map(|(info, _)| info)
+}
+
+fn describe_active(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, i64)> {
     let text = std::fs::read_to_string(jsonl).ok()?;
     let meta: Value = std::fs::read_to_string(jsonl.with_extension("meta.json")).ok().and_then(|m| serde_json::from_str(&m).ok()).unwrap_or(Value::Null);
     let mut parser = Parser::new();
@@ -91,6 +95,7 @@ pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
         now: String::new(),
     };
     let mut last_ts = 0;
+    let mut last_active = 0;
     for line in text.lines() {
         for e in parser.parse_line(line) {
             if let Some(ts) = e.ts {
@@ -101,8 +106,14 @@ pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
             }
             match e.kind {
                 EngineEventKind::UserText { text } if info.prompt.is_empty() => info.prompt = clip(&text, 2000),
-                EngineEventKind::AssistantText { text, .. } => info.now = clip(text.lines().next().unwrap_or(""), 120),
-                EngineEventKind::ToolCall { name, input, .. } => info.now = format!("{name} {}", clip(&tool_arg(&input), 80)),
+                EngineEventKind::AssistantText { text, .. } => {
+                    info.now = clip(text.lines().next().unwrap_or(""), 120);
+                    last_active = last_ts;
+                }
+                EngineEventKind::ToolCall { name, input, .. } => {
+                    info.now = format!("{name} {}", clip(&tool_arg(&input), 80));
+                    last_active = last_ts;
+                }
                 EngineEventKind::Usage { model, input, cache_write, cache_read, output, .. } => {
                     info.tokens += input + cache_write + cache_read + output;
                     if info.model.is_empty() {
@@ -117,7 +128,29 @@ pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
         info.state = "done".into();
         info.ended = Some(last_ts);
     }
-    Some(info)
+    Some((info, last_active))
+}
+
+fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("<{name}>");
+    let start = text.find(&open)? + open.len();
+    let end = text[start..].find(&format!("</{name}>"))? + start;
+    Some(text[start..end].trim())
+}
+
+fn ended_by_notification(parent: &Path) -> std::collections::HashMap<String, i64> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(text) = std::fs::read_to_string(parent) else { return out };
+    for line in text.lines().filter(|l| l.contains("<task-notification>")) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(ts) = v.get("timestamp").and_then(Value::as_str).and_then(parse_timestamp_ms) else { continue };
+        let (Some(id), Some(status)) = (tag(line, "task-id"), tag(line, "status")) else { continue };
+        if status != "running" {
+            let e = out.entry(id.to_string()).or_insert(ts);
+            *e = (*e).max(ts);
+        }
+    }
+    out
 }
 
 pub fn list(projects_dir: &Path, cwd: &Path, session: &str) -> Vec<SubAgentInfo> {
@@ -125,7 +158,22 @@ pub fn list(projects_dir: &Path, cwd: &Path, session: &str) -> Vec<SubAgentInfo>
 }
 
 pub fn list_in(dir: &Path) -> Vec<SubAgentInfo> {
-    agent_files(dir).into_iter().filter_map(|(id, p)| describe(&id, &p)).collect()
+    let found: Vec<(SubAgentInfo, i64)> = agent_files(dir).into_iter().filter_map(|(id, p)| describe_active(&id, &p)).collect();
+    let ended = if found.iter().any(|(i, _)| i.state == "running") {
+        dir.parent().map(|s| ended_by_notification(&s.with_extension("jsonl"))).unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    found
+        .into_iter()
+        .map(|(mut info, last_active)| {
+            if let Some(&at) = ended.get(&info.agent_id).filter(|&&at| info.state == "running" && at >= last_active) {
+                info.state = "done".into();
+                info.ended = Some(at);
+            }
+            info
+        })
+        .collect()
 }
 
 pub fn dir_of_transcript(transcript_path: &Path) -> PathBuf {
@@ -198,6 +246,20 @@ mod tests {
         let done = describe("abc123", &sub.join("agent-abc123.jsonl")).unwrap();
         assert_eq!(done.state, "done");
         assert_eq!(done.ended, Some(done.started + 8000));
+    }
+
+    #[test]
+    fn notification_ends_agent_whose_meta_lost_finished() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = fixture(dir.path());
+        let note = |ts: &str, id: &str, status: &str| json!({"type": "queue-operation", "timestamp": ts, "content": format!("<task-notification>\n<task-id>{id}</task-id>\n<status>{status}</status>\n</task-notification>")}).to_string();
+        let parent = dir.path().join("sess.jsonl");
+        std::fs::write(&parent, note("2026-11-30T10:00:03.000Z", "abc123", "completed") + "\n").unwrap();
+        assert_eq!(list_in(&sub)[0].state, "running");
+        std::fs::write(&parent, [note("2026-11-30T10:00:03.000Z", "abc123", "completed"), note("2026-11-30T10:00:09.000Z", "other", "killed"), note("2026-11-30T10:00:10.000Z", "abc123", "completed")].join("\n")).unwrap();
+        let info = &list_in(&sub)[0];
+        assert_eq!(info.state, "done");
+        assert_eq!(info.ended, Some(info.started + 10_000));
     }
 
     #[test]
