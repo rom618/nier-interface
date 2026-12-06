@@ -131,3 +131,41 @@ async fn idle_swap_waits_for_the_warm_window_of_big_contexts() {
     assert_eq!(workers::sweep_once(&env.state, now).await.swapped, 1);
     let _ = t;
 }
+
+struct PoolAether(std::sync::Mutex<f64>);
+
+#[async_trait::async_trait]
+impl nier::services::stats::AetherApi for PoolAether {
+    async fn get(&self, path: &str) -> Result<serde_json::Value, String> {
+        if path == "/api/statusline" {
+            return Ok(json!({"pool": {"fiveHour": {"usedPct": 10}, "sevenDay": {"usedPct": *self.0.lock().unwrap()}}}));
+        }
+        Err("not served".into())
+    }
+}
+
+#[tokio::test]
+async fn aether_limits_guard_warming_when_no_terminal_session_writes_the_file() {
+    let mut env = common::env().await;
+    let pool = std::sync::Arc::new(PoolAether(std::sync::Mutex::new(95.5)));
+    env.state.aether = pool.clone();
+    fake_mod(env.state.config.warm_dir.clone(), true);
+    let (_, running) = warm_worker(&env, 120_000).await;
+    let _ = std::fs::remove_file(&env.state.config.rate_limits_path);
+    let now = nier::db::now_ms();
+    set_idle(&running, 56 * MIN, now);
+    assert_eq!(warming::tick(&env.state, now).await, 0);
+    assert!(!warming::guards_ok(&env.state, now));
+    *pool.0.lock().unwrap() = 40.0;
+    let later = now + 3 * MIN;
+    set_idle(&running, 56 * MIN, later);
+    assert_eq!(warming::tick(&env.state, later).await, 1);
+}
+
+#[tokio::test]
+async fn missing_aether_limits_are_reported_once_the_cached_ones_are_too_old() {
+    let env = common::env().await;
+    let now = nier::db::now_ms();
+    warming::refresh_limits(&env.state, now).await;
+    assert_eq!(env.sink.count_of(nier::services::bugs::BugKind::LimitsUnavailable), 1);
+}

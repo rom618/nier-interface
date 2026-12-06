@@ -89,7 +89,41 @@ pub fn apply_cache_view(s: &crate::services::workers::Status, meta: &mut crate::
     meta.warm_until = warm_until;
 }
 
+pub const AETHER_LIMITS_EVERY_MS: i64 = 120_000;
+
+pub fn limits_from_statusline(body: &Value, now_ms: i64) -> Option<Value> {
+    let pool = body.get("pool")?;
+    let pct = |w: &str| pool.pointer(&format!("/{w}/usedPct")).and_then(Value::as_f64);
+    let (five, seven) = (pct("fiveHour"), pct("sevenDay"));
+    if five.is_none() && seven.is_none() {
+        return None;
+    }
+    Some(json!({"five_hour": {"used_percentage": five}, "seven_day": {"used_percentage": seven}, "updated_at": now_ms / 1000}))
+}
+
+pub async fn refresh_limits(state: &AppState, now_ms: i64) {
+    let fresh = state.accounts.limits.lock().unwrap().as_ref().is_some_and(|(at, _)| now_ms - at < AETHER_LIMITS_EVERY_MS);
+    if fresh {
+        return;
+    }
+    let answer = state.aether.get("/api/statusline").await;
+    match answer.as_ref().ok().and_then(|body| limits_from_statusline(body, now_ms)) {
+        Some(doc) => *state.accounts.limits.lock().unwrap() = Some((now_ms, doc)),
+        None => {
+            let lost = state.accounts.limits.lock().unwrap().as_ref().is_none_or(|(at, _)| now_ms - at > LIMITS_MAX_AGE_SECS * 1000);
+            if lost {
+                let why = answer.err().unwrap_or_else(|| "no pool limits in the answer".into());
+                crate::services::bugs::report(state, crate::services::bugs::BugKind::LimitsUnavailable, None, &format!("aether /api/statusline gave no limits ({why}): the warming guard falls back to the rate-limits file")).await;
+            }
+        }
+    }
+}
+
 pub fn guards_ok(state: &AppState, now_ms: i64) -> bool {
+    let from_aether = state.accounts.limits.lock().unwrap().clone().filter(|(at, _)| now_ms - at <= LIMITS_MAX_AGE_SECS * 1000);
+    if let Some((_, doc)) = from_aether {
+        return guards_allow(&doc.to_string(), now_ms / 1000);
+    }
     std::fs::read_to_string(&state.config.rate_limits_path).map(|t| guards_allow(&t, now_ms / 1000)).unwrap_or(true)
 }
 
@@ -139,6 +173,7 @@ async fn warm_one(state: &AppState, running: &Arc<Running>, session: &str, now: 
 }
 
 pub async fn tick(state: &AppState, now: i64) -> usize {
+    refresh_limits(state, now).await;
     let guards = guards_ok(state, now);
     for running in state.workers.all() {
         let paused = match topics_q::get_thread(&state.pool, running.thread_id).await {
@@ -244,6 +279,17 @@ mod tests {
     fn swap_threshold_follows_the_window() {
         assert_eq!(swap_after_ms(1_000, 3300), 3_300_000);
         assert_eq!(swap_after_ms(100_000, 3300), 7_200_000);
+    }
+
+    #[test]
+    fn statusline_pool_becomes_a_limits_document() {
+        let body = json!({"pool": {"fiveHour": {"usedPct": 11}, "sevenDay": {"usedPct": 95.5}}});
+        let doc = limits_from_statusline(&body, 1_000_000).unwrap();
+        assert!(!guards_allow(&doc.to_string(), 1000));
+        let low = limits_from_statusline(&json!({"pool": {"fiveHour": {"usedPct": 11}, "sevenDay": {"usedPct": 40}}}), 1_000_000).unwrap();
+        assert!(guards_allow(&low.to_string(), 1000));
+        assert!(limits_from_statusline(&json!({"pool": {"fiveHour": {"usedPct": null}}}), 1).is_none());
+        assert!(limits_from_statusline(&json!({"error": "x"}), 1).is_none());
     }
 
     #[test]

@@ -24,6 +24,7 @@ pub enum BugKind {
     CompactNoBoundary,
     DeliveryFailed,
     HeldFlushedLate,
+    LimitsUnavailable,
 }
 
 impl BugKind {
@@ -49,6 +50,7 @@ impl BugKind {
             BugKind::CompactNoBoundary => "CompactNoBoundary",
             BugKind::DeliveryFailed => "DeliveryFailed",
             BugKind::HeldFlushedLate => "HeldFlushedLate",
+            BugKind::LimitsUnavailable => "LimitsUnavailable",
         }
     }
 

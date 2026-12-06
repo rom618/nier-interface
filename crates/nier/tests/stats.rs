@@ -90,7 +90,7 @@ async fn usage_and_stats_group_aether_points_by_topic_with_warmup_share() {
     assert_eq!(row["points"], 10.0);
     assert_eq!(row["models"], json!([0.0, 4.0, 6.0]));
     let warm = row["warm_points"].as_f64().unwrap();
-    assert!(warm > 9.9 && warm < 10.0, "{warm}");
+    assert!(warm > 9.8 && warm < 9.9, "{warm}");
     assert!(stats[1]["topics"].as_array().unwrap().is_empty());
     let calls = fake.calls.lock().unwrap().clone();
     assert!(calls.iter().any(|c| c.starts_with("/api/agent/usage/sessions?ids=session-nier-1&from=")));

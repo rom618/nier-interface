@@ -128,6 +128,7 @@ const NARROW_MS: i64 = 60_000;
 pub struct AccountCache {
     map: std::sync::Mutex<HashMap<String, (i64, Option<String>, Option<i64>)>>,
     routes: std::sync::Mutex<HashMap<String, (i64, RouteInfo)>>,
+    pub limits: std::sync::Mutex<Option<(i64, Value)>>,
 }
 
 impl AccountCache {
@@ -272,7 +273,7 @@ pub fn has_usage(session: &Value) -> bool {
 }
 
 pub fn token_weight(input: i64, cache_write: i64, cache_read: i64, output: i64) -> f64 {
-    input as f64 + cache_write as f64 * 1.25 + cache_read as f64 * 0.1 + output as f64 * 5.0
+    input as f64 + cache_write as f64 * 1.19 + cache_read as f64 * 0.026 + output as f64 * 5.65
 }
 
 pub async fn topic_points(state: &AppState, topic_id: i64) -> ServiceResult<f64> {
@@ -411,11 +412,11 @@ mod tests {
     }
 
     #[test]
-    fn token_weights_price_cache_reads_low_and_output_high() {
+    fn token_weights_follow_the_measured_meter() {
         assert_eq!(token_weight(100, 0, 0, 0), 100.0);
-        assert_eq!(token_weight(0, 100, 0, 0), 125.0);
-        assert_eq!(token_weight(0, 0, 1000, 0), 100.0);
-        assert_eq!(token_weight(0, 0, 0, 10), 50.0);
+        assert!((token_weight(0, 100, 0, 0) - 119.0).abs() < 1e-9);
+        assert!((token_weight(0, 0, 1000, 0) - 26.0).abs() < 1e-9);
+        assert!((token_weight(0, 0, 0, 100) - 565.0).abs() < 1e-9);
     }
 }
 
