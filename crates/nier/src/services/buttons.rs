@@ -100,8 +100,11 @@ pub fn lookup(verb: &str) -> Option<&'static Verb> {
 
 pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str, data: Option<Value>) -> ServiceResult<Value> {
     let Some(known) = lookup(verb) else {
-        bugs::report(state, BugKind::ButtonUnknown, Some(verb), &format!("worker {} pressed unknown button {verb}", worker.id)).await;
-        return Err(ServiceError::BadRequest(format!("unknown verb {verb}")));
+        let names: Vec<&str> = REGISTRY.iter().map(|v| v.name).collect();
+        if verb != "help" {
+            bugs::report(state, BugKind::ButtonUnknown, Some(verb), &format!("worker {} pressed unknown button {verb}", worker.id)).await;
+        }
+        return Err(ServiceError::BadRequest(format!("unknown verb {verb}; the verbs are: {}", names.join(", "))));
     };
     validate(known, text, data.as_ref()).map_err(ServiceError::BadRequest)?;
     let choices = pending::normalize_choices(data.as_ref());

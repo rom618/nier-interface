@@ -92,6 +92,10 @@ async fn button_valid_unknown_verb_unknown_token_and_wrong_route() {
     let (s, _) = c.call("POST", "/internal/button", Some(json!({"verb": "nonsense", "text": "x"}))).await.unwrap();
     assert_eq!(s, 400);
     assert_eq!(rig.env.sink.count_of(BugKind::ButtonUnknown), 1);
+    let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "help", "text": "x"}))).await.unwrap();
+    assert_eq!(s, 400);
+    assert!(v.to_string().contains("todo-for-you"));
+    assert_eq!(rig.env.sink.count_of(BugKind::ButtonUnknown), 1);
 
     let (s, _) = caller(&rig, "wrong").call("POST", "/internal/button", Some(json!({"verb": "status", "text": "x"}))).await.unwrap();
     assert_eq!(s, 401);

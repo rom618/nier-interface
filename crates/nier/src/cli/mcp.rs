@@ -26,7 +26,7 @@ pub fn tools() -> Value {
         },
         {
             "name": "topic_list",
-            "description": "List the user's active topics (id, name, kind, goal, last active) so you can pick the one a request belongs to. Used in the Chat conversation with signal verb propose-route.",
+            "description": "List the user's active topics (id, name, slot, kind, goal) so you can find the one a request names, by name or by its slot number. Used in the Chat conversation with signal verb propose-route; from a topic, hand something to another topic as a later item there (nier skill, items.add).",
             "inputSchema": {"type": "object", "properties": {}}
         }
     ])
@@ -86,7 +86,7 @@ pub async fn call_tool(name: &str, args: &Value, caller: &dyn InternalCaller) ->
             Ok((200, v)) => {
                 let lines: Vec<String> = v["topics"]
                     .as_array()
-                    .map(|ts| ts.iter().map(|t| format!("#{} {} [{}]{}", t["id"], t["name"].as_str().unwrap_or(""), t["kind"].as_str().unwrap_or(""), t["goal"].as_str().filter(|g| !g.is_empty()).map(|g| format!(": {g}")).unwrap_or_default())).collect())
+                    .map(|ts| ts.iter().map(|t| format!("#{} {}{} [{}]{}", t["id"], t["name"].as_str().unwrap_or(""), t["slot"].as_i64().map(|s| format!(" (slot {s})")).unwrap_or_default(), t["kind"].as_str().unwrap_or(""), t["goal"].as_str().filter(|g| !g.is_empty()).map(|g| format!(": {g}")).unwrap_or_default())).collect())
                     .unwrap_or_default();
                 text_result(if lines.is_empty() { "no topics".into() } else { lines.join("\n") }, false)
             }
