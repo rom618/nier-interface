@@ -1,0 +1,5 @@
+{
+  "name": "keepalive-fork",
+  "version": "0.1.0",
+  "description": "Warms the prompt cache for cache-keepalive with an invisible fork of the session instead of a visible nudge"
+}

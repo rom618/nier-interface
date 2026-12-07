@@ -26,6 +26,7 @@ pub struct AdapterConfig {
     pub resume_settle: Duration,
     pub deny_rules: Vec<String>,
     pub disabled_plugins: Vec<String>,
+    pub plugin_dirs: Vec<PathBuf>,
 }
 
 impl AdapterConfig {
@@ -43,6 +44,7 @@ impl AdapterConfig {
             resume_settle: Duration::from_millis(1500),
             deny_rules: Vec::new(),
             disabled_plugins: Vec::new(),
+            plugin_dirs: Vec::new(),
         }
     }
 }
@@ -82,18 +84,22 @@ fn with_plugins_off(mut settings: serde_json::Value, disabled_plugins: &[String]
     settings.to_string()
 }
 
-pub fn settings_json(nier_exe: &Path, cwd: &Path, extra_allow: &[String], deny: &[String], disabled_plugins: &[String]) -> String {
+pub fn settings_json(nier_exe: &Path, cwd: &Path, extra_allow: &[String], deny: &[String], disabled_plugins: &[String], plugin_dirs: &[PathBuf]) -> String {
     let quoted = tmux::shell_quote(&nier_exe.to_string_lossy());
     let command = format!("{quoted} hook permission");
     let status = format!("{quoted} hook status");
     let handoffs = format!("/{}/handoffs/**", cwd.to_string_lossy());
     let mut allow = vec![format!("Write({handoffs})"), format!("Edit({handoffs})")];
     allow.extend(extra_allow.iter().cloned());
-    let settings = json!({
+    let mut settings = json!({
         "permissions": {"allow": allow, "deny": deny},
         "hooks": {"PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 86400}]}]},
         "statusLine": {"type": "command", "command": status}
     });
+    if !plugin_dirs.is_empty() {
+        let dirs: Vec<String> = plugin_dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect();
+        settings["env"] = json!({"CLAUDE_CODE_PLUGIN_DIRS": dirs.join(":")});
+    }
     with_plugins_off(settings, disabled_plugins)
 }
 
@@ -295,7 +301,7 @@ impl Engine for ClaudeCodeEngine {
             std::fs::write(&settings, ephemeral_settings_json(&self.cfg.disabled_plugins)).map_err(|e| EngineError::Failed(e.to_string()))?;
             return self.start_resumed(&spec, resume, &dir, &settings, &mcp).await;
         }
-        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &spec.allow_rules, &self.cfg.deny_rules, &self.cfg.disabled_plugins)).map_err(|e| EngineError::Failed(e.to_string()))?;
+        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &spec.allow_rules, &self.cfg.deny_rules, &self.cfg.disabled_plugins, &self.cfg.plugin_dirs)).map_err(|e| EngineError::Failed(e.to_string()))?;
         std::fs::write(&mcp, mcp_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
         if let Some(resume) = &spec.resume {
             return self.start_resumed(&spec, resume, &dir, &settings, &mcp).await;
@@ -450,12 +456,12 @@ mod tests {
 
     #[test]
     fn settings_json_has_extra_allow_rules() {
-        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &["Bash(ls:*)".into(), "WebFetch(domain:docs.rs)".into()], &[], &[])).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &["Bash(ls:*)".into(), "WebFetch(domain:docs.rs)".into()], &[], &[], &[])).unwrap();
         let allow: Vec<&str> = v["permissions"]["allow"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
         assert_eq!(allow, ["Write(//t/topic/handoffs/**)", "Edit(//t/topic/handoffs/**)", "Bash(ls:*)", "WebFetch(domain:docs.rs)"]);
-        let plain: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &[], &[])).unwrap();
+        let plain: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &[], &[], &[])).unwrap();
         assert_eq!(plain["permissions"]["allow"].as_array().unwrap().len(), 2);
-        assert!(plain.get("enabledPlugins").is_none());
+        assert!(plain.get("enabledPlugins").is_none() && plain.get("env").is_none());
     }
 
     #[test]
@@ -465,7 +471,7 @@ mod tests {
             rules,
             ["Read(//h/.local/state/nier/client-token)", "Bash(*/h/.local/state/nier/client-token*)", "Bash(*~/.local/state/nier/client-token*)", "Bash(*$HOME/.local/state/nier/client-token*)", "Read(//srv/gate)", "Bash(*/srv/gate*)"]
         );
-        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &rules, &[])).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &rules, &[], &[])).unwrap();
         assert_eq!(v["permissions"]["deny"].as_array().unwrap().len(), 6);
     }
 
@@ -487,12 +493,20 @@ mod tests {
     #[test]
     fn disabled_plugins_are_turned_off_in_worker_and_fork_settings() {
         let off = ["passation@ccflare-conciergerie".to_string(), "cache-au-chaud@ccflare-conciergerie".to_string()];
-        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &[], &off)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &[], &off, &[])).unwrap();
         assert_eq!(v["enabledPlugins"], json!({"passation@ccflare-conciergerie": false, "cache-au-chaud@ccflare-conciergerie": false}));
         assert!(v["hooks"]["PermissionRequest"].is_array());
         let fork: serde_json::Value = serde_json::from_str(&ephemeral_settings_json(&off)).unwrap();
         assert_eq!(fork["enabledPlugins"]["passation@ccflare-conciergerie"], false);
         assert_eq!(fork["disableAllHooks"], true);
+    }
+
+    #[test]
+    fn settings_json_loads_the_worker_plugins_next_to_the_disabled_ones() {
+        let off = ["passation@ccflare-conciergerie".to_string()];
+        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &[], &off, &[PathBuf::from("/r/mods/keepalive-fork"), PathBuf::from("/r/mods/b")])).unwrap();
+        assert_eq!(v["env"]["CLAUDE_CODE_PLUGIN_DIRS"], "/r/mods/keepalive-fork:/r/mods/b");
+        assert_eq!(v["enabledPlugins"], json!({"passation@ccflare-conciergerie": false}));
     }
 
     #[test]
