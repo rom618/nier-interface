@@ -298,3 +298,42 @@ async fn removing_a_rule_restarts_an_idle_worker() {
     let (s, _) = env.call("GET", "/api/topics/9999/permissions", None).await;
     assert_eq!(s, 404);
 }
+
+#[tokio::test]
+async fn an_external_judge_starts_new_topics_in_default_and_an_auto_topic_in_default_with_one_notice() {
+    let env = common::env_with(|c| c.permission_judge = nier::config::PermissionJudge::External).await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(list[0]["perm_mode"], "default");
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    assert_eq!(env.engine.spec("nier-1").unwrap().perm_mode, "default");
+    let notices = |events: Vec<serde_json::Value>| events.iter().filter(|e| e["kind"] == "notice" && e["body"]["text"] == nier::services::topic_ops::AUTO_OFF_NOTICE).count();
+    assert_eq!(notices(env.events(thread).await), 0);
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "auto"}))).await;
+    assert_eq!((s.as_u16(), v["mode"].as_str()), (200, Some("auto")));
+    wait_worker(&env, "nier-2").await;
+    assert_eq!(env.engine.spec("nier-2").unwrap().perm_mode, "default");
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(list[0]["perm_mode"], "auto");
+    assert_eq!(notices(env.events(thread).await), 1);
+    env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "plan"}))).await;
+    wait_worker(&env, "nier-3").await;
+    assert_eq!(env.engine.spec("nier-3").unwrap().perm_mode, "plan");
+    env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "auto"}))).await;
+    wait_worker(&env, "nier-4").await;
+    assert_eq!(env.engine.spec("nier-4").unwrap().perm_mode, "default");
+    assert_eq!(notices(env.events(thread).await), 1);
+}
+
+#[tokio::test]
+async fn the_nier_judge_keeps_new_topics_in_auto_with_no_notice() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    assert_eq!(env.engine.spec("nier-1").unwrap().perm_mode, "auto");
+    assert!(env.events(thread).await.iter().all(|e| e["kind"] != "notice"));
+}

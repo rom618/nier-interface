@@ -79,7 +79,7 @@ async fn the_daily_run_removes_folder_level_handoffs_once_and_keeps_thread_hando
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(&f, "h").unwrap();
     }
-    nier::db::topics::insert_topic(&env.state.pool, "legacy", "task", &legacy.to_string_lossy(), 1).await.unwrap();
+    nier::db::topics::insert_topic(&env.state.pool, "legacy", "task", &legacy.to_string_lossy(), "auto", 1).await.unwrap();
     assert_eq!(nier::services::upkeep::remove_old_handoffs(&env.state).await.unwrap(), 2);
     assert!(!folder.join("handoffs/handoff-1.md").exists() && !folder.join("handoffs/handoff-2.md").exists());
     assert!(folder.join("handoffs/3/handoff-4.md").exists() && legacy.join("handoffs/handoff-5.md").exists());

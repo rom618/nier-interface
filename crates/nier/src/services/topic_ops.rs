@@ -16,6 +16,15 @@ pub fn claude_mode(mode: &str) -> &str {
     }
 }
 
+pub const AUTO_OFF_NOTICE: &str = "Auto mode is off with the external permission judge: this agent runs in Default mode and the judge answers its tool permissions.";
+
+pub fn worker_mode<'a>(state: &AppState, topic: &'a q::TopicRow) -> (&'a str, bool) {
+    if topic.perm_mode == "auto" && state.config.permission_judge == crate::config::PermissionJudge::External && state.engine.has(&topic.engine, "permission_modes") {
+        return ("default", true);
+    }
+    (claude_mode(&topic.perm_mode), false)
+}
+
 pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceResult<String> {
     if !MODES.contains(&mode) {
         return Err(ServiceError::BadRequest(format!("mode must be one of {}", MODES.join(", "))));

@@ -62,7 +62,7 @@ pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceRes
         cwd: PathBuf::from(&topic.folder),
         model: topic.model.clone().unwrap_or_else(|| state.config.default_model.clone()),
         effort: None,
-        perm_mode: crate::services::topic_ops::claude_mode(&topic.perm_mode).to_string(),
+        perm_mode: crate::services::topic_ops::worker_mode(state, &topic).0.to_string(),
         env: Vec::new(),
         settings_dir: settings_dir.clone(),
         bootstrap: Some(prompt.clone()),

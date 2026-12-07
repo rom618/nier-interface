@@ -284,7 +284,7 @@ mod tests {
     #[tokio::test]
     async fn nier_rows_are_linked_and_win_over_terminal() {
         let (_d, pool) = pool().await;
-        let topic = crate::db::topics::insert_topic(&pool, "t", "task", "/f", 1).await.unwrap();
+        let topic = crate::db::topics::insert_topic(&pool, "t", "task", "/f", "auto", 1).await.unwrap();
         let thread = crate::db::topics::insert_thread(&pool, topic.id, None, "t", 0, 1).await.unwrap();
         upsert(&pool, &new("s2", "")).await.unwrap();
         upsert_nier(&pool, "claude-code", "s2", topic.id, thread.id, "/f", 5).await.unwrap();
@@ -309,7 +309,7 @@ mod tests {
     #[tokio::test]
     async fn backfill_and_folder_map_cover_topics() {
         let (_d, pool) = pool().await;
-        let topic = crate::db::topics::insert_topic(&pool, "t", "general", "/f", 1).await.unwrap();
+        let topic = crate::db::topics::insert_topic(&pool, "t", "general", "/f", "auto", 1).await.unwrap();
         assert_eq!(folder_map(&pool).await.unwrap(), vec![("/f".to_string(), topic.id)]);
         assert_eq!(crate::db::topics::general_topic(&pool).await.unwrap().map(|t| t.id), Some(topic.id));
         assert_eq!(first_thread(&pool, topic.id).await.unwrap(), None);

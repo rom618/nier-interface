@@ -20,7 +20,7 @@ pub async fn import_folders(state: &AppState) -> ServiceResult<usize> {
     for (name, path) in unimported(state).await? {
         let folder = path.to_string_lossy().to_string();
         let now = now_ms();
-        let topic = q::insert_topic(&state.pool, &name, TopicKind::Task.as_str(), &folder, now).await?;
+        let topic = q::insert_topic(&state.pool, &name, TopicKind::Task.as_str(), &folder, state.config.permission_judge.new_topic_mode(), now).await?;
         q::insert_thread(&state.pool, topic.id, None, &name, 0, now).await?;
         imported += 1;
     }
@@ -471,7 +471,7 @@ async fn orphans(state: &AppState, opts: &Opts, log: &mut Log, found: &[crate::s
         let topic = match q::get_topic_by_name(&state.pool, &name).await? {
             Some(t) => t,
             None => {
-                let t = q::create_in(&state.pool, &name, TopicKind::Task.as_str(), &state.config.topics_dir, now).await?;
+                let t = q::create_in(&state.pool, &name, TopicKind::Task.as_str(), &state.config.topics_dir, state.config.permission_judge.new_topic_mode(), now).await?;
                 topic_files::ensure_layout(&topic_files::Areas::of(&state.config, t.id, &t.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
                 q::insert_thread(&state.pool, t.id, None, &name, 0, now).await?;
                 q::set_topic_state(&state.pool, t.id, "archived", now).await?;

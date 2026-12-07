@@ -185,7 +185,7 @@ pub async fn apply(state: &AppState, source_id: i64, parts: Vec<SplitPart>, acto
     }
     let rows: Vec<SplitPartRows> = planned.iter().map(|p| SplitPartRows { name: p.name.clone(), goal: p.goal.clone(), threads: p.threads.clone(), range: p.range.iter().map(|e| e.id).collect() }).collect();
     let sources: Vec<i64> = ranged.iter().copied().collect();
-    let (made, archived) = sq::split_apply(&state.pool, source.id, &sources, &rows, &state.config.topics_dir, now_ms()).await?;
+    let (made, archived) = sq::split_apply(&state.pool, source.id, &sources, &rows, &state.config.topics_dir, state.config.permission_judge.new_topic_mode(), now_ms()).await?;
     for (m, p) in made.iter().zip(&planned) {
         topic_files::ensure_layout(&topic_files::Areas::of(&state.config, m.topic_id, &m.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
         for t in &p.threads {

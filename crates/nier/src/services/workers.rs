@@ -365,12 +365,16 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
     let name = if topic.engine == "pi" { format!("{}{worker_id}", crate::engine::multi::PI_PREFIX) } else { format!("nier-{worker_id}") };
     let spec_had_bootstrap = text.is_some();
     let agent_key = crate::services::agent_keys::create_for_worker(&state.pool, worker_id).await?;
+    let (perm_mode, auto_off) = crate::services::topic_ops::worker_mode(state, &topic);
+    if auto_off {
+        notice_once(state, thread.id, crate::services::topic_ops::AUTO_OFF_NOTICE).await?;
+    }
     let spec = WorkerSpec {
         name: name.clone(),
         cwd: folder,
         model: topic.model.clone().unwrap_or_else(|| state.config.default_model.clone()),
         effort: topic.effort.clone().or_else(|| Some(state.config.default_effort.clone())).filter(|e| !e.is_empty()),
-        perm_mode: crate::services::topic_ops::claude_mode(&topic.perm_mode).to_string(),
+        perm_mode: perm_mode.to_string(),
         env: vec![("NIER_WORKER_TOKEN".into(), token), ("NIER_AGENT_KEY".into(), agent_key)],
         settings_dir: state.config.workers_dir.join(worker_id.to_string()),
         bootstrap: text,
@@ -398,6 +402,13 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
     spawn_pump(state.clone(), running.clone(), rx);
     broadcast_state(state, thread.id, "warm");
     Ok(running)
+}
+
+async fn notice_once(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<()> {
+    if !events_q::has_notice(&state.pool, thread_id, text).await? {
+        conversation::append(state, Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: None, ts: None }).await?;
+    }
+    Ok(())
 }
 
 async fn save_session(state: &AppState, running: &Running) {

@@ -67,12 +67,13 @@ macro_rules! thread_select {
     };
 }
 
-pub async fn insert_topic(pool: &Pool, name: &str, kind: &str, folder: &str, now: i64) -> Result<TopicRow, DbError> {
+pub async fn insert_topic(pool: &Pool, name: &str, kind: &str, folder: &str, perm_mode: &str, now: i64) -> Result<TopicRow, DbError> {
     let mut tx = pool.begin().await?;
-    let id = sqlx::query("INSERT INTO topics (name, kind, folder, created, updated) VALUES (?, ?, ?, ?, ?)")
+    let id = sqlx::query("INSERT INTO topics (name, kind, folder, perm_mode, created, updated) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(name)
         .bind(kind)
         .bind(folder)
+        .bind(perm_mode)
         .bind(now)
         .bind(now)
         .execute(&mut *tx)
@@ -83,11 +84,12 @@ pub async fn insert_topic(pool: &Pool, name: &str, kind: &str, folder: &str, now
     get_topic(pool, id).await?.ok_or(DbError::RowNotFound)
 }
 
-pub async fn create_in(pool: &Pool, name: &str, kind: &str, topics_dir: &std::path::Path, now: i64) -> Result<TopicRow, DbError> {
+pub async fn create_in(pool: &Pool, name: &str, kind: &str, topics_dir: &std::path::Path, perm_mode: &str, now: i64) -> Result<TopicRow, DbError> {
     let mut tx = pool.begin().await?;
-    let id = sqlx::query("INSERT INTO topics (name, kind, folder, created, updated) VALUES (?, ?, '', ?, ?)")
+    let id = sqlx::query("INSERT INTO topics (name, kind, folder, perm_mode, created, updated) VALUES (?, ?, '', ?, ?, ?)")
         .bind(name)
         .bind(kind)
+        .bind(perm_mode)
         .bind(now)
         .bind(now)
         .execute(&mut *tx)

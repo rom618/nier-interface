@@ -73,7 +73,7 @@ async fn topics_outside_the_topics_dir_are_left_alone() {
     let env = common::env_with(|c| c.large_file_bytes = 10).await;
     let legacy = env.state.config.legacy_issues_dir.clone().unwrap().join("old");
     blob(&legacy.join("out/big.bin"), 50);
-    nier::db::topics::insert_topic(&env.state.pool, "old", "task", &legacy.to_string_lossy(), 1).await.unwrap();
+    nier::db::topics::insert_topic(&env.state.pool, "old", "task", &legacy.to_string_lossy(), "auto", 1).await.unwrap();
     let (_, v) = env.call("POST", "/api/upkeep/large", Some(json!({"dry_run": false}))).await;
     assert!(v["moves"].as_array().unwrap().is_empty());
     assert!(legacy.join("out/big.bin").exists());

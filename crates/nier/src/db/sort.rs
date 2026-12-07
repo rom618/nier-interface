@@ -324,11 +324,11 @@ async fn insert_thread_in(tx: &mut sqlx::SqliteConnection, topic_id: i64, title:
     Ok(sqlx::query("INSERT INTO threads (topic_id, parent_thread_id, title, depth, created) VALUES (?, NULL, ?, 0, ?)").bind(topic_id).bind(title).bind(now).execute(&mut *tx).await?.last_insert_rowid())
 }
 
-pub async fn split_apply(pool: &Pool, source: i64, range_from: &[i64], parts: &[SplitPartRows], topics_dir: &std::path::Path, now: i64) -> Result<(Vec<SplitMade>, bool), DbError> {
+pub async fn split_apply(pool: &Pool, source: i64, range_from: &[i64], parts: &[SplitPartRows], topics_dir: &std::path::Path, perm_mode: &str, now: i64) -> Result<(Vec<SplitMade>, bool), DbError> {
     let mut tx = pool.begin().await?;
     let mut made = Vec::new();
     for p in parts {
-        let id = sqlx::query("INSERT INTO topics (name, kind, folder, goal, created, updated) VALUES (?, 'task', '', ?, ?, ?)").bind(&p.name).bind(&p.goal).bind(now).bind(now).execute(&mut *tx).await?.last_insert_rowid();
+        let id = sqlx::query("INSERT INTO topics (name, kind, folder, goal, perm_mode, created, updated) VALUES (?, 'task', '', ?, ?, ?, ?)").bind(&p.name).bind(&p.goal).bind(perm_mode).bind(now).bind(now).execute(&mut *tx).await?.last_insert_rowid();
         let folder = topics_dir.join(id.to_string()).to_string_lossy().into_owned();
         sqlx::query("UPDATE topics SET folder = ? WHERE id = ?").bind(&folder).bind(id).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO topic_folders (topic_id, path, kind) VALUES (?, ?, 'current')").bind(id).bind(&folder).execute(&mut *tx).await?;
