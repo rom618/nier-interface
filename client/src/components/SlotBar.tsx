@@ -1,11 +1,12 @@
 import { useRef } from "react";
-import { markLabel, markOf, topicState } from "../logic/threads";
+import { ageStr, minutesSince } from "../logic/format";
+import { markLabel, markOf, topicState, topicSubtitle, waitingSince } from "../logic/threads";
 import { firstFree } from "../logic/slots";
 import { closeSlot, openSlot, setModal, setRail, swapSlots, toggleChat } from "../store/actions";
 import { isChatTopic } from "../logic/topics";
 import { useStore } from "../store/store";
 import { IconChat, IconSearch } from "./Icon";
-import { Ind } from "./Primitives";
+import { Ind, useNow } from "./Primitives";
 
 export function SlotBar() {
   const slots = useStore((s) => s.slots);
@@ -15,6 +16,9 @@ export function SlotBar() {
   const view = useStore((s) => s.view);
   const picks = useStore((s) => s.picks);
   const readOnly = useStore((s) => s.readOnly);
+  const events = useStore((s) => s.events);
+  const lastThread = useStore((s) => s.lastThread);
+  const now = useNow(30000);
   const drag = useRef<number | null>(null);
   const curTopic = topics.find((t) => t.threads.some((x) => x.id === current))?.id ?? null;
 
@@ -57,15 +61,19 @@ export function SlotBar() {
           }
           const mark = markOf(topicState(t, items));
           const on = view === "chat" && t.id === curTopic;
+          const since = waitingSince(t, items, events);
+          const age = since === null ? null : ageStr(minutesSince(since, now));
+          const state = age ? `${markLabel(mark)} for ${age}` : markLabel(mark);
+          const sub = topicSubtitle(t, lastThread[t.id]);
           return (
             <button
               key={i}
               className={`slot${on ? " active" : ""}${mark === "turn" || mark === "needs" ? " unread" : ""}`}
-              title={`${t.name}: ${markLabel(mark)}`}
+              title={sub ? `${t.name}: ${state}\n${sub}` : `${t.name}: ${state}`}
               data-i={i}
               data-topic={t.name}
               draggable={!readOnly}
-              aria-label={`Slot ${i + 1}, ${t.name}, ${markLabel(mark)}`}
+              aria-label={`Slot ${i + 1}, ${t.name}, ${state}`}
               onClick={() => openSlot(i)}
               onAuxClick={(e) => {
                 if (e.button !== 1 || readOnly) return;
@@ -90,7 +98,11 @@ export function SlotBar() {
               }}
             >
               <span className="sn">{i + 1}</span>
-              <span className="sl">{t.name}</span>
+              <span className="st">
+                <span className="sl">{t.name}</span>
+                {sub && <span className="sl2">{sub}</span>}
+              </span>
+              {age && <span className="sa">{age}</span>}
               <Ind mark={mark} />
               <span
                 className="sx"

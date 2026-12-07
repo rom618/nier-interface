@@ -44,6 +44,13 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .sr{display:flex;align-items:center;gap:1px;overflow-x:auto;scrollbar-width:none}
 .sr::-webkit-scrollbar{display:none}
 .slot .ind:empty{display:none}
+.slot .st{display:flex;flex-direction:column;min-width:0;overflow:hidden;line-height:1.15;text-align:left}
+.slot .sl2,.slot .sa{display:none}
+.slot .sl2{font-size:0.7rem;font-weight:400;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slot .sa{flex:none;margin-right:8px;font-size:0.7rem;font-variant-numeric:tabular-nums;color:var(--text-muted)}
+.slotbar .slot{container-type:inline-size}
+@container (min-width:100px){.slot .sa{display:inline}}
+@container (min-width:130px){.slotbar.one .slot .sl2{display:block}}
 .slotbar::-webkit-scrollbar{display:none}
 .slot{display:inline-flex;align-items:center;gap:6px;border:0;background:none;min-height:28px;padding:0 var(--space-2);border-radius:999px;color:var(--text-muted);font-size:var(--text-s);white-space:nowrap;flex:none}
 .slot:hover{color:var(--text);background:var(--surface-2)}
@@ -540,6 +547,8 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
   .slotwrap{flex:none;width:100%;padding:var(--space-1) 84px max(var(--space-1),env(safe-area-inset-bottom)) var(--space-2);background:var(--bg);min-height:56px}
   .slotbar{display:flex;overflow-x:auto;scrollbar-width:none}
   .slot{width:auto}
+  .slotbar .slot{container-type:normal}
+  .slot .sa{display:inline}
   .slot.empty{display:none}
   body.alt .slot.empty{display:inline-flex}
   .slotx{order:-1}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Item, Thread, Topic } from "../api/types";
-import { deriveStates, groupOf, workerTurnUpdate } from "./threads";
+import type { ConversationEvent, Item, Thread, Topic } from "../api/types";
+import { deriveStates, groupOf, topicSubtitle, waitingSince, workerTurnUpdate } from "./threads";
 
 const th = (id: number, base: Thread["base"] = "active"): Thread => ({ id, topic_id: 1, parent_thread_id: null, title: "t", base, state: "idle", last_line: "", depth: 0 });
 const topic = (threads: Thread[], state: Topic["state"] = "active"): Topic => ({ id: 1, name: "a", kind: "area", state, folder: "", engine: "Claude Code", perm_mode: "auto", goal: "", doc_page: "", notes: "", open_items: 0, needs_you: false, started: true, last_activity: 0, threads });
@@ -29,5 +29,31 @@ describe("thread state derivation", () => {
     expect(groupOf(topic([th(1)], "done"), [])).toBe("done");
     expect(groupOf(topic([th(1)]), [blocking])).toBe("needs");
     expect(groupOf(topic([th(1)]), [])).toBe("recent");
+  });
+});
+
+describe("waiting age and slot subtitle", () => {
+  const turnThread = (id: number, title = "t"): Thread => ({ ...th(id), title, state: "your-turn" });
+  const reply = (id: number, thread: number, ts: number): ConversationEvent => ({ id, thread_id: thread, seq: id, ts, kind: "assistant_text", role: "assistant", body: { text: "x" } });
+  it("a needs-you topic waits since its oldest open blocking item", () => {
+    const items: Item[] = [{ ...blocking, id: 2, created: 500 }, { ...blocking, id: 3, created: 200 }, { ...blocking, id: 4, created: 100, closed: { line: "", fail: false, blocking: true, log: [] } }];
+    expect(waitingSince(topic([th(1)]), items, {})).toBe(200);
+  });
+  it("an unread reply waits since the last assistant line of the store, else the topic's last activity", () => {
+    const t = { ...topic([turnThread(1), turnThread(2)]), last_activity: 900 };
+    const local: ConversationEvent = { ...reply(-1, 1, 9999) };
+    expect(waitingSince(t, [], { 1: [reply(10, 1, 300), reply(11, 1, 400), local] })).toBe(400);
+    expect(waitingSince({ ...t, threads: [turnThread(2)] }, [], {})).toBe(900);
+  });
+  it("a working or idle topic has no waiting age", () => {
+    expect(waitingSince(topic([{ ...th(1), state: "working" }, turnThread(2)]), [], {})).toBeNull();
+    expect(waitingSince(topic([th(1)]), [], {})).toBeNull();
+  });
+  it("the subtitle is the open thread's title, or the goal when the title repeats the name", () => {
+    const t = { ...topic([{ ...th(1), title: "a" }, { ...th(2), title: "backup timer" }]), goal: "keep the NAS safe" };
+    expect(topicSubtitle(t, 2)).toBe("backup timer");
+    expect(topicSubtitle(t, 1)).toBe("keep the NAS safe");
+    expect(topicSubtitle(t, undefined)).toBe("keep the NAS safe");
+    expect(topicSubtitle({ ...t, goal: "" }, 1)).toBe("");
   });
 });
