@@ -49,6 +49,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   html previews in a sandboxed iframe without scripts, markdown and images in a viewer, all
   fetched through the same transport as the API (the iframe cannot send the client header).
   "Open on desktop" calls the folder open route and says when the Nier machine has no display.
+- Notifications (desktop app): `store/notify.ts` (installed by `App`) checks every 5 s with `logic/notify.ts` `dueNotes` (unit tested) and sends through `@tauri-apps/plugin-notification`; prefs `notify` (default on) and `notifyAfter` (5, 10 or 30 minutes, default 10) in Settings, Notifications (hidden on the web and read-only builds). The first check after load only records what is already waiting.
 - Account mark: a pill with the account's initials (`AccountMark`, color by the position of the account in `/api/usage`, tokens `--acct-0..2`) next to the thread title, in the thread menu, in the switcher row and on each usage chip; data from `GET /api/accounts/threads`, polled with the usage.
 - Topic info (header "..." menu): goal, docs page, markdown notes, saved with PATCH.
 - History: "Earlier sessions (N)" above the first live message, folded; a session loads
