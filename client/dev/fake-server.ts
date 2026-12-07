@@ -239,6 +239,7 @@ function seed(): Db {
     topic(12, "audit-2026-10-25", "done", [thread(14, 12, "audit-2026-10-25", "done", "Done. 12 of 14 findings fixed, 2 moved to the TODO.")], "task"),
     topic(13, "disk-usage-mikaela", "archived", [thread(15, 13, "disk-usage-mikaela", "done", "Archived.")], "task"),
     topic(14, "ciel-jobs", "archived", [thread(16, 14, "ciel-jobs", "done", "Merged into ciel.")], "task"),
+    topic(15, "Chat", "active", [thread(17, 15, "Chat", "active", "")], "chat"),
   ];
 
   topics.find((t) => t.id === 10)!.engine = "pi";
@@ -1199,13 +1200,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
   }
   if (path === "/api/chat" && m === "GET") {
-    let chat = db.topics.find((t) => t.kind === "chat");
-    if (!chat) {
-      const id = db.topics.reduce((n, t) => Math.max(n, t.id), 0) + 1;
-      const tid = db.topics.flatMap((t) => t.threads).reduce((n, x) => Math.max(n, x.id), 0) + 1;
-      chat = topic(id, "Chat", "active", [thread(tid, id, "Chat", "active", "")], "chat");
-      db.topics.push(chat);
-    }
+    const chat = db.topics.find((t) => t.kind === "chat");
+    if (!chat) return json(res, 404, { error: "Chat not created yet" });
     return json(res, 200, { topic_id: chat.id, thread_id: chat.threads[0].id });
   }
   if ((r = /^\/api\/items\/(\d+)\/preview$/.exec(path)) && m === "GET") {

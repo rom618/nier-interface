@@ -130,15 +130,17 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   true}`; `MoveSheet` shows the summary and plan, Apply repeats it with `dry_run` false, reloads the topics
   and toasts "Moved to <topic>" with Undo, which opens Sort on the Applied tab (`store.sortTab`).
 - Split: ChatHead More "Split topic..." (not for Chat) and the message menu "Split from here..." (`MsgMenu` `split`, the event id of a user block or of an agent block's first event, `eventIdOfKey`) call `startSplit`, which opens `SplitSheet` (name, goal, the range checkbox "From <first line> to the end of <thread>", the other threads as checkboxes; `logic/split.ts` builds one part). Preview runs `POST /api/topics/{id}/split` with `dry_run` true and shows summary and plan; Split repeats it, reloads, opens the new topic's thread and toasts "Split into <name>" with Undo (Sort, Applied). Fake server: a one-part split of whole threads.
-- Chat (WP12): `kind: "chat"` is a normal topic the backend makes once (`GET /api/chat` returns
-  `{topic_id, thread_id}`); the client keeps it in `store.topics` so the thread opens like any other, but
+- Chat (WP12): `kind: "chat"` is a normal topic the backend makes when `nier serve` starts (`GET /api/chat` returns
+  `{topic_id, thread_id}`, or 404 while it does not exist yet: no toast, `chatThread` just returns, and
+  once the topics are loaded without Chat the Chat button is disabled with the title "Chat is not available
+  yet: Nier creates it when it starts", `logic/topics.ts` `chatMissing`); the client keeps it in `store.topics` so the thread opens like any other, but
   `listedTopics` hides it from the Switcher, `SlotBar` counts and the start pick. The Chat button left of
   the slots, `c` outside inputs and Alt+C anywhere call `toggleChat` (open Chat and focus the box; again
   to return to the thread you came from). A `route` item of the chat topic is drawn as a card in the
   thread (`RouteCards`: the first non-dismiss choice is the primary button, `dismiss` is "Not now"), not in
   the for-later list; picking it answers the item and the closed item's `result` gives the "Sent to <name>"
-  toast with Open. A card with `similar` says "Similar: <topic>, send there?" with a Send to <topic> link (`sendRoute` with `topic_id`); Edit swaps the body for a textarea and Send sends `text`; Send elsewhere sets `pickTarget {route, text}` and the Switcher's pick answers with `topic_id`. A `propose-topic` with `similar` shows "Use <topic> instead" in its preview, which refuses it with `useInsteadNote` (`logic/route.ts`). Done, Topic info, Move, Pause and Archive are hidden for Chat. Fake server: `GET
-  /api/chat` makes the topic, `/dev/route {topic, text}` makes a route item.
+  toast with Open. A card with `similar` says "Similar: <topic>, send there?" with a Send to <topic> link (`sendRoute` with `topic_id`); Edit swaps the body for a textarea and Send sends `text`; Send elsewhere sets `pickTarget {route, text}` and the Switcher's pick answers with `topic_id`. A `propose-topic` with `similar` shows "Use <topic> instead" in its preview, which refuses it with `useInsteadNote` (`logic/route.ts`). Done, Topic info, Move, Pause and Archive are hidden for Chat. Fake server: the seed has
+  Chat (topic 15, thread 17), `GET /api/chat` is 404 without it, `/dev/route {topic, text}` makes a route item.
 - Stream refresh: stream messages that arrive while `refresh()` is fetching are buffered and replayed after
   its snapshot is applied, so a snapshot older than a message never wins.
 - Composer keys (`logic/keys.ts` pure rules, `Composer.tsx` runs them): Ctrl+C clears text (kept in the

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, Topic } from "../api/types";
-import { filterNeeds, isChatTopic, isRunTopic, listedTopics, openCount, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
+import { chatMissing, filterNeeds, isChatTopic, isRunTopic, listedTopics, openCount, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
 
 const t = (id: number, last: number, started = true): Topic => ({
   id,
@@ -74,5 +74,12 @@ describe("chat topic", () => {
     expect(isChatTopic(chat)).toBe(true);
     expect(isChatTopic(t(1, 1))).toBe(false);
     expect(listedTopics([t(1, 1), chat, t(2, 2)]).map((x) => x.id)).toEqual([1, 2]);
+  });
+
+  it("Chat shows as not available only once the topics are loaded without it", () => {
+    const chat = { ...t(9, 5), kind: "chat" as const, name: "Chat" };
+    expect(chatMissing([t(1, 1)], true)).toBe(true);
+    expect(chatMissing([t(1, 1), chat], true)).toBe(false);
+    expect(chatMissing([], false)).toBe(false);
   });
 });

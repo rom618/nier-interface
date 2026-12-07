@@ -3,7 +3,7 @@ import { ageStr, minutesSince } from "../logic/format";
 import { markLabel, markOf, topicState, topicSubtitle, waitingSince } from "../logic/threads";
 import { firstFree } from "../logic/slots";
 import { closeSlot, openSlot, setModal, setRail, swapSlots, toggleChat } from "../store/actions";
-import { isChatTopic } from "../logic/topics";
+import { CHAT_NOT_READY, chatMissing, isChatTopic } from "../logic/topics";
 import { useStore } from "../store/store";
 import { IconChat, IconSearch } from "./Icon";
 import { Ind, useNow } from "./Primitives";
@@ -16,6 +16,7 @@ export function SlotBar() {
   const view = useStore((s) => s.view);
   const picks = useStore((s) => s.picks);
   const readOnly = useStore((s) => s.readOnly);
+  const loaded = useStore((s) => s.loaded);
   const events = useStore((s) => s.events);
   const lastThread = useStore((s) => s.lastThread);
   const now = useNow(30000);
@@ -24,13 +25,22 @@ export function SlotBar() {
 
   const unslotted = topics.filter((t) => t.state === "active" && !isChatTopic(t) && !slots.includes(t.id)).length;
   const onChat = view === "chat" && topics.some((t) => isChatTopic(t) && t.threads.some((x) => x.id === current));
+  const noChat = chatMissing(topics, loaded);
   const full = firstFree(slots) < 0;
   const oneRow = slots.slice(10).every((x) => x === null);
   const nb = items.filter((t) => !t.closed && t.blocking && t.topic_id !== curTopic && !picks[t.id]).length;
 
   return (
     <div className="slotwrap" id="slotwrap">
-      <button className="icon sbtn chatbtn" id="chatBtn" aria-label="Chat (c)" title="Chat (c, Alt C)" aria-pressed={onChat} onClick={() => void toggleChat()}>
+      <button
+        className="icon sbtn chatbtn"
+        id="chatBtn"
+        aria-label={noChat ? CHAT_NOT_READY : "Chat (c)"}
+        title={noChat ? CHAT_NOT_READY : "Chat (c, Alt C)"}
+        aria-pressed={onChat}
+        disabled={noChat}
+        onClick={() => void toggleChat()}
+      >
         <IconChat />
       </button>
       <nav className={`slotbar${oneRow ? " one" : ""}`} id="slotbar" aria-label="Topic slots">

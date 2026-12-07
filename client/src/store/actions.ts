@@ -1074,7 +1074,7 @@ async function chatThread(): Promise<number | null> {
       thread = out.thread_id;
       if (!findThread(getState().topics, thread)) await refresh();
     } catch (e) {
-      toast(`Could not open Chat: ${fail(e)}`);
+      if (!(e instanceof api.ApiError && e.status === 404)) toast(`Could not open Chat: ${fail(e)}`);
       return null;
     }
   }

@@ -5,6 +5,12 @@ export function isChatTopic(topic: Topic): boolean {
   return topic.kind === "chat";
 }
 
+export const CHAT_NOT_READY = "Chat is not available yet: Nier creates it when it starts";
+
+export function chatMissing(list: Topic[], loaded: boolean): boolean {
+  return loaded && !list.some(isChatTopic);
+}
+
 export function listedTopics(list: Topic[]): Topic[] {
   return list.filter((t) => !isChatTopic(t));
 }
