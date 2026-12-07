@@ -1087,7 +1087,7 @@ paths:
       operationId: repos
       responses:
         '200':
-          description: 'the fixed allow-list: nier, overseer, 9s'
+          description: the configured repos (NIER_READER_REPOS) with their kind, briques or docs
           content:
             application/json:
               schema:
@@ -1107,7 +1107,7 @@ paths:
           type: string
       responses:
         '200':
-          description: 'nier: sections rules, guidelines, skills, tools; docs repos: section topics with front matter summary and status'
+          description: 'briques: one section per category, one entry per brique with its pages; docs: section topics with front matter summary and status'
           content:
             application/json:
               schema:
@@ -1127,7 +1127,7 @@ paths:
           type: string
       responses:
         '200':
-          description: the last 10 commits, newest first; empty when the folder is not a git repo
+          description: the last 10 commits, newest first; empty when the folder is not a git repo and for a briques repo
           content:
             application/json:
               schema:
@@ -1153,7 +1153,7 @@ paths:
           type: string
       responses:
         '200':
-          description: a .md page without its front matter
+          description: a .md page without its front matter; in a briques repo <id>/brique.yaml is the brique overview
           content:
             application/json:
               schema:
@@ -1177,7 +1177,7 @@ paths:
           type: string
       responses:
         '200':
-          description: git pull --ff-only with a 20 s timeout; a failure is reported in the body, never as an error status
+          description: git pull --ff-only with a 20 s timeout, nothing for a briques repo; a failure is reported in the body, never as an error status
           content:
             application/json:
               schema:
@@ -1201,7 +1201,7 @@ paths:
           type: string
       responses:
         '200':
-          description: file name, title and full-text matches, best first, at most 50; under 2 characters answers nothing
+          description: file name, title and full-text matches, best first, at most 50, plus brique label and description in a briques repo; under 2 characters answers nothing
           content:
             application/json:
               schema:
@@ -3145,6 +3145,10 @@ components:
       properties:
         path:
           type: string
+        summary:
+          type:
+          - string
+          - 'null'
         title:
           type: string
     Choice:
@@ -3619,8 +3623,13 @@ components:
       required:
       - path
       - title
+      - tools
       - children
       properties:
+        audience:
+          type:
+          - string
+          - 'null'
         children:
           type: array
           items:
@@ -3637,6 +3646,10 @@ components:
           - 'null'
         title:
           type: string
+        tools:
+          type: array
+          items:
+            type: string
     IndexSection:
       type: object
       required:
@@ -4281,9 +4294,12 @@ components:
       required:
       - name
       - available
+      - kind
       properties:
         available:
           type: boolean
+        kind:
+          type: string
         name:
           type: string
     RetentionIn:

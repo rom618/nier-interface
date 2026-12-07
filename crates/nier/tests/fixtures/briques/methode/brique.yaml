@@ -1,0 +1,12 @@
+id: methode
+label: Méthode
+description: >-
+  Les règles de travail communes à toutes les sessions de l'équipe : regarder les images avant de
+  raisonner, prouver avant de conclure.
+icon: compass
+version: "1.0"
+audience: tous
+categorie: agents
+os: [linux, macos, windows]
+tools: null
+requires: []
