@@ -21,6 +21,14 @@ pub fn transcript_parser(engine: &str) -> Option<Box<dyn claude_code::transcript
 
 pub const INTERNAL_MARKER: &str = "[nier-internal]";
 
+pub fn capabilities_of(engine: &str) -> &'static [&'static str] {
+    match engine {
+        "claude-code" => claude_code::adapter::CAPABILITIES,
+        "pi" => pi::CAPABILITIES,
+        _ => &[],
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     #[error("engine: {0}")]
@@ -48,11 +56,13 @@ pub struct WorkerSpec {
     pub extra_dirs: Vec<PathBuf>,
     pub allow_rules: Vec<String>,
     pub resume: Option<Resume>,
+    pub ephemeral: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resume {
     pub session: String,
+    pub fork: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +114,12 @@ pub fn handoff_prompt(path: &Path) -> String {
 
 #[async_trait]
 pub trait Engine: Send + Sync {
+    fn capabilities(&self, engine: &str) -> &'static [&'static str] {
+        capabilities_of(engine)
+    }
+    fn has(&self, engine: &str, capability: &str) -> bool {
+        self.capabilities(engine).contains(&capability)
+    }
     async fn start(&self, spec: WorkerSpec) -> EngineResult<WorkerHandle>;
     async fn attach(&self, name: &str, cwd: &Path, session_id: Option<&str>) -> EngineResult<WorkerHandle>;
     async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()>;

@@ -14,4 +14,5 @@ with full information.
 - Scenario: the Allow always label names the rule (domain, command prefix); /permissions lists the
   rules with Remove and the mode.
 - Failure: removing a rule restarts an idle worker so it applies; a comment on Allow reaches the
-  running turn.
+  running turn; a mode other than auto on a pi topic (pi approves every tool) is 409, and so is
+  switching a topic in such a mode to pi.

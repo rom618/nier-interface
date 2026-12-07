@@ -1,80 +1,39 @@
 use crate::AppState;
-use crate::db::{topics as topics_q, workers as workers_q};
+use crate::db::{now_ms, topics as topics_q, transcripts as transcripts_q, workers as workers_q};
+use crate::engine::{EngineEvent, EngineEventKind, Resume, WorkerHandle, WorkerSpec};
 use crate::error::{ServiceError, ServiceResult};
-use async_trait::async_trait;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::PathBuf;
 use std::time::Duration;
+use tokio::sync::mpsc;
 
-pub const SIDE_TIMEOUT: Duration = Duration::from_secs(120);
 const QUESTION_MAX: usize = 4000;
+pub const SIDE_PREFIX: &str = "nier-btw-";
 
-#[derive(Debug)]
-pub enum SideError {
-    Timeout,
-    Failed(String),
+pub fn side_prompt(nonce: &str, question: &str) -> String {
+    format!("[side question {nonce}] {question}")
 }
 
-#[async_trait]
-pub trait SideRunner: Send + Sync {
-    async fn ask(&self, claude_bin: &str, cwd: &Path, session: &str, model: &str, question: &str) -> Result<String, SideError>;
+fn nonce() -> String {
+    let mut b = [0u8; 4];
+    getrandom::fill(&mut b).expect("os randomness");
+    hex::encode(b)
 }
 
-pub struct ClaudeSideRunner {
-    pub timeout: Duration,
-}
-
-impl Default for ClaudeSideRunner {
-    fn default() -> Self {
-        Self { timeout: SIDE_TIMEOUT }
-    }
-}
-
-pub fn side_args(session: &str, model: &str, question: &str) -> Vec<String> {
-    [
-        "-p",
-        "--resume",
-        session,
-        "--fork-session",
-        "--no-session-persistence",
-        "--tools",
-        "",
-        "--model",
-        model,
-        "--settings",
-        "{\"disableAllHooks\":true}",
-        "--strict-mcp-config",
-        "--disable-slash-commands",
-        "--",
-        question,
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect()
-}
-
-#[async_trait]
-impl SideRunner for ClaudeSideRunner {
-    async fn ask(&self, claude_bin: &str, cwd: &Path, session: &str, model: &str, question: &str) -> Result<String, SideError> {
-        let mut cmd = tokio::process::Command::new(claude_bin);
-        cmd.args(side_args(session, model, question)).current_dir(cwd).stdin(std::process::Stdio::null()).kill_on_drop(true);
-        let out = match tokio::time::timeout(self.timeout, cmd.output()).await {
-            Err(_) => return Err(SideError::Timeout),
-            Ok(Err(e)) => return Err(SideError::Failed(format!("claude did not start: {e}"))),
-            Ok(Ok(o)) => o,
-        };
-        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !out.status.success() || text.is_empty() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            let err = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("no answer");
-            return Err(SideError::Failed(err.chars().take(300).collect()));
+pub async fn read_answer(rx: &mut mpsc::Receiver<EngineEvent>, prompt: &str) -> ServiceResult<String> {
+    let mut asked = false;
+    let mut answer: Vec<String> = Vec::new();
+    while let Some(event) = rx.recv().await {
+        match event.kind {
+            EngineEventKind::UserText { text } if text.trim() == prompt.trim() => {
+                asked = true;
+                answer.clear();
+            }
+            EngineEventKind::AssistantText { text, .. } if asked && !text.trim().is_empty() => answer.push(text),
+            EngineEventKind::TurnEnd if asked && !answer.is_empty() => return Ok(answer.join("\n\n")),
+            _ => {}
         }
-        Ok(text)
     }
-}
-
-pub fn real() -> Arc<dyn SideRunner> {
-    Arc::new(ClaudeSideRunner::default())
+    Err(ServiceError::Internal("side question failed: the fork stopped before answering".into()))
 }
 
 pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceResult<String> {
@@ -87,20 +46,93 @@ pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceRes
     }
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    match topic.engine.as_str() {
-        "claude-code" => {}
-        "pi" => return Err(ServiceError::Conflict("pi has no side questions".into())),
-        other => return Err(ServiceError::Conflict(format!("{other} has no side questions"))),
+    if !state.engine.has(&topic.engine, "fork") {
+        return Err(ServiceError::Conflict(format!("{} has no side questions", topic.engine)));
     }
     let running = state.workers.get(thread_id).and_then(|r| r.status.lock().unwrap().session_id.clone());
     let session = match running {
         Some(s) => s,
         None => workers_q::sessions_for_thread(&state.pool, thread_id).await?.into_iter().next().ok_or_else(|| ServiceError::Conflict("no session yet".into()))?,
     };
-    let model = topic.model.clone().unwrap_or_else(|| state.config.default_model.clone());
-    match state.side.ask(&state.config.claude_bin, Path::new(&topic.folder), &session, &model, question).await {
-        Ok(answer) => Ok(answer),
-        Err(SideError::Timeout) => Err(ServiceError::Timeout("the side question took longer than 120 seconds".into())),
-        Err(SideError::Failed(e)) => Err(ServiceError::Internal(format!("side question failed: {e}"))),
+    let prompt = side_prompt(&nonce(), question);
+    let name = format!("{SIDE_PREFIX}{thread_id}-{}", now_ms());
+    let settings_dir = state.config.workers_dir.join(&name);
+    let spec = WorkerSpec {
+        name: name.clone(),
+        cwd: PathBuf::from(&topic.folder),
+        model: topic.model.clone().unwrap_or_else(|| state.config.default_model.clone()),
+        effort: None,
+        perm_mode: crate::services::topic_ops::claude_mode(&topic.perm_mode).to_string(),
+        env: Vec::new(),
+        settings_dir: settings_dir.clone(),
+        bootstrap: Some(prompt.clone()),
+        extra_dirs: Vec::new(),
+        allow_rules: Vec::new(),
+        resume: Some(Resume { session, fork: true }),
+        ephemeral: true,
+    };
+    state.workers.hold_side(&name);
+    let answer = run(state, spec, &prompt, &topic, thread_id).await;
+    state.workers.release_side(&name);
+    if let Err(e) = std::fs::remove_dir_all(&settings_dir)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(error = %e, dir = %settings_dir.display(), "side question settings not removed");
+    }
+    answer
+}
+
+async fn run(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q::TopicRow, thread_id: i64) -> ServiceResult<String> {
+    let handle = state.engine.start(spec).await.map_err(|e| ServiceError::Internal(format!("side question failed: {e}")))?;
+    let timeout = Duration::from_millis(state.config.side_timeout_ms);
+    let answer = tokio::time::timeout(timeout, answer_of(state, &handle, prompt, topic, thread_id)).await;
+    if let Err(e) = state.engine.stop(&handle).await {
+        tracing::warn!(error = %e, "side question worker not stopped");
+    }
+    answer.unwrap_or_else(|_| Err(ServiceError::Timeout(format!("the side question took longer than {} seconds", timeout.as_secs()))))
+}
+
+async fn answer_of(state: &AppState, handle: &WorkerHandle, prompt: &str, topic: &topics_q::TopicRow, thread_id: i64) -> ServiceResult<String> {
+    if let Some(session) = state.engine.session_id(handle).await {
+        transcripts_q::upsert_nier(&state.pool, &topic.engine, &session, topic.id, thread_id, &topic.folder, now_ms()).await?;
+    }
+    let mut rx = state.engine.events(handle).await.map_err(|e| ServiceError::Internal(format!("side question failed: {e}")))?;
+    read_answer(&mut rx, prompt).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(kind: EngineEventKind) -> EngineEvent {
+        EngineEvent::new(None, kind)
+    }
+
+    fn said(text: &str) -> EngineEventKind {
+        EngineEventKind::AssistantText { text: text.into(), message_id: None, stop_reason: None }
+    }
+
+    #[tokio::test]
+    async fn the_answer_is_what_follows_the_question_up_to_the_turn_end() {
+        let (tx, mut rx) = mpsc::channel(32);
+        let prompt = side_prompt("ab12", "cat?");
+        for kind in [
+            EngineEventKind::UserText { text: "my cat is Miso".into() },
+            said("noted"),
+            EngineEventKind::TurnEnd,
+            EngineEventKind::UserText { text: prompt.clone() },
+            said("Miso."),
+            said("  "),
+            EngineEventKind::TurnEnd,
+            said("later"),
+        ] {
+            tx.send(ev(kind)).await.unwrap();
+        }
+        assert_eq!(read_answer(&mut rx, &prompt).await.unwrap(), "Miso.");
+        drop(tx);
+        let (tx, mut rx) = mpsc::channel(4);
+        tx.send(ev(EngineEventKind::UserText { text: prompt.clone() })).await.unwrap();
+        drop(tx);
+        assert!(read_answer(&mut rx, &prompt).await.is_err());
     }
 }

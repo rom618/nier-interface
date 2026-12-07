@@ -30,10 +30,10 @@ fn view(thread_id: i64, s: sa::SubAgentInfo) -> SubAgentView {
     SubAgentView { id: format!("{thread_id}-{}", s.agent_id), thread_id, agent_type: s.kind, kind: "agent".into(), desc: s.desc, prompt: s.prompt, model: s.model, state: s.state, started: s.started, ended: s.ended, tokens: s.tokens, background: s.background, now: s.now }
 }
 
-async fn thread_cwd(state: &AppState, thread_id: i64) -> ServiceResult<PathBuf> {
+async fn thread_cwd(state: &AppState, thread_id: i64) -> ServiceResult<(PathBuf, bool)> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    Ok(PathBuf::from(topic.folder))
+    Ok((PathBuf::from(topic.folder), state.engine.has(&topic.engine, "background")))
 }
 
 async fn known_dir(state: &AppState, session: &str) -> Option<PathBuf> {
@@ -45,9 +45,10 @@ async fn known_dir(state: &AppState, session: &str) -> Option<PathBuf> {
 }
 
 pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgentView>> {
-    let cwd = thread_cwd(state, thread_id).await?;
+    let (cwd, background) = thread_cwd(state, thread_id).await?;
     let mut out = Vec::new();
-    for session in workers_q::sessions_for_thread(&state.pool, thread_id).await? {
+    let sessions = if background { workers_q::sessions_for_thread(&state.pool, thread_id).await? } else { Vec::new() };
+    for session in sessions {
         let found = match known_dir(state, &session).await {
             Some(dir) => sa::list_in(&dir),
             None => sa::list(&state.config.claude_projects_dir, &cwd, &session),
@@ -89,7 +90,10 @@ pub async fn publish(state: &AppState, thread_id: i64) {
 pub async fn transcript(state: &AppState, id: &str) -> ServiceResult<Vec<Step>> {
     let (thread, agent) = id.split_once('-').ok_or(ServiceError::NotFound)?;
     let thread_id: i64 = thread.parse().map_err(|_| ServiceError::NotFound)?;
-    let cwd = thread_cwd(state, thread_id).await?;
+    let (cwd, background) = thread_cwd(state, thread_id).await?;
+    if !background {
+        return Err(ServiceError::NotFound);
+    }
     for session in workers_q::sessions_for_thread(&state.pool, thread_id).await? {
         let steps = match known_dir(state, &session).await {
             Some(dir) => sa::transcript_in(&dir, agent),

@@ -196,3 +196,39 @@ async fn a_message_behind_one_still_being_delivered_is_held_in_order() {
     assert!(sent[1].ends_with("first") || sent[1] == "first", "{sent:?}");
     assert_eq!(sent[2], "second");
 }
+
+#[tokio::test]
+async fn held_messages_stay_until_they_are_sent() {
+    let env = common::env_with(|c| {
+        c.hold_engines = vec!["claude-code".into()];
+        c.held_flush_secs = 0;
+    })
+    .await;
+    let thread = env.new_thread("job").await;
+    let id = nier::db::held::insert(&env.state.pool, thread, "keep me", 1).await.unwrap();
+    sqlx::query("UPDATE threads SET state = 'done' WHERE id = ?").bind(thread).execute(&env.state.pool).await.unwrap();
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/held/send"), None).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("thread is done")));
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await;
+    let rows = held(&env, thread).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0]["id"].as_i64(), rows[0]["text"].as_str()), (Some(id), Some("keep me")), "the same row, never deleted and re-inserted");
+}
+
+#[tokio::test]
+async fn a_held_message_being_sent_cannot_be_taken_back_or_sent_twice() {
+    let env = holding_env().await;
+    let (thread, _) = busy_thread(&env).await;
+    let id = say(&env, thread, "in flight", None).await["held_id"].as_i64().unwrap();
+    let rows = nier::db::held::list(&env.state.pool, thread).await.unwrap();
+    let taken = env.state.lanes.take_held(rows.clone());
+    assert_eq!(taken.len(), 1);
+    assert!(env.state.lanes.take_held(rows).is_empty());
+    assert!(held(&env, thread).await.is_empty(), "a message being sent is no longer listed as held");
+    let (s, v) = env.call("DELETE", &format!("/api/threads/{thread}/held/{id}"), None).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("already sent")));
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/held/send"), None).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("nothing is queued")));
+    env.state.lanes.untake_held(&taken);
+    assert_eq!(held(&env, thread).await.len(), 1);
+}

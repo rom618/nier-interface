@@ -54,6 +54,10 @@ fn fake_mod(dir: std::path::PathBuf, reply_ok: bool) {
     });
 }
 
+fn fresh_limits(env: &common::Env, now: i64) {
+    std::fs::write(&env.state.config.rate_limits_path, format!(r#"{{"five_hour":{{"used_percentage":20}},"seven_day":{{"used_percentage":10}},"updated_at":{}}}"#, now / 1000)).unwrap();
+}
+
 fn set_idle(running: &workers::Running, idle_ms: i64, now: i64) {
     let mut s = running.status.lock().unwrap();
     s.last_activity = now - idle_ms;
@@ -68,6 +72,7 @@ async fn a_medium_idle_worker_is_warmed_through_a_request_file_and_recorded() {
     let (t, running) = warm_worker(&env, 120_000).await;
     let now = nier::db::now_ms();
     set_idle(&running, 56 * MIN, now);
+    fresh_limits(&env, now);
     assert_eq!(warming::tick(&env.state, now).await, 1);
     let (_, rows) = env.call("GET", &format!("/api/threads/{t}/warmups"), None).await;
     assert_eq!(rows.as_array().unwrap().len(), 1);
@@ -75,6 +80,7 @@ async fn a_medium_idle_worker_is_warmed_through_a_request_file_and_recorded() {
     assert_eq!(rows[0]["cache_read"], 120000);
     assert_eq!(rows[0]["session_id"], format!("session-nier-1"));
     assert_eq!(warming::tick(&env.state, now + 10 * MIN).await, 0);
+    fresh_limits(&env, now + 56 * MIN);
     assert_eq!(warming::tick(&env.state, now + 56 * MIN).await, 1);
     let events = env.events(t).await;
     assert_eq!(events.len(), 2);
@@ -87,6 +93,7 @@ async fn small_busy_blocked_late_and_guarded_workers_are_not_warmed() {
     let (t, running) = warm_worker(&env, 10_000).await;
     let now = nier::db::now_ms();
     set_idle(&running, 56 * MIN, now);
+    fresh_limits(&env, now);
     assert_eq!(warming::tick(&env.state, now).await, 0);
     running.status.lock().unwrap().context_tokens = 120_000;
     running.status.lock().unwrap().working = true;
@@ -110,6 +117,7 @@ async fn failed_or_unanswered_warmups_are_recorded_as_failures() {
     let (t, running) = warm_worker(&env, 120_000).await;
     let now = nier::db::now_ms();
     set_idle(&running, 56 * MIN, now);
+    fresh_limits(&env, now);
     assert_eq!(warming::tick(&env.state, now).await, 0);
     assert!(!env.state.config.warm_dir.join("session-nier-1.request").exists());
     fake_mod(env.state.config.warm_dir.clone(), false);
@@ -168,4 +176,51 @@ async fn missing_aether_limits_are_reported_once_the_cached_ones_are_too_old() {
     let now = nier::db::now_ms();
     warming::refresh_limits(&env.state, now).await;
     assert_eq!(env.sink.count_of(nier::services::bugs::BugKind::LimitsUnavailable), 1);
+}
+
+#[tokio::test]
+async fn the_guard_refuses_to_warm_without_fresh_limits() {
+    let env = common::env().await;
+    fake_mod(env.state.config.warm_dir.clone(), true);
+    let (t, running) = warm_worker(&env, 120_000).await;
+    let now = nier::db::now_ms();
+    set_idle(&running, 56 * MIN, now);
+    let _ = std::fs::remove_file(&env.state.config.rate_limits_path);
+    assert!(!warming::guards_ok(&env.state, now), "no limits file");
+    assert_eq!(warming::tick(&env.state, now).await, 0);
+    std::fs::write(&env.state.config.rate_limits_path, "{not json").unwrap();
+    assert_eq!(warming::tick(&env.state, now).await, 0);
+    fresh_limits(&env, now - 16 * MIN);
+    assert_eq!(warming::tick(&env.state, now).await, 0, "limits older than 15 minutes");
+    let (_, rows) = env.call("GET", &format!("/api/threads/{t}/warmups"), None).await;
+    assert!(rows.as_array().unwrap().is_empty());
+    fresh_limits(&env, now);
+    assert_eq!(warming::tick(&env.state, now).await, 1);
+}
+
+#[tokio::test]
+async fn an_engine_without_warming_is_never_warmed() {
+    let env = common::env().await;
+    fake_mod(env.state.config.warm_dir.clone(), true);
+    let (_, tp) = env.call("POST", "/api/topics", Some(json!({"name": "pied", "kind": "task"}))).await;
+    let (id, t) = (tp["id"].as_i64().unwrap(), tp["threads"][0]["id"].as_i64().unwrap());
+    env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(t, 2).await;
+    let running = env.state.workers.get(t).unwrap();
+    for _ in 0..200 {
+        let ready = {
+            let s = running.status.lock().unwrap();
+            s.session_id.is_some() && !s.working
+        };
+        if ready {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    running.status.lock().unwrap().context_tokens = 120_000;
+    let now = nier::db::now_ms();
+    set_idle(&running, 56 * MIN, now);
+    fresh_limits(&env, now);
+    assert_eq!(warming::tick(&env.state, now).await, 0);
 }

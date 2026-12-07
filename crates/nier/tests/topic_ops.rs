@@ -174,6 +174,60 @@ async fn a_pi_topic_starts_a_pi_named_worker_and_pi_is_a_known_engine() {
 }
 
 #[tokio::test]
+async fn engines_list_their_capabilities() {
+    let env = common::env().await;
+    let (s, v) = env.call("GET", "/api/engines", None).await;
+    assert_eq!(s, 200);
+    let names: Vec<&str> = v.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["claude-code", "pi"]);
+    let caps = |i: usize| v[i]["capabilities"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect::<Vec<_>>();
+    for cap in ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"] {
+        assert!(caps(0).contains(&cap.to_string()), "{cap}");
+    }
+    assert_eq!(caps(1), ["session_id"]);
+}
+
+#[tokio::test]
+async fn pi_refuses_modes_models_and_efforts_it_cannot_honour() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let (id, thread) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
+    env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "plan"}))).await;
+    let (s, v) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("only auto"), "{v}");
+    env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "auto"}))).await;
+    let (s, _) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!(s, 200);
+    for mode in ["plan", "default", "accept edits"] {
+        let (s, v) = env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": mode}))).await;
+        assert_eq!(s, 409, "{mode}: {v}");
+    }
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "auto"}))).await;
+    assert_eq!(s, 200);
+    let (s, v) = env.call("POST", &format!("/api/topics/{id}/model"), Some(json!({"model": "sonnet"}))).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi does not take a model from Nier")));
+    let (s, v) = env.call("POST", &format!("/api/topics/{id}/model"), Some(json!({"effort": "high"}))).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi does not take an effort from Nier")));
+    let (s, _) = env.call("POST", &format!("/api/topics/{id}/model"), Some(json!({"model": null, "effort": null}))).await;
+    assert_eq!(s, 200);
+}
+
+#[tokio::test]
+async fn compact_is_refused_on_an_engine_without_it() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let (id, thread) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
+    env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/command"), Some(json!({"name": "compact"}))).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi cannot compact a conversation")));
+    let boot = &env.engine.sent("nier-pi-1")[0];
+    assert!(!boot.contains("ToolSearch"), "{boot}");
+}
+
+#[tokio::test]
 async fn snapshot_has_an_estimate_before_the_first_status() {
     let env = common::env().await;
     let (topic, _) = warm_topic(&env).await;

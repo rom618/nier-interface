@@ -20,6 +20,13 @@ impl MultiEngine {
 
 #[async_trait]
 impl Engine for MultiEngine {
+    fn capabilities(&self, engine: &str) -> &'static [&'static str] {
+        match engine {
+            "pi" => self.pi.capabilities(engine),
+            _ => self.claude.capabilities(engine),
+        }
+    }
+
     async fn start(&self, spec: WorkerSpec) -> EngineResult<WorkerHandle> {
         self.route(&spec.name).clone().start(spec).await
     }
@@ -80,7 +87,7 @@ mod tests {
     async fn names_route_to_the_right_engine() {
         let (a, b) = (Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()));
         let multi = MultiEngine::new(a.clone(), b.clone());
-        let spec = |name: &str| WorkerSpec { effort: None, name: name.into(), cwd: "/tmp".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/tmp/w".into(), bootstrap: None, extra_dirs: vec![], allow_rules: vec![], resume: None };
+        let spec = |name: &str| WorkerSpec { effort: None, name: name.into(), cwd: "/tmp".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/tmp/w".into(), bootstrap: None, extra_dirs: vec![], allow_rules: vec![], resume: None, ephemeral: false };
         multi.start(spec("nier-1")).await.unwrap();
         multi.start(spec("nier-pi-2")).await.unwrap();
         assert_eq!(a.names(), vec!["nier-1".to_string()]);
@@ -91,5 +98,16 @@ mod tests {
         multi.kill("nier-pi-2").await.unwrap();
         assert!(!multi.alive(&WorkerHandle { name: "nier-pi-2".into() }).await);
         assert!(multi.alive(&WorkerHandle { name: "nier-1".into() }).await);
+    }
+
+    #[test]
+    fn capabilities_are_per_engine() {
+        let multi = MultiEngine::new(Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()));
+        assert!(multi.has("claude-code", "fork") && multi.has("claude-code", "permission_modes") && multi.has("claude-code", "session_id"));
+        assert!(multi.has("pi", "session_id"));
+        for cap in ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "tool_search"] {
+            assert!(!multi.has("pi", cap), "{cap}");
+        }
+        assert!(multi.capabilities("codex").is_empty());
     }
 }

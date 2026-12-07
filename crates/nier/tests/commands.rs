@@ -151,7 +151,7 @@ async fn clear_stops_without_handoff_and_the_next_worker_has_no_old_tail() {
     assert_eq!(env.state.workers.len(), 0);
     assert!(!env.engine.sent("nier-1").iter().any(|m| m.contains("handoff.")));
     let folder = env.topic_folder("job").await;
-    assert!(nier::services::bootstrap::latest_handoff(&folder).is_none());
+    assert!(nier::services::bootstrap::latest_handoff(&folder, t, None).is_none());
     say(&env, t, "what is the code word?").await;
     env.wait_events(t, 5).await;
     let first = env.engine.sent("nier-2").remove(0);

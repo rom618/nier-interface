@@ -11,4 +11,5 @@ Nier, so that I never type /model into a hidden dialog.
 - UC-context-1 (live) The chip shows the same percentage as the status line after the first reply.
 - Scenario: the percentage turns amber at 80%; the menu has Compact and Clear; "applies after this
   turn" shows when busy. Bypass only in /permissions and this menu (decision D6).
-- Failure: an effort outside low, medium, high, xhigh, max or a malformed model is 400.
+- Failure: an effort outside low, medium, high, xhigh, max or a malformed model is 400; a model or
+  effort on a pi topic is 409 (pi has neither capability, `GET /api/engines`).

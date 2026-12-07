@@ -23,10 +23,12 @@ pub async fn take(pool: &Pool, thread_id: i64, id: i64) -> Result<Option<HeldRow
     sqlx::query_as("DELETE FROM held_messages WHERE id = ? AND thread_id = ? RETURNING id, text, created").bind(id).bind(thread_id).fetch_optional(pool).await
 }
 
-pub async fn take_all(pool: &Pool, thread_id: i64) -> Result<Vec<HeldRow>, DbError> {
-    let mut rows: Vec<HeldRow> = sqlx::query_as("DELETE FROM held_messages WHERE thread_id = ? RETURNING id, text, created").bind(thread_id).fetch_all(pool).await?;
-    rows.sort_by_key(|r| r.id);
-    Ok(rows)
+pub async fn delete_ids(pool: &Pool, thread_id: i64, ids: &[i64]) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    for id in ids {
+        sqlx::query("DELETE FROM held_messages WHERE id = ? AND thread_id = ?").bind(id).bind(thread_id).execute(&mut *tx).await?;
+    }
+    tx.commit().await
 }
 
 pub async fn threads_older_than(pool: &Pool, cutoff: i64) -> Result<Vec<i64>, DbError> {

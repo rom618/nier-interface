@@ -273,18 +273,23 @@ async fn mcp_server_talks_to_the_socket() {
 }
 
 #[tokio::test]
-async fn hook_command_prints_decision_after_answer_and_nothing_when_unreachable() {
+async fn hook_command_prints_decision_after_answer_and_a_deny_when_unreachable() {
     let rig = rig().await;
     let c = caller(&rig, "tok-alpha");
     let payload = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}, "session_id": "s"}).to_string();
     let run = tokio::spawn(async move { hook::run(&payload, &c).await });
     let id = open_pending_via_db(&rig).await;
     pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None, answers: None }, "sess").await.unwrap();
-    let out = run.await.unwrap().unwrap();
+    let out = run.await.unwrap();
     assert_eq!(out["hookSpecificOutput"]["decision"]["behavior"], "allow");
     let dead = SocketCaller { socket: rig.env.dir.path().join("none.sock"), token: "t".into() };
-    assert!(hook::run("{}", &dead).await.is_none());
-    assert!(hook::run("not json", &dead).await.is_none());
+    let down = hook::run("{}", &dead).await;
+    assert_eq!(down["hookSpecificOutput"]["decision"], json!({"behavior": "deny", "message": "Nier is not reachable; nobody can answer this permission."}));
+    assert_eq!(hook::run("not json", &dead).await["hookSpecificOutput"]["decision"]["behavior"], "deny");
+    let stranger = caller(&rig, "tok-nobody");
+    let refused = hook::run("{}", &stranger).await;
+    assert_eq!(refused["hookSpecificOutput"]["decision"]["behavior"], "deny");
+    assert!(refused["hookSpecificOutput"]["decision"]["message"].as_str().unwrap().contains("nobody can answer it"), "{refused}");
 }
 
 #[tokio::test]
@@ -402,7 +407,7 @@ async fn ask_user_question_is_shown_as_a_form_and_its_answers_reach_claude_code(
     assert_eq!(item["questions"], questions);
     let (s, _) = rig.env.call("POST", &format!("/api/items/{}/answer", item["id"]), Some(json!({"answers": {"Pick a color?": "Blue", "Pick fruits?": "Apple, Plum"}}))).await;
     assert_eq!(s, 200);
-    let out = run.await.unwrap().unwrap();
+    let out = run.await.unwrap();
     let d = &out["hookSpecificOutput"]["decision"];
     assert_eq!(d["behavior"], "allow");
     assert_eq!(d["updatedInput"]["questions"], questions);

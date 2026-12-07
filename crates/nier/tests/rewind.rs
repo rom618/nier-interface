@@ -118,3 +118,54 @@ async fn after_a_rewind_the_workers_history_tools_find_nothing_of_the_rewound_pa
     let (_, hits) = env.call("GET", "/api/search?q=banana", None).await;
     assert_eq!(hits.as_array().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn rewind_while_a_message_is_still_in_its_delivery_lane_is_409() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let a = say(&env, t, "one").await;
+    env.wait_events(t, 2).await;
+    env.engine.die("nier-1");
+    env.engine.set_start_delay(std::time::Duration::from_millis(500));
+    say(&env, t, "queued behind a slow start").await;
+    let (s, v) = rewind(&env, t, a, false).await;
+    assert_eq!(s, 409, "{v}");
+    env.settle(t).await;
+    env.wait_events(t, 4).await;
+    let (s, _) = rewind(&env, t, a, false).await;
+    assert_eq!(s, 200);
+}
+
+#[tokio::test]
+async fn a_rewound_restart_keeps_the_handoff_written_before_the_rewound_part() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember A").await;
+    env.wait_events(t, 2).await;
+    assert_eq!(nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    let b = say(&env, t, "remember B").await;
+    env.wait_events(t, 5).await;
+    env.settle(t).await;
+    let (s, _) = rewind(&env, t, b, false).await;
+    assert_eq!(s, 200);
+    let first = env.engine.sent("nier-3").remove(0);
+    assert!(first.contains("fake conversation state") && first.contains("remember A"), "{first}");
+    assert!(!first.contains("remember B"), "{first}");
+}
+
+#[tokio::test]
+async fn a_handoff_written_after_the_rewound_message_is_skipped() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember A").await;
+    env.wait_events(t, 2).await;
+    let b = say(&env, t, "remember B").await;
+    env.wait_events(t, 4).await;
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    assert_eq!(nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+    let (s, _) = rewind(&env, t, b, false).await;
+    assert_eq!(s, 200);
+    let first = env.engine.sent("nier-2").remove(0);
+    assert!(first.contains("remember A") && !first.contains("fake conversation state") && !first.contains("remember B"), "{first}");
+}

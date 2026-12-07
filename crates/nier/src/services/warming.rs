@@ -40,10 +40,10 @@ pub fn swap_after_ms(context_tokens: i64, small_secs: i64) -> i64 {
 }
 
 pub fn guards_allow(limits_json: &str, now_secs: i64) -> bool {
-    let Ok(v) = serde_json::from_str::<Value>(limits_json) else { return true };
-    let updated = v.get("updated_at").and_then(Value::as_i64).unwrap_or(0);
+    let Ok(v) = serde_json::from_str::<Value>(limits_json) else { return false };
+    let Some(updated) = v.get("updated_at").and_then(Value::as_i64) else { return false };
     if now_secs - updated > LIMITS_MAX_AGE_SECS {
-        return true;
+        return false;
     }
     ["five_hour", "seven_day"].iter().all(|w| v.pointer(&format!("/{w}/used_percentage")).and_then(Value::as_f64).is_none_or(|p| p < GUARD_PERCENT))
 }
@@ -124,7 +124,7 @@ pub fn guards_ok(state: &AppState, now_ms: i64) -> bool {
     if let Some((_, doc)) = from_aether {
         return guards_allow(&doc.to_string(), now_ms / 1000);
     }
-    std::fs::read_to_string(&state.config.rate_limits_path).map(|t| guards_allow(&t, now_ms / 1000)).unwrap_or(true)
+    std::fs::read_to_string(&state.config.rate_limits_path).is_ok_and(|t| guards_allow(&t, now_ms / 1000))
 }
 
 pub async fn request_warm(dir: &Path, session: &str, id: i64, wait: Duration) -> Result<Value, String> {
@@ -188,6 +188,9 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
     }
     let mut warmed = 0;
     for running in state.workers.all() {
+        if !crate::services::workers::can(state, &running, "warming") {
+            continue;
+        }
         let (ctx, idle, since, session, blocked) = {
             let s = running.status.lock().unwrap();
             let since = now - s.last_activity.max(s.last_warm);
@@ -298,7 +301,8 @@ mod tests {
         assert!(guards_allow(&format!(r#"{{"five_hour":{{"used_percentage":50}},"seven_day":{{"used_percentage":50}},"updated_at":{now}}}"#), now));
         assert!(!guards_allow(&format!(r#"{{"five_hour":{{"used_percentage":91}},"seven_day":{{"used_percentage":10}},"updated_at":{now}}}"#), now));
         assert!(!guards_allow(&format!(r#"{{"five_hour":{{"used_percentage":10}},"seven_day":{{"used_percentage":90}},"updated_at":{now}}}"#), now));
-        assert!(guards_allow(&format!(r#"{{"five_hour":{{"used_percentage":99}},"updated_at":{}}}"#, now - 5000), now));
-        assert!(guards_allow("not json", now));
+        assert!(!guards_allow(&format!(r#"{{"five_hour":{{"used_percentage":10}},"updated_at":{}}}"#, now - 5000), now), "stale limits refuse");
+        assert!(!guards_allow(r#"{"five_hour":{"used_percentage":10}}"#, now), "no date refuses");
+        assert!(!guards_allow("not json", now));
     }
 }

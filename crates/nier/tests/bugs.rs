@@ -75,7 +75,7 @@ async fn second_worker_for_a_thread_is_refused_and_reported() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
     sqlx::query("INSERT INTO workers (id, thread_id, engine, tmux_name, token_hash, state, started, last_activity) VALUES (50, ?, 'fake', 'nier-50', 'h', 'warm', 1, 1)").bind(t).execute(&env.state.pool).await.unwrap();
-    let spec = WorkerSpec { effort: None, name: "nier-50".into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: env.dir.path().join("w"), bootstrap: None, extra_dirs: vec![], allow_rules: vec![], resume: None };
+    let spec = WorkerSpec { effort: None, name: "nier-50".into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: env.dir.path().join("w"), bootstrap: None, extra_dirs: vec![], allow_rules: vec![], resume: None, ephemeral: false };
     env.engine.start(spec).await.unwrap();
     let (s, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
     assert_eq!(s, 200);
@@ -90,7 +90,7 @@ async fn second_worker_for_a_thread_is_refused_and_reported() {
 async fn stale_handoff_is_reported_and_still_used() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
-    let hd = env.topic_folder("job").await.join("handoffs");
+    let hd = nier::services::bootstrap::thread_handoff_dir(&env.topic_folder("job").await, t);
     std::fs::create_dir_all(&hd).unwrap();
     let file = std::fs::File::create(hd.join("old.md")).unwrap();
     std::io::Write::write_all(&mut &file, b"OLD HANDOFF").unwrap();
@@ -109,7 +109,7 @@ async fn stale_handoff_is_reported_and_still_used() {
 async fn stale_handoff_with_all_newer_messages_in_the_tail_is_not_reported() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
-    let hd = env.topic_folder("job").await.join("handoffs");
+    let hd = nier::services::bootstrap::thread_handoff_dir(&env.topic_folder("job").await, t);
     std::fs::create_dir_all(&hd).unwrap();
     let file = std::fs::File::create(hd.join("old.md")).unwrap();
     std::io::Write::write_all(&mut &file, b"OLD HANDOFF").unwrap();

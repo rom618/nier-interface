@@ -1,5 +1,6 @@
 use crate::AppState;
 use crate::db::events as events_q;
+use crate::db::held::HeldRow;
 use crate::db::items::ItemRow;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugKind};
@@ -21,6 +22,7 @@ pub struct Lanes {
     senders: Mutex<HashMap<i64, mpsc::UnboundedSender<Job>>>,
     claimed: Mutex<HashSet<i64>>,
     pending: Mutex<HashMap<i64, usize>>,
+    held_taken: Mutex<HashSet<i64>>,
 }
 
 impl Lanes {
@@ -52,6 +54,32 @@ impl Lanes {
             set.remove(&r.id);
         }
     }
+
+    pub fn take_held(&self, rows: Vec<HeldRow>) -> Vec<HeldRow> {
+        let mut set = self.held_taken.lock().unwrap();
+        let free: Vec<HeldRow> = rows.into_iter().filter(|r| !set.contains(&r.id)).collect();
+        set.extend(free.iter().map(|r| r.id));
+        free
+    }
+
+    pub fn untake_held(&self, rows: &[HeldRow]) {
+        let mut set = self.held_taken.lock().unwrap();
+        for r in rows {
+            set.remove(&r.id);
+        }
+    }
+
+    pub fn held_is_taken(&self, id: i64) -> bool {
+        self.held_taken.lock().unwrap().contains(&id)
+    }
+}
+
+pub async fn clear_held(state: &AppState, thread_id: i64, rows: &[HeldRow]) {
+    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    if let Err(e) = crate::db::held::delete_ids(&state.pool, thread_id, &ids).await {
+        bugs::report(state, BugKind::DbWriteFailed, None, &format!("sent held messages not cleared: {e}")).await;
+    }
+    state.lanes.untake_held(rows);
 }
 
 pub fn enqueue(state: &AppState, thread_id: i64, job: Job) {
@@ -117,8 +145,8 @@ pub async fn flush(state: &AppState, thread_id: i64) {
     if state.workers.get(thread_id).is_some_and(|r| crate::services::workers::turn_active(&r)) {
         return;
     }
-    let rows = match crate::db::held::take_all(&state.pool, thread_id).await {
-        Ok(rows) => rows,
+    let rows = match crate::db::held::list(&state.pool, thread_id).await {
+        Ok(rows) => state.lanes.take_held(rows),
         Err(e) => {
             bugs::report(state, BugKind::DbWriteFailed, None, &format!("held messages not read: {e}")).await;
             return;
@@ -133,15 +161,14 @@ pub async fn flush(state: &AppState, thread_id: i64) {
         Ok(accepted) => {
             let event_id = accepted.event.id;
             deliver_message(state, thread_id, event_id, &accepted.sent_text, accepted.outbox).await;
+            clear_held(state, thread_id, &rows).await;
         }
         Err(e) => {
             tracing::warn!(error = %e, thread_id, "held messages could not be delivered");
-            for r in &rows {
-                let _ = crate::db::held::insert(&state.pool, thread_id, &r.text, r.created).await;
-            }
-            crate::services::held::publish(state, thread_id).await;
+            state.lanes.untake_held(&rows);
         }
     }
+    crate::services::held::publish(state, thread_id).await;
 }
 
 pub async fn publish(state: &AppState, thread_id: i64, event_id: i64, delivery: &str, error: Option<&str>) {

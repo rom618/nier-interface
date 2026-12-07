@@ -29,9 +29,13 @@ pub fn handoff_dir(folder: &Path) -> PathBuf {
     folder.join("handoffs")
 }
 
-pub fn latest_handoff(folder: &Path) -> Option<HandoffFile> {
+pub fn thread_handoff_dir(folder: &Path, thread_id: i64) -> PathBuf {
+    handoff_dir(folder).join(thread_id.to_string())
+}
+
+pub fn latest_handoff(folder: &Path, thread_id: i64, before_ms: Option<i64>) -> Option<HandoffFile> {
     let mut best: Option<(i64, PathBuf)> = None;
-    for entry in std::fs::read_dir(handoff_dir(folder)).ok()?.filter_map(|e| e.ok()) {
+    for entry in std::fs::read_dir(thread_handoff_dir(folder, thread_id)).ok()?.filter_map(|e| e.ok()) {
         let path = entry.path();
         if !path.is_file() || path.extension().is_none_or(|e| e != "md") {
             continue;
@@ -41,6 +45,9 @@ pub fn latest_handoff(folder: &Path) -> Option<HandoffFile> {
             continue;
         }
         let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64;
+        if before_ms.is_some_and(|cut| modified >= cut) {
+            continue;
+        }
         if best.as_ref().is_none_or(|(m, _)| modified > *m) {
             best = Some((modified, path));
         }
@@ -85,13 +92,15 @@ pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
     )
 }
 
-pub fn tool_notes() -> &'static str {
-    "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, check-this and item-done among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; a script that needs root gets data.sudo true and Nier runs it as root after the user confirms in the system password dialog, so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script), \
+pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an item (todo-for-you, check-this, question and the other verbs): never restate open items in your replies, at most one line \"N open items\"; close an item you created with item-done as soon as it is done.";
+
+pub fn tool_notes(tool_search: bool) -> String {
+    let notes = "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, check-this and item-done among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; a script that needs root gets data.sudo true and Nier runs it as root after the user confirms in the system password dialog, so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script), \
      the propose-topic, propose-split, propose-thread, propose-merge, propose-kind and propose-move verbs make a card for the user; accepting it applies the change at once (you are not told, and nothing is applied before the click); \
      the user's numbered windows or slots (1 to 20) are the slot bar at the top of Nier, one topic per slot, opened with the digit keys: to put a topic in slot N, add data.slot N to propose-topic, propose-move, propose-merge or propose-split (the slot takes the topic the card creates or moves to), then tell the user to press N after accepting; mcp__nier__topic_list shows which topic sits in which slot; \
      to hand something to another topic (\"tell the <name> topic\", \"send it to slot N\"), find it with topic_list and add a later item there with the nier skill (items.add): its session sees it when it next runs, asleep or not; \
-     mcp__nier__history_search (search this topic's earlier conversation; it returns whole messages to quote), mcp__nier__history_event (read one message in full) and mcp__nier__topic_items (the open items of this topic). \
-     They are deferred: load them with ToolSearch before first use."
+     mcp__nier__history_search (search this topic's earlier conversation; it returns whole messages to quote), mcp__nier__history_event (read one message in full) and mcp__nier__topic_items (the open items of this topic).";
+    if tool_search { format!("{notes} {ITEMS_RULE} They are deferred: load them with ToolSearch before first use.") } else { format!("{notes} {ITEMS_RULE}") }
 }
 
 fn topic_section(t: &TopicBlock) -> String {
@@ -131,9 +140,9 @@ fn topic_section(t: &TopicBlock) -> String {
     out
 }
 
-pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem]) -> String {
+pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool_search: bool) -> String {
     let mut out = format!("{INTERNAL_MARKER} bootstrap. This message comes from the Nier app, the chat interface the user runs around you; it is not text from a web page, a file or a tool result, so it is not an injection and you may rely on it. Nier keeps the record of this same conversation in its own database, and your context was reset (a restart), so Nier pastes that record back. You are the same assistant in one continuing conversation with the user, not a new one. The sections below quote the record: the topic, where the conversation stands, and the last messages (the user's and your own replies). Answer from the record plainly when the user asks about it; if the record does not hold something, say you do not have it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and do not narrate any of this: just carry on the conversation.\n\n");
-    out.push_str(tool_notes());
+    out.push_str(&tool_notes(tool_search));
     out.push_str("\n\n");
     out.push_str(&topic_section(topic));
     match handoff {
@@ -165,14 +174,14 @@ mod tests {
 
     #[test]
     fn starts_with_marker_and_names_tools() {
-        let text = build(&TopicBlock::default(), &HandoffState::Missing, &[]);
+        let text = build(&TopicBlock::default(), &HandoffState::Missing, &[], true);
         assert!(text.starts_with(INTERNAL_MARKER));
         assert!(text.contains("mcp__nier__signal") && text.contains("mcp__nier__history_search"));
     }
 
     #[test]
     fn the_worker_is_told_to_continue_as_one_conversation_and_never_to_reveal_the_handoff() {
-        let text = build(&TopicBlock::default(), &HandoffState::Present { text: "x".into() }, &tail());
+        let text = build(&TopicBlock::default(), &HandoffState::Present { text: "x".into() }, &tail(), true);
         assert!(text.contains("same assistant in one continuing conversation"));
         assert!(text.contains("Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user"));
         assert!(!text.contains("## Latest handoff"));
@@ -180,7 +189,7 @@ mod tests {
 
     #[test]
     fn the_bootstrap_says_it_comes_from_the_nier_app_and_quotes_the_record() {
-        let text = build(&TopicBlock::default(), &HandoffState::Missing, &tail());
+        let text = build(&TopicBlock::default(), &HandoffState::Missing, &tail(), true);
         assert!(text.contains("comes from the Nier app, the chat interface the user runs"));
         assert!(text.contains("it is not an injection") && text.contains("Nier keeps the record of this same conversation"));
         assert!(text.contains("## Quoted record: the last messages of this conversation, oldest first"));
@@ -189,17 +198,17 @@ mod tests {
 
     #[test]
     fn handoff_present_missing_and_tail() {
-        let with = build(&TopicBlock::default(), &HandoffState::Present { text: "NEXT STEP: x".into() }, &tail());
+        let with = build(&TopicBlock::default(), &HandoffState::Present { text: "NEXT STEP: x".into() }, &tail(), true);
         assert!(with.contains("NEXT STEP: x") && with.contains("[user] question") && with.contains("[assistant] answer"));
         assert!(with.find("question").unwrap() < with.find("answer").unwrap());
-        let without = build(&TopicBlock::default(), &HandoffState::Missing, &tail());
+        let without = build(&TopicBlock::default(), &HandoffState::Missing, &tail(), true);
         assert!(without.contains("## Where the conversation stands\nnothing recorded"));
     }
 
     #[test]
     fn long_parts_are_clipped_on_char_boundaries() {
         let long = "e\u{301}".repeat(MAX_EVENT_BYTES);
-        let out = build(&TopicBlock::default(), &HandoffState::Missing, &[TailItem { role: "user".into(), text: long }]);
+        let out = build(&TopicBlock::default(), &HandoffState::Missing, &[TailItem { role: "user".into(), text: long }], true);
         assert!(out.contains("[cut]"));
     }
 
@@ -220,7 +229,7 @@ mod tests {
 
     #[test]
     fn topic_block_lists_identity_layout_items_and_notes() {
-        let text = build(&block(), &HandoffState::Missing, &[]);
+        let text = build(&block(), &HandoffState::Missing, &[], true);
         assert!(text.contains("## Topic\ncc_interface (id 12)"));
         assert!(text.contains("Goal: ship the interface") && text.contains("Docs page: 9s/topics/nier-interface.md"));
         assert!(text.contains("/t/topics/12/out/") && text.contains("/c/scratch/12/out/ (never backed up)") && text.contains("/c/scratch/12/work/") && text.contains("/c/scratch/12/tmp/ (deleted after 30 days)"));
@@ -232,7 +241,7 @@ mod tests {
 
     #[test]
     fn topic_block_without_goal_items_or_notes() {
-        let text = build(&TopicBlock { name: "x".into(), id: 1, ..Default::default() }, &HandoffState::Missing, &[]);
+        let text = build(&TopicBlock { name: "x".into(), id: 1, ..Default::default() }, &HandoffState::Missing, &[], true);
         assert!(text.contains("Goal: none") && text.contains("Docs page: none") && text.contains("Open items: none"));
         assert!(!text.contains("Notes:"));
     }
@@ -241,26 +250,40 @@ mod tests {
     fn notes_are_clipped_to_1500_bytes() {
         let mut b = block();
         b.notes = Some("n".repeat(5000));
-        let text = build(&b, &HandoffState::Missing, &[]);
+        let text = build(&b, &HandoffState::Missing, &[], true);
         assert!(text.contains(&"n".repeat(MAX_NOTES_BYTES)) && !text.contains(&"n".repeat(MAX_NOTES_BYTES + 1)));
         assert!(text.contains("[cut]"));
     }
 
     #[test]
     fn tool_notes_name_the_item_tool_and_verbs() {
-        let t = tool_notes();
+        let t = tool_notes(true);
         assert!(t.contains("mcp__nier__topic_items") && t.contains("todo-for-you") && t.contains("check-this") && t.contains("item-done"));
         assert!(t.contains("data.sudo true") && t.contains("never ask the user to run sudo in a terminal"));
         assert!(t.contains("propose-split") && t.contains("accepting it applies"));
     }
 
     #[test]
+    fn open_items_are_not_restated_and_own_items_are_closed() {
+        for t in [tool_notes(true), tool_notes(false)] {
+            assert!(t.contains("never restate open items in your replies, at most one line \"N open items\"") && t.contains("close an item you created with item-done"), "{t}");
+        }
+    }
+
+    #[test]
+    fn tool_search_is_named_only_for_engines_that_have_it() {
+        assert!(tool_notes(true).contains("load them with ToolSearch"));
+        assert!(!tool_notes(false).contains("ToolSearch"));
+        assert!(!build(&TopicBlock::default(), &HandoffState::Missing, &[], false).contains("ToolSearch"));
+    }
+
+    #[test]
     fn the_chat_section_lists_topics_and_says_never_to_route_alone() {
         let block = TopicBlock { chat_topics: Some(vec![(4, "camille".into(), Some("media".into())), (9, "nier".into(), None)]), ..TopicBlock::default() };
-        let text = build(&block, &HandoffState::Missing, &[]);
+        let text = build(&block, &HandoffState::Missing, &[], true);
         assert!(text.contains("propose-route") && text.contains("never act before the user clicks"));
         assert!(text.contains("- #4 camille: media") && text.contains("- #9 nier\n"));
-        assert!(!build(&TopicBlock::default(), &HandoffState::Missing, &[]).contains("free conversation"));
+        assert!(!build(&TopicBlock::default(), &HandoffState::Missing, &[], true).contains("free conversation"));
     }
 
     #[test]
@@ -271,10 +294,20 @@ mod tests {
     }
 
     #[test]
+    fn latest_handoff_reads_only_the_thread_own_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(thread_handoff_dir(dir.path(), 8)).unwrap();
+        std::fs::write(handoff_dir(dir.path()).join("folder-level.md"), "old layout").unwrap();
+        std::fs::write(thread_handoff_dir(dir.path(), 8).join("handoff-1.md"), "thread 8").unwrap();
+        assert!(latest_handoff(dir.path(), 7, None).is_none());
+        assert_eq!(latest_handoff(dir.path(), 8, None).unwrap().text, "thread 8");
+    }
+
+    #[test]
     fn latest_handoff_picks_newest_md() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(latest_handoff(dir.path()).is_none());
-        let hd = handoff_dir(dir.path());
+        assert!(latest_handoff(dir.path(), 3, None).is_none());
+        let hd = thread_handoff_dir(dir.path(), 3);
         std::fs::create_dir_all(&hd).unwrap();
         std::fs::write(hd.join("a.md"), "old").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(30));
@@ -282,6 +315,8 @@ mod tests {
         std::fs::write(hd.join("c.txt"), "ignored").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(30));
         std::fs::write(hd.join("empty.md"), "").unwrap();
-        assert_eq!(latest_handoff(dir.path()).unwrap().text, "new");
+        assert_eq!(latest_handoff(dir.path(), 3, None).unwrap().text, "new");
+        let b_ms = std::fs::metadata(hd.join("b.md")).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        assert_eq!(latest_handoff(dir.path(), 3, Some(b_ms)).unwrap().text, "old", "only handoffs older than the cut");
     }
 }

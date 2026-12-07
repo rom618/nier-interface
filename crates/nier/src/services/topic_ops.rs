@@ -25,20 +25,24 @@ pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceRe
     if topic.perm_mode == mode {
         return Ok(mode.to_string());
     }
-    if let Some(running) = state.workers.get(thread_id) {
-        let busy = {
-            let s = running.status.lock().unwrap();
-            s.working || !s.open_tools.is_empty() || s.stopping
-        };
-        if busy {
-            return Err(ServiceError::Conflict("the worker is busy; change the mode when it is idle".into()));
-        }
+    refuse_mode(state, &topic.engine, mode)?;
+    if let Some(running) = state.workers.get(thread_id)
+        && workers::busy(state, &running).await
+    {
+        return Err(ServiceError::Conflict("the worker is busy; change the mode when it is idle".into()));
     }
     q::set_perm_mode(&state.pool, topic.id, mode, now_ms()).await?;
     for t in q::threads_of_topic(&state.pool, topic.id).await? {
         workers::restart_resume(state, t.id).await?;
     }
     Ok(mode.to_string())
+}
+
+fn refuse_mode(state: &AppState, engine: &str, mode: &str) -> ServiceResult<()> {
+    if mode != "auto" && !state.engine.has(engine, "permission_modes") {
+        return Err(ServiceError::Conflict(format!("{engine} cannot honour the permission mode {mode}: it approves every tool, so only auto is possible")));
+    }
+    Ok(())
 }
 
 pub async fn move_thread(state: &AppState, thread_id: i64, to_topic: i64, actor: &str, dry_run: bool) -> ServiceResult<crate::services::topic_change::ChangeOut> {
@@ -76,6 +80,12 @@ pub async fn set_model_effort(state: &AppState, topic_id: i64, model: Option<Opt
         return Err(ServiceError::BadRequest(format!("effort must be one of {}", EFFORTS.join(", "))));
     }
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    if matches!(model, Some(Some(_))) && !state.engine.has(&topic.engine, "models") {
+        return Err(ServiceError::Conflict(format!("{} does not take a model from Nier", topic.engine)));
+    }
+    if matches!(effort, Some(Some(_))) && !state.engine.has(&topic.engine, "effort") {
+        return Err(ServiceError::Conflict(format!("{} does not take an effort from Nier", topic.engine)));
+    }
     let new_model = model.unwrap_or_else(|| topic.model.clone());
     let new_effort = effort.unwrap_or_else(|| topic.effort.clone());
     let changed = new_model != topic.model || new_effort != topic.effort;
@@ -102,9 +112,20 @@ pub async fn set_engine(state: &AppState, topic_id: i64, engine: &str) -> Servic
     if !ENGINES.contains(&engine) {
         return Err(ServiceError::BadRequest(format!("engine must be one of {}", ENGINES.join(", "))));
     }
-    q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    refuse_mode(state, engine, &topic.perm_mode)?;
     q::set_engine(&state.pool, topic_id, engine, now_ms()).await?;
     Ok(engine.to_string())
+}
+
+#[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
+pub struct EngineView {
+    pub name: String,
+    pub capabilities: Vec<String>,
+}
+
+pub fn engines(state: &AppState) -> Vec<EngineView> {
+    ENGINES.iter().map(|name| EngineView { name: name.to_string(), capabilities: state.engine.capabilities(name).iter().map(|c| c.to_string()).collect() }).collect()
 }
 
 fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {

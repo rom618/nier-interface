@@ -30,7 +30,9 @@ async fn build_state() -> anyhow::Result<AppState> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let config = Arc::new(Config::from_env());
     let pool = db::connect(&config.db_path).await?;
-    let adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), std::env::current_exe()?, config.socket_path.clone());
+    let mut adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), std::env::current_exe()?, config.socket_path.clone());
+    let secrets = [config.client_token_path.clone(), nier::cli::agent_key::default_key_file(), config.gate_secret_file.clone()];
+    adapter.deny_rules = nier::engine::claude_code::adapter::secret_deny_rules(&secrets, std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref());
     let claude = Arc::new(ClaudeCodeEngine::new(Arc::new(RealTmux), adapter));
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     let mut pi_cfg = PiConfig::new(
@@ -112,15 +114,18 @@ async fn hook() -> anyhow::Result<()> {
     }
     let mut input = String::new();
     tokio::io::stdin().read_to_string(&mut input).await?;
-    let Ok(caller) = nier::cli::uclient::SocketCaller::from_env() else { return Ok(()) };
+    let caller = nier::cli::uclient::SocketCaller::from_env();
     if which.as_deref() == Some("status") {
+        let Ok(caller) = caller else { return Ok(()) };
         nier::cli::hook::run_status(&input, &caller).await;
         print!(" ");
         return Ok(());
     }
-    if let Some(out) = nier::cli::hook::run(&input, &caller).await {
-        println!("{out}");
-    }
+    let out = match caller {
+        Ok(caller) => nier::cli::hook::run(&input, &caller).await,
+        Err(_) => nier::cli::hook::deny(nier::cli::hook::UNREACHABLE),
+    };
+    println!("{out}");
     Ok(())
 }
 

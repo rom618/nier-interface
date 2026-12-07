@@ -47,7 +47,7 @@ pub struct BtwOut {
     pub answer: String,
 }
 
-#[utoipa::path(post, path = "/api/threads/{id}/btw", params(("id" = i64, Path)), request_body = BtwIn, responses((status = 200, body = BtwOut, description = "a throwaway fork of the session answers; nothing is stored in the conversation and the worker is not touched"), (status = 400), (status = 404), (status = 409, description = "no session yet, or pi has no side questions"), (status = 504, description = "no answer within 120 seconds")))]
+#[utoipa::path(post, path = "/api/threads/{id}/btw", params(("id" = i64, Path)), request_body = BtwIn, responses((status = 200, body = BtwOut, description = "a throwaway interactive fork of the session answers; nothing is stored in the conversation and the worker is not touched"), (status = 400), (status = 404), (status = 409, description = "no session yet, or the engine cannot fork a session"), (status = 504, description = "no answer within 120 seconds")))]
 pub async fn btw(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<BtwIn>) -> ServiceResult<Json<BtwOut>> {
     Ok(Json(BtwOut { answer: crate::services::side::ask(&state, id, &body.question).await? }))
 }
@@ -94,6 +94,12 @@ fn yes() -> bool {
 #[utoipa::path(post, path = "/api/threads/{id}/rewind", params(("id" = i64, Path)), request_body = RewindIn, responses((status = 200, body = RewindOut), (status = 404, description = "no such thread or visible user message"), (status = 409, description = "agent working or a prompt is open")))]
 pub async fn rewind(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<RewindIn>) -> ServiceResult<Json<RewindOut>> {
     Ok(Json(crate::services::conversation::rewind(&state, id, body.event_id, body.dry_run).await?))
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/resume-full", params(("id" = i64, Path)), responses((status = 202, description = "{resumed}: the worker restarted on the session the last idle swap stopped (full context, no bootstrap)"), (status = 404), (status = 409, description = "the engine cannot resume, no swapped session, cleared or rewound since, thread done or paused, or the agent is working")))]
+pub async fn resume_full(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<(axum::http::StatusCode, Json<serde_json::Value>)> {
+    crate::services::workers::resume_full(&state, id).await?;
+    Ok((axum::http::StatusCode::ACCEPTED, Json(serde_json::json!({"resumed": true}))))
 }
 
 #[utoipa::path(post, path = "/api/threads/{id}/background", params(("id" = i64, Path)), responses((status = 200, description = "{backgrounded}"), (status = 404), (status = 409, description = "no worker running, pi, no foreground command, or Claude Code did not move it to the background within about 3 s (it ignores Ctrl+B in a command younger than about 15 s)")))]

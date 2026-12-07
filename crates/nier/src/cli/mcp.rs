@@ -6,7 +6,7 @@ pub fn tools() -> Value {
     json!([
         {
             "name": "signal",
-            "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user. To ask the user questions with options, use AskUserQuestion as usual: Nier shows it as the same form.",
+            "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user. To ask the user questions with options, use AskUserQuestion as usual: Nier shows it as the same form. What the user must do, check or answer lives as an item (todo-for-you, check-this, question): never restate open items in your replies, at most one line \"N open items\"; close an item you created with item-done as soon as it is done.",
             "inputSchema": {"type": "object", "properties": {"verb": {"type": "string"}, "text": {"type": "string"}, "data": {"type": "object"}}, "required": ["verb", "text"]}
         },
         {
@@ -21,7 +21,7 @@ pub fn tools() -> Value {
         },
         {
             "name": "topic_items",
-            "description": "List the open later and check items of this topic (id, kind, text). Close one you finished with signal verb item-done, data {\"id\": <id>}.",
+            "description": "List the open later and check items of this topic (id, kind, text). Close one you finished with signal verb item-done, data {\"id\": <id>}. Do not restate them in your replies: at most one line \"N open items\".",
             "inputSchema": {"type": "object", "properties": {}}
         },
         {
@@ -127,4 +127,17 @@ pub async fn serve<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(reader: R, mu
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tool_notes_say_not_to_restate_open_items() {
+        let tools = tools();
+        let desc = |i: usize| tools[i]["description"].as_str().unwrap().to_string();
+        assert!(desc(0).contains("never restate open items") && desc(0).contains("item-done"));
+        assert!(desc(3).contains("at most one line"));
+    }
 }

@@ -37,6 +37,6 @@ case "${1:-start}" in
     ;;
   stop)
     systemctl --user stop nier-test || true
-    TMUX_TMPDIR="$T/tmux" tmux kill-server 2>/dev/null || true
+    TMUX_TMPDIR="$T/tmux" tmux -L nier kill-server 2>/dev/null || true
     ;;
 esac

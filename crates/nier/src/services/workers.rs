@@ -73,20 +73,24 @@ pub struct Status {
     pub turn_open: bool,
     pub meta: Option<crate::services::live::WorkerMeta>,
     pub last_model: Option<String>,
+    pub expect_bg: HashSet<String>,
+    pub expect_stop: HashSet<String>,
 }
 
 pub struct Running {
     pub worker_id: i64,
     pub thread_id: i64,
+    pub engine: String,
     pub handle: WorkerHandle,
     pub status: Mutex<Status>,
 }
 
 impl Running {
-    fn new(worker_id: i64, thread_id: i64, handle: WorkerHandle, now: i64, session_saved: bool) -> Arc<Self> {
+    fn new(worker_id: i64, thread_id: i64, engine: &str, handle: WorkerHandle, now: i64, session_saved: bool) -> Arc<Self> {
         Arc::new(Self {
             worker_id,
             thread_id,
+            engine: engine.to_string(),
             handle,
             status: Mutex::new(Status {
                 bg_shells: Vec::new(),
@@ -117,6 +121,8 @@ impl Running {
                 turn_open: false,
                 meta: None,
                 last_model: None,
+                expect_bg: HashSet::new(),
+                expect_stop: HashSet::new(),
             }),
         })
     }
@@ -126,6 +132,7 @@ impl Running {
 pub struct Registry {
     running: Mutex<HashMap<i64, Arc<Running>>>,
     start_lock: tokio::sync::Mutex<()>,
+    side: Mutex<HashSet<String>>,
 }
 
 impl Registry {
@@ -143,6 +150,18 @@ impl Registry {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    pub fn hold_side(&self, name: &str) {
+        self.side.lock().unwrap().insert(name.to_string());
+    }
+
+    pub fn release_side(&self, name: &str) {
+        self.side.lock().unwrap().remove(name);
+    }
+
+    fn is_side(&self, name: &str) -> bool {
+        self.side.lock().unwrap().contains(name)
     }
 
     fn insert(&self, r: Arc<Running>) {
@@ -268,8 +287,10 @@ async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRow, topic: &
     let tail_after = reset.as_ref().filter(|(_, _, kind)| kind == "clear").map(|(seq, _, _)| *seq);
     let (tail, live_rows) = tail_for(state, thread.id, tail_after).await?;
     let terminal_end = events_q::latest_terminal_end(&state.pool, thread.id).await?;
-    let handoff = bootstrap::latest_handoff(folder).filter(|h| reset.as_ref().is_none_or(|(_, ts, _)| h.modified_ms >= *ts) && terminal_end.is_none_or(|t| h.modified_ms >= t));
     let rewound = reset.as_ref().is_some_and(|(_, _, kind)| kind == "rewind");
+    let cut = if rewound { events_q::last_rewind_cut(&state.pool, thread.id).await? } else { None };
+    let cleared = reset.as_ref().filter(|(_, _, kind)| kind == "clear");
+    let handoff = bootstrap::latest_handoff(folder, thread.id, cut).filter(|h| cleared.is_none_or(|(_, ts, _)| h.modified_ms >= *ts) && terminal_end.is_none_or(|t| h.modified_ms >= t));
     if let Some(h) = &handoff {
         let last_ts = events_q::last_visible_ts(&state.pool, thread.id).await?;
         if bootstrap::is_stale(h.modified_ms, last_ts) {
@@ -286,7 +307,7 @@ async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRow, topic: &
         None => HandoffState::Missing,
     };
     let block = crate::services::topics::topic_block(state, topic).await?;
-    Ok(bootstrap::build(&block, &handoff_state, &tail))
+    Ok(bootstrap::build(&block, &handoff_state, &tail, state.engine.has(&topic.engine, "tool_search")))
 }
 
 async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow, resume: Option<String>) -> ServiceResult<Arc<Running>> {
@@ -349,7 +370,8 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
         bootstrap: text,
         extra_dirs: vec![scratch],
         allow_rules: crate::services::perm_rules::allow_list(state, topic.id).await?,
-        resume: resume.map(|session| crate::engine::Resume { session }),
+        resume: resume.map(|session| crate::engine::Resume { session, fork: false }),
+        ephemeral: false,
     };
     let handle = match state.engine.start(spec).await {
         Ok(h) => h,
@@ -362,7 +384,7 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
         }
     };
     let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
-    let running = Running::new(worker_id, thread.id, handle.clone(), now, false);
+    let running = Running::new(worker_id, thread.id, &topic.engine, handle.clone(), now, false);
     running.status.lock().unwrap().awaiting_bootstrap = topic.engine == "claude-code" && spec_had_bootstrap;
     state.workers.insert(running.clone());
     q::set_state(&state.pool, worker_id, "warm").await?;
@@ -399,6 +421,7 @@ struct Observed {
     working_changed: Option<bool>,
     tasks_changed: bool,
     shells_changed: bool,
+    drift: Option<(&'static str, String)>,
 }
 
 fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
@@ -407,6 +430,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
     let before = s.working;
     let mut tasks_changed = false;
     let mut shells_changed = false;
+    let mut drift = None;
     s.last_activity = now;
     s.last_growth = now;
     match kind {
@@ -441,11 +465,24 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
             if name == "Monitor" {
                 s.bash_cmds.insert(id.clone(), format!("monitor: {}", input.get("description").and_then(Value::as_str).unwrap_or("")));
             }
+            if name == "Monitor" || (name == "Bash" && input.get("run_in_background").and_then(Value::as_bool) == Some(true)) {
+                s.expect_bg.insert(id.clone());
+            }
+            if matches!(name.as_str(), "TaskStop" | "KillShell") {
+                s.expect_stop.insert(id.clone());
+            }
             s.turn.tool_call(id, name, input);
             s.working = true;
             s.turn_open = true;
         }
-        EngineEventKind::ToolResult { tool_use_id, content, .. } => {
+        EngineEventKind::ToolResult { tool_use_id, content, is_error } => {
+            let (wants_bg, wants_stop) = (s.expect_bg.remove(tool_use_id), s.expect_stop.remove(tool_use_id));
+            if !is_error && wants_bg && crate::services::activity::background_id(content).is_none() {
+                drift = Some(("background-start", format!("a background command or monitor result has no background id: {}", clip(content, 300))));
+            }
+            if !is_error && wants_stop && crate::services::activity::stopped_id(content).is_none() {
+                drift = Some(("background-stop", format!("a stop result names no stopped shell or task: {}", clip(content, 300))));
+            }
             if s.open_tools.remove(tool_use_id) && s.open_tools.is_empty() {
                 s.tools_idle_since = now;
             }
@@ -474,6 +511,9 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
             s.turn_open = true;
         }
         EngineEventKind::HarnessText { text } => {
+            if crate::services::activity::notification_drift(text) {
+                drift = Some(("task-notification", format!("a task notification has no task id or status: {}", clip(text, 300))));
+            }
             if let Some(done) = crate::services::activity::notification_done(text)
                 && let Some(shell) = s.bg_shells.iter_mut().find(|b| b.id == done && b.ended.is_none())
             {
@@ -491,7 +531,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         }
         _ => {}
     }
-    Observed { internal, working_changed: (s.working != before).then_some(s.working), tasks_changed, shells_changed }
+    Observed { internal, working_changed: (s.working != before).then_some(s.working), tasks_changed, shells_changed, drift }
 }
 
 async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
@@ -558,6 +598,9 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     }
     if let Some(working) = observed.working_changed {
         broadcast_state(state, thread_id, if working { "working" } else { "warm" });
+    }
+    if let Some((what, message)) = &observed.drift {
+        bugs::report(state, BugKind::EngineWordingDrift, Some(*what), message).await;
     }
     if observed.tasks_changed {
         crate::services::tasks::publish(state, thread_id).await;
@@ -699,6 +742,10 @@ pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: boo
     Ok(Posted::Sent(send_message(state, thread_id, text).await?))
 }
 
+pub fn can(state: &AppState, running: &Running, capability: &str) -> bool {
+    state.engine.has(&running.engine, capability)
+}
+
 pub fn turn_active(running: &Running) -> bool {
     let s = running.status.lock().unwrap();
     s.working || s.turn_open
@@ -712,8 +759,8 @@ pub async fn interrupt(state: &AppState, thread_id: i64) -> ServiceResult<()> {
 pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict("no worker is running".into()))?;
-    if running.handle.name.starts_with(crate::engine::multi::PI_PREFIX) {
-        return Err(ServiceError::Conflict("pi has no background commands".into()));
+    if !can(state, &running, "background") {
+        return Err(ServiceError::Conflict(format!("{} has no background commands", running.engine)));
     }
     let (before, oldest) = {
         let s = running.status.lock().unwrap();
@@ -738,7 +785,7 @@ pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {
 
 pub fn background_for_message(state: &AppState, thread_id: i64) {
     let Some(running) = state.workers.get(thread_id) else { return };
-    if running.handle.name.starts_with(crate::engine::multi::PI_PREFIX) {
+    if !can(state, &running, "background") {
         return;
     }
     let (ids, oldest) = {
@@ -797,16 +844,28 @@ pub async fn restart_after_rewind(state: &AppState, thread_id: i64) -> ServiceRe
 
 fn is_busy(running: &Running) -> bool {
     let s = running.status.lock().unwrap();
-    s.working || !s.open_tools.is_empty() || s.stopping
+    s.working || !s.open_tools.is_empty() || s.stopping || s.bg_shells.iter().any(|b| b.ended.is_none())
+}
+
+async fn background_agents_run(state: &AppState, running: &Running) -> bool {
+    let session = running.status.lock().unwrap().session_id.clone();
+    let Some(session) = session.filter(|_| can(state, running, "background")) else { return false };
+    let Ok(Some(thread)) = topics_q::get_thread(&state.pool, running.thread_id).await else { return false };
+    let Ok(Some(topic)) = topics_q::get_topic(&state.pool, thread.topic_id).await else { return false };
+    crate::engine::claude_code::subagents::list(&state.config.claude_projects_dir, std::path::Path::new(&topic.folder), &session).iter().any(|a| a.background && a.state == "running")
+}
+
+pub async fn busy(state: &AppState, running: &Running) -> bool {
+    is_busy(running) || background_agents_run(state, running).await
 }
 
 pub async fn compact(state: &AppState, thread_id: i64, focus: Option<&str>) -> ServiceResult<()> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict("no worker is running; there is nothing to compact".into()))?;
-    if running.handle.name.starts_with(crate::engine::multi::PI_PREFIX) {
-        return Err(ServiceError::Conflict("compact is only available for Claude Code workers".into()));
+    if !can(state, &running, "compact") {
+        return Err(ServiceError::Conflict(format!("{} cannot compact a conversation", running.engine)));
     }
-    if is_busy(&running) || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
+    if busy(state, &running).await || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
         return Err(ServiceError::Conflict("the agent is working; run /compact when it is idle".into()));
     }
     {
@@ -833,8 +892,11 @@ pub async fn clear_context(state: &AppState, thread_id: i64) -> ServiceResult<()
 
 pub async fn clear_context_with(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<()> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    let running = state.workers.get(thread_id);
-    if running.as_ref().is_some_and(|r| is_busy(r)) || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
+    let running_busy = match state.workers.get(thread_id) {
+        Some(r) => busy(state, &r).await,
+        None => false,
+    };
+    if running_busy || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
         return Err(ServiceError::Conflict("the agent is working; run /clear when it is idle".into()));
     }
     conversation::append(state, Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "clear", "text": text}), internal: false, source_uuid: None, ts: None }).await?;
@@ -846,7 +908,12 @@ pub async fn clear_context_with(state: &AppState, thread_id: i64, text: &str) ->
 }
 
 async fn chat_thread_is_quiet(state: &AppState, thread_id: i64, now: i64) -> ServiceResult<bool> {
-    if state.workers.get(thread_id).is_some_and(|r| is_busy(&r)) || state.lanes.busy(thread_id) {
+    if let Some(r) = state.workers.get(thread_id)
+        && busy(state, &r).await
+    {
+        return Ok(false);
+    }
+    if state.lanes.busy(thread_id) {
         return Ok(false);
     }
     if pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 || !crate::db::held::list(&state.pool, thread_id).await?.is_empty() {
@@ -893,15 +960,14 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let Some(running) = state.workers.get(thread_id) else { return Ok(Restart::NoWorker) };
     let waiting = pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0;
-    if is_busy(&running) || waiting {
+    if busy(state, &running).await || waiting {
         running.status.lock().unwrap().restart_pending = true;
         return Ok(Restart::AfterTurn);
     }
     running.status.lock().unwrap().restart_pending = false;
     let session = running.status.lock().unwrap().session_id.clone();
-    let is_pi = running.handle.name.starts_with(crate::engine::multi::PI_PREFIX);
     match session {
-        Some(session) if !is_pi => {
+        Some(session) if can(state, &running, "resume") => {
             let _guard = state.workers.start_lock.lock().await;
             if state.workers.get(thread_id).is_none_or(|r| r.worker_id != running.worker_id) {
                 return Ok(Restart::Now);
@@ -951,7 +1017,7 @@ pub fn refresh_cache_view(state: &AppState, running: &Running, guards: bool) {
 pub fn on_turn_end(state: &AppState, running: &Running) {
     let (restart, holds) = {
         let mut s = running.status.lock().unwrap();
-        (std::mem::take(&mut s.restart_pending), crate::services::held::engine_holds(state, &running.handle.name))
+        (std::mem::take(&mut s.restart_pending), crate::services::held::engine_holds(state, &running.engine))
     };
     if restart {
         crate::services::delivery::enqueue(state, running.thread_id, crate::services::delivery::Job::Restart);
@@ -963,9 +1029,12 @@ pub fn on_turn_end(state: &AppState, running: &Running) {
 }
 
 pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {
+    if background_agents_run(state, running).await {
+        return false;
+    }
     {
         let mut s = running.status.lock().unwrap();
-        if s.working || !s.open_tools.is_empty() || s.stopping {
+        if s.working || !s.open_tools.is_empty() || s.stopping || s.bg_shells.iter().any(|b| b.ended.is_none()) {
             return false;
         }
         s.stopping = true;
@@ -980,20 +1049,71 @@ pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {
         Ok(Some(t)) => topics_q::get_topic(&state.pool, t.topic_id).await.ok().flatten().map(|t| std::path::PathBuf::from(t.folder)),
         _ => None,
     };
-    if let Some(folder) = folder {
-        let path = bootstrap::handoff_dir(&folder).join(format!("handoff-{}.md", now_ms()));
-        match state.engine.request_handoff(&running.handle, &path).await {
-            Ok(()) => {}
-            Err(EngineError::HandoffMissing) => {
-                bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} produced no handoff file", running.thread_id)).await;
-            }
-            Err(e) => tracing::warn!(error = %e, "handoff request failed"),
+    let written = match folder {
+        Some(folder) => {
+            let path = bootstrap::thread_handoff_dir(&folder, running.thread_id).join(format!("handoff-{}.md", now_ms()));
+            state.engine.request_handoff(&running.handle, &path).await.map_err(|e| e.to_string())
         }
+        None => Err("its topic folder was not found".to_string()),
+    };
+    if let Err(why) = written {
+        bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} kept its worker: no handoff file ({why})", running.thread_id)).await;
+        running.status.lock().unwrap().stopping = false;
+        let _ = q::set_state(&state.pool, running.worker_id, "warm").await;
+        broadcast_state(state, running.thread_id, "warm");
+        return false;
     }
     let _ = state.engine.stop(&running.handle).await;
     mark_dead(state, running).await;
     broadcast_state(state, running.thread_id, "cold");
     true
+}
+
+pub const SWAP_TEXT: &str = "Restarted from a summary";
+
+async fn mark_swap(state: &AppState, running: &Running) {
+    let (session, tokens) = {
+        let s = running.status.lock().unwrap();
+        (s.session_id.clone(), (s.context_tokens > 0).then_some(s.context_tokens))
+    };
+    let body = json!({"kind": "swap", "text": SWAP_TEXT, "session_id": session, "context_tokens": tokens});
+    if let Err(e) = conversation::append(state, Append { thread_id: running.thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await {
+        bugs::report(state, BugKind::DbWriteFailed, None, &format!("swap marker write failed: {e}")).await;
+    }
+}
+
+pub async fn resume_full(state: &AppState, thread_id: i64) -> ServiceResult<()> {
+    let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    match thread.state.as_str() {
+        "done" => return Err(ServiceError::Conflict("thread is done".into())),
+        "paused" => return Err(ServiceError::Conflict("thread is paused".into())),
+        _ => {}
+    }
+    let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
+    if !state.engine.has(&topic.engine, "resume") {
+        return Err(ServiceError::Conflict(format!("{} cannot resume a session", topic.engine)));
+    }
+    let (seq, session) = events_q::latest_swap(&state.pool, thread_id).await?.ok_or_else(|| ServiceError::Conflict("there is no swapped session to resume".into()))?;
+    let session = session.ok_or_else(|| ServiceError::Conflict("the swap kept no session id".into()))?;
+    if events_q::last_reset(&state.pool, thread_id).await?.is_some_and(|(reset, _, _)| reset > seq) {
+        return Err(ServiceError::Conflict("the conversation was cleared or rewound after the swap".into()));
+    }
+    if let Some(running) = state.workers.get(thread_id)
+        && busy(state, &running).await
+    {
+        return Err(ServiceError::Conflict("the agent is working; resume when it is idle".into()));
+    }
+    if pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 || state.lanes.busy(thread_id) {
+        return Err(ServiceError::Conflict("the agent is working; resume when it is idle".into()));
+    }
+    let _guard = state.workers.start_lock.lock().await;
+    if let Some(running) = state.workers.get(thread_id) {
+        if running.status.lock().unwrap().session_id.as_deref() == Some(session.as_str()) {
+            return Err(ServiceError::Conflict("the thread already runs that session".into()));
+        }
+        stop_without_handoff(state, &running).await;
+    }
+    start_worker_inner(state, &thread, Some(session)).await.map(|_| ())
 }
 
 pub async fn retire_thread(state: &AppState, thread_id: i64) {
@@ -1085,7 +1205,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
     crate::services::held::sweep(state, now).await;
     let live = q::all_live(&state.pool).await.unwrap_or_default();
     for name in state.engine.live_names().await {
-        if !live.iter().any(|w| w.tmux_name == name) {
+        if !live.iter().any(|w| w.tmux_name == name) && !state.workers.is_side(&name) {
             bugs::report(state, BugKind::WorkerOrphan, None, &format!("tmux session {name} has no worker row")).await;
             let _ = state.engine.kill(&name).await;
             report.orphans += 1;
@@ -1098,6 +1218,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
         };
         if idle && swap(state, &running).await {
             report.swapped += 1;
+            mark_swap(state, &running).await;
         }
     }
     clear_quiet_chat(state, now).await;
@@ -1137,7 +1258,7 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
         let cwd = std::path::PathBuf::from(&topic.folder);
         let handle = state.engine.attach(&row.tmux_name, &cwd, row.session_id.as_deref()).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
         let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
-        let running = Running::new(row.id, row.thread_id, handle, now_ms(), row.session_id.is_some());
+        let running = Running::new(row.id, row.thread_id, &row.engine, handle, now_ms(), row.session_id.is_some());
         running.status.lock().unwrap().session_id = row.session_id.clone();
         state.workers.insert(running.clone());
         q::set_state(&state.pool, row.id, "warm").await?;
