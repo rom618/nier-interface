@@ -73,6 +73,8 @@ pub struct Status {
     pub turn_open: bool,
     pub meta: Option<crate::services::live::WorkerMeta>,
     pub last_model: Option<String>,
+    pub expect_bg: HashSet<String>,
+    pub expect_stop: HashSet<String>,
 }
 
 pub struct Running {
@@ -119,6 +121,8 @@ impl Running {
                 turn_open: false,
                 meta: None,
                 last_model: None,
+                expect_bg: HashSet::new(),
+                expect_stop: HashSet::new(),
             }),
         })
     }
@@ -417,6 +421,7 @@ struct Observed {
     working_changed: Option<bool>,
     tasks_changed: bool,
     shells_changed: bool,
+    drift: Option<(&'static str, String)>,
 }
 
 fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
@@ -425,6 +430,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
     let before = s.working;
     let mut tasks_changed = false;
     let mut shells_changed = false;
+    let mut drift = None;
     s.last_activity = now;
     s.last_growth = now;
     match kind {
@@ -459,11 +465,24 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
             if name == "Monitor" {
                 s.bash_cmds.insert(id.clone(), format!("monitor: {}", input.get("description").and_then(Value::as_str).unwrap_or("")));
             }
+            if name == "Monitor" || (name == "Bash" && input.get("run_in_background").and_then(Value::as_bool) == Some(true)) {
+                s.expect_bg.insert(id.clone());
+            }
+            if matches!(name.as_str(), "TaskStop" | "KillShell") {
+                s.expect_stop.insert(id.clone());
+            }
             s.turn.tool_call(id, name, input);
             s.working = true;
             s.turn_open = true;
         }
-        EngineEventKind::ToolResult { tool_use_id, content, .. } => {
+        EngineEventKind::ToolResult { tool_use_id, content, is_error } => {
+            let (wants_bg, wants_stop) = (s.expect_bg.remove(tool_use_id), s.expect_stop.remove(tool_use_id));
+            if !is_error && wants_bg && crate::services::activity::background_id(content).is_none() {
+                drift = Some(("background-start", format!("a background command or monitor result has no background id: {}", clip(content, 300))));
+            }
+            if !is_error && wants_stop && crate::services::activity::stopped_id(content).is_none() {
+                drift = Some(("background-stop", format!("a stop result names no stopped shell or task: {}", clip(content, 300))));
+            }
             if s.open_tools.remove(tool_use_id) && s.open_tools.is_empty() {
                 s.tools_idle_since = now;
             }
@@ -492,6 +511,9 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
             s.turn_open = true;
         }
         EngineEventKind::HarnessText { text } => {
+            if crate::services::activity::notification_drift(text) {
+                drift = Some(("task-notification", format!("a task notification has no task id or status: {}", clip(text, 300))));
+            }
             if let Some(done) = crate::services::activity::notification_done(text)
                 && let Some(shell) = s.bg_shells.iter_mut().find(|b| b.id == done && b.ended.is_none())
             {
@@ -509,7 +531,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         }
         _ => {}
     }
-    Observed { internal, working_changed: (s.working != before).then_some(s.working), tasks_changed, shells_changed }
+    Observed { internal, working_changed: (s.working != before).then_some(s.working), tasks_changed, shells_changed, drift }
 }
 
 async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
@@ -576,6 +598,9 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     }
     if let Some(working) = observed.working_changed {
         broadcast_state(state, thread_id, if working { "working" } else { "warm" });
+    }
+    if let Some((what, message)) = &observed.drift {
+        bugs::report(state, BugKind::EngineWordingDrift, Some(*what), message).await;
     }
     if observed.tasks_changed {
         crate::services::tasks::publish(state, thread_id).await;

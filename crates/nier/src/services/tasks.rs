@@ -54,6 +54,13 @@ fn str_of<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
     input.get(key).and_then(Value::as_str)
 }
 
+pub fn drift(steps: &[TaskStep]) -> Option<String> {
+    steps.iter().find_map(|s| match (&s.result, s.name.as_str()) {
+        (Some(result), "TaskCreate") if created_id(result).is_none() => Some(format!("a TaskCreate result does not read Task #<id> created: {}", result.chars().take(300).collect::<String>())),
+        _ => None,
+    })
+}
+
 pub fn derive(steps: &[TaskStep]) -> Vec<TaskLine> {
     let mut list: Vec<TaskLine> = Vec::new();
     for step in steps {
@@ -135,7 +142,19 @@ pub async fn for_thread(state: &AppState, thread_id: i64) -> ServiceResult<Vec<T
     Ok(derive(&steps_of(&rows)))
 }
 
+async fn report_drift(state: &AppState, thread_id: i64) -> ServiceResult<()> {
+    let Some(since) = workers_q::latest_start(&state.pool, thread_id).await? else { return Ok(()) };
+    let rows = events_q::tool_events_since(&state.pool, thread_id, since).await?;
+    if let Some(message) = drift(&steps_of(&rows)) {
+        crate::services::bugs::report(state, crate::services::bugs::BugKind::EngineWordingDrift, Some("task-create"), &message).await;
+    }
+    Ok(())
+}
+
 pub async fn publish(state: &AppState, thread_id: i64) {
+    if let Err(e) = report_drift(state, thread_id).await {
+        tracing::warn!(error = %e, thread_id, "task wording not checked");
+    }
     match for_thread(state, thread_id).await {
         Ok(tasks) => state.bus.send(StreamMsg::Tasks { thread_id, tasks }),
         Err(e) => tracing::warn!(error = %e, thread_id, "task list not published"),
@@ -183,6 +202,13 @@ mod tests {
         let list = derive(&steps);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].id, "2");
+    }
+
+    #[test]
+    fn a_create_result_in_another_wording_is_drift() {
+        assert!(drift(&[create("1", "a"), update("1", "completed")]).is_none());
+        let odd = TaskStep { name: "TaskCreate".into(), input: json!({"subject": "a"}), result: Some("Created task 1".into()) };
+        assert!(drift(&[odd]).unwrap().contains("Created task 1"));
     }
 
     #[test]

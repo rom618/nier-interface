@@ -39,6 +39,11 @@ pub fn stopped_id(content: &str) -> Option<String> {
     v.get("task_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
+pub fn notification_drift(text: &str) -> bool {
+    let t = text.trim();
+    t.starts_with("<task-notification>") && t.contains("</task-notification>") && !(t.contains("<task-id>") && t.contains("<status>"))
+}
+
 pub fn notification_done(text: &str) -> Option<String> {
     let t = text.trim();
     if !t.starts_with("<task-notification>") {

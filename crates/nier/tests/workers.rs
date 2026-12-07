@@ -870,3 +870,31 @@ async fn resume_full_is_refused_for_an_engine_without_resume() {
     let (s, v) = env.call("POST", &format!("/api/threads/{t}/resume-full"), None).await;
     assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi cannot resume a session")));
 }
+
+#[tokio::test]
+async fn claude_code_wording_that_no_longer_matches_is_reported_as_drift() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "go").await;
+    env.wait_events(t, 2).await;
+    let drift = |what: &str| env.sink.reports.lock().unwrap().iter().filter(|r| r.kind == BugKind::EngineWordingDrift && r.fingerprint.ends_with(what)).count();
+    env.engine.push("nier-1", bash("bg1", true));
+    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "bg1".into(), content: "Started in the background as shell 9".into(), is_error: false });
+    env.engine.push("nier-1", EngineEventKind::ToolCall { id: "tc1".into(), name: "TaskCreate".into(), input: json!({"subject": "write tests"}) });
+    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "tc1".into(), content: "Created task 1".into(), is_error: false });
+    env.engine.push("nier-1", EngineEventKind::HarnessText { text: "<task-notification>\n<id>9</id>\n<state>done</state>\n</task-notification>".into() });
+    env.wait_events(t, 6).await;
+    for _ in 0..200 {
+        if drift(":task-notification") == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!((drift(":background-start"), drift(":task-create"), drift(":task-notification")), (1, 1, 1));
+    env.engine.push("nier-1", bash("bg2", true));
+    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "bg2".into(), content: "Command running in background with ID: ok2".into(), is_error: false });
+    env.engine.push("nier-1", EngineEventKind::HarnessText { text: "<task-notification>\n<task-id>ok2</task-id>\n<status>completed</status>\n</task-notification>".into() });
+    env.wait_events(t, 8).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(env.sink.count_of(BugKind::EngineWordingDrift), 3, "the known wording is not drift");
+}
