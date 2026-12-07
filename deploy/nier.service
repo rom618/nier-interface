@@ -4,16 +4,13 @@ After=default.target
 
 [Service]
 Type=simple
-ExecStart=%h/Playground/nier-interface/target/release/nier serve
+ExecStart=%h/.local/bin/nier serve
+EnvironmentFile=-%h/.config/nier/nier.env
 Environment=PATH=%h/.local/bin:%h/.pi/agent/bin:/usr/local/bin:/usr/bin
 Environment=NIER_HTTP=127.0.0.1:7340
-Environment=NIER_HTTP_EXTRA=100.67.32.103:7342
-Environment=NIER_WEB_DIR=%h/Playground/nier-interface/client/dist
 Environment=NIER_TOPICS=%h/.local/share/nier/topics
 Environment=NIER_SCRATCH=%h/.cache/nier/topics
-Environment=NIER_LEGACY_ISSUES=%h/claude/issues
 Environment=NIER_AETHER_KEY=%h/.config/aether/key
-Environment=NIER_CIEL_URL=https://ciel.wuling.dev
 Environment=NIER_PI_BIN=%h/.pi/agent/bin/pi
 Environment=NIER_MODEL=opus
 Environment=NIER_EFFORT=medium

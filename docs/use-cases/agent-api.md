@@ -1,6 +1,6 @@
 # Agent API, keys, write log, undo
 
-Plan: topics plan A5 (decisions in 9s `topics/nier-interface.md`). Rules: nier guidelines `agent-api.md`.
+Rules: nier guidelines `agent-api.md`.
 
 ## User stories
 

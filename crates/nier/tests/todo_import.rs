@@ -52,7 +52,7 @@ impl Rig {
     async fn base(&self) -> (i64, i64, i64) {
         let alpha = self.topic("alpha").await;
         nier::db::topics::insert_folder(&self.env.state.pool, alpha, "/legacy/issues/alpha", "legacy", Some(1)).await.unwrap();
-        (alpha, self.topic("beta").await, self.topic("kuro").await)
+        (alpha, self.topic("beta").await, self.topic("nas").await)
     }
 
     fn docs_name(&self) -> String {
@@ -71,7 +71,7 @@ fn line_no(path: &Path, needle: &str) -> usize {
 #[tokio::test]
 async fn uc_todo_1_pages_map_by_folder_then_by_name_and_a_dry_run_writes_nothing() {
     let r = rig("rom").await;
-    let (alpha, beta, kuro) = r.base().await;
+    let (alpha, beta, nas) = r.base().await;
     let (s, v) = r.import(true, json!({})).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["dry_run"], true);
@@ -80,11 +80,11 @@ async fn uc_todo_1_pages_map_by_folder_then_by_name_and_a_dry_run_writes_nothing
     assert_eq!(line(&v, "alpha check item")["kind"], "check");
     assert_eq!(line(&v, "beta item")["target"]["topic_id"], beta);
     assert_eq!(line(&v, "ownerless item")["target"]["topic_id"], beta);
-    assert_eq!(line(&v, "kuro machine item")["target"]["topic_id"], kuro);
+    assert_eq!(line(&v, "nas machine item")["target"]["topic_id"], nas);
     assert_eq!(line(&v, "alpha first item that continues here")["file"], format!("{}/topics/alpha.md", r.docs_name()));
     assert!(v["lines"].as_array().unwrap().iter().all(|l| !l["text"].as_str().unwrap().contains("generated copy") && !l["text"].as_str().unwrap().contains("finished") && !l["text"].as_str().unwrap().contains("wrong block")));
     assert_eq!((v["added"].as_i64(), v["adopted"].as_i64(), v["created_topics"].as_i64(), v["skipped_other_owner"].as_i64()), (Some(12), Some(0), Some(4), Some(3)));
-    for t in [alpha, beta, kuro] {
+    for t in [alpha, beta, nas] {
         assert!(r.items(t).await.is_empty());
     }
     assert!(r.topic_named("newarea").await.is_none() && r.topic_named("General").await.is_none());
@@ -260,7 +260,7 @@ async fn uc_todo_5_closing_an_imported_item_writes_nothing_to_any_file() {
 #[tokio::test]
 async fn work_owner_imports_only_work_pages_and_work_hand_lines() {
     let r = rig("work").await;
-    let (alpha, beta, kuro) = r.base().await;
+    let (alpha, beta, nas) = r.base().await;
     let (_, v) = r.import(true, json!({})).await;
     assert_eq!((v["added"].as_i64(), v["skipped_other_owner"].as_i64(), v["created_topics"].as_i64()), (Some(3), Some(12), Some(2)));
     assert_eq!(line(&v, "work page item")["target"]["new_topic"], "jobwork");
@@ -269,7 +269,7 @@ async fn work_owner_imports_only_work_pages_and_work_hand_lines() {
     assert_eq!(line(&v, "beta item")["skipped"], "other_owner");
     assert_eq!(line(&v, "alpha check item")["skipped"], "other_owner");
     r.import(false, json!({})).await;
-    for t in [alpha, beta, kuro] {
+    for t in [alpha, beta, nas] {
         assert!(r.items(t).await.is_empty());
     }
     let job = r.topic_named("jobwork").await.unwrap();

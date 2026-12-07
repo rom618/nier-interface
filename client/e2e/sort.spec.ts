@@ -34,7 +34,7 @@ test.describe("sort, engine and usage", () => {
 
   test("a pi topic says it has no permission prompts; the engine picker switches it", async ({ page }) => {
     await start(page);
-    await openTopic(page, "kuro");
+    await openTopic(page, "kiosk");
     await expect(page.locator("#engineNote")).toBeVisible();
     await expect(page.locator("#engineNote")).toHaveText("pi, no permission prompts");
     await page.locator("#more").click();
@@ -42,7 +42,7 @@ test.describe("sort, engine and usage", () => {
     await page.locator('[data-engine="claude-code"]').click();
     await expect(page.locator("#engineNote")).toBeHidden();
     const topics = await (await page.request.get("/api/topics")).json();
-    expect(topics.find((t: { name: string }) => t.name === "kuro").engine).toBe("claude-code");
+    expect(topics.find((t: { name: string }) => t.name === "kiosk").engine).toBe("claude-code");
   });
 
   test("usage bars show 5h and 7d per account, month in the tooltip", async ({ page, isMobile }) => {
@@ -75,13 +75,13 @@ test.describe("session sort and applied changes", () => {
     await openSort(page);
     const sessions = page.locator('[data-group="sessions"]');
     const nier = sessions.locator('.sortr[data-id="6"]');
-    await expect(nier).toContainText("~/Playground/nier-interface");
+    await expect(nier).toContainText("~/code/nier-interface");
     await expect(nier).toContainText("3 sessions");
     await expect(nier).toContainText("Attach to a topic");
     await expect(nier.locator(".tag").last()).toHaveText("nier");
     await expect(sessions.locator('.sortr[data-id="7"]')).toContainText("all sessions of the group");
     await expect(sessions.locator('.sortr[data-id="7"]')).toContainText("Cull");
-    await expect(page.locator('[data-group="area"]')).not.toContainText("~/Playground");
+    await expect(page.locator('[data-group="area"]')).not.toContainText("~/code");
   });
 
   test("UC-sort-9: editing a session proposal, a bad target fails with the reason, a good one applies", async ({ page }) => {
@@ -98,7 +98,7 @@ test.describe("session sort and applied changes", () => {
     await row.locator('[data-act="accept"]').click();
     await expect(page.locator('.sortr[data-id="6"]')).toHaveCount(0);
     await page.locator("#tabApplied").click();
-    await expect(page.locator("#appliedList")).toContainText("attach_session ~/Playground/nier-interface -> nier");
+    await expect(page.locator("#appliedList")).toContainText("attach_session ~/code/nier-interface -> nier");
   });
 
   test("UC-sort-9: refusing a session proposal removes it", async ({ page }) => {

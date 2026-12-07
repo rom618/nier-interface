@@ -34,7 +34,7 @@ async fn env_with_repos() -> common::Env {
     write(&docs, "topics/big/other.md", "# Other page\nneedle in a haystack\n");
     write(&docs, "topics/big/archive.md", "# Archive\n");
     write(&docs, "topics/.hidden.md", "x\n");
-    write(&docs, "machines/kuro.md", "# Kuro\n");
+    write(&docs, "machines/nas.md", "# Nas\n");
     write(&docs, "notes.txt", "plain\n");
     env
 }
@@ -226,9 +226,9 @@ async fn page_returns_text_without_front_matter() {
     assert_eq!(v["title"], "ci");
     assert_eq!(v["front"]["summary"], "CI and deploys");
     assert_eq!(v["text"], "# CI\nauto deploy with runners\n");
-    let (s, v) = env.call("GET", "/api/reader/docs/page?path=machines/kuro.md", None).await;
+    let (s, v) = env.call("GET", "/api/reader/docs/page?path=machines/nas.md", None).await;
     assert_eq!(s, 200);
-    assert_eq!(v["title"], "Kuro");
+    assert_eq!(v["title"], "Nas");
     assert!(v["front"].is_null());
 }
 
@@ -322,8 +322,8 @@ async fn search_matches_file_name_title_and_text() {
     assert_eq!(s, 200);
     assert_eq!(v[0]["path"], "topics/big/other.md");
     assert!(v[0]["snippet"].as_str().unwrap().contains("needle in a haystack"));
-    let (_, v) = env.call("GET", "/api/reader/docs/search?q=kuro", None).await;
-    assert_eq!(v[0]["path"], "machines/kuro.md");
+    let (_, v) = env.call("GET", "/api/reader/docs/search?q=nas", None).await;
+    assert_eq!(v[0]["path"], "machines/nas.md");
     let (_, v) = env.call("GET", "/api/reader/docs/search?q=CI%20and", None).await;
     assert_eq!(v[0]["path"], "topics/ci.md");
     let (_, v) = env.call("GET", "/api/reader/docs/search?q=a", None).await;

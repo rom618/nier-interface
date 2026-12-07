@@ -7,16 +7,16 @@ const list: CommandView[] = [
   { name: "context", desc: "", kind: "nier", client: true },
   { name: "clear", desc: "", kind: "nier", client: false },
   { name: "ciel", desc: "", kind: "skill", client: false },
-  { name: "camille", desc: "", kind: "skill", client: false },
+  { name: "calendar", desc: "", kind: "skill", client: false },
 ];
 
 describe("menuFor", () => {
   it("lists every command for a bare slash", () => {
-    expect(menuFor("", list).map((c) => c.name)).toEqual(["camille", "ciel", "clear", "compact", "context"]);
+    expect(menuFor("", list).map((c) => c.name)).toEqual(["calendar", "ciel", "clear", "compact", "context"]);
   });
   it("puts prefix matches before fuzzy matches", () => {
     expect(menuFor("c", list)).toHaveLength(5);
-    expect(menuFor("cl", list).map((c) => c.name)).toEqual(["clear", "camille", "ciel"]);
+    expect(menuFor("cl", list).map((c) => c.name)).toEqual(["clear", "calendar", "ciel"]);
     expect(menuFor("cmp", list).map((c) => c.name)).toEqual(["compact"]);
   });
   it("skills show up like any other entry", () => {

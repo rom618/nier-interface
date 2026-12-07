@@ -649,12 +649,12 @@ mod tests {
         assert!(m.target(&lookup, "8").is_err());
         assert!(m.target(&lookup, "nope").is_err());
         assert!(m.target(&lookup, "new:a/b").is_err());
-        let keys: HashSet<String> = ["9s/topics/a.md:3".to_string()].into();
+        let keys: HashSet<String> = ["notes/topics/a.md:3".to_string()].into();
         let bad_key = MapOverrides { entries: HashMap::from([("nofile".to_string(), "skip".to_string())]) };
         assert!(bad_key.validate(&lookup, &keys).is_err());
-        let unknown = MapOverrides { entries: HashMap::from([("9s/topics/a.md:4".to_string(), "skip".to_string())]) };
+        let unknown = MapOverrides { entries: HashMap::from([("notes/topics/a.md:4".to_string(), "skip".to_string())]) };
         assert!(unknown.validate(&lookup, &keys).is_err());
-        let ok = MapOverrides { entries: HashMap::from([("9s/topics/a.md:3".to_string(), "alpha".to_string())]) };
+        let ok = MapOverrides { entries: HashMap::from([("notes/topics/a.md:3".to_string(), "alpha".to_string())]) };
         assert!(ok.validate(&lookup, &keys).is_ok());
     }
 }

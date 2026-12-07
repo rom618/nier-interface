@@ -467,7 +467,7 @@ async fn status_line_hook_sets_the_meta_that_the_snapshot_and_the_stream_show() 
 #[tokio::test]
 async fn topic_list_tool_lists_active_topics_without_chat_and_run_topics() {
     let rig = rig().await;
-    rig.env.new_thread("camille").await;
+    rig.env.new_thread("photos").await;
     nier::services::topics::ensure_chat(&rig.env.state).await.unwrap();
     let (_, archived) = rig.env.call("POST", "/api/topics", Some(json!({"name": "old-stuff", "kind": "task"}))).await;
     rig.env.call("POST", &format!("/api/topics/{}/archive", archived["id"]), None).await;
@@ -475,10 +475,10 @@ async fn topic_list_tool_lists_active_topics_without_chat_and_run_topics() {
     let (s, v) = c.call("GET", "/internal/topics", None).await.unwrap();
     assert_eq!(s, 200);
     let names: Vec<&str> = v["topics"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert!(names.contains(&"camille") && names.contains(&"alpha"), "{names:?}");
+    assert!(names.contains(&"photos") && names.contains(&"alpha"), "{names:?}");
     assert!(!names.contains(&"Chat") && !names.contains(&"old-stuff"), "{names:?}");
     let out = mcp::call_tool("topic_list", &json!({}), &c).await;
-    assert!(out["content"][0]["text"].as_str().unwrap().contains("camille"));
+    assert!(out["content"][0]["text"].as_str().unwrap().contains("photos"));
     let none = SocketCaller { socket: rig.socket.clone(), token: "wrong".into() };
     assert_eq!(none.call("GET", "/internal/topics", None).await.unwrap().0, 401);
 }

@@ -193,17 +193,17 @@ mod tests {
     }
 
     fn target() -> Target {
-        Target { host: "roberta".into(), path: "/srv/nier-mirror".into() }
+        Target { host: "homeserver".into(), path: "/srv/nier-mirror".into() }
     }
 
     #[test]
     fn target_parsing_refuses_shell_characters_and_relative_paths() {
-        assert_eq!(parse_target(r#"{"host":"roberta","path":"/srv/nier-mirror"}"#).unwrap(), target());
+        assert_eq!(parse_target(r#"{"host":"homeserver","path":"/srv/nier-mirror"}"#).unwrap(), target());
         assert!(parse_target(r#"{"host":"a b","path":"/srv/x"}"#).is_err());
         assert!(parse_target(r#"{"host":"-oProxy","path":"/srv/x"}"#).is_err());
-        assert!(parse_target(r#"{"host":"roberta","path":"srv/x"}"#).is_err());
-        assert!(parse_target(r#"{"host":"roberta","path":"/srv/x; rm -rf /"}"#).is_err());
-        assert!(parse_target(r#"{"host":"roberta","path":"/srv/../etc"}"#).is_err());
+        assert!(parse_target(r#"{"host":"homeserver","path":"srv/x"}"#).is_err());
+        assert!(parse_target(r#"{"host":"homeserver","path":"/srv/x; rm -rf /"}"#).is_err());
+        assert!(parse_target(r#"{"host":"homeserver","path":"/srv/../etc"}"#).is_err());
         assert!(parse_target("nope").is_err());
     }
 
@@ -243,7 +243,7 @@ mod tests {
         let t = target();
         let db = db_rsync_args(Path::new("/tmp/s.db"), &t);
         assert_eq!(&db[..3], ["-a", "--inplace", "--chmod=F600,D700"]);
-        assert_eq!(db.last().unwrap(), "roberta:/srv/nier-mirror/nier.db.next");
+        assert_eq!(db.last().unwrap(), "homeserver:/srv/nier-mirror/nier.db.next");
         assert!(db.contains(&"/tmp/s.db".to_string()));
         assert_eq!(prepare_command(&t), "mkdir -p /srv/nier-mirror/topics && (cp -f /srv/nier-mirror/nier.db /srv/nier-mirror/nier.db.next 2>/dev/null || true)");
         assert_eq!(swap_command(&t), "mv -f /srv/nier-mirror/nier.db.next /srv/nier-mirror/nier.db");
@@ -253,7 +253,7 @@ mod tests {
         assert!(topics.contains(&"--exclude=*".to_string()));
         assert!(!topics.iter().any(|a| a.contains("pending") || a.contains("handoffs")));
         assert_eq!(topics[topics.len() - 2], "/h/topics/");
-        assert_eq!(topics.last().unwrap(), "roberta:/srv/nier-mirror/topics/");
+        assert_eq!(topics.last().unwrap(), "homeserver:/srv/nier-mirror/topics/");
         let i = topics.iter().position(|a| a == "--exclude=*").unwrap();
         assert!(topics[..i].iter().filter(|a| a.starts_with("--include=")).count() == 5);
         let hidden = topics_rsync_args(Path::new("/h/topics"), &t, &[7, 12]);

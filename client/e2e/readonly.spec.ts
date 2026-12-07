@@ -28,7 +28,7 @@ test.describe("read-only view", () => {
     await expect(page.locator("#prompt .practs, #prompt [data-pr=send]")).toHaveCount(0);
     expect(await page.locator("#prompt .opt").first().evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("none");
     await expect(page.locator(".sx").first()).toBeHidden();
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await expect(page.locator("#roNote")).toBeVisible();
     await page.keyboard.press("Escape");
     await page.keyboard.press("Control+z");
@@ -42,7 +42,7 @@ test.describe("read-only view", () => {
 
   test("UC-phone-6: the message menu keeps copy and drops rewind, quote and send again", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await box.fill("hello there");
@@ -51,7 +51,7 @@ test.describe("read-only view", () => {
     await post(page, "/dev/me", RO);
     await page.reload();
     await expect(page.locator("#roNote")).toBeVisible();
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const msg = page.locator(".msg.user", { hasText: "hello there" });
     await msg.click();
     await msg.hover();
@@ -71,21 +71,21 @@ test.describe("read-only view", () => {
 
   test("UC-phone-7: the mirror banner shows the snapshot time and a new snapshot reloads the topics", async ({ page }) => {
     const asOf = new Date(2026, 11, 3, 9, 5).getTime();
-    await start(page, { me: { read_only: true, mirror: true, as_of: asOf } });
-    await expect(page.locator("#mirrorBanner")).toHaveText("Copy from 09:05, mikaela is offline");
+    await start(page, { me: { read_only: true, mirror: true, as_of: asOf, host_label: "desk" } });
+    await expect(page.locator("#mirrorBanner")).toHaveText("Copy from 09:05, desk is offline");
     await page.clock.install();
     await page.reload();
     await expect(page.locator("#mirrorBanner")).toBeVisible();
     await post(page, "/dev/me", { as_of: new Date(2026, 11, 3, 9, 30).getTime() });
     await page.clock.runFor(61000);
-    await expect(page.locator("#mirrorBanner")).toHaveText("Copy from 09:30, mikaela is offline");
+    await expect(page.locator("#mirrorBanner")).toHaveText("Copy from 09:30, desk is offline");
   });
 
   test("UC-phone-7: a snapshot message from the stream refreshes the banner and the topics at once", async ({ page }) => {
     await start(page, { me: { read_only: true, mirror: true, as_of: new Date(2026, 11, 3, 9, 5).getTime() } });
-    await expect(page.locator("#mirrorBanner")).toHaveText("Copy from 09:05, mikaela is offline");
+    await expect(page.locator("#mirrorBanner")).toHaveText("Copy from 09:05, the main computer is offline");
     await post(page, "/dev/me", { as_of: new Date(2026, 11, 3, 9, 40).getTime(), snapshot: true });
-    await expect(page.locator("#mirrorBanner")).toHaveText("Copy from 09:40, mikaela is offline");
+    await expect(page.locator("#mirrorBanner")).toHaveText("Copy from 09:40, the main computer is offline");
   });
 
   test("UC-phone-7: no banner outside mirror mode", async ({ page }) => {

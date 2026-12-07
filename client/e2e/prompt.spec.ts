@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openTopic, post, sendMessage, start } from "./helpers";
 
-const CMD = "ssh roberta systemctl --user daemon-reload && \\\nssh roberta systemctl --user restart backup.timer";
+const CMD = "ssh rabbit systemctl --user daemon-reload && \\\nssh rabbit systemctl --user restart backup.timer";
 
 test.describe("blocking prompt", () => {
   test("UC-nier-4: a permission shows the exact command; Allow runs it", async ({ page }) => {
@@ -13,8 +13,8 @@ test.describe("blocking prompt", () => {
     await page.getByRole("tab", { name: "Review" }).click();
     await expect(page.locator(".rvr", { hasText: "Restart the timer" })).toContainText("Allow");
     await page.getByRole("button", { name: /Send answers \(1\)/ }).click();
-    await expect(page.locator(".fl", { hasText: "allow: restart the timer on roberta" })).toBeVisible();
-    await expect(page.locator(".msg.agent").last()).toContainText("Ran it: restart the timer on roberta");
+    await expect(page.locator(".fl", { hasText: "allow: restart the timer on rabbit" })).toBeVisible();
+    await expect(page.locator(".msg.agent").last()).toContainText("Ran it: restart the timer on rabbit");
     await expect(page.locator(".tools summary").last()).toContainText("ran 1 command");
   });
 
@@ -23,13 +23,13 @@ test.describe("blocking prompt", () => {
     await page.getByRole("tab", { name: "Permission" }).click();
     await page.getByRole("radio", { name: "Allow always" }).click();
     await page.keyboard.press("Control+Enter");
-    await expect(page.locator(".msg.agent").last()).toContainText("Ran it: restart the timer on roberta");
+    await expect(page.locator(".msg.agent").last()).toContainText("Ran it: restart the timer on rabbit");
   });
 
   test("UC-nier-4: Deny refuses it and nothing runs", async ({ page }) => {
     await start(page);
     await openTopic(page, "ciel");
-    await expect(page.locator("#prompt .cmd")).toHaveText("ssh kuro systemctl restart ciel-gate");
+    await expect(page.locator("#prompt .cmd")).toHaveText("ssh kiosk systemctl restart ciel-gate");
     await page.getByRole("radio", { name: "Deny" }).click();
     await page.getByRole("tab", { name: "Review" }).click();
     await page.getByRole("button", { name: /Send answers/ }).click();
@@ -117,7 +117,7 @@ test.describe("blocking prompt", () => {
       route.fulfill({ json: { thread_id: 9, running: true, verb: "Working", started: Date.now() - 5000, elapsed_ms: 5000, tokens: 10, queued: 0, tools } }),
     );
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await expect(page.locator("#act .tcl li:not(.tmore)")).toHaveCount(4);
     await expect(page.locator("#act .tmore")).toHaveText("8 earlier steps");
     await expect(page.locator("#act .tcl li").last()).toContainText("cmd 11");
@@ -213,7 +213,7 @@ test.describe("ask forms", () => {
   test("UC-ask-2: with long options the panel scrolls and Chat about this keeps its full height", async ({ page }) => {
     await page.setViewportSize({ width: 1700, height: 700 });
     await start(page);
-    const long = "kuro sessions answer messages from mikaela and send results back, but never start a conversation themselves. Seamless for the usual use.";
+    const long = "kiosk sessions answer messages from desk and send results back, but never start a conversation themselves. Seamless for the usual use.";
     await addPermission(page, { ...FORM, questions: [{ question: "Which way?", header: "Way", options: [1, 2, 3, 4].map((n) => ({ label: `Option ${n}`, description: long })) }] });
     const chat = page.getByRole("button", { name: /Chat about this/ });
     await chat.scrollIntoViewIfNeeded();
@@ -272,10 +272,10 @@ test.describe("ask forms", () => {
 
   test("UC-ask-1: Review puts each answer under its question, left-aligned and full width", async ({ page }) => {
     await start(page);
-    const q = "Messages between Claude sessions on kuro and mikaela: may a session on kuro message a session on mikaela on its own? Today kuro can never start anything on mikaela.";
+    const q = "Messages between Claude sessions on kiosk and desk: may a session on kiosk message a session on desk on its own? Today kiosk can never start anything on desk.";
     await addPermission(page, { ...FORM, questions: [{ question: q, header: "Direction", options: [{ label: "Replies only" }, { label: "Two-way" }] }, FORM.questions[1]] });
     await page.locator("#prompt .opt", { hasText: "Other" }).click();
-    await page.getByRole("textbox", { name: "Your answer" }).fill("start from the beginning. both machines use claude code, so the relay should be generic and not specific to kuro, as mikaela may want to talk to other machines too.");
+    await page.getByRole("textbox", { name: "Your answer" }).fill("start from the beginning. both machines use claude code, so the relay should be generic and not specific to kiosk, as desk may want to talk to other machines too.");
     await page.getByRole("tab", { name: "Review" }).click();
     const row = page.locator(".rvr").first();
     const qb = await row.locator(".rvq").boundingBox();

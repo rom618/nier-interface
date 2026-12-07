@@ -22,7 +22,7 @@ async function chatSay(page: any, text: string) {
 
 async function makeTarget(): Promise<{ topicId: number; threadId: number; name: string }> {
   const all = (await api("GET", "/api/topics")).json as any[];
-  for (const t of all) if (t.kind !== "chat" && t.state !== "archived" && /^(camille-live|manga-library)-/.test(t.name)) await archive(t.id);
+  for (const t of all) if (t.kind !== "chat" && t.state !== "archived" && /^(camera-live|manga-library)-/.test(t.name)) await archive(t.id);
   const t = await newTopic("manga-library");
   await api("PATCH", `/api/topics/${t.topicId}`, { goal: "My manga library: adding new volumes, fixing matches, renaming and removing duplicates" });
   return t;

@@ -1,6 +1,6 @@
 # Migrate and open
 
-`nier migrate` moves the old issue folders (`legacy_issues_dir`, default `~/claude/issues`) into topic
+`nier migrate` moves the old issue folders (`NIER_LEGACY_ISSUES`, no default: `nier migrate` and `nier migrate docs` stop with "NIER_LEGACY_ISSUES is not set" without it) into topic
 folders (`<topics_dir>/<id>`), carries Claude Code memory and the trust key with them, and
 `nier migrate docs` fixes the old paths written in docs repos. `nier open` and `nier topics` reach the
 web routes from a shell. Every path comes from the config and `$HOME`; each user runs the tool on their
@@ -75,7 +75,7 @@ Actor: rom in a terminal, service stopped.
 - UC-migrate-8: a project or pi dir whose folder no longer exists gets an archived topic named after the
   folder (`orphan` folder row); its memory moves; the next transcript scan links its sessions.
 - UC-migrate-9: `nier migrate docs [--dry-run] <repo>...` rewrites mapped paths line by line; lines that
-  name another device (kuro, roberta, jekyll, hyde, pi2, pihole, work) and `machines/<other host>.md`
+  name another device (the comma list `NIER_DOCS_OTHER_HOSTS`, none when unset; `work` in it also catches `work:`, `(work)`, `[work]`, `work user`, `work account`) and `machines/<other host>.md`
   pages are printed as `MANUAL` and left alone. Nothing is committed. A path of an entry that goes to
   scratch (for example `<name>/plan.md`) is rewritten to the scratch work path, written `~/.cache/nier/topics/<id>/work/plan.md`
   in the tilde form.

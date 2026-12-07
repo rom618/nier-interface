@@ -68,7 +68,7 @@ async fn fixture() -> Fx {
     })
     .await;
     let root = env.dir.path().to_path_buf();
-    let legacy = env.state.config.legacy_issues_dir.clone();
+    let legacy = env.state.config.legacy_issues_dir.clone().unwrap();
     let repo = root.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
@@ -80,7 +80,7 @@ async fn fixture() -> Fx {
     write(&cc.join("pending/p.sh"), "#!/bin/sh\n");
     write(&cc.join("handoffs/old.md"), "old handoff");
     write(&cc.join("HANDOFF.md"), "state");
-    write(&cc.join("README.md"), &format!("# cc\n\nGoal: talk to topics\ninstead of windows.\n\nTopic page: `~/Playground/docs/topics/nier.md`\nSee {}/cc/plan.md\n", legacy.display()));
+    write(&cc.join("README.md"), &format!("# cc\n\nGoal: talk to topics\ninstead of windows.\n\nTopic page: `~/code/docs/topics/nier.md`\nSee {}/cc/plan.md\n", legacy.display()));
     write(&cc.join("plan.md"), "plan");
     write(&cc.join(".claude/settings.local.json"), "{}");
     write(&cc.join(".venv/bin/python"), "py");
@@ -98,7 +98,8 @@ impl Fx {
     fn opts(&self, dry_run: bool) -> Opts {
         let mut o = Opts::new(dry_run);
         o.home = self.root.clone();
-        o.host = "mikaela".into();
+        o.host = "desk".into();
+        o.other_hosts = vec!["nas".into()];
         o.verify_wait = Duration::ZERO;
         o.echo = false;
         o
@@ -469,20 +470,20 @@ async fn uc_migrate_9_docs_rewrites_mapped_paths_and_leaves_other_devices_manual
     let cc = fx.topic("cc").await;
     let repo = fx.root.join("docsrepo");
     let tilde = "~/issues";
-    write(&repo.join("topics/a.md"), &format!("- plan at {tilde}/cc/plan.md and {}/cc/out/x.html.\n- kuro keeps {tilde}/cc/plan.md\n- unknown {tilde}/nope/x\n", fx.legacy.display()));
-    write(&repo.join("machines/kuro.md"), &format!("see {tilde}/cc/plan.md\n"));
-    write(&repo.join("machines/mikaela.md"), &format!("see {tilde}/cc/plan.md\n"));
+    write(&repo.join("topics/a.md"), &format!("- plan at {tilde}/cc/plan.md and {}/cc/out/x.html.\n- nas keeps {tilde}/cc/plan.md\n- unknown {tilde}/nope/x\n", fx.legacy.display()));
+    write(&repo.join("machines/nas.md"), &format!("see {tilde}/cc/plan.md\n"));
+    write(&repo.join("machines/desk.md"), &format!("see {tilde}/cc/plan.md\n"));
     let dry = migrate::docs(&fx.env.state, std::slice::from_ref(&repo), &fx.opts(true)).await.unwrap();
-    assert!(std::fs::read_to_string(repo.join("machines/mikaela.md")).unwrap().contains("~/issues/cc"));
+    assert!(std::fs::read_to_string(repo.join("machines/desk.md")).unwrap().contains("~/issues/cc"));
     let text = dry.lines.join("\n");
-    assert!(text.contains("MANUAL docsrepo/topics/a.md:2") && text.contains("MANUAL docsrepo/machines/kuro.md:1"), "{text}");
+    assert!(text.contains("MANUAL docsrepo/topics/a.md:2") && text.contains("MANUAL docsrepo/machines/nas.md:1"), "{text}");
     migrate::docs(&fx.env.state, std::slice::from_ref(&repo), &fx.opts(false)).await.unwrap();
     let n = fx.env.state.config.topics_dir.join(cc.id.to_string());
     let a = std::fs::read_to_string(repo.join("topics/a.md")).unwrap();
     assert!(a.contains(&format!("~/scratch/{}/work/plan.md and {}/out/x.html.", cc.id, n.display())), "{a}");
-    assert!(a.contains(&format!("kuro keeps {tilde}/cc/plan.md")) && a.contains(&format!("{tilde}/nope/x")));
-    assert_eq!(std::fs::read_to_string(repo.join("machines/kuro.md")).unwrap(), format!("see {tilde}/cc/plan.md\n"));
-    assert!(std::fs::read_to_string(repo.join("machines/mikaela.md")).unwrap().contains(&format!("~/scratch/{}/work/plan.md", cc.id)));
+    assert!(a.contains(&format!("nas keeps {tilde}/cc/plan.md")) && a.contains(&format!("{tilde}/nope/x")));
+    assert_eq!(std::fs::read_to_string(repo.join("machines/nas.md")).unwrap(), format!("see {tilde}/cc/plan.md\n"));
+    assert!(std::fs::read_to_string(repo.join("machines/desk.md")).unwrap().contains(&format!("~/scratch/{}/work/plan.md", cc.id)));
 }
 
 #[tokio::test]
@@ -520,4 +521,13 @@ async fn uc_migrate_3_a_dry_run_reports_scratch_for_every_non_topic_entry() {
     assert!(text.contains("MOVE plan.md -> work/plan.md (scratch)"), "{text}");
     assert!(text.contains("MOVE .claude/ -> .claude/"), "{text}");
     assert!(text.contains("-> tmp/README.md (scratch)"), "{text}");
+}
+
+#[tokio::test]
+async fn migrate_refuses_without_nier_legacy_issues() {
+    let env = common::env_with(|c: &mut Config| c.legacy_issues_dir = None).await;
+    let Err(err) = migrate::run(&env.state, &FakeProcs::default(), &Opts::new(true)).await else { panic!("migrate ran without a legacy dir") };
+    assert!(err.to_string().contains("NIER_LEGACY_ISSUES is not set"), "{err}");
+    let Err(err) = migrate::docs(&env.state, &[env.dir.path().join("docs")], &Opts::new(true)).await else { panic!("docs ran without a legacy dir") };
+    assert!(err.to_string().contains("NIER_LEGACY_ISSUES is not set"), "{err}");
 }

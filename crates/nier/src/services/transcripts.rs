@@ -887,7 +887,7 @@ pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<ScanReport> 
     let now = now_ms();
     let cfg = state.config.clone();
     let found = tokio::task::spawn_blocking(move || discover(&cfg)).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
-    let folders = Folders { entries: q::folder_map(&state.pool).await?, legacy: state.config.legacy_issues_dir.to_string_lossy().into_owned(), general: crate::db::topics::general_topic(&state.pool).await?.map(|t| t.id) };
+    let folders = Folders { entries: q::folder_map(&state.pool).await?, legacy: state.config.legacy_issues_dir.as_deref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), general: crate::db::topics::general_topic(&state.pool).await?.map(|t| t.id) };
     let mirrors = load_mirror_paths(&state.config.mirrors_file);
     let env = Env { private, folders, mirrors, now, apply: !dry_run };
     let mut report = ScanReport { dry_run, found: found.len() as i64, ..ScanReport::default() };

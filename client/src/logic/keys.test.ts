@@ -107,10 +107,10 @@ describe("letter keys", () => {
 
 describe("fuzzy", () => {
   it("matches subsequences and prefers substrings", () => {
-    expect(fuzzy("rbt", "roberta")).not.toBeNull();
-    expect(fuzzy("zz", "roberta")).toBeNull();
-    expect(fuzzy("roberta", "roberta")).not.toBeNull();
-    expect(fuzzy("rob", "roberta")!).toBeLessThan(fuzzy("rbt", "roberta")!);
+    expect(fuzzy("rbt", "rabbit")).not.toBeNull();
+    expect(fuzzy("zz", "rabbit")).toBeNull();
+    expect(fuzzy("rabbit", "rabbit")).not.toBeNull();
+    expect(fuzzy("rab", "rabbit")!).toBeLessThan(fuzzy("rbt", "rabbit")!);
   });
 });
 

@@ -100,7 +100,7 @@ test.describe("topic files", () => {
     await page.locator("#infoNotes").fill("# Notes\n\n- one");
     await page.locator("#infoSave").click();
     await expect(page.locator("#info")).toContainText("doc_page");
-    await page.locator("#infoDoc").fill("overseer/topics/roberta.md");
+    await page.locator("#infoDoc").fill("infra/topics/rabbit.md");
     await page.locator("#infoPreview").click();
     await expect(page.locator("#info .md h2")).toHaveText("Notes");
     await page.locator("#infoSave").click();
@@ -108,7 +108,7 @@ test.describe("topic files", () => {
     const topics = await (await page.request.get("/api/topics")).json();
     const t = topics.find((x: { id: number }) => x.id === 1);
     expect(t.goal).toBe("Keep backups running every night");
-    expect(t.doc_page).toBe("overseer/topics/roberta.md");
+    expect(t.doc_page).toBe("infra/topics/rabbit.md");
     expect(t.notes).toContain("- one");
     await page.locator("#more").click();
     await page.locator("#topicInfo").click();

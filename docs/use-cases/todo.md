@@ -4,7 +4,7 @@ Nier owns the TODO list. The `## Open` and `## Checks` lines of the docs pages a
 of `TODO.md` are imported once into items (kind `later` for Open, `check` for Checks); from then
 on the items live in the Nier DB and nothing is written back to any docs repo. Each user runs
 their own Nier instance, so the import is owner-aware (`todo_owner`, env `NIER_TODO_OWNER`,
-default `$USER`, fallback `rom`).
+default `$USER`, empty when both are unset).
 
 ## Stories
 

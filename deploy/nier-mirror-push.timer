@@ -1,5 +1,5 @@
 [Unit]
-Description=Push the Nier read-only mirror to roberta every 2 minutes
+Description=Push the Nier read-only mirror to the mirror host every 2 minutes
 
 [Timer]
 OnBootSec=2min

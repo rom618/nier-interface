@@ -95,7 +95,7 @@ async fn pending_list_and_answer_errors() {
 #[tokio::test]
 async fn sign_in_with_ciel_gives_a_session_cookie() {
     let mut env = common::env().await;
-    with_ciel(&mut env, "rom", 42, vec![42]);
+    with_ciel(&mut env, "person", 42, vec![42]);
     let res = env.app().oneshot(Request::get("/auth/ciel?code=good").body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
     assert_eq!(res.headers()[header::LOCATION], "/");
@@ -129,7 +129,7 @@ async fn sign_in_refuses_bad_code_and_other_users() {
 #[tokio::test]
 async fn removed_ciel_devices_lose_their_session() {
     let mut env = common::env().await;
-    let fake = with_ciel(&mut env, "rom", 42, vec![42]);
+    let fake = with_ciel(&mut env, "person", 42, vec![42]);
     let token = auth::sign_in(&env.state, "good").await.unwrap();
     let cookie = format!("nier_session={token}");
     assert_eq!(auth::reconcile(&env.state).await.unwrap(), 0);
@@ -139,4 +139,15 @@ async fn removed_ciel_devices_lose_their_session() {
     assert_eq!(auth::reconcile(&env.state).await.unwrap(), 1);
     let (s, _) = env.call_with("GET", "/api/topics", None, &[("cookie", &cookie)]).await;
     assert_eq!(s, 401);
+}
+
+#[tokio::test]
+async fn sign_in_is_off_without_a_signin_user_and_ciel_without_a_url() {
+    let mut env = common::env_with(|c| c.signin_user = None).await;
+    with_ciel(&mut env, "person", 42, vec![42]);
+    let (s, v) = env.call_with("GET", "/auth/ciel?code=good", None, &[]).await;
+    assert_eq!(s, 403, "{v}");
+    let off = auth::CielSignin::new(None);
+    assert_eq!(auth::Signin::redeem(&off, "good").await.unwrap_err(), "NIER_CIEL_URL is not set");
+    assert_eq!(auth::Signin::active(&off, &[1]).await.unwrap_err(), "NIER_CIEL_URL is not set");
 }

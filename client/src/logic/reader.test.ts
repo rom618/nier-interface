@@ -14,7 +14,7 @@ describe("resolveLink", () => {
   });
   it("resolves parent folders", () => {
     expect(resolveLink("topics/a/index.md", "../b.md")).toEqual({ kind: "page", path: "topics/b.md" });
-    expect(resolveLink("topics/a/index.md", "../../machines/kuro.md")).toEqual({ kind: "page", path: "machines/kuro.md" });
+    expect(resolveLink("topics/a/index.md", "../../machines/kiosk.md")).toEqual({ kind: "page", path: "machines/kiosk.md" });
   });
   it("resolves from a page at the repo root", () => {
     expect(resolveLink("README.md", "guides/coding.md")).toEqual({ kind: "page", path: "guides/coding.md" });
@@ -62,7 +62,7 @@ describe("parseDocPage", () => {
     expect(parseDocPage("replicant/methode/instructions.md", repos)).toEqual({ repo: "replicant", path: "methode/instructions.md" });
   });
   it("refuses repos the reader does not have and odd paths", () => {
-    expect(parseDocPage("overseer/topics/a.md", repos)).toBeNull();
+    expect(parseDocPage("infra/topics/a.md", repos)).toBeNull();
     expect(parseDocPage("notes/topics/a.md", [])).toBeNull();
     expect(parseDocPage("notes/topics/../a.md", repos)).toBeNull();
     expect(parseDocPage("notes/topics/a.txt", repos)).toBeNull();

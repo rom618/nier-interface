@@ -2,9 +2,9 @@
 set -euo pipefail
 
 src="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
-host="${NIER_MIRROR_SERVER:-roberta}"
-url="${NIER_MIRROR_URL:-https://nier.wuling.dev}"
-stack=/srv/home-server/stacks/nier-mirror/compose.yaml
+host="${NIER_MIRROR_SERVER:?set NIER_MIRROR_SERVER to the ssh host of the mirror}"
+url="${NIER_MIRROR_URL:?set NIER_MIRROR_URL to the public URL of the mirror}"
+stack="${NIER_MIRROR_STACK:?set NIER_MIRROR_STACK to the compose.yaml of the mirror stack on that host}"
 sock="$(mktemp -u "${XDG_RUNTIME_DIR:-/tmp}/nier-mirror-deploy.XXXXXX")"
 revision="$(git -C "$src" rev-parse --short HEAD)"
 [ -z "$(git -C "$src" status --porcelain)" ] || revision="$revision-dirty"
@@ -36,6 +36,6 @@ if ssh "$host" "test -f $stack"; then
     fi
     ssh "$host" "docker ps --filter name=^nier-mirror\$ --format '{{.Names}} {{.Status}}'"
 else
-    echo "image pushed; the stack is not on the server yet (bin/hs push in home-server starts it)"
+    echo "image pushed; the stack is not on the server yet (start it on the host first)"
 fi
 echo "deployed nier-mirror $revision"

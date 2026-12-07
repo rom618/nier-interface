@@ -31,20 +31,21 @@ pub trait Signin: Send + Sync {
 }
 
 pub struct CielSignin {
-    base: String,
+    base: Option<String>,
     client: reqwest::Client,
 }
 
 impl CielSignin {
-    pub fn new(base: &str) -> Self {
-        Self { base: base.trim_end_matches('/').to_string(), client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build().expect("http client") }
+    pub fn new(base: Option<&str>) -> Self {
+        Self { base: base.map(|b| b.trim_end_matches('/').to_string()), client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build().expect("http client") }
     }
 }
 
 #[async_trait]
 impl Signin for CielSignin {
     async fn redeem(&self, code: &str) -> Result<Option<Redeemed>, String> {
-        let res = self.client.post(format!("{}/api/signin/redeem", self.base)).json(&serde_json::json!({"app": APP_NAME, "code": code})).send().await.map_err(|e| e.to_string())?;
+        let base = self.base.as_deref().ok_or("NIER_CIEL_URL is not set")?;
+        let res = self.client.post(format!("{base}/api/signin/redeem")).json(&serde_json::json!({"app": APP_NAME, "code": code})).send().await.map_err(|e| e.to_string())?;
         if res.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Ok(None);
         }
@@ -59,7 +60,8 @@ impl Signin for CielSignin {
         struct Active {
             active: Vec<i64>,
         }
-        let res = self.client.post(format!("{}/api/signin/active", self.base)).json(&serde_json::json!({"app": APP_NAME, "devices": devices})).send().await.map_err(|e| e.to_string())?;
+        let base = self.base.as_deref().ok_or("NIER_CIEL_URL is not set")?;
+        let res = self.client.post(format!("{base}/api/signin/active")).json(&serde_json::json!({"app": APP_NAME, "devices": devices})).send().await.map_err(|e| e.to_string())?;
         if !res.status().is_success() {
             return Err(format!("ciel answered {}", res.status()));
         }
@@ -131,12 +133,13 @@ pub async fn person_from_headers(state: &AppState, client_header: Option<&str>, 
 }
 
 pub async fn sign_in(state: &AppState, code: &str) -> ServiceResult<String> {
+    let Some(user) = state.config.signin_user.as_deref() else { return Err(ServiceError::Forbidden("sign-in is off: NIER_SIGNIN_USER is not set".into())) };
     let redeemed = match state.signin.redeem(code).await {
         Ok(Some(r)) => r,
         Ok(None) => return Err(ServiceError::Unauthorized),
         Err(e) => return Err(ServiceError::Internal(format!("ciel sign-in failed: {e}"))),
     };
-    if redeemed.user != state.config.signin_user {
+    if redeemed.user != user {
         return Err(ServiceError::Forbidden("this user may not sign in".into()));
     }
     let token = random_token();

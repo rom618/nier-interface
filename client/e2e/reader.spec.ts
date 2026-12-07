@@ -31,7 +31,7 @@ test.describe("reader", () => {
     await expect(page.locator('[data-section="developpement"] .rrow.kid')).toHaveText(["What it does", "Skill: ssh"]);
     await page.locator("#readerBack").click();
     await expect(page.locator("#v-reader")).toHaveCount(0);
-    await expect(page.locator("#crumb")).toContainText("roberta");
+    await expect(page.locator("#crumb")).toContainText("rabbit");
   });
 
   test("UC-reader-2: relative links open in place and links leaving the repo do not", async ({ page }) => {
@@ -51,18 +51,18 @@ test.describe("reader", () => {
   test("UC-reader-3: the docs repos list topics with status and search the full text", async ({ page }) => {
     await start(page);
     await page.locator("#brand").click();
-    await page.locator('.seg [data-repo="overseer"]').click();
+    await page.locator('.seg [data-repo="infra"]').click();
     await expect(page.locator("#readerIntro")).toHaveCount(0);
     await unfold(page);
     const row = page.locator('.rrow[data-path="topics/nier-interface.md"]');
-    await expect(row).toContainText("Nier, live on mikaela");
+    await expect(row).toContainText("Nier, live on desk");
     await expect(row.locator(".rstat")).toHaveText("active");
     await page.locator("#readerSearch").fill("zanzibar");
     await expect(page.locator("#readerHits .rrow")).toHaveCount(1);
     await page.locator("#readerHits .rrow").click();
-    await expect(page.locator("#readerPath")).toHaveText("overseer/topics/nier-interface/design.md");
+    await expect(page.locator("#readerPath")).toHaveText("infra/topics/nier-interface/design.md");
     await page.locator('#readerDoc a.mdpage:has-text("the topic")').click();
-    await expect(page.locator("#readerPath")).toHaveText("overseer/topics/nier-interface.md");
+    await expect(page.locator("#readerPath")).toHaveText("infra/topics/nier-interface.md");
   });
 
   test("UC-reader-4: the docs button of a topic opens its doc page, Files stays a tab", async ({ page }) => {
@@ -70,7 +70,7 @@ test.describe("reader", () => {
     await openTopic(page, "nier");
     await expect(page.locator("#filesChip")).toBeVisible();
     await page.locator("#docChip").click();
-    await expect(page.locator("#readerPath")).toHaveText("overseer/topics/nier-interface.md");
+    await expect(page.locator("#readerPath")).toHaveText("infra/topics/nier-interface.md");
     await expect(page.locator("#readerDoc")).toContainText("Nier interface");
     await page.locator("#readerBack").click();
     await expect(page.locator("#crumb .area").first()).toHaveText("nier");
@@ -91,12 +91,12 @@ test.describe("reader", () => {
     const sent = await (await page.request.get("/api/threads/9/events")).json();
     expect(JSON.stringify(sent)).not.toContain("instructions.md");
     await page.locator("#brand").click();
-    await page.locator('.seg [data-repo="overseer"]').click();
+    await page.locator('.seg [data-repo="infra"]').click();
     await unfold(page);
     await page.locator('.rrow[data-path="topics/ci.md"]').click();
     await expect(page.locator("#askChange")).toHaveText("Ask to change this");
     await page.locator("#askChange").click();
-    await expect(page.locator("#msgbox")).toHaveValue(/overseer\/topics\/ci\.md/);
+    await expect(page.locator("#msgbox")).toHaveValue(/infra\/topics\/ci\.md/);
   });
 
   test("UC-reader-8: sections start folded, unfold on a click, stay open after a reload, and open by themselves around the page shown", async ({ page }) => {
@@ -124,7 +124,7 @@ test.describe("reader", () => {
     await page.locator("#brand").click();
     await page.locator("#readerRefresh").click();
     await expect(page.locator("#readerNote")).toHaveText("Reloaded");
-    await page.locator('.seg [data-repo="overseer"]').click();
+    await page.locator('.seg [data-repo="infra"]').click();
     await page.locator("#readerRefresh").click();
     await expect(page.locator("#readerNote")).toHaveText("Already up to date");
   });

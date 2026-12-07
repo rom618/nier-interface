@@ -18,7 +18,7 @@ async fn uc_phone_10_the_push_command_runs_ssh_and_rsync_from_the_path_never_a_r
     fake(&bin, "rsync", &format!("echo \"rsync $*\" >> {}", log.display()));
     fake(&bin, "ssh", &format!("echo \"ssh $*\" >> {}", log.display()));
     let cfg = dir.path().join("mirror.json");
-    std::fs::write(&cfg, r#"{"host":"fake-roberta","path":"/srv/nier-mirror"}"#).unwrap();
+    std::fs::write(&cfg, r#"{"host":"fake-homeserver","path":"/srv/nier-mirror"}"#).unwrap();
     let topics = env.state.config.topics_dir.clone();
     std::fs::create_dir_all(topics.join("1/out")).unwrap();
     let state = dir.path().join("state");
@@ -46,10 +46,10 @@ async fn uc_phone_10_the_push_command_runs_ssh_and_rsync_from_the_path_never_a_r
     let calls = std::fs::read_to_string(&log).unwrap();
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines.len(), 4, "{calls}");
-    assert!(lines[0].starts_with("ssh ") && lines[0].contains("fake-roberta") && lines[0].contains("mkdir -p /srv/nier-mirror/topics"));
-    assert!(lines[1].starts_with("rsync -a --inplace") && lines[1].contains("fake-roberta:/srv/nier-mirror/nier.db.next"));
+    assert!(lines[0].starts_with("ssh ") && lines[0].contains("fake-homeserver") && lines[0].contains("mkdir -p /srv/nier-mirror/topics"));
+    assert!(lines[1].starts_with("rsync -a --inplace") && lines[1].contains("fake-homeserver:/srv/nier-mirror/nier.db.next"));
     assert!(lines[2].contains("mv -f /srv/nier-mirror/nier.db.next /srv/nier-mirror/nier.db"));
-    assert!(lines[3].contains("--delete") && lines[3].contains("fake-roberta:/srv/nier-mirror/topics/"));
+    assert!(lines[3].contains("--delete") && lines[3].contains("fake-homeserver:/srv/nier-mirror/topics/"));
     assert!(!tmp.join("nier.db.push").exists());
 
     let (code, out) = run(&[]);
@@ -85,7 +85,7 @@ async fn a_broken_ssh_makes_the_command_fail_and_keep_no_state() {
     fake(&bin, "rsync", "exit 0");
     fake(&bin, "ssh", "echo boom >&2; exit 255");
     let cfg = dir.path().join("mirror.json");
-    std::fs::write(&cfg, r#"{"host":"fake-roberta","path":"/srv/nier-mirror"}"#).unwrap();
+    std::fs::write(&cfg, r#"{"host":"fake-homeserver","path":"/srv/nier-mirror"}"#).unwrap();
     let state = dir.path().join("state");
     let out = Command::new(env!("CARGO_BIN_EXE_nier"))
         .args(["mirror", "push"])

@@ -31,10 +31,10 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(pool: db::Pool, config: Arc<config::Config>, engine: Arc<dyn engine::Engine>, sink: Arc<dyn services::bugs::BugSink>) -> Self {
-        let signin: Arc<dyn services::auth::Signin> = Arc::new(services::auth::CielSignin::new(&config.ciel_url));
+        let signin: Arc<dyn services::auth::Signin> = Arc::new(services::auth::CielSignin::new(config.ciel_url.as_deref()));
         Self {
             client_token: Arc::new(services::auth::random_token()),
-            aether: Arc::new(services::stats::HttpAether::new(&config.aether_url, config.aether_key_path.clone())),
+            aether: Arc::new(services::stats::HttpAether::new(config.aether_url.as_deref(), config.aether_key_path.clone())),
             accounts: Arc::new(services::stats::AccountCache::default()),
             snapshot: Arc::new(services::mirror_watch::Snapshot::default()),
             signin, pool, config, bus: services::stream::Bus::default(), engine, sink, workers: Arc::new(services::workers::Registry::default()), lanes: Arc::new(services::delivery::Lanes::default()), pending_waiters: Arc::new(services::pending::Waiters::default()),

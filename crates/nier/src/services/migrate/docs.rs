@@ -2,7 +2,6 @@ use super::Log;
 use super::entries::Rewriter;
 use std::path::{Path, PathBuf};
 
-const DEVICES: [&str; 6] = ["kuro", "roberta", "jekyll", "hyde", "pi2", "pihole"];
 const WORK_FORMS: [&str; 5] = ["work:", "(work)", "[work]", "work user", "work account"];
 const SKIP_DIRS: [&str; 4] = [".git", "node_modules", "target", ".venv"];
 const MAX_FILE: u64 = 4 * 1024 * 1024;
@@ -22,9 +21,9 @@ fn has_word(line: &str, word: &str) -> bool {
     false
 }
 
-pub fn names_other_device(line: &str, host: &str) -> bool {
+pub fn names_other_device(line: &str, host: &str, others: &[String]) -> bool {
     let lower = line.to_ascii_lowercase();
-    DEVICES.iter().filter(|d| **d != host).any(|d| has_word(&lower, d)) || (host != "work" && WORK_FORMS.iter().any(|w| lower.contains(w)))
+    others.iter().filter(|d| *d != host && *d != "work").any(|d| has_word(&lower, &d.to_ascii_lowercase())) || (host != "work" && others.iter().any(|d| d == "work") && WORK_FORMS.iter().any(|w| lower.contains(w)))
 }
 
 pub fn is_other_host_page(path: &Path, host: &str) -> bool {
@@ -37,7 +36,7 @@ pub struct FileResult {
     pub manual: usize,
 }
 
-pub fn rewrite_file(rel: &str, text: &str, path: &Path, host: &str, rw: &Rewriter, log: &mut Log) -> FileResult {
+pub fn rewrite_file(rel: &str, text: &str, path: &Path, host: &str, others: &[String], rw: &Rewriter, log: &mut Log) -> FileResult {
     let other_page = is_other_host_page(path, host);
     let mut out = String::with_capacity(text.len());
     let (mut changed, mut manual) = (0, 0);
@@ -48,7 +47,7 @@ pub fn rewrite_file(rel: &str, text: &str, path: &Path, host: &str, rw: &Rewrite
             out.push_str(line);
             continue;
         }
-        if other_page || names_other_device(body, host) {
+        if other_page || names_other_device(body, host, others) {
             manual += 1;
             log.push(format!("MANUAL {rel}:{} {}", n + 1, body.trim()));
             out.push_str(line);
@@ -83,7 +82,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-pub fn run(repos: &[PathBuf], host: &str, rw: &Rewriter, dry_run: bool, log: &mut Log) -> std::io::Result<(usize, usize)> {
+pub fn run(repos: &[PathBuf], host: &str, others: &[String], rw: &Rewriter, dry_run: bool, log: &mut Log) -> std::io::Result<(usize, usize)> {
     let (mut changed, mut manual) = (0, 0);
     for repo in repos {
         let mut files = Vec::new();
@@ -95,7 +94,7 @@ pub fn run(repos: &[PathBuf], host: &str, rw: &Rewriter, dry_run: bool, log: &mu
             }
             let rel = file.strip_prefix(repo).unwrap_or(&file).display().to_string();
             let label = format!("{}/{rel}", repo.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-            let r = rewrite_file(&label, &text, &file, host, rw, log);
+            let r = rewrite_file(&label, &text, &file, host, others, rw, log);
             changed += r.changed;
             manual += r.manual;
             if r.changed > 0 && !dry_run {
@@ -115,29 +114,41 @@ mod tests {
         (name == "a").then(|| Target { new_root: PathBuf::from("/n/1"), scratch_root: PathBuf::from("/s/1"), sort: false })
     }
 
+    fn others() -> Vec<String> {
+        ["nas", "Pi2", "work"].map(String::from).to_vec()
+    }
+
     #[test]
     fn device_words_are_whole_words() {
-        assert!(names_other_device("run on kuro now", "mikaela"));
-        assert!(names_other_device("work: do it", "mikaela"));
-        assert!(!names_other_device("kuronos and hyded", "mikaela"));
-        assert!(!names_other_device("run on kuro", "kuro"));
-        assert!(!names_other_device("the work folder", "mikaela"));
+        assert!(names_other_device("run on nas now", "desk", &others()));
+        assert!(names_other_device("deploy on pi2", "desk", &others()));
+        assert!(names_other_device("work: do it", "desk", &others()));
+        assert!(!names_other_device("nasty and pi20", "desk", &others()));
+        assert!(!names_other_device("run on nas", "nas", &others()));
+        assert!(!names_other_device("the work folder", "desk", &others()));
+        assert!(!names_other_device("work: do it", "work", &others()));
+    }
+
+    #[test]
+    fn no_other_hosts_means_no_manual_lines() {
+        assert!(!names_other_device("run on nas now", "desk", &[]));
+        assert!(!names_other_device("work: do it", "desk", &[]));
     }
 
     #[test]
     fn other_host_pages_are_manual() {
-        assert!(is_other_host_page(Path::new("/r/machines/kuro.md"), "mikaela"));
-        assert!(!is_other_host_page(Path::new("/r/machines/mikaela.md"), "mikaela"));
-        assert!(!is_other_host_page(Path::new("/r/topics/kuro.md"), "mikaela"));
+        assert!(is_other_host_page(Path::new("/r/machines/nas.md"), "desk"));
+        assert!(!is_other_host_page(Path::new("/r/machines/desk.md"), "desk"));
+        assert!(!is_other_host_page(Path::new("/r/topics/nas.md"), "desk"));
     }
 
     #[test]
     fn rewrites_lines_and_marks_manual() {
         let rw = Rewriter { abs_prefix: "/h/claude/issues".into(), tilde_prefix: Some("~/claude/issues".into()), home: PathBuf::from("/h"), resolve: &resolver };
         let mut log = Log::new(false);
-        let text = "see ~/claude/issues/a/plan.md\non kuro ~/claude/issues/a/x\nplain\n";
-        let r = rewrite_file("r/t.md", text, Path::new("/r/t.md"), "mikaela", &rw, &mut log);
-        assert_eq!(r.text, "see /s/1/work/plan.md\non kuro ~/claude/issues/a/x\nplain\n");
+        let text = "see ~/claude/issues/a/plan.md\non nas ~/claude/issues/a/x\nplain\n";
+        let r = rewrite_file("r/t.md", text, Path::new("/r/t.md"), "desk", &others(), &rw, &mut log);
+        assert_eq!(r.text, "see /s/1/work/plan.md\non nas ~/claude/issues/a/x\nplain\n");
         assert_eq!((r.changed, r.manual), (1, 1));
         assert!(log.lines.iter().any(|l| l.starts_with("MANUAL r/t.md:2")));
     }

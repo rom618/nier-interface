@@ -8,7 +8,7 @@ test.describe("keyboard", () => {
     await start(page);
     await page.locator("body").click({ position: { x: 5, y: 450 } });
     await page.keyboard.press("5");
-    await expect(page.locator("#crumb .area").first()).toHaveText("camille");
+    await expect(page.locator("#crumb .area").first()).toHaveText("camera");
     await page.keyboard.press("3");
     await expect(page.locator("#crumb .area").first()).toHaveText("nier");
     await page.keyboard.press("0");
@@ -16,32 +16,32 @@ test.describe("keyboard", () => {
     await page.keyboard.press("Escape");
     await expect(page.locator("#crumb .area").first()).toHaveText("nier");
     await page.keyboard.press("Shift+Digit1");
-    await expect(page.locator("#crumb .area").first()).toHaveText("kuro");
+    await expect(page.locator("#crumb .area").first()).toHaveText("kiosk");
     await page.keyboard.press("Digit1");
-    await expect(page.locator("#crumb .area").first()).toHaveText("roberta");
+    await expect(page.locator("#crumb .area").first()).toHaveText("rabbit");
   });
 
   test("UC-slots-1: Ctrl+digit places and pins the open topic, Ctrl+Shift+digit in 11-20, swapping when occupied", async ({ page }) => {
     await start(page);
-    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator('.slot[data-topic="camera"]').click();
     await page.keyboard.press("Control+Shift+Digit5");
-    await expect(page.locator('.slot[data-i="14"]')).toHaveAttribute("data-topic", "camille");
+    await expect(page.locator('.slot[data-i="14"]')).toHaveAttribute("data-topic", "camera");
     await expect(page.locator('.slot[data-i="4"]')).not.toHaveAttribute("data-topic", /.+/);
     await expect.poll(async () => ((await (await page.request.get("/api/slots")).json()) as { pinned: boolean[] }).pinned[14]).toBe(true);
     await page.keyboard.press("Control+Digit1");
-    await expect(page.locator('.slot[data-i="0"]')).toHaveAttribute("data-topic", "camille");
-    await expect(page.locator('.slot[data-i="14"]')).toHaveAttribute("data-topic", "roberta");
-    await expect(page.locator("#crumb .area").first()).toHaveText("camille");
+    await expect(page.locator('.slot[data-i="0"]')).toHaveAttribute("data-topic", "camera");
+    await expect(page.locator('.slot[data-i="14"]')).toHaveAttribute("data-topic", "rabbit");
+    await expect(page.locator("#crumb .area").first()).toHaveText("camera");
   });
 
   test("UC-slots-4: Alt+digit switches while typing in the box", async ({ page }) => {
     await start(page);
-    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator('.slot[data-topic="camera"]').click();
     await page.locator("#msgbox").click();
     await page.keyboard.type("draft");
     await page.keyboard.press("Alt+Digit3");
     await expect(page.locator("#crumb .area").first()).toHaveText("nier");
-    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator('.slot[data-topic="camera"]').click();
     await expect(page.locator("#msgbox")).toHaveValue("draft");
   });
 
@@ -50,23 +50,23 @@ test.describe("keyboard", () => {
     await start(page);
     await page.locator('.slot.empty[data-i="8"]').click();
     await expect(page.locator("#swAssign")).toContainText("Slot 9 is empty");
-    await page.keyboard.type("mephisto");
+    await page.keyboard.type("music");
     await page.keyboard.press("Enter");
-    await expect(page.locator('.slot[data-i="8"]')).toHaveAttribute("data-topic", "mephisto");
+    await expect(page.locator('.slot[data-i="8"]')).toHaveAttribute("data-topic", "music");
   });
 
   test("UC-slots-2: the key of an empty slot opens the switcher to choose what goes there", async ({ page }) => {
     await start(page);
-    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator('.slot[data-topic="camera"]').click();
     await page.keyboard.press("Control+Shift+Digit5");
     await expect(page.locator('.slot[data-i="4"]')).not.toHaveAttribute("data-topic", /.+/);
     await page.locator("body").click({ position: { x: 5, y: 450 } });
     await page.keyboard.press("Digit5");
     await expect(page.locator("#swAssign")).toContainText("Slot 5 is empty");
-    await page.keyboard.type("mephisto");
+    await page.keyboard.type("music");
     await page.keyboard.press("Enter");
-    await expect(page.locator('.slot[data-i="4"]')).toHaveAttribute("data-topic", "mephisto");
-    await expect(page.locator("#crumb .area").first()).toHaveText("mephisto");
+    await expect(page.locator('.slot[data-i="4"]')).toHaveAttribute("data-topic", "music");
+    await expect(page.locator("#crumb .area").first()).toHaveText("music");
     await expect(page.locator("#swAssign")).toHaveCount(0);
   });
 
@@ -81,11 +81,11 @@ test.describe("keyboard", () => {
 
   test("digits type into the composer instead of switching", async ({ page }) => {
     await start(page);
-    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator('.slot[data-topic="camera"]').click();
     await page.locator("#msgbox").click();
     await page.keyboard.type("123");
     await expect(page.locator("#msgbox")).toHaveValue("123");
-    await expect(page.locator("#crumb .area").first()).toHaveText("camille");
+    await expect(page.locator("#crumb .area").first()).toHaveText("camera");
   });
 
   test("a slot with a new reply shows a filled blue dot and a bold name", async ({ page, isMobile }) => {
@@ -102,37 +102,37 @@ test.describe("keyboard", () => {
 
   test("a topic reopens on the thread you used last, also after a restart", async ({ page }) => {
     await start(page);
-    await page.locator('.slot[data-topic="roberta"]').click();
+    await page.locator('.slot[data-topic="rabbit"]').click();
     await page.locator("#crumb .tpick").click();
     await page.locator('[data-thread="2"]').click();
     await expect(page.locator("#crumb .tpick")).toContainText("sudoers entry");
-    await page.locator('.slot[data-topic="camille"]').click();
-    await expect(page.locator("#crumb .area").first()).toHaveText("camille");
+    await page.locator('.slot[data-topic="camera"]').click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("camera");
     await page.reload();
-    await page.locator('.slot[data-topic="roberta"]').click();
+    await page.locator('.slot[data-topic="rabbit"]').click();
     await expect(page.locator("#crumb .tpick")).toContainText("sudoers entry");
   });
 
   test("a slot closes with its x or a middle-click, and the topic stays reachable", async ({ page, isMobile }) => {
     test.skip(isMobile, "the slot bar is a strip on the phone");
     await start(page);
-    const kuro = page.locator('.slot[data-topic="kuro"]');
-    await kuro.hover();
-    await kuro.locator(".sx").click();
-    await expect(page.locator('.slot[data-topic="kuro"]')).toHaveCount(0);
-    await expect(page.locator("#crumb .area").first()).not.toHaveText("kuro");
-    await page.locator('.slot[data-topic="mephisto"]').click({ button: "middle" });
-    await expect(page.locator('.slot[data-topic="mephisto"]')).toHaveCount(0);
+    const kiosk = page.locator('.slot[data-topic="kiosk"]');
+    await kiosk.hover();
+    await kiosk.locator(".sx").click();
+    await expect(page.locator('.slot[data-topic="kiosk"]')).toHaveCount(0);
+    await expect(page.locator("#crumb .area").first()).not.toHaveText("kiosk");
+    await page.locator('.slot[data-topic="music"]').click({ button: "middle" });
+    await expect(page.locator('.slot[data-topic="music"]')).toHaveCount(0);
     await page.keyboard.press("Control+k");
     await expect(page.locator("#swq")).toBeFocused();
-    await page.keyboard.type("kuro");
-    await page.locator('.swopen[data-open="kuro"]').click();
-    await expect(page.locator("#crumb .area").first()).toHaveText("kuro");
+    await page.keyboard.type("kiosk");
+    await page.locator('.swopen[data-open="kiosk"]').click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("kiosk");
   });
 
   test("Ctrl Z in the box undoes a paste and Ctrl Shift Z redoes it, also after the box was cleared by sending", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await page.keyboard.type("hello");
@@ -151,7 +151,7 @@ test.describe("keyboard", () => {
 
   test("backslash then Enter in the box adds a new line instead of sending, as in Claude Code", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await page.keyboard.type("its blurry\\");
@@ -183,7 +183,7 @@ test.describe("keyboard", () => {
     await expect(page.locator("body.alt")).toHaveCount(0);
     await page.keyboard.up("Control");
     await page.keyboard.press("Escape");
-    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator('.slot[data-topic="camera"]').click();
     await page.locator("#msgbox").click();
     await page.keyboard.down("Control");
     await page.keyboard.press("k");
@@ -196,9 +196,9 @@ test.describe("keyboard", () => {
     await start(page);
     await page.keyboard.press("Control+k");
     await expect(page.locator("#swq")).toBeFocused();
-    await page.keyboard.type("mephisto");
+    await page.keyboard.type("music");
     await page.keyboard.press("Enter");
-    await expect(page.locator("#crumb .area").first()).toHaveText("mephisto");
+    await expect(page.locator("#crumb .area").first()).toHaveText("music");
     await page.locator("#msgbox").click();
     await page.keyboard.type("hello world");
     await page.keyboard.press("Home");
@@ -268,7 +268,7 @@ test.describe("keyboard", () => {
 
   test("UC-esc-1: Esc Esc with text clears the box", async ({ page }) => {
     await start(page);
-    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator('.slot[data-topic="camera"]').click();
     const box = page.locator("#msgbox");
     await box.click();
     await box.pressSequentially("half a thought");
@@ -294,7 +294,7 @@ test.describe("keyboard", () => {
 
   test("UC-esc-3: Esc Esc idle with an empty box opens Rewind", async ({ page }) => {
     await start(page);
-    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator('.slot[data-topic="camera"]').click();
     await page.locator("body").click({ position: { x: 5, y: 450 } });
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
@@ -321,7 +321,7 @@ test.describe("keyboard", () => {
 
   test("UC-rewind-1: Rewind asks first, Restore removes the later messages and puts the text in the box", async ({ page }) => {
     await start(page);
-    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator('.slot[data-topic="camera"]').click();
     await sendMessage(page, "remember A");
     await expect(page.locator(".msg.agent").last()).toContainText("Echo: remember A");
     await sendMessage(page, "remember B");

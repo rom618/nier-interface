@@ -48,8 +48,8 @@ const scenarios: Scenario[] = [
   {
     name: "later",
     run: async (p) => {
-      await p.locator('.slot[data-topic="camille"]').click();
-      await p.locator('.slot[data-topic="roberta"]').click();
+      await p.locator('.slot[data-topic="camera"]').click();
+      await p.locator('.slot[data-topic="rabbit"]').click();
       await p.locator("#laterChip").click();
       await p.locator('.laterpop .ri[data-id="3"] .rr').click();
     },

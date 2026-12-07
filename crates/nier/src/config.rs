@@ -8,7 +8,7 @@ pub struct Config {
     pub topics_dir: PathBuf,
     pub scratch_dir: PathBuf,
     pub large_file_bytes: u64,
-    pub legacy_issues_dir: PathBuf,
+    pub legacy_issues_dir: Option<PathBuf>,
     pub upload_max_bytes: u64,
     pub raw_max_bytes: u64,
     pub client_token_path: PathBuf,
@@ -20,8 +20,8 @@ pub struct Config {
     pub claude_json_path: PathBuf,
     pub workers_dir: PathBuf,
     pub dsn_path: PathBuf,
-    pub ciel_url: String,
-    pub signin_user: String,
+    pub ciel_url: Option<String>,
+    pub signin_user: Option<String>,
     pub claude_bin: String,
     pub default_model: String,
     pub default_effort: String,
@@ -39,7 +39,7 @@ pub struct Config {
     pub polkit_agent: Option<bool>,
     pub warm_dir: PathBuf,
     pub rate_limits_path: PathBuf,
-    pub aether_url: String,
+    pub aether_url: Option<String>,
     pub aether_key_path: PathBuf,
     pub warm_wait_secs: u64,
     pub side_timeout_ms: u64,
@@ -56,6 +56,7 @@ pub struct Config {
     pub mirror_config_path: PathBuf,
     pub mirror_state_path: PathBuf,
     pub mirror_tmp_dir: PathBuf,
+    pub mirror_host_label: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +110,10 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
+fn env_opt(name: &str) -> Option<String> {
+    std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
 fn env_path(name: &str, default: impl FnOnce() -> PathBuf) -> PathBuf {
     std::env::var_os(name).map(PathBuf::from).unwrap_or_else(default)
 }
@@ -134,7 +139,7 @@ impl Config {
             topics_dir: env_path("NIER_TOPICS", || data.join("topics")),
             scratch_dir: env_path("NIER_SCRATCH", || home.join(".cache/nier/topics")),
             large_file_bytes: 50 * 1024 * 1024,
-            legacy_issues_dir: env_path("NIER_LEGACY_ISSUES", || home.join("claude/issues")),
+            legacy_issues_dir: std::env::var_os("NIER_LEGACY_ISSUES").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()),
             upload_max_bytes: 500 * 1024 * 1024,
             raw_max_bytes: 50 * 1024 * 1024,
             client_token_path: env_path("NIER_CLIENT_TOKEN", || home.join(".local/state/nier/client-token")),
@@ -146,8 +151,8 @@ impl Config {
             claude_json_path: env_path("NIER_CLAUDE_JSON", || home.join(".claude.json")),
             workers_dir: env_path("NIER_WORKERS_DIR", || db_path.parent().map(|p| p.join("workers")).unwrap_or_else(|| data.join("workers"))),
             dsn_path: env_path("NIER_CIEL_DSN", || home.join(".config/nier/ciel-dsn")),
-            ciel_url: std::env::var("NIER_CIEL_URL").unwrap_or_else(|_| "https://ciel.wuling.dev".into()),
-            signin_user: std::env::var("NIER_SIGNIN_USER").unwrap_or_else(|_| "rom".into()),
+            ciel_url: env_opt("NIER_CIEL_URL"),
+            signin_user: env_opt("NIER_SIGNIN_USER"),
             claude_bin: std::env::var("NIER_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
             default_model: std::env::var("NIER_MODEL").unwrap_or_else(|_| "opus".into()),
             default_effort: std::env::var("NIER_EFFORT").unwrap_or_else(|_| "medium".into()),
@@ -170,7 +175,7 @@ impl Config {
             }),
             warm_dir: env_path("NIER_WARM_DIR", || runtime.join("cache-keepalive-fork")),
             rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
-            aether_url: std::env::var("NIER_AETHER_URL").unwrap_or_else(|_| "https://aether.wuling.dev".into()),
+            aether_url: env_opt("NIER_AETHER_URL"),
             aether_key_path: env_path("NIER_AETHER_KEY", || home.join(".config/aether/key")),
             warm_wait_secs: 90,
             side_timeout_ms: 120_000,
@@ -183,11 +188,12 @@ impl Config {
             mirror_config_path: env_path("NIER_MIRROR_CONFIG", || home.join(".config/nier/mirror.json")),
             mirror_state_path: env_path("NIER_MIRROR_STATE", || home.join(".local/state/nier/mirror-state")),
             mirror_tmp_dir: env_path("NIER_MIRROR_TMP", || home.join(".cache/nier/mirror")),
+            mirror_host_label: env_opt("NIER_MIRROR_HOST_LABEL"),
             web_dir: std::env::var_os("NIER_WEB_DIR").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()).or_else(|| Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))).filter(|p| p.join("index.html").is_file())),
             mirror: std::env::args().nth(1).as_deref() == Some("serve") && std::env::args().any(|a| a == "--mirror"),
             sort_weekly: std::env::var("NIER_SORT_WEEKLY").is_ok_and(|v| v == "1"),
             sort_model: std::env::var("NIER_SORT_MODEL").unwrap_or_else(|_| "opus".into()),
-            todo_owner: std::env::var("NIER_TODO_OWNER").ok().filter(|v| !v.is_empty()).or_else(|| std::env::var("USER").ok().filter(|v| !v.is_empty())).unwrap_or_else(|| "rom".into()),
+            todo_owner: std::env::var("NIER_TODO_OWNER").ok().filter(|v| !v.is_empty()).or_else(|| std::env::var("USER").ok().filter(|v| !v.is_empty())).unwrap_or_default(),
         }
     }
 
@@ -197,7 +203,7 @@ impl Config {
         c.socket_path = dir.join("run/nier.sock");
         c.topics_dir = dir.join("topics");
         c.scratch_dir = dir.join("scratch");
-        c.legacy_issues_dir = dir.join("issues");
+        c.legacy_issues_dir = Some(dir.join("issues"));
         c.client_token_path = dir.join("state/client-token");
         c.claude_projects_dir = dir.join("projects");
         c.pi_sessions_dir = dir.join("pi-sessions");
@@ -228,6 +234,10 @@ impl Config {
         c.mirror_config_path = dir.join("mirror.json");
         c.mirror_state_path = dir.join("mirror-state");
         c.mirror_tmp_dir = dir.join("mirror-tmp");
+        c.mirror_host_label = None;
+        c.ciel_url = None;
+        c.aether_url = None;
+        c.signin_user = Some("person".into());
         c
     }
 }

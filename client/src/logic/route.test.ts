@@ -9,6 +9,6 @@ describe("route card answers", () => {
     expect(routeAnswer(7, "edited")).toEqual({ choice: "send", topic_id: 7, text: "edited" });
   });
   it("refusing a proposed topic for a similar one tells the agent which", () => {
-    expect(useInsteadNote("roberta")).toBe("A similar topic exists: roberta. Use it instead of making a new topic.");
+    expect(useInsteadNote("rabbit")).toBe("A similar topic exists: rabbit. Use it instead of making a new topic.");
   });
 });

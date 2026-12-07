@@ -156,6 +156,7 @@ export interface State {
   readOnly: boolean;
   mirror: boolean;
   asOf: number | null;
+  hostLabel: string | null;
 }
 
 const initial: State = {
@@ -226,6 +227,7 @@ const initial: State = {
   readOnly: false,
   mirror: false,
   asOf: null,
+  hostLabel: null,
 };
 
 let state: State = initial;

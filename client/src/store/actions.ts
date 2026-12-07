@@ -93,7 +93,7 @@ async function loadItems(): Promise<Item[]> {
 function applyMe(me: Me) {
   api.setReadOnly(me.read_only);
   document.body.classList.toggle("ro", me.read_only);
-  set({ readOnly: me.read_only, mirror: me.mirror, asOf: me.as_of });
+  set({ readOnly: me.read_only, mirror: me.mirror, asOf: me.as_of, hostLabel: me.host_label });
 }
 
 async function loadMe() {
@@ -103,7 +103,7 @@ async function loadMe() {
 async function pollMe() {
   const s = getState();
   if (!s.mirror) return;
-  const before: Me = { read_only: s.readOnly, mirror: s.mirror, as_of: s.asOf };
+  const before: Me = { read_only: s.readOnly, mirror: s.mirror, as_of: s.asOf, host_label: s.hostLabel };
   const me = await api.getMe();
   applyMe(me);
   if (meChanged(before, me)) await refresh();

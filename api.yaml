@@ -3987,6 +3987,10 @@ components:
           - integer
           - 'null'
           format: int64
+        host_label:
+          type:
+          - string
+          - 'null'
         mirror:
           type: boolean
         read_only:

@@ -241,11 +241,11 @@ mod tests {
 
     #[test]
     fn readme_goal_and_page() {
-        let r = parse_readme("# x\n\nGoal: an interface where\nrom talks   to topics.\n\nTopic page: `~/Playground/9s/topics/nier-interface.md`\n");
+        let r = parse_readme("# x\n\nGoal: an interface where\nrom talks   to topics.\n\nTopic page: `~/code/notes/topics/nier-interface.md`\n");
         assert_eq!(r.goal.as_deref(), Some("an interface where rom talks to topics."));
-        assert_eq!(r.doc_page.as_deref(), Some("9s/topics/nier-interface.md"));
-        let r = parse_readme("Topic page: /opt/overseer/topics/net.md.\n");
-        assert_eq!(r.doc_page.as_deref(), Some("overseer/topics/net.md"));
+        assert_eq!(r.doc_page.as_deref(), Some("notes/topics/nier-interface.md"));
+        let r = parse_readme("Topic page: /opt/infra/topics/net.md.\n");
+        assert_eq!(r.doc_page.as_deref(), Some("infra/topics/net.md"));
         let r = parse_readme("nothing here");
         assert!(r.goal.is_none() && r.doc_page.is_none());
         let long = format!("Goal: {}", "w ".repeat(400));

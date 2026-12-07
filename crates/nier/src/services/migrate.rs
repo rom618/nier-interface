@@ -27,8 +27,12 @@ pub async fn import_folders(state: &AppState) -> ServiceResult<usize> {
     Ok(imported)
 }
 
+pub fn legacy_dir(cfg: &crate::config::Config) -> ServiceResult<&Path> {
+    cfg.legacy_issues_dir.as_deref().ok_or_else(|| ServiceError::BadRequest("NIER_LEGACY_ISSUES is not set: set it to the folder that holds the old issue folders".into()))
+}
+
 async fn unimported(state: &AppState) -> ServiceResult<Vec<(String, PathBuf)>> {
-    let dir = &state.config.legacy_issues_dir;
+    let dir = legacy_dir(&state.config)?;
     let Ok(entries) = std::fs::read_dir(dir) else { return Ok(Vec::new()) };
     let mut names: Vec<(String, PathBuf)> = entries
         .filter_map(|e| e.ok())
@@ -52,6 +56,7 @@ pub struct Opts {
     pub only: Option<String>,
     pub home: PathBuf,
     pub host: String,
+    pub other_hosts: Vec<String>,
     pub verify_wait: Duration,
     pub echo: bool,
 }
@@ -63,6 +68,7 @@ impl Opts {
             only: None,
             home: std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default(),
             host: std::fs::read_to_string("/etc/hostname").map(|h| h.trim().to_string()).unwrap_or_default(),
+            other_hosts: std::env::var("NIER_DOCS_OTHER_HOSTS").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             verify_wait: Duration::from_secs(5),
             echo: true,
         }
@@ -273,13 +279,13 @@ fn legacy_target_map(rows: &[mq::LegacyFolder], legacy_dir: &Path, cfg: &crate::
     m
 }
 
-fn make_rewriter<'a>(state: &AppState, home: &Path, resolve: &'a dyn Fn(&str) -> Option<Target>) -> Rewriter<'a> {
-    let legacy = &state.config.legacy_issues_dir;
-    Rewriter { abs_prefix: legacy.display().to_string(), tilde_prefix: tilde_prefix(legacy, home), home: home.to_path_buf(), resolve }
+fn make_rewriter<'a>(state: &AppState, home: &Path, resolve: &'a dyn Fn(&str) -> Option<Target>) -> ServiceResult<Rewriter<'a>> {
+    let legacy = legacy_dir(&state.config)?;
+    Ok(Rewriter { abs_prefix: legacy.display().to_string(), tilde_prefix: tilde_prefix(legacy, home), home: home.to_path_buf(), resolve })
 }
 
 async fn full_map(state: &AppState) -> ServiceResult<HashMap<String, Target>> {
-    Ok(legacy_target_map(&mq::legacy_folders(&state.pool).await?, &state.config.legacy_issues_dir, &state.config))
+    Ok(legacy_target_map(&mq::legacy_folders(&state.pool).await?, legacy_dir(&state.config)?, &state.config))
 }
 
 enum TopicResult {
@@ -341,7 +347,7 @@ async fn migrate_topic(state: &AppState, opts: &Opts, log: &mut Log, t: &q::Topi
     }
     for step in plan.steps.iter().filter(|s| s.scratch && s.to.starts_with("work/") && !s.is_dir) {
         if let Ok(target) = std::fs::read_link(old.join(&step.from)) {
-            if target.starts_with(&state.config.legacy_issues_dir) {
+            if target.starts_with(legacy_dir(&state.config)?) {
                 log.push(format!("  WARN {} is a symlink into the legacy folder", step.to));
             }
         }
@@ -409,7 +415,7 @@ fn map_cwd(cwd: &Path, legacy: &Path, map: &HashMap<String, Target>) -> Option<P
     Some(t.path(&entries::map_rel(&sub, t.sort, None)))
 }
 
-fn memory_moves(state: &AppState, map: &HashMap<String, Target>, found: &[crate::services::transcripts::Found]) -> Vec<(String, String)> {
+fn memory_moves(state: &AppState, legacy: &Path, map: &HashMap<String, Target>, found: &[crate::services::transcripts::Found]) -> Vec<(String, String)> {
     let cfg = &state.config;
     let project_dir_name = crate::engine::claude_code::transcript::project_dir_name;
     let mut by_dir: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
@@ -426,9 +432,9 @@ fn memory_moves(state: &AppState, map: &HashMap<String, Target>, found: &[crate:
         if !is_real_dir(&e.path().join("memory")) {
             continue;
         }
-        let from_sessions = by_dir.get(&dir).and_then(|cwds| cwds.iter().find_map(|c| map_cwd(c, &cfg.legacy_issues_dir, map)));
+        let from_sessions = by_dir.get(&dir).and_then(|cwds| cwds.iter().find_map(|c| map_cwd(c, legacy, map)));
         let from_name = || {
-            map.iter().find(|(name, _)| project_dir_name(&cfg.legacy_issues_dir.join(name)) == dir).map(|(_, t)| t.new_root.clone())
+            map.iter().find(|(name, _)| project_dir_name(&legacy.join(name)) == dir).map(|(_, t)| t.new_root.clone())
         };
         let Some(new_cwd) = from_sessions.or_else(from_name) else { continue };
         let target = project_dir_name(&new_cwd);
@@ -440,7 +446,7 @@ fn memory_moves(state: &AppState, map: &HashMap<String, Target>, found: &[crate:
 }
 
 async fn orphans(state: &AppState, opts: &Opts, log: &mut Log, found: &[crate::services::transcripts::Found], map: &mut HashMap<String, Target>) -> ServiceResult<()> {
-    let legacy = &state.config.legacy_issues_dir;
+    let legacy = legacy_dir(&state.config)?;
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for f in found {
         let Some(cwd) = f.start_cwd.as_deref() else { continue };
@@ -481,7 +487,7 @@ async fn orphans(state: &AppState, opts: &Opts, log: &mut Log, found: &[crate::s
 
 async fn rewrite_texts(state: &AppState, opts: &Opts, log: &mut Log, map: &HashMap<String, Target>) -> ServiceResult<()> {
     let resolve = |n: &str| map.get(n).cloned();
-    let rw = make_rewriter(state, &opts.home, &resolve);
+    let rw = make_rewriter(state, &opts.home, &resolve)?;
     let needles = rw.needles();
     let mut items = mq::items_mentioning(&state.pool, &needles).await?;
     let mut notes = mq::notes_mentioning(&state.pool, &needles).await?;
@@ -511,6 +517,7 @@ async fn rewrite_texts(state: &AppState, opts: &Opts, log: &mut Log, map: &HashM
 }
 
 pub async fn run(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> ServiceResult<Report> {
+    let legacy = legacy_dir(&state.config)?;
     let mut log = Log::new(opts.echo);
     let mut ok = true;
     let mut pre_ok = true;
@@ -533,8 +540,7 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> Se
             log.push(format!("IMPORT {n} new folders"));
         }
     }
-    let legacy = &state.config.legacy_issues_dir;
-    let mut topics: Vec<q::TopicRow> = q::list_topics(&state.pool).await?.into_iter().filter(|t| Path::new(&t.folder).parent() == Some(legacy.as_path())).collect();
+    let mut topics: Vec<q::TopicRow> = q::list_topics(&state.pool).await?.into_iter().filter(|t| Path::new(&t.folder).parent() == Some(legacy)).collect();
     topics.sort_by_key(|t| t.id);
     if let Some(only) = &opts.only {
         topics.retain(|t| &t.name == only || Path::new(&t.folder).file_name().is_some_and(|n| n.to_string_lossy() == *only));
@@ -561,7 +567,7 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> Se
     if opts.only.is_none() {
         orphans(state, opts, &mut log, &found, &mut map).await?;
     }
-    for (from, to) in memory_moves(state, &map, &found) {
+    for (from, to) in memory_moves(state, legacy, &map, &found) {
         let src = state.config.claude_projects_dir.join(&from).join("memory");
         if opts.dry_run {
             log.push(format!("MEMORY {from}/memory -> {to}/memory"));
@@ -639,8 +645,8 @@ pub async fn docs(state: &AppState, repos: &[PathBuf], opts: &Opts) -> ServiceRe
     let mut log = Log::new(opts.echo);
     let map = full_map(state).await?;
     let resolve = |n: &str| map.get(n).cloned();
-    let rw = make_rewriter(state, &opts.home, &resolve);
-    let (changed, manual) = docs::run(repos, &opts.host, &rw, opts.dry_run, &mut log).map_err(|e| ServiceError::Internal(format!("docs rewrite: {e}")))?;
+    let rw = make_rewriter(state, &opts.home, &resolve)?;
+    let (changed, manual) = docs::run(repos, &opts.host, &opts.other_hosts, &rw, opts.dry_run, &mut log).map_err(|e| ServiceError::Internal(format!("docs rewrite: {e}")))?;
     log.push(format!("DOCS {changed} lines {}, {manual} MANUAL", if opts.dry_run { "would change" } else { "changed" }));
     Ok(Report { lines: log.lines, ok: true })
 }

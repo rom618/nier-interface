@@ -13,22 +13,23 @@ pub trait AetherApi: Send + Sync {
 }
 
 pub struct HttpAether {
-    base: String,
+    base: Option<String>,
     key_path: std::path::PathBuf,
     client: reqwest::Client,
 }
 
 impl HttpAether {
-    pub fn new(base: &str, key_path: std::path::PathBuf) -> Self {
-        Self { base: base.trim_end_matches('/').to_string(), key_path, client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().expect("http client") }
+    pub fn new(base: Option<&str>, key_path: std::path::PathBuf) -> Self {
+        Self { base: base.map(|b| b.trim_end_matches('/').to_string()), key_path, client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().expect("http client") }
     }
 }
 
 #[async_trait]
 impl AetherApi for HttpAether {
     async fn get(&self, path_and_query: &str) -> Result<Value, String> {
+        let base = self.base.as_deref().ok_or("NIER_AETHER_URL is not set")?;
         let key = std::fs::read_to_string(&self.key_path).map_err(|_| "no aether key".to_string())?;
-        let res = self.client.get(format!("{}{path_and_query}", self.base)).bearer_auth(key.trim()).send().await.map_err(|e| e.to_string())?;
+        let res = self.client.get(format!("{base}{path_and_query}")).bearer_auth(key.trim()).send().await.map_err(|e| e.to_string())?;
         if !res.status().is_success() {
             return Err(format!("aether answered {}", res.status()));
         }
@@ -395,6 +396,12 @@ pub async fn stats(state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAcco
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn aether_is_off_without_a_url() {
+        let off = HttpAether::new(None, std::path::PathBuf::from("/nonexistent"));
+        assert_eq!(off.get("/api/statusline").await.unwrap_err(), "NIER_AETHER_URL is not set");
+    }
 
     #[test]
     fn relative_time_text() {

@@ -4,28 +4,28 @@ import { openTopic, post, sendMessage, start } from "./helpers";
 test.describe("composer", () => {
   test("UC-nier-7: a draft stays with its conversation when you switch and come back", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await box.fill("half written\nsecond line");
-    await openTopic(page, "roberta");
+    await openTopic(page, "rabbit");
     await expect(box).toHaveValue("");
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await expect(box).toHaveValue("half written\nsecond line");
   });
 
   test("UC-nier-7: a draft survives a reload", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await page.locator("#msgbox").fill("keep me");
     await page.reload();
-    await expect(page.locator("#crumb .area").first()).toHaveText("camille");
+    await expect(page.locator("#crumb .area").first()).toHaveText("camera");
     await expect(page.locator("#msgbox")).toHaveValue("keep me");
   });
 
   test("UC-nier-8: a sent message keeps its line breaks", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await box.pressSequentially("one");
@@ -40,7 +40,7 @@ test.describe("composer", () => {
 
   test("UC-nier-9: typing in the box does not toggle the open item in the rail", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await page.evaluate(() => window.dispatchEvent(new Event("resize")));
     const box = page.locator("#msgbox");
     await box.click();
@@ -52,7 +52,7 @@ test.describe("composer", () => {
   test("UC-nier-10: typing with the todo rail open does not move the rail's scroll or resize the layout", async ({ page, isMobile }) => {
     test.skip(isMobile, "the rail is a bottom sheet on the phone");
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await page.locator("#todoBtn").click();
     await expect(page.locator("#v-chat")).toHaveAttribute("data-rail", "open");
     const rb = page.locator("#rb");
@@ -80,7 +80,7 @@ test.describe("composer", () => {
 
   test("UC-nier-13: pasting an image attaches it to the topic and mentions it in the message", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await box.pressSequentially("look at this");
@@ -102,7 +102,7 @@ test.describe("composer", () => {
 
   test("UC-attach-1: the paperclip picks files, uploads them to the topic and mentions them", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     const put = page.waitForRequest((r) => r.method() === "PUT" && /\/folder\/in\/notes\.txt/.test(r.url()));
     const chooser = page.waitForEvent("filechooser");
@@ -114,10 +114,10 @@ test.describe("composer", () => {
 
   test("UC-nier-14: an agent reply renders as formatted text, not one block", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await page.request.post("/dev/assistant", { data: { thread_id: 9, text: "## Result\n\n- first **bold**\n- second `code`\n\n1. one\n2. two\n\n| a | b |\n|---|---|\n| 1 | 2 |" } });
     await page.reload();
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const last = page.locator(".msg.agent").last();
     await expect(last.locator("h3, h2")).toHaveCount(1, { timeout: 8000 });
     await expect(last.locator("ul li")).toHaveCount(2);
@@ -127,7 +127,7 @@ test.describe("composer", () => {
 
   test("UC-commands-5: the menu lists skills from the server and never /memory", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await box.pressSequentially("/");
@@ -141,7 +141,7 @@ test.describe("composer", () => {
 
   test("UC-commands-1: /compact adds a divider marker and shows no raw command", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await sendMessage(page, "/compact keep the numbers");
     await expect(page.locator(".marker").last()).toHaveText("Conversation compacted");
     await expect(page.locator(".bubble").filter({ hasText: "/compact" })).toHaveCount(0);
@@ -149,20 +149,20 @@ test.describe("composer", () => {
 
   test("UC-commands-3: a blocked command typed in full is refused with its reason", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await sendMessage(page, "/memory");
     await expect(page.locator("#toastT")).toContainText("not available in Nier");
   });
 
   test("UC-commands-4: a skill goes to the agent as a message", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await sendMessage(page, "/ciel check issues");
     await expect(page.locator(".msg.user .bubble").last()).toHaveText("/ciel check issues");
   });
   test("UC-send-1: the box clears and the bubble shows before the server answers", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await post(page, "/dev/delay", { ms: 2500 });
     const box = page.locator("#msgbox");
     await box.click();
@@ -178,7 +178,7 @@ test.describe("composer", () => {
 
   test("UC-send-2: a failed send says Not sent with Retry and Edit", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await post(page, "/dev/fail-delivery", { on: true });
     await sendMessage(page, "will fail");
     const stamp = page.locator(".msg.user .stamp.failed").last();
@@ -193,7 +193,7 @@ test.describe("composer", () => {
 
   test("UC-send-2: Edit on a failed send puts the text back in the box and removes the bubble", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await post(page, "/dev/fail-delivery", { on: true });
     await sendMessage(page, "fix me");
     await page.locator(".msg.user .stamp.failed").last().getByRole("button", { name: "Edit" }).click();
@@ -203,7 +203,7 @@ test.describe("composer", () => {
 
   test("UC-send-2: a send the network refused says Not sent and Retry sends it again", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     let refuse = true;
     await page.route("**/api/threads/*/messages", async (route) => {
       if (route.request().method() === "POST" && refuse) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "server down" }) });
@@ -220,7 +220,7 @@ test.describe("composer", () => {
   });
   test("UC-composer-1: Ctrl+C clears the typed text and Up brings it back", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await box.fill("draft to lose");
@@ -232,7 +232,7 @@ test.describe("composer", () => {
 
   test("UC-composer-1: Ctrl+C with a selection copies and keeps the text", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await box.fill("keep this");
@@ -243,7 +243,7 @@ test.describe("composer", () => {
 
   test("UC-composer-2: Esc Esc clears the box and the cleared text can be recalled with Up", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await box.fill("cleared by escape");
@@ -257,7 +257,7 @@ test.describe("composer", () => {
 
   test("UC-composer-3: Ctrl+S stashes the text and it returns after the next send", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await box.fill("put aside");
@@ -272,7 +272,7 @@ test.describe("composer", () => {
 
   test("UC-composer-3: Ctrl+S in an empty box brings the stash back", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await box.fill("aside again");
@@ -284,7 +284,7 @@ test.describe("composer", () => {
 
   test("UC-composer-4: Ctrl+R opens the prompt history search", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await page.locator("#msgbox").click();
     await page.keyboard.press("Control+r");
     await expect(page.locator("#hs")).toBeVisible();
@@ -292,7 +292,7 @@ test.describe("composer", () => {
 
   test("UC-composer-5: Ctrl+F finds in the conversation, Enter and Shift+Enter move, Esc closes", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await page.keyboard.press("Control+f");
     const input = page.locator("#findInput");
     await expect(input).toBeFocused();
@@ -315,7 +315,7 @@ test.describe("composer", () => {
 
   test("UC-composer-6: Alt+Up and Alt+Down outside the box jump between your own messages", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await sendMessage(page, "first mark");
     await expect(page.locator(".msg.agent").last()).toContainText("Echo: first mark", { timeout: 8000 });
     const long = "filler ".repeat(120);
@@ -342,7 +342,7 @@ test.describe("composer", () => {
 
   test("UC-composer-7: ? in an empty box opens the help and in a box with text types the character", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await box.press("?");
@@ -356,7 +356,7 @@ test.describe("composer", () => {
 
   test("UC-composer-8: a slash after a space opens the commands menu and Tab takes the top match", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await box.pressSequentially("please run /comp");
@@ -369,7 +369,7 @@ test.describe("composer", () => {
 
   test("UC-composer-9: a slash inside a word does not open the menu", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await box.pressSequentially("and/or src/co");
@@ -378,7 +378,7 @@ test.describe("composer", () => {
 
   test("UC-composer-10: on pi, Ctrl+] then a character moves the caret to its next occurrence", async ({ page }) => {
     await start(page);
-    await openTopic(page, "kuro");
+    await openTopic(page, "kiosk");
     const box = page.locator("#msgbox");
     await box.click();
     await box.fill("hello world");
@@ -393,7 +393,7 @@ test.describe("composer", () => {
 
   test("UC-composer-11: the word ultrathink shows a small tag and is still sent as typed", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const box = page.locator("#msgbox");
     await box.click();
     await expect(page.locator("#ultraTag")).toBeHidden();
@@ -406,7 +406,7 @@ test.describe("composer", () => {
 
   test("UC-model-3: the chip shows model, effort and context, choosing high calls the route", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const chip = page.locator("#metaChip");
     await expect(chip).toHaveText("Opus 4.7medium34%");
     await chip.click();
@@ -429,7 +429,7 @@ test.describe("composer", () => {
 
   test("UC-model-3: the context percentage turns amber at 80 or more and the menu runs Compact", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     const chip = page.locator("#metaChip");
     await expect(chip).not.toHaveClass(/high/);
     await post(page, "/dev/meta", { thread_id: 9, meta: { ctx_pct: 85, ctx_used: 170000 } });
@@ -454,7 +454,7 @@ test.describe("composer", () => {
   test("UC-model-3: Alt+P opens the model menu from the box and Esc closes it", async ({ page, isMobile }) => {
     test.skip(isMobile, "keys are for the desktop client");
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await page.locator("#msgbox").click();
     await page.keyboard.press("Alt+p");
     await expect(page.locator("#meta")).toBeVisible();
@@ -468,7 +468,7 @@ test.describe("composer", () => {
 
   test("UC-model-3: /effort high sets the effort without opening the menu", async ({ page }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await sendMessage(page, "/effort high");
     await expect(page.locator("#metaChip")).toHaveText("Opus 4.7high34%");
     await expect(page.locator("#meta")).toHaveCount(0);
@@ -477,7 +477,7 @@ test.describe("composer", () => {
   test("UC-model-3: on a phone the menu fits the screen", async ({ page, isMobile }) => {
     test.skip(!isMobile, "phone only");
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await page.locator("#metaChip").click();
     const box = await page.locator("#meta .mbox").boundingBox();
     const vp = page.viewportSize()!;
@@ -514,7 +514,7 @@ test.describe("composer", () => {
   test("UC-queue-8: without a held message Up still recalls the previous message", async ({ page, isMobile }) => {
     test.skip(isMobile, "keys are for the desktop client");
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await sendMessage(page, "first line");
     await expect(page.locator(".msg.user .bubble").last()).toHaveText("first line");
     await page.locator("#msgbox").press("ArrowUp");

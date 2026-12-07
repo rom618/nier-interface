@@ -105,7 +105,7 @@ mod tests {
         vec![
             (1, "aether-jekyll".into(), "static site of aether".into()),
             (2, "ciel".into(), String::new()),
-            (3, "roberta".into(), "backup timer and nightly restic runs on the server".into()),
+            (3, "homeserver".into(), "backup timer and nightly restic runs on the server".into()),
             (4, "dotfiles".into(), String::new()),
         ]
     }

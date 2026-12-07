@@ -235,7 +235,7 @@ mod tests {
             name: "cc_interface".into(),
             id: 12,
             goal: Some("ship the interface".into()),
-            doc_page: Some("9s/topics/nier-interface.md".into()),
+            doc_page: Some("notes/topics/nier-interface.md".into()),
             notes: Some("the notes".into()),
             open_items: vec![(5, "check the build".into()), (7, "send the report".into())],
             open_total: 14,
@@ -249,7 +249,7 @@ mod tests {
     fn topic_block_lists_identity_layout_items_and_notes() {
         let text = build(&block(), &HandoffState::Missing, &[], true);
         assert!(text.contains("## Topic\ncc_interface (id 12)"));
-        assert!(text.contains("Goal: ship the interface") && text.contains("Docs page: 9s/topics/nier-interface.md"));
+        assert!(text.contains("Goal: ship the interface") && text.contains("Docs page: notes/topics/nier-interface.md"));
         assert!(text.contains("/t/topics/12/out/") && text.contains("/c/scratch/12/out/ (never backed up)") && text.contains("/c/scratch/12/work/") && text.contains("/c/scratch/12/tmp/ (deleted after 30 days)"));
         assert!(text.contains("Never write into /t/topics/12/in/") && text.contains("name them in your reply"));
         assert!(text.contains("14 in all, first 2") && text.contains("- #5 check the build") && text.contains("- #7 send the report"));
@@ -298,10 +298,10 @@ mod tests {
 
     #[test]
     fn the_chat_section_lists_topics_and_says_never_to_route_alone() {
-        let block = TopicBlock { chat_topics: Some(vec![(4, "camille".into(), Some("media".into())), (9, "nier".into(), None)]), ..TopicBlock::default() };
+        let block = TopicBlock { chat_topics: Some(vec![(4, "photos".into(), Some("media".into())), (9, "nier".into(), None)]), ..TopicBlock::default() };
         let text = build(&block, &HandoffState::Missing, &[], true);
         assert!(text.contains("propose-route") && text.contains("never act before the user clicks"));
-        assert!(text.contains("- #4 camille: media") && text.contains("- #9 nier\n"));
+        assert!(text.contains("- #4 photos: media") && text.contains("- #9 nier\n"));
         assert!(!build(&TopicBlock::default(), &HandoffState::Missing, &[], true).contains("free conversation"));
         let empty = build(&TopicBlock { chat_topics: Some(Vec::new()), ..TopicBlock::default() }, &HandoffState::Missing, &[], true);
         assert!(empty.contains("any skill you have") && !["camille", "mephisto", "manga"].iter().any(|n| empty.contains(n)), "the prompt names no personal skill");

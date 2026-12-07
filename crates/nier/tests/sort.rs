@@ -10,7 +10,7 @@ fn row(session: &str, cwd: Option<&str>, state: &str, topic: Option<(i64, i64)>,
 
 async fn fixture() -> common::Env {
     let env = common::env().await;
-    let issues = env.state.config.legacy_issues_dir.clone();
+    let issues = env.state.config.legacy_issues_dir.clone().unwrap();
     for name in ["alpha", "beta", "gamma", "dotfiles"] {
         std::fs::create_dir_all(issues.join(name)).unwrap();
     }
@@ -141,9 +141,9 @@ async fn accepting_applies_kind_thread_move_and_archive_without_by_hand_follow_u
     assert_eq!((s.as_u16(), v["target"].as_str()), (200, Some("widgets")));
     let (_, topics) = env.call("GET", "/api/topics", None).await;
     assert_eq!(topics.as_array().unwrap().iter().find(|t| t["id"] == alpha).unwrap()["name"], "widgets");
-    assert_eq!(topics.as_array().unwrap().iter().find(|t| t["id"] == alpha).unwrap()["folder"], env.state.config.legacy_issues_dir.join("alpha").to_string_lossy().as_ref());
-    assert!(env.state.config.legacy_issues_dir.join("alpha").is_dir());
-    assert!(!env.state.config.legacy_issues_dir.join("widgets").exists());
+    assert_eq!(topics.as_array().unwrap().iter().find(|t| t["id"] == alpha).unwrap()["folder"], env.state.config.legacy_issues_dir.clone().unwrap().join("alpha").to_string_lossy().as_ref());
+    assert!(env.state.config.legacy_issues_dir.clone().unwrap().join("alpha").is_dir());
+    assert!(!env.state.config.legacy_issues_dir.clone().unwrap().join("widgets").exists());
     let (s, _) = env.call("POST", &format!("/api/sort/proposals/{}/accept", id_of("alpha")), None).await;
     assert_eq!(s, 409);
 }

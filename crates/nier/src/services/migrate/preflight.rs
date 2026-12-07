@@ -90,6 +90,7 @@ pub fn same_device(a: &Path, b: &Path) -> Option<bool> {
 
 pub async fn run(state: &AppState, procs: &dyn ProcessLister, own_pid: u32) -> ServiceResult<Vec<Check>> {
     let cfg = &state.config;
+    let legacy = crate::services::migrate::legacy_dir(cfg)?;
     let mut checks = Vec::new();
     let answers = http_answers(&cfg.http_addr).await;
     checks.push(Check::new("service stopped", if answers { format!("something answers on {}", cfg.http_addr) } else { "ok".into() }, !answers));
@@ -104,16 +105,16 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, own_pid: u32) -> S
         c.detail.push_str(&format!("\n  pid {} {} cwd {}", p.pid, p.comm, p.cwd.display()));
     }
     checks.push(c);
-    let busy = processes_in(&all, &cfg.legacy_issues_dir, own_pid);
-    let label = format!("processes in {}", cfg.legacy_issues_dir.display());
+    let busy = processes_in(&all, legacy, own_pid);
+    let label = format!("processes in {}", legacy.display());
     let mut c = Check::new(&label, if busy.is_empty() { "none".into() } else { busy.len().to_string() }, busy.is_empty());
     for p in &busy {
         c.detail.push_str(&format!("\n  pid {} {} cwd {}", p.pid, p.comm, p.cwd.display()));
     }
     checks.push(c);
-    let same = if cfg.legacy_issues_dir.exists() { same_device(&cfg.legacy_issues_dir, &cfg.topics_dir) } else { Some(true) };
+    let same = if legacy.exists() { same_device(legacy, &cfg.topics_dir) } else { Some(true) };
     checks.push(Check::new("same filesystem", match same { Some(true) => "ok", Some(false) => "legacy dir and topics dir are on different filesystems", None => "cannot stat" }, same == Some(true)));
-    let scratch_same = if cfg.legacy_issues_dir.exists() { same_device(&cfg.legacy_issues_dir, &cfg.scratch_dir).zip(same_device(&cfg.topics_dir, &cfg.scratch_dir)).map(|(a, b)| a && b) } else { Some(true) };
+    let scratch_same = if legacy.exists() { same_device(legacy, &cfg.scratch_dir).zip(same_device(&cfg.topics_dir, &cfg.scratch_dir)).map(|(a, b)| a && b) } else { Some(true) };
     checks.push(Check::new("same filesystem (scratch)", match scratch_same { Some(true) => "ok", Some(false) => "the scratch dir and the legacy or topics dir are on different filesystems", None => "cannot stat" }, scratch_same == Some(true)));
     Ok(checks)
 }

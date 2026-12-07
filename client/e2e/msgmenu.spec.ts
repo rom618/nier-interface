@@ -4,7 +4,7 @@ import { sendMessage, start } from "./helpers";
 test.describe("message menu", () => {
   test("UC-msgmenu-1: the dots on a message rewind to before it, after asking first", async ({ page }) => {
     await start(page);
-    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator('.slot[data-topic="camera"]').click();
     await sendMessage(page, "remember A");
     await expect(page.locator(".msg.agent").last()).toContainText("Echo: remember A");
     await sendMessage(page, "remember B");
@@ -22,7 +22,7 @@ test.describe("message menu", () => {
 
   test("UC-msgmenu-2: Rewind to here on an agent answer keeps that answer and asks about the next message", async ({ page }) => {
     await start(page);
-    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator('.slot[data-topic="camera"]').click();
     await sendMessage(page, "remember C");
     await expect(page.locator(".msg.agent").last()).toContainText("Echo: remember C");
     await sendMessage(page, "remember D");
@@ -44,7 +44,7 @@ test.describe("message menu", () => {
 
   test("UC-msgmenu-3: Quote in reply adds the quoted message to the box, keeping the draft", async ({ page }) => {
     await start(page);
-    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator('.slot[data-topic="camera"]').click();
     await sendMessage(page, "line one");
     await expect(page.locator(".msg.agent").last()).toContainText("Echo: line one");
     await page.locator("#msgbox").fill("my draft");
@@ -58,7 +58,7 @@ test.describe("message menu", () => {
 
   test("UC-scroll-1: coming back from Stats keeps the place in the conversation", async ({ page }) => {
     await start(page);
-    await page.locator('.slot[data-topic="camille"]').click();
+    await page.locator('.slot[data-topic="camera"]').click();
     for (let i = 0; i < 8; i++) {
       await sendMessage(page, `filler ${i}\n${"text\n".repeat(6)}`);
       await expect(page.locator(".msg.agent").last()).toContainText(`Echo: filler ${i}`);

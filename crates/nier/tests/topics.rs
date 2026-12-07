@@ -31,7 +31,7 @@ async fn create_list_and_conflict() {
 #[tokio::test]
 async fn parent_topic_adds_a_thread() {
     let env = common::env().await;
-    let (_, area) = env.call("POST", "/api/topics", Some(json!({"name": "kuro", "kind": "area"}))).await;
+    let (_, area) = env.call("POST", "/api/topics", Some(json!({"name": "nas", "kind": "area"}))).await;
     let (s, t) = env.call("POST", "/api/topics", Some(json!({"name": "disk", "kind": "task", "parent_topic": area["id"]}))).await;
     assert_eq!(s, 200);
     assert_eq!(t["threads"].as_array().unwrap().len(), 2);
@@ -46,16 +46,16 @@ async fn parent_topic_adds_a_thread() {
 async fn import_makes_task_topics_once() {
     let env = common::env().await;
     for name in ["alpha", "beta", "_unfiled"] {
-        std::fs::create_dir_all(env.state.config.legacy_issues_dir.join(name)).unwrap();
+        std::fs::create_dir_all(env.state.config.legacy_issues_dir.clone().unwrap().join(name)).unwrap();
     }
-    std::fs::write(env.state.config.legacy_issues_dir.join("loose.txt"), "x").unwrap();
+    std::fs::write(env.state.config.legacy_issues_dir.clone().unwrap().join("loose.txt"), "x").unwrap();
     assert_eq!(nier::services::migrate::import_folders(&env.state).await.unwrap(), 3);
     assert_eq!(nier::services::migrate::import_folders(&env.state).await.unwrap(), 0);
     let (_, list) = env.call("GET", "/api/topics", None).await;
     let list = list.as_array().unwrap();
     assert_eq!(list.len(), 3);
     assert!(list.iter().all(|t| t["kind"] == "task" && t["threads"].as_array().unwrap().len() == 1));
-    assert!(env.state.config.legacy_issues_dir.join("alpha").is_dir());
+    assert!(env.state.config.legacy_issues_dir.clone().unwrap().join("alpha").is_dir());
 }
 
 #[tokio::test]

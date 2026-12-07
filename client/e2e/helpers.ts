@@ -1,6 +1,6 @@
 import { type Page, expect } from "@playwright/test";
 
-export async function start(page: Page, opts: { clearStorage?: boolean; me?: { read_only?: boolean; mirror?: boolean; as_of?: number | null } } = {}) {
+export async function start(page: Page, opts: { clearStorage?: boolean; me?: { read_only?: boolean; mirror?: boolean; as_of?: number | null; host_label?: string | null } } = {}) {
   await page.request.post("/dev/reset");
   if (opts.me) await page.request.post("/dev/me", { data: opts.me });
   if (opts.clearStorage !== false) {
@@ -13,7 +13,7 @@ export async function start(page: Page, opts: { clearStorage?: boolean; me?: { r
   }
   await page.goto("/");
   await expect(page.locator(".slot[data-topic]").first()).toBeVisible();
-  await expect(page.locator("#crumb")).toContainText("roberta");
+  await expect(page.locator("#crumb")).toContainText("rabbit");
   await expect.poll(async () => ((await (await page.request.get("/dev/clients")).json()) as { count: number }).count).toBeGreaterThan(0);
 }
 

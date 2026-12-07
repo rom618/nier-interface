@@ -108,7 +108,7 @@ const scriptLogs = new Map<number, string[]>();
 const undoers = new Map<number, () => void>();
 let db: Db = seed();
 const hooks = { delay: 0, failDelivery: false, hold: false };
-const me = { read_only: false, mirror: false, as_of: null as number | null };
+const me = { read_only: false, mirror: false, as_of: null as number | null, host_label: null as string | null };
 let held: { id: number; text: string; created: number }[] = [];
 let heldId = 1;
 let routeTarget = 0;
@@ -168,7 +168,7 @@ const topicView = (t: FTopic): TopicView => {
 
 const READER_REPOS = [
   { name: "replicant", available: true, kind: "briques" },
-  { name: "overseer", available: true, kind: "docs" },
+  { name: "infra", available: true, kind: "docs" },
 ];
 
 const READER_PAGES: Record<string, Record<string, string>> = {
@@ -179,7 +179,7 @@ const READER_PAGES: Record<string, Record<string, string>> = {
     "adminsys/README.md": "# Administration système\n\nVoir la skill [ssh](skills/ssh/SKILL.md). Un [lien hors du dossier](../../x.md).\n",
     "adminsys/skills/ssh/SKILL.md": "\n# SSH — commandes sur une borne\n\nRetour à [la brique](../../README.md). Mot unique : zanzibar.\n",
   },
-  overseer: {
+  infra: {
     "topics/nier-interface.md": "# Nier interface\n\nSee the [details](nier-interface/design.md) and [CI](ci.md). A [web link](https://example.com/x) and a [file](notes.txt).\n",
     "topics/nier-interface/index.md": "# Nier interface folder\n\nSee [design](design.md).\n",
     "topics/nier-interface/design.md": "# Design\n\nBack to [the topic](../nier-interface.md). Unique needle word: zanzibar.\n",
@@ -225,14 +225,14 @@ const READER_INDEX: Record<string, { repo: string; sections: { id: string; title
       },
     ],
   },
-  overseer: {
-    repo: "overseer",
+  infra: {
+    repo: "infra",
     sections: [
       {
         id: "topics",
         title: "Topics",
         entries: [
-          { path: "topics/nier-interface.md", title: "nier-interface", summary: "Nier, live on mikaela", status: "active", tools: [], children: [{ path: "topics/nier-interface/design.md", title: "Design" }] },
+          { path: "topics/nier-interface.md", title: "nier-interface", summary: "Nier, live on desk", status: "active", tools: [], children: [{ path: "topics/nier-interface/design.md", title: "Design" }] },
           { path: "topics/ci.md", title: "ci", summary: "CI and deploys", status: "dormant", tools: [], children: [] },
         ],
       },
@@ -243,25 +243,25 @@ const READER_INDEX: Record<string, { repo: string; sections: { id: string; title
 function seed(): Db {
   const now = Date.now();
   const topics: FTopic[] = [
-    topic(1, "roberta", "active", [
+    topic(1, "rabbit", "active", [
       thread(1, 1, "backup timer fails at night", "needs-you", "I wrote enable-linger.sh and I need to know whether the Backups page shows last night's run. Both are pinned above the composer."),
       thread(2, 1, "sudoers entry for the deploy user", "needs-you", "I wrote the script. It needs sudo, so I cannot run it myself."),
     ]),
     topic(2, "ciel", "active", [thread(3, 2, "alert noise after cold swaps", "needs-you", "Should a cold swap ever reach Ciel, or only a swap that starts with an empty handoff?")]),
-    topic(3, "General", "active", [thread(4, 3, "a manga volume that will not match", "needs-you", "This looks like camille. Accept to file it there.")], "general"),
+    topic(3, "General", "active", [thread(4, 3, "a manga volume that will not match", "needs-you", "This looks like camera. Accept to file it there.")], "general"),
     topic(4, "jetson", "active", [thread(5, 4, "NVMe mount needs a sudo script", "needs-you", "Everything else is ready. The mount needs sudo.")]),
     topic(5, "nier", "active", [
       thread(6, 5, "stage 0 engine spike", "your-turn", "Tests 1 to 3 pass: paste, transcript follow, one permission answered through the hook. Running 4 now."),
       thread(7, 5, "permission hook waits for an answer", "working", "The hook blocks for up to 10 minutes. Checking what the transcript records while it waits.", 6),
     ]),
     topic(6, "aether", "active", [thread(8, 6, "points ledger per account and month", "working", "Migration adds free resets and unused points to each month row.")]),
-    topic(7, "camille", "active", [thread(9, 7, "manga volume import", "your-turn", "4 volumes added, 1 left unmatched for you to look at.")]),
-    topic(8, "mephisto", "active", [thread(10, 8, "playlist rescan", "idle", "Playlist rescan finished with no changes.")]),
+    topic(7, "camera", "active", [thread(9, 7, "manga volume import", "your-turn", "4 volumes added, 1 left unmatched for you to look at.")]),
+    topic(8, "music", "active", [thread(10, 8, "playlist rescan", "idle", "Playlist rescan finished with no changes.")]),
     topic(9, "dotfiles", "active", [thread(11, 9, "kitty font fallback", "your-turn", "Fallback chain updated and pushed.")]),
-    topic(10, "kuro", "active", [thread(12, 10, "wake-on-lan check", "idle", "Magic packet reaches the machine from the tailnet.")], "task"),
+    topic(10, "kiosk", "active", [thread(12, 10, "wake-on-lan check", "idle", "Magic packet reaches the machine from the tailnet.")], "task"),
     topic(11, "apartment", "paused", [thread(13, 11, "apartment", "paused", "Paused. Nothing more until you come back.")], "task"),
     topic(12, "audit-2026-10-25", "done", [thread(14, 12, "audit-2026-10-25", "done", "Done. 12 of 14 findings fixed, 2 moved to the TODO.")], "task"),
-    topic(13, "disk-usage-mikaela", "archived", [thread(15, 13, "disk-usage-mikaela", "done", "Archived.")], "task"),
+    topic(13, "disk-usage-desk", "archived", [thread(15, 13, "disk-usage-desk", "done", "Archived.")], "task"),
     topic(14, "ciel-jobs", "archived", [thread(16, 14, "ciel-jobs", "done", "Merged into ciel.")], "task"),
     topic(15, "Chat", "active", [thread(17, 15, "Chat", "active", "")], "chat"),
   ];
@@ -271,7 +271,7 @@ function seed(): Db {
   for (const t of topics) t.last_activity = now - (ago[t.id] ?? 1000) * 60000;
   topics.find((t) => t.id === 11)!.started = false;
   topics.find((t) => t.id === 5)!.goal = "A desktop client for talking to agents per topic";
-  topics.find((t) => t.id === 5)!.doc_page = "overseer/topics/nier-interface.md";
+  topics.find((t) => t.id === 5)!.doc_page = "infra/topics/nier-interface.md";
   topics.find((t) => t.id === 5)!.notes = "# Nier\n\n- client first\n- run `nier serve`";
 
   const events: Record<number, RawEvent[]> = {};
@@ -293,8 +293,8 @@ function seed(): Db {
   push(1, "assistant_text", { text: "The service fires at 02:00, while the nightly update still holds the package lock, and the timer has no `Persistent=true`, so a missed run is skipped instead of caught up. All three failures line up with the update window." }, "assistant", t0 + 2000);
   push(1, "button", { verb: "decided", text: "Decided: backup runs after updates, with Persistent=true", data: null, blocking: false }, "assistant", t0 + 2500);
   push(1, "assistant_text", { text: "I changed the unit in the repo and checked that it parses. I wrote enable-linger.sh and I need to know whether the Backups page shows last night's run. Both are pinned above the composer." }, "assistant", t0 + 3000);
-  push(1, "assistant_text", { text: "Pushed 4e1c9a2 to roberta: backup.timer, backup.service, parsed OK." }, "assistant", t0 + 3500);
-  push(1, "user_text", { text: "While you are in there: the iPhone backup to roberta has not run since Tuesday." }, "user", t0 + 4000);
+  push(1, "assistant_text", { text: "Pushed 4e1c9a2 to rabbit: backup.timer, backup.service, parsed OK." }, "assistant", t0 + 3500);
+  push(1, "user_text", { text: "While you are in there: the iPhone backup to rabbit has not run since Tuesday." }, "user", t0 + 4000);
   push(1, "assistant_text", { text: "That is a separate job. It is pushed from a phone shortcut, not by this timer. Its last success was Tuesday 21:40." }, "assistant", t0 + 5000);
 
   for (const t of topics) {
@@ -319,7 +319,7 @@ function seed(): Db {
   const mk = (i: Partial<Item> & Pick<Item, "id" | "kind" | "text" | "short" | "topic_id" | "thread_id">, since: number): Item => ({ blocking: false, created: m(since), state: "open", choices: [], allow_other: false, sudo: false, topic_closed: false, selected: null, ...defaults(i.kind), ...i });
   const items: Item[] = [
     mk({ id: 12, kind: "question", text: "When should the backup run?", choices: [{ id: "a", label: "04:30, after updates" }, { id: "b", label: "02:00, as before" }, { id: "c", label: "06:00" }], short: "backup time", topic_id: 1, thread_id: 1, blocking: true }, 15),
-    mk({ id: 13, kind: "permission", text: "Restart the timer on roberta so the new schedule loads.", cmd: "ssh roberta systemctl --user daemon-reload && \\\nssh roberta systemctl --user restart backup.timer", short: "restart the timer on roberta", topic_id: 1, thread_id: 1, blocking: true }, 12),
+    mk({ id: 13, kind: "permission", text: "Restart the timer on rabbit so the new schedule loads.", cmd: "ssh rabbit systemctl --user daemon-reload && \\\nssh rabbit systemctl --user restart backup.timer", short: "restart the timer on rabbit", topic_id: 1, thread_id: 1, blocking: true }, 12),
     mk({ id: 1, kind: "script", text: "", name: "enable-linger.sh", what: "keeps user timers alive when nobody is logged in", sudo: true, body: '#!/bin/bash\nset -e\nloginctl enable-linger "$USER"\nsystemctl --user daemon-reload\nsystemctl --user enable --now backup.timer\nsystemctl --user list-timers backup.timer', short: "enable-linger.sh", topic_id: 1, thread_id: 1, blocking: true }, 12),
     mk({ id: 2, kind: "check", text: "Open the Backups page: does last night's run show as successful?", short: "last night's run shows as successful", topic_id: 1, thread_id: 1, blocking: true }, 7),
     mk({ id: 3, kind: "decision", text: "Keep the 02:00 attempt as a fallback if 04:30 fails?", short: "02:00 stays as a fallback", topic_id: 1, thread_id: 1 }, 45),
@@ -337,14 +337,14 @@ function seed(): Db {
     mk({ id: 17, kind: "later", text: "Check the kitty config on the laptop", short: "checked kitty on the laptop", topic_id: 9, thread_id: 11 }, 2000),
     mk({ id: 18, kind: "later", text: "Prune old shell history", short: "pruned shell history", topic_id: 9, thread_id: 11 }, 30),
     mk({ id: 20, kind: "script", text: "", name: "refresh-index.sh", what: "rebuilds the playlist index", sudo: false, body: "#!/bin/bash\nset -e\nrescan --all", short: "refresh-index.sh", topic_id: 8, thread_id: 10 }, 9),
-    mk({ id: 19, kind: "permission", text: "Restart ciel-gate so the new cold-swap rule loads.", cmd: "ssh kuro systemctl restart ciel-gate", short: "restart ciel-gate", topic_id: 2, thread_id: 3, blocking: true }, 22),
+    mk({ id: 19, kind: "permission", text: "Restart ciel-gate so the new cold-swap rule loads.", cmd: "ssh kiosk systemctl restart ciel-gate", short: "restart ciel-gate", topic_id: 2, thread_id: 3, blocking: true }, 22),
   ];
   scriptLogs.set(1, LOG_LINGER);
   scriptLogs.set(20, ["+ rescan --all", "scanned 412 files", "exit 0"]);
   scriptLogs.set(5, ["+ mkdir -p /mnt/nvme", "+ mount /dev/nvme0n1p1 /mnt/nvme", "mount: /mnt/nvme: wrong fs type, bad option, bad superblock", "dmesg: EXT4-fs (nvme0n1p1): bad magic number in super-block", "exit 1"]);
 
   const later4 = items.find((i) => i.id === 4)!;
-  later4.source = { file: "topics/roberta.md", line: 12 };
+  later4.source = { file: "topics/rabbit.md", line: 12 };
   items.push(mk({ id: 21, kind: "check", text: "Open the Backups page on the phone", short: "checked the Backups page", topic_id: 1, thread_id: 1 }, 100));
 
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64");
@@ -415,15 +415,15 @@ function seed(): Db {
     history,
     transcripts,
     proposals: [
-      { id: 1, run_id: 1, topic_id: 10, topic: "kuro", action: "area", reason: "Recurring machine, many sessions over weeks", state: "pending", created: now },
-      { id: 2, run_id: 1, topic_id: 8, topic: "mephisto", action: "area", reason: "Ongoing music app work", state: "pending", created: now },
-      { id: 3, run_id: 1, topic_id: 13, topic: "disk-usage-mikaela", action: "archive", reason: "Done in October, nothing since", state: "pending", created: now },
+      { id: 1, run_id: 1, topic_id: 10, topic: "kiosk", action: "area", reason: "Recurring machine, many sessions over weeks", state: "pending", created: now },
+      { id: 2, run_id: 1, topic_id: 8, topic: "music", action: "area", reason: "Ongoing music app work", state: "pending", created: now },
+      { id: 3, run_id: 1, topic_id: 13, topic: "disk-usage-desk", action: "archive", reason: "Done in October, nothing since", state: "pending", created: now },
       { id: 4, run_id: 1, topic_id: 14, topic: "ciel-jobs", action: "merge_into", target: "ciel", reason: "Same repo, same conversation", state: "pending", created: now },
       { id: 5, run_id: 1, topic_id: 12, topic: "audit-2026-10-25", action: "rename", target: "audit-october", reason: "Date in the name hides what it is", state: "pending", created: now },
-      { id: 6, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "~/Playground/nier-interface", transcript_ids: "[31,32,33]", action: "attach_session", target: "nier", reason: "Same repo as the nier topic", state: "pending", created: now },
+      { id: 6, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "~/code/nier-interface", transcript_ids: "[31,32,33]", action: "attach_session", target: "nier", reason: "Same repo as the nier topic", state: "pending", created: now },
       { id: 7, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "scratch", transcript_ids: null, action: "cull", reason: "One-off questions, nothing kept", state: "pending", created: now },
-      { id: 8, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "~/Playground/newapp", transcript_ids: "[41,42]", action: "new_topic", target: "newapp", reason: "A new project with two sessions", state: "pending", created: now },
-      { id: 9, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "~/Playground/newapp-docs", transcript_ids: "[51]", action: "attach_session", target: "newapp", reason: "Docs of the new project", state: "pending", created: now },
+      { id: 8, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "~/code/newapp", transcript_ids: "[41,42]", action: "new_topic", target: "newapp", reason: "A new project with two sessions", state: "pending", created: now },
+      { id: 9, run_id: 2, topic_id: null, topic: "", subject: "session_group", group_key: "~/code/newapp-docs", transcript_ids: "[51]", action: "attach_session", target: "newapp", reason: "Docs of the new project", state: "pending", created: now },
     ],
     usage: [
       { name: "Rom", rows: [{ l: "5h", p: 62, r: "2h 10m" }, { l: "7d", p: 41, r: "4d 13h" }, { l: "month", p: 102, r: "4d 13h" }] },
@@ -433,14 +433,14 @@ function seed(): Db {
       {
         key: "rom", label: "Rom", days: 30, counter: 56, outside: 14.6, outside_other: 3.2, week_start_ms: now - 3 * 86_400_000, week_reset_ms: now + 4 * 86_400_000, month_used: 210, bonus: 28.57, unused: 22, price_eur: 21.6, month_label: "November 2026", month_end_ms: now + 4 * 86_400_000,
         topics: [
-          { name: "roberta", points: 9.8, models: [30, 62, 8], warm_points: 0.9 },
+          { name: "rabbit", points: 9.8, models: [30, 62, 8], warm_points: 0.9 },
           { name: "nier", points: 8.6, models: [55, 40, 5], warm_points: 1.4 },
           { name: "ciel", points: 6.4, models: [20, 70, 10], warm_points: 0.5 },
           { name: "aether", points: 5.9, models: [35, 60, 5], warm_points: 0.6 },
-          { name: "camille", points: 3.7, models: [10, 80, 10], warm_points: 0.3 },
-          { name: "kuro", points: 2.6, models: [0, 75, 25], warm_points: 0.2 },
+          { name: "camera", points: 3.7, models: [10, 80, 10], warm_points: 0.3 },
+          { name: "kiosk", points: 2.6, models: [0, 75, 25], warm_points: 0.2 },
           { name: "dotfiles", points: 1.9, models: [0, 85, 15], warm_points: 0.1 },
-          { name: "mephisto", points: 1.2, models: [0, 70, 30], warm_points: 0.1 },
+          { name: "music", points: 1.2, models: [0, 70, 30], warm_points: 0.1 },
           { name: "jetson", points: 0.7, models: [0, 90, 10], warm_points: 0.0 },
           { name: "audit-2026-10-25", points: 0.4, models: [40, 55, 5], warm_points: 0.0 },
         ],
@@ -449,7 +449,7 @@ function seed(): Db {
         key: "work", label: "Rom Ciel", days: 30, counter: 19, outside: 6.1, outside_other: 0, week_start_ms: now - 2 * 86_400_000, week_reset_ms: now + 5 * 86_400_000, month_used: 19, bonus: 0, unused: 48.57, price_eur: 21.6, month_label: "November 2026", month_end_ms: now + 4 * 86_400_000,
         topics: [
           { name: "aether", points: 4.1, models: [30, 65, 5], warm_points: 0.3 },
-          { name: "kuro", points: 3.5, models: [0, 70, 30], warm_points: 0.2 },
+          { name: "kiosk", points: 3.5, models: [0, 70, 30], warm_points: 0.2 },
           { name: "nier", points: 2.6, models: [50, 45, 5], warm_points: 0.4 },
           { name: "ciel", points: 2.2, models: [15, 75, 10], warm_points: 0.1 },
         ],
@@ -853,7 +853,7 @@ const FAKE_NIER_COMMANDS: [string, string, boolean][] = [
 ];
 const FAKE_SKILLS: [string, string][] = [
   ["ciel", "Review and close Ciel issues"],
-  ["camille", "Clean up the media library"],
+  ["camera", "Clean up the media library"],
   ["config", "Change device config"],
 ];
 const FAKE_BLOCKED = ["memory", "settings", "hooks", "mcp", "login", "doctor"];
@@ -878,7 +878,7 @@ function reply(threadId: number, text: string, shell: boolean) {
 
 function simulate(kind?: string) {
   const sims = [
-    { topic: 10, thread: 12, kind: "check" as const, text: "Does the tailnet ping reach kuro from the phone?", short: "tailnet ping reaches kuro", blocking: true },
+    { topic: 10, thread: 12, kind: "check" as const, text: "Does the tailnet ping reach kiosk from the phone?", short: "tailnet ping reaches kiosk", blocking: true },
     { topic: 1, thread: 1, kind: "later" as const, text: "Delete the old backup.service.bak when the new run passes", short: "deleted backup.service.bak", blocking: false },
     { topic: 6, thread: 8, kind: "decision" as const, text: "Should free resets count as bonus points?", short: "free resets count as bonus", blocking: false },
   ];
@@ -954,7 +954,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       hooks.delay = 0;
       hooks.failDelivery = false;
       hooks.hold = false;
-      Object.assign(me, { read_only: false, mirror: false, as_of: null });
+      Object.assign(me, { read_only: false, mirror: false, as_of: null, host_label: null });
       held = [];
       heldId = 1;
       failing.clear();
@@ -979,7 +979,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (path === "/dev/route") {
       const chat = db.topics.find((t) => t.kind === "chat");
       if (!chat) return json(res, 409, { error: "open Chat first" });
-      const to = db.topics.find((t) => t.name === String(b.topic ?? "camille"));
+      const to = db.topics.find((t) => t.name === String(b.topic ?? "camera"));
       if (!to) return json(res, 404, { error: "no topic" });
       routeTarget = to.id;
       const item: Item = {

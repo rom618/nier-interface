@@ -379,10 +379,10 @@ mod tests {
 
     #[test]
     fn doc_page_rules() {
-        let repos = vec![std::path::PathBuf::from("/opt/overseer"), std::path::PathBuf::from("/home/x/9s")];
-        assert!(valid_doc_page("9s/topics/nier-interface.md", &repos));
-        assert!(valid_doc_page("overseer/topics/a/index.md", &repos));
-        for bad in ["9s/topics/a.txt", "other/topics/a.md", "9s/notes/a.md", "9s/topics/../a.md", "9s/topics/.md/", "9s/topics", "topics/a.md", ""] {
+        let repos = vec![std::path::PathBuf::from("/opt/infra"), std::path::PathBuf::from("/home/x/notes")];
+        assert!(valid_doc_page("notes/topics/nier-interface.md", &repos));
+        assert!(valid_doc_page("infra/topics/a/index.md", &repos));
+        for bad in ["notes/topics/a.txt", "other/topics/a.md", "notes/notes/a.md", "notes/topics/../a.md", "notes/topics/.md/", "notes/topics", "topics/a.md", ""] {
             assert!(!valid_doc_page(bad, &repos), "{bad}");
         }
     }

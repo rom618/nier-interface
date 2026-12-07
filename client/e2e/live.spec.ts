@@ -42,9 +42,9 @@ test.describe("live agent", () => {
 
   test("UC-read-1: a read conversation stays read after a reload, a new reply elsewhere marks it again", async ({ page }) => {
     await start(page);
-    const slot = page.locator(".slot[data-topic='camille']");
+    const slot = page.locator(".slot[data-topic='camera']");
     await expect(slot).toHaveAttribute("aria-label", /your turn/);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await openTopic(page, "aether");
     await expect(slot).not.toHaveAttribute("aria-label", /your turn/);
     await page.reload();
@@ -52,7 +52,7 @@ test.describe("live agent", () => {
     await expect(slot).toHaveAttribute("aria-label", /idle/);
     await post(page, "/dev/reply", { thread_id: 9 });
     await expect(slot).toHaveAttribute("aria-label", /your turn/);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await post(page, "/dev/reply", { thread_id: 9 });
     await openTopic(page, "aether");
     await expect(slot).toHaveAttribute("aria-label", /idle/);
@@ -61,12 +61,12 @@ test.describe("live agent", () => {
   test("a new blocking item in another topic reaches the rail and the slot mark", async ({ page }) => {
     await start(page);
     await post(page, "/dev/simulate", { kind: "other" });
-    await expect(page.locator(".slot[data-topic='kuro'] .dot")).toBeVisible();
+    await expect(page.locator(".slot[data-topic='kiosk'] .dot")).toBeVisible();
   });
 
   test("a non-sudo script runs from the rail and closes with its log, a sudo one says why not", async ({ page, isMobile }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await page.locator(isMobile ? "#needChip" : "#todoBtn").click();
     const row = page.locator('#rb .ri[data-id="20"]');
     await row.locator(".rr").click();
@@ -85,7 +85,7 @@ test.describe("live agent", () => {
       await route.fulfill({ response: res, json: list.map((i) => (i.id === 5 ? { ...i, body: "" } : i)) });
     });
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await page.locator(isMobile ? "#needChip" : "#todoBtn").click();
     const withText = page.locator('#rb .ri[data-id="20"]');
     await withText.locator(".rr").click();
@@ -100,7 +100,7 @@ test.describe("live agent", () => {
 
   test("UC-todo-script-dismiss: Not now on a script card removes it without running it", async ({ page, isMobile }) => {
     await start(page);
-    await openTopic(page, "camille");
+    await openTopic(page, "camera");
     await page.locator(isMobile ? "#needChip" : "#todoBtn").click();
     const row = page.locator('#rb .ri[data-id="20"]');
     await row.locator(".rr").click();

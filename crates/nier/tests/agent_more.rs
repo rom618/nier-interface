@@ -253,7 +253,7 @@ async fn folders_info_goal_and_needs_you_through_agent_routes() {
     let (_, t) = fx.call(&key, "POST", "/api/agent/topics", Some(json!({"name": "fresh", "kind": "task", "goal": "do the thing"}))).await;
     assert_eq!(t["topic"]["goal"], "do the thing");
     let id = t["topic"]["id"].as_i64().unwrap();
-    let (s, v) = fx.call(&key, "POST", &format!("/api/agent/topics/{id}/info"), Some(json!({"notes": "long notes", "doc_page": "9s/topics/fresh.md"}))).await;
+    let (s, v) = fx.call(&key, "POST", &format!("/api/agent/topics/{id}/info"), Some(json!({"notes": "long notes", "doc_page": "notes/topics/fresh.md"}))).await;
     assert_eq!(s, 400, "{v}");
     let (s, v) = fx.call(&key, "POST", &format!("/api/agent/topics/fresh/info"), Some(json!({"notes": "long notes"}))).await;
     assert_eq!((s, v["changed"].as_bool(), v["topic"]["notes"].as_str()), (200, Some(true), Some("long notes")));

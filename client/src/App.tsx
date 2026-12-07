@@ -36,6 +36,7 @@ export function App() {
   const alt = useStore((s) => s.alt);
   const mirror = useStore((s) => s.mirror);
   const asOf = useStore((s) => s.asOf);
+  const hostLabel = useStore((s) => s.hostLabel);
   const mobile = useMobile();
 
   useEffect(() => {
@@ -69,7 +70,7 @@ export function App() {
       )}
       {mirror && (
         <div className="sysline" role="status" id="mirrorBanner">
-          {mirrorLine(asOf)}
+          {mirrorLine(asOf, hostLabel)}
         </div>
       )}
       <main>

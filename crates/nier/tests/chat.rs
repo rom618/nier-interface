@@ -59,11 +59,11 @@ async fn chat_topic_is_made_once_and_never_gets_a_slot() {
 #[tokio::test]
 async fn chat_worker_knows_the_active_topics_and_the_routing_rule() {
     let env = common::env().await;
-    env.new_thread("camille").await;
+    env.new_thread("photos").await;
     let (_, thread) = chat(&env).await;
     warm(&env, thread).await;
     let boot = env.engine.spec(&env.engine.names()[0]).unwrap().bootstrap.unwrap();
-    assert!(boot.contains("propose-route") && boot.contains("camille"), "{boot}");
+    assert!(boot.contains("propose-route") && boot.contains("photos"), "{boot}");
     assert!(!boot.contains("#1 Chat"));
     assert!(boot.contains("do it here with that skill and send no route card") && boot.contains("try the skill first"), "{boot}");
     assert!(boot.contains("cleared after an hour of quiet") && boot.contains("history_search"), "{boot}");
@@ -117,18 +117,18 @@ async fn send_creates_a_new_topic_and_delivers_the_text() {
 #[tokio::test]
 async fn nothing_reaches_an_existing_topic_before_the_click() {
     let env = common::env().await;
-    let target = env.new_thread("camille").await;
+    let target = env.new_thread("photos").await;
     let (_, thread) = chat(&env).await;
     warm(&env, thread).await;
     let (_, topics) = env.call("GET", "/api/topics", None).await;
-    let camille = topics.as_array().unwrap().iter().find(|t| t["name"] == "camille").unwrap()["id"].as_i64().unwrap();
-    let out = press(&env, thread, json!({"topic_id": camille, "text": "add the volume"})).await.unwrap();
+    let photos = topics.as_array().unwrap().iter().find(|t| t["name"] == "photos").unwrap()["id"].as_i64().unwrap();
+    let out = press(&env, thread, json!({"topic_id": photos, "text": "add the volume"})).await.unwrap();
     let item = out["item_id"].as_i64().unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert!(env.events(target).await.is_empty());
     assert_eq!(env.engine.names().len(), 1);
     let card = items(&env).await.into_iter().find(|i| i["id"] == item).unwrap();
-    assert_eq!(card["choices"][0]["label"], "Send to camille");
+    assert_eq!(card["choices"][0]["label"], "Send to photos");
     let (s, v) = env.call("POST", &format!("/api/items/{item}/answer"), Some(json!({"choice": "send"}))).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["result"]["created"], false);
@@ -157,12 +157,12 @@ async fn dismiss_sends_nothing() {
 async fn a_route_card_names_a_similar_topic_and_can_go_there_edited_or_elsewhere() {
     let env = common::env().await;
     let aether_thread = env.new_thread("aether-jekyll").await;
-    let camille_thread = env.new_thread("camille").await;
+    let photos_thread = env.new_thread("photos").await;
     let (chat_topic, thread) = chat(&env).await;
     warm(&env, thread).await;
     let (_, topics) = env.call("GET", "/api/topics", None).await;
     let id_of = |name: &str| topics.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap()["id"].as_i64().unwrap();
-    let (aether, camille) = (id_of("aether-jekyll"), id_of("camille"));
+    let (aether, photos) = (id_of("aether-jekyll"), id_of("photos"));
 
     let out = press(&env, thread, json!({"new_topic": "aether-jekyl", "text": "fix the footer"})).await.unwrap();
     let item = out["item_id"].as_i64().unwrap();
@@ -188,25 +188,25 @@ async fn a_route_card_names_a_similar_topic_and_can_go_there_edited_or_elsewhere
     assert_eq!(s, 400, "Chat is not a route target");
     let (s, _) = env.call("POST", &answer, Some(json!({"choice": "send", "topic_id": 9999}))).await;
     assert_eq!(s, 409);
-    let (s, v) = env.call("POST", &answer, Some(json!({"choice": "send", "topic_id": camille}))).await;
-    assert_eq!((s.as_u16(), v["result"]["name"].as_str()), (200, Some("camille")), "{v}");
-    env.wait_events(camille_thread, 2).await;
-    assert_eq!(env.events(camille_thread).await.iter().find(|e| e["kind"] == "user_text").unwrap()["body"]["text"], "plant the tomatoes");
+    let (s, v) = env.call("POST", &answer, Some(json!({"choice": "send", "topic_id": photos}))).await;
+    assert_eq!((s.as_u16(), v["result"]["name"].as_str()), (200, Some("photos")), "{v}");
+    env.wait_events(photos_thread, 2).await;
+    assert_eq!(env.events(photos_thread).await.iter().find(|e| e["kind"] == "user_text").unwrap()["body"]["text"], "plant the tomatoes");
 }
 
 #[tokio::test]
 async fn a_proposed_topic_names_a_similar_active_topic() {
     let env = common::env().await;
-    let thread = env.new_thread("roberta").await;
+    let thread = env.new_thread("homeserver").await;
     let (_, topics) = env.call("GET", "/api/topics", None).await;
-    let roberta = topics[0]["id"].as_i64().unwrap();
-    nier::services::topics::set_info(&env.state, roberta, nier::services::topics::InfoPatch { goal: Some("nightly restic backup of the server".into()), ..Default::default() }).await.unwrap();
+    let homeserver = topics[0]["id"].as_i64().unwrap();
+    nier::services::topics::set_info(&env.state, homeserver, nier::services::topics::InfoPatch { goal: Some("nightly restic backup of the server".into()), ..Default::default() }).await.unwrap();
     warm(&env, thread).await;
     let worker = workers_q::live_for_thread(&env.state.pool, thread).await.unwrap().unwrap();
     let out = buttons::press(&env.state, &worker, "propose-topic", "The restic backup deserves its own topic", Some(json!({"name": "restic-nightly"}))).await.unwrap();
     let item = out["item_id"].as_i64().unwrap();
     let card = items(&env).await.into_iter().find(|i| i["id"] == item).unwrap();
-    assert_eq!(card["similar"], json!({"topic_id": roberta, "name": "roberta"}));
+    assert_eq!(card["similar"], json!({"topic_id": homeserver, "name": "homeserver"}));
     let out = buttons::press(&env.state, &worker, "propose-topic", "A place for the garden", Some(json!({"name": "garden"}))).await.unwrap();
     let card = items(&env).await.into_iter().find(|i| i["id"] == out["item_id"]).unwrap();
     assert!(card["similar"].is_null(), "{card}");
