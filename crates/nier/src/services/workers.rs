@@ -236,8 +236,13 @@ async fn tail_for(state: &AppState, thread_id: i64, after_seq: Option<i64>) -> S
     Ok((items, live_rows))
 }
 
+async fn set_dead(state: &AppState, worker_id: i64) -> ServiceResult<()> {
+    q::set_state(&state.pool, worker_id, "dead").await?;
+    crate::services::agent_keys::revoke_for_worker(&state.pool, worker_id).await
+}
+
 async fn mark_dead(state: &AppState, r: &Running) {
-    if let Err(e) = q::set_state(&state.pool, r.worker_id, "dead").await {
+    if let Err(e) = set_dead(state, r.worker_id).await {
         tracing::error!(error = %e, "worker state write failed");
     }
     state.workers.remove(r);
@@ -276,7 +281,7 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
             bugs::report(state, BugKind::TwoWorkersOneThread, None, &format!("worker row {} alive but not tracked", row.id)).await;
             return Err(ServiceError::Conflict("a worker for this thread is not tracked".into()));
         }
-        q::set_state(&state.pool, row.id, "dead").await?;
+        set_dead(state, row.id).await?;
     }
     start_worker(state, &thread, None).await
 }
@@ -359,13 +364,14 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
     let scratch = areas.scratch;
     let name = if topic.engine == "pi" { format!("{}{worker_id}", crate::engine::multi::PI_PREFIX) } else { format!("nier-{worker_id}") };
     let spec_had_bootstrap = text.is_some();
+    let agent_key = crate::services::agent_keys::create_for_worker(&state.pool, worker_id).await?;
     let spec = WorkerSpec {
         name: name.clone(),
         cwd: folder,
         model: topic.model.clone().unwrap_or_else(|| state.config.default_model.clone()),
         effort: topic.effort.clone().or_else(|| Some(state.config.default_effort.clone())).filter(|e| !e.is_empty()),
         perm_mode: crate::services::topic_ops::claude_mode(&topic.perm_mode).to_string(),
-        env: vec![("NIER_WORKER_TOKEN".into(), token)],
+        env: vec![("NIER_WORKER_TOKEN".into(), token), ("NIER_AGENT_KEY".into(), agent_key)],
         settings_dir: state.config.workers_dir.join(worker_id.to_string()),
         bootstrap: text,
         extra_dirs: vec![scratch],
@@ -376,7 +382,7 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
     let handle = match state.engine.start(spec).await {
         Ok(h) => h,
         Err(e) => {
-            q::set_state(&state.pool, worker_id, "dead").await?;
+            set_dead(state, worker_id).await?;
             if matches!(e, EngineError::StartBlocked) {
                 bugs::report(state, BugKind::WorkerStartBlocked, None, &format!("worker {worker_id} of thread {} wrote no transcript (trust dialog?)", thread.id)).await;
             }
@@ -1203,6 +1209,9 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
         }
     }
     crate::services::held::sweep(state, now).await;
+    if let Err(e) = crate::services::agent_keys::revoke_orphan_worker_keys(&state.pool).await {
+        tracing::warn!(error = %e, "worker keys without a live worker were not revoked");
+    }
     let live = q::all_live(&state.pool).await.unwrap_or_default();
     for name in state.engine.live_names().await {
         if !live.iter().any(|w| w.tmux_name == name) && !state.workers.is_side(&name) {
@@ -1249,7 +1258,7 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
             let mid_turn = matches!(events_q::last_event_kind(&state.pool, row.thread_id).await?.as_deref(), Some("user_text" | "tool_call" | "tool_result"));
             let cause = if alive { "its topic no longer exists" } else { "its tmux session was gone when nier restarted" };
             let context = if mid_turn { Some(died_context(state, row.id, cause).await) } else { None };
-            q::set_state(&state.pool, row.id, "dead").await?;
+            set_dead(state, row.id).await?;
             if let Some(context) = context {
                 bugs::report_with(state, BugKind::WorkerDied, None, &format!("worker {} was mid-turn when nier restarted and is gone", row.id), context).await;
             }

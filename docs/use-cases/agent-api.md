@@ -41,7 +41,14 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
 - UC-agent-7 CLI keys. Trigger: `nier agent-key create <name> --scope read|write`. Result: a
   0600 file at `~/.config/nier/agent-key` (or `--file`), the path printed, never the key; an
   existing file is refused without `--force`; the database holds only the hash; `list` and
-  `revoke` work.
+  `revoke` work; a name starting `worker-` is refused (400).
+- UC-agent-9 Own key per worker. Trigger: Nier starts a worker. Result: a write key named
+  `worker-<worker id>` is made and given to the worker only, as `NIER_AGENT_KEY` in its env; the
+  `nier` skill's client sends it before reading any key file, so a worker never needs the user's
+  key file (its settings deny reading it). Writes made with it are logged under `worker-<id>` and
+  undoable like any agent write. The key is revoked when the worker is marked dead (stop, swap,
+  death, failed start, restart of Nier with the tmux session gone); the periodic sweep revokes any
+  `worker-*` key without a live worker.
 - UC-agent-8 removed (rom, 2026-12-01): no topic is private inside a user's Nier, the user
   account is the boundary, so the agent folder routes have no private-topic 403.
 - UC-agent-9 (client, e2e) The Stats screen shows agent writes; Undo on one reverts it. Covered

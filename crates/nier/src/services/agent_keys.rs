@@ -22,7 +22,33 @@ pub fn valid_key_name(name: &str) -> ServiceResult<()> {
     if ok { Ok(()) } else { Err(ServiceError::BadRequest("key name must be 1 to 60 characters of letters, digits, - or _".into())) }
 }
 
+pub const WORKER_PREFIX: &str = "worker-";
+
+pub fn worker_key_name(worker_id: i64) -> String {
+    format!("{WORKER_PREFIX}{worker_id}")
+}
+
 pub async fn create(pool: &Pool, name: &str, scope: &str) -> ServiceResult<String> {
+    if name.starts_with(WORKER_PREFIX) {
+        return Err(ServiceError::BadRequest(format!("key names starting with {WORKER_PREFIX} are Nier's own worker keys")));
+    }
+    insert(pool, name, scope).await
+}
+
+pub async fn create_for_worker(pool: &Pool, worker_id: i64) -> ServiceResult<String> {
+    insert(pool, &worker_key_name(worker_id), "write").await
+}
+
+pub async fn revoke_for_worker(pool: &Pool, worker_id: i64) -> ServiceResult<()> {
+    q::revoke_key(pool, &worker_key_name(worker_id), now_ms()).await?;
+    Ok(())
+}
+
+pub async fn revoke_orphan_worker_keys(pool: &Pool) -> ServiceResult<u64> {
+    Ok(q::revoke_worker_keys_without_live_worker(pool, now_ms()).await?)
+}
+
+async fn insert(pool: &Pool, name: &str, scope: &str) -> ServiceResult<String> {
     valid_key_name(name)?;
     if !SCOPES.contains(&scope) {
         return Err(ServiceError::BadRequest(format!("scope must be one of {}", SCOPES.join(", "))));
@@ -83,5 +109,6 @@ mod tests {
         assert!(verify(&pool, &token).await.unwrap().is_none());
         assert!(revoke(&pool, "t").await.is_err());
         create(&pool, "t", "write").await.unwrap();
+        assert!(create(&pool, "worker-3", "write").await.is_err());
     }
 }

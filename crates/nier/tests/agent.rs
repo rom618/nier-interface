@@ -383,3 +383,47 @@ async fn non_destructive_writes_accept_dry_run_and_change_nothing_when_true() {
     let n = writes(&env).await.len();
     assert_eq!(n, 2);
 }
+
+#[tokio::test]
+async fn each_worker_gets_its_own_write_key_whose_writes_are_logged_and_which_dies_with_it() {
+    let env = common::env().await;
+    let t = env.new_thread("alpha").await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    assert_eq!(s, 200);
+    env.wait_sent("nier-1", 1).await;
+    let spec = env.engine.spec("nier-1").unwrap();
+    let key = spec.env.iter().find(|(k, _)| k == "NIER_AGENT_KEY").map(|(_, v)| v.clone()).expect("NIER_AGENT_KEY in the worker env");
+    let a = env.call("GET", "/api/topics", None).await.1[0]["id"].as_i64().unwrap();
+    let (s, v) = call(&env, &key, "POST", &format!("/api/agent/topics/{a}/rename"), Some(json!({"name": "renamed", "dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    let applied = v["id"].as_i64().unwrap();
+    assert_eq!(writes(&env).await[0]["key_name"], "worker-1");
+    let (_, applied_list) = call(&env, &key, "GET", "/api/agent/sort/applied", None).await;
+    assert_eq!(applied_list[0]["actor"], "agent:worker-1");
+    let (s, _) = call(&env, &key, "POST", &format!("/api/agent/undo/{applied}"), Some(json!({"dry_run": false}))).await;
+    assert_eq!(s, 200);
+    env.engine.die("nier-1");
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms()).await;
+    let (s, _) = call(&env, &key, "GET", "/api/agent/topics", None).await;
+    assert_eq!(s, 401);
+    assert!(agent_keys::list(&env.state.pool).await.unwrap().iter().all(|k| k.revoked.is_some()));
+}
+
+#[tokio::test]
+async fn the_sweep_revokes_a_worker_key_whose_worker_is_no_longer_live() {
+    let env = common::env().await;
+    let t = env.new_thread("alpha").await;
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_sent("nier-1", 1).await;
+    let key = env.engine.spec("nier-1").unwrap().env.into_iter().find(|(k, _)| k == "NIER_AGENT_KEY").unwrap().1;
+    let orphan = sqlx::query("INSERT INTO agent_keys (name, hash, scope, created) VALUES ('worker-99', 'h', 'write', 1)").execute(&env.state.pool).await.unwrap().last_insert_rowid();
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms()).await;
+    let (s, _) = call(&env, &key, "GET", "/api/agent/topics", None).await;
+    assert_eq!(s, 200, "the live worker keeps its key");
+    let revoked: Option<i64> = sqlx::query_scalar("SELECT revoked FROM agent_keys WHERE id = ?").bind(orphan).fetch_one(&env.state.pool).await.unwrap();
+    assert!(revoked.is_some());
+    workers_q::set_state(&env.state.pool, 1, "dead").await.unwrap();
+    nier::services::workers::sweep_once(&env.state, nier::db::now_ms()).await;
+    let (s, _) = call(&env, &key, "GET", "/api/agent/topics", None).await;
+    assert_eq!(s, 401);
+}

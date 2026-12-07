@@ -17,7 +17,7 @@ k=v sends v as text; k:=v sends v as JSON (numbers, true/false, lists: ids:=[3,4
 options: --key-file FILE   --json   --apply
 non-GET calls send dry_run true unless --apply (then false)
 PATH is /api/agent/... or relative to it (/entries)
-env: <APP>_URL, <APP>_KEY_FILE (app upper-cased, - to _)"""
+env: <APP>_URL, <APP>_AGENT_KEY (the key itself, used before any key file), <APP>_KEY_FILE (app upper-cased, - to _)"""
 
 
 def die(msg, code=1):
@@ -32,6 +32,9 @@ def load_app(name, key_file):
         die("unknown app %r, known: %s" % (name, ", ".join(sorted(apps))), 2)
     env = name.upper().replace("-", "_")
     url = os.environ.get(env + "_URL") or apps[name]["url"]
+    key = "" if key_file else os.environ.get(env + "_AGENT_KEY", "").strip()
+    if key:
+        return url.rstrip("/"), key
     key_path = key_file or os.environ.get(env + "_KEY_FILE") or apps[name]["key"]
     key_path = os.path.expanduser(key_path)
     try:

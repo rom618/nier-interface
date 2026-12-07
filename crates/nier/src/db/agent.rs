@@ -76,6 +76,14 @@ pub async fn revoke_key(pool: &Pool, name: &str, now: i64) -> Result<bool, DbErr
     Ok(sqlx::query("UPDATE agent_keys SET revoked = ? WHERE name = ? AND revoked IS NULL").bind(now).bind(name).execute(pool).await?.rows_affected() == 1)
 }
 
+pub async fn revoke_worker_keys_without_live_worker(pool: &Pool, now: i64) -> Result<u64, DbError> {
+    Ok(sqlx::query("UPDATE agent_keys SET revoked = ? WHERE revoked IS NULL AND name LIKE 'worker-%' AND NOT EXISTS (SELECT 1 FROM workers w WHERE 'worker-' || w.id = agent_keys.name AND w.state <> 'dead')")
+        .bind(now)
+        .execute(pool)
+        .await?
+        .rows_affected())
+}
+
 pub async fn insert_write(pool: &Pool, ts: i64, key_name: &str, route: &str, status: i64, summary: &str, applied_id: Option<i64>) -> Result<i64, DbError> {
     Ok(sqlx::query("INSERT INTO agent_writes (ts, key_name, route, status, summary, applied_id) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(ts)
