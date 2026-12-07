@@ -961,6 +961,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         id: db.itemId++, kind: "route", text: `This goes to ${to.name}`, short: `sent to ${to.name}`, body: String(b.text ?? "import the new volumes"),
         topic_id: chat.id, thread_id: chat.threads[0].id, blocking: false, created: Date.now(), state: "open",
         choices: [{ id: "send", label: `Send to ${to.name}` }, { id: "dismiss", label: "Not now" }], allow_other: false, sudo: false, topic_closed: false, selected: null,
+        similar: typeof b.similar === "string" ? { topic_id: db.topics.find((t) => t.name === b.similar)?.id ?? 0, name: String(b.similar) } : null,
       };
       db.items.unshift(item);
       publish(item);
@@ -1261,11 +1262,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         closeItem(item, "not sent");
         return json(res, 200, item);
       }
-      const target = db.topics.find((t) => t.id === routeTarget);
+      const target = db.topics.find((t) => t.id === (typeof b.topic_id === "number" ? b.topic_id : routeTarget));
       if (!target) return json(res, 409, { error: "topic is gone" });
       const dest = target.threads[0];
-      addEvent(dest.id, "user_text", { text: item.body ?? "", shell: false, queued: false, delivery: "delivered" }, "user");
-      reply(dest.id, item.body ?? "", false);
+      const text = typeof b.text === "string" ? b.text : (item.body ?? "");
+      addEvent(dest.id, "user_text", { text, shell: false, queued: false, delivery: "delivered" }, "user");
+      reply(dest.id, text, false);
       item.result = { summary: `sent to ${target.name}`, name: target.name, topic_id: target.id, thread_id: dest.id, created: false };
       closeItem(item, `sent to ${target.name}`);
       return json(res, 200, item);

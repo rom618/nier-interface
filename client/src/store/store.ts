@@ -71,6 +71,8 @@ export const initialReader: ReaderState = {
   refreshNote: null,
 };
 
+export type PickTarget = { thread: number } | { route: number; text?: string };
+
 export interface MoveSheet {
   thread: number;
   topicId: number;
@@ -136,7 +138,7 @@ export interface State {
   viewScriptId: number | null;
   toast: { text: string; key: number; action?: ToastAction } | null;
   previews: Record<number, string>;
-  pickTarget: { thread: number } | null;
+  pickTarget: PickTarget | null;
   move: MoveSheet | null;
   sortTab: "proposals" | "applied";
   obOpen: Record<number, boolean>;

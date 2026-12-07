@@ -136,7 +136,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   to return to the thread you came from). A `route` item of the chat topic is drawn as a card in the
   thread (`RouteCards`: the first non-dismiss choice is the primary button, `dismiss` is "Not now"), not in
   the for-later list; picking it answers the item and the closed item's `result` gives the "Sent to <name>"
-  toast with Open. Done, Topic info, Move, Pause and Archive are hidden for Chat. Fake server: `GET
+  toast with Open. A card with `similar` says "Similar: <topic>, send there?" with a Send to <topic> link (`sendRoute` with `topic_id`); Edit swaps the body for a textarea and Send sends `text`; Send elsewhere sets `pickTarget {route, text}` and the Switcher's pick answers with `topic_id`. A `propose-topic` with `similar` shows "Use <topic> instead" in its preview, which refuses it with `useInsteadNote` (`logic/route.ts`). Done, Topic info, Move, Pause and Archive are hidden for Chat. Fake server: `GET
   /api/chat` makes the topic, `/dev/route {topic, text}` makes a route item.
 - Stream refresh: stream messages that arrive while `refresh()` is fetching are buffered and replayed after
   its snapshot is applied, so a snapshot older than a message never wins.

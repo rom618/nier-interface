@@ -3704,6 +3704,15 @@ components:
           type:
           - string
           - 'null'
+        text:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
     ItemOut:
       type: object
       required:
@@ -3802,6 +3811,10 @@ components:
           - type: 'null'
         short:
           type: string
+        similar:
+          oneOf:
+          - $ref: '#/components/schemas/SimilarTopic'
+          - type: 'null'
         source:
           oneOf:
           - $ref: '#/components/schemas/SourceRef'
@@ -4494,6 +4507,17 @@ components:
           type:
           - string
           - 'null'
+    SimilarTopic:
+      type: object
+      required:
+      - topic_id
+      - name
+      properties:
+        name:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
     SlotsView:
       type: object
       required:

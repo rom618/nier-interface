@@ -330,6 +330,12 @@ export interface Item {
   questions?: AskQuestion[] | null;
   tool?: ToolInput | null;
   form?: FormPart;
+  similar?: SimilarTopic | null;
+}
+
+export interface SimilarTopic {
+  topic_id: number;
+  name: string;
 }
 
 export interface ToolInput {
@@ -374,6 +380,8 @@ export interface ItemAnswerIn {
   choice?: string;
   note?: string;
   answers?: Record<string, string>;
+  topic_id?: number;
+  text?: string;
 }
 
 export interface SearchHit {

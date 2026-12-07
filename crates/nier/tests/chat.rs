@@ -137,6 +137,65 @@ async fn dismiss_sends_nothing() {
     assert_eq!(s, 409);
 }
 
+#[tokio::test]
+async fn a_route_card_names_a_similar_topic_and_can_go_there_edited_or_elsewhere() {
+    let env = common::env().await;
+    let aether_thread = env.new_thread("aether-jekyll").await;
+    let camille_thread = env.new_thread("camille").await;
+    let (chat_topic, thread) = chat(&env).await;
+    warm(&env, thread).await;
+    let (_, topics) = env.call("GET", "/api/topics", None).await;
+    let id_of = |name: &str| topics.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap()["id"].as_i64().unwrap();
+    let (aether, camille) = (id_of("aether-jekyll"), id_of("camille"));
+
+    let out = press(&env, thread, json!({"new_topic": "aether-jekyl", "text": "fix the footer"})).await.unwrap();
+    let item = out["item_id"].as_i64().unwrap();
+    let card = items(&env).await.into_iter().find(|i| i["id"] == item).unwrap();
+    assert_eq!(card["similar"], json!({"topic_id": aether, "name": "aether-jekyll"}));
+    let answer = format!("/api/items/{item}/answer");
+    let (s, _) = env.call("POST", &answer, Some(json!({"choice": "send", "topic_id": aether, "text": "  "}))).await;
+    assert_eq!(s, 400, "an emptied message is not sent");
+    let (s, v) = env.call("POST", &answer, Some(json!({"choice": "send", "topic_id": aether, "text": "fix the footer, please"}))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["result"]["created"].as_bool(), v["result"]["name"].as_str()), (Some(false), Some("aether-jekyll")));
+    env.wait_events(aether_thread, 2).await;
+    assert_eq!(env.events(aether_thread).await.iter().find(|e| e["kind"] == "user_text").unwrap()["body"]["text"], "fix the footer, please");
+    let (_, topics) = env.call("GET", "/api/topics", None).await;
+    assert!(topics.as_array().unwrap().iter().all(|t| t["name"] != "aether-jekyl"), "no near-duplicate topic was made");
+
+    let out = press(&env, thread, json!({"new_topic": "garden", "text": "plant the tomatoes"})).await.unwrap();
+    let item = out["item_id"].as_i64().unwrap();
+    let card = items(&env).await.into_iter().find(|i| i["id"] == item).unwrap();
+    assert!(card["similar"].is_null(), "{card}");
+    let answer = format!("/api/items/{item}/answer");
+    let (s, _) = env.call("POST", &answer, Some(json!({"choice": "send", "topic_id": chat_topic}))).await;
+    assert_eq!(s, 400, "Chat is not a route target");
+    let (s, _) = env.call("POST", &answer, Some(json!({"choice": "send", "topic_id": 9999}))).await;
+    assert_eq!(s, 409);
+    let (s, v) = env.call("POST", &answer, Some(json!({"choice": "send", "topic_id": camille}))).await;
+    assert_eq!((s.as_u16(), v["result"]["name"].as_str()), (200, Some("camille")), "{v}");
+    env.wait_events(camille_thread, 2).await;
+    assert_eq!(env.events(camille_thread).await.iter().find(|e| e["kind"] == "user_text").unwrap()["body"]["text"], "plant the tomatoes");
+}
+
+#[tokio::test]
+async fn a_proposed_topic_names_a_similar_active_topic() {
+    let env = common::env().await;
+    let thread = env.new_thread("roberta").await;
+    let (_, topics) = env.call("GET", "/api/topics", None).await;
+    let roberta = topics[0]["id"].as_i64().unwrap();
+    nier::services::topics::set_info(&env.state, roberta, nier::services::topics::InfoPatch { goal: Some("nightly restic backup of the server".into()), ..Default::default() }).await.unwrap();
+    warm(&env, thread).await;
+    let worker = workers_q::live_for_thread(&env.state.pool, thread).await.unwrap().unwrap();
+    let out = buttons::press(&env.state, &worker, "propose-topic", "The restic backup deserves its own topic", Some(json!({"name": "restic-nightly"}))).await.unwrap();
+    let item = out["item_id"].as_i64().unwrap();
+    let card = items(&env).await.into_iter().find(|i| i["id"] == item).unwrap();
+    assert_eq!(card["similar"], json!({"topic_id": roberta, "name": "roberta"}));
+    let out = buttons::press(&env.state, &worker, "propose-topic", "A place for the garden", Some(json!({"name": "garden"}))).await.unwrap();
+    let card = items(&env).await.into_iter().find(|i| i["id"] == out["item_id"]).unwrap();
+    assert!(card["similar"].is_null(), "{card}");
+}
+
 const HOUR_MS: i64 = 3_600_000;
 
 async fn quiet_chat() -> (common::Env, i64) {

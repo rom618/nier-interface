@@ -34,7 +34,10 @@ export function Switcher() {
   const readOnly = useStore((s) => s.readOnly);
   const assign = useStore((s) => s.assignSlot);
   const pick = useStore((s) => s.pickTarget);
-  const pickSource = useStore((s) => (s.pickTarget ? s.topics.find((t) => t.threads.some((x) => x.id === s.pickTarget!.thread)) : undefined));
+  const pickSource = useStore((s) => {
+    const pt = s.pickTarget;
+    return pt && "thread" in pt ? s.topics.find((t) => t.threads.some((x) => x.id === pt.thread)) : undefined;
+  });
   const needsOnly = useStore((s) => s.switcherNeeds);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -82,7 +85,7 @@ export function Switcher() {
       <div className="mbox">
         {pick && (
           <div className="swg" id="swPick">
-            Move this thread to which topic?
+            {"route" in pick ? "Send this message to which topic?" : "Move this thread to which topic?"}
           </div>
         )}
         {assign !== null && (
