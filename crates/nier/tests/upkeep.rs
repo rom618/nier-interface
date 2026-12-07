@@ -68,3 +68,22 @@ async fn root_test_makes_a_blocking_sudo_script_item_once() {
     let (s, _) = env.call("POST", "/api/dev/root-test", Some(json!({"topic": "nope"}))).await;
     assert_eq!(s, 404);
 }
+
+#[tokio::test]
+async fn the_daily_run_removes_folder_level_handoffs_once_and_keeps_thread_handoffs() {
+    let env = common::env().await;
+    topic(&env, "job").await;
+    let folder = env.topic_folder("job").await;
+    let legacy = env.state.config.topics_dir.parent().unwrap().join("legacy-issue");
+    for f in [folder.join("handoffs/handoff-1.md"), folder.join("handoffs/handoff-2.md"), folder.join("handoffs/3/handoff-4.md"), legacy.join("handoffs/handoff-5.md")] {
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, "h").unwrap();
+    }
+    nier::db::topics::insert_topic(&env.state.pool, "legacy", "task", &legacy.to_string_lossy(), 1).await.unwrap();
+    assert_eq!(nier::services::upkeep::remove_old_handoffs(&env.state).await.unwrap(), 2);
+    assert!(!folder.join("handoffs/handoff-1.md").exists() && !folder.join("handoffs/handoff-2.md").exists());
+    assert!(folder.join("handoffs/3/handoff-4.md").exists() && legacy.join("handoffs/handoff-5.md").exists());
+    nier::services::upkeep::daily(&env.state).await;
+    assert_eq!(nier::services::upkeep::remove_old_handoffs(&env.state).await.unwrap(), 0);
+    assert!(folder.join("handoffs/3/handoff-4.md").exists());
+}

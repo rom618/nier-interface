@@ -11,6 +11,28 @@ pub async fn daily(state: &AppState) {
     if let Err(e) = crate::services::culled_cleanup::run(state, false, now).await {
         tracing::warn!(error = %e, "culled cleanup failed");
     }
+    if let Err(e) = remove_old_handoffs(state).await {
+        tracing::warn!(error = %e, "old handoff cleanup failed");
+    }
+}
+
+pub async fn remove_old_handoffs(state: &AppState) -> crate::error::ServiceResult<usize> {
+    let mut total = 0;
+    for t in crate::db::topics::list_topics(&state.pool).await? {
+        let folder = std::path::Path::new(&t.folder);
+        if !folder.starts_with(&state.config.topics_dir) {
+            continue;
+        }
+        match crate::services::bootstrap::remove_folder_level_handoffs(folder) {
+            Ok(0) => {}
+            Ok(n) => {
+                tracing::info!(topic = t.id, removed = n, "folder-level handoffs removed");
+                total += n;
+            }
+            Err(e) => tracing::warn!(error = %e, topic = t.id, "folder-level handoffs were not removed"),
+        }
+    }
+    Ok(total)
 }
 
 pub fn spawn_daily(state: AppState) -> tokio::task::JoinHandle<()> {

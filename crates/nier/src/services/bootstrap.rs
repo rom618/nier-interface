@@ -33,6 +33,23 @@ pub fn thread_handoff_dir(folder: &Path, thread_id: i64) -> PathBuf {
     handoff_dir(folder).join(thread_id.to_string())
 }
 
+pub fn remove_folder_level_handoffs(folder: &Path) -> std::io::Result<usize> {
+    let rd = match std::fs::read_dir(handoff_dir(folder)) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    let mut removed = 0;
+    for entry in rd {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "md") && path.symlink_metadata()?.is_file() {
+            std::fs::remove_file(&path)?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 pub fn latest_handoff(folder: &Path, thread_id: i64, before_ms: Option<i64>) -> Option<HandoffFile> {
     let mut best: Option<(i64, PathBuf)> = None;
     for entry in std::fs::read_dir(thread_handoff_dir(folder, thread_id)).ok()?.filter_map(|e| e.ok()) {
@@ -304,6 +321,21 @@ mod tests {
         std::fs::write(handoff_dir(dir.path()).join("folder-level.md"), "old layout").unwrap();
         std::fs::write(thread_handoff_dir(dir.path(), 8).join("handoff-1.md"), "thread 8").unwrap();
         assert!(latest_handoff(dir.path(), 7, None).is_none());
+        assert_eq!(latest_handoff(dir.path(), 8, None).unwrap().text, "thread 8");
+    }
+
+    #[test]
+    fn folder_level_handoffs_go_and_thread_dirs_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(remove_folder_level_handoffs(dir.path()).unwrap(), 0);
+        std::fs::create_dir_all(thread_handoff_dir(dir.path(), 8)).unwrap();
+        std::fs::write(handoff_dir(dir.path()).join("handoff-1.md"), "old").unwrap();
+        std::fs::write(handoff_dir(dir.path()).join("notes.md"), "old").unwrap();
+        std::fs::write(handoff_dir(dir.path()).join("keep.txt"), "not a handoff").unwrap();
+        std::fs::write(thread_handoff_dir(dir.path(), 8).join("handoff-2.md"), "thread 8").unwrap();
+        assert_eq!(remove_folder_level_handoffs(dir.path()).unwrap(), 2);
+        assert_eq!(remove_folder_level_handoffs(dir.path()).unwrap(), 0);
+        assert!(handoff_dir(dir.path()).join("keep.txt").exists());
         assert_eq!(latest_handoff(dir.path(), 8, None).unwrap().text, "thread 8");
     }
 
