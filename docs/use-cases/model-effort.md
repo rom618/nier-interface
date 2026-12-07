@@ -9,6 +9,8 @@ Nier, so that I never type /model into a hidden dialog.
   the new model.
 - UC-model-3 (e2e) The chip shows model, effort and context; choosing high calls the route.
 - UC-context-1 (live) The chip shows the same percentage as the status line after the first reply.
+- UC-context-2 (unit) When a managed policy's status line replaces Nier's, each reply's usage still
+  streams an estimate (model and context from the transcript, effort from the topic) to the chip.
 - Scenario: the percentage turns amber at 80%; the menu has Compact and Clear; "applies after this
   turn" shows when busy. Bypass only in /permissions and this menu (decision D6).
 - UC-model-4 (unit) A pi topic (no `models`, `effort` or `statusline` in `GET /api/engines`) shows no

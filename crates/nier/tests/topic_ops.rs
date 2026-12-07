@@ -243,6 +243,20 @@ async fn snapshot_has_an_estimate_before_the_first_status() {
     assert_eq!(meta["ctx_used"], 0);
 }
 
+#[tokio::test]
+async fn without_a_status_line_each_usage_streams_an_estimate_from_the_transcript() {
+    let env = common::env().await;
+    let mut rx = env.state.bus.subscribe();
+    let (_, thread) = warm_topic(&env).await;
+    let (id, meta) = loop {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.expect("the stream got no meta").unwrap() {
+            nier::services::stream::StreamMsg::WorkerMeta { thread_id, meta } => break (thread_id, meta),
+            _ => continue,
+        }
+    };
+    assert_eq!((id, meta.source.as_str(), meta.model_id.as_str(), meta.ctx_used, meta.ctx_size), (thread, "estimate", "fake", 15, 200_000));
+}
+
 async fn allowed_always(env: &common::Env, thread: i64, command: &str) {
     let worker_id: i64 = sqlx::query_scalar("SELECT id FROM workers WHERE thread_id = ? ORDER BY id DESC LIMIT 1").bind(thread).fetch_one(&env.state.pool).await.unwrap();
     let state = env.state.clone();

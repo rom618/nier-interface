@@ -41,6 +41,8 @@ describe("meta", () => {
     expect(chipView(meta, null, null)).toEqual({ model: "Opus 4.7 1M", effort: "medium", pct: 34 });
     expect(chipView(undefined, "sonnet", "high")).toEqual({ model: "Sonnet 5.5", effort: "high", pct: null });
     expect(chipView(undefined, null, null)).toBeNull();
+    expect(chipView({ ...meta, source: "estimate", effort: "medium" }, "haiku", "high")).toEqual({ model: "Opus 4.7 1M", effort: "high", pct: 34 });
+    expect(chipView({ ...meta, source: "estimate", effort: "medium" }, null, null)?.effort).toBe("medium");
   });
 
   it("UC-context-1: the cache line says warm with minutes left, or cold", () => {

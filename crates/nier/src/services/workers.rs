@@ -554,6 +554,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
 async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     let now = now_ms();
     let observed = observe(running, &event.kind, now);
+    let estimate = matches!(event.kind, EngineEventKind::Usage { .. }) && running.status.lock().unwrap().meta.is_none();
     let thread_id = running.thread_id;
     let uuid = event.uuid.clone();
     let appended = match &event.kind {
@@ -627,6 +628,10 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     }
     if !observed.internal {
         crate::services::activity::publish(state, running).await;
+    }
+    if estimate {
+        let meta = crate::services::live::meta_of(state, running).await;
+        state.bus.send(StreamMsg::WorkerMeta { thread_id, meta });
     }
     save_session(state, running).await;
     let ended = match &event.kind {

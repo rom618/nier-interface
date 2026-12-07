@@ -40,7 +40,7 @@ export interface ChipView {
 
 export function chipView(meta: WorkerMeta | undefined, modelFallback: string | null | undefined, effortFallback: string | null | undefined): ChipView | null {
   const model = modelLabel(meta?.model_id || meta?.model_name || modelFallback);
-  const effort = meta?.effort || effortFallback || "";
+  const effort = (meta?.source === "estimate" ? effortFallback || meta.effort : meta?.effort || effortFallback) || "";
   if (!model && !effort) return null;
   return { model, effort, pct: meta ? Math.round(meta.ctx_pct) : null };
 }
