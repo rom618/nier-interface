@@ -753,6 +753,12 @@ async fn a_message_pasted_into_a_worker_that_died_is_handed_over_to_the_cold_wor
     say(&env, t, "next").await;
     env.wait_delivery(t, lost, "handed_over").await;
     assert!(env.engine.spec("nier-2").unwrap().bootstrap.unwrap().contains("lost in the crash"));
+    for _ in 0..400 {
+        if env.events(t).await.iter().any(|e| e["body"]["text"] == "echo: next") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     workers::sweep_once(&env.state, nier::db::now_ms() + 10_000).await;
     assert_eq!(env.sink.count_of(BugKind::MessageNotDelivered), 0);
 }
