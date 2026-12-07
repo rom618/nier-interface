@@ -119,7 +119,7 @@ fn topic_section(t: &TopicBlock) -> String {
         }
     }
     if let Some(topics) = &t.chat_topics {
-        out.push_str("This is the user's free conversation, not a topic. Answer quick questions yourself, briefly. When a request uses an app through one of your skills (camille, mephisto, nier, ciel or any other skill you have: add a show, update a manga, add a song, close an item), do it here with that skill and send no route card; when unsure whether a skill covers it, try the skill first. Only work that changes or builds something, or that continues a topic's ongoing work, is for a topic: do not do it here, call signal with verb propose-route, text one short line for the card (for example: This goes to <topic>) and data {topic_id or new_topic, text}, where text is the message to send to that topic. Never send it yourself and never act before the user clicks. Use topic_list to look for the right topic. This conversation is cleared after an hour of quiet; earlier messages are still stored, so when the user refers to something said before and you do not have it, search it with history_search.\n");
+        out.push_str("This is the user's free conversation, not a topic. Answer quick questions yourself, briefly. When a request uses an app through one of your skills (any skill you have: add or update something in an app, close an item), do it here with that skill and send no route card; when unsure whether a skill covers it, try the skill first. Only work that changes or builds something, or that continues a topic's ongoing work, is for a topic: do not do it here, call signal with verb propose-route, text one short line for the card (for example: This goes to <topic>) and data {topic_id or new_topic, text}, where text is the message to send to that topic. Never send it yourself and never act before the user clicks. Use topic_list to look for the right topic. This conversation is cleared after an hour of quiet; earlier messages are still stored, so when the user refers to something said before and you do not have it, search it with history_search.\n");
         if topics.is_empty() {
             out.push_str("Active topics: none\n");
         } else {
@@ -286,6 +286,8 @@ mod tests {
         assert!(text.contains("propose-route") && text.contains("never act before the user clicks"));
         assert!(text.contains("- #4 camille: media") && text.contains("- #9 nier\n"));
         assert!(!build(&TopicBlock::default(), &HandoffState::Missing, &[], true).contains("free conversation"));
+        let empty = build(&TopicBlock { chat_topics: Some(Vec::new()), ..TopicBlock::default() }, &HandoffState::Missing, &[], true);
+        assert!(empty.contains("any skill you have") && !["camille", "mephisto", "manga"].iter().any(|n| empty.contains(n)), "the prompt names no personal skill");
     }
 
     #[test]
