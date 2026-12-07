@@ -283,8 +283,10 @@ async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRow, topic: &
     let tail_after = reset.as_ref().filter(|(_, _, kind)| kind == "clear").map(|(seq, _, _)| *seq);
     let (tail, live_rows) = tail_for(state, thread.id, tail_after).await?;
     let terminal_end = events_q::latest_terminal_end(&state.pool, thread.id).await?;
-    let handoff = bootstrap::latest_handoff(folder, thread.id).filter(|h| reset.as_ref().is_none_or(|(_, ts, _)| h.modified_ms >= *ts) && terminal_end.is_none_or(|t| h.modified_ms >= t));
     let rewound = reset.as_ref().is_some_and(|(_, _, kind)| kind == "rewind");
+    let cut = if rewound { events_q::last_rewind_cut(&state.pool, thread.id).await? } else { None };
+    let cleared = reset.as_ref().filter(|(_, _, kind)| kind == "clear");
+    let handoff = bootstrap::latest_handoff(folder, thread.id, cut).filter(|h| cleared.is_none_or(|(_, ts, _)| h.modified_ms >= *ts) && terminal_end.is_none_or(|t| h.modified_ms >= t));
     if let Some(h) = &handoff {
         let last_ts = events_q::last_visible_ts(&state.pool, thread.id).await?;
         if bootstrap::is_stale(h.modified_ms, last_ts) {

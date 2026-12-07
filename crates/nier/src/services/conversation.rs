@@ -58,7 +58,7 @@ pub async fn rewind(state: &AppState, thread_id: i64, event_id: i64, dry_run: bo
         Some(r) => crate::services::workers::busy(state, &r).await,
         None => false,
     };
-    let busy = running_busy || crate::db::pending::count_open_for_thread(&state.pool, thread_id).await? > 0;
+    let busy = running_busy || state.lanes.busy(thread_id) || crate::db::pending::count_open_for_thread(&state.pool, thread_id).await? > 0;
     if busy {
         return Err(ServiceError::Conflict("the agent is working; rewind when it is idle".into()));
     }

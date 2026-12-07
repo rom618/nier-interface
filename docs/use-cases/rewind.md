@@ -14,4 +14,7 @@ the box stays); in shell mode with an empty box leave shell; Esc Esc idle with t
   was told to remember last.
 - Scenario: pick a message, dry run says how many later messages leave, Restore applies, the text
   goes to the box. Conversation only, never files (decision D2).
-- Failure: rewind while the agent works or a prompt is open is 409; Copy to box only changes nothing.
+- Scenario: after the rewind the worker restarts with the kept messages and the thread's handoff
+  written before the rewound part, so earlier context is not lost.
+- Failure: rewind while the agent works, a prompt is open or a message is still being delivered is
+  409; Copy to box only changes nothing.

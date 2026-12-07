@@ -194,6 +194,10 @@ pub async fn last_reset(pool: &Pool, thread_id: i64) -> Result<Option<(i64, i64,
     .await
 }
 
+pub async fn last_rewind_cut(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT MIN(ts) FROM events WHERE thread_id = ?1 AND transcript_id IS NULL AND rewound_at = (SELECT MAX(rewound_at) FROM events WHERE thread_id = ?1 AND transcript_id IS NULL)").bind(thread_id).fetch_one(pool).await
+}
+
 pub async fn latest_swap(pool: &Pool, thread_id: i64) -> Result<Option<(i64, Option<String>)>, DbError> {
     sqlx::query_as(
         "SELECT seq, json_extract(body_json, '$.session_id') FROM events

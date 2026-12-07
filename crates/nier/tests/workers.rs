@@ -60,7 +60,7 @@ async fn idle_swap_leaves_a_marker_and_next_worker_gets_handoff_and_tail() {
     assert_eq!(report.swapped, 1);
     assert_eq!(env.state.workers.len(), 0);
     let folder = env.topic_folder("job").await;
-    let handoff = bootstrap::latest_handoff(&folder, t).expect("handoff file");
+    let handoff = bootstrap::latest_handoff(&folder, t, None).expect("handoff file");
     assert!(bootstrap::thread_handoff_dir(&folder, t).is_dir(), "the handoff is written in the thread's own dir");
     assert!(handoff.text.contains("fake conversation state"));
     say(&env, t, "second question").await;
