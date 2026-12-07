@@ -28,7 +28,7 @@ impl Ccflare {
         Ok((bar.map_err(err)?, usage.map_err(err)?))
     }
 
-    async fn conversations(&self, ids: &[String], from: i64, to: i64) -> ServiceResult<HashMap<String, Conversation>> {
+    pub async fn conversations(&self, ids: &[String], from: i64, to: i64) -> ServiceResult<HashMap<String, Conversation>> {
         let mut out = HashMap::new();
         for chunk in ids.chunks(IDS_PER_CALL) {
             let body = self.api.get(&format!("/api/conversations/list?from={from}&to={to}&limit=200&ids={}", chunk.join(","))).await.map_err(|e| ServiceError::Internal(format!("ccflare: {e}")))?;
