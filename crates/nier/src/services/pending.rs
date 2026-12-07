@@ -297,7 +297,7 @@ pub fn always_rules(payload: &Value) -> Vec<Value> {
         return suggested
             .into_iter()
             .map(|mut s| {
-                if s.get("type").and_then(Value::as_str) == Some("addRules") {
+                if s.is_object() {
                     s["destination"] = json!("session");
                 }
                 s
@@ -415,6 +415,9 @@ mod tests {
         assert_eq!(always_rules(&with)[0]["rules"][0]["ruleContent"], "ls:*");
         let local = json!({"tool_name": "Bash", "permission_suggestions": [{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "ls:*"}], "behavior": "allow", "destination": "localSettings"}]});
         assert_eq!(always_rules(&local)[0]["destination"], "session");
+        let others = json!({"tool_name": "Bash", "permission_suggestions": [{"type": "addDirectories", "directories": ["/tmp"], "destination": "userSettings"}, {"type": "setMode", "mode": "acceptEdits", "destination": "projectSettings"}, {"type": "removeRules", "rules": [], "behavior": "deny", "destination": "localSettings"}]});
+        assert!(always_rules(&others).iter().all(|s| s["destination"] == "session"), "{:?}", always_rules(&others));
+        assert_eq!(always_rules(&others)[1]["mode"], "acceptEdits");
         let bash = always_rules(&json!({"tool_name": "Bash", "tool_input": {"command": "make test"}}));
         assert_eq!(bash[0]["rules"][0]["ruleContent"], "make test");
         assert!(always_rules(&json!({"tool_name": "Write", "tool_input": {"file_path": "/x"}})).is_empty());
