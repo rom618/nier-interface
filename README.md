@@ -7,7 +7,7 @@ their rules: `docs/use-cases/`.
 ## Build, run, test
 
 - `cargo test` (all tests use temp directories, a fake engine and fake tmux; no real claude).
-- `npm run e2e:live -- <spec>` in `client/`: live e2e against a real test instance (port 7349, Haiku workers, data in `~/.cache/nier-test`) through vite; needs `cargo build --release -p nier` and `deploy/test-instance.sh trust` once; screenshots land in `~/.cache/nier-test/shots`.
+- `npm run e2e:live -- <spec>` in `client/`: live e2e against a real test instance (port 7349, Haiku workers, data in `~/.cache/nier-test`) through vite; needs `cargo build --release -p nier` and `deploy/test-instance.sh trust` once; screenshots land in `~/.cache/nier-test/shots`. On a machine whose managed policy loads garde-fou (the company machines), run it with `NIER_PERMISSION_JUDGE=external` in the environment: `deploy/test-instance.sh` passes it (like `NIER_HOLD_ENGINES` and `NIER_IDLE_SWAP_SECS`) to the instance, also when a spec restarts it; with the default judge every tool permission waits in Nier and garde-fou's answer never applies.
 - `cargo run -p nier -- serve`: HTTP on `127.0.0.1:7340`, internal unix socket
   `$XDG_RUNTIME_DIR/nier/nier.sock`, data in `~/.local/share/nier/nier.db`.
 - `UPDATE_API_YAML=1 cargo test -p nier --test api_yaml` regenerates `api.yaml` (the client
