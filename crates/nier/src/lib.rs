@@ -26,7 +26,6 @@ pub struct AppState {
     pub signin: Arc<dyn services::auth::Signin>,
     pub aether: Arc<dyn services::stats::AetherApi>,
     pub accounts: Arc<services::stats::AccountCache>,
-    pub side: Arc<dyn services::side::SideRunner>,
     pub snapshot: Arc<services::mirror_watch::Snapshot>,
 }
 
@@ -37,7 +36,6 @@ impl AppState {
             client_token: Arc::new(services::auth::random_token()),
             aether: Arc::new(services::stats::HttpAether::new(&config.aether_url, config.aether_key_path.clone())),
             accounts: Arc::new(services::stats::AccountCache::default()),
-            side: services::side::real(),
             snapshot: Arc::new(services::mirror_watch::Snapshot::default()),
             signin, pool, config, bus: services::stream::Bus::default(), engine, sink, workers: Arc::new(services::workers::Registry::default()), lanes: Arc::new(services::delivery::Lanes::default()), pending_waiters: Arc::new(services::pending::Waiters::default()),
         }

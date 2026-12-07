@@ -47,6 +47,7 @@ struct WorkerRt {
     session_id: Mutex<Option<String>>,
     rx: Mutex<Option<mpsc::Receiver<EngineEvent>>>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    discard: Option<PathBuf>,
 }
 
 pub struct ClaudeCodeEngine {
@@ -83,18 +84,18 @@ pub fn new_session_uuid() -> String {
     format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
 }
 
+pub fn ephemeral_settings_json() -> String {
+    json!({"disableAllHooks": true}).to_string()
+}
+
 pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, mcp: &Path, session_id: Option<&str>) -> Vec<String> {
-    let mut command = vec![
-        cfg.claude_bin.clone(),
-        "--settings".into(),
-        settings.to_string_lossy().into_owned(),
-        "--mcp-config".into(),
-        mcp.to_string_lossy().into_owned(),
-        "--model".into(),
-        spec.model.clone(),
-        "--permission-mode".into(),
-        spec.perm_mode.clone(),
-    ];
+    let mut command = vec![cfg.claude_bin.clone(), "--settings".into(), settings.to_string_lossy().into_owned()];
+    if spec.ephemeral {
+        command.extend(["--strict-mcp-config", "--tools", "", "--disable-slash-commands"].map(String::from));
+    } else {
+        command.extend(["--mcp-config".to_string(), mcp.to_string_lossy().into_owned()]);
+    }
+    command.extend(["--model".to_string(), spec.model.clone(), "--permission-mode".to_string(), spec.perm_mode.clone()]);
     if let Some(e) = &spec.effort {
         command.push("--effort".into());
         command.push(e.clone());
@@ -106,16 +107,35 @@ pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, m
     if let Some(r) = &spec.resume {
         command.push("--resume".into());
         command.push(r.session.clone());
+        if r.fork {
+            command.push("--fork-session".into());
+        }
     }
     if let Some(id) = session_id {
         command.push("--session-id".into());
         command.push(id.to_string());
+    }
+    if spec.ephemeral
+        && let Some(prompt) = &spec.bootstrap
+    {
+        command.push("--".into());
+        command.push(prompt.clone());
     }
     command
 }
 
 pub(crate) fn no_line_continuation(text: &str) -> std::borrow::Cow<'_, str> {
     if text.trim_end_matches([' ', '\t']).ends_with('\\') { std::borrow::Cow::Owned(format!("{} ", text.trim_end_matches([' ', '\t']))) } else { std::borrow::Cow::Borrowed(text) }
+}
+
+fn discard_session(jsonl: &Path) {
+    for (path, removed) in [(jsonl.to_path_buf(), std::fs::remove_file(jsonl)), (jsonl.with_extension(""), std::fs::remove_dir_all(jsonl.with_extension("")))] {
+        if let Err(e) = removed
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(error = %e, path = %path.display(), "throwaway session file not removed");
+        }
+    }
 }
 
 fn session_started(dir: &Path, session: &str) -> bool {
@@ -129,10 +149,12 @@ impl ClaudeCodeEngine {
 
     async fn stop_now(&self, handle: &WorkerHandle) -> EngineResult<()> {
         self.kill(&handle.name).await?;
-        if let Some(rt) = self.workers.lock().unwrap().remove(&handle.name)
-            && let Some(task) = rt.task.lock().unwrap().take()
-        {
+        let Some(rt) = self.workers.lock().unwrap().remove(&handle.name) else { return Ok(()) };
+        if let Some(task) = rt.task.lock().unwrap().take() {
             task.abort();
+        }
+        if let Some(path) = &rt.discard {
+            discard_session(path);
         }
         Ok(())
     }
@@ -148,9 +170,14 @@ impl ClaudeCodeEngine {
     }
 
     async fn start_resumed(&self, spec: &WorkerSpec, resume: &crate::engine::Resume, dir: &Path, settings: &Path, mcp: &Path) -> EngineResult<WorkerHandle> {
-        let path = dir.join(format!("{}.jsonl", resume.session));
-        let offset = std::fs::metadata(&path).map_err(|e| EngineError::Failed(format!("session file to resume: {e}")))?.len();
-        let command = claude_command(&self.cfg, spec, settings, mcp, None);
+        let resumed = dir.join(format!("{}.jsonl", resume.session));
+        let offset = std::fs::metadata(&resumed).map_err(|e| EngineError::Failed(format!("session file to resume: {e}")))?.len();
+        let fork = resume.fork.then(new_session_uuid);
+        let (session, path, offset) = match &fork {
+            Some(id) => (id.clone(), dir.join(format!("{id}.jsonl")), 0),
+            None => (resume.session.clone(), resumed, offset),
+        };
+        let command = claude_command(&self.cfg, spec, settings, mcp, fork.as_deref());
         let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &self.worker_env(spec), &command), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
@@ -159,9 +186,13 @@ impl ClaudeCodeEngine {
         tokio::time::sleep(self.cfg.resume_settle).await;
         if !self.alive(&handle).await {
             let _ = self.kill(&spec.name).await;
+            if spec.ephemeral {
+                discard_session(&path);
+            }
             return Err(EngineError::StartBlocked);
         }
-        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(resume.session.clone())), rx: Mutex::new(None), task: Mutex::new(None) });
+        let discard = spec.ephemeral.then(|| path.clone());
+        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session)), rx: Mutex::new(None), task: Mutex::new(None), discard });
         self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
         self.spawn_tail(&rt, path, offset);
         Ok(handle)
@@ -232,9 +263,14 @@ impl Engine for ClaudeCodeEngine {
         std::fs::create_dir_all(&spec.settings_dir).map_err(|e| EngineError::Failed(format!("settings dir: {e}")))?;
         let settings = spec.settings_dir.join("settings.json");
         let mcp = spec.settings_dir.join("mcp.json");
+        let dir = project_dir(&self.cfg.projects_dir, &spec.cwd);
+        if spec.ephemeral {
+            let resume = spec.resume.as_ref().filter(|r| r.fork).ok_or_else(|| EngineError::Failed("a throwaway worker must fork a session".into()))?;
+            std::fs::write(&settings, ephemeral_settings_json()).map_err(|e| EngineError::Failed(e.to_string()))?;
+            return self.start_resumed(&spec, resume, &dir, &settings, &mcp).await;
+        }
         std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &spec.allow_rules)).map_err(|e| EngineError::Failed(e.to_string()))?;
         std::fs::write(&mcp, mcp_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
-        let dir = project_dir(&self.cfg.projects_dir, &spec.cwd);
         if let Some(resume) = &spec.resume {
             return self.start_resumed(&spec, resume, &dir, &settings, &mcp).await;
         }
@@ -253,7 +289,7 @@ impl Engine for ClaudeCodeEngine {
             }
             tokio::time::sleep(self.cfg.poll).await;
         }
-        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.clone())), rx: Mutex::new(None), task: Mutex::new(None) });
+        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.clone())), rx: Mutex::new(None), task: Mutex::new(None), discard: None });
         self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
         self.spawn_tail(&rt, dir.join(format!("{session}.jsonl")), 0);
         if let Some(text) = &spec.bootstrap
@@ -268,7 +304,7 @@ impl Engine for ClaudeCodeEngine {
     async fn attach(&self, name: &str, cwd: &Path, session_id: Option<&str>) -> EngineResult<WorkerHandle> {
         let session = session_id.ok_or_else(|| EngineError::Failed("no session id to attach to".into()))?;
         let path = project_dir(&self.cfg.projects_dir, cwd).join(format!("{session}.jsonl"));
-        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.to_string())), rx: Mutex::new(None), task: Mutex::new(None) });
+        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.to_string())), rx: Mutex::new(None), task: Mutex::new(None), discard: None });
         self.workers.lock().unwrap().insert(name.to_string(), rt.clone());
         self.spawn_tail(&rt, path, 0);
         Ok(WorkerHandle { name: name.to_string() })
@@ -314,7 +350,8 @@ impl Engine for ClaudeCodeEngine {
     }
 
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {
-        if self.alive(handle).await {
+        let throwaway = self.rt(handle).is_ok_and(|rt| rt.discard.is_some());
+        if !throwaway && self.alive(handle).await {
             let _ = self.paste(&handle.name, "/exit").await;
             let started = std::time::Instant::now();
             while started.elapsed() < self.cfg.stop_grace && self.alive(handle).await {
@@ -350,7 +387,7 @@ mod tests {
     use super::*;
 
     fn spec(extra: Vec<PathBuf>) -> WorkerSpec {
-        WorkerSpec { effort: None, name: "nier-1".into(), cwd: "/t/topic".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/t/w".into(), bootstrap: None, extra_dirs: extra, allow_rules: vec![], resume: None }
+        WorkerSpec { effort: None, name: "nier-1".into(), cwd: "/t/topic".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/t/w".into(), bootstrap: None, extra_dirs: extra, allow_rules: vec![], resume: None, ephemeral: false }
     }
 
     fn cfg() -> AdapterConfig {
@@ -392,6 +429,21 @@ mod tests {
         assert_eq!(allow, ["Write(//t/topic/handoffs/**)", "Edit(//t/topic/handoffs/**)", "Bash(ls:*)", "WebFetch(domain:docs.rs)"]);
         let plain: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[])).unwrap();
         assert_eq!(plain["permissions"]["allow"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_throwaway_fork_has_no_tools_no_mcp_and_asks_its_question_at_start() {
+        let mut s = spec(vec![]);
+        s.ephemeral = true;
+        s.bootstrap = Some("-what is my cat's name?".into());
+        s.resume = Some(crate::engine::Resume { session: "old".into(), fork: true });
+        let cmd = claude_command(&cfg(), &s, Path::new("/w/s.json"), Path::new("/w/m.json"), Some("new-id"));
+        assert_eq!(
+            cmd,
+            ["claude", "--settings", "/w/s.json", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--model", "m", "--permission-mode", "auto", "--resume", "old", "--fork-session", "--session-id", "new-id", "--", "-what is my cat's name?"]
+        );
+        assert!(!cmd.iter().any(|a| a == "-p" || a == "--print"));
+        assert_eq!(ephemeral_settings_json(), r#"{"disableAllHooks":true}"#);
     }
 
     #[test]

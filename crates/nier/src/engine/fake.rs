@@ -186,7 +186,11 @@ impl Engine for FakeEngine {
     async fn session_id(&self, handle: &WorkerHandle) -> Option<String> {
         let workers = self.workers.lock().unwrap();
         let w = workers.get(&handle.name)?;
-        Some(w.started_with.resume.as_ref().map(|r| r.session.clone()).unwrap_or_else(|| format!("session-{}", handle.name)))
+        Some(match &w.started_with.resume {
+            Some(r) if r.fork => format!("fork-{}", handle.name),
+            Some(r) => r.session.clone(),
+            None => format!("session-{}", handle.name),
+        })
     }
 
     async fn live_names(&self) -> Vec<String> {

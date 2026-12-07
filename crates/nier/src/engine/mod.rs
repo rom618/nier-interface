@@ -56,11 +56,13 @@ pub struct WorkerSpec {
     pub extra_dirs: Vec<PathBuf>,
     pub allow_rules: Vec<String>,
     pub resume: Option<Resume>,
+    pub ephemeral: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resume {
     pub session: String,
+    pub fork: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

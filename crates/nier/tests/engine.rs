@@ -29,6 +29,7 @@ fn spec(dir: &std::path::Path, bootstrap: Option<&str>) -> WorkerSpec {
         extra_dirs: vec![dir.join("scratch")],
         allow_rules: vec![],
         resume: None,
+        ephemeral: false,
     }
 }
 

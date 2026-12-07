@@ -1,13 +1,6 @@
 mod common;
+use nier::engine::Engine;
 use serde_json::json;
-use std::os::unix::fs::PermissionsExt;
-
-fn fake_claude(dir: &std::path::Path, body: &str) -> String {
-    let path = dir.join("claude-fake");
-    std::fs::write(&path, format!("#!/bin/bash\nprintf '%s\\n' \"$@\" > {}/args.txt\npwd > {}/cwd.txt\n{body}\n", dir.display(), dir.display())).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path.to_string_lossy().into_owned()
-}
 
 async fn warm(env: &common::Env, name: &str) -> i64 {
     let t = env.new_thread(name).await;
@@ -16,33 +9,34 @@ async fn warm(env: &common::Env, name: &str) -> i64 {
     t
 }
 
+fn side_worker(env: &common::Env) -> String {
+    env.engine.names().into_iter().find(|n| n.starts_with(nier::services::side::SIDE_PREFIX)).expect("a side worker was started")
+}
+
 #[tokio::test]
-async fn btw_forks_without_persistence_and_without_tools() {
-    let bin_dir = tempfile::tempdir().unwrap();
-    let bin = fake_claude(bin_dir.path(), "echo 'Miso.'");
-    let env = common::env_with(|c| c.claude_bin = bin).await;
+async fn btw_forks_an_interactive_throwaway_worker_and_stops_it() {
+    let env = common::env().await;
     let t = warm(&env, "job").await;
     let (s, v) = env.call("POST", &format!("/api/threads/{t}/btw"), Some(json!({"question": "-what is my cat's name?"}))).await;
-    assert_eq!((s.as_u16(), v["answer"].as_str()), (200, Some("Miso.")), "{v}");
-    let args = std::fs::read_to_string(bin_dir.path().join("args.txt")).unwrap();
-    let args: Vec<&str> = args.lines().collect();
-    assert_eq!(&args[..3], ["-p", "--resume", "session-nier-1"]);
-    for flag in ["--fork-session", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands"] {
-        assert!(args.contains(&flag), "{flag} missing in {args:?}");
-    }
-    let at = |flag: &str| args.iter().position(|a| *a == flag).unwrap();
-    assert_eq!(args[at("--tools") + 1], "", "no tools");
-    assert_eq!(args[at("--model") + 1], "opus");
-    assert_eq!(args[args.len() - 2..], ["--", "-what is my cat's name?"]);
-    let cwd = std::fs::read_to_string(bin_dir.path().join("cwd.txt")).unwrap();
-    assert_eq!(std::path::Path::new(cwd.trim()).canonicalize().unwrap(), env.topic_folder("job").await.canonicalize().unwrap());
+    assert_eq!(s, 200, "{v}");
+    let answer = v["answer"].as_str().unwrap();
+    assert!(answer.starts_with("echo: [side question ") && answer.ends_with("] -what is my cat's name?"), "{answer}");
+    let name = side_worker(&env);
+    let spec = env.engine.spec(&name).unwrap();
+    assert_eq!(spec.resume, Some(nier::engine::Resume { session: "session-nier-1".into(), fork: true }));
+    assert!(spec.ephemeral);
+    assert_eq!(spec.model, "opus");
+    assert!(spec.bootstrap.as_deref().unwrap().ends_with("-what is my cat's name?"));
+    assert_eq!(spec.cwd.canonicalize().unwrap(), env.topic_folder("job").await.canonicalize().unwrap());
+    assert!(!env.engine.live_names().await.contains(&name), "the fork is stopped after the answer");
+    assert!(!spec.settings_dir.exists());
+    let (origin, thread): (String, i64) = sqlx::query_as("SELECT origin, thread_id FROM transcripts WHERE session_id = ?").bind(format!("fork-{name}")).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!((origin.as_str(), thread), ("nier", t), "the fork is Nier's own session, never imported as a terminal one");
 }
 
 #[tokio::test]
 async fn btw_answer_is_not_in_the_conversation() {
-    let bin_dir = tempfile::tempdir().unwrap();
-    let bin = fake_claude(bin_dir.path(), "echo 'Miso.'");
-    let env = common::env_with(|c| c.claude_bin = bin).await;
+    let env = common::env().await;
     let t = warm(&env, "job").await;
     let before = env.events(t).await;
     let sent_before = env.engine.sent("nier-1");
@@ -51,13 +45,12 @@ async fn btw_answer_is_not_in_the_conversation() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(env.events(t).await, before);
     assert_eq!(env.engine.sent("nier-1"), sent_before);
+    assert!(env.state.workers.get(t).is_some_and(|r| r.handle.name == "nier-1"));
 }
 
 #[tokio::test]
-async fn btw_errors_are_409_without_a_session_and_for_pi_504_on_timeout() {
-    let bin_dir = tempfile::tempdir().unwrap();
-    let bin = fake_claude(bin_dir.path(), "sleep 5");
-    let mut env = common::env_with(|c| c.claude_bin = bin).await;
+async fn btw_errors_are_409_without_a_session_and_without_fork_504_on_timeout() {
+    let env = common::env_with(|c| c.side_timeout_ms = 200).await;
     let cold = env.new_thread("cold").await;
     let (s, v) = env.call("POST", &format!("/api/threads/{cold}/btw"), Some(json!({"question": "x"}))).await;
     assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("no session yet")));
@@ -71,10 +64,22 @@ async fn btw_errors_are_409_without_a_session_and_for_pi_504_on_timeout() {
     let (s, v) = env.call("POST", &format!("/api/threads/{pi}/btw"), Some(json!({"question": "x"}))).await;
     assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi has no side questions")));
     let t = warm(&env, "job").await;
-    env.state.side = std::sync::Arc::new(nier::services::side::ClaudeSideRunner { timeout: std::time::Duration::from_millis(200) });
+    env.engine.set_silent(true);
     let (s, v) = env.call("POST", &format!("/api/threads/{t}/btw"), Some(json!({"question": "slow"}))).await;
     assert_eq!(s, 504, "{v}");
-    assert!(v["error"].as_str().unwrap().contains("120 seconds"));
+    assert!(v["error"].as_str().unwrap().contains("took longer than"));
+    assert!(!env.engine.live_names().await.contains(&side_worker(&env)), "a timed out fork is stopped too");
+}
+
+#[tokio::test]
+async fn the_sweep_leaves_a_side_question_in_flight_alone() {
+    let env = common::env().await;
+    let spec = nier::engine::WorkerSpec { effort: None, name: "nier-btw-1-1".into(), cwd: env.dir.path().into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: env.dir.path().join("w"), bootstrap: None, extra_dirs: vec![], allow_rules: vec![], resume: None, ephemeral: true };
+    env.engine.start(spec).await.unwrap();
+    env.state.workers.hold_side("nier-btw-1-1");
+    assert_eq!(nier::services::workers::sweep_once(&env.state, nier::db::now_ms()).await.orphans, 0);
+    env.state.workers.release_side("nier-btw-1-1");
+    assert_eq!(nier::services::workers::sweep_once(&env.state, nier::db::now_ms()).await.orphans, 1);
 }
 
 #[tokio::test]

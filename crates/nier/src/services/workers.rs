@@ -128,6 +128,7 @@ impl Running {
 pub struct Registry {
     running: Mutex<HashMap<i64, Arc<Running>>>,
     start_lock: tokio::sync::Mutex<()>,
+    side: Mutex<HashSet<String>>,
 }
 
 impl Registry {
@@ -145,6 +146,18 @@ impl Registry {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    pub fn hold_side(&self, name: &str) {
+        self.side.lock().unwrap().insert(name.to_string());
+    }
+
+    pub fn release_side(&self, name: &str) {
+        self.side.lock().unwrap().remove(name);
+    }
+
+    fn is_side(&self, name: &str) -> bool {
+        self.side.lock().unwrap().contains(name)
     }
 
     fn insert(&self, r: Arc<Running>) {
@@ -351,7 +364,8 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
         bootstrap: text,
         extra_dirs: vec![scratch],
         allow_rules: crate::services::perm_rules::allow_list(state, topic.id).await?,
-        resume: resume.map(|session| crate::engine::Resume { session }),
+        resume: resume.map(|session| crate::engine::Resume { session, fork: false }),
+        ephemeral: false,
     };
     let handle = match state.engine.start(spec).await {
         Ok(h) => h,
@@ -1090,7 +1104,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
     crate::services::held::sweep(state, now).await;
     let live = q::all_live(&state.pool).await.unwrap_or_default();
     for name in state.engine.live_names().await {
-        if !live.iter().any(|w| w.tmux_name == name) {
+        if !live.iter().any(|w| w.tmux_name == name) && !state.workers.is_side(&name) {
             bugs::report(state, BugKind::WorkerOrphan, None, &format!("tmux session {name} has no worker row")).await;
             let _ = state.engine.kill(&name).await;
             report.orphans += 1;

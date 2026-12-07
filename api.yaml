@@ -1599,7 +1599,7 @@ paths:
         required: true
       responses:
         '200':
-          description: a throwaway fork of the session answers; nothing is stored in the conversation and the worker is not touched
+          description: a throwaway interactive fork of the session answers; nothing is stored in the conversation and the worker is not touched
           content:
             application/json:
               schema:
@@ -1607,7 +1607,7 @@ paths:
         '400': {}
         '404': {}
         '409':
-          description: no session yet, or pi has no side questions
+          description: no session yet, or the engine cannot fork a session
         '504':
           description: no answer within 120 seconds
   /api/threads/{id}/command:
