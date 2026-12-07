@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationEvent, Item, Thread, Topic } from "../api/types";
-import { deriveStates, groupOf, topicSubtitle, waitingSince, workerTurnUpdate } from "./threads";
+import { byWaiting, deriveStates, groupOf, topicSubtitle, waitingSince, workerTurnUpdate } from "./threads";
 
 const th = (id: number, base: Thread["base"] = "active"): Thread => ({ id, topic_id: 1, parent_thread_id: null, title: "t", base, state: "idle", last_line: "", depth: 0 });
 const topic = (threads: Thread[], state: Topic["state"] = "active"): Topic => ({ id: 1, name: "a", kind: "area", state, folder: "", engine: "Claude Code", perm_mode: "auto", goal: "", doc_page: "", notes: "", open_items: 0, needs_you: false, started: true, last_activity: 0, threads });
@@ -29,6 +29,9 @@ describe("thread state derivation", () => {
     expect(groupOf(topic([th(1)], "done"), [])).toBe("done");
     expect(groupOf(topic([th(1)]), [blocking])).toBe("needs");
     expect(groupOf(topic([th(1)]), [])).toBe("recent");
+    expect(groupOf(topic([{ ...th(1), state: "your-turn" }]), [])).toBe("turn");
+    expect(groupOf(topic([{ ...th(1), state: "your-turn" }, { ...th(2), state: "working" }]), [])).toBe("working");
+    expect(groupOf(topic([{ ...th(1), state: "your-turn" }]), [blocking])).toBe("needs");
   });
 });
 
@@ -55,5 +58,15 @@ describe("waiting age and slot subtitle", () => {
     expect(topicSubtitle(t, 1)).toBe("keep the NAS safe");
     expect(topicSubtitle(t, undefined)).toBe("keep the NAS safe");
     expect(topicSubtitle({ ...t, goal: "" }, 1)).toBe("");
+  });
+});
+
+describe("your turn order", () => {
+  it("puts the topic waiting longest first", () => {
+    const turn = (id: number, name: string, last: number): Topic => ({ ...topic([{ ...th(id * 10), topic_id: id, state: "your-turn" }]), id, name, last_activity: last });
+    const list = [turn(1, "new", 900), turn(2, "old", 100), turn(3, "mid", 500)];
+    expect(byWaiting(list, [], {}).map((t) => t.name)).toEqual(["old", "mid", "new"]);
+    const reply: ConversationEvent = { id: 5, thread_id: 10, seq: 1, ts: 50, kind: "assistant_text", role: "assistant", body: { text: "x" } };
+    expect(byWaiting(list, [], { 10: [reply] }).map((t) => t.name)).toEqual(["new", "old", "mid"]);
   });
 });

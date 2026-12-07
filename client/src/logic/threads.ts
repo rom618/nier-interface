@@ -34,7 +34,7 @@ export function topicState(topic: Topic, items: Item[]): TopicState {
   };
 }
 
-export type Group = "needs" | "working" | "recent" | "paused" | "done" | "archive";
+export type Group = "needs" | "turn" | "working" | "recent" | "paused" | "done" | "archive";
 
 export function groupOf(topic: Topic, items: Item[]): Group {
   if (topic.state === "archived") return "archive";
@@ -42,7 +42,7 @@ export function groupOf(topic: Topic, items: Item[]): Group {
   if (topic.state === "paused" || (topic.threads.length > 0 && topic.threads.every((t) => t.base === "paused"))) return "paused";
   if (topic.threads.length > 0 && topic.threads.every((t) => t.base === "done")) return "done";
   const s = topicState(topic, items);
-  return s.needs ? "needs" : s.working ? "working" : "recent";
+  return s.needs ? "needs" : s.working ? "working" : s.turn ? "turn" : "recent";
 }
 
 export type Mark = "needs" | "working" | "turn" | "none";
@@ -81,6 +81,11 @@ export function waitingSince(topic: Topic, items: Item[], events: Record<number,
   if (s.working || !s.turn) return null;
   const times = topic.threads.filter((t) => t.state === "your-turn").map((t) => lastReplyTs(events[t.id]) ?? topic.last_activity);
   return times.length ? Math.min(...times) : null;
+}
+
+export function byWaiting(list: Topic[], items: Item[], events: Record<number, ConversationEvent[]>): Topic[] {
+  const since = new Map(list.map((t) => [t.id, waitingSince(t, items, events) ?? Infinity]));
+  return list.slice().sort((a, b) => since.get(a.id)! - since.get(b.id)! || a.name.localeCompare(b.name));
 }
 
 export function topicSubtitle(topic: Topic, last: number | undefined): string {

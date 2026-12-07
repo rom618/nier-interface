@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Topic } from "../api/types";
 import { fuzzy } from "../logic/keys";
 import { firstFree, slotOf } from "../logic/slots";
-import { type Group, flat, groupOf, markOf, topicState } from "../logic/threads";
+import { type Group, byWaiting, flat, groupOf, markOf, topicState } from "../logic/threads";
 import { listedTopics, openCount, sortTopics, topicLabel } from "../logic/topics";
 import { cancelPick, chooseMoveTarget, moveTopic, openTopic, pinTopic, placeTopic, setModal, showSort, closeSlot } from "../store/actions";
 import { useStore } from "../store/store";
@@ -10,6 +10,7 @@ import { Chip, Ind, Modal } from "./Primitives";
 
 const LABELS: Record<Group, string> = {
   needs: "Needs you",
+  turn: "Your turn",
   working: "Working",
   recent: "Recent",
   paused: "Paused",
@@ -28,6 +29,7 @@ export function Switcher() {
   const allTopics = useStore((s) => s.topics);
   const topics = useMemo(() => listedTopics(allTopics), [allTopics]);
   const items = useStore((s) => s.items);
+  const events = useStore((s) => s.events);
   const slots = useStore((s) => s.slots);
   const readOnly = useStore((s) => s.readOnly);
   const assign = useStore((s) => s.assignSlot);
@@ -43,7 +45,7 @@ export function Switcher() {
   const query = q.trim().toLowerCase();
   const free = firstFree(slots);
   const { groups, rows } = useMemo(() => {
-    const order: Group[] = (needsOnly || onlyNeeds) && !query ? ["needs"] : ["needs", "working", "recent", "paused", "done", "archive"];
+    const order: Group[] = (needsOnly || onlyNeeds) && !query ? ["needs"] : ["needs", "turn", "working", "recent", "paused", "done", "archive"];
     const rows: Topic[] = [];
     const groups = order.flatMap((g) => {
       const list = topics.filter((t) => {
@@ -54,13 +56,13 @@ export function Switcher() {
         return !query || score(query, t) !== null;
       });
       if (query) list.sort((a, b) => score(query, a)! - score(query, b)!);
-      else list.splice(0, list.length, ...sortTopics(list, items));
+      else list.splice(0, list.length, ...(g === "turn" ? byWaiting(list, items, events) : sortTopics(list, items)));
       if (!list.length) return [];
       rows.push(...list);
       return [{ g, list }];
     });
     return { groups, rows };
-  }, [topics, items, slots, needsOnly, onlyNeeds, query, pick, pickSource]);
+  }, [topics, items, events, slots, needsOnly, onlyNeeds, query, pick, pickSource]);
 
   const close = () => (pick ? cancelPick() : setModal(null));
   const open = (t: Topic) => {
