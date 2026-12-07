@@ -1,6 +1,7 @@
 use crate::AppState;
 use crate::config::UsageConfig;
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::ccflare::{Ccflare, PoolFamily, PoolStats};
 use crate::services::stats::{Aether, StatsAccount, ThreadAccount, UsageAccount};
 use async_trait::async_trait;
 use serde::Serialize;
@@ -55,6 +56,7 @@ pub struct Limits {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TopicCost {
     Points(f64),
+    Share { account_pct: f64, eur: f64 },
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -62,6 +64,7 @@ pub enum TopicCost {
 pub enum UsageView {
     None,
     Accounts { accounts: Vec<UsageAccount> },
+    Pool { families: Vec<PoolFamily> },
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -69,6 +72,7 @@ pub enum UsageView {
 pub enum StatsView {
     None,
     Accounts { accounts: Vec<StatsAccount> },
+    Pool { pool: PoolStats },
 }
 
 #[async_trait]
@@ -112,5 +116,29 @@ pub fn from_config(config: &UsageConfig) -> Arc<dyn UsageSource> {
     match config {
         UsageConfig::None => Arc::new(NoUsage),
         UsageConfig::Aether { url, key_path } => Arc::new(Aether::new(Arc::new(HttpJson::new("aether", url, key_path.clone(), false)))),
+        UsageConfig::Ccflare { url, key_path } => Arc::new(Ccflare::new(Arc::new(HttpJson::new("ccflare", url, key_path.clone(), true)))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn a_ccflare_key_readable_by_others_is_refused_before_any_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("key");
+        std::fs::write(&key, "secret-value\n").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let api = HttpJson::new("ccflare", "http://127.0.0.1:9", key.clone(), true);
+        let err = api.get("/api/me/bar").await.unwrap_err();
+        assert!(err.contains("chmod 600") && !err.contains("secret-value"), "{err}");
+        assert!(!key_is_private(&key));
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(key_is_private(&key));
+        let err = api.get("/api/me/bar").await.unwrap_err();
+        assert!(!err.contains("chmod") && !err.contains("secret-value"), "{err}");
+        assert!(!key_is_private(&dir.path().join("none")));
     }
 }

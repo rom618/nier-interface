@@ -61,6 +61,7 @@ pub struct Config {
 pub enum UsageConfig {
     None,
     Aether { url: String, key_path: PathBuf },
+    Ccflare { url: String, key_path: PathBuf },
 }
 
 pub fn parse_usage(kind: Option<&str>, var: impl Fn(&str) -> Option<String>, home: &std::path::Path) -> Result<UsageConfig, String> {
@@ -68,7 +69,8 @@ pub fn parse_usage(kind: Option<&str>, var: impl Fn(&str) -> Option<String>, hom
     match kind.map(str::trim).filter(|k| !k.is_empty()) {
         None => Ok(UsageConfig::None),
         Some("aether") => Ok(UsageConfig::Aether { url: required("NIER_AETHER_URL")?, key_path: var("NIER_AETHER_KEY").map(PathBuf::from).unwrap_or_else(|| home.join(".config/aether/key")) }),
-        Some(other) => Err(format!("`{other}` is not a usage source: aether, or unset for none")),
+        Some("ccflare") => Ok(UsageConfig::Ccflare { url: required("NIER_CCFLARE_URL")?, key_path: PathBuf::from(required("NIER_CCFLARE_KEY_FILE")?) }),
+        Some(other) => Err(format!("`{other}` is not a usage source: aether, ccflare, or unset for none")),
     }
 }
 
@@ -271,6 +273,9 @@ mod tests {
         assert_eq!(parse_usage(Some("aether"), env(&[("NIER_AETHER_URL", "https://a"), ("NIER_AETHER_KEY", "/k")]), home), Ok(UsageConfig::Aether { url: "https://a".into(), key_path: "/k".into() }));
         assert!(parse_usage(Some("aether"), env(&[]), home).unwrap_err().contains("NIER_AETHER_URL"));
         assert!(parse_usage(Some("aether"), env(&[("NIER_AETHER_URL", "  ")]), home).is_err());
+        assert_eq!(parse_usage(Some("ccflare"), env(&[("NIER_CCFLARE_URL", "https://c"), ("NIER_CCFLARE_KEY_FILE", "/k")]), home), Ok(UsageConfig::Ccflare { url: "https://c".into(), key_path: "/k".into() }));
+        assert!(parse_usage(Some("ccflare"), env(&[("NIER_CCFLARE_URL", "https://c")]), home).unwrap_err().contains("NIER_CCFLARE_KEY_FILE"));
+        assert!(parse_usage(Some("ccflare"), env(&[("NIER_CCFLARE_KEY_FILE", "/k"), ("NIER_AETHER_URL", "https://a")]), home).unwrap_err().contains("NIER_CCFLARE_URL"));
         assert!(parse_usage(Some("claude"), env(&[]), home).is_err());
     }
 

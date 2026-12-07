@@ -11,6 +11,7 @@ pub mod mirror_watch;
 pub mod web;
 pub mod bootstrap;
 pub mod bugs;
+pub mod ccflare;
 pub mod buttons;
 pub mod commands;
 pub mod conversation;
