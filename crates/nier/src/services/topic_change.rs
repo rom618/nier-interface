@@ -120,7 +120,7 @@ async fn ensure_idle(state: &AppState, topic_id: i64) -> ServiceResult<()> {
     Ok(())
 }
 
-async fn quiesce(state: &AppState, topic_id: i64) -> ServiceResult<Vec<i64>> {
+pub async fn quiesce(state: &AppState, topic_id: i64) -> ServiceResult<Vec<i64>> {
     ensure_idle(state, topic_id).await?;
     let threads = tq::threads_of_topic(&state.pool, topic_id).await?;
     for t in &threads {
@@ -194,7 +194,21 @@ fn do_moves(moves: &[FileMove]) -> ServiceResult<()> {
     Ok(())
 }
 
-fn revert_moves(moves: &[FileMove]) {
+pub fn trash_tmp(scratch: &Path, now: i64) -> ServiceResult<Vec<FileMove>> {
+    let tmp = scratch.join(topic_files::TMP);
+    if !std::fs::symlink_metadata(&tmp).is_ok_and(|m| m.is_dir()) {
+        return Ok(Vec::new());
+    }
+    let rd = std::fs::read_dir(&tmp).map_err(|e| ServiceError::Internal(format!("reading tmp/ failed: {e}")))?;
+    let mut names: Vec<std::ffi::OsString> = rd.filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
+    names.sort();
+    let dest = scratch.join(topic_files::TRASH).join(format!("tmp-{now}"));
+    let moves: Vec<FileMove> = names.iter().map(|n| FileMove { from: tmp.join(n).to_string_lossy().into_owned(), to: dest.join(n).to_string_lossy().into_owned() }).collect();
+    do_moves(&moves)?;
+    Ok(moves)
+}
+
+pub fn revert_moves(moves: &[FileMove]) {
     for m in moves.iter().rev() {
         let _ = std::fs::rename(&m.to, &m.from);
     }
@@ -320,13 +334,20 @@ async fn archive(state: &AppState, topic: &TopicRow, change: &Change, archived: 
         return Ok(out(topic, change, dry_run, None, false, format!("topic is already {word}"), vec![]));
     }
     let summary = if archived { "archived" } else { "unarchived" }.to_string();
-    let plan = if archived { vec!["archive the topic, stop its workers, release its slot".to_string()] } else { vec!["make the topic active again".to_string()] };
+    let plan = if archived { vec!["archive the topic, stop its workers, release its slot".to_string(), "move the entries of scratch tmp/ to scratch trash/".to_string()] } else { vec!["make the topic active again".to_string()] };
+    if archived {
+        ensure_idle(state, topic.id).await?;
+    }
     if dry_run {
         return Ok(out(topic, change, true, None, true, summary, plan));
     }
-    topics::set_topic_archived(state, topic.id, archived).await?;
+    if archived {
+        quiesce(state, topic.id).await?;
+    }
+    let trashed = topics::change_archived(state, topic.id, archived).await?;
+    let before = Before { files: trashed, ..base_before(topic) };
     let after = After { summary: summary.clone(), touched: vec![topic.id], name: None, kind: None };
-    let id = record(state, topic, change, None, &base_before(topic), &after, actor, proposal_id).await?;
+    let id = record(state, topic, change, None, &before, &after, actor, proposal_id).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
 
@@ -556,17 +577,24 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
             if topic.state != "archived" {
                 return Err(ServiceError::Conflict("the topic is no longer archived; undo refused".into()));
             }
+            let todo = check_moves_back(&before.files)?;
             changes.push(format!("set the topic state back to {}", before.topic_state));
+            if !todo.is_empty() {
+                changes.push(format!("move {} tmp/ entries back from the trash", todo.len()));
+            }
             if !dry_run {
                 tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
+                move_back(&todo)?;
             }
         }
         "unarchive" => {
             if topic.state == "archived" {
                 return Err(ServiceError::Conflict("the topic is archived again; undo refused".into()));
             }
+            ensure_idle(state, topic.id).await?;
             changes.push("archive the topic again".to_string());
             if !dry_run {
+                quiesce(state, topic.id).await?;
                 topics::set_topic_archived(state, topic.id, true).await?;
             }
         }

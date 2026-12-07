@@ -21,7 +21,7 @@ Scratch `<scratch_dir>/<id>` (`NIER_SCRATCH`, default `~/.cache/nier/topics/<id>
 | Path | Rel prefix | Holds |
 |---|---|---|
 | `work/` | `work/` | builds, worktrees, venvs, data sets, scripts and plans the agent keeps; lives with the topic |
-| `tmp/` | `tmp/` | throwaway files, deleted 30 days after their newest mtime, emptied on archive |
+| `tmp/` | `tmp/` | throwaway files, deleted 30 days after their newest mtime, moved to `trash/` on archive |
 | `out/` | `scratch-out/` | large outputs for rom (videos, big images, archives) |
 
 `topic_files.rs` owns both areas: `resolve` maps the prefixes `in out pending handoffs` into the
@@ -63,8 +63,14 @@ Actor: rom through the client (person auth), unless noted.
   Main: each top-level entry of the scratch `tmp/` whose newest mtime (recursive) is over 30 days
   old is deleted (31 days gone, 29 kept); a dry run lists `{topic_id, path, age_days}` and deletes
   nothing. Symlinks are never followed and nothing outside scratch `tmp/` is touched.
-- UC-files-8 archiving a topic empties the scratch `tmp/` at once and keeps `in/`, `out/`, `work/`
-  and `scratch-out/`; the daily run also empties `tmp/` of archived topics.
+- UC-files-8 archiving a topic moves each entry of the scratch `tmp/` into the scratch
+  `trash/tmp-<unix ms>/` (nothing is deleted; Nier never empties `trash/`) and keeps `in/`, `out/`,
+  `work/` and `scratch-out/`; undo of a recorded archive (`topic_change`, agent API, proposals) moves
+  them back. Archive (`POST /api/topics/{id}/archive`, `topic_change` archive, even as a dry run) is
+  refused with 409 "a worker of that topic is busy" while a worker of the topic works, has a tool
+  open or is stopping, and with 409 when a worker could not be stopped (an open question); the
+  workers are stopped before the state changes. The daily run deletes files written into `tmp/` of
+  an archived topic later.
 - UC-files-9 (client step, e2e) dropping a file on the Files panel shows it in `in/`; an `out/`
   html file opens in a preview; `out/` and `scratch-out/` show together with a "not backed up"
   mark on the scratch ones.

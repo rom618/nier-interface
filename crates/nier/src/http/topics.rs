@@ -51,9 +51,9 @@ pub async fn resume(State(state): State<AppState>, Path(id): Path<i64>) -> Servi
     Ok(Json(topics::set_thread_state(&state, id, "active").await?))
 }
 
-#[utoipa::path(post, path = "/api/topics/{id}/archive", params(("id" = i64, Path)), responses((status = 200, body = TopicView), (status = 404)))]
+#[utoipa::path(post, path = "/api/topics/{id}/archive", params(("id" = i64, Path)), responses((status = 200, body = TopicView), (status = 404), (status = 409)))]
 pub async fn archive(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<TopicView>> {
-    Ok(Json(topics::set_topic_archived(&state, id, true).await?))
+    Ok(Json(topics::archive(&state, id).await?))
 }
 
 #[utoipa::path(post, path = "/api/topics/{id}/unarchive", params(("id" = i64, Path)), responses((status = 200, body = TopicView), (status = 404)))]

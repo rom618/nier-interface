@@ -68,6 +68,23 @@ async fn undo_of_rename_kind_and_archive_puts_the_row_back_and_the_log_lists_the
 }
 
 #[tokio::test]
+async fn undo_of_an_archive_brings_tmp_back_from_the_trash() {
+    let env = common::env().await;
+    let t = topic(&env, "alpha", "task").await;
+    let tmp = nier::services::topic_files::scratch_dir(&env.state.config, t.id).join("tmp");
+    write(&tmp.join("notes/n.txt"), "n");
+    let a = apply(&env, t.id, Change::Archive).await;
+    assert!(!tmp.join("notes").exists());
+    let trash = nier::services::topic_files::scratch_dir(&env.state.config, t.id).join("trash");
+    assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 1);
+    let (s, v) = undo(&env, a.id.unwrap()).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(std::fs::read_to_string(tmp.join("notes/n.txt")).unwrap(), "n");
+    assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 0, "the emptied trash folder is removed");
+    assert_eq!(topic_row(&env, t.id).await["state"], "active");
+}
+
+#[tokio::test]
 async fn unarchive_is_recorded_and_undone() {
     let env = common::env().await;
     let t = topic(&env, "alpha", "task").await;

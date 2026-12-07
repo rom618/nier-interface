@@ -75,8 +75,13 @@ async fn retention_never_follows_a_symlink_out_of_tmp() {
     assert!(outside.path().join("keep.txt").exists());
 }
 
+fn trashed(scratch: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(rd) = std::fs::read_dir(scratch.join("trash")) else { return Vec::new() };
+    rd.map(|e| e.unwrap().path()).collect()
+}
+
 #[tokio::test]
-async fn uc_files_8_archive_empties_tmp_and_keeps_in_and_out() {
+async fn uc_files_8_archive_moves_tmp_to_the_trash_and_keeps_in_and_out() {
     let env = common::env().await;
     let (id, folder, scratch) = topic(&env, "shelved").await;
     std::fs::write(scratch.join("tmp/scratch.txt"), "x").unwrap();
@@ -90,6 +95,33 @@ async fn uc_files_8_archive_empties_tmp_and_keeps_in_and_out() {
     assert_eq!(std::fs::read_dir(scratch.join("tmp")).unwrap().count(), 0);
     assert!(scratch.join("tmp").is_dir() && scratch.join("work/keep.txt").exists());
     assert!(folder.join("in/given.txt").exists() && folder.join("out/delivered.txt").exists());
+    let bins = trashed(&scratch);
+    assert_eq!(bins.len(), 1, "{bins:?}");
+    assert!(bins[0].file_name().unwrap().to_string_lossy().starts_with("tmp-"));
+    assert!(bins[0].join("scratch.txt").exists() && bins[0].join("d/a").exists());
+    env.call("POST", "/api/upkeep/retention", Some(json!({"dry_run": false}))).await;
+    assert!(bins[0].join("scratch.txt").exists(), "retention leaves the trash alone");
+}
+
+#[tokio::test]
+async fn archive_is_refused_while_a_worker_of_the_topic_is_busy() {
+    let env = common::env().await;
+    let (id, _folder, scratch) = topic(&env, "working").await;
+    let (_, t) = env.call("GET", "/api/topics", None).await;
+    let thread = t.as_array().unwrap().iter().find(|x| x["id"] == id).unwrap()["threads"][0]["id"].as_i64().unwrap();
+    std::fs::write(scratch.join("tmp/live.txt"), "x").unwrap();
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    env.state.workers.get(thread).unwrap().status.lock().unwrap().working = true;
+    let (s, v) = env.call("POST", &format!("/api/topics/{id}/archive"), None).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v.to_string().contains("busy"), "{v}");
+    let err = nier::services::topic_change::apply(&env.state, id, nier::services::topic_change::Change::Archive, "rom", None, true).await.unwrap_err();
+    assert!(matches!(err, nier::error::ServiceError::Conflict(_)));
+    assert!(scratch.join("tmp/live.txt").exists() && trashed(&scratch).is_empty());
+    assert!(env.state.workers.get(thread).is_some());
+    let (_, t) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(t.as_array().unwrap().iter().find(|x| x["id"] == id).unwrap()["state"], "active");
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 use crate::AppState;
 use crate::db::{now_ms, topics as q};
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::topic_change::{self, FileMove};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -78,20 +79,36 @@ pub async fn thread_views(state: &AppState, rows: Vec<q::ThreadRow>) -> ServiceR
 }
 
 pub async fn set_topic_archived(state: &AppState, topic_id: i64, archived: bool) -> ServiceResult<TopicView> {
-    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
-    let target = if archived { "archived" } else { "active" };
-    if topic.state != target {
-        q::set_topic_state(&state.pool, topic_id, target, now_ms()).await?;
-        if archived {
-            crate::services::slots::release(state, topic_id).await?;
-            for t in q::threads_of_topic(&state.pool, topic_id).await? {
-                crate::services::workers::retire_thread(state, t.id).await;
-            }
-            crate::services::retention::empty_tmp(&crate::services::topic_files::scratch_dir(&state.config, topic.id));
-        }
-    }
+    change_archived(state, topic_id, archived).await?;
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
     view(state, topic).await
+}
+
+pub async fn archive(state: &AppState, topic_id: i64) -> ServiceResult<TopicView> {
+    crate::services::topic_change::quiesce(state, topic_id).await?;
+    set_topic_archived(state, topic_id, true).await
+}
+
+pub async fn change_archived(state: &AppState, topic_id: i64, archived: bool) -> ServiceResult<Vec<FileMove>> {
+    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let target = if archived { "archived" } else { "active" };
+    if topic.state == target {
+        return Ok(Vec::new());
+    }
+    if !archived {
+        q::set_topic_state(&state.pool, topic_id, target, now_ms()).await?;
+        return Ok(Vec::new());
+    }
+    let trashed = topic_change::trash_tmp(&crate::services::topic_files::scratch_dir(&state.config, topic.id), now_ms())?;
+    if let Err(e) = q::set_topic_state(&state.pool, topic_id, target, now_ms()).await {
+        topic_change::revert_moves(&trashed);
+        return Err(e.into());
+    }
+    crate::services::slots::release(state, topic_id).await?;
+    for t in q::threads_of_topic(&state.pool, topic_id).await? {
+        crate::services::workers::retire_thread(state, t.id).await;
+    }
+    Ok(trashed)
 }
 
 pub fn valid_name(name: &str) -> ServiceResult<String> {
