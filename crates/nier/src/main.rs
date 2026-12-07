@@ -32,6 +32,8 @@ async fn build_state() -> anyhow::Result<AppState> {
     let pool = db::connect(&config.db_path).await?;
     let mut adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), std::env::current_exe()?, config.socket_path.clone());
     adapter.plugin_dirs = config.worker_plugin_dirs.clone();
+    adapter.plugin_allow = nier::config::plugin_script_rules(&config.worker_plugin_dirs);
+    adapter.nier_url = Some(format!("http://{}", config.http_addr));
     let claude = Arc::new(ClaudeCodeEngine::new(Arc::new(RealTmux), adapter));
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     let mut pi_cfg = PiConfig::new(

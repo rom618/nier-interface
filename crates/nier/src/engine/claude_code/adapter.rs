@@ -24,6 +24,8 @@ pub struct AdapterConfig {
     pub handoff_wait: Duration,
     pub resume_settle: Duration,
     pub plugin_dirs: Vec<PathBuf>,
+    pub plugin_allow: Vec<String>,
+    pub nier_url: Option<String>,
 }
 
 impl AdapterConfig {
@@ -40,6 +42,8 @@ impl AdapterConfig {
             handoff_wait: Duration::from_secs(180),
             resume_settle: Duration::from_millis(1500),
             plugin_dirs: Vec::new(),
+            plugin_allow: Vec::new(),
+            nier_url: None,
         }
     }
 }
@@ -141,6 +145,9 @@ impl ClaudeCodeEngine {
         env.push(("CLAUDE_CODE_ENABLE_TASKS".into(), "1".into()));
         env.push(("CLAUDE_CODE_ENABLE_TODO_TOOLS".into(), "1".into()));
         env.push(("CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS".into(), "120000".into()));
+        if let Some(url) = &self.cfg.nier_url {
+            env.push(("NIER_URL".into(), url.clone()));
+        }
         env
     }
 
@@ -229,7 +236,7 @@ impl Engine for ClaudeCodeEngine {
         std::fs::create_dir_all(&spec.settings_dir).map_err(|e| EngineError::Failed(format!("settings dir: {e}")))?;
         let settings = spec.settings_dir.join("settings.json");
         let mcp = spec.settings_dir.join("mcp.json");
-        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &spec.allow_rules, &self.cfg.plugin_dirs)).map_err(|e| EngineError::Failed(e.to_string()))?;
+        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &[spec.allow_rules.as_slice(), self.cfg.plugin_allow.as_slice()].concat(), &self.cfg.plugin_dirs)).map_err(|e| EngineError::Failed(e.to_string()))?;
         std::fs::write(&mcp, mcp_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
         let dir = project_dir(&self.cfg.projects_dir, &spec.cwd);
         if let Some(resume) = &spec.resume {
