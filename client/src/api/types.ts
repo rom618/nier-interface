@@ -179,6 +179,13 @@ export interface SystemBody {
 export interface MarkerBody {
   kind: string;
   text: string;
+  session_id?: string | null;
+  context_tokens?: number | null;
+}
+
+export interface EngineView {
+  name: string;
+  capabilities: string[];
 }
 export interface ResultsBody {
   text: string;
@@ -288,6 +295,27 @@ export interface ChangeOut {
   hint?: string | null;
 }
 
+export interface SplitRangeIn {
+  thread_id: number;
+  from_event: number;
+  to_event?: number;
+}
+
+export interface SplitPartIn {
+  name: string;
+  goal?: string;
+  threads?: number[];
+  range?: SplitRangeIn;
+}
+
+export interface SplitOut {
+  id?: number | null;
+  dry_run: boolean;
+  summary: string;
+  plan: string[];
+  topics: { topic_id: number; name: string; thread_id: number }[];
+}
+
 export interface ChatOut {
   topic_id: number;
   thread_id: number;
@@ -323,6 +351,12 @@ export interface Item {
   questions?: AskQuestion[] | null;
   tool?: ToolInput | null;
   form?: FormPart;
+  similar?: SimilarTopic | null;
+}
+
+export interface SimilarTopic {
+  topic_id: number;
+  name: string;
 }
 
 export interface ToolInput {
@@ -367,6 +401,8 @@ export interface ItemAnswerIn {
   choice?: string;
   note?: string;
   answers?: Record<string, string>;
+  topic_id?: number;
+  text?: string;
 }
 
 export interface SearchHit {

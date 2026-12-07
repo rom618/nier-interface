@@ -410,16 +410,19 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
+pub fn names_close(a: &str, b: &str) -> bool {
+    let (na, nb) = (normalized_name(a), normalized_name(b));
+    if na.len() < 4 || nb.len() < 4 {
+        return false;
+    }
+    na == nb || (na.len() >= 7 && nb.len() >= 7 && edit_distance(&na, &nb) <= 1)
+}
+
 pub fn near_duplicates(topics: &[(i64, String, i64)]) -> Vec<(i64, i64, String)> {
     let mut out = Vec::new();
     for (i, (id_a, name_a, created_a)) in topics.iter().enumerate() {
         for (id_b, name_b, created_b) in &topics[i + 1..] {
-            let (na, nb) = (normalized_name(name_a), normalized_name(name_b));
-            if na.len() < 4 || nb.len() < 4 {
-                continue;
-            }
-            let close = na == nb || (na.len() >= 7 && nb.len() >= 7 && edit_distance(&na, &nb) <= 1);
-            if !close {
+            if !names_close(name_a, name_b) {
                 continue;
             }
             let (newer, older, older_name) = if created_a >= created_b { (*id_a, *id_b, name_b) } else { (*id_b, *id_a, name_a) };

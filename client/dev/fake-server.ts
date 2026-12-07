@@ -961,6 +961,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         id: db.itemId++, kind: "route", text: `This goes to ${to.name}`, short: `sent to ${to.name}`, body: String(b.text ?? "import the new volumes"),
         topic_id: chat.id, thread_id: chat.threads[0].id, blocking: false, created: Date.now(), state: "open",
         choices: [{ id: "send", label: `Send to ${to.name}` }, { id: "dismiss", label: "Not now" }], allow_other: false, sudo: false, topic_closed: false, selected: null,
+        similar: typeof b.similar === "string" ? { topic_id: db.topics.find((t) => t.name === b.similar)?.id ?? 0, name: String(b.similar) } : null,
       };
       db.items.unshift(item);
       publish(item);
@@ -1038,6 +1039,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (!path.startsWith("/api/")) return serveStatic(req, res);
 
   if (path === "/api/me" && m === "GET") return json(res, 200, me);
+  if (path === "/api/engines" && m === "GET") {
+    const claude = ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"];
+    return json(res, 200, [{ name: "claude-code", capabilities: claude }, { name: "pi", capabilities: ["session_id"] }]);
+  }
   if (path === "/api/health" && m === "GET") return json(res, 200, { ok: true, workers: 1, db: true });
   if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics.map(topicView));
   if ((r = /^\/api\/threads\/(\d+)\/tasks$/.exec(path)) && m === "GET") {
@@ -1209,6 +1214,32 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (item.kind !== "proposal") return json(res, 400, { error: "not a proposal" });
     return json(res, 200, { summary: `creates the thread "${proposalName(item)}" in ${findTopicName(item.topic_id)}` });
   }
+  if ((r = /^\/api\/topics\/(\d+)\/split$/.exec(path)) && m === "POST") {
+    const from = db.topics.find((t) => t.id === Number(r![1]));
+    if (!from) return json(res, 404, { error: "no topic" });
+    const b = await body(req);
+    const part = (Array.isArray(b.parts) ? b.parts[0] : null) as { name?: string; threads?: number[] } | null;
+    const name = String(part?.name ?? "").trim();
+    if (!name) return json(res, 400, { error: "name must be 1 to 100 characters" });
+    if (db.topics.some((t) => t.name === name)) return json(res, 409, { error: `a topic named ${name} exists` });
+    const moving = from.threads.filter((x) => part?.threads?.includes(x.id));
+    const summary = `creates the topic ${name}; ${moving.length} thread(s) moved`;
+    if (b.dry_run !== false) return json(res, 200, { id: null, dry_run: true, summary, plan: [`create the task topic ${name}`, ...moving.map((x) => `move the thread ${x.title} into ${name}`)], topics: [] });
+    const nid = db.topics.reduce((n, t) => Math.max(n, t.id), 0) + 1;
+    const fresh = moving.length ? [] : [thread(db.topics.flatMap((t) => t.threads).reduce((n, x) => Math.max(n, x.id), 0) + 1, nid, name, "active", "")];
+    from.threads = from.threads.filter((x) => !moving.includes(x));
+    moving.forEach((x) => (x.topic_id = nid));
+    const made = topic(nid, name, "active", [...moving, ...fresh], "task");
+    db.topics.push(made);
+    const id = db.applied.reduce((n, a) => Math.max(n, a.id), 0) + 1;
+    db.applied.push({ id, action: "split", actor: "rom", applied: Date.now(), summary: `created the topic ${name}`, target: name, topic: from.name, topic_id: from.id });
+    undoers.set(id, () => {
+      db.topics = db.topics.filter((t) => t !== made);
+      moving.forEach((x) => (x.topic_id = from.id));
+      from.threads.push(...moving);
+    });
+    return json(res, 200, { id, dry_run: false, summary: `created the topic ${name}`, plan: [], topics: [{ topic_id: nid, name, thread_id: made.threads[0].id }] });
+  }
   if ((r = /^\/api\/threads\/(\d+)\/move$/.exec(path)) && m === "POST") {
     const f = findThread(Number(r[1]));
     if (!f) return json(res, 404, { error: "no thread" });
@@ -1257,11 +1288,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         closeItem(item, "not sent");
         return json(res, 200, item);
       }
-      const target = db.topics.find((t) => t.id === routeTarget);
+      const target = db.topics.find((t) => t.id === (typeof b.topic_id === "number" ? b.topic_id : routeTarget));
       if (!target) return json(res, 409, { error: "topic is gone" });
       const dest = target.threads[0];
-      addEvent(dest.id, "user_text", { text: item.body ?? "", shell: false, queued: false, delivery: "delivered" }, "user");
-      reply(dest.id, item.body ?? "", false);
+      const text = typeof b.text === "string" ? b.text : (item.body ?? "");
+      addEvent(dest.id, "user_text", { text, shell: false, queued: false, delivery: "delivered" }, "user");
+      reply(dest.id, text, false);
       item.result = { summary: `sent to ${target.name}`, name: target.name, topic_id: target.id, thread_id: dest.id, created: false };
       closeItem(item, `sent to ${target.name}`);
       return json(res, 200, item);

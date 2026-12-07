@@ -42,13 +42,14 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   and delete the `android/`, `ios/`, `Square*` and `StoreLogo` files it adds.
 - Topic list: the Switcher rows show the open item count (amber when something blocks you),
   "not started" for a topic with no session, sort needs you first then last activity, and a
-  "Needs you" filter. This is the macro TODO list; there is no To do screen. The per-topic list
+  "Needs you" filter. The open count says "N open items" on hover; the slot number is drawn as a key cap ("In slot N"). On the phone the last line goes under the name so Move to / Unpin do not hide it. Groups: Needs you, Your turn (an unread reply and nothing blocking or working; oldest waiting first, `byWaiting` on `waitingSince`), Working, Recent, Paused, Done, Archived (search only). This is the macro TODO list; there is no To do screen. The per-topic list
   (`LaterList`) groups Later and Checks, shows "from <page>" for imported items and can dismiss.
 - Files tab (side column next to Agents, opened by the "files" chip): Outputs (`dir=outputs`: `out/` and `scratch-out/` merged, newest first; entries not backed up carry a grey "not backed up" mark), `in/`
   with a drop zone and file picker (a name that exists asks before replacing), `work/` (scratch, not backed up) folded.
   html previews in a sandboxed iframe without scripts, markdown and images in a viewer, all
   fetched through the same transport as the API (the iframe cannot send the client header).
   "Open on desktop" calls the folder open route and says when the Nier machine has no display.
+- Notifications (desktop app): `store/notify.ts` (installed by `App`) checks every 5 s with `logic/notify.ts` `dueNotes` (unit tested) and sends through `@tauri-apps/plugin-notification`; prefs `notify` (default on) and `notifyAfter` (5, 10 or 30 minutes, default 10) in Settings, Notifications (hidden on the web and read-only builds). The first check after load only records what is already waiting.
 - Account mark: a pill with the account's initials (`AccountMark`, color by the position of the account in `/api/usage`, tokens `--acct-0..2`) next to the thread title, in the thread menu, in the switcher row and on each usage chip; data from `GET /api/accounts/threads`, polled with the usage.
 - Topic info (header "..." menu): goal, docs page, markdown notes, saved with PATCH.
 - History: "Earlier sessions (N)" above the first live message, folded; a session loads
@@ -57,7 +58,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   run first) and Applied (every applied change with Undo, dry run first). Stats has "Agent writes"
   with the same Undo.
 - Header: topic slots show one row (1 to 10); the second row (11 to 20) appears only when one of
-  those slots holds a topic. Keys: `1`..`0` open slots 1-10, `Shift+1`..`0` slots 11-20 (an empty slot opens the switcher to choose what goes there), `Alt+1`..`0` and `Alt+Shift+1`..`0` switch to that slot from anywhere (also while typing or with a modal open, not during triage), `Ctrl+1`..`0` and `Ctrl+Shift+1`..`0` move the open topic to that slot (swap when occupied) and pin it (chat view, not in a modal) (`logic/slots.ts` `place`, `placeTopic`); docs `docs/use-cases/slot-keys.md`. `pinSlot` takes the slot index and sends the 1-based number the backend expects.
+  those slots holds a topic. A slot's tooltip names the open thread (its title, or the topic goal when the title repeats the topic name: `topicSubtitle`) and how long the topic has waited for you (`waitingSince`: oldest open blocking item, else the last assistant line of an unread thread in the store, else the topic's `last_activity` when known; computed, never stored, `ageStr`). The age shows in the slot when the slot is 100 px wide or more and always on the phone; the subtitle shows as a second line in one-row mode when the slot is 130 px wide or more (CSS container queries). Keys: `1`..`0` open slots 1-10, `Shift+1`..`0` slots 11-20 (an empty slot opens the switcher to choose what goes there), `Alt+1`..`0` and `Alt+Shift+1`..`0` switch to that slot from anywhere (also while typing or with a modal open, not during triage), `Ctrl+1`..`0` and `Ctrl+Shift+1`..`0` move the open topic to that slot (swap when occupied) and pin it (chat view, not in a modal) (`logic/slots.ts` `place`, `placeTopic`); docs `docs/use-cases/slot-keys.md`. `pinSlot` takes the slot index and sends the 1-based number the backend expects.
 
 ## Architecture
 
@@ -70,6 +71,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   (compact, clear, status, cost) go to `POST /api/threads/{id}/command` and show the note as a system
   line, everything else (skills, unknown) is sent as text. `marker` events (compact, clear, rewind) draw
   as a centered divider.
+- Engines (`logic/engines.ts`, unit tested): `GET /api/engines` at start fills `store.engines` (name to capability list); `useCaps()` / `currentCaps()` give the open topic's set. The slash menu drops commands the engine cannot run (`allowedCommands`), `runSlash` answers a typed one with a system line, Ctrl+B needs `background`, Ctrl+T and `TaskList` need `tasks`, the meta chip needs models, effort or statusline and its menu shows only the parts the engine has, the mode tag needs `permission_modes`. Swap markers (`marker` kind `swap`) draw "Restarted from a summary at HH:MM"; the latest one carries "Resume full context (~N k tokens)" when the engine has `resume` and the marker a session (`POST /api/threads/{id}/resume-full`). Fake server: `GET /api/engines` answers the contract lists.
 - Agent checklist: `GET /api/threads/{id}/tasks` on thread open and the `tasks` stream message fill
   `store.tasks`; `TaskList` draws it under the spinner (and at the end of an idle thread while a task is
   open), at most 5 rows plus "N more" (`logic/tasks.ts`). Ctrl+T toggles `store.showTasks` (no modal);
@@ -127,6 +129,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   other topics only (no pin, no Sort) and a pick calls `POST /api/threads/{id}/move {topic_id, dry_run:
   true}`; `MoveSheet` shows the summary and plan, Apply repeats it with `dry_run` false, reloads the topics
   and toasts "Moved to <topic>" with Undo, which opens Sort on the Applied tab (`store.sortTab`).
+- Split: ChatHead More "Split topic..." (not for Chat) and the message menu "Split from here..." (`MsgMenu` `split`, the event id of a user block or of an agent block's first event, `eventIdOfKey`) call `startSplit`, which opens `SplitSheet` (name, goal, the range checkbox "From <first line> to the end of <thread>", the other threads as checkboxes; `logic/split.ts` builds one part). Preview runs `POST /api/topics/{id}/split` with `dry_run` true and shows summary and plan; Split repeats it, reloads, opens the new topic's thread and toasts "Split into <name>" with Undo (Sort, Applied). Fake server: a one-part split of whole threads.
 - Chat (WP12): `kind: "chat"` is a normal topic the backend makes once (`GET /api/chat` returns
   `{topic_id, thread_id}`); the client keeps it in `store.topics` so the thread opens like any other, but
   `listedTopics` hides it from the Switcher, `SlotBar` counts and the start pick. The Chat button left of
@@ -134,7 +137,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   to return to the thread you came from). A `route` item of the chat topic is drawn as a card in the
   thread (`RouteCards`: the first non-dismiss choice is the primary button, `dismiss` is "Not now"), not in
   the for-later list; picking it answers the item and the closed item's `result` gives the "Sent to <name>"
-  toast with Open. Done, Topic info, Move, Pause and Archive are hidden for Chat. Fake server: `GET
+  toast with Open. A card with `similar` says "Similar: <topic>, send there?" with a Send to <topic> link (`sendRoute` with `topic_id`); Edit swaps the body for a textarea and Send sends `text`; Send elsewhere sets `pickTarget {route, text}` and the Switcher's pick answers with `topic_id`. A `propose-topic` with `similar` shows "Use <topic> instead" in its preview, which refuses it with `useInsteadNote` (`logic/route.ts`). Done, Topic info, Move, Pause and Archive are hidden for Chat. Fake server: `GET
   /api/chat` makes the topic, `/dev/route {topic, text}` makes a route item.
 - Stream refresh: stream messages that arrive while `refresh()` is fetching are buffered and replayed after
   its snapshot is applied, so a snapshot older than a message never wins.

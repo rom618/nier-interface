@@ -105,7 +105,7 @@ struct After {
     kind: Option<String>,
 }
 
-fn busy(state: &AppState, thread_id: i64) -> bool {
+pub(crate) fn busy(state: &AppState, thread_id: i64) -> bool {
     state.workers.get(thread_id).is_some_and(|r| {
         let s = r.status.lock().unwrap();
         s.working || !s.open_tools.is_empty() || s.stopping
@@ -445,7 +445,7 @@ async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
 
-fn carry_handoff(from: &Path, to: &Path, thread_id: i64) {
+pub(crate) fn carry_handoff(from: &Path, to: &Path, thread_id: i64) {
     let (src, dst) = (crate::services::bootstrap::thread_handoff_dir(from, thread_id), crate::services::bootstrap::thread_handoff_dir(to, thread_id));
     if !src.is_dir() {
         return;
@@ -548,6 +548,15 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
     if matches!(row.action.as_str(), "attach_session" | "cull_session") {
         let mut changes = Vec::new();
         crate::services::transcript_change::undo(state, &row, dry_run, &mut changes).await?;
+        if !dry_run {
+            aq::mark_undone(&state.pool, applied_id, now_ms()).await?;
+        }
+        let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());
+        return Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes, hint });
+    }
+    if row.action == "split" {
+        let mut changes = Vec::new();
+        crate::services::split::undo(state, &row, dry_run, &mut changes).await?;
         if !dry_run {
             aq::mark_undone(&state.pool, applied_id, now_ms()).await?;
         }

@@ -1,6 +1,6 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { Item } from "../api/types";
-import { pickItem } from "../store/actions";
+import { pickItem, sendRoute, startRoutePick } from "../store/actions";
 import { useStore } from "../store/store";
 import { Btn, LinkBtn } from "./Primitives";
 
@@ -13,16 +13,39 @@ function Card({ item }: { item: Item }) {
   const send = choices.findIndex((c) => c.id !== "dismiss");
   const dismiss = choices.findIndex((c) => c.id === "dismiss");
   const picked = useStore((s) => !!s.picks[item.id]);
+  const [edit, setEdit] = useState<string | null>(null);
+  const text = edit ?? undefined;
+  const similar = item.similar;
   return (
     <div className="routecard" data-route={item.id}>
       <div className="rctext">{item.text}</div>
-      {item.body && <pre className="rcbody">{item.body}</pre>}
+      {edit === null ? (
+        item.body && <pre className="rcbody">{item.body}</pre>
+      ) : (
+        <textarea className="rcedit" aria-label="Message to send" value={edit} autoFocus onChange={(e) => setEdit(e.target.value)} />
+      )}
+      {similar && (
+        <div className="rcsim" data-similar={similar.name}>
+          <span>
+            Similar: <b>{similar.name}</b>, send there?
+          </span>
+          <LinkBtn data-act="route-similar" disabled={picked} onClick={() => void sendRoute(item, similar.topic_id, text)}>
+            Send to {similar.name}
+          </LinkBtn>
+        </div>
+      )}
       <div className="rcacts">
         {send >= 0 && (
-          <Btn variant="primary" data-act="route-send" disabled={picked} onClick={() => void pickItem(item, send, "")}>
+          <Btn variant="primary" data-act="route-send" disabled={picked || edit?.trim() === ""} onClick={() => void (edit === null ? pickItem(item, send, "") : sendRoute(item, undefined, edit))}>
             {choices[send].label}
           </Btn>
         )}
+        <LinkBtn data-act="route-edit" disabled={picked} onClick={() => setEdit(edit === null ? (item.body ?? "") : null)}>
+          {edit === null ? "Edit" : "Cancel edit"}
+        </LinkBtn>
+        <LinkBtn data-act="route-elsewhere" disabled={picked} onClick={() => startRoutePick(item, text)}>
+          Send elsewhere
+        </LinkBtn>
         {dismiss >= 0 && (
           <LinkBtn data-act="route-dismiss" disabled={picked} onClick={() => void pickItem(item, dismiss, "")}>
             {choices[dismiss].label}

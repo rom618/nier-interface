@@ -1,4 +1,4 @@
-import type { Item, Thread, ThreadState, Topic, WorkerState } from "../api/types";
+import type { ConversationEvent, Item, Thread, ThreadState, Topic, WorkerState } from "../api/types";
 
 export interface FlatThread {
   thread: Thread;
@@ -34,7 +34,7 @@ export function topicState(topic: Topic, items: Item[]): TopicState {
   };
 }
 
-export type Group = "needs" | "working" | "recent" | "paused" | "done" | "archive";
+export type Group = "needs" | "turn" | "working" | "recent" | "paused" | "done" | "archive";
 
 export function groupOf(topic: Topic, items: Item[]): Group {
   if (topic.state === "archived") return "archive";
@@ -42,7 +42,7 @@ export function groupOf(topic: Topic, items: Item[]): Group {
   if (topic.state === "paused" || (topic.threads.length > 0 && topic.threads.every((t) => t.base === "paused"))) return "paused";
   if (topic.threads.length > 0 && topic.threads.every((t) => t.base === "done")) return "done";
   const s = topicState(topic, items);
-  return s.needs ? "needs" : s.working ? "working" : "recent";
+  return s.needs ? "needs" : s.working ? "working" : s.turn ? "turn" : "recent";
 }
 
 export type Mark = "needs" | "working" | "turn" | "none";
@@ -64,6 +64,34 @@ export function defaultThread(topic: Topic, last: number | undefined): number | 
   const f = flat(topic);
   const nd = f.find((x) => x.thread.state === "needs-you") ?? f[0];
   return nd ? nd.thread.id : null;
+}
+
+function lastReplyTs(list: ConversationEvent[] | undefined): number | null {
+  if (!list) return null;
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].id > 0 && list[i].role === "assistant") return list[i].ts;
+  return null;
+}
+
+export function waitingSince(topic: Topic, items: Item[], events: Record<number, ConversationEvent[]>): number | null {
+  const s = topicState(topic, items);
+  if (s.needs) {
+    const created = items.filter((i) => i.topic_id === topic.id && !i.closed && i.blocking).map((i) => i.created);
+    return created.length ? Math.min(...created) : null;
+  }
+  if (s.working || !s.turn) return null;
+  const times = topic.threads.filter((t) => t.state === "your-turn").map((t) => lastReplyTs(events[t.id]) ?? topic.last_activity).filter((t) => t > 0);
+  return times.length ? Math.min(...times) : null;
+}
+
+export function byWaiting(list: Topic[], items: Item[], events: Record<number, ConversationEvent[]>): Topic[] {
+  const since = new Map(list.map((t) => [t.id, waitingSince(t, items, events) ?? Infinity]));
+  return list.slice().sort((a, b) => since.get(a.id)! - since.get(b.id)! || a.name.localeCompare(b.name));
+}
+
+export function topicSubtitle(topic: Topic, last: number | undefined): string {
+  const id = defaultThread(topic, last);
+  const title = topic.threads.find((t) => t.id === id)?.title.trim() ?? "";
+  return title && title !== topic.name ? title : topic.goal.trim();
 }
 
 export function markLabel(m: Mark): string {

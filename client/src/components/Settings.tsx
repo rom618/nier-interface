@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { health, isDesktop } from "../api/client";
-import type { Glass, TextSize } from "../logic/prefs";
+import { type Glass, NOTIFY_AFTER, type TextSize } from "../logic/prefs";
 import { setModal, setPref, setTheme, showSort } from "../store/actions";
 import { useStore } from "../store/store";
 
@@ -111,6 +111,33 @@ export function Settings() {
             onPick={(v) => setPref("detailOpen", v === "open")}
           />
         </Row>
+
+        {desktop && !readOnly && (
+          <>
+            <h3 className="seth">Notifications</h3>
+            <Row title="Desktop notifications" hint="When a topic needs you or a reply stays unread; a click opens the topic. Never for the topic you are looking at">
+              <Seg
+                id="setNotify"
+                value={prefs.notify ? "on" : "off"}
+                options={[
+                  ["on", "On"],
+                  ["off", "Off"],
+                ]}
+                onPick={(v) => setPref("notify", v === "on")}
+              />
+            </Row>
+            {prefs.notify && (
+              <Row title="Unread reply" hint="Tell me when a reply has waited this long">
+                <Seg
+                  id="setNotifyAfter"
+                  value={String(prefs.notifyAfter)}
+                  options={NOTIFY_AFTER.map((m) => [String(m), `${m} min`])}
+                  onPick={(v) => setPref("notifyAfter", Number(v) as (typeof NOTIFY_AFTER)[number])}
+                />
+              </Row>
+            )}
+          </>
+        )}
 
         <h3 className="seth">Tools</h3>
         <Row title="Keyboard shortcuts">

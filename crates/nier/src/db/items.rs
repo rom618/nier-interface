@@ -165,6 +165,10 @@ pub async fn find_open_text(pool: &Pool, topic_id: i64, kind: &str, text: &str) 
     sqlx::query_as(item_select!("WHERE topic_id = ? AND kind = ? AND text = ? AND state IN ('open', 'selected') ORDER BY id LIMIT 1")).bind(topic_id).bind(kind).bind(text).fetch_optional(pool).await
 }
 
+pub async fn open_of_kind(pool: &Pool, topic_id: i64, kind: &str) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE topic_id = ? AND kind = ? AND pending_id IS NULL AND state IN ('open', 'selected') ORDER BY id")).bind(topic_id).bind(kind).fetch_all(pool).await
+}
+
 pub async fn reopen(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
     let res = sqlx::query("UPDATE items SET state = 'open', choice = NULL, note = NULL, closed_line = NULL, closed_fail = 0, updated = ? WHERE id = ? AND state IN ('closed', 'dismissed')").bind(now).bind(id).execute(pool).await;
     match res {

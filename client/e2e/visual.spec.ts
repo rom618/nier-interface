@@ -9,7 +9,7 @@ for (const theme of themes) {
 
     const shot = async (page: import("@playwright/test").Page, name: string) => {
       await page.waitForTimeout(500);
-      await expect(page).toHaveScreenshot(`${name}-${theme}.png`, { mask: [page.locator(".age, .prw, .utip")] });
+      await expect(page).toHaveScreenshot(`${name}-${theme}.png`, { mask: [page.locator(".age, .prw, .utip, .slot .sa")] });
     };
 
     test("conversation with the blocking prompt", async ({ page }) => {

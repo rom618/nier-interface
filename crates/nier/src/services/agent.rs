@@ -257,10 +257,10 @@ pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str) 
         return Err(ServiceError::BadRequest(format!("text must be 1 to {ITEM_TEXT_MAX} characters")));
     }
     let topic = resolve_topic(state, topic).await?;
-    if let Some(existing) = iq::find_open_text(&state.pool, topic.id, kind, text).await? {
+    let n = NewItem { kind: kind.into(), short: items::short_of(text), text: text.into(), topic_id: Some(topic.id), allow_other: true, choices_json: Some(r#"[{"id":"done","label":"Done"}]"#.into()), ..Default::default() };
+    if let Some(existing) = items::find_open_same(state, &n, kind).await? {
         return Ok(ItemOut { changed: false, item: item_view(existing) });
     }
-    let n = NewItem { kind: kind.into(), short: items::short_of(text), text: text.into(), topic_id: Some(topic.id), allow_other: true, choices_json: Some(r#"[{"id":"done","label":"Done"}]"#.into()), ..Default::default() };
     let view = items::create(state, n).await?;
     let row = iq::get(&state.pool, view.id).await?.ok_or(ServiceError::NotFound)?;
     Ok(ItemOut { changed: true, item: item_view(row) })

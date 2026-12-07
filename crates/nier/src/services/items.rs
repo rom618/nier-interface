@@ -4,6 +4,7 @@ use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::conversation::Append;
 use crate::services::pending::{self, AnswerIn, Choice};
+use crate::services::routing::{self, SimilarTopic};
 use crate::services::stream::StreamMsg;
 use crate::services::workers;
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,7 @@ pub struct ItemView {
     pub topic_closed: bool,
     pub questions: Option<serde_json::Value>,
     pub tool: Option<ToolView>,
+    pub similar: Option<SimilarTopic>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -88,12 +90,59 @@ pub struct ItemAnswer {
     pub note: Option<String>,
     #[serde(default)]
     pub answers: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default)]
+    pub topic_id: Option<i64>,
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 pub fn short_of(text: &str) -> String {
     let first = text.lines().next().unwrap_or("").trim();
     let cut: String = first.chars().take(80).collect();
     if first.chars().count() > 80 { format!("{cut}...") } else { cut }
+}
+
+pub fn normalized_text(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+fn proposal_verb(r: &ItemRow) -> Option<String> {
+    let body: serde_json::Value = serde_json::from_str(r.body.as_deref()?).ok()?;
+    body.get("verb")?.as_str().map(str::to_string)
+}
+
+pub async fn find_open_same(state: &AppState, n: &NewItem, verb: &str) -> ServiceResult<Option<ItemRow>> {
+    let Some(topic_id) = n.topic_id else { return Ok(None) };
+    let want = normalized_text(&n.text);
+    let body = n.body.as_deref().map(normalized_text);
+    Ok(q::open_of_kind(&state.pool, topic_id, &n.kind).await?.into_iter().find(|r| {
+        normalized_text(&r.text) == want
+            && (n.kind != "proposal" || proposal_verb(r).as_deref() == Some(verb))
+            && (n.kind != "route" || (r.target_topic_id == n.target_topic_id && r.name == n.name && r.body.as_deref().map(normalized_text) == body))
+    }))
+}
+
+fn proposed_topic(r: &ItemRow) -> Option<(String, String)> {
+    let body: serde_json::Value = serde_json::from_str(r.body.as_deref()?).ok()?;
+    if body.get("verb")?.as_str()? != "propose-topic" {
+        return None;
+    }
+    let data = body.get("data")?;
+    Some((data.get("name")?.as_str()?.to_string(), data.get("goal").and_then(|g| g.as_str()).unwrap_or("").to_string()))
+}
+
+async fn similar_of(state: &AppState, r: &ItemRow) -> ServiceResult<Option<SimilarTopic>> {
+    if r.state != "open" {
+        return Ok(None);
+    }
+    match (r.kind.as_str(), r.target_topic_id, r.name.as_deref()) {
+        ("route", None, Some(name)) => routing::similar_for(state, name, &format!("{} {}", r.text, r.body.as_deref().unwrap_or(""))).await,
+        ("proposal", _, _) => match proposed_topic(r) {
+            Some((name, goal)) => routing::similar_for(state, &name, &format!("{} {goal}", r.text)).await,
+            None => Ok(None),
+        },
+        _ => Ok(None),
+    }
 }
 
 fn read_log(path: &Option<String>) -> Vec<String> {
@@ -143,6 +192,7 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
             .and_then(|p| Some(ToolView { name: p.get("tool_name")?.as_str()?.to_string(), input: p.get("tool_input").cloned().unwrap_or(serde_json::Value::Null) })),
         _ => None,
     };
+    let similar = similar_of(state, &r).await?;
     Ok(ItemView {
         id: r.id,
         kind: r.kind.clone(),
@@ -168,6 +218,7 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         topic_closed,
         questions,
         tool,
+        similar,
     })
 }
 
@@ -214,13 +265,19 @@ pub async fn open_todo(state: &AppState, topic_id: i64) -> ServiceResult<Vec<Tod
         .collect())
 }
 
-pub async fn close_by_agent(state: &AppState, topic_id: i64, item_id: i64, text: &str) -> ServiceResult<ItemView> {
+pub async fn close_by_agent(state: &AppState, topic_id: i64, thread_id: i64, item_id: i64, text: &str) -> ServiceResult<ItemView> {
     let item = q::get(&state.pool, item_id).await?.filter(|r| r.topic_id == Some(topic_id));
     let Some(item) = item else {
         return Err(ServiceError::BadRequest("no such item in this topic".into()));
     };
     if item.kind != "later" && item.kind != "check" {
         return Err(ServiceError::BadRequest(format!("a {} item is closed by the user, not the agent", item.kind)));
+    }
+    if let Some(file) = &item.source_file {
+        return Err(ServiceError::Forbidden(format!("item {item_id} is a TODO line imported from {file}; only the user closes it: tell them it looks done")));
+    }
+    if item.thread_id != Some(thread_id) {
+        return Err(ServiceError::Forbidden(format!("item {item_id} was not created in this conversation (the user or another agent added it); only the user closes it: tell them it looks done")));
     }
     if item.state != "open" {
         return Err(ServiceError::Conflict("item is not open".into()));
@@ -296,7 +353,7 @@ pub async fn answer(state: &AppState, id: i64, a: ItemAnswer, session: &str) -> 
         return view(state, row).await;
     }
     if item.kind == "route" {
-        return answer_route(state, item, a.choice.as_deref()).await;
+        return answer_route(state, item, &a).await;
     }
     if a.choice.as_deref() == Some("accept") && crate::services::proposals::applies(&item) {
         return accept_proposal(state, item).await;
@@ -342,15 +399,15 @@ async fn accept_proposal(state: &AppState, item: ItemRow) -> ServiceResult<ItemV
     publish(state, q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?).await
 }
 
-async fn answer_route(state: &AppState, item: ItemRow, choice: Option<&str>) -> ServiceResult<ItemView> {
-    match choice {
+async fn answer_route(state: &AppState, item: ItemRow, a: &ItemAnswer) -> ServiceResult<ItemView> {
+    match a.choice.as_deref() {
         Some("dismiss") => {
             if !q::close_with_result(&state.pool, item.id, "not sent", "null", now_ms()).await? {
                 return Err(ServiceError::Conflict("item is not open".into()));
             }
         }
         Some("send") => {
-            let out = crate::services::routing::send(state, &item).await?;
+            let out = routing::send(state, &item, a.topic_id, a.text.as_deref()).await?;
             let result = ItemResult { summary: format!("sent to {}", out.name), name: Some(out.name.clone()), topic_id: Some(out.topic_id), thread_id: Some(out.thread_id), created: out.created };
             let json = serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?;
             q::close_with_result(&state.pool, item.id, &result.summary, &json, now_ms()).await?;

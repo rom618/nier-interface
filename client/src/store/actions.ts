@@ -4,6 +4,8 @@ import * as api from "../api/client";
 import { adaptEvent } from "../api/adapt";
 import { openStream } from "../api/stream";
 import type {
+  SplitOut,
+  SplitPartIn,
   ConversationEvent,
   Delivery,
   InfoPatch,
@@ -19,6 +21,8 @@ import type {
   Topic,
 } from "../api/types";
 import { routeFor } from "../logic/commands";
+import { routeAnswer } from "../logic/route";
+import { capsOf, commandAllowed, enginesMap } from "../logic/engines";
 import { drafts } from "../logic/drafts";
 import { appliesNote } from "../logic/meta";
 import { takeBackTarget, withHeld, withoutHeld } from "../logic/queue";
@@ -53,9 +57,9 @@ import { firstFree, moveToFree, normalize, normalizePinned, place, reopenIndex, 
 import { defaultThread, findThread, workerTurnUpdate } from "../logic/threads";
 import { isChatTopic, listedTopics } from "../logic/topics";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
-import { blockersOf, currentThread, currentTopicId } from "./selectors";
+import { blockersOf, currentCaps, currentThread, currentTopicId } from "./selectors";
 import { type Me, meChanged } from "../logic/readonly";
-import { type Modal, type SideTab, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "./store";
+import { type Modal, type SideTab, type SplitSheet, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "./store";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 let localId = -1;
@@ -122,6 +126,14 @@ export function markCurrentRead() {
   void api.markRead(t).catch(() => undefined);
 }
 
+async function loadEngines() {
+  try {
+    set({ engines: enginesMap(await api.getEngines()) });
+  } catch (e) {
+    toast(`Engine features unknown: ${fail(e)}`);
+  }
+}
+
 async function loadWorkers() {
   try {
     const snap = await api.getWorkers();
@@ -148,6 +160,7 @@ export async function init() {
     set({ topics });
     const items = await loadItems();
     set({ items });
+    await loadEngines();
     await loadWorkers();
     await loadSlots();
     const pollUsage = () => {
@@ -597,6 +610,11 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
   const rawArg = rest.join(" ").trim();
   const arg = rawArg.toLowerCase();
   const route = routeFor(cmd, getState().commands[thread] ?? []);
+  const f = findThread(getState().topics, thread);
+  if (f && !commandAllowed(cmd, capsOf(getState().engines, f.topic.engine))) {
+    localEvent(thread, "system", { text: `/${cmd} is not available with ${f.topic.engine}` }, "system");
+    return true;
+  }
   if (route === "server") return runServerCommand(thread, cmd, rawArg);
   if (cmd === "context") {
     set({ modal: "meta" });
@@ -736,6 +754,15 @@ export async function chooseModelEffort(patch: { model?: string | null; effort?:
   }
 }
 
+export async function resumeFullContext(thread: number) {
+  try {
+    await api.resumeFull(thread);
+    toast("Resuming with the full context");
+  } catch (e) {
+    toast(`Not resumed: ${fail(e)}`);
+  }
+}
+
 export function runNierCommand(name: string) {
   const cur = currentThread(getState());
   if (cur) void runServerCommand(cur.thread.id, name, "");
@@ -746,6 +773,7 @@ export function toggleMeta() {
 }
 
 export function toggleTasks() {
+  if (!currentCaps(getState()).has("tasks")) return;
   set((s) => ({ showTasks: !s.showTasks }));
 }
 
@@ -766,7 +794,7 @@ export function interrupt(): boolean {
 
 export function backgroundIt() {
   const cur = currentThread(getState());
-  if (cur) void api.backgroundThread(cur.thread.id).catch((e) => toast(fail(e)));
+  if (cur && currentCaps(getState()).has("background")) void api.backgroundThread(cur.thread.id).catch((e) => toast(fail(e)));
 }
 
 export async function togglePause() {
@@ -1088,9 +1116,31 @@ export function cancelPick() {
   set({ pickTarget: null, modal: null });
 }
 
+export function startRoutePick(item: Item, text?: string) {
+  set({ pickTarget: { route: item.id, text }, modal: "switcher", switcherNeeds: false, assignSlot: null });
+}
+
+export async function sendRoute(item: Item, topicId?: number, text?: string) {
+  set((s) => ({ picks: setPick(s.picks, item.id, { ans: "send", label: "Send", note: "", pending: true }), pickTarget: null, modal: s.pickTarget ? null : s.modal }));
+  try {
+    const done = await api.answerItem(item.id, routeAnswer(topicId, text));
+    applyItem(done);
+    resultToast(done);
+  } catch (e) {
+    set((s) => ({ picks: clearPick(s.picks, item.id) }));
+    toast(`Not sent: ${fail(e)}`);
+  }
+}
+
 export async function chooseMoveTarget(topic: Topic) {
   const pt = getState().pickTarget;
   if (!pt) return;
+  if ("route" in pt) {
+    const item = getState().items.find((i) => i.id === pt.route);
+    if (item) await sendRoute(item, topic.id, pt.text);
+    else set({ pickTarget: null, modal: null });
+    return;
+  }
   try {
     const out = await api.moveThread(pt.thread, topic.id, true);
     set({ move: { thread: pt.thread, topicId: topic.id, topicName: topic.name, out }, pickTarget: null, modal: "move" });
@@ -1114,6 +1164,28 @@ export async function applyMove(): Promise<boolean> {
   await openThread(mv.thread);
   toast(`Moved to ${mv.topicName}`, { label: "Undo", run: showApplied });
   return true;
+}
+
+export function startSplit(topic: number, range: SplitSheet["range"] = null) {
+  set({ split: { topic, range }, modal: "split" });
+}
+
+export async function runSplit(parts: SplitPartIn[], dryRun: boolean): Promise<SplitOut | null> {
+  const sp = getState().split;
+  if (!sp) return null;
+  try {
+    const out = await api.splitTopic(sp.topic, parts, dryRun);
+    if (dryRun) return out;
+    set({ split: null, modal: null });
+    await refresh();
+    const first = out.topics[0];
+    if (first) await openThread(first.thread_id);
+    toast(`Split into ${out.topics.map((t) => t.name).join(", ")}`, { label: "Undo", run: showApplied });
+    return out;
+  } catch (e) {
+    toast(`${dryRun ? "Cannot split" : "Could not split"}: ${fail(e)}`);
+    return null;
+  }
 }
 
 export function loadPreview(id: number) {

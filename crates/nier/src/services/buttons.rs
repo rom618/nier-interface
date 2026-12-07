@@ -114,7 +114,7 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
     if verb == "item-done" {
         let id = item_id_of(data.as_ref()).ok_or_else(|| ServiceError::BadRequest("data.id must be an item id".into()))?;
         let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
-        items::close_by_agent(state, thread.topic_id, id, text).await?;
+        items::close_by_agent(state, thread.topic_id, worker.thread_id, id, text).await?;
         body["item_id"] = json!(id);
         conversation::append(state, Append { thread_id: worker.thread_id, kind: "button", role: "assistant", body, internal: false, source_uuid: None, ts: None }).await?;
         state.bus.send(StreamMsg::Button { thread_id: worker.thread_id, verb: verb.to_string(), text: text.to_string() });
@@ -192,6 +192,9 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
             body: if kind == "proposal" { Some(json!({"verb": verb, "data": d}).to_string()) } else if kind == "route" { str_of("text") } else { None },
             ..Default::default()
         };
+        if let Some(existing) = items::find_open_same(state, &n, verb).await? {
+            return Ok(json!({"shown": true, "item_id": existing.id, "existing": true}));
+        }
         item_id = Some(items::create(state, n).await?.id);
         body["item_id"] = json!(item_id);
     }

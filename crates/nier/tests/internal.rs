@@ -347,21 +347,33 @@ async fn uc_todo_6_item_done_closes_own_topic_later_items_only() {
     rig.env.new_thread("beta").await;
     let (_, topics) = rig.env.call("GET", "/api/topics", None).await;
     let other = topics.as_array().unwrap().iter().find(|t| t["name"] == "beta").unwrap()["id"].as_i64().unwrap();
-    let later = todo_item(&rig, own, "later", "renew the domain").await;
-    let check = todo_item(&rig, own, "check", "look at the page").await;
+    let made = |verb: &str, text: &str| json!({"verb": verb, "text": text});
+    let (_, v) = c.call("POST", "/internal/button", Some(made("todo-for-you", "renew the domain"))).await.unwrap();
+    let later = v["item_id"].as_i64().unwrap();
+    let (_, v) = c.call("POST", "/internal/button", Some(made("check-this", "look at the page"))).await.unwrap();
+    let check = v["item_id"].as_i64().unwrap();
     let foreign = todo_item(&rig, other, "later", "not mine").await;
     let decision = todo_item(&rig, own, "decision", "pick one").await;
+    let person = todo_item(&rig, own, "later", "added by rom").await;
+    let n = nier::db::items::NewItem { kind: "check".into(), short: "imported".into(), text: "imported".into(), topic_id: Some(own), allow_other: true, source_file: Some("topics/alpha.md".into()), source_line: Some(3), source_text: Some("- [ ] imported".into()), ..Default::default() };
+    let imported = nier::services::items::create(&rig.env.state, n).await.unwrap().id;
 
     let (s, v) = c.call("GET", "/internal/items", None).await.unwrap();
     assert_eq!(s, 200);
     let ids: Vec<i64> = v["items"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
-    assert_eq!(ids, vec![later, check]);
+    assert_eq!(ids, vec![later, check, person, imported]);
 
     let press = |id: Value| json!({"verb": "item-done", "text": "shipped it", "data": {"id": id}});
     let (s, _) = c.call("POST", "/internal/button", Some(press(json!(foreign)))).await.unwrap();
     assert_eq!(s, 400);
     let (s, _) = c.call("POST", "/internal/button", Some(press(json!(decision)))).await.unwrap();
     assert_eq!(s, 400);
+    let (s, v) = c.call("POST", "/internal/button", Some(press(json!(person)))).await.unwrap();
+    assert_eq!(s, 403, "an item the worker did not create stays open: {v}");
+    assert!(v.to_string().contains("not created in this conversation"), "{v}");
+    let (s, v) = c.call("POST", "/internal/button", Some(press(json!(imported)))).await.unwrap();
+    assert_eq!(s, 403, "an imported TODO line stays open: {v}");
+    assert!(v.to_string().contains("imported from topics/alpha.md"), "{v}");
     let (s, _) = c.call("POST", "/internal/button", Some(press(json!(9999)))).await.unwrap();
     assert_eq!(s, 400);
     let (s, _) = c.call("POST", "/internal/button", Some(json!({"verb": "item-done", "text": "x"}))).await.unwrap();
@@ -380,7 +392,8 @@ async fn uc_todo_6_item_done_closes_own_topic_later_items_only() {
     let (_, theirs) = rig.env.call("GET", &format!("/api/items?topic={other}"), None).await;
     assert_eq!(theirs[0]["state"], "open");
     let (_, v) = c.call("GET", "/internal/items", None).await.unwrap();
-    assert!(v["items"].as_array().unwrap().is_empty());
+    let left: Vec<i64> = v["items"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
+    assert_eq!(left, vec![person, imported]);
 }
 
 #[tokio::test]
@@ -458,4 +471,38 @@ async fn topic_list_tool_lists_active_topics_without_chat_and_run_topics() {
     assert!(out["content"][0]["text"].as_str().unwrap().contains("camille"));
     let none = SocketCaller { socket: rig.socket.clone(), token: "wrong".into() };
     assert_eq!(none.call("GET", "/internal/topics", None).await.unwrap().0, 401);
+}
+
+#[tokio::test]
+async fn a_repeated_button_returns_the_open_item_and_adds_no_line() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let press = |verb: &str, text: &str| json!({"verb": verb, "text": text});
+    let (s, first) = c.call("POST", "/internal/button", Some(press("todo-for-you", "Renew the  domain"))).await.unwrap();
+    assert_eq!(s, 200);
+    let id = first["item_id"].as_i64().unwrap();
+    let lines = rig.env.events(rig.thread).await.len();
+    let (s, again) = c.call("POST", "/internal/button", Some(press("todo-for-you", "  renew the\tdomain "))).await.unwrap();
+    assert_eq!((s, again["item_id"].as_i64(), again["existing"].as_bool()), (200, Some(id), Some(true)));
+    assert_eq!(rig.env.events(rig.thread).await.len(), lines, "a duplicate press adds no button line");
+    let (_, check) = c.call("POST", "/internal/button", Some(press("check-this", "renew the domain"))).await.unwrap();
+    assert_ne!(check["item_id"].as_i64(), Some(id), "another verb kind is another item");
+    let (_, other) = c.call("POST", "/internal/button", Some(press("todo-for-you", "renew the domain today"))).await.unwrap();
+    assert_ne!(other["item_id"].as_i64(), Some(id));
+
+    let topic = json!({"verb": "propose-topic", "text": "Split this out", "data": {"name": "gamma"}});
+    let thread = json!({"verb": "propose-thread", "text": "split this out", "data": {"title": "gamma"}});
+    let (_, p1) = c.call("POST", "/internal/button", Some(topic.clone())).await.unwrap();
+    let (_, p2) = c.call("POST", "/internal/button", Some(thread)).await.unwrap();
+    assert_ne!(p1["item_id"], p2["item_id"], "two proposal verbs with the same text are two items");
+    let (_, p3) = c.call("POST", "/internal/button", Some(topic)).await.unwrap();
+    assert_eq!(p3["item_id"], p1["item_id"]);
+
+    let (s, _) = rig.env.call("POST", &format!("/api/items/{id}/dismiss"), None).await;
+    assert_eq!(s, 200);
+    let (_, fresh) = c.call("POST", "/internal/button", Some(press("todo-for-you", "renew the domain"))).await.unwrap();
+    assert!(fresh["item_id"].as_i64().is_some_and(|n| n != id), "a closed item does not swallow a new one");
+    let (_, open) = rig.env.call("GET", "/api/items", None).await;
+    let renew = open.as_array().unwrap().iter().filter(|i| i["kind"] == "later" && i["text"] == "renew the domain").count();
+    assert_eq!(renew, 1);
 }

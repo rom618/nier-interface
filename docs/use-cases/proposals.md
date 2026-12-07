@@ -7,5 +7,23 @@ As rom, I want accepting a proposal to do it, so that a split or a new thread is
 - UC-thread-1 (live) An accepted thread proposal adds the thread and opening it starts a worker.
 - UC-move-1 (live) Move to topic moves the thread after a dry run and Undo brings it back.
 - UC-move-2 (live) A moved conversation keeps its history and its worker still remembers what was said, also after Undo.
+- UC-split-4 (cargo) Split topic... with whole threads: a dry run shows what moves and changes
+  nothing; Split moves the threads with their items into the new task topic, recorded as `split` with
+  Undo, which brings them back and archives the new topic.
+- UC-split-5 (cargo) Splitting out the only thread is allowed: the source is archived, points to
+  the new topic and hands it its slot; Undo makes it active again with its slot.
+- UC-split-6 (cargo) Split from here... on a message: that message and every later one become the
+  first thread of the new topic (numbered from 1); the source thread keeps the earlier ones; Undo
+  puts them back in place.
+- UC-split-7 (cargo) Undo is refused once the split-off thread has new messages or a new message of
+  the source took the place of a moved one.
+- UC-split-8 (cargo) A bad split (no part, a thread of another topic, a thread in two parts, the
+  same name twice, a taken name, a thread moved and cut, a range that is not in the thread) is
+  refused and changes nothing.
+- UC-split-9 (cargo) An agent's `propose-split` with `threads` moves them on Accept, the preview says
+  so.
+- UC-split-3 (unit) A `propose-topic` card whose name or goal is close to an active topic says
+  "Similar: <topic>, use it instead?"; "Use <topic> instead" refuses it with the note "A similar
+  topic exists: <topic>. Use it instead of making a new topic." for the agent.
 - Failure: a proposal that cannot apply stays open and shows the error; moving the only thread of a
-  topic is refused (merge instead); moving a working thread or one with an open prompt is 409.
+  topic is refused (merge instead, or split, which allows it); moving a working thread or one with an open prompt is 409.

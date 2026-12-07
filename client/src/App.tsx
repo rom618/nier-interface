@@ -7,6 +7,7 @@ import { Help } from "./components/Help";
 import { SlotBar } from "./components/SlotBar";
 import { MetaMenu } from "./components/MetaMenu";
 import { MoveSheet } from "./components/MoveSheet";
+import { SplitSheet } from "./components/SplitSheet";
 import { Settings } from "./components/Settings";
 import { Lightbox } from "./components/Images";
 import { Reader } from "./components/Reader";
@@ -23,6 +24,7 @@ import { useMobile } from "./components/Primitives";
 import { installKeyboard } from "./keyboard";
 import { mirrorLine } from "./logic/readonly";
 import { init, loadTheme, markCurrentRead, setRail, stopStream } from "./store/actions";
+import { installNotifications } from "./store/notify";
 import { set, useStore } from "./store/store";
 
 export function App() {
@@ -41,10 +43,12 @@ export function App() {
     void init();
     const off = installKeyboard();
     const offLinks = isDesktop() ? installExternalLinks((url) => import("@tauri-apps/plugin-opener").then((m) => m.openUrl(url))) : () => undefined;
+    const offNotes = installNotifications();
     window.addEventListener("focus", markCurrentRead);
     return () => {
       off();
       offLinks();
+      offNotes();
       window.removeEventListener("focus", markCurrentRead);
       stopStream();
     };
@@ -81,6 +85,7 @@ export function App() {
       {modal === "info" && <TopicInfo />}
       {modal === "meta" && <MetaMenu />}
       {modal === "move" && <MoveSheet />}
+      {modal === "split" && <SplitSheet />}
       {modal === "perms" && <PermPanel />}
       {modal === "side" && <SideAnswer />}
       <div className={`toast${toast ? " show" : ""}`} id="toast" role="status">

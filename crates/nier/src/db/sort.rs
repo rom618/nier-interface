@@ -267,3 +267,143 @@ pub async fn merge_topic(pool: &Pool, m: &MergeWrite<'_>) -> Result<i64, DbError
     tx.commit().await?;
     Ok(id)
 }
+
+pub async fn range_events(pool: &Pool, thread_id: i64, from_event: i64, to_event: Option<i64>) -> Result<Vec<EventSnap>, DbError> {
+    sqlx::query_as(
+        "SELECT id, thread_id, seq FROM events WHERE thread_id = ?1 AND transcript_id IS NULL
+           AND seq >= (SELECT seq FROM events WHERE id = ?2 AND thread_id = ?1)
+           AND seq <= COALESCE((SELECT seq FROM events WHERE id = ?3 AND thread_id = ?1), (SELECT MAX(seq) FROM events WHERE thread_id = ?1))
+         ORDER BY seq",
+    )
+    .bind(thread_id)
+    .bind(from_event)
+    .bind(to_event)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn read_seq(pool: &Pool, thread_id: i64) -> Result<i64, DbError> {
+    sqlx::query_scalar("SELECT read_seq FROM threads WHERE id = ?").bind(thread_id).fetch_one(pool).await
+}
+
+pub async fn seqs_taken(pool: &Pool, thread_id: i64, events: &[EventSnap]) -> Result<bool, DbError> {
+    for e in events {
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND seq = ? AND id <> ?").bind(thread_id).bind(e.seq).bind(e.id).fetch_one(pool).await?;
+        if n > 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub struct SplitPartRows {
+    pub name: String,
+    pub goal: Option<String>,
+    pub threads: Vec<i64>,
+    pub range: Vec<i64>,
+}
+
+pub struct SplitMade {
+    pub topic_id: i64,
+    pub folder: String,
+    pub open_thread: i64,
+    pub created_threads: Vec<i64>,
+    pub range_thread: Option<i64>,
+}
+
+async fn move_thread_in(tx: &mut sqlx::SqliteConnection, thread_id: i64, to_topic: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE threads SET parent_thread_id = NULL, depth = 0 WHERE parent_thread_id = ?").bind(thread_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE threads SET topic_id = ?, parent_thread_id = NULL, depth = 0 WHERE id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE events_fts SET topic_id = ? WHERE thread_id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE items SET topic_id = ? WHERE thread_id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE transcripts SET topic_id = ? WHERE thread_id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
+    Ok(())
+}
+
+async fn insert_thread_in(tx: &mut sqlx::SqliteConnection, topic_id: i64, title: &str, now: i64) -> Result<i64, DbError> {
+    Ok(sqlx::query("INSERT INTO threads (topic_id, parent_thread_id, title, depth, created) VALUES (?, NULL, ?, 0, ?)").bind(topic_id).bind(title).bind(now).execute(&mut *tx).await?.last_insert_rowid())
+}
+
+pub async fn split_apply(pool: &Pool, source: i64, range_from: &[i64], parts: &[SplitPartRows], topics_dir: &std::path::Path, now: i64) -> Result<(Vec<SplitMade>, bool), DbError> {
+    let mut tx = pool.begin().await?;
+    let mut made = Vec::new();
+    for p in parts {
+        let id = sqlx::query("INSERT INTO topics (name, kind, folder, goal, created, updated) VALUES (?, 'task', '', ?, ?, ?)").bind(&p.name).bind(&p.goal).bind(now).bind(now).execute(&mut *tx).await?.last_insert_rowid();
+        let folder = topics_dir.join(id.to_string()).to_string_lossy().into_owned();
+        sqlx::query("UPDATE topics SET folder = ? WHERE id = ?").bind(&folder).bind(id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO topic_folders (topic_id, path, kind) VALUES (?, ?, 'current')").bind(id).bind(&folder).execute(&mut *tx).await?;
+        for t in &p.threads {
+            move_thread_in(&mut tx, *t, id).await?;
+        }
+        let mut created_threads = Vec::new();
+        let mut range_thread = None;
+        if !p.range.is_empty() {
+            let nt = insert_thread_in(&mut tx, id, &p.name, now).await?;
+            for (n, e) in p.range.iter().enumerate() {
+                sqlx::query("UPDATE events SET thread_id = ?, seq = ? WHERE id = ?").bind(nt).bind(n as i64 + 1).bind(e).execute(&mut *tx).await?;
+                sqlx::query("UPDATE events_fts SET thread_id = ?, topic_id = ? WHERE rowid = ?").bind(nt).bind(id).bind(e).execute(&mut *tx).await?;
+            }
+            sqlx::query("UPDATE threads SET read_seq = ? WHERE id = ?").bind(p.range.len() as i64).bind(nt).execute(&mut *tx).await?;
+            created_threads.push(nt);
+            range_thread = Some(nt);
+        }
+        let open_thread = match range_thread.or(p.threads.first().copied()) {
+            Some(t) => t,
+            None => {
+                let t = insert_thread_in(&mut tx, id, &p.name, now).await?;
+                created_threads.push(t);
+                t
+            }
+        };
+        made.push(SplitMade { topic_id: id, folder, open_thread, created_threads, range_thread });
+    }
+    for t in range_from {
+        sqlx::query("UPDATE threads SET read_seq = MIN(read_seq, (SELECT COALESCE(MAX(seq), 0) FROM events WHERE thread_id = ?1)) WHERE id = ?1").bind(t).execute(&mut *tx).await?;
+    }
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM threads WHERE topic_id = ?").bind(source).fetch_one(&mut *tx).await?;
+    let emptied = left == 0;
+    if emptied && let Some(first) = made.first() {
+        sqlx::query("UPDATE topics SET state = 'archived', moved_to_thread = ?, updated = ? WHERE id = ?").bind(first.open_thread).bind(now).bind(source).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok((made, emptied))
+}
+
+pub struct SplitUndo<'a> {
+    pub source: i64,
+    pub source_state: &'a str,
+    pub moved: &'a [i64],
+    pub threads: &'a [ThreadSnap],
+    pub events: &'a [EventSnap],
+    pub read_seqs: &'a [(i64, i64)],
+    pub created_threads: &'a [i64],
+    pub created_topics: &'a [i64],
+}
+
+pub async fn split_undo(pool: &Pool, u: &SplitUndo<'_>, now: i64) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    for t in u.moved {
+        move_thread_in(&mut tx, *t, u.source).await?;
+    }
+    for t in u.threads {
+        sqlx::query("UPDATE threads SET topic_id = ?, parent_thread_id = ?, state = ?, depth = ? WHERE id = ?").bind(t.topic_id).bind(t.parent_thread_id).bind(&t.state).bind(t.depth).bind(t.id).execute(&mut *tx).await?;
+    }
+    for e in u.events {
+        sqlx::query("UPDATE events SET seq = -id WHERE id = ?").bind(e.id).execute(&mut *tx).await?;
+    }
+    for e in u.events {
+        sqlx::query("UPDATE events SET thread_id = ?, seq = ? WHERE id = ?").bind(e.thread_id).bind(e.seq).bind(e.id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE events_fts SET thread_id = ?, topic_id = ? WHERE rowid = ?").bind(e.thread_id).bind(u.source).bind(e.id).execute(&mut *tx).await?;
+    }
+    for (thread, seq) in u.read_seqs {
+        sqlx::query("UPDATE threads SET read_seq = MAX(read_seq, ?) WHERE id = ?").bind(seq).bind(thread).execute(&mut *tx).await?;
+    }
+    for t in u.created_threads {
+        sqlx::query("UPDATE threads SET state = 'done' WHERE id = ?").bind(t).execute(&mut *tx).await?;
+    }
+    for t in u.created_topics {
+        sqlx::query("UPDATE topics SET state = 'archived', updated = ? WHERE id = ?").bind(now).bind(t).execute(&mut *tx).await?;
+    }
+    sqlx::query("UPDATE topics SET state = ?, moved_to_thread = NULL, updated = ? WHERE id = ?").bind(u.source_state).bind(now).bind(u.source).execute(&mut *tx).await?;
+    tx.commit().await
+}

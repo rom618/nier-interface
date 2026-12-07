@@ -1,4 +1,5 @@
-import { fillComposer, openRewindAt, toast } from "../store/actions";
+import { fillComposer, openRewindAt, startSplit, toast } from "../store/actions";
+import { rangeLabel } from "../logic/split";
 import { useStore } from "../store/store";
 import { MenuWrap } from "./Primitives";
 
@@ -6,6 +7,7 @@ export interface MsgMenuProps {
   text: string;
   rewindId: number | null;
   user: boolean;
+  split?: { topic: number; thread: number; event: number } | null;
 }
 
 const quote = (text: string) =>
@@ -15,7 +17,7 @@ const quote = (text: string) =>
     .map((l) => (l ? `> ${l}` : ">"))
     .join("\n") + "\n\n";
 
-export function MsgMenu({ text, rewindId, user }: MsgMenuProps) {
+export function MsgMenu({ text, rewindId, user, split }: MsgMenuProps) {
   const readOnly = useStore((s) => s.readOnly);
   const copy = () => {
     const done = navigator.clipboard?.writeText(text);
@@ -69,6 +71,18 @@ export function MsgMenu({ text, rewindId, user }: MsgMenuProps) {
           >
             Quote in reply
           </button>
+          )}
+          {split && !readOnly && (
+            <button
+              role="menuitem"
+              data-act="split-here"
+              onClick={() => {
+                close();
+                startSplit(split.topic, { thread_id: split.thread, from_event: split.event, label: rangeLabel(text) });
+              }}
+            >
+              Split from here...
+            </button>
           )}
           {user && !readOnly && (
             <button

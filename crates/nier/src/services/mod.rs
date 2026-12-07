@@ -39,6 +39,7 @@ pub mod subagents;
 pub mod tasks;
 pub mod sort;
 pub mod sort_sessions;
+pub mod split;
 pub mod stats;
 pub mod stream;
 pub mod topic_files;

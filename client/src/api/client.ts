@@ -3,6 +3,9 @@ import { type Me, NOT_READ_ONLY, blocksWrite } from "../logic/readonly";
 import { isRunTopic } from "../logic/topics";
 import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
 import type {
+  EngineView,
+  SplitOut,
+  SplitPartIn,
   CommandOut,
   ModelOut,
   RewindOut,
@@ -219,6 +222,10 @@ export const removePermRule = (topic: number, rule: number) =>
 export const askSide = (thread: number, question: string) =>
   request<{ answer: string }>("POST", `/api/threads/${thread}/btw`, { question });
 
+export const getEngines = () => request<EngineView[]>("GET", "/api/engines");
+
+export const resumeFull = (thread: number) => request<{ ok: boolean }>("POST", `/api/threads/${thread}/resume-full`);
+
 export const getCommands = (thread: number) => request<CommandView[]>("GET", `/api/threads/${thread}/commands`);
 
 export const runCommand = (thread: number, name: string, arg?: string) =>
@@ -251,6 +258,9 @@ export const readerLog = (repo: string) => request<ReaderCommit[]>("GET", `/api/
 export const readerRefresh = (repo: string) => request<ReaderRefresh>("POST", `/api/reader/${encodeURIComponent(repo)}/refresh`);
 
 export const previewItem = (id: number) => request<ItemPreview>("GET", `/api/items/${id}/preview`);
+
+export const splitTopic = (topic: number, parts: SplitPartIn[], dry_run: boolean) =>
+  request<SplitOut>("POST", `/api/topics/${topic}/split`, { parts, dry_run });
 
 export const moveThread = (thread: number, topic_id: number, dry_run: boolean) =>
   request<ChangeOut>("POST", `/api/threads/${thread}/move`, { topic_id, dry_run });

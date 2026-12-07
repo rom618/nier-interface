@@ -3,7 +3,11 @@
 As rom, I want a message typed during a turn to wait in Nier and go at turn end, with a way to take
 it back or send it now, so that I can correct myself.
 
-Gate: live specs decide whether hold ships on by default (decisions D8).
+Off by default since 2026-12-02 (b208921, rom): `NIER_HOLD_ENGINES` is empty, so a message typed
+during a turn is pasted into the running turn at once, like in Claude Code (live spec
+`e2e-live/midturn.spec.ts`). The cases below apply only when the topic's engine is listed in
+`NIER_HOLD_ENGINES` (for example `claude-code`); the live ones run with `e2e-live/queue.spec.ts` against
+a test instance started with it.
 
 - UC-queue-1 (live) A message typed during a turn waits in Nier and reaches Claude Code only after
   the turn end line, then gets its answer.

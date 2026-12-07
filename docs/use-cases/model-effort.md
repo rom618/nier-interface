@@ -11,5 +11,7 @@ Nier, so that I never type /model into a hidden dialog.
 - UC-context-1 (live) The chip shows the same percentage as the status line after the first reply.
 - Scenario: the percentage turns amber at 80%; the menu has Compact and Clear; "applies after this
   turn" shows when busy. Bypass only in /permissions and this menu (decision D6).
+- UC-model-4 (unit) A pi topic (no `models`, `effort` or `statusline` in `GET /api/engines`) shows no
+  chip; the menu shows only the parts the engine has (cache line with `warming`).
 - Failure: an effort outside low, medium, high, xhigh, max or a malformed model is 400; a model or
   effort on a pi topic is 409 (pi has neither capability, `GET /api/engines`).

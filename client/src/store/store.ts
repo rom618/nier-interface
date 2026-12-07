@@ -29,7 +29,7 @@ import { syncPicks } from "../logic/outbox";
 import { deriveStates } from "../logic/threads";
 import type { TriageState } from "../logic/triage";
 
-export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side";
+export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split";
 export type ThemeChoice = "light" | "auto" | "dark";
 export type SideTab = "agents" | "files";
 export type AgMode = "auto" | "open" | "closed";
@@ -71,6 +71,13 @@ export const initialReader: ReaderState = {
   refreshNote: null,
 };
 
+export type PickTarget = { thread: number } | { route: number; text?: string };
+
+export interface SplitSheet {
+  topic: number;
+  range: { thread_id: number; from_event: number; label: string } | null;
+}
+
 export interface MoveSheet {
   thread: number;
   topicId: number;
@@ -103,6 +110,7 @@ export interface State {
   held: Record<number, Held[]>;
   hold: Record<number, boolean>;
   commands: Record<number, CommandView[]>;
+  engines: Record<string, string[]>;
   current: number | null;
   lastThread: Record<number, number>;
   picks: Picks;
@@ -135,8 +143,9 @@ export interface State {
   viewScriptId: number | null;
   toast: { text: string; key: number; action?: ToastAction } | null;
   previews: Record<number, string>;
-  pickTarget: { thread: number } | null;
+  pickTarget: PickTarget | null;
   move: MoveSheet | null;
+  split: SplitSheet | null;
   sortTab: "proposals" | "applied";
   obOpen: Record<number, boolean>;
   moreOpen: Record<string, boolean>;
@@ -171,6 +180,7 @@ const initial: State = {
   held: {},
   hold: {},
   commands: {},
+  engines: {},
   current: null,
   lastThread: loadLastThreads(),
   picks: {},
@@ -205,6 +215,7 @@ const initial: State = {
   previews: {},
   pickTarget: null,
   move: null,
+  split: null,
   sortTab: "proposals",
   obOpen: {},
   moreOpen: {},
