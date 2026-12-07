@@ -12,7 +12,6 @@ Environment=NIER_WEB_DIR=%h/Playground/nier-interface/client/dist
 Environment=NIER_TOPICS=%h/.local/share/nier/topics
 Environment=NIER_SCRATCH=%h/.cache/nier/topics
 Environment=NIER_LEGACY_ISSUES=%h/claude/issues
-Environment=NIER_DOCS_REPOS=/opt/overseer:%h/Playground/9s
 Environment=NIER_AETHER_KEY=%h/.config/aether/key
 Environment=NIER_CIEL_URL=https://ciel.wuling.dev
 Environment=NIER_PI_BIN=%h/.pi/agent/bin/pi

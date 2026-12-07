@@ -158,7 +158,7 @@ impl Config {
             bootstrap_wait_ms: 60_000,
             undelivered_secs: 30,
             bug_repeat_secs: 3600,
-            docs_repos: std::env::var("NIER_DOCS_REPOS").map(|v| v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_else(|_| vec![PathBuf::from("/opt/overseer"), home.join("Playground/9s")]),
+            docs_repos: std::env::var("NIER_DOCS_REPOS").map(|v| v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_default(),
             docs_pull: true,
             reader_repos: std::env::var("NIER_READER_REPOS")
                 .map(|v| parse_reader_repos(&v).unwrap_or_else(|e| panic!("NIER_READER_REPOS: {e}")))
