@@ -32,8 +32,26 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .foreign_keys(true)
         .busy_timeout(std::time::Duration::from_secs(5));
     let pool = SqlitePoolOptions::new().max_connections(8).connect_with(options).await?;
+    backup_before_migrations(&pool, path).await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
     Ok(pool)
+}
+
+async fn backup_before_migrations(pool: &SqlitePool, path: &Path) -> Result<(), sqlx::Error> {
+    let tracked: i64 = sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'").fetch_one(pool).await?;
+    if tracked == 0 {
+        return Ok(());
+    }
+    let applied: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success = 1").fetch_all(pool).await?;
+    if sqlx::migrate!("./migrations").iter().all(|m| applied.contains(&m.version)) {
+        return Ok(());
+    }
+    let version = applied.iter().copied().max().unwrap_or(0);
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let dest = path.with_file_name(format!("{name}.before-{version}-{}", now_ms()));
+    sqlx::query("VACUUM INTO ?").bind(dest.to_string_lossy().into_owned()).execute(pool).await?;
+    tracing::info!(backup = %dest.display(), "database copied before pending migrations");
+    Ok(())
 }
 
 #[derive(Clone, Default)]

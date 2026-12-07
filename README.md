@@ -36,7 +36,7 @@ state: 9s `topics/nier-interface.md`. Stage 1 plan: `~/claude/issues/cc_interfac
   - `crates/nier/src/engine/`: the `Engine` trait, the Claude Code adapter (tmux, transcript
     tail), the pi adapter, parse-only Codex transcripts (`engine/codex`) and a scripted fake
     engine for tests.
-  - `crates/nier/src/db/`: SQL only (sqlx, SQLite), migrations in `crates/nier/migrations/`.
+  - `crates/nier/src/db/`: SQL only (sqlx, SQLite), migrations in `crates/nier/migrations/`. Before it applies pending migrations to an existing database, `db::connect` copies it with `VACUUM INTO` to `<db file>.before-<last applied version>-<unix ms>` next to it (one copy per run that has something to apply, none for a new database; copies are never deleted by Nier). Test: `tests/db_backup.rs`.
   - `client/`: the desktop client; `frontend/`: web build later.
 - **Data**: `nier.db` (SQLite WAL) owns the conversation (events, FTS5 search), topics, threads,
   workers, pending questions and permissions, sessions, bug fingerprints, `transcripts` (one row per Claude Code, pi or Codex session file, linked to a topic and thread). Each topic has a folder
