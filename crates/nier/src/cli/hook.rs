@@ -16,13 +16,19 @@ pub fn hook_output(answer: &Value) -> Option<Value> {
     Some(json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}))
 }
 
-pub async fn run(stdin: &str, caller: &dyn InternalCaller) -> Option<Value> {
-    let payload: Value = serde_json::from_str(stdin).ok()?;
-    let (status, answer) = caller.call("POST", "/internal/permission", Some(payload)).await.ok()?;
-    if status != 200 {
-        return None;
+pub const UNREACHABLE: &str = "Nier is not reachable; nobody can answer this permission.";
+
+pub fn deny(message: &str) -> Value {
+    json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": message}}})
+}
+
+pub async fn run(stdin: &str, caller: &dyn InternalCaller) -> Value {
+    let Ok(payload) = serde_json::from_str::<Value>(stdin) else { return deny("Nier could not read this permission request; nobody can answer it.") };
+    match caller.call("POST", "/internal/permission", Some(payload)).await {
+        Err(_) => deny(UNREACHABLE),
+        Ok((200, answer)) => hook_output(&answer).unwrap_or_else(|| deny("Nier gave no decision for this permission; nobody can answer it.")),
+        Ok((status, _)) => deny(&format!("Nier refused this permission request ({status}); nobody can answer it.")),
     }
-    hook_output(&answer)
 }
 
 pub fn status_meta(stdin: &str) -> Option<Value> {
@@ -72,6 +78,11 @@ mod tests {
         );
         assert!(status_meta("{}").is_none());
         assert!(status_meta("not json").is_none());
+    }
+
+    #[test]
+    fn the_deny_shape_is_a_permission_decision() {
+        assert_eq!(deny(UNREACHABLE), hook_output(&json!({"allow": false, "message": UNREACHABLE})).unwrap());
     }
 
     #[test]

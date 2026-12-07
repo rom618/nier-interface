@@ -13,7 +13,7 @@ state: 9s `topics/nier-interface.md`. Stage 1 plan: `~/claude/issues/cc_interfac
 - `UPDATE_API_YAML=1 cargo test -p nier --test api_yaml` regenerates `api.yaml` (the client
   codes against it); `UPDATE_API_AGENT_YAML=1 cargo test -p nier --test api_agent_yaml` regenerates `api-agent.yaml`.
 - Subcommands: `nier serve`, `nier mcp` (stdio MCP server given to workers: `signal`, `history_search` returns whole messages clipped at 2000 chars in time order with event id, seq and UTC time, `history_event` reads one by id up to 8000 chars, `topic_items`),
-  `nier hook permission` (Claude Code `PermissionRequest` hook), `nier agent-key create <name> --scope read|write [--file PATH] [--force] | list | revoke <name>` (direct DB; default file `~/.config/nier/agent-key`, 0600, refuses to overwrite without `--force`, prints only the path).
+  `nier hook permission` (Claude Code `PermissionRequest` hook; when Nier cannot be reached (no `NIER_SOCKET`/`NIER_WORKER_TOKEN`, socket down, a non-200 answer, unreadable input) it prints a deny with the reason, e.g. `Nier is not reachable; nobody can answer this permission.`, so Claude Code never falls back to its own dialog in a tmux pane nobody sees), `nier agent-key create <name> --scope read|write [--file PATH] [--force] | list | revoke <name>` (direct DB; default file `~/.config/nier/agent-key`, 0600, refuses to overwrite without `--force`, prints only the path).
   `nier open <name> [--create]
   [--print-path]` and `nier topics [--needs-you]` (call the web routes with the client token; `open` exits 3
   when the topic has a warm worker), `nier migrate [--dry-run] [--only <topic>]`, `nier migrate trust

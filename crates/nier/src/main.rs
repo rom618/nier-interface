@@ -111,15 +111,18 @@ async fn hook() -> anyhow::Result<()> {
     }
     let mut input = String::new();
     tokio::io::stdin().read_to_string(&mut input).await?;
-    let Ok(caller) = nier::cli::uclient::SocketCaller::from_env() else { return Ok(()) };
+    let caller = nier::cli::uclient::SocketCaller::from_env();
     if which.as_deref() == Some("status") {
+        let Ok(caller) = caller else { return Ok(()) };
         nier::cli::hook::run_status(&input, &caller).await;
         print!(" ");
         return Ok(());
     }
-    if let Some(out) = nier::cli::hook::run(&input, &caller).await {
-        println!("{out}");
-    }
+    let out = match caller {
+        Ok(caller) => nier::cli::hook::run(&input, &caller).await,
+        Err(_) => nier::cli::hook::deny(nier::cli::hook::UNREACHABLE),
+    };
+    println!("{out}");
     Ok(())
 }
 
