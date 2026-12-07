@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -38,6 +38,7 @@ pub struct Config {
     pub todo_owner: String,
     pub polkit_agent: Option<bool>,
     pub warm_dir: PathBuf,
+    pub worker_plugin_dirs: Vec<PathBuf>,
     pub rate_limits_path: PathBuf,
     pub aether_url: String,
     pub aether_key_path: PathBuf,
@@ -57,6 +58,16 @@ pub struct Config {
 
 fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+}
+
+pub fn worker_plugin_dirs(env: Option<String>) -> Vec<PathBuf> {
+    match env {
+        Some(v) => v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect(),
+        None => {
+            let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/keepalive-fork");
+            bundled.canonicalize().map(|p| vec![p]).unwrap_or_default()
+        }
+    }
 }
 
 fn env_path(name: &str, default: impl FnOnce() -> PathBuf) -> PathBuf {
@@ -121,6 +132,7 @@ impl Config {
                 _ => None,
             }),
             warm_dir: env_path("NIER_WARM_DIR", || runtime.join("cache-keepalive-fork")),
+            worker_plugin_dirs: worker_plugin_dirs(std::env::var("NIER_WORKER_PLUGIN_DIRS").ok()),
             rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
             aether_url: std::env::var("NIER_AETHER_URL").unwrap_or_else(|_| "https://aether.wuling.dev".into()),
             aether_key_path: env_path("NIER_AETHER_KEY", || home.join(".config/aether/key")),
@@ -162,6 +174,7 @@ impl Config {
         c.reader_repos = ["nier", "overseer", "9s"].iter().map(|n| (n.to_string(), dir.join("repos").join(n))).collect();
         c.todo_owner = "rom".into();
         c.warm_dir = dir.join("warm");
+        c.worker_plugin_dirs = Vec::new();
         c.rate_limits_path = dir.join("rate-limits.json");
         c.aether_key_path = dir.join("aether-key");
         c.warm_wait_secs = 3;
@@ -190,5 +203,14 @@ mod tests {
         assert_eq!(gate_secret(Some(" from-env \n".into()), &file).as_deref(), Some("from-env"));
         assert_eq!(gate_secret(Some("  ".into()), &file).as_deref(), Some("from-file"));
         assert_eq!(gate_secret(Some(String::new()), &dir.path().join("none")), None);
+    }
+
+    #[test]
+    fn worker_plugins_default_to_the_bundled_mod_and_an_empty_env_turns_them_off() {
+        let bundled = worker_plugin_dirs(None);
+        assert_eq!(bundled.len(), 1);
+        assert!(bundled[0].ends_with("mods/keepalive-fork") && bundled[0].join(".claude-plugin/plugin.json").is_file());
+        assert!(worker_plugin_dirs(Some(String::new())).is_empty());
+        assert_eq!(worker_plugin_dirs(Some("/a:/b".into())), [PathBuf::from("/a"), PathBuf::from("/b")]);
     }
 }

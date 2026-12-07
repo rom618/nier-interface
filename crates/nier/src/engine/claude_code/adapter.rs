@@ -23,6 +23,7 @@ pub struct AdapterConfig {
     pub stop_grace: Duration,
     pub handoff_wait: Duration,
     pub resume_settle: Duration,
+    pub plugin_dirs: Vec<PathBuf>,
 }
 
 impl AdapterConfig {
@@ -38,6 +39,7 @@ impl AdapterConfig {
             stop_grace: Duration::from_secs(8),
             handoff_wait: Duration::from_secs(180),
             resume_settle: Duration::from_millis(1500),
+            plugin_dirs: Vec::new(),
         }
     }
 }
@@ -54,19 +56,23 @@ pub struct ClaudeCodeEngine {
     workers: Mutex<HashMap<String, Arc<WorkerRt>>>,
 }
 
-pub fn settings_json(nier_exe: &Path, cwd: &Path, extra_allow: &[String]) -> String {
+pub fn settings_json(nier_exe: &Path, cwd: &Path, extra_allow: &[String], plugin_dirs: &[PathBuf]) -> String {
     let quoted = tmux::shell_quote(&nier_exe.to_string_lossy());
     let command = format!("{quoted} hook permission");
     let status = format!("{quoted} hook status");
     let handoffs = format!("/{}/handoffs/**", cwd.to_string_lossy());
     let mut allow = vec![format!("Write({handoffs})"), format!("Edit({handoffs})")];
     allow.extend(extra_allow.iter().cloned());
-    json!({
+    let mut settings = json!({
         "permissions": {"allow": allow},
         "hooks": {"PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 86400}]}]},
         "statusLine": {"type": "command", "command": status}
-    })
-    .to_string()
+    });
+    if !plugin_dirs.is_empty() {
+        let dirs: Vec<String> = plugin_dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect();
+        settings["env"] = json!({"CLAUDE_CODE_PLUGIN_DIRS": dirs.join(":")});
+    }
+    settings.to_string()
 }
 
 pub fn mcp_json(nier_exe: &Path) -> String {
@@ -223,7 +229,7 @@ impl Engine for ClaudeCodeEngine {
         std::fs::create_dir_all(&spec.settings_dir).map_err(|e| EngineError::Failed(format!("settings dir: {e}")))?;
         let settings = spec.settings_dir.join("settings.json");
         let mcp = spec.settings_dir.join("mcp.json");
-        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &spec.allow_rules)).map_err(|e| EngineError::Failed(e.to_string()))?;
+        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &spec.allow_rules, &self.cfg.plugin_dirs)).map_err(|e| EngineError::Failed(e.to_string()))?;
         std::fs::write(&mcp, mcp_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
         let dir = project_dir(&self.cfg.projects_dir, &spec.cwd);
         if let Some(resume) = &spec.resume {
@@ -373,11 +379,18 @@ mod tests {
 
     #[test]
     fn settings_json_has_extra_allow_rules() {
-        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &["Bash(ls:*)".into(), "WebFetch(domain:docs.rs)".into()])).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &["Bash(ls:*)".into(), "WebFetch(domain:docs.rs)".into()], &[])).unwrap();
         let allow: Vec<&str> = v["permissions"]["allow"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
         assert_eq!(allow, ["Write(//t/topic/handoffs/**)", "Edit(//t/topic/handoffs/**)", "Bash(ls:*)", "WebFetch(domain:docs.rs)"]);
-        let plain: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[])).unwrap();
+        let plain: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &[])).unwrap();
         assert_eq!(plain["permissions"]["allow"].as_array().unwrap().len(), 2);
+        assert!(plain.get("env").is_none());
+    }
+
+    #[test]
+    fn settings_json_loads_the_worker_plugins() {
+        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &[PathBuf::from("/r/mods/keepalive-fork"), PathBuf::from("/r/mods/b")])).unwrap();
+        assert_eq!(v["env"]["CLAUDE_CODE_PLUGIN_DIRS"], "/r/mods/keepalive-fork:/r/mods/b");
     }
 
     #[test]
