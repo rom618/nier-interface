@@ -47,6 +47,7 @@ describe("waiting age and slot subtitle", () => {
     const local: ConversationEvent = { ...reply(-1, 1, 9999) };
     expect(waitingSince(t, [], { 1: [reply(10, 1, 300), reply(11, 1, 400), local] })).toBe(400);
     expect(waitingSince({ ...t, threads: [turnThread(2)] }, [], {})).toBe(900);
+    expect(waitingSince({ ...t, last_activity: 0, threads: [turnThread(2)] }, [], {})).toBeNull();
   });
   it("a working or idle topic has no waiting age", () => {
     expect(waitingSince(topic([{ ...th(1), state: "working" }, turnThread(2)]), [], {})).toBeNull();

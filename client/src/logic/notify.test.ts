@@ -29,7 +29,7 @@ describe("desktop notifications", () => {
   });
   it("never tells about the focused topic, and does not tell later what it saw while focused", () => {
     const memo = emptyMemo();
-    const topics = [topic(1, [th(1)]), topic(2, [th(2, "your-turn")])];
+    const topics = [topic(1, [th(1)]), topic(2, [th(2, "your-turn")], 1)];
     expect(dueNotes(topics, [block(5, 1)], {}, 20 * MIN, 10, 1, memo).map((n) => n.topic)).toEqual([2]);
     expect(dueNotes(topics, [block(5, 1)], {}, 20 * MIN, 10, null, memo)).toEqual([]);
   });

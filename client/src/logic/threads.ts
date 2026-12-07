@@ -79,7 +79,7 @@ export function waitingSince(topic: Topic, items: Item[], events: Record<number,
     return created.length ? Math.min(...created) : null;
   }
   if (s.working || !s.turn) return null;
-  const times = topic.threads.filter((t) => t.state === "your-turn").map((t) => lastReplyTs(events[t.id]) ?? topic.last_activity);
+  const times = topic.threads.filter((t) => t.state === "your-turn").map((t) => lastReplyTs(events[t.id]) ?? topic.last_activity).filter((t) => t > 0);
   return times.length ? Math.min(...times) : null;
 }
 
