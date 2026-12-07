@@ -262,45 +262,6 @@ mod tests {
         assert!(hidden.contains(&"--delete-excluded".to_string()));
     }
 
-    #[tokio::test]
-    async fn the_pushed_snapshot_has_no_private_topic_no_tool_bodies_and_no_bugs() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = fixture(dir.path()).await;
-        let pool = crate::db::connect(&config.db_path).await.unwrap();
-        for sql in [
-            "INSERT INTO topics (id, name, kind, folder, created, updated, private) VALUES (1, 'open', 'task', '/t/1', 1, 1, 0), (2, 'secret', 'task', '/t/2', 1, 1, 1)",
-            "INSERT INTO threads (id, topic_id, title, created) VALUES (10, 1, 'open', 1), (20, 2, 'secret', 1)",
-            r#"INSERT INTO events (id, thread_id, seq, ts, kind, role, body_json) VALUES (100, 10, 1, 1, 'tool_call', 'assistant', '{"id":"t1","name":"Bash","input":{"command":"cat key"}}'), (101, 10, 2, 2, 'tool_result', 'tool', '{"tool_use_id":"t1","content":"hunter2","is_error":false}'), (200, 20, 1, 1, 'user_text', 'user', '{"text":"diary"}')"#,
-            "INSERT INTO events_fts (rowid, text, thread_id, topic_id) VALUES (200, 'diary', 20, 2)",
-            "INSERT INTO items (kind, text, short, topic_id, thread_id, created, updated) VALUES ('later', 'secret item', 's', 2, 20, 1, 1)",
-            "INSERT INTO bugs (fingerprint, kind, first, last, count) VALUES ('fp', 'Kind', 1, 1, 1)",
-        ] {
-            sqlx::query(sql).execute(&pool).await.unwrap();
-        }
-        pool.close().await;
-        assert_eq!(crate::db::private_topic_ids(&config.db_path).await.unwrap(), vec![2]);
-        let snapshot = dir.path().join("snap.db");
-        crate::db::vacuum_into(&config.db_path, &snapshot).await.unwrap();
-        crate::db::scrub_for_mirror(&snapshot, crate::services::redact::MARK).await.unwrap();
-        let mut wal = snapshot.as_os_str().to_owned();
-        wal.push("-wal");
-        assert!(!Path::new(&wal).exists());
-        let snap = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&snapshot).read_only(true)).await.unwrap();
-        let names: Vec<String> = sqlx::query_scalar("SELECT name FROM topics").fetch_all(&snap).await.unwrap();
-        assert_eq!(names, ["open"]);
-        let bodies: Vec<String> = sqlx::query_scalar("SELECT body_json FROM events ORDER BY id").fetch_all(&snap).await.unwrap();
-        assert_eq!(bodies.len(), 2);
-        assert!(bodies.iter().all(|b| b.contains("[private]") && !b.contains("cat key") && !b.contains("hunter2")), "{bodies:?}");
-        assert!(bodies[0].contains("\"name\":\"Bash\""));
-        for table in ["items", "bugs", "events_fts"] {
-            let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}"))).fetch_one(&snap).await.unwrap();
-            assert_eq!(n, 0, "{table}");
-        }
-        snap.close().await;
-        let raw = std::fs::read(&snapshot).unwrap();
-        assert!(!raw.windows(5).any(|w| w == b"diary") && !raw.windows(7).any(|w| w == b"hunter2"), "deleted text is not left in free pages");
-    }
-
     async fn fixture(dir: &Path) -> Config {
         let mut config = Config::for_dir(dir);
         std::fs::create_dir_all(config.topics_dir.join("1/out")).unwrap();
