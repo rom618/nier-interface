@@ -39,7 +39,8 @@ function ModelSplit({ models, width }: { models: number[]; width: number }) {
 }
 
 export function Stats() {
-  const stats = useStore((s) => s.stats);
+  const view = useStore((s) => s.stats);
+  const stats = view?.model === "accounts" ? view.accounts : [];
   const [key, setKey] = useState<string | null>(null);
   const a = stats.find((x) => x.key === key) ?? stats[0];
   if (!a) {

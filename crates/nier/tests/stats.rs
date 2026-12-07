@@ -1,6 +1,7 @@
 mod common;
 use async_trait::async_trait;
-use nier::services::stats::AetherApi;
+use nier::services::stats::Aether;
+use nier::services::usage::JsonApi;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -13,7 +14,7 @@ struct FakeAether {
 }
 
 #[async_trait]
-impl AetherApi for FakeAether {
+impl JsonApi for FakeAether {
     async fn get(&self, path: &str) -> Result<Value, String> {
         self.calls.lock().unwrap().push(path.to_string());
         if self.fail {
@@ -52,7 +53,7 @@ impl AetherApi for FakeAether {
 async fn usage_and_stats_group_aether_points_by_topic_with_warmup_share() {
     let mut env = common::env().await;
     let fake = Arc::new(FakeAether { calls: Mutex::new(Vec::new()), fail: false, points: 10.0, requests: 5, split: false });
-    env.state.aether = fake.clone();
+    env.state.usage = Arc::new(Aether::new(fake.clone()));
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let thread = t["threads"][0]["id"].as_i64().unwrap();
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
@@ -67,7 +68,8 @@ async fn usage_and_stats_group_aether_points_by_topic_with_warmup_share() {
     sqlx::query("INSERT INTO warmups (thread_id, topic_id, session_id, ts, ok, cache_read, input, output) VALUES (?, ?, 'session-nier-1', 1, 1, 120000, 5, 4)").bind(thread).bind(t["id"].as_i64().unwrap()).execute(&env.state.pool).await.unwrap();
 
     let (s, usage) = env.call("GET", "/api/usage", None).await;
-    assert_eq!(s, 200);
+    assert_eq!((s.as_u16(), usage["model"].as_str()), (200, Some("accounts")));
+    let usage = &usage["accounts"];
     assert_eq!(usage[0]["name"], "Rom");
     let labels: Vec<_> = usage[0]["rows"].as_array().unwrap().iter().map(|r| r["l"].as_str().unwrap()).collect();
     assert_eq!(labels, ["5h", "7d", "month"]);
@@ -79,7 +81,8 @@ async fn usage_and_stats_group_aether_points_by_topic_with_warmup_share() {
     assert_eq!(usage[1]["rows"][0]["p"], 5.0);
 
     let (s, stats) = env.call("GET", "/api/stats", None).await;
-    assert_eq!(s, 200);
+    assert_eq!((s.as_u16(), stats["model"].as_str()), (200, Some("accounts")));
+    let stats = &stats["accounts"];
     let rom = &stats[0];
     assert_eq!((rom["label"].as_str(), rom["counter"].as_f64(), rom["outside"].as_f64(), rom["bonus"].as_f64(), rom["price_eur"].as_f64()), (Some("Rom"), Some(80.0), Some(70.0), Some(100.0), Some(21.6)));
     assert_eq!((rom["month_used"].as_f64(), rom["month_end_ms"].as_i64()), (Some(200.0), Some(4_000_000_000_000)));
@@ -99,7 +102,7 @@ async fn usage_and_stats_group_aether_points_by_topic_with_warmup_share() {
 #[tokio::test]
 async fn aether_failure_is_an_error_not_an_empty_answer() {
     let mut env = common::env().await;
-    env.state.aether = Arc::new(FakeAether { calls: Mutex::new(Vec::new()), fail: true, points: 0.0, requests: 0, split: false });
+    env.state.usage = Arc::new(Aether::new(Arc::new(FakeAether { calls: Mutex::new(Vec::new()), fail: true, points: 0.0, requests: 0, split: false })));
     let (s, v) = env.call("GET", "/api/stats", None).await;
     assert_eq!(s, 500);
     assert!(v["error"].as_str().unwrap().contains("aether"));
@@ -108,7 +111,7 @@ async fn aether_failure_is_an_error_not_an_empty_answer() {
 #[tokio::test]
 async fn a_topic_whose_calls_aether_has_not_attributed_points_to_yet_is_listed_with_zero() {
     let mut env = common::env().await;
-    env.state.aether = Arc::new(FakeAether { calls: Mutex::new(Vec::new()), fail: false, points: 0.0, requests: 4, split: false });
+    env.state.usage = Arc::new(Aether::new(Arc::new(FakeAether { calls: Mutex::new(Vec::new()), fail: false, points: 0.0, requests: 4, split: false })));
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "fresh", "kind": "task"}))).await;
     let thread = t["threads"][0]["id"].as_i64().unwrap();
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
@@ -116,19 +119,19 @@ async fn a_topic_whose_calls_aether_has_not_attributed_points_to_yet_is_listed_w
     sqlx::query("UPDATE workers SET session_id = 'session-nier-1' WHERE thread_id = ?").bind(thread).execute(&env.state.pool).await.unwrap();
     let (s, stats) = env.call("GET", "/api/stats", None).await;
     assert_eq!(s, 200);
-    let topics = stats[0]["topics"].as_array().unwrap();
+    let topics = stats["accounts"][0]["topics"].as_array().unwrap();
     assert_eq!(topics.len(), 1, "{stats}");
     assert_eq!((topics[0]["name"].as_str(), topics[0]["points"].as_f64()), (Some("fresh"), Some(0.0)));
 
     let mut env = common::env().await;
-    env.state.aether = Arc::new(FakeAether { calls: Mutex::new(Vec::new()), fail: false, points: 0.0, requests: 0, split: false });
+    env.state.usage = Arc::new(Aether::new(Arc::new(FakeAether { calls: Mutex::new(Vec::new()), fail: false, points: 0.0, requests: 0, split: false })));
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "silent", "kind": "task"}))).await;
     let thread = t["threads"][0]["id"].as_i64().unwrap();
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 2).await;
     sqlx::query("UPDATE workers SET session_id = 'session-nier-1' WHERE thread_id = ?").bind(thread).execute(&env.state.pool).await.unwrap();
     let (_, stats) = env.call("GET", "/api/stats", None).await;
-    assert!(stats[0]["topics"].as_array().unwrap().is_empty());
+    assert!(stats["accounts"][0]["topics"].as_array().unwrap().is_empty());
 }
 
 struct AccountsAether {
@@ -137,7 +140,7 @@ struct AccountsAether {
 }
 
 #[async_trait]
-impl AetherApi for AccountsAether {
+impl JsonApi for AccountsAether {
     async fn get(&self, path: &str) -> Result<Value, String> {
         self.calls.lock().unwrap().push(path.to_string());
         if path.starts_with("/api/agent/usage/route") {
@@ -160,7 +163,7 @@ fn chrono_now() -> i64 {
 async fn thread_accounts_name_the_account_of_the_latest_request_and_are_cached() {
     let mut env = common::env().await;
     let fake = Arc::new(AccountsAether { calls: Mutex::new(Vec::new()), route: Mutex::new(None) });
-    env.state.aether = fake.clone();
+    env.state.usage = Arc::new(Aether::new(fake.clone()));
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let thread = t["threads"][0]["id"].as_i64().unwrap();
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
@@ -179,7 +182,7 @@ async fn thread_accounts_name_the_account_of_the_latest_request_and_are_cached()
 async fn thread_accounts_carry_the_next_account_and_reason_and_survive_a_route_failure() {
     let mut env = common::env().await;
     let fake = Arc::new(AccountsAether { calls: Mutex::new(Vec::new()), route: Mutex::new(None) });
-    env.state.aether = fake.clone();
+    env.state.usage = Arc::new(Aether::new(fake.clone()));
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let thread = t["threads"][0]["id"].as_i64().unwrap();
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
@@ -203,14 +206,29 @@ async fn thread_accounts_carry_the_next_account_and_reason_and_survive_a_route_f
 #[tokio::test]
 async fn a_session_that_moved_accounts_counts_its_points_on_each_account() {
     let mut env = common::env().await;
-    env.state.aether = Arc::new(FakeAether { calls: Mutex::new(Vec::new()), fail: false, points: 0.0, requests: 0, split: true });
+    env.state.usage = Arc::new(Aether::new(Arc::new(FakeAether { calls: Mutex::new(Vec::new()), fail: false, points: 0.0, requests: 0, split: true })));
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "moved", "kind": "task"}))).await;
     let thread = t["threads"][0]["id"].as_i64().unwrap();
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 2).await;
     sqlx::query("UPDATE workers SET session_id = 'session-nier-1' WHERE thread_id = ?").bind(thread).execute(&env.state.pool).await.unwrap();
     let (_, stats) = env.call("GET", "/api/stats", None).await;
+    let stats = &stats["accounts"];
     assert_eq!(stats[0]["topics"][0]["points"].as_f64(), Some(3.0), "{stats}");
     assert_eq!(stats[1]["topics"][0]["points"].as_f64(), Some(7.0), "{stats}");
     assert_eq!(stats[1]["outside"].as_f64(), Some(0.0));
+}
+
+#[tokio::test]
+async fn without_a_usage_source_usage_and_stats_answer_none() {
+    let env = common::env_with(|c| c.usage = nier::config::UsageConfig::None).await;
+    let t = env.new_thread("job").await;
+    for path in ["/api/usage", "/api/stats"] {
+        let (s, v) = env.call("GET", path, None).await;
+        assert_eq!((s.as_u16(), v), (200, json!({"model": "none"})), "{path}");
+    }
+    let (s, v) = env.call("GET", "/api/accounts/threads", None).await;
+    assert_eq!((s.as_u16(), v), (200, json!([])));
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/command"), Some(json!({"name": "cost"}))).await;
+    assert_eq!((s.as_u16(), v["note"].as_str()), (200, Some("The cost is not available right now")), "{v}");
 }

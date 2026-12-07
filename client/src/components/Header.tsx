@@ -23,7 +23,7 @@ export function Header() {
         Nier
       </button>
       {!mobile && <SlotBar />}
-      <UsageMeter usage={usage} active={current} mark={mark} />
+      <UsageMeter usage={usage.model === "accounts" ? usage.accounts : []} active={current} mark={mark} />
       <IconBtn id="statsBtn" aria-label="Stats" aria-pressed={view === "stats"} onClick={() => showStats(view !== "stats")}>
         <IconStats />
       </IconBtn>

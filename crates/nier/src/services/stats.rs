@@ -1,38 +1,48 @@
 use crate::AppState;
 use crate::db::warmups as q;
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::usage::{JsonApi, Limits, StatsView, TopicCost, UsageSource, UsageView};
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::Arc;
 use utoipa::ToSchema;
 
-#[async_trait]
-pub trait AetherApi: Send + Sync {
-    async fn get(&self, path_and_query: &str) -> Result<Value, String>;
+pub struct Aether {
+    api: Arc<dyn JsonApi>,
 }
 
-pub struct HttpAether {
-    base: String,
-    key_path: std::path::PathBuf,
-    client: reqwest::Client,
-}
-
-impl HttpAether {
-    pub fn new(base: &str, key_path: std::path::PathBuf) -> Self {
-        Self { base: base.trim_end_matches('/').to_string(), key_path, client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().expect("http client") }
+impl Aether {
+    pub fn new(api: Arc<dyn JsonApi>) -> Self {
+        Self { api }
     }
 }
 
 #[async_trait]
-impl AetherApi for HttpAether {
-    async fn get(&self, path_and_query: &str) -> Result<Value, String> {
-        let key = std::fs::read_to_string(&self.key_path).map_err(|_| "no aether key".to_string())?;
-        let res = self.client.get(format!("{}{path_and_query}", self.base)).bearer_auth(key.trim()).send().await.map_err(|e| e.to_string())?;
-        if !res.status().is_success() {
-            return Err(format!("aether answered {}", res.status()));
-        }
-        res.json().await.map_err(|e| e.to_string())
+impl UsageSource for Aether {
+    fn name(&self) -> &'static str {
+        "aether"
+    }
+    async fn usage(&self, _: &AppState, now_ms: i64) -> ServiceResult<UsageView> {
+        Ok(UsageView::Accounts { accounts: usage(self.api.as_ref(), now_ms as f64).await? })
+    }
+    async fn stats(&self, state: &AppState, now_ms: i64) -> ServiceResult<StatsView> {
+        Ok(StatsView::Accounts { accounts: stats(self.api.as_ref(), state, now_ms as f64).await? })
+    }
+    async fn thread_accounts(&self, state: &AppState, now_ms: i64) -> ServiceResult<Vec<ThreadAccount>> {
+        thread_accounts(self.api.as_ref(), state, now_ms).await
+    }
+    async fn topic_cost(&self, state: &AppState, topic_id: i64, now_ms: i64) -> ServiceResult<TopicCost> {
+        Ok(TopicCost::Points(topic_points(self.api.as_ref(), state, topic_id, now_ms).await?))
+    }
+    async fn limits(&self, now_ms: i64) -> Result<Limits, String> {
+        let body = self.api.get("/api/statusline").await?;
+        let doc = crate::services::warming::limits_from_statusline(&body, now_ms).ok_or("no pool limits in the answer")?;
+        Ok(Limits { refuse: (!crate::services::warming::guards_allow(&doc.to_string(), now_ms / 1000)).then(|| "a pool window of aether is at 90% or more".to_string()) })
+    }
+    fn limits_file_fallback(&self) -> bool {
+        true
     }
 }
 
@@ -86,8 +96,8 @@ fn f(v: &Value, path: &str) -> f64 {
     v.pointer(path).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-async fn ledger(state: &AppState) -> ServiceResult<Value> {
-    state.aether.get("/api/agent/ledger?month=current").await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))
+async fn ledger(api: &dyn JsonApi) -> ServiceResult<Value> {
+    api.get("/api/agent/ledger?month=current").await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))
 }
 
 fn window_row(label: &str, w: Option<&Value>, now_ms: f64) -> Option<UsageRow> {
@@ -97,9 +107,9 @@ fn window_row(label: &str, w: Option<&Value>, now_ms: f64) -> Option<UsageRow> {
     Some(UsageRow { l: label.into(), p: (p * 10.0).round() / 10.0, r: reset.map(|r| relative(r as f64 - now_ms)).unwrap_or_default() })
 }
 
-pub async fn usage(state: &AppState, now_ms: f64) -> ServiceResult<Vec<UsageAccount>> {
-    let ledger = ledger(state).await?;
-    let statusline = state.aether.get("/api/statusline").await.ok();
+pub async fn usage(api: &dyn JsonApi, now_ms: f64) -> ServiceResult<Vec<UsageAccount>> {
+    let ledger = ledger(api).await?;
+    let statusline = api.get("/api/statusline").await.ok();
     let live: Vec<Value> = statusline.as_ref().and_then(|s| s.pointer("/pool/accounts")).and_then(Value::as_array).cloned().unwrap_or_default();
     let mut out = Vec::new();
     for a in ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default() {
@@ -128,7 +138,7 @@ const NARROW_MS: i64 = 60_000;
 pub struct AccountCache {
     map: std::sync::Mutex<HashMap<String, (i64, Option<String>, Option<i64>)>>,
     routes: std::sync::Mutex<HashMap<String, (i64, RouteInfo)>>,
-    pub limits: std::sync::Mutex<Option<(i64, Value)>>,
+    pub limits: std::sync::Mutex<Option<(i64, Limits)>>,
 }
 
 impl AccountCache {
@@ -167,7 +177,7 @@ pub fn parse_route(body: &Value) -> HashMap<String, RouteInfo> {
     out
 }
 
-async fn routes_for(state: &AppState, ids: &[String], now: i64) -> HashMap<String, RouteInfo> {
+async fn routes_for(api: &dyn JsonApi, state: &AppState, ids: &[String], now: i64) -> HashMap<String, RouteInfo> {
     let stale: Vec<String> = {
         let cache = state.accounts.routes.lock().unwrap();
         let mut v: Vec<String> = ids.iter().filter(|s| cache.get(*s).is_none_or(|(at, _)| now - at >= ROUTE_TTL_MS)).cloned().collect();
@@ -177,7 +187,7 @@ async fn routes_for(state: &AppState, ids: &[String], now: i64) -> HashMap<Strin
     };
     let mut found: HashMap<String, RouteInfo> = HashMap::new();
     for chunk in stale.chunks(ROUTE_IDS_MAX) {
-        if let Ok(body) = state.aether.get(&format!("/api/agent/usage/route?sessions={}", chunk.join(","))).await {
+        if let Ok(body) = api.get(&format!("/api/agent/usage/route?sessions={}", chunk.join(","))).await {
             found.extend(parse_route(&body));
         }
     }
@@ -219,12 +229,12 @@ pub fn served_by(session: &Value) -> Served {
     }
 }
 
-async fn sessions_since(state: &AppState, ids: &[String], from: i64) -> Result<Vec<Value>, String> {
-    let body = state.aether.get(&format!("/api/agent/usage/sessions?ids={}&from={from}", ids.join(","))).await?;
+async fn sessions_since(api: &dyn JsonApi, ids: &[String], from: i64) -> Result<Vec<Value>, String> {
+    let body = api.get(&format!("/api/agent/usage/sessions?ids={}&from={from}", ids.join(","))).await?;
     Ok(body.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default())
 }
 
-pub async fn thread_accounts(state: &AppState, now: i64) -> ServiceResult<Vec<ThreadAccount>> {
+pub async fn thread_accounts(api: &dyn JsonApi, state: &AppState, now: i64) -> ServiceResult<Vec<ThreadAccount>> {
     let rows = crate::db::workers::latest_sessions(&state.pool).await?;
     let stale: Vec<String> = {
         let cache = state.accounts.map.lock().unwrap();
@@ -235,13 +245,13 @@ pub async fn thread_accounts(state: &AppState, now: i64) -> ServiceResult<Vec<Th
     };
     let mut found: HashMap<String, (Option<String>, Option<i64>)> = HashMap::new();
     for chunk in stale.chunks(100) {
-        for s in sessions_since(state, chunk, now - ACCOUNT_WINDOW_MS).await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))? {
+        for s in sessions_since(api, chunk, now - ACCOUNT_WINDOW_MS).await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))? {
             let Some(id) = s.get("sessionId").and_then(Value::as_str) else { continue };
             let result = match served_by(&s) {
                 Served::One(name, last) => (Some(name), last),
                 Served::Nobody => (None, None),
                 Served::Several(at) => {
-                    let narrow = sessions_since(state, &[id.to_string()], at - NARROW_MS).await.ok().and_then(|v| v.into_iter().next());
+                    let narrow = sessions_since(api, &[id.to_string()], at - NARROW_MS).await.ok().and_then(|v| v.into_iter().next());
                     match narrow.map(|n| served_by(&n)) {
                         Some(Served::One(name, last)) => (Some(name), last.or(Some(at))),
                         _ => (None, Some(at)),
@@ -259,7 +269,7 @@ pub async fn thread_accounts(state: &AppState, now: i64) -> ServiceResult<Vec<Th
         }
     }
     let session_ids: Vec<String> = rows.iter().map(|(_, s)| s.clone()).collect();
-    let routes = routes_for(state, &session_ids, now).await;
+    let routes = routes_for(api, state, &session_ids, now).await;
     let cache = state.accounts.map.lock().unwrap();
     Ok(rows.into_iter().map(|(thread_id, s)| {
         let (_, account, last_at) = cache.get(&s).cloned().unwrap_or((0, None, None));
@@ -276,15 +286,22 @@ pub fn token_weight(input: i64, cache_write: i64, cache_read: i64, output: i64) 
     input as f64 + cache_write as f64 * 1.19 + cache_read as f64 * 0.026 + output as f64 * 5.65
 }
 
-pub async fn topic_points(state: &AppState, topic_id: i64) -> ServiceResult<f64> {
-    let mut ids: Vec<String> = q::sessions_by_topic(&state.pool, crate::db::now_ms() - 35 * 86_400_000).await?.into_iter().filter(|(t, _)| *t == topic_id).map(|(_, s)| s).collect();
+pub const TOPIC_COST_DAYS: i64 = 35;
+
+pub async fn topic_sessions(state: &AppState, topic_id: i64, from: i64) -> ServiceResult<Vec<String>> {
+    let mut ids: Vec<String> = q::sessions_by_topic(&state.pool, from).await?.into_iter().filter(|(t, _)| *t == topic_id).map(|(_, s)| s).collect();
     ids.sort();
     ids.dedup();
-    let from = (crate::db::now_ms()) - 35 * 86_400_000;
+    Ok(ids)
+}
+
+pub async fn topic_points(api: &dyn JsonApi, state: &AppState, topic_id: i64, now: i64) -> ServiceResult<f64> {
+    let from = now - TOPIC_COST_DAYS * 86_400_000;
+    let ids = topic_sessions(state, topic_id, from).await?;
     let mut total = 0.0;
     for chunk in ids.chunks(100) {
         let path = format!("/api/agent/usage/sessions?ids={}&from={from}", chunk.join(","));
-        let body = state.aether.get(&path).await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))?;
+        let body = api.get(&path).await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))?;
         for s in body.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default() {
             total += f(&s, "/points");
         }
@@ -302,8 +319,27 @@ fn account_share(s: &Value, label: &str) -> Option<(f64, [f64; 3])> {
     (first == Some(label)).then(|| (f(s, "/points"), models(s)))
 }
 
-pub async fn stats(state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAccount>> {
-    let ledger = ledger(state).await?;
+pub struct Weights {
+    pub real: f64,
+    pub cache_write: f64,
+    pub warm: f64,
+}
+
+pub async fn session_weights(state: &AppState) -> ServiceResult<HashMap<String, Weights>> {
+    let mut m: HashMap<String, Weights> = HashMap::new();
+    for r in q::real_usage_by_session(&state.pool).await? {
+        let e = m.entry(r.session_id.clone()).or_insert(Weights { real: 0.0, cache_write: 0.0, warm: 0.0 });
+        e.real += token_weight(r.input, r.cache_write, r.cache_read, r.output);
+        e.cache_write += token_weight(0, r.cache_write, 0, 0);
+    }
+    for r in q::warm_usage_by_session(&state.pool).await? {
+        m.entry(r.session_id.clone()).or_insert(Weights { real: 0.0, cache_write: 0.0, warm: 0.0 }).warm = token_weight(r.input, 0, r.cache_read, r.output);
+    }
+    Ok(m)
+}
+
+pub async fn stats(api: &dyn JsonApi, state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAccount>> {
+    let ledger = ledger(api).await?;
     let accounts = ledger.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default();
     let week_ms = 7.0 * 86_400_000.0;
     let starts: Vec<i64> = accounts.iter().map(|a| a.pointer("/runningWindow/start").and_then(Value::as_f64).unwrap_or(now_ms - week_ms) as i64).collect();
@@ -313,16 +349,7 @@ pub async fn stats(state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAcco
     let mut session_ids: Vec<String> = by_topic.iter().map(|(_, s)| s.clone()).collect();
     session_ids.sort();
     session_ids.dedup();
-    let real: HashMap<String, (f64, f64)> = {
-        let mut m: HashMap<String, (f64, f64)> = HashMap::new();
-        for r in q::real_usage_by_session(&state.pool).await? {
-            let e = m.entry(r.session_id.clone()).or_insert((0.0, 0.0));
-            e.0 += token_weight(r.input, r.cache_write, r.cache_read, r.output);
-            e.1 += token_weight(0, r.cache_write, 0, 0);
-        }
-        m
-    };
-    let warm: HashMap<String, f64> = q::warm_usage_by_session(&state.pool).await?.into_iter().map(|r| (r.session_id, token_weight(r.input, 0, r.cache_read, r.output))).collect();
+    let weights = session_weights(state).await?;
     let topic_of_session: HashMap<&String, i64> = by_topic.iter().map(|(t, s)| (s, *t)).collect();
     let mut by_start: HashMap<i64, HashMap<String, Value>> = HashMap::new();
     for start in &starts {
@@ -332,7 +359,7 @@ pub async fn stats(state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAcco
         let mut info = HashMap::new();
         for chunk in session_ids.chunks(200) {
             let path = format!("/api/agent/usage/sessions?ids={}&from={start}", chunk.join(","));
-            let body = state.aether.get(&path).await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))?;
+            let body = api.get(&path).await.map_err(|e| ServiceError::Internal(format!("aether: {e}")))?;
             for s in body.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default() {
                 if let Some(id) = s.get("sessionId").and_then(Value::as_str) {
                     info.insert(id.to_string(), s.clone());
@@ -351,8 +378,7 @@ pub async fn stats(state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAcco
             }
             let Some((points, models)) = account_share(s, &label) else { continue };
             let Some(topic) = topic_of_session.get(id).and_then(|t| topics.get(t)) else { continue };
-            let (real_w, cw_w) = real.get(id).copied().unwrap_or((0.0, 0.0));
-            let warm_w = warm.get(id).copied().unwrap_or(0.0);
+            let (real_w, cw_w, warm_w) = weights.get(id).map(|w| (w.real, w.cache_write, w.warm)).unwrap_or((0.0, 0.0, 0.0));
             let total_w = real_w + warm_w;
             let row = rows.entry(topic.clone()).or_insert(StatsTopicRow { name: topic.clone(), points: 0.0, models: [0.0; 3], warm_points: 0.0, cache_write_points: 0.0 });
             row.points += points;
@@ -369,7 +395,7 @@ pub async fn stats(state: &AppState, now_ms: f64) -> ServiceResult<Vec<StatsAcco
         let week = f(a, "/runningWindow/usedPct");
         let nier: f64 = topics_out.iter().map(|t| t.points).sum();
         let outside = (week - nier).max(0.0);
-        let totals = state.aether.get(&format!("/api/agent/usage/totals?account={}&from={start}", label.replace(' ', "%20"))).await.ok();
+        let totals = api.get(&format!("/api/agent/usage/totals?account={}&from={start}", label.replace(' ', "%20"))).await.ok();
         let not_aether = totals.as_ref().and_then(|t| t.get("accounts")?.as_array()?.iter().find(|x| x.get("account").and_then(Value::as_str) == Some(label.as_str())).cloned()).map(|x| f(&x, "/outsideAether/points")).unwrap_or(0.0);
         out.push(StatsAccount {
             key: label.to_lowercase().replace(' ', "-"),

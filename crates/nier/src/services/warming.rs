@@ -89,7 +89,7 @@ pub fn apply_cache_view(s: &crate::services::workers::Status, meta: &mut crate::
     meta.warm_until = warm_until;
 }
 
-pub const AETHER_LIMITS_EVERY_MS: i64 = 120_000;
+pub const LIMITS_EVERY_MS: i64 = 120_000;
 
 pub fn limits_from_statusline(body: &Value, now_ms: i64) -> Option<Value> {
     let pool = body.get("pool")?;
@@ -102,29 +102,32 @@ pub fn limits_from_statusline(body: &Value, now_ms: i64) -> Option<Value> {
 }
 
 pub async fn refresh_limits(state: &AppState, now_ms: i64) {
-    let fresh = state.accounts.limits.lock().unwrap().as_ref().is_some_and(|(at, _)| now_ms - at < AETHER_LIMITS_EVERY_MS);
+    let source = state.usage.clone();
+    if source.name() == "none" {
+        return;
+    }
+    let fresh = state.accounts.limits.lock().unwrap().as_ref().is_some_and(|(at, _)| now_ms - at < LIMITS_EVERY_MS);
     if fresh {
         return;
     }
-    let answer = state.aether.get("/api/statusline").await;
-    match answer.as_ref().ok().and_then(|body| limits_from_statusline(body, now_ms)) {
-        Some(doc) => *state.accounts.limits.lock().unwrap() = Some((now_ms, doc)),
-        None => {
+    match source.limits(now_ms).await {
+        Ok(limits) => *state.accounts.limits.lock().unwrap() = Some((now_ms, limits)),
+        Err(why) => {
             let lost = state.accounts.limits.lock().unwrap().as_ref().is_none_or(|(at, _)| now_ms - at > LIMITS_MAX_AGE_SECS * 1000);
             if lost {
-                let why = answer.err().unwrap_or_else(|| "no pool limits in the answer".into());
-                crate::services::bugs::report(state, crate::services::bugs::BugKind::LimitsUnavailable, None, &format!("aether /api/statusline gave no limits ({why}): the warming guard falls back to the rate-limits file")).await;
+                let then = if source.limits_file_fallback() { "the warming guard falls back to the rate-limits file" } else { "no warm-up until they come back" };
+                crate::services::bugs::report(state, crate::services::bugs::BugKind::LimitsUnavailable, None, &format!("{} gave no usage limits ({why}): {then}", source.name())).await;
             }
         }
     }
 }
 
 pub fn guards_ok(state: &AppState, now_ms: i64) -> bool {
-    let from_aether = state.accounts.limits.lock().unwrap().clone().filter(|(at, _)| now_ms - at <= LIMITS_MAX_AGE_SECS * 1000);
-    if let Some((_, doc)) = from_aether {
-        return guards_allow(&doc.to_string(), now_ms / 1000);
+    let fresh = state.accounts.limits.lock().unwrap().clone().filter(|(at, _)| now_ms - at <= LIMITS_MAX_AGE_SECS * 1000);
+    if let Some((_, limits)) = fresh {
+        return limits.refuse.is_none();
     }
-    std::fs::read_to_string(&state.config.rate_limits_path).is_ok_and(|t| guards_allow(&t, now_ms / 1000))
+    state.usage.limits_file_fallback() && std::fs::read_to_string(&state.config.rate_limits_path).is_ok_and(|t| guards_allow(&t, now_ms / 1000))
 }
 
 pub async fn request_warm(dir: &Path, session: &str, id: i64, wait: Duration) -> Result<Value, String> {

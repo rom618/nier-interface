@@ -39,8 +39,7 @@ pub struct Config {
     pub polkit_agent: Option<bool>,
     pub warm_dir: PathBuf,
     pub rate_limits_path: PathBuf,
-    pub aether_url: String,
-    pub aether_key_path: PathBuf,
+    pub usage: UsageConfig,
     pub warm_wait_secs: u64,
     pub side_timeout_ms: u64,
     pub sort_model: String,
@@ -56,6 +55,21 @@ pub struct Config {
     pub mirror_config_path: PathBuf,
     pub mirror_state_path: PathBuf,
     pub mirror_tmp_dir: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum UsageConfig {
+    None,
+    Aether { url: String, key_path: PathBuf },
+}
+
+pub fn parse_usage(kind: Option<&str>, var: impl Fn(&str) -> Option<String>, home: &std::path::Path) -> Result<UsageConfig, String> {
+    let required = |name: &str| var(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).ok_or_else(|| format!("{name} is required with NIER_USAGE={}", kind.unwrap_or("")));
+    match kind.map(str::trim).filter(|k| !k.is_empty()) {
+        None => Ok(UsageConfig::None),
+        Some("aether") => Ok(UsageConfig::Aether { url: required("NIER_AETHER_URL")?, key_path: var("NIER_AETHER_KEY").map(PathBuf::from).unwrap_or_else(|| home.join(".config/aether/key")) }),
+        Some(other) => Err(format!("`{other}` is not a usage source: aether, or unset for none")),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,8 +184,7 @@ impl Config {
             }),
             warm_dir: env_path("NIER_WARM_DIR", || runtime.join("cache-keepalive-fork")),
             rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
-            aether_url: std::env::var("NIER_AETHER_URL").unwrap_or_else(|_| "https://aether.wuling.dev".into()),
-            aether_key_path: env_path("NIER_AETHER_KEY", || home.join(".config/aether/key")),
+            usage: parse_usage(std::env::var("NIER_USAGE").ok().as_deref(), |name| std::env::var(name).ok(), &home).unwrap_or_else(|e| panic!("NIER_USAGE: {e}")),
             warm_wait_secs: 90,
             side_timeout_ms: 120_000,
             hold_engines: std::env::var("NIER_HOLD_ENGINES").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
@@ -218,7 +231,7 @@ impl Config {
         c.todo_owner = "rom".into();
         c.warm_dir = dir.join("warm");
         c.rate_limits_path = dir.join("rate-limits.json");
-        c.aether_key_path = dir.join("aether-key");
+        c.usage = UsageConfig::Aether { url: "http://aether.invalid".into(), key_path: dir.join("aether-key") };
         c.warm_wait_secs = 3;
         c.gate_secret = None;
         c.gate_secret_file = dir.join("gate-secret");
@@ -246,6 +259,19 @@ mod tests {
         assert_eq!(gate_secret(Some(" from-env \n".into()), &file).as_deref(), Some("from-env"));
         assert_eq!(gate_secret(Some("  ".into()), &file).as_deref(), Some("from-file"));
         assert_eq!(gate_secret(Some(String::new()), &dir.path().join("none")), None);
+    }
+
+    #[test]
+    fn usage_source_is_chosen_by_nier_usage_with_no_default_url() {
+        let home = std::path::Path::new("/h");
+        let env = |pairs: &'static [(&'static str, &'static str)]| move |name: &str| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string());
+        assert_eq!(parse_usage(None, env(&[("NIER_AETHER_URL", "https://a")]), home), Ok(UsageConfig::None));
+        assert_eq!(parse_usage(Some(" "), env(&[]), home), Ok(UsageConfig::None));
+        assert_eq!(parse_usage(Some("aether"), env(&[("NIER_AETHER_URL", "https://a")]), home), Ok(UsageConfig::Aether { url: "https://a".into(), key_path: "/h/.config/aether/key".into() }));
+        assert_eq!(parse_usage(Some("aether"), env(&[("NIER_AETHER_URL", "https://a"), ("NIER_AETHER_KEY", "/k")]), home), Ok(UsageConfig::Aether { url: "https://a".into(), key_path: "/k".into() }));
+        assert!(parse_usage(Some("aether"), env(&[]), home).unwrap_err().contains("NIER_AETHER_URL"));
+        assert!(parse_usage(Some("aether"), env(&[("NIER_AETHER_URL", "  ")]), home).is_err());
+        assert!(parse_usage(Some("claude"), env(&[]), home).is_err());
     }
 
     #[test]

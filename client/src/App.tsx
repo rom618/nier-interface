@@ -60,7 +60,7 @@ export function App() {
 
   return (
     <div className="app">
-      <UsageStrip usage={usage} />
+      <UsageStrip usage={usage.model === "accounts" ? usage.accounts : []} />
       <Header />
       {!live && (
         <div className="sysline" role="status" id="offline">

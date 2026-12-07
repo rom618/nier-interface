@@ -1477,9 +1477,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     applyProposal(p);
     return json(res, 200, p);
   }
-  if (path === "/api/usage") return json(res, 200, db.usage);
+  if (path === "/api/usage") return json(res, 200, { model: "accounts", accounts: db.usage });
   if (path === "/api/accounts/threads") return json(res, 200, []);
-  if (path === "/api/stats") return json(res, 200, db.stats);
+  if (path === "/api/stats") return json(res, 200, { model: "accounts", accounts: db.stats });
   if (path === "/api/search") {
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const hits = Object.values(db.events).flat().filter((e) => e.kind === "user_text" && String((e.body as { text: string }).text).toLowerCase().includes(q)).map((e) => ({ thread_id: e.thread_id, seq: e.seq, snippet: (e.body as { text: string }).text }));

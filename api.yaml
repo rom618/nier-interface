@@ -21,7 +21,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/ThreadAccount'
         '500':
-          description: aether not reachable
+          description: the usage source is not reachable
   /api/agent:
     get:
       tags:
@@ -1506,11 +1506,9 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/StatsAccount'
+                $ref: '#/components/schemas/StatsView'
         '500':
-          description: aether not reachable
+          description: the usage source is not reachable
   /api/stream:
     get:
       tags:
@@ -2696,11 +2694,9 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/UsageAccount'
+                $ref: '#/components/schemas/UsageView'
         '500':
-          description: aether not reachable
+          description: the usage source is not reachable
   /api/workers:
     get:
       tags:
@@ -4818,6 +4814,29 @@ components:
         warm_points:
           type: number
           format: double
+    StatsView:
+      oneOf:
+      - type: object
+        required:
+        - model
+        properties:
+          model:
+            type: string
+            enum:
+            - none
+      - type: object
+        required:
+        - accounts
+        - model
+        properties:
+          accounts:
+            type: array
+            items:
+              $ref: '#/components/schemas/StatsAccount'
+          model:
+            type: string
+            enum:
+            - accounts
     Step:
       type: object
       properties:
@@ -5451,6 +5470,29 @@ components:
           format: double
         r:
           type: string
+    UsageView:
+      oneOf:
+      - type: object
+        required:
+        - model
+        properties:
+          model:
+            type: string
+            enum:
+            - none
+      - type: object
+        required:
+        - accounts
+        - model
+        properties:
+          accounts:
+            type: array
+            items:
+              $ref: '#/components/schemas/UsageAccount'
+          model:
+            type: string
+            enum:
+            - accounts
     WarmupRow:
       type: object
       required:

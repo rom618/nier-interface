@@ -45,14 +45,14 @@ import type {
   SendMessageOut,
   SlotsView,
   TaskLine,
-  StatsAccount,
+  StatsView,
   SubAgent,
   SubAgentStep,
   Thread,
   ThreadRow,
   Topic,
   TopicView,
-  UsageAccount,
+  UsageView,
   WorkerSnapshot,
 } from "./types";
 
@@ -279,9 +279,9 @@ export const putSlots = (slots: (number | null)[]) => request<SlotsView>("PUT", 
 export const pinSlot = (index: number, pinned: boolean) => request<SlotsView>("POST", `/api/slots/${index + 1}/pin`, { pinned });
 
 export const getThreadAccounts = () => request<{ thread_id: number; account?: string | null; last_at?: number | null; next?: string | null; reason?: string | null; sticky_until?: number | null }[]>("GET", "/api/accounts/threads");
-export const getUsage = () => request<UsageAccount[]>("GET", "/api/usage");
+export const getUsage = () => request<UsageView>("GET", "/api/usage");
 
-export const getStats = () => request<StatsAccount[]>("GET", "/api/stats");
+export const getStats = () => request<StatsView>("GET", "/api/stats");
 
 export const getWorkers = () => request<Record<number, WorkerSnapshot>>("GET", "/api/workers");
 

@@ -507,6 +507,7 @@ export interface UsageAccount {
   name: string;
   rows: UsageRow[];
 }
+export type UsageView = { model: "none" } | { model: "accounts"; accounts: UsageAccount[] };
 
 export interface TaskLine {
   id: string;
@@ -537,6 +538,7 @@ export interface StatsAccount {
   month_end_ms: number;
   topics: StatsTopicRow[];
 }
+export type StatsView = { model: "none" } | { model: "accounts"; accounts: StatsAccount[] };
 
 export type FolderDir = "in" | "out" | "pending" | "work" | "scratch-out" | "outputs";
 
