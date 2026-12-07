@@ -3,6 +3,7 @@ use crate::db::items::ItemRow;
 use crate::db::topics as tq;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::agent;
+use crate::services::split::{self, SplitPart};
 use crate::services::topic_change::{self, Change};
 use crate::services::topics::{self, InfoPatch, TopicKind};
 use serde::{Deserialize, Serialize};
@@ -52,21 +53,16 @@ fn kind_of(data: &Value) -> ServiceResult<TopicKind> {
     }
 }
 
-struct Part {
-    name: String,
-    goal: Option<String>,
-}
-
-fn parts_of(data: &Value) -> ServiceResult<Vec<Part>> {
+fn parts_of(data: &Value) -> ServiceResult<Vec<SplitPart>> {
     let list = data.get("parts").and_then(Value::as_array).ok_or_else(|| ServiceError::BadRequest("the proposal has no parts".into()))?;
     let mut out = Vec::new();
     for p in list {
-        let (name, goal) = match p {
-            Value::String(s) => (s.clone(), None),
-            Value::Object(_) => (text(p, "name").unwrap_or("").to_string(), text(p, "goal").map(str::to_string)),
-            _ => (String::new(), None),
+        let part = match p {
+            Value::String(s) => SplitPart { name: s.clone(), goal: None, threads: Vec::new(), range: None },
+            Value::Object(_) => serde_json::from_value(p.clone()).map_err(|e| ServiceError::BadRequest(format!("a split part is {{name, goal?, threads?, range?}}: {e}")))?,
+            _ => SplitPart { name: String::new(), goal: None, threads: Vec::new(), range: None },
         };
-        out.push(Part { name: topics::valid_name(&name)?, goal });
+        out.push(SplitPart { name: topics::valid_name(&part.name)?, goal: part.goal.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()), ..part });
     }
     if out.is_empty() {
         return Err(ServiceError::BadRequest("the proposal has no parts".into()));
@@ -117,21 +113,10 @@ pub async fn apply(state: &AppState, item: &ItemRow, dry_run: bool) -> ServiceRe
         }
         "propose-split" => {
             let parts = parts_of(&data)?;
-            for p in &parts {
-                name_free(state, &p.name).await?;
-            }
-            let names = parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ");
-            if dry_run {
-                return Ok(ApplyOut { summary: format!("creates {} topics: {names}", parts.len()), name: Some(parts[0].name.clone()), ..Default::default() });
-            }
-            let mut created = Vec::new();
-            let mut first_thread = None;
-            for p in &parts {
-                let (topic_id, thread_id) = make_topic(state, &p.name, TopicKind::Task, p.goal.as_deref()).await?;
-                created.push(topic_id);
-                first_thread.get_or_insert(thread_id);
-            }
-            Ok(ApplyOut { summary: format!("created the topics {names}"), name: Some(parts[0].name.clone()), topic_id: created.first().copied(), thread_id: first_thread, created: true, created_ids: created, applied_id: None })
+            let first = parts[0].name.clone();
+            let out = split::apply(state, source.id, parts, ACTOR, None, dry_run).await?;
+            let made = out.topics.first();
+            Ok(ApplyOut { summary: out.summary, name: Some(first), topic_id: made.map(|t| t.topic_id), thread_id: made.map(|t| t.thread_id), created: !dry_run, created_ids: out.topics.iter().map(|t| t.topic_id).collect(), applied_id: out.id })
         }
         "propose-thread" => {
             let title = topics::valid_name(text(&data, "title").unwrap_or(""))?;

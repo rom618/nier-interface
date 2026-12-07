@@ -730,6 +730,11 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .msg.find-cur{outline:2px solid var(--attn);outline-offset:2px;border-radius:var(--radius-s)}
 .prev{margin:var(--space-1) 0 0;padding:var(--space-2) var(--space-3);background:var(--surface-2);border-radius:var(--radius-s);font-size:var(--text-s);color:var(--text-muted)}
 .mvplan{margin:0 0 var(--space-3);padding-left:var(--space-5);font-size:var(--text-s);color:var(--text-muted)}
+.spf{display:flex;flex-direction:column;gap:var(--space-1);font-size:var(--text-s);color:var(--text-muted)}
+.spf input{min-height:var(--tap);padding:0 var(--space-3);border:1px solid var(--border);border-radius:var(--radius-s);background:var(--surface);color:var(--text);font:inherit;font-size:var(--text-m)}
+.spc{display:flex;align-items:flex-start;gap:var(--space-2);font-size:var(--text-s);line-height:1.4}
+.spc input{margin-top:3px}
+.spl{font-size:var(--text-s);color:var(--text-muted);margin-top:var(--space-2)}
 .chatbtn[aria-pressed="true"]{color:var(--accent)}
 .routecards{display:flex;flex-direction:column;gap:var(--space-3)}
 .routecard{align-self:flex-start;max-width:min(560px,100%);display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3) var(--space-4);background:var(--surface-2);border-radius:var(--radius-m)}
@@ -855,6 +860,6 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .imgchip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:999px;padding:0 var(--space-2);margin:0 2px;font:inherit;font-size:var(--text-s);line-height:1.6;cursor:zoom-in;vertical-align:baseline}
 .imgchip:hover{border-color:var(--text-muted)}
 
-body.ro :is([data-act=resume-full],[data-act=route-similar],[data-act=route-edit],[data-act=route-elsewhere],[data-act=use-similar],#done,#more,#modeBtn,#metaChip,#sortBtn,#swSort,.sx,.swpin,#fileDrop,.fconf,#readerRefresh,[data-act=interrupt],[data-act=sendtopic],[data-act=triage],[data-act=obsend],[data-act=obreview],.goall,.outbox,.obx,.ra,.rx .acts,.rx .dnote,.rr .lnk,.practs,[data-pr=send],.opt.chat,.pfin,.pcom){display:none}
+body.ro :is([data-act=resume-full],#splitTopic,[data-act=route-similar],[data-act=route-edit],[data-act=route-elsewhere],[data-act=use-similar],#done,#more,#modeBtn,#metaChip,#sortBtn,#swSort,.sx,.swpin,#fileDrop,.fconf,#readerRefresh,[data-act=interrupt],[data-act=sendtopic],[data-act=triage],[data-act=obsend],[data-act=obreview],.goall,.outbox,.obx,.ra,.rx .acts,.rx .dnote,.rr .lnk,.practs,[data-pr=send],.opt.chat,.pfin,.pcom){display:none}
 body.ro .prompt .opt{pointer-events:none;opacity:0.7}
 .composer.ro{padding-top:var(--space-2)}

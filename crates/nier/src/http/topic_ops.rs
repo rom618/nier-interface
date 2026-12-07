@@ -1,6 +1,7 @@
 use crate::AppState;
 use crate::error::ServiceResult;
 use crate::services::topic_change::ChangeOut;
+use crate::services::split::{SplitOut, SplitPart};
 use crate::services::topic_ops::{self, ModelOut};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -44,6 +45,18 @@ pub struct MoveThreadIn {
 #[utoipa::path(post, path = "/api/threads/{id}/move", params(("id" = i64, Path)), request_body = MoveThreadIn, responses((status = 200, body = ChangeOut, description = "dry_run defaults to true; apply with dry_run false, undo through POST /api/sort/applied/{id}/undo"), (status = 404), (status = 409, description = "the thread works or waits for an answer, is the only thread of its topic (move the topic instead, merge), or is already there")))]
 pub async fn move_thread(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<MoveThreadIn>) -> ServiceResult<Json<ChangeOut>> {
     Ok(Json(topic_ops::move_thread(&state, id, body.topic_id, "rom", body.dry_run).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct SplitIn {
+    pub parts: Vec<SplitPart>,
+    #[serde(default = "yes")]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/api/topics/{id}/split", params(("id" = i64, Path)), request_body = SplitIn, responses((status = 200, body = SplitOut, description = "dry_run defaults to true; each part makes a task topic and takes whole threads and at most one message range of another thread as its new thread; a topic left with no thread is archived; undo through POST /api/sort/applied/{id}/undo"), (status = 400, description = "bad name, unknown thread, a thread in two parts, a range that is not a span of its thread, or Chat losing its conversation"), (status = 404), (status = 409, description = "a name is taken, the topic is archived, or a thread works or waits for an answer")))]
+pub async fn split(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<SplitIn>) -> ServiceResult<Json<SplitOut>> {
+    Ok(Json(crate::services::split::apply(&state, id, body.parts, "rom", None, body.dry_run).await?))
 }
 
 #[derive(Deserialize, IntoParams)]

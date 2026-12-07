@@ -295,6 +295,27 @@ export interface ChangeOut {
   hint?: string | null;
 }
 
+export interface SplitRangeIn {
+  thread_id: number;
+  from_event: number;
+  to_event?: number;
+}
+
+export interface SplitPartIn {
+  name: string;
+  goal?: string;
+  threads?: number[];
+  range?: SplitRangeIn;
+}
+
+export interface SplitOut {
+  id?: number | null;
+  dry_run: boolean;
+  summary: string;
+  plan: string[];
+  topics: { topic_id: number; name: string; thread_id: number }[];
+}
+
 export interface ChatOut {
   topic_id: number;
   thread_id: number;

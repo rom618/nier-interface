@@ -3,6 +3,7 @@ import { type Block, type ToolLine } from "../logic/events";
 import { editFailed, resumeFullContext, retrySend } from "../store/actions";
 import { useCaps } from "../store/selectors";
 import { canResume, lastSwapKey, resumeLabel, swapLine } from "../logic/engines";
+import { eventIdOfKey } from "../logic/split";
 import { LinkBtn } from "./Primitives";
 import { set, useStore } from "../store/store";
 import { Md } from "./Md";
@@ -127,6 +128,7 @@ export function Blocks({
   }
   const menus = threadId !== undefined;
   const lastSwap = lastSwapKey(blocks);
+  const splitAt = (event: number | null) => (event !== null && topic !== null && threadId !== undefined ? { topic, thread: threadId, event } : null);
   const topic = useStore((s) => (s.current === null ? null : (findThread(s.topics, s.current)?.topic.id ?? null)));
   const folder = useStore((s) => (s.current === null ? null : (findThread(s.topics, s.current)?.topic.folder ?? null)));
   const [sel, setSel] = useState<string | null>(null);
@@ -149,7 +151,7 @@ export function Blocks({
             return (
               <div className={`msg user${selCls(b.key)}`} key={b.key} data-seq={b.seq} onClick={menus ? pick(b.key) : undefined}>
                 <div className="urow">
-                  {menus && <MsgMenu text={b.text} user={!b.shell} rewindId={b.id > 0 && !b.shell && b.delivery !== "failed" ? b.id : null} />}
+                  {menus && <MsgMenu text={b.text} user={!b.shell} rewindId={b.id > 0 && !b.shell && b.delivery !== "failed" ? b.id : null} split={splitAt(b.id > 0 ? b.id : null)} />}
                   <div className={`bubble${b.shell ? " sh" : ""}`}>
                     {b.shell
                       ? `! ${b.text}`
@@ -198,6 +200,7 @@ export function Blocks({
                     text={b.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n")}
                     user={false}
                     rewindId={nextUser[bi]}
+                    split={splitAt(eventIdOfKey(b.key))}
                   />
                 )}
                 {b.parts.map((p, i) =>

@@ -1,6 +1,6 @@
 import { setEngine } from "../api/client";
 import { flat } from "../logic/threads";
-import { openThread, openTopicInfo, setRail, showSide, startMove, toggleArchive, togglePause, toggleDone } from "../store/actions";
+import { openThread, openTopicInfo, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone } from "../store/actions";
 import { isChatTopic } from "../logic/topics";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
 import { openDocPage } from "../store/reader";
@@ -170,6 +170,16 @@ export function ChatHead() {
                   }}
                 >
                   Move to topic
+                </button>
+                <button
+                  id="splitTopic"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    startSplit(topic.id);
+                  }}
+                >
+                  Split topic...
                 </button>
                 <button
                   id="pause"

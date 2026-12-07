@@ -2490,6 +2490,36 @@ paths:
               schema:
                 $ref: '#/components/schemas/RemovedOut'
         '404': {}
+  /api/topics/{id}/split:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: split
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SplitIn'
+        required: true
+      responses:
+        '200':
+          description: dry_run defaults to true; each part makes a task topic and takes whole threads and at most one message range of another thread as its new thread; a topic left with no thread is archived; undo through POST /api/sort/applied/{id}/undo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SplitOut'
+        '400':
+          description: bad name, unknown thread, a thread in two parts, a range that is not a span of its thread, or Chat losing its conversation
+        '404': {}
+        '409':
+          description: a name is taken, the topic is archived, or a thread works or waits for an answer
   /api/topics/{id}/unarchive:
     post:
       tags:
@@ -4544,6 +4574,94 @@ components:
         file:
           type: string
         line:
+          type: integer
+          format: int64
+    SplitIn:
+      type: object
+      required:
+      - parts
+      properties:
+        dry_run:
+          type: boolean
+        parts:
+          type: array
+          items:
+            $ref: '#/components/schemas/SplitPart'
+    SplitOut:
+      type: object
+      required:
+      - dry_run
+      - summary
+      - plan
+      - topics
+      properties:
+        dry_run:
+          type: boolean
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        plan:
+          type: array
+          items:
+            type: string
+        summary:
+          type: string
+        topics:
+          type: array
+          items:
+            $ref: '#/components/schemas/SplitTopic'
+    SplitPart:
+      type: object
+      required:
+      - name
+      properties:
+        goal:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+        range:
+          oneOf:
+          - $ref: '#/components/schemas/SplitRange'
+          - type: 'null'
+        threads:
+          type: array
+          items:
+            type: integer
+            format: int64
+    SplitRange:
+      type: object
+      required:
+      - thread_id
+      - from_event
+      properties:
+        from_event:
+          type: integer
+          format: int64
+        thread_id:
+          type: integer
+          format: int64
+        to_event:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    SplitTopic:
+      type: object
+      required:
+      - topic_id
+      - name
+      - thread_id
+      properties:
+        name:
+          type: string
+        thread_id:
+          type: integer
+          format: int64
+        topic_id:
           type: integer
           format: int64
     StatsAccount:

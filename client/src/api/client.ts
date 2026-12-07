@@ -4,6 +4,8 @@ import { isRunTopic } from "../logic/topics";
 import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
 import type {
   EngineView,
+  SplitOut,
+  SplitPartIn,
   CommandOut,
   ModelOut,
   RewindOut,
@@ -256,6 +258,9 @@ export const readerLog = (repo: string) => request<ReaderCommit[]>("GET", `/api/
 export const readerRefresh = (repo: string) => request<ReaderRefresh>("POST", `/api/reader/${encodeURIComponent(repo)}/refresh`);
 
 export const previewItem = (id: number) => request<ItemPreview>("GET", `/api/items/${id}/preview`);
+
+export const splitTopic = (topic: number, parts: SplitPartIn[], dry_run: boolean) =>
+  request<SplitOut>("POST", `/api/topics/${topic}/split`, { parts, dry_run });
 
 export const moveThread = (thread: number, topic_id: number, dry_run: boolean) =>
   request<ChangeOut>("POST", `/api/threads/${thread}/move`, { topic_id, dry_run });

@@ -129,6 +129,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   other topics only (no pin, no Sort) and a pick calls `POST /api/threads/{id}/move {topic_id, dry_run:
   true}`; `MoveSheet` shows the summary and plan, Apply repeats it with `dry_run` false, reloads the topics
   and toasts "Moved to <topic>" with Undo, which opens Sort on the Applied tab (`store.sortTab`).
+- Split: ChatHead More "Split topic..." (not for Chat) and the message menu "Split from here..." (`MsgMenu` `split`, the event id of a user block or of an agent block's first event, `eventIdOfKey`) call `startSplit`, which opens `SplitSheet` (name, goal, the range checkbox "From <first line> to the end of <thread>", the other threads as checkboxes; `logic/split.ts` builds one part). Preview runs `POST /api/topics/{id}/split` with `dry_run` true and shows summary and plan; Split repeats it, reloads, opens the new topic's thread and toasts "Split into <name>" with Undo (Sort, Applied). Fake server: a one-part split of whole threads.
 - Chat (WP12): `kind: "chat"` is a normal topic the backend makes once (`GET /api/chat` returns
   `{topic_id, thread_id}`); the client keeps it in `store.topics` so the thread opens like any other, but
   `listedTopics` hides it from the Switcher, `SlotBar` counts and the start pick. The Chat button left of

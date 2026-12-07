@@ -4,6 +4,8 @@ import * as api from "../api/client";
 import { adaptEvent } from "../api/adapt";
 import { openStream } from "../api/stream";
 import type {
+  SplitOut,
+  SplitPartIn,
   ConversationEvent,
   Delivery,
   InfoPatch,
@@ -57,7 +59,7 @@ import { isChatTopic, listedTopics } from "../logic/topics";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
 import { blockersOf, currentCaps, currentThread, currentTopicId } from "./selectors";
 import { type Me, meChanged } from "../logic/readonly";
-import { type Modal, type SideTab, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "./store";
+import { type Modal, type SideTab, type SplitSheet, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "./store";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 let localId = -1;
@@ -1162,6 +1164,28 @@ export async function applyMove(): Promise<boolean> {
   await openThread(mv.thread);
   toast(`Moved to ${mv.topicName}`, { label: "Undo", run: showApplied });
   return true;
+}
+
+export function startSplit(topic: number, range: SplitSheet["range"] = null) {
+  set({ split: { topic, range }, modal: "split" });
+}
+
+export async function runSplit(parts: SplitPartIn[], dryRun: boolean): Promise<SplitOut | null> {
+  const sp = getState().split;
+  if (!sp) return null;
+  try {
+    const out = await api.splitTopic(sp.topic, parts, dryRun);
+    if (dryRun) return out;
+    set({ split: null, modal: null });
+    await refresh();
+    const first = out.topics[0];
+    if (first) await openThread(first.thread_id);
+    toast(`Split into ${out.topics.map((t) => t.name).join(", ")}`, { label: "Undo", run: showApplied });
+    return out;
+  } catch (e) {
+    toast(`${dryRun ? "Cannot split" : "Could not split"}: ${fail(e)}`);
+    return null;
+  }
 }
 
 export function loadPreview(id: number) {

@@ -7,6 +7,7 @@ import { Help } from "./components/Help";
 import { SlotBar } from "./components/SlotBar";
 import { MetaMenu } from "./components/MetaMenu";
 import { MoveSheet } from "./components/MoveSheet";
+import { SplitSheet } from "./components/SplitSheet";
 import { Settings } from "./components/Settings";
 import { Lightbox } from "./components/Images";
 import { Reader } from "./components/Reader";
@@ -84,6 +85,7 @@ export function App() {
       {modal === "info" && <TopicInfo />}
       {modal === "meta" && <MetaMenu />}
       {modal === "move" && <MoveSheet />}
+      {modal === "split" && <SplitSheet />}
       {modal === "perms" && <PermPanel />}
       {modal === "side" && <SideAnswer />}
       <div className={`toast${toast ? " show" : ""}`} id="toast" role="status">
