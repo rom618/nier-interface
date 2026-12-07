@@ -36,6 +36,18 @@ fn write_atomic(path: &Path, doc: &Value) -> ServiceResult<()> {
     std::fs::rename(&tmp, path).map_err(io)
 }
 
+pub fn backup(path: &Path, now: i64) -> ServiceResult<std::path::PathBuf> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let copy = path.with_file_name(format!("{name}.before-nier-{now}"));
+    let io = |e: std::io::Error| ServiceError::Internal(format!("backup {}: {e}", copy.display()));
+    let mut src = std::fs::File::open(path).map_err(io)?;
+    let mut dst = std::fs::OpenOptions::new().write(true).create_new(true).open(&copy).map_err(io)?;
+    dst.set_permissions(src.metadata().map_err(io)?.permissions()).map_err(io)?;
+    std::io::copy(&mut src, &mut dst).map_err(io)?;
+    dst.sync_all().map_err(io)?;
+    Ok(copy)
+}
+
 pub enum Outcome {
     Already,
     WouldAdd,
@@ -85,5 +97,18 @@ mod tests {
         assert!(matches!(ensure(&p, "/t", false, Duration::ZERO).unwrap(), Outcome::Added));
         assert!(matches!(ensure(&p, "/t", false, Duration::ZERO).unwrap(), Outcome::Already));
         assert!(ensure(&d.path().join("missing.json"), "/t", false, Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn backup_copies_the_file_and_never_overwrites() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join(".claude.json");
+        std::fs::write(&p, r#"{"a":1}"#).unwrap();
+        let copy = backup(&p, 42).unwrap();
+        assert_eq!(copy, d.path().join(".claude.json.before-nier-42"));
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), r#"{"a":1}"#);
+        std::fs::write(&p, r#"{"a":2}"#).unwrap();
+        assert!(backup(&p, 42).is_err());
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), r#"{"a":1}"#);
     }
 }

@@ -390,15 +390,43 @@ async fn uc_migrate_7_trust_key_is_added_and_everything_else_keeps_its_place() {
 async fn uc_migrate_7_trust_subcommand_runs_alone_and_dry_run_writes_nothing() {
     let fx = fixture().await;
     fx.claude_json(r#"{"projects":{}}"#);
-    let r = migrate::trust_only(&fx.env.state, &fx.opts(true)).unwrap();
+    let none = FakeProcs::default();
+    let r = migrate::trust_only(&fx.env.state, &none, &fx.opts(true)).unwrap();
     assert_eq!(r.lines.len(), 2);
     assert!(r.lines.iter().all(|l| l.contains("would add")));
     assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), r#"{"projects":{}}"#);
-    let r = migrate::trust_only(&fx.env.state, &fx.opts(false)).unwrap();
-    assert!(r.lines.iter().all(|l| l.starts_with("TRUST") && !l.contains("already")));
-    let r = migrate::trust_only(&fx.env.state, &fx.opts(false)).unwrap();
-    assert!(r.lines.iter().all(|l| l.contains("already")));
+    let r = migrate::trust_only(&fx.env.state, &none, &fx.opts(false)).unwrap();
+    assert!(r.ok);
+    assert!(r.lines[0].starts_with("BACKUP"), "{:?}", r.lines);
+    assert!(r.lines[1..].iter().all(|l| l.starts_with("TRUST") && !l.contains("already")));
+    let r = migrate::trust_only(&fx.env.state, &none, &fx.opts(false)).unwrap();
+    assert!(r.lines.iter().all(|l| l.contains("already")), "nothing to add, no backup: {:?}", r.lines);
     assert!(fx.legacy.join("cc").exists());
+    assert_eq!(trust_backups(&fx), vec![r#"{"projects":{}}"#.to_string()]);
+}
+
+fn trust_backups(fx: &Fx) -> Vec<String> {
+    let path = &fx.env.state.config.claude_json_path;
+    let prefix = format!("{}.before-nier-", path.file_name().unwrap().to_string_lossy());
+    std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().starts_with(&prefix)).map(|e| std::fs::read_to_string(e.path()).unwrap()).collect()
+}
+
+#[tokio::test]
+async fn uc_migrate_7_trust_is_refused_while_any_claude_process_runs() {
+    let fx = fixture().await;
+    fx.claude_json(r#"{"projects":{}}"#);
+    let elsewhere = FakeProcs { procs: vec![ProcInfo { pid: 777, comm: "claude".into(), cwd: fx.root.join("somewhere/else") }], tmux: vec![] };
+    let r = migrate::trust_only(&fx.env.state, &elsewhere, &fx.opts(false)).unwrap();
+    assert!(!r.ok);
+    assert!(r.lines.join("\n").contains("pid 777"), "{:?}", r.lines);
+    assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), r#"{"projects":{}}"#);
+    assert!(trust_backups(&fx).is_empty());
+    let r = fx.run_with(&elsewhere).await;
+    assert!(!r.ok);
+    let text = r.lines.join("\n");
+    assert!(text.contains("claude processes") && text.contains("ABORT"), "{text}");
+    assert!(fx.legacy.join("cc").exists());
+    assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), r#"{"projects":{}}"#);
 }
 
 #[tokio::test]
