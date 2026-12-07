@@ -29,9 +29,13 @@ pub fn handoff_dir(folder: &Path) -> PathBuf {
     folder.join("handoffs")
 }
 
-pub fn latest_handoff(folder: &Path) -> Option<HandoffFile> {
+pub fn thread_handoff_dir(folder: &Path, thread_id: i64) -> PathBuf {
+    handoff_dir(folder).join(thread_id.to_string())
+}
+
+pub fn latest_handoff(folder: &Path, thread_id: i64) -> Option<HandoffFile> {
     let mut best: Option<(i64, PathBuf)> = None;
-    for entry in std::fs::read_dir(handoff_dir(folder)).ok()?.filter_map(|e| e.ok()) {
+    for entry in std::fs::read_dir(thread_handoff_dir(folder, thread_id)).ok()?.filter_map(|e| e.ok()) {
         let path = entry.path();
         if !path.is_file() || path.extension().is_none_or(|e| e != "md") {
             continue;
@@ -278,10 +282,20 @@ mod tests {
     }
 
     #[test]
+    fn latest_handoff_reads_only_the_thread_own_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(thread_handoff_dir(dir.path(), 8)).unwrap();
+        std::fs::write(handoff_dir(dir.path()).join("folder-level.md"), "old layout").unwrap();
+        std::fs::write(thread_handoff_dir(dir.path(), 8).join("handoff-1.md"), "thread 8").unwrap();
+        assert!(latest_handoff(dir.path(), 7).is_none());
+        assert_eq!(latest_handoff(dir.path(), 8).unwrap().text, "thread 8");
+    }
+
+    #[test]
     fn latest_handoff_picks_newest_md() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(latest_handoff(dir.path()).is_none());
-        let hd = handoff_dir(dir.path());
+        assert!(latest_handoff(dir.path(), 3).is_none());
+        let hd = thread_handoff_dir(dir.path(), 3);
         std::fs::create_dir_all(&hd).unwrap();
         std::fs::write(hd.join("a.md"), "old").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(30));
@@ -289,6 +303,6 @@ mod tests {
         std::fs::write(hd.join("c.txt"), "ignored").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(30));
         std::fs::write(hd.join("empty.md"), "").unwrap();
-        assert_eq!(latest_handoff(dir.path()).unwrap().text, "new");
+        assert_eq!(latest_handoff(dir.path(), 3).unwrap().text, "new");
     }
 }

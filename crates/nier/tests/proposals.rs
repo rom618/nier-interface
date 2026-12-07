@@ -224,7 +224,9 @@ async fn accepting_a_move_proposal_moves_the_thread_and_carries_its_context() {
     let area_v = list.as_array().unwrap().iter().find(|t| t["id"] == area).unwrap();
     assert_eq!(area_v["threads"].as_array().unwrap().len(), 1);
     let folder = env.topic_folder("other").await;
-    assert!(std::fs::read_dir(folder.join("handoffs")).map(|d| d.count()).unwrap_or(0) >= 1, "the handoff follows the thread");
+    let own = nier::services::bootstrap::thread_handoff_dir(&folder, second);
+    assert_eq!(std::fs::read_dir(&own).map(|d| d.count()).unwrap_or(0), 1, "the thread's own handoff dir follows it");
+    assert!(!nier::services::bootstrap::thread_handoff_dir(&env.topic_folder("area").await, second).exists());
 }
 
 #[tokio::test]

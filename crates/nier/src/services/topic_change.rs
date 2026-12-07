@@ -412,22 +412,20 @@ async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
 
-fn newest_handoff(folder: &Path) -> Option<std::path::PathBuf> {
-    let dir = crate::services::bootstrap::handoff_dir(folder);
-    let mut files: Vec<_> = std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()).filter(|e| e.path().is_file()).filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
-    files.sort();
-    files.pop().map(|(_, p)| p)
-}
-
-fn carry_handoff(from: &Path, to: &Path) {
-    let Some(src) = newest_handoff(from) else { return };
-    let dir = crate::services::bootstrap::handoff_dir(to);
-    if std::fs::create_dir_all(&dir).is_err() {
+fn carry_handoff(from: &Path, to: &Path, thread_id: i64) {
+    let (src, dst) = (crate::services::bootstrap::thread_handoff_dir(from, thread_id), crate::services::bootstrap::thread_handoff_dir(to, thread_id));
+    if !src.is_dir() {
         return;
     }
-    let name = format!("handoff-{}.md", now_ms());
-    if let Err(e) = std::fs::copy(&src, dir.join(name)) {
-        tracing::warn!(error = %e, "handoff was not carried to the new topic folder");
+    let moved = std::fs::create_dir_all(&dst).and_then(|_| {
+        for entry in std::fs::read_dir(&src)? {
+            let entry = entry?;
+            std::fs::rename(entry.path(), dst.join(entry.file_name()))?;
+        }
+        std::fs::remove_dir(&src)
+    });
+    if let Err(e) = moved {
+        tracing::warn!(error = %e, "handoffs of the thread were not moved to the new topic folder");
     }
 }
 
@@ -461,7 +459,7 @@ async fn move_thread(state: &AppState, topic: &TopicRow, change: &Change, thread
     if state.workers.get(thread.id).is_some() {
         return Err(ServiceError::Conflict("the worker of that thread could not be stopped".into()));
     }
-    carry_handoff(Path::new(&topic.folder), Path::new(&to.folder));
+    carry_handoff(Path::new(&topic.folder), Path::new(&to.folder), thread.id);
     tq::move_thread(&state.pool, thread.id, to.id).await?;
     let before = Before { threads: snap, items, into_topic: Some(to.id), ..base_before(topic) };
     let after = After { summary: summary.clone(), touched: vec![topic.id, to.id], name: None, kind: None };
@@ -486,7 +484,7 @@ async fn undo_move_thread(state: &AppState, topic: &TopicRow, before: &Before, d
     }
     let to = tq::get_topic(&state.pool, to_id).await?.ok_or(ServiceError::NotFound)?;
     workers::retire_thread(state, thread.id).await;
-    carry_handoff(Path::new(&to.folder), Path::new(&topic.folder));
+    carry_handoff(Path::new(&to.folder), Path::new(&topic.folder), thread.id);
     tq::move_thread(&state.pool, thread.id, topic.id).await?;
     sq::restore_threads(&state.pool, &before.threads).await?;
     sq::restore_items(&state.pool, &before.items, topic.id).await?;

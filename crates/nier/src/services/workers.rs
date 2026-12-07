@@ -283,7 +283,7 @@ async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRow, topic: &
     let tail_after = reset.as_ref().filter(|(_, _, kind)| kind == "clear").map(|(seq, _, _)| *seq);
     let (tail, live_rows) = tail_for(state, thread.id, tail_after).await?;
     let terminal_end = events_q::latest_terminal_end(&state.pool, thread.id).await?;
-    let handoff = bootstrap::latest_handoff(folder).filter(|h| reset.as_ref().is_none_or(|(_, ts, _)| h.modified_ms >= *ts) && terminal_end.is_none_or(|t| h.modified_ms >= t));
+    let handoff = bootstrap::latest_handoff(folder, thread.id).filter(|h| reset.as_ref().is_none_or(|(_, ts, _)| h.modified_ms >= *ts) && terminal_end.is_none_or(|t| h.modified_ms >= t));
     let rewound = reset.as_ref().is_some_and(|(_, _, kind)| kind == "rewind");
     if let Some(h) = &handoff {
         let last_ts = events_q::last_visible_ts(&state.pool, thread.id).await?;
@@ -1022,15 +1022,19 @@ pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {
         Ok(Some(t)) => topics_q::get_topic(&state.pool, t.topic_id).await.ok().flatten().map(|t| std::path::PathBuf::from(t.folder)),
         _ => None,
     };
-    if let Some(folder) = folder {
-        let path = bootstrap::handoff_dir(&folder).join(format!("handoff-{}.md", now_ms()));
-        match state.engine.request_handoff(&running.handle, &path).await {
-            Ok(()) => {}
-            Err(EngineError::HandoffMissing) => {
-                bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} produced no handoff file", running.thread_id)).await;
-            }
-            Err(e) => tracing::warn!(error = %e, "handoff request failed"),
+    let written = match folder {
+        Some(folder) => {
+            let path = bootstrap::thread_handoff_dir(&folder, running.thread_id).join(format!("handoff-{}.md", now_ms()));
+            state.engine.request_handoff(&running.handle, &path).await.map_err(|e| e.to_string())
         }
+        None => Err("its topic folder was not found".to_string()),
+    };
+    if let Err(why) = written {
+        bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} kept its worker: no handoff file ({why})", running.thread_id)).await;
+        running.status.lock().unwrap().stopping = false;
+        let _ = q::set_state(&state.pool, running.worker_id, "warm").await;
+        broadcast_state(state, running.thread_id, "warm");
+        return false;
     }
     let _ = state.engine.stop(&running.handle).await;
     mark_dead(state, running).await;

@@ -90,7 +90,7 @@ async fn second_worker_for_a_thread_is_refused_and_reported() {
 async fn stale_handoff_is_reported_and_still_used() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
-    let hd = env.topic_folder("job").await.join("handoffs");
+    let hd = nier::services::bootstrap::thread_handoff_dir(&env.topic_folder("job").await, t);
     std::fs::create_dir_all(&hd).unwrap();
     let file = std::fs::File::create(hd.join("old.md")).unwrap();
     std::io::Write::write_all(&mut &file, b"OLD HANDOFF").unwrap();
@@ -109,7 +109,7 @@ async fn stale_handoff_is_reported_and_still_used() {
 async fn stale_handoff_with_all_newer_messages_in_the_tail_is_not_reported() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
-    let hd = env.topic_folder("job").await.join("handoffs");
+    let hd = nier::services::bootstrap::thread_handoff_dir(&env.topic_folder("job").await, t);
     std::fs::create_dir_all(&hd).unwrap();
     let file = std::fs::File::create(hd.join("old.md")).unwrap();
     std::io::Write::write_all(&mut &file, b"OLD HANDOFF").unwrap();

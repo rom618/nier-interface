@@ -60,7 +60,8 @@ async fn idle_swap_is_invisible_and_next_worker_gets_handoff_and_tail() {
     assert_eq!(report.swapped, 1);
     assert_eq!(env.state.workers.len(), 0);
     let folder = env.topic_folder("job").await;
-    let handoff = bootstrap::latest_handoff(&folder).expect("handoff file");
+    let handoff = bootstrap::latest_handoff(&folder, t).expect("handoff file");
+    assert!(bootstrap::thread_handoff_dir(&folder, t).is_dir(), "the handoff is written in the thread's own dir");
     assert!(handoff.text.contains("fake conversation state"));
     say(&env, t, "second question").await;
     let events = env.wait_events(t, 4).await;
@@ -92,18 +93,21 @@ async fn swap_waits_for_open_tool_call_and_pending() {
 }
 
 #[tokio::test]
-async fn swap_without_handoff_reports_bug_but_still_continues() {
+async fn swap_without_handoff_reports_bug_and_keeps_the_worker() {
     let env = common::env_with(|c| c.idle_swap_secs = 0).await;
     let t = env.new_thread("job").await;
     say(&env, t, "hi").await;
     env.wait_events(t, 2).await;
     env.engine.set_no_handoff(true);
-    workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await;
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 0);
     assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 1);
+    let running = env.state.workers.get(t).expect("the worker is kept");
+    assert!(!running.status.lock().unwrap().stopping);
+    assert!(env.engine.live_names().await.contains(&"nier-1".to_string()));
     say(&env, t, "next").await;
-    env.wait_events(t, 4).await;
-    assert_eq!(nier::db::bugs::count_of(&env.state.pool, "nier:BootstrapNoHandoff").await.unwrap(), 2);
-    assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 1);
+    let events = env.wait_events(t, 4).await;
+    assert_eq!(kinds(&events)[3], "assistant_text:echo: next");
+    assert!(!env.engine.names().contains(&"nier-2".to_string()), "no cold restart without a handoff");
 }
 
 #[tokio::test]
