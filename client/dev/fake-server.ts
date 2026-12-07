@@ -1038,6 +1038,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (!path.startsWith("/api/")) return serveStatic(req, res);
 
   if (path === "/api/me" && m === "GET") return json(res, 200, me);
+  if (path === "/api/engines" && m === "GET") {
+    const claude = ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"];
+    return json(res, 200, [{ name: "claude-code", capabilities: claude }, { name: "pi", capabilities: ["session_id"] }]);
+  }
   if (path === "/api/health" && m === "GET") return json(res, 200, { ok: true, workers: 1, db: true });
   if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics.map(topicView));
   if ((r = /^\/api\/threads\/(\d+)\/tasks$/.exec(path)) && m === "GET") {

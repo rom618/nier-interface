@@ -3,7 +3,7 @@ import type { Activity, ConversationEvent } from "../api/types";
 import { groupEvents, visibleTools, waitingKeys } from "../logic/events";
 import { fmt, tok } from "../logic/format";
 import { interrupt, openAgents } from "../store/actions";
-import { currentTopicId, useCurrentAgents } from "../store/selectors";
+import { currentTopicId, useCaps, useCurrentAgents } from "../store/selectors";
 import { useStore } from "../store/store";
 import { Blocks } from "./Blocks";
 import { History } from "./History";
@@ -74,6 +74,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
   const blocks = useMemo(() => groupEvents(events, Date.now()), [events]);
   const waiting = useMemo(() => waitingKeys(blocks, activity?.running ? activity.queued : 0), [blocks, activity?.running, activity?.queued]);
   const detail = useStore((s) => s.detail);
+  const caps = useCaps();
   const topicId = useStore(currentTopicId);
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -132,7 +133,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
         <BackgroundLine />
         <HeldList thread={thread} />
         <RouteCards topic={topicId} />
-        <TaskList thread={thread} running={!!activity?.running} />
+        {caps.has("tasks") && <TaskList thread={thread} running={!!activity?.running} />}
       </div>
       {away && (
         <button

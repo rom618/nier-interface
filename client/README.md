@@ -71,6 +71,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   (compact, clear, status, cost) go to `POST /api/threads/{id}/command` and show the note as a system
   line, everything else (skills, unknown) is sent as text. `marker` events (compact, clear, rewind) draw
   as a centered divider.
+- Engines (`logic/engines.ts`, unit tested): `GET /api/engines` at start fills `store.engines` (name to capability list); `useCaps()` / `currentCaps()` give the open topic's set. The slash menu drops commands the engine cannot run (`allowedCommands`), `runSlash` answers a typed one with a system line, Ctrl+B needs `background`, Ctrl+T and `TaskList` need `tasks`, the meta chip needs models, effort or statusline and its menu shows only the parts the engine has, the mode tag needs `permission_modes`. Swap markers (`marker` kind `swap`) draw "Restarted from a summary at HH:MM"; the latest one carries "Resume full context (~N k tokens)" when the engine has `resume` and the marker a session (`POST /api/threads/{id}/resume-full`). Fake server: `GET /api/engines` answers the contract lists.
 - Agent checklist: `GET /api/threads/{id}/tasks` on thread open and the `tasks` stream message fill
   `store.tasks`; `TaskList` draws it under the spinner (and at the end of an idle thread while a task is
   open), at most 5 rows plus "N more" (`logic/tasks.ts`). Ctrl+T toggles `store.showTasks` (no modal);

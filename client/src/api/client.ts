@@ -3,6 +3,7 @@ import { type Me, NOT_READ_ONLY, blocksWrite } from "../logic/readonly";
 import { isRunTopic } from "../logic/topics";
 import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
 import type {
+  EngineView,
   CommandOut,
   ModelOut,
   RewindOut,
@@ -218,6 +219,10 @@ export const removePermRule = (topic: number, rule: number) =>
 
 export const askSide = (thread: number, question: string) =>
   request<{ answer: string }>("POST", `/api/threads/${thread}/btw`, { question });
+
+export const getEngines = () => request<EngineView[]>("GET", "/api/engines");
+
+export const resumeFull = (thread: number) => request<{ ok: boolean }>("POST", `/api/threads/${thread}/resume-full`);
 
 export const getCommands = (thread: number) => request<CommandView[]>("GET", `/api/threads/${thread}/commands`);
 

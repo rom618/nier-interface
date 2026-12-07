@@ -265,6 +265,7 @@ details.task p{margin:0 0 var(--space-1)}
 .sysline{text-align:center;font-size:var(--text-s);color:var(--text-muted)}
 .marker{display:flex;align-items:center;gap:var(--space-3);font-size:var(--text-s);color:var(--text-muted)}
 .marker::before,.marker::after{content:"";flex:1;border-top:1px solid var(--border)}
+.marker .lnk{font-size:var(--text-s)}
 
 .composer{padding:var(--space-2) var(--space-5) max(var(--space-4),env(safe-area-inset-bottom))}
 .cbox{max-width:760px;margin:0 auto;background:var(--surface-2);border-radius:var(--radius-m);display:flex;align-items:flex-end;gap:var(--space-2);padding:var(--space-1) var(--space-2) var(--space-1) var(--space-4)}
@@ -851,6 +852,6 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .imgchip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:999px;padding:0 var(--space-2);margin:0 2px;font:inherit;font-size:var(--text-s);line-height:1.6;cursor:zoom-in;vertical-align:baseline}
 .imgchip:hover{border-color:var(--text-muted)}
 
-body.ro :is(#done,#more,#modeBtn,#metaChip,#sortBtn,#swSort,.sx,.swpin,#fileDrop,.fconf,#readerRefresh,[data-act=interrupt],[data-act=sendtopic],[data-act=triage],[data-act=obsend],[data-act=obreview],.goall,.outbox,.obx,.ra,.rx .acts,.rx .dnote,.rr .lnk,.practs,[data-pr=send],.opt.chat,.pfin,.pcom){display:none}
+body.ro :is([data-act=resume-full],#done,#more,#modeBtn,#metaChip,#sortBtn,#swSort,.sx,.swpin,#fileDrop,.fconf,#readerRefresh,[data-act=interrupt],[data-act=sendtopic],[data-act=triage],[data-act=obsend],[data-act=obreview],.goall,.outbox,.obx,.ra,.rx .acts,.rx .dnote,.rr .lnk,.practs,[data-pr=send],.opt.chat,.pfin,.pcom){display:none}
 body.ro .prompt .opt{pointer-events:none;opacity:0.7}
 .composer.ro{padding-top:var(--space-2)}

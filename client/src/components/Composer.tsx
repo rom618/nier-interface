@@ -10,7 +10,8 @@ import { menuFor } from "../logic/commands";
 import { takeBackTarget } from "../logic/queue";
 import { userMessages } from "../logic/events";
 import { cycleMode, interrupt, openAgents, reopenClosedSlot, sendComposer, sendHeldNow, setModal, takeBackHeld, toast } from "../store/actions";
-import { useCurrent, useCurrentAgents } from "../store/selectors";
+import { useCaps, useCurrent, useCurrentAgents } from "../store/selectors";
+import { allowedCommands } from "../logic/engines";
 import { getState, set, useStore } from "../store/store";
 import { IconAttach, IconSend } from "./Icon";
 import { MetaChip } from "./MetaMenu";
@@ -60,6 +61,8 @@ export function Composer() {
   const commands = useStore((s) => (s.current === null ? undefined : s.commands[s.current]));
   const detail = useStore((s) => s.detail);
   const agents = useCurrentAgents();
+  const caps = useCaps();
+  const engines = useStore((s) => s.engines);
   const heldList = useStore((s) => (s.current === null ? NO_HELD : s.held[s.current] ?? NO_HELD));
   const heldCount = heldList.length;
   const readOnly = useStore((s) => s.readOnly);
@@ -159,7 +162,7 @@ export function Composer() {
   const updateAc = (v: string, caret: number) => {
     const tok = shell ? null : slashToken(v, caret);
     if (tok && (!tok.atStart || /^\/\S*$/.test(v))) {
-      const items = menuFor(tok.query, commands ?? []).map((c) => ["/" + c.name, c.desc] as [string, string]);
+      const items = menuFor(tok.query, allowedCommands(commands ?? [], caps)).map((c) => ["/" + c.name, c.desc] as [string, string]);
       setAc(items.length ? { type: "slash", items, sel: 0, from: tok.from, mid: !tok.atStart } : null);
       return;
     }
@@ -448,7 +451,7 @@ export function Composer() {
       <Outbox />
       <Prompt />
       <div className="cmeta">
-        <span id="modeBtn" hidden={mode === "auto" || cur?.topic.engine === "pi"} role="button" tabIndex={0} onClick={cycleMode}>
+        <span id="modeBtn" hidden={mode === "auto" || !caps.has("permission_modes")} role="button" tabIndex={0} onClick={cycleMode}>
           permissions: {mode}
         </span>
         <span id="shellTag" hidden={!shell}>
@@ -457,8 +460,8 @@ export function Composer() {
         <span id="detailTag" hidden={!detail}>
           detailed transcript
         </span>
-        <span id="engineNote" hidden={cur?.topic.engine !== "pi"}>
-          pi, no permission prompts
+        <span id="engineNote" hidden={!cur || !engines[cur.topic.engine] || caps.has("permission_hold")}>
+          {cur?.topic.engine}, no permission prompts
         </span>
         <span id="stashTag" hidden={!stashed}>
           stashed

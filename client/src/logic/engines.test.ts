@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+import type { CommandView } from "../api/types";
+import { adaptEvent } from "../api/adapt";
+import { allowedCommands, canResume, capsOf, commandAllowed, enginesMap, lastSwapKey, metaShown, resumeLabel, swapLine } from "./engines";
+import { groupEvents } from "./events";
+
+const CLAUDE = ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"];
+const engines = enginesMap([{ name: "claude-code", capabilities: CLAUDE }, { name: "pi", capabilities: ["session_id"] }]);
+const cmd = (name: string): CommandView => ({ name, desc: "", kind: "nier", client: true });
+
+describe("engine capabilities", () => {
+  it("come from GET /api/engines; an unknown engine has none", () => {
+    expect(capsOf(engines, "claude-code").has("tasks")).toBe(true);
+    expect(capsOf(engines, "pi").has("tasks")).toBe(false);
+    expect(capsOf(engines, "codex").size).toBe(0);
+    expect(capsOf({}, "claude-code").size).toBe(0);
+  });
+  it("hide the commands an engine cannot run", () => {
+    const pi = capsOf(engines, "pi");
+    const list = ["btw", "compact", "tasks", "model", "effort", "context", "permissions", "agents", "help", "rewind", "clear", "deploy"].map(cmd);
+    expect(allowedCommands(list, pi).map((c) => c.name)).toEqual(["agents", "help", "rewind", "clear", "deploy"]);
+    expect(allowedCommands(list, capsOf(engines, "claude-code"))).toHaveLength(list.length);
+    expect(commandAllowed("context", new Set(["statusline"]))).toBe(true);
+    expect(commandAllowed("permissions", new Set(["permission_hold"]))).toBe(true);
+  });
+  it("show the model chip only with models, effort or a status line", () => {
+    expect(metaShown(capsOf(engines, "pi"))).toBe(false);
+    expect(metaShown(new Set(["statusline"]))).toBe(true);
+  });
+});
+
+describe("swap marker", () => {
+  const raw = (id: number, body: unknown) => adaptEvent({ id, thread_id: 1, seq: id, ts: new Date(2026, 11, 7, 9, 5).getTime(), kind: "marker", role: "system", body })!;
+  it("keeps the session and the token count and draws the time and the resume label", () => {
+    const ev = raw(3, { kind: "swap", text: "Restarted from a summary", session_id: "abc", context_tokens: 184300 });
+    const block = groupEvents([ev], 0).find((b) => b.type === "marker");
+    expect(block).toMatchObject({ kind: "swap", sessionId: "abc", tokens: 184300 });
+    expect(swapLine(ev.ts)).toBe("Restarted from a summary at 09:05");
+    expect(resumeLabel(184300)).toBe("Resume full context (~184k tokens)");
+    expect(resumeLabel(null)).toBe("Resume full context");
+  });
+  it("offers resume only on the latest swap, with a session and an engine that resumes", () => {
+    const blocks = groupEvents([raw(1, { kind: "swap", text: "", session_id: "a" }), raw(2, { kind: "compact", text: "Compacted" }), raw(3, { kind: "swap", text: "", session_id: null })], 0);
+    expect(lastSwapKey(blocks)).toBe("e3");
+    expect(canResume(capsOf(engines, "claude-code"), "a")).toBe(true);
+    expect(canResume(capsOf(engines, "claude-code"), null)).toBe(false);
+    expect(canResume(capsOf(engines, "pi"), "a")).toBe(false);
+    const compact = groupEvents([raw(4, { kind: "compact", text: "x", session_id: "s" })], 0).find((b) => b.type === "marker");
+    expect(compact).toMatchObject({ sessionId: null, tokens: null });
+  });
+});

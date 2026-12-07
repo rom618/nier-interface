@@ -4,6 +4,7 @@ import type { ConversationEvent, SubAgent } from "../api/types";
 import { findThread } from "../logic/threads";
 import { type State, useStore } from "./store";
 import { expandForms } from "../logic/promptForm";
+import { type Caps, NO_CAPS, capsOf } from "../logic/engines";
 
 export function currentThread(s: State): { thread: Thread; topic: Topic } | null {
   return s.current === null ? null : findThread(s.topics, s.current);
@@ -12,6 +13,17 @@ export function currentThread(s: State): { thread: Thread; topic: Topic } | null
 export const openItems = (s: State): Item[] => s.items.filter((i) => !i.closed);
 
 export const topicById = (s: State, id: number): Topic | undefined => s.topics.find((t) => t.id === id);
+
+export function currentCaps(s: State): Caps {
+  const cur = currentThread(s);
+  return cur ? capsOf(s.engines, cur.topic.engine) : NO_CAPS;
+}
+
+export function useCaps(): Caps {
+  const engines = useStore((s) => s.engines);
+  const engine = useCurrent()?.topic.engine;
+  return useMemo(() => capsOf(engines, engine), [engines, engine]);
+}
 
 export function currentTopicId(s: State): number | null {
   return currentThread(s)?.topic.id ?? null;

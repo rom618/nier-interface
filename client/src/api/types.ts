@@ -179,6 +179,13 @@ export interface SystemBody {
 export interface MarkerBody {
   kind: string;
   text: string;
+  session_id?: string | null;
+  context_tokens?: number | null;
+}
+
+export interface EngineView {
+  name: string;
+  capabilities: string[];
 }
 export interface ResultsBody {
   text: string;

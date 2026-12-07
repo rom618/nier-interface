@@ -103,6 +103,7 @@ export interface State {
   held: Record<number, Held[]>;
   hold: Record<number, boolean>;
   commands: Record<number, CommandView[]>;
+  engines: Record<string, string[]>;
   current: number | null;
   lastThread: Record<number, number>;
   picks: Picks;
@@ -171,6 +172,7 @@ const initial: State = {
   held: {},
   hold: {},
   commands: {},
+  engines: {},
   current: null,
   lastThread: loadLastThreads(),
   picks: {},

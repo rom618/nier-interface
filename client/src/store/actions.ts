@@ -19,6 +19,7 @@ import type {
   Topic,
 } from "../api/types";
 import { routeFor } from "../logic/commands";
+import { capsOf, commandAllowed, enginesMap } from "../logic/engines";
 import { drafts } from "../logic/drafts";
 import { appliesNote } from "../logic/meta";
 import { takeBackTarget, withHeld, withoutHeld } from "../logic/queue";
@@ -53,7 +54,7 @@ import { firstFree, moveToFree, normalize, normalizePinned, place, reopenIndex, 
 import { defaultThread, findThread, workerTurnUpdate } from "../logic/threads";
 import { isChatTopic, listedTopics } from "../logic/topics";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
-import { blockersOf, currentThread, currentTopicId } from "./selectors";
+import { blockersOf, currentCaps, currentThread, currentTopicId } from "./selectors";
 import { type Me, meChanged } from "../logic/readonly";
 import { type Modal, type SideTab, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "./store";
 
@@ -122,6 +123,14 @@ export function markCurrentRead() {
   void api.markRead(t).catch(() => undefined);
 }
 
+async function loadEngines() {
+  try {
+    set({ engines: enginesMap(await api.getEngines()) });
+  } catch (e) {
+    toast(`Engine features unknown: ${fail(e)}`);
+  }
+}
+
 async function loadWorkers() {
   try {
     const snap = await api.getWorkers();
@@ -148,6 +157,7 @@ export async function init() {
     set({ topics });
     const items = await loadItems();
     set({ items });
+    await loadEngines();
     await loadWorkers();
     await loadSlots();
     const pollUsage = () => {
@@ -597,6 +607,11 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
   const rawArg = rest.join(" ").trim();
   const arg = rawArg.toLowerCase();
   const route = routeFor(cmd, getState().commands[thread] ?? []);
+  const f = findThread(getState().topics, thread);
+  if (f && !commandAllowed(cmd, capsOf(getState().engines, f.topic.engine))) {
+    localEvent(thread, "system", { text: `/${cmd} is not available with ${f.topic.engine}` }, "system");
+    return true;
+  }
   if (route === "server") return runServerCommand(thread, cmd, rawArg);
   if (cmd === "context") {
     set({ modal: "meta" });
@@ -736,6 +751,15 @@ export async function chooseModelEffort(patch: { model?: string | null; effort?:
   }
 }
 
+export async function resumeFullContext(thread: number) {
+  try {
+    await api.resumeFull(thread);
+    toast("Resuming with the full context");
+  } catch (e) {
+    toast(`Not resumed: ${fail(e)}`);
+  }
+}
+
 export function runNierCommand(name: string) {
   const cur = currentThread(getState());
   if (cur) void runServerCommand(cur.thread.id, name, "");
@@ -746,6 +770,7 @@ export function toggleMeta() {
 }
 
 export function toggleTasks() {
+  if (!currentCaps(getState()).has("tasks")) return;
   set((s) => ({ showTasks: !s.showTasks }));
 }
 
@@ -766,7 +791,7 @@ export function interrupt(): boolean {
 
 export function backgroundIt() {
   const cur = currentThread(getState());
-  if (cur) void api.backgroundThread(cur.thread.id).catch((e) => toast(fail(e)));
+  if (cur && currentCaps(getState()).has("background")) void api.backgroundThread(cur.thread.id).catch((e) => toast(fail(e)));
 }
 
 export async function togglePause() {

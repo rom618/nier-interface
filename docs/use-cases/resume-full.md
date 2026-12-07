@@ -1,0 +1,14 @@
+# Back to the full context after a swap
+
+As rom, I want to see where an idle swap restarted a conversation from a summary, and to bring the
+full context back in one click when the summary is not enough, so that a long topic does not
+silently lose what it knew.
+
+- UC-resume-1 (unit) A `marker` event of kind `swap` (`session_id`, `context_tokens`) draws as a
+  divider "Restarted from a summary at HH:MM".
+- UC-resume-2 (unit) Only the latest swap marker of the open thread, with a `session_id`, on an
+  engine with `resume`, carries "Resume full context (~N k tokens)" (no count when the backend gave
+  none). A click calls `POST /api/threads/{id}/resume-full`; 202 toasts "Resuming with the full
+  context", a 409 toasts its reason ("Not resumed: ...").
+- Alternatives: earlier swap markers, history views, the phone (read-only) and engines without
+  `resume` (pi) show the line without the button.
