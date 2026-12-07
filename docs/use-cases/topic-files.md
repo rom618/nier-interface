@@ -91,7 +91,8 @@ Actor: rom through the client (person auth), unless noted.
 - UC-files-13 large-file safety net. Trigger: the daily task or `POST /api/upkeep/large
   {dry_run=true}`. Main: any regular file of `large_file_bytes` (50 MB) or more under the topic's
   `out/` moves to scratch `scratch-out/<same path>`. Nothing outside `out/` is looked at, and no
-  path with a `.git`, `.venv`, `node_modules` or `target` component is ever touched (a repo, a
-  virtualenv or a build dragged into `out/` stays whole). Symlinks are never followed; an existing target
+  path with a `.git`, `.venv`, `node_modules` or `target` component, and nothing in a directory
+  holding a `.git` entry (a clone or a git worktree), is ever touched (a repo, a virtualenv or a
+  build dragged into `out/` stays whole). Symlinks are never followed; an existing target
   is never overwritten (status `skipped: target exists`). The report lists `{topic_id, path, size,
   to, status}`.

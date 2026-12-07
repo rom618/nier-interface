@@ -31,6 +31,9 @@ pub const STATUS_FAILED: &str = "failed";
 const NEVER_TOUCHED: [&str; 4] = [".git", ".venv", "node_modules", "target"];
 
 fn walk(base: &Path, dir: &Path, min: u64, out: &mut Vec<(String, u64)>) {
+    if dir.join(".git").symlink_metadata().is_ok() {
+        return;
+    }
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.filter_map(|e| e.ok()) {
         if NEVER_TOUCHED.iter().any(|n| e.file_name() == *n) {
@@ -168,6 +171,21 @@ mod tests {
         let plan = plan_topic(3, &a, 10);
         let got: Vec<(&str, &str)> = plan.iter().map(|m| (m.path.as_str(), m.to.as_str())).collect();
         assert_eq!(got, vec![("out/v.mp4", "scratch-out/v.mp4")]);
+    }
+
+    #[test]
+    fn plan_skips_git_working_trees_under_out() {
+        let (_d, a) = fx();
+        big(&a.folder.join("out/clone/video.mp4"), 20);
+        big(&a.folder.join("out/clone/deep/data.bin"), 20);
+        std::fs::create_dir_all(a.folder.join("out/clone/.git")).unwrap();
+        big(&a.folder.join("out/wt/build.bin"), 20);
+        std::fs::write(a.folder.join("out/wt/.git"), "gitdir: /elsewhere/.git/worktrees/wt\n").unwrap();
+        big(&a.folder.join("out/plain/v.mp4"), 20);
+        let got: Vec<String> = plan_topic(3, &a, 10).into_iter().map(|m| m.path).collect();
+        assert_eq!(got, vec!["out/plain/v.mp4"]);
+        std::fs::create_dir_all(a.folder.join("out/.git")).unwrap();
+        assert!(plan_topic(3, &a, 10).is_empty(), "an out/ that is itself a working tree is left alone");
     }
 
     #[test]
