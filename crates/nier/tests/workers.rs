@@ -51,7 +51,7 @@ async fn message_errors() {
 }
 
 #[tokio::test]
-async fn idle_swap_is_invisible_and_next_worker_gets_handoff_and_tail() {
+async fn idle_swap_leaves_a_marker_and_next_worker_gets_handoff_and_tail() {
     let env = common::env_with(|c| c.idle_swap_secs = 0).await;
     let t = env.new_thread("job").await;
     say(&env, t, "first question").await;
@@ -64,8 +64,9 @@ async fn idle_swap_is_invisible_and_next_worker_gets_handoff_and_tail() {
     assert!(bootstrap::thread_handoff_dir(&folder, t).is_dir(), "the handoff is written in the thread's own dir");
     assert!(handoff.text.contains("fake conversation state"));
     say(&env, t, "second question").await;
-    let events = env.wait_events(t, 4).await;
-    assert_eq!(kinds(&events), vec!["user_text:first question", "assistant_text:echo: first question", "user_text:second question", "assistant_text:echo: second question"]);
+    let events = env.wait_events(t, 5).await;
+    assert_eq!(kinds(&events), vec!["user_text:first question", "assistant_text:echo: first question", "marker:Restarted from a summary", "user_text:second question", "assistant_text:echo: second question"]);
+    assert_eq!(events[2]["body"], json!({"kind": "swap", "text": "Restarted from a summary", "session_id": "session-nier-1", "context_tokens": 15}));
     let boot = &env.engine.sent("nier-2")[0];
     assert!(boot.contains("fake conversation state") && boot.contains("first question") && boot.contains("echo: first question"));
     assert!(env.sink.kinds().is_empty(), "{:?}", env.sink.kinds());
@@ -831,4 +832,41 @@ async fn a_running_background_sub_agent_keeps_the_worker_from_an_idle_swap() {
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 0);
     std::fs::write(sub.join("agent-a1.meta.json"), json!({"agentType": "Explore", "description": "dig", "requestNonInteractive": true, "finished": true}).to_string()).unwrap();
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+}
+
+#[tokio::test]
+async fn resume_full_restarts_the_swapped_session_with_its_whole_context() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    let path = format!("/api/threads/{t}/resume-full");
+    let (s, v) = env.call("POST", &path, None).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("there is no swapped session to resume")));
+    say(&env, t, "remember 42").await;
+    env.wait_events(t, 2).await;
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+    let (s, v) = env.call("POST", &path, None).await;
+    assert_eq!((s.as_u16(), v["resumed"].as_bool()), (202, Some(true)), "{v}");
+    let spec = env.engine.spec("nier-2").unwrap();
+    assert_eq!(spec.resume, Some(nier::engine::Resume { session: "session-nier-1".into(), fork: false }));
+    assert_eq!(spec.bootstrap, None);
+    let (s, v) = env.call("POST", &path, None).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("the thread already runs that session")));
+    let (s, _) = env.call("POST", "/api/threads/999/resume-full", None).await;
+    assert_eq!(s, 404);
+    env.call("POST", &format!("/api/threads/{t}/command"), Some(json!({"name": "clear"}))).await;
+    let (s, v) = env.call("POST", &path, None).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("the conversation was cleared or rewound after the swap")));
+}
+
+#[tokio::test]
+async fn resume_full_is_refused_for_an_engine_without_resume() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let (_, tp) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let (id, t) = (tp["id"].as_i64().unwrap(), tp["threads"][0]["id"].as_i64().unwrap());
+    env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/resume-full"), None).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi cannot resume a session")));
 }

@@ -96,6 +96,12 @@ pub async fn rewind(State(state): State<AppState>, Path(id): Path<i64>, Json(bod
     Ok(Json(crate::services::conversation::rewind(&state, id, body.event_id, body.dry_run).await?))
 }
 
+#[utoipa::path(post, path = "/api/threads/{id}/resume-full", params(("id" = i64, Path)), responses((status = 202, description = "{resumed}: the worker restarted on the session the last idle swap stopped (full context, no bootstrap)"), (status = 404), (status = 409, description = "the engine cannot resume, no swapped session, cleared or rewound since, thread done or paused, or the agent is working")))]
+pub async fn resume_full(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<(axum::http::StatusCode, Json<serde_json::Value>)> {
+    crate::services::workers::resume_full(&state, id).await?;
+    Ok((axum::http::StatusCode::ACCEPTED, Json(serde_json::json!({"resumed": true}))))
+}
+
 #[utoipa::path(post, path = "/api/threads/{id}/background", params(("id" = i64, Path)), responses((status = 200, description = "{backgrounded}"), (status = 404), (status = 409, description = "no worker running, pi, no foreground command, or Claude Code did not move it to the background within about 3 s (it ignores Ctrl+B in a command younger than about 15 s)")))]
 pub async fn background(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<serde_json::Value>> {
     crate::services::workers::background(&state, id).await?;

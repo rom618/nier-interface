@@ -2010,6 +2010,24 @@ paths:
               schema:
                 $ref: '#/components/schemas/ThreadRow'
         '404': {}
+  /api/threads/{id}/resume-full:
+    post:
+      tags:
+      - http::conversation
+      operationId: resume_full
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: '{resumed}: the worker restarted on the session the last idle swap stopped (full context, no bootstrap)'
+        '404': {}
+        '409':
+          description: the engine cannot resume, no swapped session, cleared or rewound since, thread done or paused, or the agent is working
   /api/threads/{id}/rewind:
     post:
       tags:

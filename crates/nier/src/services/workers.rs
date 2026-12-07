@@ -1042,6 +1042,53 @@ pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {
     true
 }
 
+pub const SWAP_TEXT: &str = "Restarted from a summary";
+
+async fn mark_swap(state: &AppState, running: &Running) {
+    let (session, tokens) = {
+        let s = running.status.lock().unwrap();
+        (s.session_id.clone(), (s.context_tokens > 0).then_some(s.context_tokens))
+    };
+    let body = json!({"kind": "swap", "text": SWAP_TEXT, "session_id": session, "context_tokens": tokens});
+    if let Err(e) = conversation::append(state, Append { thread_id: running.thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await {
+        bugs::report(state, BugKind::DbWriteFailed, None, &format!("swap marker write failed: {e}")).await;
+    }
+}
+
+pub async fn resume_full(state: &AppState, thread_id: i64) -> ServiceResult<()> {
+    let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    match thread.state.as_str() {
+        "done" => return Err(ServiceError::Conflict("thread is done".into())),
+        "paused" => return Err(ServiceError::Conflict("thread is paused".into())),
+        _ => {}
+    }
+    let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
+    if !state.engine.has(&topic.engine, "resume") {
+        return Err(ServiceError::Conflict(format!("{} cannot resume a session", topic.engine)));
+    }
+    let (seq, session) = events_q::latest_swap(&state.pool, thread_id).await?.ok_or_else(|| ServiceError::Conflict("there is no swapped session to resume".into()))?;
+    let session = session.ok_or_else(|| ServiceError::Conflict("the swap kept no session id".into()))?;
+    if events_q::last_reset(&state.pool, thread_id).await?.is_some_and(|(reset, _, _)| reset > seq) {
+        return Err(ServiceError::Conflict("the conversation was cleared or rewound after the swap".into()));
+    }
+    if let Some(running) = state.workers.get(thread_id)
+        && busy(state, &running).await
+    {
+        return Err(ServiceError::Conflict("the agent is working; resume when it is idle".into()));
+    }
+    if pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 || state.lanes.busy(thread_id) {
+        return Err(ServiceError::Conflict("the agent is working; resume when it is idle".into()));
+    }
+    let _guard = state.workers.start_lock.lock().await;
+    if let Some(running) = state.workers.get(thread_id) {
+        if running.status.lock().unwrap().session_id.as_deref() == Some(session.as_str()) {
+            return Err(ServiceError::Conflict("the thread already runs that session".into()));
+        }
+        stop_without_handoff(state, &running).await;
+    }
+    start_worker_inner(state, &thread, Some(session)).await.map(|_| ())
+}
+
 pub async fn retire_thread(state: &AppState, thread_id: i64) {
     if let Some(running) = state.workers.get(thread_id) {
         swap(state, &running).await;
@@ -1144,6 +1191,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
         };
         if idle && swap(state, &running).await {
             report.swapped += 1;
+            mark_swap(state, &running).await;
         }
     }
     clear_quiet_chat(state, now).await;
