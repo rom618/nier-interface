@@ -98,17 +98,18 @@ test("UC-commands-4: two stacked skills pass through", async ({ page }) => {
     expect(picked.length).toBe(2);
     const [a, b] = picked;
     await say(page, `/${a} /${b} just say hello, do nothing else`);
+    const ran = (name: string) => new RegExp(`<command-name>/([\\w.-]+:)?${name}</command-name>`);
     const lines = await waitTranscript(
       topicId,
       (ls) => {
         const s = JSON.stringify(ls);
-        return s.includes(`<command-name>/${a}</command-name>`) && s.includes(`<command-name>/${b}</command-name>`);
+        return ran(a).test(s) && ran(b).test(s);
       },
       120000,
     );
     const s = JSON.stringify(lines);
-    expect(s).toContain(`<command-name>/${a}</command-name>`);
-    expect(s).toContain(`<command-name>/${b}</command-name>`);
+    expect(s).toMatch(ran(a));
+    expect(s).toMatch(ran(b));
     await expect(page.locator('[data-act="interrupt"]')).toHaveCount(0, { timeout: 120000 });
     await shot(page, "UC-commands-4");
   } finally {
