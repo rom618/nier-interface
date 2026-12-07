@@ -631,7 +631,7 @@ export interface ReaderFront {
 export interface ReaderRepo {
   name: string;
   available: boolean;
-  kind: "briques" | "docs";
+  kind: "briques" | "docs" | "nier";
 }
 
 export interface ReaderChild {

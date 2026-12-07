@@ -64,6 +64,7 @@ pub struct Config {
 pub enum ReaderKind {
     Briques,
     Docs,
+    Nier,
 }
 
 impl ReaderKind {
@@ -71,6 +72,7 @@ impl ReaderKind {
         match self {
             ReaderKind::Briques => "briques",
             ReaderKind::Docs => "docs",
+            ReaderKind::Nier => "nier",
         }
     }
 }
@@ -90,7 +92,8 @@ pub fn parse_reader_repos(value: &str) -> Result<Vec<ReaderRepo>, String> {
         let kind = match kind {
             "briques" => ReaderKind::Briques,
             "docs" => ReaderKind::Docs,
-            other => return Err(format!("`{other}` is not a kind: briques or docs")),
+            "nier" => ReaderKind::Nier,
+            other => return Err(format!("`{other}` is not a kind: briques, docs or nier")),
         };
         let name = name.trim();
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -296,10 +299,11 @@ mod tests {
 
     #[test]
     fn reader_repos_read_name_path_and_kind() {
-        let v = parse_reader_repos("replicant=/home/a/briques:briques, notes=/srv/my:notes:docs").unwrap();
+        let v = parse_reader_repos("replicant=/home/a/briques:briques, notes=/srv/my:notes:docs,rules=/srv/rules:nier").unwrap();
         assert_eq!(v, vec![
             ReaderRepo { name: "replicant".into(), root: "/home/a/briques".into(), kind: ReaderKind::Briques },
             ReaderRepo { name: "notes".into(), root: "/srv/my:notes".into(), kind: ReaderKind::Docs },
+            ReaderRepo { name: "rules".into(), root: "/srv/rules".into(), kind: ReaderKind::Nier },
         ]);
         assert_eq!(parse_reader_repos("").unwrap(), Vec::new());
         for bad in ["replicant", "a=/x", "a=/x:wiki", "=/x:docs", "a b=/x:docs", "a=:docs", "a=/x:docs,a=/y:docs"] {

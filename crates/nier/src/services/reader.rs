@@ -200,6 +200,24 @@ fn first_heading(text: &str) -> Option<String> {
     text.lines().find_map(|l| l.strip_prefix("# ").map(|t| t.trim().to_string())).filter(|t| !t.is_empty())
 }
 
+fn first_paragraph(text: &str) -> Option<String> {
+    let mut para = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') || t.starts_with('|') || t.starts_with("```") {
+            if !para.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if !para.is_empty() {
+            para.push(' ');
+        }
+        para.push_str(t);
+    }
+    (!para.is_empty()).then(|| clip(&para, SUMMARY_MAX))
+}
+
 fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
@@ -250,6 +268,75 @@ fn md_files_under(root: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
             out.push(child);
         }
     }
+}
+
+fn nier_index(root: &Path) -> Vec<IndexSection> {
+    let mut rules = Vec::new();
+    if root.join("AGENTS.md").is_file() {
+        let head = read_head(&root.join("AGENTS.md"));
+        rules.push(IndexEntry { path: "AGENTS.md".into(), title: first_heading(&head).unwrap_or_else(|| "AGENTS".into()), summary: None, status: None, audience: None, tools: Vec::new(), children: Vec::new() });
+    }
+    let mut guidelines = Vec::new();
+    for (name, ft) in visible_entries(&root.join("guidelines")) {
+        if !ft.is_file() || !name.ends_with(".md") {
+            continue;
+        }
+        let rel = format!("guidelines/{name}");
+        let head = read_head(&root.join(&rel));
+        let (front, body) = parse_front(&head);
+        let title = front.as_ref().and_then(|f| f.name.clone()).or_else(|| first_heading(body)).unwrap_or_else(|| stem(&name));
+        let summary = front.and_then(|f| f.summary).or_else(|| first_paragraph(body));
+        guidelines.push(IndexEntry { path: rel, title, summary, status: None, audience: None, tools: Vec::new(), children: Vec::new() });
+    }
+    guidelines.sort_by_key(|e| (e.path != "guidelines/README.md", e.path.clone()));
+    let mut skills = Vec::new();
+    for (name, ft) in visible_entries(&root.join("skills")) {
+        let rel = format!("skills/{name}/SKILL.md");
+        if !ft.is_dir() || !root.join(&rel).is_file() {
+            continue;
+        }
+        let head = read_head(&root.join(&rel));
+        let (front, _) = parse_front(&head);
+        let front = front.unwrap_or_default();
+        skills.push(IndexEntry { path: rel, title: front.name.unwrap_or(name), summary: front.summary.map(|s| clip(&s, SUMMARY_MAX)), status: None, audience: None, tools: Vec::new(), children: Vec::new() });
+    }
+    vec![
+        IndexSection { id: "rules".into(), title: "Agent rules".into(), entries: rules },
+        IndexSection { id: "guidelines".into(), title: "Guidelines".into(), entries: guidelines },
+        IndexSection { id: "skills".into(), title: "Skills".into(), entries: skills },
+        IndexSection { id: "tools".into(), title: "Tools".into(), entries: tools_entries(root) },
+    ]
+}
+
+fn tool_rows(readme: &str) -> std::collections::HashMap<String, String> {
+    let mut rows = std::collections::HashMap::new();
+    for line in readme.lines() {
+        let Some(rest) = line.trim().strip_prefix('|') else { continue };
+        let mut cells = rest.splitn(2, '|');
+        let (Some(first), Some(second)) = (cells.next(), cells.next()) else { continue };
+        let Some(name) = first.trim().strip_prefix('`').and_then(|s| s.split('`').next()) else { continue };
+        let desc = second.trim().trim_end_matches('|').trim();
+        if !desc.is_empty() {
+            rows.insert(name.trim_end_matches('/').to_string(), clip(desc, SUMMARY_MAX));
+        }
+    }
+    rows
+}
+
+fn tools_entries(root: &Path) -> Vec<IndexEntry> {
+    let dir = root.join("tools");
+    let rows = std::fs::read_to_string(dir.join("README.md")).map(|t| tool_rows(&t)).unwrap_or_default();
+    let has_readme = dir.join("README.md").is_file();
+    visible_entries(&dir)
+        .into_iter()
+        .filter(|(name, _)| !matches!(name.as_str(), "README.md" | "__pycache__" | "tests"))
+        .map(|(name, ft)| {
+            let own = if ft.is_dir() { Some(format!("tools/{name}/README.md")).filter(|p| root.join(p).is_file()) } else { None };
+            let path = own.or_else(|| has_readme.then(|| "tools/README.md".to_string())).unwrap_or_default();
+            let summary = rows.get(&name).cloned();
+            IndexEntry { path, title: name, summary, status: None, audience: None, tools: Vec::new(), children: Vec::new() }
+        })
+        .collect()
 }
 
 fn status_rank(status: &Option<String>) -> u8 {
@@ -492,6 +579,7 @@ pub fn index(cfg: &Config, repo: &str) -> ServiceResult<RepoIndex> {
     let sections = match kind {
         ReaderKind::Briques => briques_index(&root),
         ReaderKind::Docs => docs_index(&root),
+        ReaderKind::Nier => nier_index(&root),
     };
     Ok(RepoIndex { repo: repo.to_string(), sections })
 }

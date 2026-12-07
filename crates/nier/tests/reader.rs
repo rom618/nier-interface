@@ -404,3 +404,39 @@ async fn missing_repo_folder_is_unavailable_and_not_found() {
     let (s, _) = env.call("GET", "/api/reader/replicant/search?q=abc", None).await;
     assert_eq!(s, 404);
 }
+
+#[tokio::test]
+async fn a_nier_kind_repo_lists_rules_guidelines_skills_and_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let nier = dir.path().join("rules-repo");
+    let env = common::env_with(|c| c.reader_repos = vec![ReaderRepo { name: "nier".into(), root: nier.clone(), kind: ReaderKind::Nier }]).await;
+    write(&nier, "AGENTS.md", "# Agent rules (nier)\n\nrules\n");
+    write(&nier, "guidelines/README.md", "# Guidelines\n\nHow code is written.\n");
+    write(&nier, "guidelines/coding.md", "# Coding\n\nWrite tests first.\n");
+    write(&nier, "skills/ciel/SKILL.md", "---\nname: ciel\ndescription: Reviews issues.\n---\n\n# Ciel\n");
+    write(&nier, "skills/nodoc/notes.md", "no skill file\n");
+    write(&nier, "tools/README.md", "# Tools\n\n| Script | Used by |\n|---|---|\n| `guard.sh` | hard blocks |\n");
+    write(&nier, "tools/guard.sh", "#!/bin/bash\n");
+    write(&nier, "tools/tests/t.sh", "x\n");
+    write(&nier, ".git/config.md", "secret\n");
+    let (_, repos) = env.call("GET", "/api/reader/repos", None).await;
+    assert_eq!(repos, json!([{"name": "nier", "available": true, "kind": "nier"}]));
+    let (s, v) = env.call("GET", "/api/reader/nier/index", None).await;
+    assert_eq!(s, 200, "{v}");
+    let sections = v["sections"].as_array().unwrap();
+    let ids: Vec<&str> = sections.iter().map(|x| x["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["rules", "guidelines", "skills", "tools"]);
+    assert_eq!((sections[0]["entries"][0]["path"].as_str(), sections[0]["entries"][0]["title"].as_str()), (Some("AGENTS.md"), Some("Agent rules (nier)")));
+    let g = sections[1]["entries"].as_array().unwrap();
+    assert_eq!((g[0]["path"].as_str(), g[1]["summary"].as_str()), (Some("guidelines/README.md"), Some("Write tests first.")));
+    let sk = sections[2]["entries"].as_array().unwrap();
+    assert_eq!((sk.len(), sk[0]["title"].as_str(), sk[0]["summary"].as_str()), (1, Some("ciel"), Some("Reviews issues.")));
+    let tools = sections[3]["entries"].as_array().unwrap();
+    assert_eq!((tools.len(), tools[0]["title"].as_str(), tools[0]["summary"].as_str(), tools[0]["path"].as_str()), (1, Some("guard.sh"), Some("hard blocks"), Some("tools/README.md")));
+    let (s, v) = env.call("GET", "/api/reader/nier/page?path=skills/ciel/SKILL.md", None).await;
+    assert_eq!(s, 200, "{v}");
+    let (s, _) = env.call("GET", "/api/reader/nier/page?path=.git/config.md", None).await;
+    assert_eq!(s, 400);
+    let (_, hits) = env.call("GET", "/api/reader/nier/search?q=secret", None).await;
+    assert_eq!(hits, json!([]));
+}
