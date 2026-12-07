@@ -15,11 +15,19 @@ pub trait TmuxRunner: Send + Sync {
 
 pub struct RealTmux;
 
+pub const SERVER: &str = "nier";
+
+pub fn server_args(args: Vec<String>) -> Vec<String> {
+    let mut all = vec!["-L".to_string(), SERVER.to_string()];
+    all.extend(args);
+    all
+}
+
 #[async_trait]
 impl TmuxRunner for RealTmux {
     async fn run(&self, args: Vec<String>, stdin: Option<Vec<u8>>) -> std::io::Result<TmuxOutput> {
         let mut cmd = tokio::process::Command::new("tmux");
-        cmd.args(&args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+        cmd.args(server_args(args)).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
         cmd.stdin(if stdin.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() });
         let mut child = cmd.spawn()?;
         if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
@@ -135,6 +143,12 @@ pub fn list_sessions() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_real_call_goes_to_the_private_nier_server() {
+        assert_eq!(server_args(list_sessions()), ["-L", "nier", "list-sessions", "-F", "#{session_name}"]);
+        assert_eq!(server_args(kill_session("nier-1"))[..3], ["-L", "nier", "kill-session"]);
+    }
 
     #[test]
     fn quoting_handles_spaces_and_quotes() {

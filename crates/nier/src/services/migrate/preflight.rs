@@ -36,7 +36,7 @@ impl ProcessLister for ProcFs {
     }
 
     fn tmux_sessions(&self) -> Vec<String> {
-        let Ok(o) = std::process::Command::new("tmux").args(["list-sessions", "-F", "#{session_name}"]).output() else { return Vec::new() };
+        let Ok(o) = std::process::Command::new("tmux").args(crate::engine::claude_code::tmux::server_args(crate::engine::claude_code::tmux::list_sessions())).output() else { return Vec::new() };
         if !o.status.success() {
             return Vec::new();
         }
