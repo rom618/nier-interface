@@ -12,8 +12,12 @@ pub fn engine_holds(state: &AppState, engine: &str) -> bool {
     state.config.hold_engines.iter().any(|e| e == engine)
 }
 
+async fn waiting(state: &AppState, thread_id: i64) -> Result<Vec<q::HeldRow>, crate::db::DbError> {
+    Ok(q::list(&state.pool, thread_id).await?.into_iter().filter(|r| !state.lanes.held_is_taken(r.id)).collect())
+}
+
 pub async fn publish(state: &AppState, thread_id: i64) {
-    match q::list(&state.pool, thread_id).await {
+    match waiting(state, thread_id).await {
         Ok(items) => state.bus.send(StreamMsg::Held { thread_id, items }),
         Err(e) => tracing::warn!(error = %e, thread_id, "held list not published"),
     }
@@ -21,7 +25,7 @@ pub async fn publish(state: &AppState, thread_id: i64) {
 
 pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<q::HeldRow>> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    Ok(q::list(&state.pool, thread_id).await?)
+    Ok(waiting(state, thread_id).await?)
 }
 
 pub async fn should_hold(state: &AppState, thread: &ThreadRow) -> ServiceResult<bool> {
@@ -41,6 +45,9 @@ pub async fn hold(state: &AppState, thread_id: i64, text: &str) -> ServiceResult
 
 pub async fn take_back(state: &AppState, thread_id: i64, held_id: i64) -> ServiceResult<String> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    if state.lanes.held_is_taken(held_id) {
+        return Err(ServiceError::Conflict("already sent".into()));
+    }
     let row = q::take(&state.pool, thread_id, held_id).await?.ok_or_else(|| ServiceError::Conflict("already sent".into()))?;
     publish(state, thread_id).await;
     Ok(row.text)
@@ -48,16 +55,15 @@ pub async fn take_back(state: &AppState, thread_id: i64, held_id: i64) -> Servic
 
 pub async fn send_now(state: &AppState, thread_id: i64) -> ServiceResult<EventView> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    let rows = q::take_all(&state.pool, thread_id).await?;
+    let rows = state.lanes.take_held(q::list(&state.pool, thread_id).await?);
     if rows.is_empty() {
         return Err(ServiceError::Conflict("nothing is queued".into()));
     }
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
     let sent = workers::send_message(state, thread_id, &text).await;
-    if sent.is_err() {
-        for r in &rows {
-            q::insert(&state.pool, thread_id, &r.text, r.created).await?;
-        }
+    match &sent {
+        Ok(_) => crate::services::delivery::clear_held(state, thread_id, &rows).await,
+        Err(_) => state.lanes.untake_held(&rows),
     }
     publish(state, thread_id).await;
     sent
