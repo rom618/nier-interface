@@ -49,9 +49,11 @@ Actor: rom (or the work user) through the client or the agent route, unless note
 - UC-todo-5 closing an imported item. Main: answer `done`, then send; the item closes with the line
   `<short>: done`; no docs file changes and nothing is committed.
 - UC-todo-6 `item-done`. Trigger: the worker presses `signal` verb `item-done` with `data.id` and a
-  text. Main: its own topic's open `later` or `check` item closes with the line `done by the agent:
-  <text>`. Alternatives: an item of another topic, a missing id, or another kind answers 400; an
-  item that is not open 409. `topic_items` (MCP, `GET /internal/items`) lists the open later/check
+  text. Main: an open `later` or `check` item that a button of this same thread created closes with
+  the line `done by the agent: <text>`. Alternatives: an item of another topic, a missing id, or
+  another kind answers 400; an imported TODO line ("imported from <file>") or an item the worker did
+  not create (made by the person, the agent API or another thread) answers 403 with a message telling
+  the worker to tell the user it looks done; an item that is not open 409. `topic_items` (MCP, `GET /internal/items`) lists the open later/check
   items of the worker's topic.
 - UC-todo-6b same item twice. Trigger: a worker presses an item verb (`todo-for-you`, `check-this`,
   `approve`, a proposal...) while an open item of the same topic and kind has the same text once

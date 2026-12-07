@@ -231,13 +231,19 @@ pub async fn open_todo(state: &AppState, topic_id: i64) -> ServiceResult<Vec<Tod
         .collect())
 }
 
-pub async fn close_by_agent(state: &AppState, topic_id: i64, item_id: i64, text: &str) -> ServiceResult<ItemView> {
+pub async fn close_by_agent(state: &AppState, topic_id: i64, thread_id: i64, item_id: i64, text: &str) -> ServiceResult<ItemView> {
     let item = q::get(&state.pool, item_id).await?.filter(|r| r.topic_id == Some(topic_id));
     let Some(item) = item else {
         return Err(ServiceError::BadRequest("no such item in this topic".into()));
     };
     if item.kind != "later" && item.kind != "check" {
         return Err(ServiceError::BadRequest(format!("a {} item is closed by the user, not the agent", item.kind)));
+    }
+    if let Some(file) = &item.source_file {
+        return Err(ServiceError::Forbidden(format!("item {item_id} is a TODO line imported from {file}; only the user closes it: tell them it looks done")));
+    }
+    if item.thread_id != Some(thread_id) {
+        return Err(ServiceError::Forbidden(format!("item {item_id} was not created in this conversation (the user or another agent added it); only the user closes it: tell them it looks done")));
     }
     if item.state != "open" {
         return Err(ServiceError::Conflict("item is not open".into()));
