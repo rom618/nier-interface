@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { askDraft, commitAge, normalizePath, parseDocPage, resolveLink } from "./reader";
+import type { ReaderRepo } from "../api/types";
+import { askDraft, commitAge, hasHeading, normalizePath, parseDocPage, refreshNote, resolveLink, shortTag } from "./reader";
+
+const repos: ReaderRepo[] = [
+  { name: "replicant", available: true, kind: "briques" },
+  { name: "notes", available: true, kind: "docs" },
+];
 
 describe("resolveLink", () => {
   it("resolves a sibling page", () => {
@@ -11,7 +17,11 @@ describe("resolveLink", () => {
     expect(resolveLink("topics/a/index.md", "../../machines/kuro.md")).toEqual({ kind: "page", path: "machines/kuro.md" });
   });
   it("resolves from a page at the repo root", () => {
-    expect(resolveLink("AGENTS.md", "guidelines/coding.md")).toEqual({ kind: "page", path: "guidelines/coding.md" });
+    expect(resolveLink("README.md", "guides/coding.md")).toEqual({ kind: "page", path: "guides/coding.md" });
+  });
+  it("resolves from a brique overview to its pages", () => {
+    expect(resolveLink("adminsys/brique.yaml", "skills/ssh/SKILL.md")).toEqual({ kind: "page", path: "adminsys/skills/ssh/SKILL.md" });
+    expect(resolveLink("adminsys/brique.yaml", "../methode/instructions.md")).toEqual({ kind: "page", path: "methode/instructions.md" });
   });
   it("drops the fragment and the query", () => {
     expect(resolveLink("topics/a.md", "b.md#section")).toEqual({ kind: "page", path: "topics/b.md" });
@@ -48,20 +58,49 @@ describe("normalizePath", () => {
 
 describe("parseDocPage", () => {
   it("splits the repo name from the path", () => {
-    expect(parseDocPage("9s/topics/nier-interface/index.md")).toEqual({ repo: "9s", path: "topics/nier-interface/index.md" });
-    expect(parseDocPage("overseer/topics/ci.md")).toEqual({ repo: "overseer", path: "topics/ci.md" });
+    expect(parseDocPage("notes/topics/nier-interface/index.md", repos)).toEqual({ repo: "notes", path: "topics/nier-interface/index.md" });
+    expect(parseDocPage("replicant/methode/instructions.md", repos)).toEqual({ repo: "replicant", path: "methode/instructions.md" });
   });
-  it("refuses unknown repos and odd paths", () => {
-    expect(parseDocPage("work/topics/a.md")).toBeNull();
-    expect(parseDocPage("9s/topics/../a.md")).toBeNull();
-    expect(parseDocPage("9s/topics/a.txt")).toBeNull();
-    expect(parseDocPage("topics")).toBeNull();
+  it("refuses repos the reader does not have and odd paths", () => {
+    expect(parseDocPage("overseer/topics/a.md", repos)).toBeNull();
+    expect(parseDocPage("notes/topics/a.md", [])).toBeNull();
+    expect(parseDocPage("notes/topics/../a.md", repos)).toBeNull();
+    expect(parseDocPage("notes/topics/a.txt", repos)).toBeNull();
+    expect(parseDocPage("topics", repos)).toBeNull();
+  });
+});
+
+describe("refreshNote", () => {
+  it("says a briques repo was only re-read", () => {
+    expect(refreshNote("briques", { ok: true, outcome: "briques are read from disk on every request; nothing to pull" })).toBe("Reloaded");
+  });
+  it("words the git outcome of a docs repo", () => {
+    expect(refreshNote("docs", { ok: true, outcome: "Already up to date." })).toBe("Already up to date");
+    expect(refreshNote("docs", { ok: true, outcome: "Fast-forward\n a.md | 2 +-" })).toBe("Updated");
+    expect(refreshNote("docs", { ok: false, outcome: "fatal: not a git repository" })).toBe("Could not update: fatal: not a git repository");
+  });
+});
+
+describe("shortTag and hasHeading", () => {
+  it("keeps the first part of a long audience", () => {
+    expect(shortTag("tous")).toBe("tous");
+    expect(shortTag("tous ; un compte Codex dans le pool de ccflare")).toBe("tous");
+    expect(shortTag("équipe technique et mainteneurs RADIS, toute personne qui a une demande")).toBe("équipe technique et mainteneurs RADIS,…");
+  });
+  it("finds a top heading anywhere but not a sub-heading", () => {
+    expect(hasHeading("\n# SSH\ntext")).toBe(true);
+    expect(hasHeading("## Rules\ntext")).toBe(false);
+    expect(hasHeading("- Who it is for: tous\n")).toBe(false);
   });
 });
 
 describe("askDraft and commitAge", () => {
-  it("names the file", () => {
-    expect(askDraft("nier", "guidelines/coding.md")).toBe("Please change `nier/guidelines/coding.md`: ");
+  it("names the file of a docs repo", () => {
+    expect(askDraft("notes", "topics/ci.md", "docs")).toBe("Please change `notes/topics/ci.md`: ");
+  });
+  it("sends a brique change through the conciergerie", () => {
+    expect(askDraft("replicant", "adminsys/skills/ssh/SKILL.md", "briques")).toBe("Propose a change to the brique adminsys (skills/ssh/SKILL.md) through the conciergerie: ");
+    expect(askDraft("replicant", "methode/brique.yaml", "briques")).toBe("Propose a change to the brique methode (brique.yaml) through the conciergerie: ");
   });
   it("words an age", () => {
     const now = 10_000_000_000;

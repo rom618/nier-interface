@@ -1,14 +1,11 @@
-export const REPOS = ["nier", "overseer", "9s"] as const;
-export type RepoName = (typeof REPOS)[number];
+import type { ReaderRefresh, ReaderRepo } from "../api/types";
 
 export interface PageRef {
   repo: string;
   path: string;
 }
 
-export function isRepo(name: string): name is RepoName {
-  return (REPOS as readonly string[]).includes(name);
-}
+export const BRIQUES_INTRO = "Briques installed on this machine by the concierge";
 
 export function normalizePath(path: string): string | null {
   const out: string[] = [];
@@ -45,17 +42,36 @@ export function resolveLink(from: string, href: string): LinkTarget {
   return { kind: "page", path };
 }
 
-export function parseDocPage(docPage: string): PageRef | null {
+export function parseDocPage(docPage: string, repos: readonly ReaderRepo[]): PageRef | null {
   const i = docPage.indexOf("/");
   if (i <= 0) return null;
   const repo = docPage.slice(0, i);
   const path = docPage.slice(i + 1);
-  if (!isRepo(repo) || !path.endsWith(".md") || normalizePath(path) !== path) return null;
+  if (!repos.some((r) => r.name === repo) || !path.endsWith(".md") || normalizePath(path) !== path) return null;
   return { repo, path };
 }
 
-export function askDraft(repo: string, path: string): string {
+export function askDraft(repo: string, path: string, kind: ReaderRepo["kind"] | undefined): string {
+  if (kind === "briques") {
+    const i = path.indexOf("/");
+    return `Propose a change to the brique ${path.slice(0, i)} (${path.slice(i + 1)}) through the conciergerie: `;
+  }
   return `Please change \`${repo}/${path}\`: `;
+}
+
+export function refreshNote(kind: ReaderRepo["kind"] | undefined, out: ReaderRefresh): string {
+  if (kind === "briques") return "Reloaded";
+  if (!out.ok) return `Could not update: ${out.outcome}`;
+  return out.outcome.includes("up to date") ? "Already up to date" : "Updated";
+}
+
+export function hasHeading(text: string): boolean {
+  return /^# \S/m.test(text);
+}
+
+export function shortTag(text: string, max = 40): string {
+  const first = text.split(" ; ")[0].trim();
+  return first.length <= max ? first : `${first.slice(0, max - 1).trimEnd()}…`;
 }
 
 export function parentPage(path: string): string | null {
@@ -67,10 +83,6 @@ export function statusTone(status: string | null | undefined): "ok" | "muted" | 
   if (status === "active") return "ok";
   if (status === "dormant" || status === "done") return "muted";
   return "none";
-}
-
-export function sectionsOf(repo: string): "nier" | "docs" {
-  return repo === "nier" ? "nier" : "docs";
 }
 
 export function commitAge(ms: number, now: number): string {

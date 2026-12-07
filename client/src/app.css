@@ -788,6 +788,14 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .rs.path{font-family:var(--font-mono)}
 .rstat{font-size:0.75rem;border-radius:999px;padding:0 var(--space-2);background:var(--surface-2);color:var(--text-muted)}
 .rstat.ok{background:var(--ok-soft);color:var(--ok-text)}
+.rs.line{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rtags{display:flex;flex-wrap:wrap;gap:var(--space-1);margin-top:2px}
+.rstat.aud{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rintro{margin:0 0 var(--space-2);padding:0 var(--space-3)}
+.rfront{margin:0 0 var(--space-3)}
+.rfront .rstat{display:inline-block;font-family:var(--font-mono)}
+.rfront .rsum{margin-top:var(--space-2)}
+.rtitle{margin:0 0 var(--space-2);font-size:var(--text-l);font-weight:600}
 .rempty{font-size:var(--text-s);color:var(--text-muted);padding:var(--space-2) var(--space-3);list-style:none}
 .rph{display:flex;align-items:center;gap:var(--space-3);margin-bottom:var(--space-3)}
 .rpath{flex:1;min-width:0;font-family:var(--font-mono);font-size:var(--text-s);color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

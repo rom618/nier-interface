@@ -1,5 +1,6 @@
 import * as api from "../api/client";
-import { askDraft, parseDocPage, resolveLink, sectionsOf } from "../logic/reader";
+import type { ReaderRepo } from "../api/types";
+import { askDraft, parseDocPage, refreshNote, resolveLink } from "../logic/reader";
 import { openChatWith, toast } from "./actions";
 import { type ReaderState, getState, initialReader, set } from "./store";
 
@@ -43,18 +44,35 @@ export async function openPage(repo: string, path: string, pane: "list" | "page"
   }
 }
 
-export async function openReader(repo = getState().reader.repo, path?: string) {
-  const known = getState().reader;
-  const sameRepo = known.repo === repo;
-  set({ view: "reader", modal: null });
-  patch({ repo, q: sameRepo ? known.q : "", hits: sameRepo ? known.hits : null, refreshNote: null, indexError: null, ...(path ? {} : { pane: "list" as const }) });
-  void loadIndex(repo);
-  void loadLog(repo);
-  if (path) await openPage(repo, path);
-  else if (!(sameRepo && known.page)) {
-    if (sectionsOf(repo) === "nier") await openPage(repo, "AGENTS.md", "list");
-    else patch({ path: null, page: null, pageError: null });
+export async function loadRepos(): Promise<ReaderRepo[]> {
+  const known = getState().reader.repos;
+  if (known) return known;
+  try {
+    const repos = await api.readerRepos();
+    patch({ repos });
+    return repos;
+  } catch (e) {
+    patch({ indexError: msg(e) });
+    return [];
   }
+}
+
+function kindOf(repo: string) {
+  return getState().reader.repos?.find((r) => r.name === repo)?.kind;
+}
+
+export async function openReader(repo?: string, path?: string) {
+  set({ view: "reader", modal: null });
+  const repos = await loadRepos();
+  const known = getState().reader;
+  const name = repo ?? (known.repo || repos[0]?.name);
+  if (!name) return;
+  const sameRepo = known.repo === name;
+  patch({ repo: name, q: sameRepo ? known.q : "", hits: sameRepo ? known.hits : null, refreshNote: null, indexError: null, ...(path ? {} : { pane: "list" as const }) });
+  void loadIndex(name);
+  void loadLog(name);
+  if (path) await openPage(name, path);
+  else if (!(sameRepo && known.page)) patch({ path: null, page: null, pageError: null });
 }
 
 export function closeReader() {
@@ -71,7 +89,7 @@ export function showPageList() {
 }
 
 export async function openDocPage(docPage: string) {
-  const ref = parseDocPage(docPage);
+  const ref = parseDocPage(docPage, await loadRepos());
   if (!ref) {
     toast(`Cannot open ${docPage}`);
     return;
@@ -108,7 +126,7 @@ export async function refreshRepo() {
   patch({ refreshing: true, refreshNote: null });
   try {
     const out = await api.readerRefresh(repo);
-    patch({ refreshNote: out.ok ? (out.outcome.includes("up to date") ? "Already up to date" : "Updated") : `Could not update: ${out.outcome}` });
+    patch({ refreshNote: refreshNote(kindOf(repo), out) });
   } catch (e) {
     patch({ refreshNote: `Could not update: ${msg(e)}` });
   }
@@ -122,7 +140,7 @@ export async function refreshRepo() {
 export async function askToChange() {
   const { repo, path } = getState().reader;
   if (!path) return;
-  await openChatWith(askDraft(repo, path));
+  await openChatWith(askDraft(repo, path, kindOf(repo)));
 }
 
 export function resetReader() {
