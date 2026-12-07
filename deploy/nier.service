@@ -19,6 +19,7 @@ Environment=NIER_PI_BIN=%h/.pi/agent/bin/pi
 Environment=NIER_MODEL=opus
 Environment=NIER_EFFORT=medium
 Environment=NIER_SORT_MODEL=opus
+Environment=NIER_WORKER_DISABLED_PLUGINS=passation@ccflare-conciergerie,cache-au-chaud@ccflare-conciergerie
 KillMode=process
 Restart=on-failure
 RestartSec=5

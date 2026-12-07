@@ -33,6 +33,7 @@ async fn build_state() -> anyhow::Result<AppState> {
     let mut adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), std::env::current_exe()?, config.socket_path.clone());
     let secrets = [config.client_token_path.clone(), nier::cli::agent_key::default_key_file(), config.gate_secret_file.clone()];
     adapter.deny_rules = nier::engine::claude_code::adapter::secret_deny_rules(&secrets, std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref());
+    adapter.disabled_plugins = config.worker_disabled_plugins.clone();
     let claude = Arc::new(ClaudeCodeEngine::new(Arc::new(RealTmux), adapter));
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     let mut pi_cfg = PiConfig::new(
