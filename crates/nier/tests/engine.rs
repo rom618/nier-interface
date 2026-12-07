@@ -32,12 +32,32 @@ fn spec(dir: &std::path::Path, bootstrap: Option<&str>) -> WorkerSpec {
     }
 }
 
-fn transcript_soon(dir: &std::path::Path, spec: &WorkerSpec) {
+fn session_of_command(tmux: &FakeTmux) -> Option<String> {
+    let call = tmux.calls().into_iter().find(|c| c.args[0] == "new-session")?;
+    let command = call.args.last()?.clone();
+    let mut words = command.split(' ');
+    words.position(|w| w == "--session-id")?;
+    words.next().map(str::to_string)
+}
+
+async fn session_soon(tmux: &FakeTmux) -> String {
+    for _ in 0..200 {
+        if let Some(id) = session_of_command(tmux) {
+            return id;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("no new-session with --session-id: {:?}", tmux.calls());
+}
+
+fn transcript_soon(dir: &std::path::Path, spec: &WorkerSpec, tmux: &Arc<FakeTmux>) {
     let project = nier::engine::claude_code::transcript::project_dir(&dir.join("projects"), &spec.cwd);
     std::fs::create_dir_all(&project).unwrap();
+    let tmux = tmux.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        std::fs::write(project.join("sess-0000x.jsonl"), "{\"type\":\"mode\"}\n").unwrap();
+        let id = session_soon(&tmux).await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        std::fs::write(project.join(format!("{id}.jsonl")), "{\"type\":\"mode\"}\n").unwrap();
     });
 }
 
@@ -64,9 +84,11 @@ async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
     std::fs::write(project.join("old.jsonl"), "{\"type\":\"user\",\"uuid\":\"old\",\"message\":{\"content\":\"old\"}}\n").unwrap();
 
     let project2 = project.clone();
+    let tmux2 = tmux.clone();
     let writer = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let mut f = std::fs::File::create(project2.join("sess-0001.jsonl")).unwrap();
+        let id = session_soon(&tmux2).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let mut f = std::fs::File::create(project2.join(format!("{id}.jsonl"))).unwrap();
         writeln!(f, "{}", json!({"type": "mode", "mode": "x"})).unwrap();
         writeln!(f, "{}", json!({"type": "user", "uuid": "u1", "message": {"content": "hi"}})).unwrap();
         writeln!(f, "{}", json!({"type": "assistant", "uuid": "a1", "message": {"id": "m1", "model": "haiku", "content": [{"type": "text", "text": "yo"}], "usage": {"output_tokens": 2}}})).unwrap();
@@ -74,7 +96,9 @@ async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
 
     let handle = engine.start(s).await.unwrap();
     writer.await.unwrap();
-    assert_eq!(engine.session_id(&handle).await.as_deref(), Some("sess-0001"));
+    let id = session_of_command(&tmux).unwrap();
+    assert_eq!(engine.session_id(&handle).await, Some(id.clone()));
+    assert!(tmux.calls()[0].args.last().unwrap().ends_with(&format!("--session-id {id}")));
     let mut rx = engine.events(&handle).await.unwrap();
     let mut kinds = Vec::new();
     for _ in 0..3 {
@@ -112,7 +136,7 @@ async fn send_only_pastes_then_enter_and_interrupt_is_escape() {
     let tmux = Arc::new(FakeTmux::default());
     let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
     let sp = spec(dir.path(), None);
-    transcript_soon(dir.path(), &sp);
+    transcript_soon(dir.path(), &sp, &tmux);
     let handle = engine.start(sp).await.unwrap();
     engine.send(&handle, "q").await.unwrap();
     engine.interrupt(&handle).await.unwrap();
@@ -129,7 +153,7 @@ async fn alive_stop_and_orphan_listing() {
     let tmux = Arc::new(FakeTmux::default());
     let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
     let sp = spec(dir.path(), None);
-    transcript_soon(dir.path(), &sp);
+    transcript_soon(dir.path(), &sp, &tmux);
     let handle = engine.start(sp).await.unwrap();
     tmux.add_session("other-thing");
     assert!(engine.alive(&handle).await);
@@ -145,7 +169,7 @@ async fn handoff_waits_for_file_or_fails() {
     let tmux = Arc::new(FakeTmux::default());
     let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
     let sp = spec(dir.path(), None);
-    transcript_soon(dir.path(), &sp);
+    transcript_soon(dir.path(), &sp, &tmux);
     let handle = engine.start(sp).await.unwrap();
     let path = dir.path().join("handoffs/h1.md");
     let p2 = path.clone();
@@ -168,15 +192,18 @@ async fn session_directory_is_the_ready_signal_and_transcript_may_come_later() {
     let sp = spec(dir.path(), None);
     let project = nier::engine::claude_code::transcript::project_dir(&cfg.projects_dir, &sp.cwd);
     std::fs::create_dir_all(project.join("memory")).unwrap();
+    std::fs::write(project.join("0a1b2c3d-aaaa-bbbb-cccc-000000000009.jsonl"), "{\"type\":\"user\",\"uuid\":\"x\",\"message\":{\"content\":\"another session\"}}\n").unwrap();
     let p2 = project.clone();
+    let tmux2 = tmux.clone();
     tokio::spawn(async move {
+        let id = session_soon(&tmux2).await;
         tokio::time::sleep(Duration::from_millis(60)).await;
-        std::fs::create_dir_all(p2.join("0a1b2c3d-aaaa-bbbb-cccc-000000000001")).unwrap();
+        std::fs::create_dir_all(p2.join(&id)).unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
-        std::fs::write(p2.join("0a1b2c3d-aaaa-bbbb-cccc-000000000001.jsonl"), "{\"type\":\"user\",\"uuid\":\"u1\",\"message\":{\"content\":\"late\"}}\n").unwrap();
+        std::fs::write(p2.join(format!("{id}.jsonl")), "{\"type\":\"user\",\"uuid\":\"u1\",\"message\":{\"content\":\"late\"}}\n").unwrap();
     });
     let handle = engine.start(sp).await.unwrap();
-    assert_eq!(engine.session_id(&handle).await.as_deref(), Some("0a1b2c3d-aaaa-bbbb-cccc-000000000001"));
+    assert_eq!(engine.session_id(&handle).await, session_of_command(&tmux));
     let mut rx = engine.events(&handle).await.unwrap();
     let e = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap();
     assert!(matches!(e.kind, EngineEventKind::UserText { .. }));
@@ -277,7 +304,7 @@ async fn ctrl_b_is_sent_as_tmux_c_b() {
     let tmux = Arc::new(FakeTmux::default());
     let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
     let sp = spec(dir.path(), None);
-    transcript_soon(dir.path(), &sp);
+    transcript_soon(dir.path(), &sp, &tmux);
     let handle = engine.start(sp).await.unwrap();
     engine.press(&handle, nier::engine::Key::CtrlB).await.unwrap();
     let keys: Vec<Vec<String>> = tmux.calls().into_iter().filter(|c| c.args[0] == "send-keys").map(|c| c.args).collect();

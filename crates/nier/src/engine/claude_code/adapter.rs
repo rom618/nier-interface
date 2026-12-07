@@ -3,7 +3,7 @@ use super::transcript::{Tailer, project_dir};
 use crate::engine::{Engine, EngineError, EngineEvent, EngineEventKind, EngineResult, Key, WorkerHandle, WorkerSpec, handoff_prompt};
 use async_trait::async_trait;
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -74,7 +74,16 @@ pub fn mcp_json(nier_exe: &Path) -> String {
     json!({"mcpServers": {"nier": {"type": "stdio", "command": nier_exe.to_string_lossy(), "args": ["mcp"]}}}).to_string()
 }
 
-pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, mcp: &Path) -> Vec<String> {
+pub fn new_session_uuid() -> String {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).expect("os randomness");
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h = hex::encode(b);
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, mcp: &Path, session_id: Option<&str>) -> Vec<String> {
     let mut command = vec![
         cfg.claude_bin.clone(),
         "--settings".into(),
@@ -98,6 +107,10 @@ pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, m
         command.push("--resume".into());
         command.push(r.session.clone());
     }
+    if let Some(id) = session_id {
+        command.push("--session-id".into());
+        command.push(id.to_string());
+    }
     command
 }
 
@@ -105,13 +118,8 @@ pub(crate) fn no_line_continuation(text: &str) -> std::borrow::Cow<'_, str> {
     if text.trim_end_matches([' ', '\t']).ends_with('\\') { std::borrow::Cow::Owned(format!("{} ", text.trim_end_matches([' ', '\t']))) } else { std::borrow::Cow::Borrowed(text) }
 }
 
-fn entry_names(dir: &Path) -> HashSet<String> {
-    std::fs::read_dir(dir).map(|rd| rd.filter_map(|e| e.ok()).filter_map(|e| e.file_name().to_str().map(str::to_string)).collect()).unwrap_or_default()
-}
-
-fn session_of(name: &str) -> Option<String> {
-    let stem = name.strip_suffix(".jsonl").unwrap_or(name);
-    (stem.len() >= 8 && stem != "memory").then(|| stem.to_string())
+fn session_started(dir: &Path, session: &str) -> bool {
+    dir.join(session).exists() || dir.join(format!("{session}.jsonl")).exists()
 }
 
 impl ClaudeCodeEngine {
@@ -142,7 +150,7 @@ impl ClaudeCodeEngine {
     async fn start_resumed(&self, spec: &WorkerSpec, resume: &crate::engine::Resume, dir: &Path, settings: &Path, mcp: &Path) -> EngineResult<WorkerHandle> {
         let path = dir.join(format!("{}.jsonl", resume.session));
         let offset = std::fs::metadata(&path).map_err(|e| EngineError::Failed(format!("session file to resume: {e}")))?.len();
-        let command = claude_command(&self.cfg, spec, settings, mcp);
+        let command = claude_command(&self.cfg, spec, settings, mcp, None);
         let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &self.worker_env(spec), &command), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
@@ -230,27 +238,21 @@ impl Engine for ClaudeCodeEngine {
         if let Some(resume) = &spec.resume {
             return self.start_resumed(&spec, resume, &dir, &settings, &mcp).await;
         }
-        let known = entry_names(&dir);
-        let command = claude_command(&self.cfg, &spec, &settings, &mcp);
+        let session = new_session_uuid();
+        let command = claude_command(&self.cfg, &spec, &settings, &mcp, Some(&session));
         let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &self.worker_env(&spec), &command), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
         }
         let handle = WorkerHandle { name: spec.name.clone() };
         let waited = std::time::Instant::now();
-        let session = loop {
-            if let Some(id) = entry_names(&dir).difference(&known).filter_map(|n| session_of(n)).min() {
-                break Some(id);
-            }
+        while !session_started(&dir, &session) {
             if waited.elapsed() >= self.cfg.ready_wait {
-                break None;
+                let _ = self.kill(&spec.name).await;
+                return Err(EngineError::StartBlocked);
             }
             tokio::time::sleep(self.cfg.poll).await;
-        };
-        let Some(session) = session else {
-            let _ = self.kill(&spec.name).await;
-            return Err(EngineError::StartBlocked);
-        };
+        }
         let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.clone())), rx: Mutex::new(None), task: Mutex::new(None) });
         self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
         self.spawn_tail(&rt, dir.join(format!("{session}.jsonl")), 0);
@@ -365,11 +367,22 @@ mod tests {
 
     #[test]
     fn scratch_dir_is_added_after_the_stable_args() {
-        let cmd = claude_command(&cfg(), &spec(vec![PathBuf::from("/t/scratch/7")]), Path::new("/t/w/s.json"), Path::new("/t/w/m.json"));
+        let cmd = claude_command(&cfg(), &spec(vec![PathBuf::from("/t/scratch/7")]), Path::new("/t/w/s.json"), Path::new("/t/w/m.json"), None);
         assert_eq!(
             cmd,
             ["claude", "--settings", "/t/w/s.json", "--mcp-config", "/t/w/m.json", "--model", "m", "--permission-mode", "auto", "--add-dir", "/t/scratch/7"]
         );
+    }
+
+    #[test]
+    fn a_cold_start_names_its_session() {
+        let id = new_session_uuid();
+        assert_eq!(id.len(), 36);
+        assert_eq!(id.matches('-').count(), 4);
+        assert_eq!(&id[14..15], "4");
+        assert_ne!(id, new_session_uuid());
+        let cmd = claude_command(&cfg(), &spec(vec![]), Path::new("/a"), Path::new("/b"), Some(&id));
+        assert_eq!(cmd[cmd.len() - 2..], ["--session-id".to_string(), id]);
     }
 
     #[test]
@@ -383,7 +396,7 @@ mod tests {
 
     #[test]
     fn no_extra_dirs_means_no_flag() {
-        let cmd = claude_command(&cfg(), &spec(vec![]), Path::new("/a"), Path::new("/b"));
+        let cmd = claude_command(&cfg(), &spec(vec![]), Path::new("/a"), Path::new("/b"), None);
         assert!(!cmd.iter().any(|a| a == "--add-dir"));
     }
 }
