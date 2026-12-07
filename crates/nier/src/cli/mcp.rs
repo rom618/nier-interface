@@ -6,7 +6,7 @@ pub fn tools() -> Value {
     json!([
         {
             "name": "signal",
-            "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user. To ask the user questions with options, use AskUserQuestion as usual: Nier shows it as the same form. What the user must do, check or answer lives as an item (todo-for-you, check-this, question): never restate open items in your replies, at most one line \"N open items\"; close an item you created with item-done as soon as it is done.",
+            "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user. To ask the user questions with options, use AskUserQuestion as usual: Nier shows it as the same form. What the user must do, check or answer lives as an item (todo-for-you, check-this, question): never restate open items in your replies, at most one line \"N open items\"; close an item your own thread created with item-done as soon as it is done (it cannot close imported TODO lines, items the user made or items of another thread). propose-split data: {parts: [{name, goal?, threads?: [ids of this topic's threads that move whole], range?: {thread_id, from_event, to_event?}}]}, a range moves the messages of one thread from that event id to to_event or to the end into a new thread of the part.",
             "inputSchema": {"type": "object", "properties": {"verb": {"type": "string"}, "text": {"type": "string"}, "data": {"type": "object"}}, "required": ["verb", "text"]}
         },
         {
@@ -21,7 +21,7 @@ pub fn tools() -> Value {
         },
         {
             "name": "topic_items",
-            "description": "List the open later and check items of this topic (id, kind, text). Close one you finished with signal verb item-done, data {\"id\": <id>}. Do not restate them in your replies: at most one line \"N open items\".",
+            "description": "List the open later and check items of this topic (id, kind, text). Close one your thread created, once finished, with signal verb item-done, data {\"id\": <id>}. Do not restate them in your replies: at most one line \"N open items\".",
             "inputSchema": {"type": "object", "properties": {}}
         },
         {
@@ -138,6 +138,8 @@ mod tests {
         let tools = tools();
         let desc = |i: usize| tools[i]["description"].as_str().unwrap().to_string();
         assert!(desc(0).contains("never restate open items") && desc(0).contains("item-done"));
+        assert!(desc(0).contains("your own thread created") && desc(0).contains("cannot close imported TODO lines"));
+        assert!(desc(0).contains("threads?: [ids") && desc(0).contains("range?: {thread_id, from_event, to_event?}"));
         assert!(desc(3).contains("at most one line"));
     }
 }

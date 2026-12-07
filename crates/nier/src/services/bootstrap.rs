@@ -92,11 +92,12 @@ pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
     )
 }
 
-pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an item (todo-for-you, check-this, question and the other verbs): never restate open items in your replies, at most one line \"N open items\"; close an item you created with item-done as soon as it is done.";
+pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an item (todo-for-you, check-this, question and the other verbs): never restate open items in your replies, at most one line \"N open items\"; close an item your own thread created with item-done as soon as it is done (item-done cannot close imported TODO lines, items the user made or items of another thread).";
 
 pub fn tool_notes(tool_search: bool) -> String {
     let notes = "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, check-this and item-done among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; a script that needs root gets data.sudo true and Nier runs it as root after the user confirms in the system password dialog, so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script), \
      the propose-topic, propose-split, propose-thread, propose-merge, propose-kind and propose-move verbs make a card for the user; accepting it applies the change at once (you are not told, and nothing is applied before the click); \
+     propose-split takes data.parts, one new topic per part: {name, goal?, threads?: [ids of this topic's threads that move whole], range?: {thread_id, from_event, to_event?} (the messages of one thread from that event id to to_event or to the end move into a new thread of the part; history_search gives the ids)}; \
      the user's numbered windows or slots (1 to 20) are the slot bar at the top of Nier, one topic per slot, opened with the digit keys: to put a topic in slot N, add data.slot N to propose-topic, propose-move, propose-merge or propose-split (the slot takes the topic the card creates or moves to), then tell the user to press N after accepting; mcp__nier__topic_list shows which topic sits in which slot; \
      to hand something to another topic (\"tell the <name> topic\", \"send it to slot N\"), find it with topic_list and add a later item there with the nier skill (items.add): its session sees it when it next runs, asleep or not; \
      mcp__nier__history_search (search this topic's earlier conversation; it returns whole messages to quote), mcp__nier__history_event (read one message in full) and mcp__nier__topic_items (the open items of this topic).";
@@ -266,7 +267,8 @@ mod tests {
     #[test]
     fn open_items_are_not_restated_and_own_items_are_closed() {
         for t in [tool_notes(true), tool_notes(false)] {
-            assert!(t.contains("never restate open items in your replies, at most one line \"N open items\"") && t.contains("close an item you created with item-done"), "{t}");
+            assert!(t.contains("never restate open items in your replies, at most one line \"N open items\"") && t.contains("close an item your own thread created with item-done") && t.contains("cannot close imported TODO lines"), "{t}");
+            assert!(t.contains("propose-split takes data.parts") && t.contains("threads?: [ids") && t.contains("range?: {thread_id, from_event, to_event?}"), "{t}");
         }
     }
 
