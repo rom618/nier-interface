@@ -125,6 +125,9 @@ pub async fn scrub_for_mirror(snapshot: &Path, mark: &str) -> Result<(), sqlx::E
         }
         sqlx::query("UPDATE events SET body_json = json_set(body_json, '$.input', ?) WHERE kind = 'tool_call'").bind(mark).execute(&mut *tx).await?;
         sqlx::query("UPDATE events SET body_json = json_set(body_json, '$.content', ?) WHERE kind = 'tool_result'").bind(mark).execute(&mut *tx).await?;
+        sqlx::query("UPDATE pending SET payload_json = json_set(payload_json, '$.tool_input', ?, '$.permission_suggestions', ?) WHERE json_type(payload_json, '$.tool_input') IS NOT NULL").bind(mark).bind(mark).execute(&mut *tx).await?;
+        sqlx::query("UPDATE pending SET answer_json = json_set(answer_json, '$.updated_input', ?) WHERE json_type(answer_json, '$.updated_input') IS NOT NULL").bind(mark).execute(&mut *tx).await?;
+        sqlx::query("UPDATE items SET text = ?, short = ?, cmd = CASE WHEN cmd IS NULL THEN NULL ELSE ? END WHERE kind = 'permission' AND pending_id IS NOT NULL").bind(mark).bind(mark).bind(mark).execute(&mut *tx).await?;
         tx.commit().await?;
         sqlx::query("VACUUM").execute(&pool).await?;
         Ok::<(), sqlx::Error>(())
@@ -174,6 +177,8 @@ mod tests {
             "INSERT INTO events_fts (rowid, text, thread_id, topic_id) VALUES (200, 'diary', 20, 2)",
             "INSERT INTO items (kind, text, short, topic_id, thread_id, created, updated) VALUES ('later', 'secret item', 's', 2, 20, 1, 1)",
             "INSERT INTO bugs (fingerprint, kind, first, last, count) VALUES ('fp', 'Kind', 1, 1, 1)",
+            r#"INSERT INTO pending (id, thread_id, kind, payload_json, created, answered, answer_json) VALUES (5, 10, 'permission', '{"tool_name":"Bash","tool_input":{"command":"cat key","description":"Read the key"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cat key"}]}]}', 1, NULL, NULL), (6, 10, 'question', '{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"cat key?"}]}}', 1, 2, '{"allow":true,"updated_input":{"questions":[{"question":"cat key?"}],"answers":{"cat key?":"yes"}}}')"#,
+            "INSERT INTO items (kind, text, short, topic_id, thread_id, blocking, pending_id, cmd, created, updated) VALUES ('permission', 'Read the key', 'Read the key', 1, 10, 1, 5, 'cat key', 1, 1), ('later', 'water the plants', 'water', 1, 10, 0, NULL, NULL, 1, 1)",
         ] {
             sqlx::query(sql).execute(&pool).await.unwrap();
         }
@@ -192,12 +197,18 @@ mod tests {
         assert_eq!(bodies.len(), 2);
         assert!(bodies.iter().all(|b| b.contains("[private]") && !b.contains("cat key") && !b.contains("hunter2")), "{bodies:?}");
         assert!(bodies[0].contains("\"name\":\"Bash\""));
-        for table in ["items", "bugs", "events_fts"] {
+        for table in ["bugs", "events_fts"] {
             let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}"))).fetch_one(&snap).await.unwrap();
             assert_eq!(n, 0, "{table}");
         }
+        let payloads: Vec<String> = sqlx::query_scalar("SELECT payload_json || coalesce(answer_json, '') FROM pending ORDER BY id").fetch_all(&snap).await.unwrap();
+        assert_eq!(payloads.len(), 2);
+        assert!(payloads.iter().all(|p| p.contains("[private]") && !p.contains("cat key") && !p.contains("Read the key")), "{payloads:?}");
+        assert!(payloads[0].contains("\"tool_name\":\"Bash\""));
+        let items: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT text, short, cmd FROM items ORDER BY id").fetch_all(&snap).await.unwrap();
+        assert_eq!(items, [("[private]".to_string(), "[private]".to_string(), Some("[private]".to_string())), ("water the plants".to_string(), "water".to_string(), None)], "the private topic's item is gone, a permission item keeps no command");
         snap.close().await;
         let raw = std::fs::read(&snapshot).unwrap();
-        assert!(!raw.windows(5).any(|w| w == b"diary") && !raw.windows(7).any(|w| w == b"hunter2"), "deleted text is not left in free pages");
+        assert!(!raw.windows(5).any(|w| w == b"diary") && !raw.windows(7).any(|w| w == b"hunter2") && !raw.windows(7).any(|w| w == b"cat key"), "deleted text is not left in free pages");
     }
 }
