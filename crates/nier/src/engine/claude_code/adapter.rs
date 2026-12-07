@@ -27,6 +27,8 @@ pub struct AdapterConfig {
     pub deny_rules: Vec<String>,
     pub disabled_plugins: Vec<String>,
     pub plugin_dirs: Vec<PathBuf>,
+    pub plugin_allow: Vec<String>,
+    pub nier_url: Option<String>,
 }
 
 impl AdapterConfig {
@@ -45,6 +47,8 @@ impl AdapterConfig {
             deny_rules: Vec::new(),
             disabled_plugins: Vec::new(),
             plugin_dirs: Vec::new(),
+            plugin_allow: Vec::new(),
+            nier_url: None,
         }
     }
 }
@@ -198,6 +202,9 @@ impl ClaudeCodeEngine {
         env.push(("CLAUDE_CODE_ENABLE_TASKS".into(), "1".into()));
         env.push(("CLAUDE_CODE_ENABLE_TODO_TOOLS".into(), "1".into()));
         env.push(("CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS".into(), "120000".into()));
+        if let Some(url) = &self.cfg.nier_url {
+            env.push(("NIER_URL".into(), url.clone()));
+        }
         env
     }
 
@@ -301,7 +308,7 @@ impl Engine for ClaudeCodeEngine {
             std::fs::write(&settings, ephemeral_settings_json(&self.cfg.disabled_plugins)).map_err(|e| EngineError::Failed(e.to_string()))?;
             return self.start_resumed(&spec, resume, &dir, &settings, &mcp).await;
         }
-        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &spec.allow_rules, &self.cfg.deny_rules, &self.cfg.disabled_plugins, &self.cfg.plugin_dirs)).map_err(|e| EngineError::Failed(e.to_string()))?;
+        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &[spec.allow_rules.as_slice(), self.cfg.plugin_allow.as_slice()].concat(), &self.cfg.deny_rules, &self.cfg.disabled_plugins, &self.cfg.plugin_dirs)).map_err(|e| EngineError::Failed(e.to_string()))?;
         std::fs::write(&mcp, mcp_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
         if let Some(resume) = &spec.resume {
             return self.start_resumed(&spec, resume, &dir, &settings, &mcp).await;

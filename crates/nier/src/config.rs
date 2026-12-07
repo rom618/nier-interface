@@ -118,11 +118,34 @@ fn env_opt(name: &str) -> Option<String> {
 pub fn worker_plugin_dirs(env: Option<String>) -> Vec<PathBuf> {
     match env {
         Some(v) => v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect(),
-        None => {
-            let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/keepalive-fork");
-            bundled.canonicalize().map(|p| vec![p]).unwrap_or_default()
-        }
+        None => bundled_plugins(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods")),
     }
+}
+
+pub fn bundled_plugins(mods: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(mods) else { return Vec::new() };
+    let mut dirs: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.join(".claude-plugin/plugin.json").is_file()).filter_map(|p| p.canonicalize().ok()).collect();
+    dirs.sort();
+    dirs
+}
+
+pub fn plugin_script_rules(plugin_dirs: &[PathBuf]) -> Vec<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut rules = Vec::new();
+    for dir in plugin_dirs {
+        let Ok(skills) = std::fs::read_dir(dir.join("skills")) else { continue };
+        let mut scripts: Vec<PathBuf> = skills
+            .filter_map(|e| e.ok())
+            .filter_map(|e| std::fs::read_dir(e.path().join("scripts")).ok())
+            .flatten()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false))
+            .collect();
+        scripts.sort();
+        rules.extend(scripts.iter().map(|p| format!("Bash({}:*)", p.to_string_lossy())));
+    }
+    rules
 }
 
 fn env_path(name: &str, default: impl FnOnce() -> PathBuf) -> PathBuf {
@@ -287,8 +310,11 @@ mod tests {
     #[test]
     fn worker_plugins_default_to_the_bundled_mod_and_an_empty_env_turns_them_off() {
         let bundled = worker_plugin_dirs(None);
-        assert_eq!(bundled.len(), 1);
-        assert!(bundled[0].ends_with("mods/keepalive-fork") && bundled[0].join(".claude-plugin/plugin.json").is_file());
+        let names: Vec<_> = bundled.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["keepalive-fork", "nier"]);
+        let rules = plugin_script_rules(&bundled);
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0].starts_with("Bash(/") && rules[0].ends_with("/mods/nier/skills/nier/scripts/agent-client.py:*)"), "{rules:?}");
         assert!(worker_plugin_dirs(Some(String::new())).is_empty());
         assert_eq!(worker_plugin_dirs(Some("/a:/b".into())), [PathBuf::from("/a"), PathBuf::from("/b")]);
     }
