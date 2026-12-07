@@ -134,11 +134,12 @@ pub async fn build_inputs(state: &AppState, dir: &Path, skip_topic: i64, only: O
     Ok(index.len())
 }
 
-pub fn prompt(count: usize, scratch: &str) -> String {
+pub fn prompt(count: usize, scratch: &str, tool_search: bool) -> String {
+    let load = if tool_search { " (load it with ToolSearch first)" } else { "" };
     format!(
         "You sort the user's issue folders into Nier topics. Nothing is moved on disk: you only propose.\n\n\
          Read {scratch}/tmp/inputs/index.json ({count} folders), then each file it lists. Each file holds the topic's notes (its former README), HANDOFF, last handoff, the first user messages of its sessions and the docs topic pages that name it.\n\n\
-         For every folder decide ONE thing and report it with the tool mcp__nier__signal (load it with ToolSearch first), verb propose-sort, text = one line giving the reason, data = {{\"folder\": <name from the index>, \"action\": <action>, \"target\": <target>}}.\n\
+         For every folder decide ONE thing and report it with the tool mcp__nier__signal{load}, verb propose-sort, text = one line giving the reason, data = {{\"folder\": <name from the index>, \"action\": <action>, \"target\": <target>}}.\n\
          Actions:\n\
          - area: a recurring topic that never ends (dotfiles, a machine, an app); it holds threads.\n\
          - thread_of: a piece of work that belongs inside an existing or proposed area; target = the area's name.\n\
@@ -165,7 +166,7 @@ pub async fn propose_for(state: &AppState, only: Option<&std::collections::HashS
     let count = build_inputs(state, &scratch, view.topic.id, only).await?;
     let run_id = q::insert_run(&state.pool, Some(view.topic.id), count as i64, kind, now_ms()).await?;
     let thread_id = view.threads[0].thread.id;
-    if let Err(e) = workers::send_message(state, thread_id, &prompt(count, &scratch.to_string_lossy())).await {
+    if let Err(e) = workers::send_message(state, thread_id, &prompt(count, &scratch.to_string_lossy(), state.engine.has(&view.topic.engine, "tool_search"))).await {
         q::finish_run(&state.pool, run_id, "failed", now_ms()).await?;
         retire_run_topic(state, view.topic.id).await;
         return Err(e);
@@ -371,11 +372,18 @@ mod tests {
 
     #[test]
     fn prompt_names_the_button_and_every_action() {
-        let p = prompt(3, "/s/1");
+        let p = prompt(3, "/s/1", true);
         for a in ACTIONS {
             assert!(p.contains(a));
         }
         assert!(p.contains("propose-sort") && p.contains("3 folders"));
+    }
+
+    #[test]
+    fn tool_search_is_named_only_when_the_engine_has_it() {
+        assert!(prompt(3, "/s/1", true).contains("mcp__nier__signal (load it with ToolSearch first), verb propose-sort"));
+        let without = prompt(3, "/s/1", false);
+        assert!(!without.contains("ToolSearch") && without.contains("mcp__nier__signal, verb propose-sort"));
     }
 }
 

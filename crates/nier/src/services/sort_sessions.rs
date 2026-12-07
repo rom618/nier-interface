@@ -108,11 +108,12 @@ pub async fn build_session_inputs(state: &AppState, dir: &Path) -> ServiceResult
     Ok(all.len())
 }
 
-pub fn prompt(count: usize, scratch: &str) -> String {
+pub fn prompt(count: usize, scratch: &str, tool_search: bool) -> String {
+    let load = if tool_search { " (load it with ToolSearch first)" } else { "" };
     format!(
         "You sort the user's unsorted AI sessions into Nier topics. Nothing is moved on disk: you only propose.\n\n\
          Read {scratch}/tmp/inputs/index.json ({count} groups), {scratch}/tmp/inputs/topics.json (every topic: id, name, kind, state, goal, doc_page) and each group file the index lists. A group holds sessions that started in the same git repo, in the home folder (home), in the scratch area (scratch) or in one folder. Each session has an id, engine, start and end time, user message count, size, title and its first user messages.\n\n\
-         For every group decide what to do with its sessions and report it with the tool mcp__nier__signal (load it with ToolSearch first), verb propose-session-sort, text = one line giving the reason, data = {{\"group\": <group from the index>, \"action\": <action>, \"target\": <target>, \"sessions\": [<session ids>]}}.\n\
+         For every group decide what to do with its sessions and report it with the tool mcp__nier__signal{load}, verb propose-session-sort, text = one line giving the reason, data = {{\"group\": <group from the index>, \"action\": <action>, \"target\": <target>, \"sessions\": [<session ids>]}}.\n\
          Actions:\n\
          - attach_session: the sessions belong to an existing topic; target = that topic's exact name from topics.json. This is how a session joins an area or a task; there is no other placement.\n\
          - new_topic: the sessions are a subject that has no topic yet; target = a new name (lowercase, hyphens, no slash); optional data.state = active or paused (default paused: old work).\n\
@@ -135,7 +136,7 @@ pub async fn propose_sessions(state: &AppState) -> ServiceResult<RunRow> {
     let count = build_session_inputs(state, &scratch).await?;
     let run_id = q::insert_run(&state.pool, Some(view.topic.id), count as i64, "sessions", now_ms()).await?;
     let thread_id = view.threads[0].thread.id;
-    if let Err(e) = workers::send_message(state, thread_id, &prompt(count, &scratch.to_string_lossy())).await {
+    if let Err(e) = workers::send_message(state, thread_id, &prompt(count, &scratch.to_string_lossy(), state.engine.has(&view.topic.engine, "tool_search"))).await {
         q::finish_run(&state.pool, run_id, "failed", now_ms()).await?;
         crate::services::sort::retire_run_topic(state, view.topic.id).await;
         return Err(e);
@@ -301,11 +302,17 @@ mod tests {
 
     #[test]
     fn prompt_names_the_button_the_actions_and_the_cull_rule() {
-        let p = prompt(2, "/s/1");
+        let p = prompt(2, "/s/1", true);
         for a in SESSION_ACTIONS {
             assert!(p.contains(a));
         }
         assert!(p.contains("propose-session-sort") && p.contains("2 groups") && p.contains("under 5 user messages"));
+    }
+
+    #[test]
+    fn tool_search_is_named_only_when_the_engine_has_it() {
+        assert!(prompt(2, "/s/1", true).contains("(load it with ToolSearch first)"));
+        assert!(!prompt(2, "/s/1", false).contains("ToolSearch"));
     }
 
     #[test]
