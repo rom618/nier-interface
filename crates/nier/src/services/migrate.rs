@@ -170,7 +170,7 @@ struct TopicPlan {
     clashes: Vec<String>,
 }
 
-fn plan_topic(old: &Path, areas: &topic_files::Areas, sort: bool, large_bytes: u64) -> TopicPlan {
+fn plan_topic(old: &Path, areas: &topic_files::Areas, sort: bool, large_bytes: u64, handoff_thread: &str) -> TopicPlan {
     let mut steps = Vec::new();
     let mut clashes = Vec::new();
     for name in child_names(old) {
@@ -178,6 +178,9 @@ fn plan_topic(old: &Path, areas: &topic_files::Areas, sort: bool, large_bytes: u
         let is_dir = is_real_dir(&src);
         let mapped = entries::map_rel(&name, sort, Some(mtime_ms(&src)));
         let (mut to, mut scratch) = (mapped.rel, mapped.scratch);
+        if !sort && name == entries::HANDOFF {
+            to = format!("{}/{handoff_thread}/{}", topic_files::HANDOFFS, entries::handoff_name(mtime_ms(&src)));
+        }
         let mut merge = false;
         if !sort && entries::is_merge_dir(&name) {
             if is_dir {
@@ -295,7 +298,12 @@ async fn migrate_topic(state: &AppState, opts: &Opts, log: &mut Log, t: &q::Topi
     let base = old.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let sort = entries::is_sort_folder(&base);
     log.push(format!("TOPIC {} {}  {} -> {} (scratch {})", t.id, t.name, short(&old, &opts.home), short(&new, &opts.home), short(&areas.scratch, &opts.home)));
-    let plan = if old.exists() { plan_topic(&old, &areas, sort, state.config.large_file_bytes) } else { TopicPlan { steps: Vec::new(), clashes: Vec::new() } };
+    let handoff_thread = match q::threads_of_topic(&state.pool, t.id).await?.first() {
+        Some(th) => th.id.to_string(),
+        None if !opts.dry_run && old.join(entries::HANDOFF).is_file() && !sort => q::insert_thread(&state.pool, t.id, None, &t.name, 0, now_ms()).await?.id.to_string(),
+        None => "<new thread>".to_string(),
+    };
+    let plan = if old.exists() { plan_topic(&old, &areas, sort, state.config.large_file_bytes, &handoff_thread) } else { TopicPlan { steps: Vec::new(), clashes: Vec::new() } };
     if !old.exists() {
         log.push("  legacy folder is gone; only the database moves");
     }
@@ -667,10 +675,10 @@ mod tests {
         tree(&old, &["in/a.txt", "out/b.html", "HANDOFF.md", "README.md", "plan.md", ".claude/s.json", "data/x.csv", ".venv/bin/p"]);
         tree(&a.folder, &["in/z.txt"]);
         tree(&a.scratch, &["work/plan.md"]);
-        let plan = plan_topic(&old, &a, false, u64::MAX);
+        let plan = plan_topic(&old, &a, false, u64::MAX, "7");
         let by: HashMap<&str, &Step> = plan.steps.iter().map(|s| (s.from.as_str(), s)).collect();
         assert!(by["in"].merge && by["out"].merge && !by["in"].scratch);
-        assert!(by["HANDOFF.md"].to.starts_with("handoffs/handoff-") && !by["HANDOFF.md"].scratch);
+        assert!(by["HANDOFF.md"].to.starts_with("handoffs/7/handoff-") && !by["HANDOFF.md"].scratch);
         assert_eq!((by["README.md"].to.as_str(), by["README.md"].scratch), ("tmp/README.md", true));
         assert!(by["README.md"].note_readme);
         assert_eq!((by[".claude"].to.as_str(), by[".claude"].scratch), (".claude", false));
@@ -687,7 +695,7 @@ mod tests {
         tree(&old, &["out/small.txt", "out/sub/big.bin"]);
         std::fs::write(old.join("out/sub/big.bin"), vec![0u8; 100]).unwrap();
         std::os::unix::fs::symlink(old.join("out/sub/big.bin"), old.join("out/link.bin")).unwrap();
-        let plan = plan_topic(&old, &a, false, 100);
+        let plan = plan_topic(&old, &a, false, 100, "7");
         let out = plan.steps.iter().find(|s| s.from == "out").unwrap();
         assert_eq!(out.large, vec![("sub/big.bin".to_string(), 100)]);
         exec_step(&old, &a, out).unwrap();
@@ -701,7 +709,7 @@ mod tests {
         let old = d.path().join("sort-1");
         let a = areas(d.path());
         tree(&old, &["in/a", "README.md", "x.json"]);
-        let plan = plan_topic(&old, &a, true, u64::MAX);
+        let plan = plan_topic(&old, &a, true, u64::MAX, "7");
         assert!(plan.steps.iter().all(|s| s.to.starts_with("tmp/") && s.scratch && !s.merge));
     }
 
@@ -712,7 +720,7 @@ mod tests {
         let a = areas(d.path());
         tree(&old, &["in/a.txt", "in/b.txt"]);
         tree(&a.folder, &["in/c.txt"]);
-        let plan = plan_topic(&old, &a, false, u64::MAX);
+        let plan = plan_topic(&old, &a, false, u64::MAX, "7");
         exec_step(&old, &a, &plan.steps[0]).unwrap();
         assert_eq!(child_names(&a.folder.join("in")), vec!["a.txt", "b.txt", "c.txt"]);
         assert!(!old.join("in").exists());

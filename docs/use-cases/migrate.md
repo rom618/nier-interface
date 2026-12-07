@@ -31,7 +31,7 @@ inside `in/`, `out/`, `pending/` or `handoffs/`.
 |---|---|
 | `in/ out/ pending/ handoffs/` | same name in the topic folder (merged entry by entry when the target is not empty) |
 | a file of 50 MB or more inside the legacy `out/` | scratch `out/<same path>` (shown as `scratch-out/`) |
-| `HANDOFF.md` | topic folder `handoffs/handoff-<mtime ms>.md` |
+| `HANDOFF.md` | topic folder `handoffs/<thread id>/handoff-<mtime ms>.md`, the topic's first thread (created when the topic has none), so its bootstrap reads it |
 | `README.md` | text to `topics.notes` (goal and doc page parsed), file to scratch `tmp/README.md` |
 | `.claude/ .pi/` | same name at the topic root |
 | anything else | scratch `work/<name>` (`<scratch_dir>/<id>/work`) |

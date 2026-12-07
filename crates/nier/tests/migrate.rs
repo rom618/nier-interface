@@ -173,9 +173,12 @@ async fn uc_migrate_1_dry_run_prints_every_move_and_changes_nothing() {
     let report = fx.run(true).await;
     assert!(report.ok, "{:?}", report.lines);
     let text = report.lines.join("\n");
-    for needle in ["CHECK service stopped", "TOPIC 1 cc", "MOVE plan.md -> work/plan.md", "MOVE HANDOFF.md -> handoffs/handoff-", "NOTE README.md -> topics.notes", "tmp/README.md", "REPAIR work/wt/x", "WARN work/.venv", "MOVE x.json -> tmp/x.json", "LARGE out/: 1 files", "TRUST", "RMDIR"] {
+    for needle in ["CHECK service stopped", "TOPIC 1 cc", "MOVE plan.md -> work/plan.md", "MOVE HANDOFF.md -> handoffs/", "NOTE README.md -> topics.notes", "tmp/README.md", "REPAIR work/wt/x", "WARN work/.venv", "MOVE x.json -> tmp/x.json", "LARGE out/: 1 files", "TRUST", "RMDIR"] {
         assert!(text.contains(needle), "missing {needle} in\n{text}");
     }
+    let cc = fx.topic("cc").await;
+    let thread = tq::threads_of_topic(&fx.env.state.pool, cc.id).await.unwrap()[0].id;
+    assert!(text.contains(&format!("MOVE HANDOFF.md -> handoffs/{thread}/handoff-")), "{text}");
     assert!(!text.contains("a.txt") && !text.contains("o.html") && !text.contains("y.txt") && !text.contains("v.bin") && !text.contains("film"), "inside names leaked:\n{text}");
     assert_eq!(snapshot(&fx.root), tree);
     assert_eq!(db_state(&fx.env).await, db);
@@ -252,7 +255,9 @@ async fn uc_migrate_3_entries_are_mapped_and_the_database_follows() {
     assert_eq!(std::fs::read_to_string(n.join("in/a.txt")).unwrap(), "in-a");
     assert_eq!(std::fs::read_to_string(n.join("out/o.html")).unwrap(), "<p>o</p>");
     assert!(n.join("pending/p.sh").exists() && n.join("handoffs/old.md").exists());
-    assert_eq!(std::fs::read_to_string(n.join(format!("handoffs/handoff-{handoff_mtime}.md"))).unwrap(), "state");
+    let thread = tq::threads_of_topic(&fx.env.state.pool, t.id).await.unwrap()[0].id;
+    assert_eq!(std::fs::read_to_string(n.join(format!("handoffs/{thread}/handoff-{handoff_mtime}.md"))).unwrap(), "state");
+    assert_eq!(nier::services::bootstrap::latest_handoff(&n, thread, None).unwrap().text, "state", "the thread's bootstrap reads the migrated handoff");
     assert!(sc.join("tmp/README.md").exists() && !n.join("README.md").exists() && !n.join("tmp").exists());
     assert!(n.join(".claude/settings.local.json").exists());
     assert!(sc.join("work/plan.md").exists() && sc.join("work/data/d.csv").exists() && sc.join("work/.venv/bin/python").exists());
