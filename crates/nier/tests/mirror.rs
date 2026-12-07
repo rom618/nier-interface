@@ -23,6 +23,7 @@ struct Mirror {
 async fn vacuum(env: &common::Env, dest: &Path) {
     let _ = std::fs::remove_file(dest);
     sqlx::query("VACUUM INTO ?").bind(dest.to_str().unwrap()).execute(&env.state.pool).await.unwrap();
+    db::scrub_for_mirror(dest, nier::services::redact::MARK).await.unwrap();
 }
 
 async fn mirror_of(env: &common::Env) -> Mirror {
@@ -64,7 +65,34 @@ async fn seeded() -> (common::Env, i64, i64) {
     std::fs::write(dir.join("out/note.txt"), "hello").unwrap();
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "first"}))).await;
     env.settle(thread).await;
+    let secret = env.new_thread("secret").await;
+    env.call("POST", &format!("/api/threads/{secret}/messages"), Some(json!({"text": "my diary"}))).await;
+    env.settle(secret).await;
+    sqlx::query("UPDATE topics SET private = 1 WHERE name = 'secret'").execute(&env.state.pool).await.unwrap();
+    sqlx::query(r#"INSERT INTO events (thread_id, seq, ts, kind, role, body_json) VALUES (?, 1000, 1, 'tool_call', 'assistant', '{"id":"t1","name":"Bash","input":{"command":"cat ~/.ssh/key"}}'), (?, 1001, 2, 'tool_result', 'tool', '{"tool_use_id":"t1","content":"BEGIN KEY","is_error":false}')"#).bind(thread).bind(thread).execute(&env.state.pool).await.unwrap();
+    sqlx::query("INSERT INTO bugs (fingerprint, kind, first, last, count) VALUES ('fp', 'Kind', 1, 1, 1)").execute(&env.state.pool).await.unwrap();
     (env, topic.id, thread)
+}
+
+#[tokio::test]
+async fn the_mirror_has_no_private_topic_no_tool_body_and_no_bug() {
+    let (env, _, thread) = seeded().await;
+    let m = mirror_of(&env).await;
+    let (s, v) = m.call("GET", "/api/topics", None).await;
+    assert_eq!(s, 200);
+    let names: Vec<&str> = v.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["job"]);
+    let (_, hits) = m.call("GET", "/api/search?q=diary", None).await;
+    assert_eq!(hits.as_array().map(Vec::len), Some(0), "{hits}");
+    let bodies: Vec<String> = sqlx::query_scalar("SELECT body_json FROM events WHERE kind IN ('tool_call', 'tool_result')").fetch_all(&m.state.pool).await.unwrap();
+    assert_eq!(bodies.len(), 2);
+    assert!(bodies.iter().all(|b| b.contains("[private]") && !b.contains("ssh") && !b.contains("BEGIN KEY")), "{bodies:?}");
+    let (s, v) = m.call("GET", &format!("/api/threads/{thread}/events?limit=50"), None).await;
+    assert_eq!(s, 200, "{v}");
+    let bugs: i64 = sqlx::query_scalar("SELECT count(*) FROM bugs").fetch_one(&m.state.pool).await.unwrap();
+    assert_eq!(bugs, 0);
+    let live: i64 = sqlx::query_scalar("SELECT count(*) FROM topics WHERE private = 1").fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(live, 1, "the live database keeps everything");
 }
 
 #[tokio::test]
