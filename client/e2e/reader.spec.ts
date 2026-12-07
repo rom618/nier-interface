@@ -8,6 +8,10 @@ const unfold = async (page: Page) => {
   while ((await closed.count()) > 0) await closed.first().click();
 };
 
+const toList = async (page: Page) => {
+  if (await page.locator("#readerList").isVisible()) await page.locator("#readerList").click();
+};
+
 test.describe("reader", () => {
   test("UC-reader-1: the logo opens the briques by category with tags, a brique opens its overview, Back returns", async ({ page }) => {
     await start(page);
@@ -83,6 +87,7 @@ test.describe("reader", () => {
     await page.locator("#brand").click();
     await unfold(page);
     await page.locator('.rrow[data-path="methode/brique.yaml"]').click();
+    await toList(page);
     await page.locator('.rrow.kid[data-path="methode/instructions.md"]').click();
     await expect(page.locator("#askChange")).toHaveText("Propose a change");
     await page.locator("#askChange").click();
@@ -113,8 +118,10 @@ test.describe("reader", () => {
     await expect(page.locator('[data-section="developpement"] .rrow')).toHaveCount(0);
     await page.locator('[data-section="agents"] .rfold').click();
     await page.locator('.rrow[data-path="methode/brique.yaml"]').click();
+    await toList(page);
     await page.locator("#readerSearch").fill("ssh");
     await page.locator('#readerHits .rrow[data-path="adminsys/skills/ssh/SKILL.md"]').click();
+    await toList(page);
     await page.locator("#readerSearch").fill("");
     await expect(page.locator('[data-section="developpement"] .rfold')).toHaveAttribute("aria-expanded", "true");
   });
