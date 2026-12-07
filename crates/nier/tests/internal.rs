@@ -69,6 +69,17 @@ async fn open_pending_via_db(rig: &Rig) -> i64 {
     panic!("no pending row appeared");
 }
 
+async fn blocking_item(rig: &Rig) -> serde_json::Value {
+    for _ in 0..200 {
+        let (_, list) = rig.env.call("GET", "/api/items", None).await;
+        if let Some(item) = list.as_array().unwrap().iter().find(|i| i["blocking"] == true) {
+            return item.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no blocking item appeared");
+}
+
 #[tokio::test]
 async fn socket_is_private() {
     let rig = rig().await;
@@ -414,8 +425,7 @@ async fn ask_user_question_is_shown_as_a_form_and_its_answers_reach_claude_code(
     let payload = json!({"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": {"questions": questions}, "session_id": "s"}).to_string();
     let run = tokio::spawn(async move { hook::run(&payload, &c).await });
     open_pending_via_db(&rig).await;
-    let (_, list) = rig.env.call("GET", "/api/items", None).await;
-    let item = list.as_array().unwrap().iter().find(|i| i["blocking"] == true).unwrap().clone();
+    let item = blocking_item(&rig).await;
     assert_eq!(item["kind"], "question", "an AskUserQuestion must be a question form, not a permission or a refusal");
     assert_eq!(item["questions"], questions);
     let (s, _) = rig.env.call("POST", &format!("/api/items/{}/answer", item["id"]), Some(json!({"answers": {"Pick a color?": "Blue", "Pick fruits?": "Apple, Plum"}}))).await;

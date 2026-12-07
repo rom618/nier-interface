@@ -14,6 +14,13 @@ async fn say(env: &common::Env, thread: i64, text: &str) {
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": text}))).await;
     env.wait_events(thread, n + 2).await;
     env.settle(thread).await;
+    for _ in 0..400 {
+        if env.state.workers.get(thread).is_none_or(|w| !w.status.lock().unwrap().working) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the turn of thread {thread} did not end");
 }
 
 async fn split(env: &common::Env, topic: i64, parts: Value, dry_run: bool) -> (u16, Value) {
