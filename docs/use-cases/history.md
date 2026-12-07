@@ -51,7 +51,8 @@ Actor for all: the scan task (every 10 minutes in `serve`) or a person calling
   minutes ago is not imported yet. Failure: a half-written last line is left for the next scan.
 - UC-history-4 Auto-cull. Sessions with no user text or under 1 KB (`empty`), one user text and no
   assistant text (`aborted`), first user text starting `[nier-internal]` or `[cache-keepalive]`
-  (`internal`) become `culled` with the reason and are not imported.
+  (`internal`) become `culled` with the reason and are not imported. An automatic cull only hides the
+  session: `culled_by` stays empty and its raw files are never deleted (UC-history-11).
 - UC-history-4b Mirrors. `agent-resume.py` (nier tools) copies every Claude Code session into pi's
   session dir and every pi session into Claude Code's, with a fixed id and a first user text
   starting `[This conversation was continued from Claude Code session ` or `... from pi session `.
@@ -82,14 +83,19 @@ Actor for all: the scan task (every 10 minutes in `serve`) or a person calling
   never read into events.
 - UC-history-10 Unsorted. A session with no matching folder stays `unsorted`; the scan report counts
   the groups so the sort can propose a topic.
-- UC-history-11 Culled sessions lose their raw files. Setting a row `culled` sets `culled_at`
-  (migration 0012 backfilled the rows already culled); un-culling clears it. Trigger: the daily
-  task or `POST /api/upkeep/culled {dry_run=true}`. Main: a culled main row with `culled_at` 30 days
-  old or more and `raw_deleted` empty has its raw files deleted and `raw_deleted` set (its subagent
+- UC-history-11 Sessions a person culled lose their raw files. Setting a row `culled` sets `culled_at`
+  (migration 0012 backfilled the rows already culled); un-culling clears it and `culled_by`. A cull
+  through `transcript_change::cull_many` records who decided in `culled_by`: `agent` when the actor is
+  an agent key (`agent:<name>`, a direct cull or an agent accepting a sort proposal), else `person`
+  (the person accepting a sort proposal); the scan's automatic culls leave it empty (migration 0027
+  filled it from the applied `cull_session` records). Trigger: the daily
+  task or `POST /api/upkeep/culled {dry_run=true}`. Main: a culled main row with `culled_by = person`,
+  `culled_at` 30 days old or more and `raw_deleted` empty has its raw files deleted and `raw_deleted` set (its subagent
   rows follow): claude-code the `.jsonl` and the sibling `<session>/` directory (subagents,
   tool-results) under `claude_projects_dir`; pi the `.jsonl` under `pi_sessions_dir`; codex the file
   under one of `codex_sessions_dirs`. Symlinks are never followed and nothing outside those roots is
-  deleted. The report holds counts and bytes (`sessions`, `files`, `bytes`, `skipped`), never paths.
+  deleted. Rows culled automatically or by an agent keep their files on disk (still hidden). The
+  report holds counts and bytes (`sessions`, `files`, `bytes`, `skipped`), never paths.
   Failure: undo of a cull whose raw files are deleted answers 409 with a hint.
 - UC-history-12 (e2e, client step) A terminal session still in progress shows why it is empty.
   Trigger: the topic's "Earlier sessions" lists a linked terminal session with user messages and no

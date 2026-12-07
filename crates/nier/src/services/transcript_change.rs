@@ -215,6 +215,10 @@ pub async fn attach_group(state: &AppState, group: &str, topic_ref: &str, thread
     attach(state, &ids, topic_ref, thread_ref, actor, dry_run).await
 }
 
+fn culled_by(actor: &str) -> &'static str {
+    if actor.starts_with("agent:") { "agent" } else { "person" }
+}
+
 pub async fn cull(state: &AppState, id: i64, reason: &str, actor: &str, dry_run: bool) -> ServiceResult<TranscriptChangeOut> {
     cull_many(state, &[id], reason, actor, None, dry_run).await
 }
@@ -241,6 +245,7 @@ pub async fn cull_many(state: &AppState, ids: &[i64], reason: &str, actor: &str,
     for r in &rows {
         detach_events(state, r).await?;
         q::set_state(&state.pool, r.id, "culled", Some(reason), None, None).await?;
+        q::set_culled_by(&state.pool, r.id, culled_by(actor)).await?;
     }
     let applied = topic_change::record_external(state, None, "cull_session", None, &before, &summary, vec![], actor, proposal_id).await?;
     Ok(out(false, Some(applied), true, "cull_session", ids, summary, plan))
