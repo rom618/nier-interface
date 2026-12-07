@@ -20,6 +20,13 @@ impl MultiEngine {
 
 #[async_trait]
 impl Engine for MultiEngine {
+    fn capabilities(&self, engine: &str) -> &'static [&'static str] {
+        match engine {
+            "pi" => self.pi.capabilities(engine),
+            _ => self.claude.capabilities(engine),
+        }
+    }
+
     async fn start(&self, spec: WorkerSpec) -> EngineResult<WorkerHandle> {
         self.route(&spec.name).clone().start(spec).await
     }
@@ -91,5 +98,16 @@ mod tests {
         multi.kill("nier-pi-2").await.unwrap();
         assert!(!multi.alive(&WorkerHandle { name: "nier-pi-2".into() }).await);
         assert!(multi.alive(&WorkerHandle { name: "nier-1".into() }).await);
+    }
+
+    #[test]
+    fn capabilities_are_per_engine() {
+        let multi = MultiEngine::new(Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()));
+        assert!(multi.has("claude-code", "fork") && multi.has("claude-code", "permission_modes") && multi.has("claude-code", "session_id"));
+        assert!(multi.has("pi", "session_id"));
+        for cap in ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "tool_search"] {
+            assert!(!multi.has("pi", cap), "{cap}");
+        }
+        assert!(multi.capabilities("codex").is_empty());
     }
 }

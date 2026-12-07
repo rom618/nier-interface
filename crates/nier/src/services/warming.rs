@@ -188,6 +188,9 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
     }
     let mut warmed = 0;
     for running in state.workers.all() {
+        if !crate::services::workers::can(state, &running, "warming") {
+            continue;
+        }
         let (ctx, idle, since, session, blocked) = {
             let s = running.status.lock().unwrap();
             let since = now - s.last_activity.max(s.last_warm);

@@ -78,15 +78,17 @@ pub struct Status {
 pub struct Running {
     pub worker_id: i64,
     pub thread_id: i64,
+    pub engine: String,
     pub handle: WorkerHandle,
     pub status: Mutex<Status>,
 }
 
 impl Running {
-    fn new(worker_id: i64, thread_id: i64, handle: WorkerHandle, now: i64, session_saved: bool) -> Arc<Self> {
+    fn new(worker_id: i64, thread_id: i64, engine: &str, handle: WorkerHandle, now: i64, session_saved: bool) -> Arc<Self> {
         Arc::new(Self {
             worker_id,
             thread_id,
+            engine: engine.to_string(),
             handle,
             status: Mutex::new(Status {
                 bg_shells: Vec::new(),
@@ -286,7 +288,7 @@ async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRow, topic: &
         None => HandoffState::Missing,
     };
     let block = crate::services::topics::topic_block(state, topic).await?;
-    Ok(bootstrap::build(&block, &handoff_state, &tail))
+    Ok(bootstrap::build(&block, &handoff_state, &tail, state.engine.has(&topic.engine, "tool_search")))
 }
 
 async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow, resume: Option<String>) -> ServiceResult<Arc<Running>> {
@@ -362,7 +364,7 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
         }
     };
     let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
-    let running = Running::new(worker_id, thread.id, handle.clone(), now, false);
+    let running = Running::new(worker_id, thread.id, &topic.engine, handle.clone(), now, false);
     running.status.lock().unwrap().awaiting_bootstrap = topic.engine == "claude-code" && spec_had_bootstrap;
     state.workers.insert(running.clone());
     q::set_state(&state.pool, worker_id, "warm").await?;
@@ -699,6 +701,10 @@ pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: boo
     Ok(Posted::Sent(send_message(state, thread_id, text).await?))
 }
 
+pub fn can(state: &AppState, running: &Running, capability: &str) -> bool {
+    state.engine.has(&running.engine, capability)
+}
+
 pub fn turn_active(running: &Running) -> bool {
     let s = running.status.lock().unwrap();
     s.working || s.turn_open
@@ -712,8 +718,8 @@ pub async fn interrupt(state: &AppState, thread_id: i64) -> ServiceResult<()> {
 pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict("no worker is running".into()))?;
-    if running.handle.name.starts_with(crate::engine::multi::PI_PREFIX) {
-        return Err(ServiceError::Conflict("pi has no background commands".into()));
+    if !can(state, &running, "background") {
+        return Err(ServiceError::Conflict(format!("{} has no background commands", running.engine)));
     }
     let (before, oldest) = {
         let s = running.status.lock().unwrap();
@@ -738,7 +744,7 @@ pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {
 
 pub fn background_for_message(state: &AppState, thread_id: i64) {
     let Some(running) = state.workers.get(thread_id) else { return };
-    if running.handle.name.starts_with(crate::engine::multi::PI_PREFIX) {
+    if !can(state, &running, "background") {
         return;
     }
     let (ids, oldest) = {
@@ -803,8 +809,8 @@ fn is_busy(running: &Running) -> bool {
 pub async fn compact(state: &AppState, thread_id: i64, focus: Option<&str>) -> ServiceResult<()> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict("no worker is running; there is nothing to compact".into()))?;
-    if running.handle.name.starts_with(crate::engine::multi::PI_PREFIX) {
-        return Err(ServiceError::Conflict("compact is only available for Claude Code workers".into()));
+    if !can(state, &running, "compact") {
+        return Err(ServiceError::Conflict(format!("{} cannot compact a conversation", running.engine)));
     }
     if is_busy(&running) || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
         return Err(ServiceError::Conflict("the agent is working; run /compact when it is idle".into()));
@@ -899,9 +905,8 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
     }
     running.status.lock().unwrap().restart_pending = false;
     let session = running.status.lock().unwrap().session_id.clone();
-    let is_pi = running.handle.name.starts_with(crate::engine::multi::PI_PREFIX);
     match session {
-        Some(session) if !is_pi => {
+        Some(session) if can(state, &running, "resume") => {
             let _guard = state.workers.start_lock.lock().await;
             if state.workers.get(thread_id).is_none_or(|r| r.worker_id != running.worker_id) {
                 return Ok(Restart::Now);
@@ -951,7 +956,7 @@ pub fn refresh_cache_view(state: &AppState, running: &Running, guards: bool) {
 pub fn on_turn_end(state: &AppState, running: &Running) {
     let (restart, holds) = {
         let mut s = running.status.lock().unwrap();
-        (std::mem::take(&mut s.restart_pending), crate::services::held::engine_holds(state, &running.handle.name))
+        (std::mem::take(&mut s.restart_pending), crate::services::held::engine_holds(state, &running.engine))
     };
     if restart {
         crate::services::delivery::enqueue(state, running.thread_id, crate::services::delivery::Job::Restart);
@@ -1137,7 +1142,7 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
         let cwd = std::path::PathBuf::from(&topic.folder);
         let handle = state.engine.attach(&row.tmux_name, &cwd, row.session_id.as_deref()).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
         let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
-        let running = Running::new(row.id, row.thread_id, handle, now_ms(), row.session_id.is_some());
+        let running = Running::new(row.id, row.thread_id, &row.engine, handle, now_ms(), row.session_id.is_some());
         running.status.lock().unwrap().session_id = row.session_id.clone();
         state.workers.insert(running.clone());
         q::set_state(&state.pool, row.id, "warm").await?;

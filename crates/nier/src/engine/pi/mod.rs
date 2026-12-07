@@ -11,6 +11,8 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use transcript::{PiParser, session_dir, session_file};
 
+pub const CAPABILITIES: &[&str] = &["session_id"];
+
 #[derive(Clone, Debug)]
 pub struct PiConfig {
     pub pi_bin: String,
@@ -56,8 +58,11 @@ pub struct PiEngine {
     workers: Mutex<std::collections::HashMap<String, Arc<Rt>>>,
 }
 
-pub fn mcp_config(existing: Option<&str>, nier_exe: &Path) -> String {
-    let mut root: Value = existing.and_then(|t| serde_json::from_str(t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+pub fn mcp_config(existing: Option<&str>, nier_exe: &Path) -> Result<String, String> {
+    let mut root: Value = match existing {
+        Some(text) => serde_json::from_str::<Value>(text).ok().filter(Value::is_object).ok_or_else(|| "is not a JSON object".to_string())?,
+        None => json!({}),
+    };
     if !root.get("mcpServers").is_some_and(Value::is_object) {
         root["mcpServers"] = json!({});
     }
@@ -66,7 +71,7 @@ pub fn mcp_config(existing: Option<&str>, nier_exe: &Path) -> String {
         "args": ["mcp"],
         "env": {"NIER_WORKER_TOKEN": "${NIER_WORKER_TOKEN}", "NIER_SOCKET": "${NIER_SOCKET}"}
     });
-    serde_json::to_string_pretty(&root).unwrap_or_default()
+    serde_json::to_string_pretty(&root).map_err(|e| e.to_string())
 }
 
 pub fn pi_command(cfg: &PiConfig, session_id: &str) -> Vec<String> {
@@ -170,8 +175,13 @@ impl Engine for PiEngine {
         let mcp_dir = spec.cwd.join(".pi");
         std::fs::create_dir_all(&mcp_dir).map_err(|e| EngineError::Failed(format!(".pi dir: {e}")))?;
         let mcp_path = mcp_dir.join("mcp.json");
-        let existing = std::fs::read_to_string(&mcp_path).ok();
-        std::fs::write(&mcp_path, mcp_config(existing.as_deref(), &self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
+        let existing = match std::fs::read_to_string(&mcp_path) {
+            Ok(text) => Some(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(EngineError::Failed(format!("{}: {e}", mcp_path.display()))),
+        };
+        let config = mcp_config(existing.as_deref(), &self.cfg.nier_exe).map_err(|e| EngineError::Failed(format!("{} {e}; Nier does not overwrite it, fix or remove it", mcp_path.display())))?;
+        std::fs::write(&mcp_path, config).map_err(|e| EngineError::Failed(e.to_string()))?;
         let dir = session_dir(&self.cfg.sessions_root, &spec.cwd);
         let existed = dir.is_dir();
         let session_id = new_session_id();
@@ -295,13 +305,15 @@ mod tests {
     #[test]
     fn mcp_config_adds_nier_and_keeps_other_servers() {
         let existing = r#"{"mcpServers": {"docs": {"url": "https://x"}}, "other": 1}"#;
-        let out: Value = serde_json::from_str(&mcp_config(Some(existing), Path::new("/bin/nier"))).unwrap();
+        let out: Value = serde_json::from_str(&mcp_config(Some(existing), Path::new("/bin/nier")).unwrap()).unwrap();
         assert_eq!(out["mcpServers"]["docs"]["url"], "https://x");
         assert_eq!(out["other"], 1);
         assert_eq!(out["mcpServers"]["nier"]["command"], "/bin/nier");
         assert_eq!(out["mcpServers"]["nier"]["env"]["NIER_WORKER_TOKEN"], "${NIER_WORKER_TOKEN}");
-        let fresh: Value = serde_json::from_str(&mcp_config(Some("not json"), Path::new("/bin/nier"))).unwrap();
+        let fresh: Value = serde_json::from_str(&mcp_config(None, Path::new("/bin/nier")).unwrap()).unwrap();
         assert!(fresh["mcpServers"]["nier"].is_object());
+        assert!(mcp_config(Some("not json"), Path::new("/bin/nier")).is_err());
+        assert!(mcp_config(Some("[1]"), Path::new("/bin/nier")).is_err());
     }
 
     #[test]

@@ -244,6 +244,20 @@ mod pi {
     }
 
     #[tokio::test]
+    async fn a_pi_mcp_file_that_is_not_json_is_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let engine = PiEngine::new(tmux.clone(), pcfg(dir.path()));
+        let sp = spec(dir.path(), None);
+        std::fs::create_dir_all(sp.cwd.join(".pi")).unwrap();
+        std::fs::write(sp.cwd.join(".pi/mcp.json"), "// hand written\n{servers: 1}").unwrap();
+        let err = engine.start(sp.clone()).await.unwrap_err();
+        assert!(err.to_string().contains("mcp.json is not a JSON object") && err.to_string().contains("does not overwrite"), "{err}");
+        assert_eq!(std::fs::read_to_string(sp.cwd.join(".pi/mcp.json")).unwrap(), "// hand written\n{servers: 1}");
+        assert!(tmux.calls().is_empty());
+    }
+
+    #[tokio::test]
     async fn start_without_a_session_directory_is_blocked() {
         let dir = tempfile::tempdir().unwrap();
         let tmux = Arc::new(FakeTmux::default());

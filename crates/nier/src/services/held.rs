@@ -8,12 +8,8 @@ use crate::services::conversation::EventView;
 use crate::services::stream::StreamMsg;
 use crate::services::workers;
 
-pub fn engine_of(handle_name: &str) -> &'static str {
-    if handle_name.starts_with(crate::engine::multi::PI_PREFIX) { "pi" } else { "claude-code" }
-}
-
-pub fn engine_holds(state: &AppState, handle_name: &str) -> bool {
-    state.config.hold_engines.iter().any(|e| e == engine_of(handle_name))
+pub fn engine_holds(state: &AppState, engine: &str) -> bool {
+    state.config.hold_engines.iter().any(|e| e == engine)
 }
 
 pub async fn publish(state: &AppState, thread_id: i64) {

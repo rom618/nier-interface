@@ -87,10 +87,8 @@ pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceRes
     }
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    match topic.engine.as_str() {
-        "claude-code" => {}
-        "pi" => return Err(ServiceError::Conflict("pi has no side questions".into())),
-        other => return Err(ServiceError::Conflict(format!("{other} has no side questions"))),
+    if !state.engine.has(&topic.engine, "fork") {
+        return Err(ServiceError::Conflict(format!("{} has no side questions", topic.engine)));
     }
     let running = state.workers.get(thread_id).and_then(|r| r.status.lock().unwrap().session_id.clone());
     let session = match running {

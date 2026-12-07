@@ -868,6 +868,20 @@ paths:
               schema:
                 $ref: '#/components/schemas/ItemView'
         '404': {}
+  /api/engines:
+    get:
+      tags:
+      - http::topic_ops
+      operationId: engines
+      responses:
+        '200':
+          description: each engine with what it can do (resume, fork, compact, background, tasks, forms, statusline, permission_hold, permission_modes, warming, models, effort, session_id, tool_search)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EngineView'
   /api/health:
     get:
       tags:
@@ -1905,7 +1919,7 @@ paths:
         '400': {}
         '404': {}
         '409':
-          description: worker busy
+          description: worker busy, or the engine has no permission modes and the mode is not auto
   /api/threads/{id}/move:
     post:
       tags:
@@ -2228,6 +2242,8 @@ paths:
           description: '{engine}'
         '400': {}
         '404': {}
+        '409':
+          description: the engine has no permission modes and the topic's mode is not auto
   /api/topics/{id}/files:
     get:
       tags:
@@ -2424,6 +2440,8 @@ paths:
         '400':
           description: invalid model or effort
         '404': {}
+        '409':
+          description: the topic's engine takes no model or no effort from Nier
   /api/topics/{id}/outbox:
     get:
       tags:
@@ -3380,6 +3398,18 @@ components:
       - engine
       properties:
         engine:
+          type: string
+    EngineView:
+      type: object
+      required:
+      - name
+      - capabilities
+      properties:
+        capabilities:
+          type: array
+          items:
+            type: string
+        name:
           type: string
     EventView:
       type: object

@@ -10,6 +10,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 pub const CTRL_B_PRESSES: usize = 1;
+pub const CAPABILITIES: &[&str] = &["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id", "tool_search"];
 
 #[derive(Clone, Debug)]
 pub struct AdapterConfig {
