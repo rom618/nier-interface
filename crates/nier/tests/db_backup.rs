@@ -18,6 +18,7 @@ async fn pending_migrations_copy_the_database_first_and_only_then() {
         .unwrap();
     let full = sqlx::migrate!("./migrations");
     let last = full.iter().map(|m| m.version).max().unwrap();
+    let before_last = full.iter().map(|m| m.version).filter(|v| *v < last).max().unwrap();
     let old = sqlx::migrate::Migrator { migrations: Cow::Owned(full.iter().filter(|m| m.version < last).cloned().collect()), ..sqlx::migrate::Migrator::DEFAULT };
     old.run(&pool).await.unwrap();
     sqlx::query("INSERT INTO topics (name, kind, state, folder, created, updated) VALUES ('alpha', 'task', 'active', '/t/1', 1, 2)").execute(&pool).await.unwrap();
@@ -26,11 +27,11 @@ async fn pending_migrations_copy_the_database_first_and_only_then() {
     let live = nier::db::connect(&path).await.unwrap();
     let made = backups(dir.path());
     assert_eq!(made.len(), 1, "{made:?}");
-    assert!(made[0].starts_with(&format!("old.db.before-{}-", last - 1)), "{made:?}");
+    assert!(made[0].starts_with(&format!("old.db.before-{before_last}-")), "{made:?}");
     assert_eq!(nier::db::applied_migration(&live).await.unwrap(), last);
 
     let copy = SqlitePoolOptions::new().max_connections(1).connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join(&made[0])).read_only(true)).await.unwrap();
-    assert_eq!(nier::db::applied_migration(&copy).await.unwrap(), last - 1, "the copy is the database before the run");
+    assert_eq!(nier::db::applied_migration(&copy).await.unwrap(), before_last, "the copy is the database before the run");
     let name: String = sqlx::query_scalar("SELECT name FROM topics WHERE id = 1").fetch_one(&copy).await.unwrap();
     assert_eq!(name, "alpha");
     copy.close().await;
