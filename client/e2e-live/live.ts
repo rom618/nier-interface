@@ -86,10 +86,12 @@ export async function waitTranscript(topicId: number, pred: (lines: any[]) => bo
 
 const tmuxEnv = () => ({ ...process.env, TMUX_TMPDIR: join(testDir(), "tmux") });
 
-export const tmuxCapture = (name: string): string => execFileSync("tmux", ["capture-pane", "-p", "-t", name], { env: tmuxEnv(), encoding: "utf8" });
+const tmux = (args: string[]): string => execFileSync("tmux", ["-L", "nier", ...args], { env: tmuxEnv(), encoding: "utf8" });
+
+export const tmuxCapture = (name: string): string => tmux(["capture-pane", "-p", "-t", name]);
 
 export function workerName(_threadId?: number): string {
-  const out = execFileSync("tmux", ["list-sessions", "-F", "#{session_created} #{session_name}"], { env: tmuxEnv(), encoding: "utf8" });
+  const out = tmux(["list-sessions", "-F", "#{session_created} #{session_name}"]);
   const rows = out
     .split("\n")
     .filter((l) => /\bnier-/.test(l))
@@ -146,7 +148,7 @@ export function arrivalIdxs(lines: any[], word: string): number[] {
 export const turnEndIdxs = (lines: any[]): number[] => lines.flatMap((l, i) => (l.type === "system" && l.subtype === "turn_duration" ? [i] : []));
 
 export function paneInfo(name: string): { pid: string; cmd: string } {
-  const out = execFileSync("tmux", ["list-panes", "-t", name, "-F", "#{pane_pid}\t#{pane_start_command}"], { env: tmuxEnv(), encoding: "utf8" });
+  const out = tmux(["list-panes", "-t", name, "-F", "#{pane_pid}\t#{pane_start_command}"]);
   const [pid, ...rest] = out.trim().split("\t");
   return { pid, cmd: rest.join("\t") };
 }
