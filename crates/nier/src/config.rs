@@ -57,6 +57,7 @@ pub struct Config {
     pub mirror_state_path: PathBuf,
     pub mirror_tmp_dir: PathBuf,
     pub mirror_host_label: Option<String>,
+    pub permission_judge: PermissionJudge,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +90,37 @@ pub fn parse_usage(kind: Option<&str>, var: impl Fn(&str) -> Option<String>, hom
             Ok(UsageConfig::Ccflare { url, key })
         }
         Some(other) => Err(format!("`{other}` is not a usage source: aether, ccflare, or unset for none")),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PermissionJudge {
+    Nier,
+    External,
+}
+
+impl PermissionJudge {
+    pub fn hook_matcher(self) -> &'static str {
+        match self {
+            PermissionJudge::Nier => "*",
+            PermissionJudge::External => "AskUserQuestion",
+        }
+    }
+
+    pub fn new_topic_mode(self) -> &'static str {
+        match self {
+            PermissionJudge::Nier => "auto",
+            PermissionJudge::External => "default",
+        }
+    }
+}
+
+pub fn parse_permission_judge(value: Option<&str>, garde_fou_questions: Option<&str>) -> Result<PermissionJudge, String> {
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None | Some("nier") => Ok(PermissionJudge::Nier),
+        Some("external") if garde_fou_questions.map(str::trim) == Some("fenetre") => Err("external cannot run with KEEPERS_GARDE_FOU_QUESTIONS=fenetre: the judge would open Claude Code's own Allow/Deny dialog in the worker's tmux pane, which nobody sees, so the worker would wait forever; set the questions to conversation".into()),
+        Some("external") => Ok(PermissionJudge::External),
+        Some(other) => Err(format!("`{other}` is not a permission judge: nier (default) or external")),
     }
 }
 
@@ -258,6 +290,7 @@ impl Config {
             mirror_state_path: env_path("NIER_MIRROR_STATE", || home.join(".local/state/nier/mirror-state")),
             mirror_tmp_dir: env_path("NIER_MIRROR_TMP", || home.join(".cache/nier/mirror")),
             mirror_host_label: env_opt("NIER_MIRROR_HOST_LABEL"),
+            permission_judge: parse_permission_judge(std::env::var("NIER_PERMISSION_JUDGE").ok().as_deref(), std::env::var("KEEPERS_GARDE_FOU_QUESTIONS").ok().as_deref()).unwrap_or_else(|e| panic!("NIER_PERMISSION_JUDGE: {e}")),
             web_dir: std::env::var_os("NIER_WEB_DIR").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()).or_else(|| Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))).filter(|p| p.join("index.html").is_file())),
             mirror: std::env::args().nth(1).as_deref() == Some("serve") && std::env::args().any(|a| a == "--mirror"),
             sort_weekly: std::env::var("NIER_SORT_WEEKLY").is_ok_and(|v| v == "1"),
@@ -305,6 +338,7 @@ impl Config {
         c.mirror_state_path = dir.join("mirror-state");
         c.mirror_tmp_dir = dir.join("mirror-tmp");
         c.mirror_host_label = None;
+        c.permission_judge = PermissionJudge::Nier;
         c.ciel_url = None;
         c.signin_user = Some("person".into());
         c
@@ -370,5 +404,18 @@ mod tests {
         assert!(rules[0].starts_with("Bash(/") && rules[0].ends_with("/mods/nier/skills/nier/scripts/agent-client.py:*)"), "{rules:?}");
         assert!(worker_plugin_dirs(Some(String::new())).is_empty());
         assert_eq!(worker_plugin_dirs(Some("/a:/b".into())), [PathBuf::from("/a"), PathBuf::from("/b")]);
+    }
+
+    #[test]
+    fn the_permission_judge_is_nier_by_default_and_external_refuses_the_window_questions() {
+        assert_eq!(parse_permission_judge(None, None), Ok(PermissionJudge::Nier));
+        assert_eq!(parse_permission_judge(Some(" "), Some("fenetre")), Ok(PermissionJudge::Nier));
+        assert_eq!(parse_permission_judge(Some("nier"), Some("fenetre")), Ok(PermissionJudge::Nier));
+        assert_eq!(parse_permission_judge(Some("external"), None), Ok(PermissionJudge::External));
+        assert_eq!(parse_permission_judge(Some("external"), Some("conversation")), Ok(PermissionJudge::External));
+        assert!(parse_permission_judge(Some("external"), Some("fenetre")).unwrap_err().contains("KEEPERS_GARDE_FOU_QUESTIONS=fenetre"));
+        assert!(parse_permission_judge(Some("garde-fou"), None).unwrap_err().contains("nier (default) or external"));
+        assert_eq!((PermissionJudge::Nier.hook_matcher(), PermissionJudge::External.hook_matcher()), ("*", "AskUserQuestion"));
+        assert_eq!((PermissionJudge::Nier.new_topic_mode(), PermissionJudge::External.new_topic_mode()), ("auto", "default"));
     }
 }

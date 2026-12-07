@@ -16,3 +16,10 @@ with full information.
 - Failure: removing a rule restarts an idle worker so it applies; a comment on Allow reaches the
   running turn; a mode other than auto on a pi topic (pi approves every tool) is 409, and so is
   switching a topic in such a mode to pi.
+- UC-judge-1 (unit) With `NIER_PERMISSION_JUDGE=external` a worker's `PermissionRequest` hook matches
+  only `AskUserQuestion`: the external judge (the company garde-fou) answers every tool permission,
+  Nier still shows question forms. Default `nier` keeps the hook on every tool.
+- UC-judge-2 (unit) With `external`, a new Claude Code topic starts in Default; a topic still in Auto
+  keeps its stored mode but its worker starts in Default and the thread shows one notice saying so.
+- Failure: `external` with `KEEPERS_GARDE_FOU_QUESTIONS=fenetre` stops `nier` at start (the judge's
+  dialog would open in a tmux pane nobody sees); an unknown judge stops it too.
