@@ -1,15 +1,21 @@
+use nier::config::KeySource;
 use nier::services::ccflare::{Ccflare, families};
 use nier::services::usage::{HttpJson, JsonApi, UsageSource};
 use std::sync::Arc;
 
 #[tokio::test]
-#[ignore = "reads the real ccflare; run with NIER_CCFLARE_URL, NIER_CCFLARE_KEY_FILE and NIER_LIVE_SESSIONS=<ids> cargo test --test ccflare_live -- --ignored --nocapture"]
+#[ignore = "reads the real ccflare; run with NIER_CCFLARE_URL, NIER_CCFLARE_KEY_COMMAND or NIER_CCFLARE_KEY_FILE, and NIER_LIVE_SESSIONS=<ids> cargo test --test ccflare_live -- --ignored --nocapture"]
 async fn the_real_ccflare_answers_what_nier_reads() {
-    let (Ok(url), Ok(key)) = (std::env::var("NIER_CCFLARE_URL"), std::env::var("NIER_CCFLARE_KEY_FILE")) else {
-        println!("NIER_CCFLARE_URL or NIER_CCFLARE_KEY_FILE not set, nothing checked");
+    let Ok(url) = std::env::var("NIER_CCFLARE_URL") else {
+        println!("NIER_CCFLARE_URL not set, nothing checked");
         return;
     };
-    let api = Arc::new(HttpJson::new("ccflare", &url, key.into(), true));
+    let key = match (std::env::var("NIER_CCFLARE_KEY_COMMAND"), std::env::var("NIER_CCFLARE_KEY_FILE")) {
+        (Ok(command), _) => KeySource::Command(command.split_whitespace().map(str::to_string).collect()),
+        (_, Ok(path)) => KeySource::File { path: path.into(), private: true },
+        _ => panic!("set NIER_CCFLARE_KEY_COMMAND or NIER_CCFLARE_KEY_FILE"),
+    };
+    let api = Arc::new(HttpJson::new("ccflare", &url, key));
     let (bar, usage) = (api.get("/api/me/bar").await.expect("bar answers"), api.get("/api/me/usage").await.expect("usage answers"));
     let list = families(&bar, &usage);
     for f in &list {

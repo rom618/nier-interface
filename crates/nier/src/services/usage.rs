@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::config::UsageConfig;
+use crate::config::{KeySource, UsageConfig};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::ccflare::{Ccflare, PoolFamily, PoolStats};
 use crate::services::stats::{Aether, StatsAccount, ThreadAccount, UsageAccount};
@@ -14,18 +14,63 @@ pub trait JsonApi: Send + Sync {
     async fn get(&self, path_and_query: &str) -> Result<Value, String>;
 }
 
+pub const KEY_COMMAND_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+const KEY_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub struct HttpJson {
     name: &'static str,
     base: String,
-    key_path: std::path::PathBuf,
-    private_key: bool,
+    key: KeySource,
+    key_ttl: std::time::Duration,
+    cached: tokio::sync::Mutex<Option<(std::time::Instant, String)>>,
     client: reqwest::Client,
 }
 
 impl HttpJson {
-    pub fn new(name: &'static str, base: &str, key_path: std::path::PathBuf, private_key: bool) -> Self {
-        Self { name, base: base.trim_end_matches('/').to_string(), key_path, private_key, client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().expect("http client") }
+    pub fn new(name: &'static str, base: &str, key: KeySource) -> Self {
+        Self { name, base: base.trim_end_matches('/').to_string(), key, key_ttl: KEY_COMMAND_TTL, cached: tokio::sync::Mutex::new(None), client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().expect("http client") }
     }
+
+    pub fn with_key_ttl(mut self, ttl: std::time::Duration) -> Self {
+        self.key_ttl = ttl;
+        self
+    }
+
+    async fn key(&self, renew: bool) -> Result<String, String> {
+        match &self.key {
+            KeySource::File { path, private } => {
+                if *private && !key_is_private(path) {
+                    return Err(format!("the {} key file {} is missing or readable by others (chmod 600)", self.name, path.display()));
+                }
+                std::fs::read_to_string(path).map(|k| k.trim().to_string()).map_err(|_| format!("no {} key", self.name))
+            }
+            KeySource::Command(argv) => {
+                let mut cached = self.cached.lock().await;
+                if !renew && let Some((at, key)) = cached.as_ref() && at.elapsed() < self.key_ttl {
+                    return Ok(key.clone());
+                }
+                *cached = None;
+                let key = run_key_command(self.name, argv).await?;
+                *cached = Some((std::time::Instant::now(), key.clone()));
+                Ok(key)
+            }
+        }
+    }
+
+    async fn send(&self, path_and_query: &str, key: &str) -> Result<reqwest::Response, String> {
+        self.client.get(format!("{}{path_and_query}", self.base)).bearer_auth(key).send().await.map_err(|e| e.to_string())
+    }
+}
+
+async fn run_key_command(name: &str, argv: &[String]) -> Result<String, String> {
+    let (program, args) = argv.split_first().ok_or_else(|| format!("the {name} key command is empty"))?;
+    let child = tokio::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true).output();
+    let out = tokio::time::timeout(KEY_COMMAND_TIMEOUT, child).await.map_err(|_| format!("the {name} key command `{program}` took over {} s", KEY_COMMAND_TIMEOUT.as_secs()))?.map_err(|e| format!("the {name} key command `{program}` did not start: {e}"))?;
+    let key = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() || key.is_empty() {
+        return Err(format!("the {name} key command `{program}` gave no key ({})", out.status));
+    }
+    Ok(key)
 }
 
 pub fn key_is_private(path: &std::path::Path) -> bool {
@@ -36,11 +81,10 @@ pub fn key_is_private(path: &std::path::Path) -> bool {
 #[async_trait]
 impl JsonApi for HttpJson {
     async fn get(&self, path_and_query: &str) -> Result<Value, String> {
-        if self.private_key && !key_is_private(&self.key_path) {
-            return Err(format!("the {} key file {} is missing or readable by others (chmod 600)", self.name, self.key_path.display()));
+        let mut res = self.send(path_and_query, &self.key(false).await?).await?;
+        if res.status() == reqwest::StatusCode::UNAUTHORIZED && matches!(self.key, KeySource::Command(_)) {
+            res = self.send(path_and_query, &self.key(true).await?).await?;
         }
-        let key = std::fs::read_to_string(&self.key_path).map_err(|_| format!("no {} key", self.name))?;
-        let res = self.client.get(format!("{}{path_and_query}", self.base)).bearer_auth(key.trim()).send().await.map_err(|e| e.to_string())?;
         if !res.status().is_success() {
             return Err(format!("{} answered {}", self.name, res.status()));
         }
@@ -115,8 +159,8 @@ impl UsageSource for NoUsage {
 pub fn from_config(config: &UsageConfig) -> Arc<dyn UsageSource> {
     match config {
         UsageConfig::None => Arc::new(NoUsage),
-        UsageConfig::Aether { url, key_path } => Arc::new(Aether::new(Arc::new(HttpJson::new("aether", url, key_path.clone(), false)))),
-        UsageConfig::Ccflare { url, key_path } => Arc::new(Ccflare::new(Arc::new(HttpJson::new("ccflare", url, key_path.clone(), true)))),
+        UsageConfig::Aether { url, key_path } => Arc::new(Aether::new(Arc::new(HttpJson::new("aether", url, KeySource::File { path: key_path.clone(), private: false })))),
+        UsageConfig::Ccflare { url, key } => Arc::new(Ccflare::new(Arc::new(HttpJson::new("ccflare", url, key.clone())))),
     }
 }
 
@@ -131,7 +175,7 @@ mod tests {
         let key = dir.path().join("key");
         std::fs::write(&key, "secret-value\n").unwrap();
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let api = HttpJson::new("ccflare", "http://127.0.0.1:9", key.clone(), true);
+        let api = HttpJson::new("ccflare", "http://127.0.0.1:9", KeySource::File { path: key.clone(), private: true });
         let err = api.get("/api/me/bar").await.unwrap_err();
         assert!(err.contains("chmod 600") && !err.contains("secret-value"), "{err}");
         assert!(!key_is_private(&key));
@@ -140,5 +184,76 @@ mod tests {
         let err = api.get("/api/me/bar").await.unwrap_err();
         assert!(!err.contains("chmod") && !err.contains("secret-value"), "{err}");
         assert!(!key_is_private(&dir.path().join("none")));
+    }
+
+    async fn serve_accepting(accepted: Arc<std::sync::Mutex<String>>) -> String {
+        use axum::http::{HeaderMap, StatusCode};
+        let app = axum::Router::new().route(
+            "/api/me/bar",
+            axum::routing::get(move |headers: HeaderMap| {
+                let accepted = accepted.clone();
+                async move {
+                    let sent = headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                    if sent == format!("Bearer {}", accepted.lock().unwrap()) { (StatusCode::OK, "{\"ok\":true}") } else { (StatusCode::UNAUTHORIZED, "{}") }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    fn fake_concierge(dir: &std::path::Path) -> Vec<String> {
+        let script = dir.join("concierge");
+        std::fs::write(&script, format!("#!/bin/sh\necho run >> {0}/runs\ncat {0}/value\n", dir.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        vec![script.display().to_string(), "key".into(), "claude-code".into()]
+    }
+
+    fn runs(dir: &std::path::Path) -> usize {
+        std::fs::read_to_string(dir.join("runs")).unwrap_or_default().lines().count()
+    }
+
+    #[tokio::test]
+    async fn the_key_command_is_cached_and_rerun_on_a_401_or_once_expired() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("value"), "k1\n").unwrap();
+        let accepted = Arc::new(std::sync::Mutex::new("k1".to_string()));
+        let base = serve_accepting(accepted.clone()).await;
+        let api = HttpJson::new("ccflare", &base, KeySource::Command(fake_concierge(dir.path())));
+        assert_eq!(api.get("/api/me/bar").await.unwrap(), serde_json::json!({"ok": true}));
+        api.get("/api/me/bar").await.unwrap();
+        assert_eq!(runs(dir.path()), 1, "cached in memory");
+
+        std::fs::write(dir.path().join("value"), "k2\n").unwrap();
+        *accepted.lock().unwrap() = "k2".into();
+        api.get("/api/me/bar").await.unwrap();
+        assert_eq!(runs(dir.path()), 2, "a 401 runs the command again, once");
+
+        *accepted.lock().unwrap() = "k3".into();
+        let err = api.get("/api/me/bar").await.unwrap_err();
+        assert_eq!((err.as_str(), runs(dir.path())), ("ccflare answered 401 Unauthorized", 3));
+
+        let short = HttpJson::new("ccflare", &base, KeySource::Command(fake_concierge(dir.path()))).with_key_ttl(std::time::Duration::from_millis(50));
+        std::fs::write(dir.path().join("value"), "k3\n").unwrap();
+        short.get("/api/me/bar").await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        short.get("/api/me/bar").await.unwrap();
+        assert_eq!(runs(dir.path()), 5, "an expired key is asked again");
+        assert!(!dir.path().join("key").exists() && std::fs::read_dir(dir.path()).unwrap().count() == 3, "nothing written but the fake's own files");
+    }
+
+    #[tokio::test]
+    async fn a_failing_key_command_says_so_without_its_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("concierge");
+        std::fs::write(&script, "#!/bin/sh\necho secret-value\nexit 3\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let api = HttpJson::new("ccflare", "http://127.0.0.1:9", KeySource::Command(vec![script.display().to_string()]));
+        let err = api.get("/api/me/bar").await.unwrap_err();
+        assert!(err.contains("gave no key") && !err.contains("secret-value"), "{err}");
+        let missing = HttpJson::new("ccflare", "http://127.0.0.1:9", KeySource::Command(vec![dir.path().join("none").display().to_string()]));
+        assert!(missing.get("/api/me/bar").await.unwrap_err().contains("did not start"));
     }
 }
