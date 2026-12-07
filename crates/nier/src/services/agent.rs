@@ -257,7 +257,7 @@ pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str) 
         return Err(ServiceError::BadRequest(format!("text must be 1 to {ITEM_TEXT_MAX} characters")));
     }
     let topic = resolve_topic(state, topic).await?;
-    if let Some(existing) = iq::find_open_text(&state.pool, topic.id, kind, text).await? {
+    if let Some(existing) = items::find_open_same(state, topic.id, kind, kind, text).await? {
         return Ok(ItemOut { changed: false, item: item_view(existing) });
     }
     let n = NewItem { kind: kind.into(), short: items::short_of(text), text: text.into(), topic_id: Some(topic.id), allow_other: true, choices_json: Some(r#"[{"id":"done","label":"Done"}]"#.into()), ..Default::default() };

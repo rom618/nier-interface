@@ -163,6 +163,8 @@ async fn items_create_close_and_reopen_for_later_and_check_only() {
     let id = v["item"]["id"].as_i64().unwrap();
     let (_, again) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": " check the backup "}))).await;
     assert_eq!((again["changed"].as_bool(), again["item"]["id"].as_i64()), (Some(false), Some(id)));
+    let (_, folded) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "Check  the\nbackup"}))).await;
+    assert_eq!((folded["changed"].as_bool(), folded["item"]["id"].as_i64()), (Some(false), Some(id)), "case and spaces do not make a new item");
     let (_, check) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": t.to_string(), "kind": "check", "text": "check the backup"}))).await;
     assert_eq!(check["changed"], true);
     for bad in [json!({"topic": "alpha", "kind": "question", "text": "x"}), json!({"topic": "alpha", "kind": "later", "text": " "}), json!({"topic": "alpha", "kind": "later", "text": "x".repeat(2001)})] {

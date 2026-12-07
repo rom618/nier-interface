@@ -53,6 +53,14 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   <text>`. Alternatives: an item of another topic, a missing id, or another kind answers 400; an
   item that is not open 409. `topic_items` (MCP, `GET /internal/items`) lists the open later/check
   items of the worker's topic.
+- UC-todo-6b same item twice. Trigger: a worker presses an item verb (`todo-for-you`, `check-this`,
+  `approve`, a proposal...) while an open item of the same topic and kind has the same text once
+  trimmed, spaces collapsed and lowercased (for proposals the verb must match too). Main: nothing is
+  created and no button line is added; the answer is `{"shown": true, "item_id": <existing>,
+  "existing": true}`. The agent API `POST /api/agent/items` folds text the same way (`changed: false`).
+  Alternatives: a closed or dismissed item does not count; items do not store the verb, so
+  `check-this` and `review` (both `check`) or `approve` and `blocked` (both `decision`) with the same
+  text count as one.
 - UC-todo-7 the worker's bootstrap `## Topic` block lists the first 10 open later/check items with the
   total and carries the layout paragraph (also UC-files-11).
 - UC-todo-8 (client step, e2e) the topic list shows open counts, the blocking mark, the "needs you"

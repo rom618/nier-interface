@@ -165,6 +165,9 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
     let mut item_id = None;
     if let Some(kind) = known.item {
         let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
+        if let Some(existing) = items::find_open_same(state, thread.topic_id, kind, verb, text).await? {
+            return Ok(json!({"shown": true, "item_id": existing.id, "existing": true}));
+        }
         let offered: Vec<pending::Choice> = if let Some((id, _, name)) = &route_target {
             let send = if id.is_some() { format!("Send to {name}") } else { format!("Create {name} and send") };
             vec![pending::Choice { id: "send".into(), label: send }, pending::Choice { id: "dismiss".into(), label: "Not now".into() }]

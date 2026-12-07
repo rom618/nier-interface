@@ -454,3 +454,37 @@ async fn topic_list_tool_lists_active_topics_without_chat_and_run_topics() {
     let none = SocketCaller { socket: rig.socket.clone(), token: "wrong".into() };
     assert_eq!(none.call("GET", "/internal/topics", None).await.unwrap().0, 401);
 }
+
+#[tokio::test]
+async fn a_repeated_button_returns_the_open_item_and_adds_no_line() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let press = |verb: &str, text: &str| json!({"verb": verb, "text": text});
+    let (s, first) = c.call("POST", "/internal/button", Some(press("todo-for-you", "Renew the  domain"))).await.unwrap();
+    assert_eq!(s, 200);
+    let id = first["item_id"].as_i64().unwrap();
+    let lines = rig.env.events(rig.thread).await.len();
+    let (s, again) = c.call("POST", "/internal/button", Some(press("todo-for-you", "  renew the\tdomain "))).await.unwrap();
+    assert_eq!((s, again["item_id"].as_i64(), again["existing"].as_bool()), (200, Some(id), Some(true)));
+    assert_eq!(rig.env.events(rig.thread).await.len(), lines, "a duplicate press adds no button line");
+    let (_, check) = c.call("POST", "/internal/button", Some(press("check-this", "renew the domain"))).await.unwrap();
+    assert_ne!(check["item_id"].as_i64(), Some(id), "another verb kind is another item");
+    let (_, other) = c.call("POST", "/internal/button", Some(press("todo-for-you", "renew the domain today"))).await.unwrap();
+    assert_ne!(other["item_id"].as_i64(), Some(id));
+
+    let topic = json!({"verb": "propose-topic", "text": "Split this out", "data": {"name": "gamma"}});
+    let thread = json!({"verb": "propose-thread", "text": "split this out", "data": {"title": "gamma"}});
+    let (_, p1) = c.call("POST", "/internal/button", Some(topic.clone())).await.unwrap();
+    let (_, p2) = c.call("POST", "/internal/button", Some(thread)).await.unwrap();
+    assert_ne!(p1["item_id"], p2["item_id"], "two proposal verbs with the same text are two items");
+    let (_, p3) = c.call("POST", "/internal/button", Some(topic)).await.unwrap();
+    assert_eq!(p3["item_id"], p1["item_id"]);
+
+    let (s, _) = rig.env.call("POST", &format!("/api/items/{id}/dismiss"), None).await;
+    assert_eq!(s, 200);
+    let (_, fresh) = c.call("POST", "/internal/button", Some(press("todo-for-you", "renew the domain"))).await.unwrap();
+    assert!(fresh["item_id"].as_i64().is_some_and(|n| n != id), "a closed item does not swallow a new one");
+    let (_, open) = rig.env.call("GET", "/api/items", None).await;
+    let renew = open.as_array().unwrap().iter().filter(|i| i["kind"] == "later" && i["text"] == "renew the domain").count();
+    assert_eq!(renew, 1);
+}

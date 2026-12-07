@@ -96,6 +96,23 @@ pub fn short_of(text: &str) -> String {
     if first.chars().count() > 80 { format!("{cut}...") } else { cut }
 }
 
+pub fn normalized_text(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+fn proposal_verb(r: &ItemRow) -> Option<String> {
+    let body: serde_json::Value = serde_json::from_str(r.body.as_deref()?).ok()?;
+    body.get("verb")?.as_str().map(str::to_string)
+}
+
+pub async fn find_open_same(state: &AppState, topic_id: i64, kind: &str, verb: &str, text: &str) -> ServiceResult<Option<ItemRow>> {
+    let want = normalized_text(text);
+    Ok(q::open_of_kind(&state.pool, topic_id, kind)
+        .await?
+        .into_iter()
+        .find(|r| normalized_text(&r.text) == want && (kind != "proposal" || proposal_verb(r).as_deref() == Some(verb))))
+}
+
 fn read_log(path: &Option<String>) -> Vec<String> {
     let Some(p) = path else { return Vec::new() };
     let text = std::fs::read_to_string(p).unwrap_or_default();
