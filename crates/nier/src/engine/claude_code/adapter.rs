@@ -178,6 +178,14 @@ fn session_started(dir: &Path, session: &str) -> bool {
     dir.join(session).exists() || dir.join(format!("{session}.jsonl")).exists()
 }
 
+pub fn input_box_shown(pane: &str) -> bool {
+    let lines: Vec<&str> = pane.lines().collect();
+    lines.windows(2).any(|w| {
+        let rule = w[0].trim();
+        !rule.is_empty() && rule.chars().all(|c| c == '─') && w[1].trim_start().starts_with('❯')
+    })
+}
+
 impl ClaudeCodeEngine {
     pub fn new(tmux: Arc<dyn TmuxRunner>, cfg: AdapterConfig) -> Self {
         Self { tmux, cfg, workers: Mutex::new(HashMap::new()) }
@@ -239,6 +247,11 @@ impl ClaudeCodeEngine {
 
     fn rt(&self, handle: &WorkerHandle) -> EngineResult<Arc<WorkerRt>> {
         self.workers.lock().unwrap().get(&handle.name).cloned().ok_or_else(|| EngineError::NoWorker(handle.name.clone()))
+    }
+
+    async fn input_ready(&self, name: &str) -> EngineResult<bool> {
+        let out = self.tmux(tmux::capture(name), None).await?;
+        Ok(out.success && input_box_shown(&out.stdout))
     }
 
     async fn tmux(&self, args: Vec<String>, stdin: Option<Vec<u8>>) -> EngineResult<tmux::TmuxOutput> {
@@ -321,7 +334,7 @@ impl Engine for ClaudeCodeEngine {
         }
         let handle = WorkerHandle { name: spec.name.clone() };
         let waited = std::time::Instant::now();
-        while !session_started(&dir, &session) {
+        while !session_started(&dir, &session) && !self.input_ready(&spec.name).await? {
             if waited.elapsed() >= self.cfg.ready_wait {
                 let _ = self.kill(&spec.name).await;
                 return Err(EngineError::StartBlocked);
@@ -330,12 +343,21 @@ impl Engine for ClaudeCodeEngine {
         }
         let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.clone())), rx: Mutex::new(None), task: Mutex::new(None), discard: None });
         self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
-        self.spawn_tail(&rt, dir.join(format!("{session}.jsonl")), 0);
-        if let Some(text) = &spec.bootstrap
-            && let Err(e) = self.paste(&spec.name, text).await
-        {
-            let _ = self.stop(&handle).await;
-            return Err(e);
+        let transcript = dir.join(format!("{session}.jsonl"));
+        self.spawn_tail(&rt, transcript.clone(), 0);
+        if let Some(text) = &spec.bootstrap {
+            if let Err(e) = self.paste(&spec.name, text).await {
+                let _ = self.stop(&handle).await;
+                return Err(e);
+            }
+            let pasted = std::time::Instant::now();
+            while !transcript.exists() {
+                if pasted.elapsed() >= self.cfg.ready_wait {
+                    let _ = self.stop(&handle).await;
+                    return Err(EngineError::StartBlocked);
+                }
+                tokio::time::sleep(self.cfg.poll).await;
+            }
         }
         Ok(handle)
     }
@@ -448,6 +470,15 @@ mod tests {
             cmd,
             ["claude", "--settings", "/t/w/s.json", "--mcp-config", "/t/w/m.json", "--model", "m", "--permission-mode", "auto", "--add-dir", "/t/scratch/7"]
         );
+    }
+
+    #[test]
+    fn the_input_box_is_a_prompt_line_under_a_rule_and_a_dialog_choice_is_not() {
+        let ready = " ▐▛███▛█   Claude Code v2.1.337\n  ~/t/4\n──────────────\n❯ \n──────────────\n  ⏸ manual mode on\n";
+        assert!(input_box_shown(ready));
+        let trust = "Do you trust the files in this folder?\n\n❯ 1. Yes, proceed\n  2. No, exit\n";
+        assert!(!input_box_shown(trust));
+        assert!(!input_box_shown(""));
     }
 
     #[test]

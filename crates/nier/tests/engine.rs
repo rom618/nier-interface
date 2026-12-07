@@ -110,7 +110,7 @@ async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
     assert!(matches!(kinds[1], EngineEventKind::AssistantText { .. }));
     assert!(matches!(kinds[2], EngineEventKind::Usage { .. }));
 
-    let calls = tmux.calls();
+    let calls: Vec<_> = tmux.calls().into_iter().filter(|c| c.args[0] != "capture-pane").collect();
     let new = &calls[0].args;
     assert_eq!(new[0], "new-session");
     assert!(new.windows(2).any(|w| w == ["-e", "NIER_WORKER_TOKEN=tok"]));
@@ -211,6 +211,48 @@ async fn session_directory_is_the_ready_signal_and_transcript_may_come_later() {
     let mut rx = engine.events(&handle).await.unwrap();
     let e = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap();
     assert!(matches!(e.kind, EngineEventKind::UserText { .. }));
+}
+
+#[tokio::test]
+async fn a_cold_start_without_any_session_file_pastes_once_the_input_box_shows_then_waits_for_the_transcript() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let cfg = config(dir.path());
+    let engine = ClaudeCodeEngine::new(tmux.clone(), cfg.clone());
+    let sp = spec(dir.path(), Some("[nier-internal] boot"));
+    let project = nier::engine::claude_code::transcript::project_dir(&cfg.projects_dir, &sp.cwd);
+    let tmux2 = tmux.clone();
+    tokio::spawn(async move {
+        let id = session_soon(&tmux2).await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(tmux2.calls().iter().all(|c| c.args[0] != "paste-buffer"), "nothing is pasted before the input box shows");
+        tmux2.set_pane("Claude Code\n────────\n❯ \n────────\n");
+        for _ in 0..200 {
+            if tmux2.calls().iter().any(|c| c.args[0] == "send-keys") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join(format!("{id}.jsonl")), "{\"type\":\"user\",\"uuid\":\"u1\",\"message\":{\"content\":\"[nier-internal] boot\"}}\n").unwrap();
+    });
+    let handle = engine.start(sp).await.unwrap();
+    assert_eq!(engine.session_id(&handle).await, session_of_command(&tmux));
+    let calls = tmux.calls();
+    let paste = calls.iter().position(|c| c.args[0] == "paste-buffer").unwrap();
+    assert!(calls[..paste].iter().any(|c| c.args[0] == "capture-pane"));
+}
+
+#[tokio::test]
+async fn a_bootstrap_that_never_reaches_the_transcript_blocks_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    tmux.set_pane("────────\n❯ \n────────\n");
+    let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
+    let err = engine.start(spec(dir.path(), Some("[nier-internal] boot"))).await.unwrap_err();
+    assert!(matches!(err, nier::engine::EngineError::StartBlocked));
+    assert!(tmux.calls().iter().any(|c| c.args[0] == "paste-buffer"));
+    assert!(tmux.sessions().is_empty());
 }
 
 mod pi {

@@ -17,6 +17,7 @@ ENV=(
   NIER_DOCS_REPOS="$T/docs"
   NIER_MODEL=haiku
   NIER_HOLD_ENGINES="${NIER_HOLD_ENGINES-}"
+  NIER_IDLE_SWAP_SECS="${NIER_IDLE_SWAP_SECS-}"
   NIER_SORT_MODEL=haiku
   NIER_AETHER_KEY="$HOME/.config/aether/key"
   NIER_PI_BIN="$HOME/.pi/agent/bin/pi"

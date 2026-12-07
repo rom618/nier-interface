@@ -49,6 +49,7 @@ pub struct Call {
 pub struct FakeTmux {
     pub calls: Mutex<Vec<Call>>,
     sessions: Mutex<Vec<String>>,
+    pane: Mutex<String>,
 }
 
 impl FakeTmux {
@@ -62,6 +63,10 @@ impl FakeTmux {
 
     pub fn add_session(&self, name: &str) {
         self.sessions.lock().unwrap().push(name.to_string());
+    }
+
+    pub fn set_pane(&self, text: &str) {
+        *self.pane.lock().unwrap() = text.to_string();
     }
 }
 
@@ -89,6 +94,7 @@ impl TmuxRunner for FakeTmux {
                 sessions.retain(|s| Some(s) != name.as_ref());
             }
             Some("list-sessions") => out.stdout = sessions.iter().map(|s| format!("{s}\n")).collect(),
+            Some("capture-pane") => out.stdout = self.pane.lock().unwrap().clone(),
             _ => {}
         }
         Ok(out)
@@ -126,6 +132,10 @@ pub fn paste_buffer(buffer: &str, name: &str) -> Vec<String> {
 
 pub fn press(name: &str, key: &str) -> Vec<String> {
     vec!["send-keys".into(), "-t".into(), exact(name), key.into()]
+}
+
+pub fn capture(name: &str) -> Vec<String> {
+    vec!["capture-pane".into(), "-p".into(), "-t".into(), exact(name)]
 }
 
 pub fn has_session(name: &str) -> Vec<String> {
