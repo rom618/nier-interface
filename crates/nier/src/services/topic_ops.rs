@@ -26,14 +26,10 @@ pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceRe
         return Ok(mode.to_string());
     }
     refuse_mode(state, &topic.engine, mode)?;
-    if let Some(running) = state.workers.get(thread_id) {
-        let busy = {
-            let s = running.status.lock().unwrap();
-            s.working || !s.open_tools.is_empty() || s.stopping
-        };
-        if busy {
-            return Err(ServiceError::Conflict("the worker is busy; change the mode when it is idle".into()));
-        }
+    if let Some(running) = state.workers.get(thread_id)
+        && workers::busy(state, &running).await
+    {
+        return Err(ServiceError::Conflict("the worker is busy; change the mode when it is idle".into()));
     }
     q::set_perm_mode(&state.pool, topic.id, mode, now_ms()).await?;
     for t in q::threads_of_topic(&state.pool, topic.id).await? {

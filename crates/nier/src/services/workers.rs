@@ -817,7 +817,19 @@ pub async fn restart_after_rewind(state: &AppState, thread_id: i64) -> ServiceRe
 
 fn is_busy(running: &Running) -> bool {
     let s = running.status.lock().unwrap();
-    s.working || !s.open_tools.is_empty() || s.stopping
+    s.working || !s.open_tools.is_empty() || s.stopping || s.bg_shells.iter().any(|b| b.ended.is_none())
+}
+
+async fn background_agents_run(state: &AppState, running: &Running) -> bool {
+    let session = running.status.lock().unwrap().session_id.clone();
+    let Some(session) = session.filter(|_| can(state, running, "background")) else { return false };
+    let Ok(Some(thread)) = topics_q::get_thread(&state.pool, running.thread_id).await else { return false };
+    let Ok(Some(topic)) = topics_q::get_topic(&state.pool, thread.topic_id).await else { return false };
+    crate::engine::claude_code::subagents::list(&state.config.claude_projects_dir, std::path::Path::new(&topic.folder), &session).iter().any(|a| a.background && a.state == "running")
+}
+
+pub async fn busy(state: &AppState, running: &Running) -> bool {
+    is_busy(running) || background_agents_run(state, running).await
 }
 
 pub async fn compact(state: &AppState, thread_id: i64, focus: Option<&str>) -> ServiceResult<()> {
@@ -826,7 +838,7 @@ pub async fn compact(state: &AppState, thread_id: i64, focus: Option<&str>) -> S
     if !can(state, &running, "compact") {
         return Err(ServiceError::Conflict(format!("{} cannot compact a conversation", running.engine)));
     }
-    if is_busy(&running) || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
+    if busy(state, &running).await || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
         return Err(ServiceError::Conflict("the agent is working; run /compact when it is idle".into()));
     }
     {
@@ -853,8 +865,11 @@ pub async fn clear_context(state: &AppState, thread_id: i64) -> ServiceResult<()
 
 pub async fn clear_context_with(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<()> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    let running = state.workers.get(thread_id);
-    if running.as_ref().is_some_and(|r| is_busy(r)) || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
+    let running_busy = match state.workers.get(thread_id) {
+        Some(r) => busy(state, &r).await,
+        None => false,
+    };
+    if running_busy || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
         return Err(ServiceError::Conflict("the agent is working; run /clear when it is idle".into()));
     }
     conversation::append(state, Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "clear", "text": text}), internal: false, source_uuid: None, ts: None }).await?;
@@ -866,7 +881,12 @@ pub async fn clear_context_with(state: &AppState, thread_id: i64, text: &str) ->
 }
 
 async fn chat_thread_is_quiet(state: &AppState, thread_id: i64, now: i64) -> ServiceResult<bool> {
-    if state.workers.get(thread_id).is_some_and(|r| is_busy(&r)) || state.lanes.busy(thread_id) {
+    if let Some(r) = state.workers.get(thread_id)
+        && busy(state, &r).await
+    {
+        return Ok(false);
+    }
+    if state.lanes.busy(thread_id) {
         return Ok(false);
     }
     if pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 || !crate::db::held::list(&state.pool, thread_id).await?.is_empty() {
@@ -913,7 +933,7 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let Some(running) = state.workers.get(thread_id) else { return Ok(Restart::NoWorker) };
     let waiting = pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0;
-    if is_busy(&running) || waiting {
+    if busy(state, &running).await || waiting {
         running.status.lock().unwrap().restart_pending = true;
         return Ok(Restart::AfterTurn);
     }
@@ -982,9 +1002,12 @@ pub fn on_turn_end(state: &AppState, running: &Running) {
 }
 
 pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {
+    if background_agents_run(state, running).await {
+        return false;
+    }
     {
         let mut s = running.status.lock().unwrap();
-        if s.working || !s.open_tools.is_empty() || s.stopping {
+        if s.working || !s.open_tools.is_empty() || s.stopping || s.bg_shells.iter().any(|b| b.ended.is_none()) {
             return false;
         }
         s.stopping = true;

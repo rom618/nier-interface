@@ -772,3 +772,59 @@ async fn a_message_pasted_before_a_resume_restart_fails_with_a_retryable_error()
     workers::sweep_once(&env.state, nier::db::now_ms() + 10_000).await;
     assert_eq!(env.sink.count_of(BugKind::MessageNotDelivered), 0);
 }
+
+async fn with_background_shell(env: &common::Env, t: i64) {
+    say(env, t, "start a server").await;
+    env.wait_events(t, 2).await;
+    env.engine.push("nier-1", bash("bg1", true));
+    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "bg1".into(), content: "Command running in background with ID: shell7".into(), is_error: false });
+    env.engine.push("nier-1", EngineEventKind::AssistantText { text: "it runs".into(), message_id: None, stop_reason: Some("end_turn".into()) });
+    env.engine.push("nier-1", EngineEventKind::TurnEnd);
+    env.wait_events(t, 5).await;
+}
+
+#[tokio::test]
+async fn a_running_background_shell_keeps_the_worker_from_an_idle_swap_until_it_ends() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    with_background_shell(&env, t).await;
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 0);
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/command"), Some(json!({"name": "clear"}))).await;
+    assert_eq!(s, 409, "{v}");
+    env.engine.push("nier-1", EngineEventKind::HarnessText { text: "<task-notification>\n<task-id>shell7</task-id>\n<status>completed</status>\n</task-notification>".into() });
+    for _ in 0..200 {
+        if env.state.workers.get(t).unwrap().status.lock().unwrap().bg_shells.iter().all(|b| b.ended.is_some()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+}
+
+#[tokio::test]
+async fn a_background_shell_delays_a_model_restart_to_after_the_turn() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    with_background_shell(&env, t).await;
+    let topic_id: i64 = sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(t).fetch_one(&env.state.pool).await.unwrap();
+    let (s, v) = env.call("POST", &format!("/api/topics/{topic_id}/model"), Some(json!({"effort": "high"}))).await;
+    assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("after_turn")));
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/mode"), Some(json!({"mode": "plan"}))).await;
+    assert_eq!(s, 409);
+}
+
+#[tokio::test]
+async fn a_running_background_sub_agent_keeps_the_worker_from_an_idle_swap() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    let folder = env.topic_folder("job").await;
+    let sub = nier::engine::claude_code::subagents::subagents_dir(&env.state.config.claude_projects_dir, &folder, "session-nier-1");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("agent-a1.jsonl"), json!({"type": "user", "uuid": "u1", "timestamp": "2026-12-07T10:00:00.000Z", "message": {"content": "dig"}}).to_string() + "\n").unwrap();
+    std::fs::write(sub.join("agent-a1.meta.json"), json!({"agentType": "Explore", "description": "dig", "requestNonInteractive": true, "finished": false}).to_string()).unwrap();
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 0);
+    std::fs::write(sub.join("agent-a1.meta.json"), json!({"agentType": "Explore", "description": "dig", "requestNonInteractive": true, "finished": true}).to_string()).unwrap();
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+}
