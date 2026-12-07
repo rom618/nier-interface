@@ -440,7 +440,7 @@ async fn status_line_hook_sets_the_meta_that_the_snapshot_and_the_stream_show() 
 async fn topic_list_tool_lists_active_topics_without_chat_and_run_topics() {
     let rig = rig().await;
     rig.env.new_thread("camille").await;
-    rig.env.call("GET", "/api/chat", None).await;
+    nier::services::topics::ensure_chat(&rig.env.state).await.unwrap();
     let (_, archived) = rig.env.call("POST", "/api/topics", Some(json!({"name": "old-stuff", "kind": "task"}))).await;
     rig.env.call("POST", &format!("/api/topics/{}/archive", archived["id"]), None).await;
     let c = caller(&rig, "tok-alpha");

@@ -231,7 +231,7 @@ pub async fn list(state: &AppState) -> ServiceResult<Vec<TopicView>> {
 
 pub async fn create(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>) -> ServiceResult<TopicView> {
     if kind == TopicKind::Chat {
-        return Err(ServiceError::BadRequest("the Chat topic is made by GET /api/chat only".into()));
+        return Err(ServiceError::BadRequest("the Chat topic is made by the server at startup only".into()));
     }
     create_any(state, name, kind, parent_topic).await
 }
@@ -239,19 +239,21 @@ pub async fn create(state: &AppState, name: &str, kind: TopicKind, parent_topic:
 pub const CHAT_NAME: &str = "Chat";
 
 pub async fn chat(state: &AppState) -> ServiceResult<(q::TopicRow, i64)> {
-    let topic = match q::chat_topic(&state.pool).await? {
-        Some(t) => t,
-        None if state.config.mirror => return Err(ServiceError::NotFound),
-        None => {
-            let mut name = CHAT_NAME.to_string();
-            while q::get_topic_by_name(&state.pool, &name).await?.is_some() {
-                name.push_str("-nier");
-            }
-            create_any(state, &name, TopicKind::Chat, None).await?.topic
-        }
-    };
+    let topic = q::chat_topic(&state.pool).await?.ok_or(ServiceError::NotFound)?;
     let thread = q::threads_of_topic(&state.pool, topic.id).await?.into_iter().next().ok_or(ServiceError::NotFound)?;
     Ok((topic, thread.id))
+}
+
+pub async fn ensure_chat(state: &AppState) -> ServiceResult<()> {
+    if q::chat_topic(&state.pool).await?.is_some() {
+        return Ok(());
+    }
+    let mut name = CHAT_NAME.to_string();
+    while q::get_topic_by_name(&state.pool, &name).await?.is_some() {
+        name.push_str("-nier");
+    }
+    create_any(state, &name, TopicKind::Chat, None).await?;
+    Ok(())
 }
 
 async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>) -> ServiceResult<TopicView> {

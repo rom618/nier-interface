@@ -151,3 +151,59 @@ async fn mirror_mode_makes_every_person_read_only() {
     let (s, _) = env.call_with("GET", "/api/topics", None, &[("cookie", "nier_session=abc")]).await;
     assert_eq!(s, 401);
 }
+
+#[tokio::test]
+async fn no_get_route_writes_the_database_for_a_gate_request() {
+    let env = gated().await;
+    env.new_thread("job").await;
+    let pool = &env.state.pool;
+    let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'events_fts%' AND name NOT IN ('_sqlx_migrations', 'bugs')").fetch_all(pool).await.unwrap();
+    sqlx::query("CREATE TABLE test_writes (tbl TEXT NOT NULL, op TEXT NOT NULL)").execute(pool).await.unwrap();
+    for table in &tables {
+        for op in ["INSERT", "UPDATE", "DELETE"] {
+            let sql = format!("CREATE TRIGGER test_w_{table}_{op} AFTER {op} ON {table} BEGIN INSERT INTO test_writes VALUES ('{table}', '{op}'); END");
+            sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();
+        }
+    }
+    let mut checked = 0;
+    for (_, path) in spec_routes(false) {
+        if path.starts_with("/api/agent") || path.starts_with("/auth") || path == "/api/stream" {
+            continue;
+        }
+        let url = concrete(&path);
+        let url = if url.contains("/raw") { format!("{url}?path=out/none") } else { url };
+        env.call_with("GET", &url, None, &gate()).await;
+        checked += 1;
+    }
+    assert!(checked > 30, "checked only {checked}");
+    let writes: Vec<(String, String)> = sqlx::query_as("SELECT tbl, op FROM test_writes").fetch_all(pool).await.unwrap();
+    assert!(writes.is_empty(), "GET routes wrote: {writes:?}");
+    assert!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM topics WHERE kind = 'chat'").fetch_one(pool).await.unwrap() == 0);
+}
+
+#[tokio::test]
+async fn the_extra_listener_serves_the_person_api_without_the_agent_api_or_sign_in() {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+    let env = gated().await;
+    env.new_thread("job").await;
+    let app = nier::extra_router(env.state.clone());
+    let status = |path: &str, gate_on: bool| {
+        let mut req = Request::builder().method("GET").uri(path);
+        if gate_on {
+            req = req.header("x-nier-gate", GATE);
+        }
+        let app = app.clone();
+        let req = req.body(Body::empty()).unwrap();
+        async move { app.oneshot(req).await.unwrap().status().as_u16() }
+    };
+    assert_eq!(status("/api/topics", true).await, 200);
+    assert_eq!(status("/api/health", false).await, 200);
+    for path in ["/api/agent", "/api/agent/topics", "/auth/ciel?code=abc"] {
+        assert_eq!(status(path, true).await, 404, "{path}");
+    }
+    let main = nier::router(env.state.clone());
+    let req = Request::builder().method("GET").uri("/api/agent").body(Body::empty()).unwrap();
+    assert_ne!(main.oneshot(req).await.unwrap().status().as_u16(), 404, "the main listener keeps the agent API");
+}

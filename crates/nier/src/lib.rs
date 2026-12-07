@@ -56,7 +56,22 @@ pub fn api_yaml() -> String {
 }
 
 pub fn router(state: AppState) -> Router {
-    let protected = Router::new()
+    let agent = if state.config.mirror { Router::new() } else { http::agent::router(state.clone()) };
+    Router::new()
+        .route("/api/health", get(http::health::get))
+        .route("/auth/ciel", get(http::auth::ciel))
+        .merge(person_routes(&state))
+        .merge(agent)
+        .fallback(http::web::fallback)
+        .with_state(state)
+}
+
+pub fn extra_router(state: AppState) -> Router {
+    Router::new().route("/api/health", get(http::health::get)).merge(person_routes(&state)).fallback(http::web::fallback).with_state(state)
+}
+
+fn person_routes(state: &AppState) -> Router<AppState> {
+    Router::new()
         .route("/api/topics", get(http::topics::list).post(http::topics::create))
         .route("/api/topics/open", post(http::topics::open))
         .route("/api/me", get(http::me::get))
@@ -140,12 +155,5 @@ pub fn router(state: AppState) -> Router {
         .route("/api/pending/{id}/answer", post(http::pending::answer))
         .route("/api/search", get(http::conversation::search))
         .route("/api/stream", get(http::stream::get))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), http::auth::require_person));
-    Router::new()
-        .route("/api/health", get(http::health::get))
-        .route("/auth/ciel", get(http::auth::ciel))
-        .merge(protected)
-        .merge(if state.config.mirror { Router::new() } else { http::agent::router(state.clone()) })
-        .fallback(http::web::fallback)
-        .with_state(state)
+        .layer(axum::middleware::from_fn_with_state(state.clone(), http::auth::require_person))
 }

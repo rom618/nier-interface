@@ -56,10 +56,10 @@ async fn serve_mirror() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&config.http_addr).await.map_err(|e| anyhow::anyhow!("{}: {e}", config.http_addr))?;
     nier::services::mirror_watch::spawn(state.clone(), swap);
     tracing::info!(addr = %config.http_addr, db = %config.db_path.display(), "nier mirror listening");
-    let router = nier::router(state);
     if let Some(addr) = config.extra_http_addr.clone() {
-        nier::services::extra_listener::spawn(addr, router.clone());
+        nier::services::extra_listener::spawn(addr, nier::extra_router(state.clone()));
     }
+    let router = nier::router(state);
     axum::serve(listener, router).await?;
     Ok(())
 }
@@ -71,6 +71,7 @@ async fn serve() -> anyhow::Result<()> {
     let state = build_state().await?;
     let listener = tokio::net::TcpListener::bind(&state.config.http_addr).await.map_err(|e| anyhow::anyhow!("{}: {e} (is another nier serve running?)", state.config.http_addr))?;
     nier::services::workers::rebuild(&state).await?;
+    nier::services::topics::ensure_chat(&state).await?;
     nier::services::workers::spawn_sweeper(state.clone());
     nier::services::warming::spawn_warmer(state.clone());
     if state.config.sort_weekly {
@@ -89,7 +90,7 @@ async fn serve() -> anyhow::Result<()> {
     });
     let router = nier::router(state.clone());
     if let Some(addr) = state.config.extra_http_addr.clone() {
-        nier::services::extra_listener::spawn(addr, router.clone());
+        nier::services::extra_listener::spawn(addr, nier::extra_router(state.clone()));
     }
     axum::serve(listener, router).await?;
     Ok(())
