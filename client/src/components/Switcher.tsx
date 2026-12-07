@@ -138,11 +138,15 @@ export function Switcher() {
                       <span>{t.name}</span>
                       {label && <span className="tag">{label}</span>}
                       {count > 0 && (
-                        <span className={`swc${topicState(t, items).needs ? " amb" : ""}`} title={`${count} open`}>
+                        <span className={`swc${topicState(t, items).needs ? " amb" : ""}`} title={`${count} open item${count === 1 ? "" : "s"}`} aria-label={`${count} open item${count === 1 ? "" : "s"}`}>
                           {count}
                         </span>
                       )}
-                      {pos > -1 && <span className="swn">{pos + 1}</span>}
+                      {pos > -1 && (
+                        <span className="swk" title={`In slot ${pos + 1}`} aria-label={`in slot ${pos + 1}`}>
+                          {pos + 1}
+                        </span>
+                      )}
                       {last && <span className="swn swlast">{last}</span>}
                     </button>
                     {pick || readOnly ? null : pos > -1 ? (

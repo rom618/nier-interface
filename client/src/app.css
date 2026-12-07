@@ -420,6 +420,7 @@ details.task p{margin:0 0 var(--space-1)}
 .swpin{border:0;background:none;color:var(--text-muted);font-size:var(--text-s);min-height:var(--tap);padding:0 var(--space-3);border-radius:var(--radius-s);white-space:nowrap}
 .swpin:hover{background:var(--bg);color:var(--text)}
 .swn{font-size:var(--text-s);color:var(--text-muted);font-variant-numeric:tabular-nums}
+.swk{flex:none;min-width:1.4em;padding:0 3px;border:1px solid var(--border);border-radius:4px;font-size:0.75rem;line-height:1.35;text-align:center;color:var(--text-muted);font-variant-numeric:tabular-nums}
 .help{padding:var(--space-4) var(--space-5) var(--space-5);display:flex;flex-direction:column;gap:var(--space-2)}
 .help h2{margin:0 0 var(--space-2);font-size:var(--text-m);font-weight:600}
 .help .kr{display:flex;gap:var(--space-4);align-items:baseline}
@@ -549,6 +550,8 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
   .slotbar{display:flex;overflow-x:auto;scrollbar-width:none}
   .slot{width:auto}
   .slotbar .slot{container-type:normal}
+  .swopen{flex-wrap:wrap;row-gap:0;padding:var(--space-1) 0}
+  .swr .swopen .swlast{flex:1 1 100%;text-align:left}
   .slot .sa{display:inline}
   .slot.empty{display:none}
   body.alt .slot.empty{display:inline-flex}

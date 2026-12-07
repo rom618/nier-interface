@@ -42,7 +42,7 @@ The look follows mockup a8 (`~/claude/issues/cc_interface/out/mockup-a8.html`): 
   and delete the `android/`, `ios/`, `Square*` and `StoreLogo` files it adds.
 - Topic list: the Switcher rows show the open item count (amber when something blocks you),
   "not started" for a topic with no session, sort needs you first then last activity, and a
-  "Needs you" filter. Groups: Needs you, Your turn (an unread reply and nothing blocking or working; oldest waiting first, `byWaiting` on `waitingSince`), Working, Recent, Paused, Done, Archived (search only). This is the macro TODO list; there is no To do screen. The per-topic list
+  "Needs you" filter. The open count says "N open items" on hover; the slot number is drawn as a key cap ("In slot N"). On the phone the last line goes under the name so Move to / Unpin do not hide it. Groups: Needs you, Your turn (an unread reply and nothing blocking or working; oldest waiting first, `byWaiting` on `waitingSince`), Working, Recent, Paused, Done, Archived (search only). This is the macro TODO list; there is no To do screen. The per-topic list
   (`LaterList`) groups Later and Checks, shows "from <page>" for imported items and can dismiss.
 - Files tab (side column next to Agents, opened by the "files" chip): Outputs (`dir=outputs`: `out/` and `scratch-out/` merged, newest first; entries not backed up carry a grey "not backed up" mark), `in/`
   with a drop zone and file picker (a name that exists asks before replacing), `work/` (scratch, not backed up) folded.
