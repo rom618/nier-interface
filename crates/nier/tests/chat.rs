@@ -196,6 +196,19 @@ async fn a_proposed_topic_names_a_similar_active_topic() {
     assert!(card["similar"].is_null(), "{card}");
 }
 
+#[tokio::test]
+async fn a_route_card_is_the_same_only_with_the_same_message_and_target() {
+    let env = common::env().await;
+    let (_, thread) = chat(&env).await;
+    warm(&env, thread).await;
+    let a = press(&env, thread, json!({"new_topic": "garden", "text": "plant the tomatoes"})).await.unwrap()["item_id"].as_i64().unwrap();
+    let again = press(&env, thread, json!({"new_topic": "garden", "text": "Plant  the tomatoes "})).await.unwrap();
+    assert_eq!((again["item_id"].as_i64(), again["existing"].as_bool()), (Some(a), Some(true)));
+    let other_text = press(&env, thread, json!({"new_topic": "garden", "text": "water the roses"})).await.unwrap()["item_id"].as_i64().unwrap();
+    let other_target = press(&env, thread, json!({"new_topic": "orchard", "text": "plant the tomatoes"})).await.unwrap()["item_id"].as_i64().unwrap();
+    assert!(other_text != a && other_target != a && other_text != other_target);
+}
+
 const HOUR_MS: i64 = 3_600_000;
 
 async fn quiet_chat() -> (common::Env, i64) {

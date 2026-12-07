@@ -111,12 +111,15 @@ fn proposal_verb(r: &ItemRow) -> Option<String> {
     body.get("verb")?.as_str().map(str::to_string)
 }
 
-pub async fn find_open_same(state: &AppState, topic_id: i64, kind: &str, verb: &str, text: &str) -> ServiceResult<Option<ItemRow>> {
-    let want = normalized_text(text);
-    Ok(q::open_of_kind(&state.pool, topic_id, kind)
-        .await?
-        .into_iter()
-        .find(|r| normalized_text(&r.text) == want && (kind != "proposal" || proposal_verb(r).as_deref() == Some(verb))))
+pub async fn find_open_same(state: &AppState, n: &NewItem, verb: &str) -> ServiceResult<Option<ItemRow>> {
+    let Some(topic_id) = n.topic_id else { return Ok(None) };
+    let want = normalized_text(&n.text);
+    let body = n.body.as_deref().map(normalized_text);
+    Ok(q::open_of_kind(&state.pool, topic_id, &n.kind).await?.into_iter().find(|r| {
+        normalized_text(&r.text) == want
+            && (n.kind != "proposal" || proposal_verb(r).as_deref() == Some(verb))
+            && (n.kind != "route" || (r.target_topic_id == n.target_topic_id && r.name == n.name && r.body.as_deref().map(normalized_text) == body))
+    }))
 }
 
 fn proposed_topic(r: &ItemRow) -> Option<(String, String)> {

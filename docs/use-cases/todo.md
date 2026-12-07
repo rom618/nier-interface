@@ -62,7 +62,8 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   "existing": true}`. The agent API `POST /api/agent/items` folds text the same way (`changed: false`).
   Alternatives: a closed or dismissed item does not count; items do not store the verb, so
   `check-this` and `review` (both `check`) or `approve` and `blocked` (both `decision`) with the same
-  text count as one.
+  text count as one. A route card is the same only with the same target and the same message (folded
+  the same way).
 - UC-todo-7 the worker's bootstrap `## Topic` block lists the first 10 open later/check items with the
   total and carries the layout paragraph (also UC-files-11).
 - UC-todo-8 (client step, e2e) the topic list shows open counts, the blocking mark, the "needs you"
