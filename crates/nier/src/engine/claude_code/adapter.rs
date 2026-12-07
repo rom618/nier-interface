@@ -91,12 +91,14 @@ fn with_plugins_off(mut settings: serde_json::Value, disabled_plugins: &[String]
     settings.to_string()
 }
 
+pub const NIER_MCP_RULE: &str = "mcp__nier__*";
+
 pub fn settings_json(nier_exe: &Path, cwd: &Path, extra_allow: &[String], deny: &[String], disabled_plugins: &[String], plugin_dirs: &[PathBuf], judge: PermissionJudge) -> String {
     let quoted = tmux::shell_quote(&nier_exe.to_string_lossy());
     let command = format!("{quoted} hook permission");
     let status = format!("{quoted} hook status");
     let handoffs = format!("/{}/handoffs/**", cwd.to_string_lossy());
-    let mut allow = vec![format!("Write({handoffs})"), format!("Edit({handoffs})")];
+    let mut allow = vec![format!("Write({handoffs})"), format!("Edit({handoffs})"), NIER_MCP_RULE.to_string()];
     allow.extend(extra_allow.iter().cloned());
     let mut settings = json!({
         "permissions": {"allow": allow, "deny": deny},
@@ -509,9 +511,11 @@ mod tests {
     fn settings_json_has_extra_allow_rules() {
         let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &["Bash(ls:*)".into(), "WebFetch(domain:docs.rs)".into()], &[], &[], &[], PermissionJudge::Nier)).unwrap();
         let allow: Vec<&str> = v["permissions"]["allow"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
-        assert_eq!(allow, ["Write(//t/topic/handoffs/**)", "Edit(//t/topic/handoffs/**)", "Bash(ls:*)", "WebFetch(domain:docs.rs)"]);
+        assert_eq!(allow, ["Write(//t/topic/handoffs/**)", "Edit(//t/topic/handoffs/**)", "mcp__nier__*", "Bash(ls:*)", "WebFetch(domain:docs.rs)"]);
         let plain: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &[], &[], &[], PermissionJudge::Nier)).unwrap();
-        assert_eq!(plain["permissions"]["allow"].as_array().unwrap().len(), 2);
+        assert_eq!(plain["permissions"]["allow"].as_array().unwrap().len(), 3);
+        let external: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &[], &[], &[], PermissionJudge::External)).unwrap();
+        assert_eq!(external["permissions"]["allow"][2], "mcp__nier__*");
         assert!(plain.get("enabledPlugins").is_none() && plain.get("env").is_none());
     }
 
