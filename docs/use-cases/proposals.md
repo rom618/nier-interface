@@ -16,7 +16,8 @@ As rom, I want accepting a proposal to do it, so that a split or a new thread is
   first thread of the new topic (numbered from 1); the source thread keeps the earlier ones; Undo
   puts them back in place.
 - UC-split-7 (cargo) Undo is refused once the split-off thread has new messages or a new message of
-  the source took the place of a moved one.
+  the source took the place of a moved one; a hidden event that did (the retired worker's handoff
+  turn) moves after the messages put back and does not block it.
 - UC-split-8 (cargo) A bad split (no part, a thread of another topic, a thread in two parts, the
   same name twice, a taken name, a thread moved and cut, a range that is not in the thread) is
   refused and changes nothing.

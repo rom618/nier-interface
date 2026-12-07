@@ -288,7 +288,7 @@ pub async fn read_seq(pool: &Pool, thread_id: i64) -> Result<i64, DbError> {
 
 pub async fn seqs_taken(pool: &Pool, thread_id: i64, events: &[EventSnap]) -> Result<bool, DbError> {
     for e in events {
-        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND seq = ? AND id <> ?").bind(thread_id).bind(e.seq).bind(e.id).fetch_one(pool).await?;
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND seq = ? AND id <> ? AND internal = 0").bind(thread_id).bind(e.seq).bind(e.id).fetch_one(pool).await?;
         if n > 0 {
             return Ok(true);
         }
@@ -391,9 +391,21 @@ pub async fn split_undo(pool: &Pool, u: &SplitUndo<'_>, now: i64) -> Result<(), 
     for e in u.events {
         sqlx::query("UPDATE events SET seq = -id WHERE id = ?").bind(e.id).execute(&mut *tx).await?;
     }
+    let mut displaced = Vec::new();
+    for e in u.events {
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM events WHERE thread_id = ? AND seq = ? AND id <> ? AND internal = 1").bind(e.thread_id).bind(e.seq).bind(e.id).fetch_all(&mut *tx).await?;
+        for id in ids {
+            sqlx::query("UPDATE events SET seq = -id WHERE id = ?").bind(id).execute(&mut *tx).await?;
+            displaced.push(id);
+        }
+    }
     for e in u.events {
         sqlx::query("UPDATE events SET thread_id = ?, seq = ? WHERE id = ?").bind(e.thread_id).bind(e.seq).bind(e.id).execute(&mut *tx).await?;
         sqlx::query("UPDATE events_fts SET thread_id = ?, topic_id = ? WHERE rowid = ?").bind(e.thread_id).bind(u.source).bind(e.id).execute(&mut *tx).await?;
+    }
+    displaced.sort();
+    for id in displaced {
+        sqlx::query("UPDATE events SET seq = (SELECT MAX(seq) FROM events AS other WHERE other.thread_id = events.thread_id) + 1 WHERE id = ?").bind(id).execute(&mut *tx).await?;
     }
     for (thread, seq) in u.read_seqs {
         sqlx::query("UPDATE threads SET read_seq = MAX(read_seq, ?) WHERE id = ?").bind(seq).bind(thread).execute(&mut *tx).await?;

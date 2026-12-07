@@ -157,13 +157,34 @@ async fn uc_split_7_undo_is_refused_once_either_side_has_new_messages() {
     assert_eq!(s, 409, "{u}");
 
     let (big2, thread2) = topic(&env, "big2", "task").await;
-    say(&env, thread2, "one").await;
-    say(&env, thread2, "two").await;
+    for text in ["one", "two", "three", "four"] {
+        say(&env, thread2, text).await;
+    }
+    let last_seq = talk(&env, thread2).await.last().unwrap().1;
     let from = env.events(thread2).await.into_iter().find(|e| e["body"]["text"] == "two").unwrap();
     let (_, v) = split(&env, big2, json!([{"name": "big2-two", "range": {"thread_id": thread2, "from_event": from["id"]}}]), false).await;
-    sqlx::query("INSERT INTO events (thread_id, seq, ts, kind, role, body_json) VALUES (?, ?, 1, 'notice', 'system', '{}')").bind(thread2).bind(from["seq"].as_i64().unwrap()).execute(&env.state.pool).await.unwrap();
+    sqlx::query("INSERT INTO events (thread_id, seq, ts, kind, role, body_json) VALUES (?, ?, 1, 'notice', 'system', '{}')").bind(thread2).bind(last_seq).execute(&env.state.pool).await.unwrap();
     let (s, u) = undo(&env, v["id"].as_i64().unwrap()).await;
     assert_eq!(s, 409, "a message of the source now holds a place the range had: {u}");
+}
+
+#[tokio::test]
+async fn uc_split_7_a_late_internal_event_of_the_retired_worker_does_not_block_undo() {
+    let env = common::env().await;
+    let (big, thread) = topic(&env, "big", "task").await;
+    for text in ["one", "two", "three", "four"] {
+        say(&env, thread, text).await;
+    }
+    let before = talk(&env, thread).await;
+    let last_seq = before.last().unwrap().1;
+    let from = env.events(thread).await.into_iter().find(|e| e["body"]["text"] == "two").unwrap();
+    let (_, v) = split(&env, big, json!([{"name": "big-two", "range": {"thread_id": thread, "from_event": from["id"]}}]), false).await;
+    let late: i64 = sqlx::query_scalar("INSERT INTO events (thread_id, seq, ts, kind, role, body_json, internal) VALUES (?, ?, 1, 'usage', 'assistant', '{}', 1) RETURNING id").bind(thread).bind(last_seq).fetch_one(&env.state.pool).await.unwrap();
+    let (s, u) = undo(&env, v["id"].as_i64().unwrap()).await;
+    assert_eq!(s, 200, "a hidden event written after the split is not a new message: {u}");
+    assert_eq!(talk(&env, thread).await, before);
+    let seq: i64 = sqlx::query_scalar("SELECT seq FROM events WHERE id = ?").bind(late).fetch_one(&env.state.pool).await.unwrap();
+    assert!(seq > last_seq, "the late event goes after the messages put back");
 }
 
 #[tokio::test]
