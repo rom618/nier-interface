@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { start } from "./helpers";
+import { post, start } from "./helpers";
 
 const themes = ["light", "dark"] as const;
 
@@ -38,6 +38,25 @@ for (const theme of themes) {
       await start(page);
       await page.locator("#statsBtn").click();
       await shot(page, "stats");
+    });
+
+    test("header, pool usage with its tooltip", async ({ page }, info) => {
+      await start(page);
+      await post(page, "/dev/usage", { model: "pool" });
+      await page.reload();
+      await (info.project.name === "desktop" ? page.locator("#upool").hover() : page.locator("#ustrip").click());
+      await expect(page.locator("#utip .ur").first()).toContainText("Today");
+      await page.waitForTimeout(500);
+      await expect(page).toHaveScreenshot(`header-pool-${theme}.png`, { mask: [page.locator(".age, .prw, .slot .sa")] });
+    });
+
+    test("stats, pool usage", async ({ page }) => {
+      await start(page);
+      await post(page, "/dev/usage", { model: "pool" });
+      await page.reload();
+      await page.locator("#statsBtn").click();
+      await expect(page.locator("#poolCard")).toBeVisible();
+      await shot(page, "stats-pool");
     });
 
     test("switcher", async ({ page }) => {
