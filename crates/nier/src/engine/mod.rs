@@ -20,6 +20,21 @@ pub fn transcript_parser(engine: &str) -> Option<Box<dyn claude_code::transcript
 }
 
 pub const INTERNAL_MARKER: &str = "[nier-internal]";
+// Starts with "<" on purpose: garde-fou does not count a message starting with "<" as words the person typed.
+pub const APP_LABEL: &str = "<nier-app>Sent by the Nier app, not typed by the person.</nier-app>";
+
+pub fn from_app(text: &str) -> String {
+    format!("{APP_LABEL}\n{text}")
+}
+
+pub fn without_app_label(text: &str) -> &str {
+    let t = text.trim_start();
+    t.strip_prefix(APP_LABEL).map(str::trim_start).unwrap_or(t)
+}
+
+pub fn is_internal(text: &str) -> bool {
+    without_app_label(text).starts_with(INTERNAL_MARKER)
+}
 
 pub fn capabilities_of(engine: &str) -> &'static [&'static str] {
     match engine {
@@ -106,7 +121,7 @@ impl EngineEvent {
 
 pub fn handoff_prompt(path: &Path) -> String {
     format!(
-        "{INTERNAL_MARKER} handoff. Write a handoff of this conversation to {} now: what was asked, what is done, \
+        "{APP_LABEL}\n{INTERNAL_MARKER} handoff. Write a handoff of this conversation to {} now: what was asked, what is done, \
          the next exact step, open questions and decisions, under 3 KB. Then reply with the single word: saved.",
         path.display()
     )

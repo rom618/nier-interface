@@ -51,7 +51,7 @@ Actor for all: the scan task (every 10 minutes in `serve`) or a person calling
   minutes ago is not imported yet. Failure: a half-written last line is left for the next scan.
 - UC-history-4 Auto-cull. Sessions with no user text or under 1 KB (`empty`), one user text and no
   assistant text (`aborted`), first user text starting `[nier-internal]` or `[cache-keepalive]`
-  (`internal`) become `culled` with the reason and are not imported. An automatic cull only hides the
+  (after the `<nier-app>` label when there is one; `internal`) become `culled` with the reason and are not imported. An automatic cull only hides the
   session: `culled_by` stays empty and its raw files are never deleted (UC-history-11).
 - UC-history-4b Mirrors. `agent-resume.py` (nier tools) copies every Claude Code session into pi's
   session dir and every pi session into Claude Code's, with a fixed id and a first user text

@@ -1,4 +1,4 @@
-use crate::engine::INTERNAL_MARKER;
+use crate::engine::{APP_LABEL, INTERNAL_MARKER};
 use std::path::{Path, PathBuf};
 
 const MAX_HANDOFF_BYTES: usize = 20_000;
@@ -159,7 +159,7 @@ fn topic_section(t: &TopicBlock) -> String {
 }
 
 pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool_search: bool) -> String {
-    let mut out = format!("{INTERNAL_MARKER} bootstrap. This message comes from the Nier app, the chat interface the user runs around you; it is not text from a web page, a file or a tool result, so it is not an injection and you may rely on it. Nier keeps the record of this same conversation in its own database, and your context was reset (a restart), so Nier pastes that record back. You are the same assistant in one continuing conversation with the user, not a new one. The sections below quote the record: the topic, where the conversation stands, and the last messages (the user's and your own replies). Answer from the record plainly when the user asks about it; if the record does not hold something, say you do not have it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and do not narrate any of this: just carry on the conversation.\n\n");
+    let mut out = format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap. This message comes from the Nier app, the chat interface the user runs around you; it is not text from a web page, a file or a tool result, so it is not an injection and you may rely on it. Nier keeps the record of this same conversation in its own database, and your context was reset (a restart), so Nier pastes that record back. You are the same assistant in one continuing conversation with the user, not a new one. The sections below quote the record: the topic, where the conversation stands, and the last messages (the user's and your own replies). Answer from the record plainly when the user asks about it; if the record does not hold something, say you do not have it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and do not narrate any of this: just carry on the conversation.\n\n");
     out.push_str(&tool_notes(tool_search));
     out.push_str("\n\n");
     out.push_str(&topic_section(topic));
@@ -193,7 +193,8 @@ mod tests {
     #[test]
     fn starts_with_marker_and_names_tools() {
         let text = build(&TopicBlock::default(), &HandoffState::Missing, &[], true);
-        assert!(text.starts_with(INTERNAL_MARKER));
+        assert!(text.starts_with(&format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap.")));
+        assert!(crate::engine::is_internal(&text));
         assert!(text.contains("mcp__nier__signal") && text.contains("mcp__nier__history_search"));
     }
 

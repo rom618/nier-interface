@@ -49,7 +49,7 @@ async fn select_undo_and_outbox_then_delivered_with_next_message() {
     assert_eq!(events[1]["body"]["text"], "go on");
     assert!(events[0]["body"]["text"].as_str().unwrap().contains("Which db?: pg"));
     let sent = env.engine.sent("nier-1");
-    assert!(sent[1].contains("Which db?: pg") && sent[1].ends_with("go on"));
+    assert_eq!(sent[1], format!("go on\n\n{}\nThe user handled these items in the Nier interface:\n- Which db?: pg", nier::engine::APP_LABEL));
     let (_, list) = env.call("GET", &format!("/api/items?topic={topic}&all=true"), None).await;
     assert_eq!(list[0]["state"], "closed");
     let (s, _) = env.call("POST", &format!("/api/items/{id}/undo"), None).await;
@@ -67,6 +67,7 @@ async fn send_now_delivers_the_outbox_alone_and_the_echo_is_not_duplicated() {
     assert_eq!(events[0]["kind"], "results");
     assert_eq!(events[1]["kind"], "assistant_text");
     assert_eq!(events.len(), 2);
+    assert!(env.engine.sent("nier-1").last().unwrap().starts_with(&format!("{}\nThe user handled these items", nier::engine::APP_LABEL)));
     let (_, v) = env.call("POST", &format!("/api/topics/{topic}/items/send"), None).await;
     assert_eq!(v["sent"], 0);
 }
@@ -109,6 +110,17 @@ async fn pending_items_are_mirrored_and_answerable_as_items() {
     let _ = pid;
     let (s, _) = env.call("POST", &format!("/api/items/{id}/dismiss"), None).await;
     assert_eq!(s, 409);
+    let sent = env.wait_sent("nier-1", 2).await;
+    assert_eq!(sent.last().unwrap(), &nier::engine::from_app("Answer to your question \"Ship it?\": y"));
+}
+
+#[tokio::test]
+async fn the_persons_own_message_is_pasted_verbatim() {
+    let (env, _topic, thread) = setup().await;
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "yes, delete the old branch"}))).await;
+    let sent = env.wait_sent("nier-1", 2).await;
+    assert!(sent[0].starts_with(&format!("{}\n[nier-internal] bootstrap.", nier::engine::APP_LABEL)), "{}", sent[0]);
+    assert_eq!(sent[1], "yes, delete the old branch");
 }
 
 #[tokio::test]
@@ -252,7 +264,7 @@ async fn allow_with_a_comment_sends_it_into_the_turn() {
     let d = held.await.unwrap();
     assert!(d.allow && d.message.is_none());
     let sent = env.wait_sent("nier-1", 2).await;
-    assert!(sent.iter().any(|t| t.contains("Comment on the permission you just got: fine, but use -l next time")), "{sent:?}");
+    assert!(sent.contains(&nier::engine::from_app("Comment on the permission you just got: fine, but use -l next time")), "{sent:?}");
 }
 
 #[tokio::test]

@@ -157,7 +157,7 @@ pub async fn flush(state: &AppState, thread_id: i64) {
     }
     crate::services::held::publish(state, thread_id).await;
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
-    match crate::services::workers::accept_message(state, thread_id, &text).await {
+    match crate::services::workers::accept_message(state, thread_id, &text, crate::services::workers::Origin::Person).await {
         Ok(accepted) => {
             let event_id = accepted.event.id;
             deliver_message(state, thread_id, event_id, &accepted.sent_text, accepted.outbox).await;

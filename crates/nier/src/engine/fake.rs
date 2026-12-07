@@ -90,16 +90,16 @@ impl FakeEngine {
         };
         self.push(name, EngineEventKind::UserText { text: echoed });
         if self.silent.load(Ordering::SeqCst) {
-            if text.starts_with(INTERNAL_MARKER) && !self.hold_turn_end.load(Ordering::SeqCst) {
+            if crate::engine::is_internal(text) && !self.hold_turn_end.load(Ordering::SeqCst) {
                 self.push(name, EngineEventKind::TurnEnd);
             }
             return;
         }
-        let answer = if text.starts_with(INTERNAL_MARKER) { "ok".to_string() } else { format!("echo: {text}") };
+        let answer = if crate::engine::is_internal(text) { "ok".to_string() } else { format!("echo: {text}") };
         let message_id = self.next_uuid();
         self.push(name, EngineEventKind::AssistantText { text: answer, message_id: Some(message_id.clone()), stop_reason: Some("end_turn".into()) });
         self.push(name, EngineEventKind::Usage { model: "fake".into(), input: 10, cache_write: 0, cache_read: 5, output: 3, message_id });
-        if !(text.starts_with(INTERNAL_MARKER) && self.hold_turn_end.load(Ordering::SeqCst)) {
+        if !(crate::engine::is_internal(text) && self.hold_turn_end.load(Ordering::SeqCst)) {
             self.push(name, EngineEventKind::TurnEnd);
         }
     }

@@ -111,7 +111,11 @@ async fn send_creates_a_new_topic_and_delivers_the_text() {
     let new_thread = v["result"]["thread_id"].as_i64().unwrap();
     env.wait_events(new_thread, 2).await;
     let events = env.events(new_thread).await;
-    assert_eq!(events.iter().find(|e| e["kind"] == "user_text").unwrap()["body"]["text"], "import the new volumes");
+    let message = events.iter().find(|e| e["kind"] == "user_text").unwrap();
+    assert_eq!(message["body"]["text"], "import the new volumes");
+    let worker = env.engine.names().into_iter().find(|n| env.engine.sent(n).iter().any(|t| t.contains("import the new volumes"))).unwrap();
+    assert_eq!(env.engine.sent(&worker).last().unwrap(), &nier::engine::from_app("import the new volumes"));
+    assert_eq!(events.iter().filter(|e| e["kind"] == "user_text").count(), 1, "the labelled echo is claimed, not shown twice");
 }
 
 #[tokio::test]

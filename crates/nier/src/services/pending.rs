@@ -241,7 +241,7 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
                 let sent = tx.send(Decision { allow, message, updated_permissions, updated_input: None }).is_ok();
                 if sent && allow && let Some(note) = a.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
                     let text = format!("Comment on the permission you just got: {note}");
-                    if let Err(e) = workers::send_message(state, row.thread_id, &text).await {
+                    if let Err(e) = workers::send_from_app(state, row.thread_id, &text).await {
                         tracing::warn!(error = %e, pending_id = id, "comment on an allowed permission was not delivered");
                     }
                 }
@@ -251,11 +251,11 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
         },
         "question" if is_form => match state.pending_waiters.take(id) {
             Some(tx) => tx.send(form_decision(&payload, &a)).is_ok(),
-            None => workers::send_message(state, row.thread_id, &format!("Answers to your earlier questions (the form had closed): {}", form_answers_text(&a))).await.is_ok(),
+            None => workers::send_from_app(state, row.thread_id, &format!("Answers to your earlier questions (the form had closed): {}", form_answers_text(&a))).await.is_ok(),
         },
         _ => {
             let text = format_question_answer(&payload, &a);
-            workers::send_message(state, row.thread_id, &text).await.is_ok()
+            workers::send_from_app(state, row.thread_id, &text).await.is_ok()
         }
     };
     let line = match (row.kind.as_str(), permission_allow) {

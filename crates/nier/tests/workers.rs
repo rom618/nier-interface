@@ -26,7 +26,7 @@ async fn message_starts_worker_once_and_conversation_hides_bootstrap() {
     assert_eq!(kinds(&events)[2..], ["user_text:again", "assistant_text:echo: again"]);
     assert_eq!(env.engine.names().len(), 1);
     let sent = env.engine.sent("nier-1");
-    assert!(sent[0].starts_with(nier::engine::INTERNAL_MARKER));
+    assert!(sent[0].starts_with(nier::engine::APP_LABEL) && nier::engine::is_internal(&sent[0]));
     assert_eq!(&sent[1..], ["hello", "again"]);
     let (_, health) = env.call("GET", "/api/health", None).await;
     assert_eq!(health["workers"], 1);

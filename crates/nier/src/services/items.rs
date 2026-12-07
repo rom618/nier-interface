@@ -500,11 +500,11 @@ pub async fn take_outbox_block(state: &AppState, topic_id: i64) -> ServiceResult
     Ok(Some((results_block(&rows), rows)))
 }
 
-pub fn results_event(thread_id: i64, block: &str, rows: &[ItemRow], with_sent_text: bool) -> Append {
+pub fn results_event(thread_id: i64, block: &str, rows: &[ItemRow], sent_text: Option<&str>) -> Append {
     let items: Vec<_> = rows.iter().map(|r| json!({"id": r.id, "line": result_line(r)})).collect();
     let mut body = json!({"text": block.trim_end(), "items": items});
-    if with_sent_text {
-        body["sent_text"] = json!(block);
+    if let Some(sent) = sent_text {
+        body["sent_text"] = json!(sent);
     }
     Append { thread_id, kind: "results", role: "system", body, internal: false, source_uuid: None, ts: None }
 }
@@ -534,7 +534,8 @@ pub async fn deliver_now(state: &AppState, topic_id: i64, rows: Vec<ItemRow>) ->
     }
     let thread_id = thread_for(state, topic_id, &rows).await?;
     let block = results_block(&rows);
-    workers::send_raw(state, thread_id, &block, results_event(thread_id, &block, &rows, true)).await?;
+    let sent = crate::engine::from_app(&block);
+    workers::send_raw(state, thread_id, &sent, results_event(thread_id, &block, &rows, Some(&sent))).await?;
     finalize_sent(state, &rows).await?;
     Ok(rows.len())
 }

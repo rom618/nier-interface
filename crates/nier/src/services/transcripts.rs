@@ -361,7 +361,7 @@ pub fn analyze_from(path: &Path, engine: &str, private: &[String], from: u64) ->
                 EngineEventKind::UserText { text } => {
                     a.user_msgs += 1;
                     if a.user_msgs == 1 {
-                        a.first_user_internal = INTERNAL_MARKERS.iter().any(|m| text.trim_start().starts_with(m));
+                        a.first_user_internal = INTERNAL_MARKERS.iter().any(|m| crate::engine::without_app_label(&text).starts_with(m));
                     }
                     if a.first_user.len() < 3 {
                         a.first_user.push(clip_chars(&redact("user_text", &text, private).0, CLIP_FIRST_USER));

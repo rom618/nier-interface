@@ -93,7 +93,7 @@ pub async fn send(state: &AppState, item: &ItemRow, to: Option<i64>, edited: Opt
     };
     let threads = tq::threads_of_topic(&state.pool, topic.id).await?;
     let thread = threads.iter().find(|t| t.state == "active").or(threads.first()).ok_or(ServiceError::NotFound)?;
-    let event = workers::send_message(state, thread.id, text).await?;
+    let event = workers::send_from_app(state, thread.id, text).await?;
     Ok(RouteOut { topic_id: topic.id, thread_id: thread.id, event_id: event.id, name: topic.name, created })
 }
 

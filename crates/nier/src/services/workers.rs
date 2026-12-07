@@ -2,7 +2,7 @@ use crate::AppState;
 use crate::db::events as events_q;
 use crate::db::workers::{self as q, InsertOutcome};
 use crate::db::{now_ms, pending as pending_q, topics as topics_q};
-use crate::engine::{EngineError, EngineEvent, EngineEventKind, INTERNAL_MARKER, Key, WorkerHandle, WorkerSpec};
+use crate::engine::{EngineError, EngineEvent, EngineEventKind, Key, WorkerHandle, WorkerSpec};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bootstrap::{self, HandoffState, TailItem};
 use crate::services::bugs::{self, BugKind};
@@ -27,7 +27,7 @@ pub struct InternalTracker {
 impl InternalTracker {
     pub fn observe(&mut self, kind: &EngineEventKind) -> bool {
         if let EngineEventKind::UserText { text } = kind {
-            self.active = text.trim_start().starts_with(INTERNAL_MARKER);
+            self.active = crate::engine::is_internal(text);
             return self.active;
         }
         self.active
@@ -705,7 +705,13 @@ fn validate_message(text: &str) -> ServiceResult<()> {
     crate::services::commands::check_message(text)
 }
 
-pub async fn accept_message(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<Accepted> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Person,
+    App,
+}
+
+pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin: Origin) -> ServiceResult<Accepted> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     match thread.state.as_str() {
         "done" => return Err(ServiceError::Conflict("thread is done".into())),
@@ -718,10 +724,15 @@ pub async fn accept_message(state: &AppState, thread_id: i64, text: &str) -> Ser
             state.lanes.release(rows);
         }
     };
-    let (sent_text, results) = match &outbox {
-        Some((block, rows)) => (Some(format!("{block}\n{text}")), Some(crate::services::items::results_event(thread_id, block, rows, false))),
-        None => (None, None),
+    let own = match origin {
+        Origin::Person => text.to_string(),
+        Origin::App => crate::engine::from_app(text),
     };
+    let (sent, results) = match &outbox {
+        Some((block, rows)) => (format!("{own}\n\n{}", crate::engine::from_app(block.trim_end())), Some(crate::services::items::results_event(thread_id, block, rows, None))),
+        None => (own, None),
+    };
+    let sent_text = (sent != text).then_some(sent);
     if let Some(results) = results
         && let Err(e) = conversation::append(state, results).await
     {
@@ -739,8 +750,16 @@ pub async fn accept_message(state: &AppState, thread_id: i64, text: &str) -> Ser
 }
 
 pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<EventView> {
+    send_as(state, thread_id, text, Origin::Person).await
+}
+
+pub async fn send_from_app(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<EventView> {
+    send_as(state, thread_id, text, Origin::App).await
+}
+
+async fn send_as(state: &AppState, thread_id: i64, text: &str, origin: Origin) -> ServiceResult<EventView> {
     validate_message(text)?;
-    let accepted = accept_message(state, thread_id, text).await?;
+    let accepted = accept_message(state, thread_id, text, origin).await?;
     crate::services::delivery::enqueue(state, thread_id, crate::services::delivery::Job::Message { event_id: accepted.event.id, text: accepted.sent_text, outbox: accepted.outbox });
     Ok(accepted.event)
 }
@@ -1291,6 +1310,7 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::{APP_LABEL, INTERNAL_MARKER};
 
     fn user(text: &str) -> EngineEventKind {
         EngineEventKind::UserText { text: text.into() }
@@ -1312,6 +1332,8 @@ mod tests {
         assert!(!t.observe(&assistant(Some("end_turn"))));
         assert!(t.observe(&user(&format!("{INTERNAL_MARKER} handoff"))));
         assert!(t.observe(&assistant(None)));
+        assert!(t.observe(&user(&crate::engine::handoff_prompt(std::path::Path::new("/t/h.md")))));
+        assert!(!t.observe(&user(&format!("{APP_LABEL}\nThe user handled these items in the Nier interface:"))));
     }
 
     #[test]
