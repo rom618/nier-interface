@@ -40,8 +40,7 @@ pub struct Config {
     pub warm_dir: PathBuf,
     pub worker_plugin_dirs: Vec<PathBuf>,
     pub rate_limits_path: PathBuf,
-    pub aether_url: Option<String>,
-    pub aether_key_path: PathBuf,
+    pub usage: UsageConfig,
     pub warm_wait_secs: u64,
     pub side_timeout_ms: u64,
     pub sort_model: String,
@@ -58,6 +57,39 @@ pub struct Config {
     pub mirror_state_path: PathBuf,
     pub mirror_tmp_dir: PathBuf,
     pub mirror_host_label: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum UsageConfig {
+    None,
+    Aether { url: String, key_path: PathBuf },
+    Ccflare { url: String, key: KeySource },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum KeySource {
+    File { path: PathBuf, private: bool },
+    Command(Vec<String>),
+}
+
+pub fn parse_usage(kind: Option<&str>, var: impl Fn(&str) -> Option<String>, home: &std::path::Path) -> Result<UsageConfig, String> {
+    let required = |name: &str| var(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).ok_or_else(|| format!("{name} is required with NIER_USAGE={}", kind.unwrap_or("")));
+    match kind.map(str::trim).filter(|k| !k.is_empty()) {
+        None => Ok(UsageConfig::None),
+        Some("aether") => Ok(UsageConfig::Aether { url: required("NIER_AETHER_URL")?, key_path: var("NIER_AETHER_KEY").map(PathBuf::from).unwrap_or_else(|| home.join(".config/aether/key")) }),
+        Some("ccflare") => {
+            let url = required("NIER_CCFLARE_URL")?;
+            let set = |name: &str| var(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+            let key = match (set("NIER_CCFLARE_KEY_COMMAND"), set("NIER_CCFLARE_KEY_FILE")) {
+                (Some(command), None) => KeySource::Command(command.split_whitespace().map(str::to_string).collect()),
+                (None, Some(path)) => KeySource::File { path: PathBuf::from(path), private: true },
+                (None, None) => return Err("NIER_USAGE=ccflare needs NIER_CCFLARE_KEY_COMMAND (e.g. `concierge key claude-code`) or NIER_CCFLARE_KEY_FILE".into()),
+                (Some(_), Some(_)) => return Err("set only one of NIER_CCFLARE_KEY_COMMAND and NIER_CCFLARE_KEY_FILE".into()),
+            };
+            Ok(UsageConfig::Ccflare { url, key })
+        }
+        Some(other) => Err(format!("`{other}` is not a usage source: aether, ccflare, or unset for none")),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,8 +245,7 @@ impl Config {
             warm_dir: env_path("NIER_WARM_DIR", || runtime.join("cache-keepalive-fork")),
             worker_plugin_dirs: worker_plugin_dirs(std::env::var("NIER_WORKER_PLUGIN_DIRS").ok()),
             rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
-            aether_url: env_opt("NIER_AETHER_URL"),
-            aether_key_path: env_path("NIER_AETHER_KEY", || home.join(".config/aether/key")),
+            usage: parse_usage(std::env::var("NIER_USAGE").ok().as_deref(), |name| std::env::var(name).ok(), &home).unwrap_or_else(|e| panic!("NIER_USAGE: {e}")),
             warm_wait_secs: 90,
             side_timeout_ms: 120_000,
             hold_engines: std::env::var("NIER_HOLD_ENGINES").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
@@ -263,7 +294,7 @@ impl Config {
         c.warm_dir = dir.join("warm");
         c.worker_plugin_dirs = Vec::new();
         c.rate_limits_path = dir.join("rate-limits.json");
-        c.aether_key_path = dir.join("aether-key");
+        c.usage = UsageConfig::Aether { url: "http://aether.invalid".into(), key_path: dir.join("aether-key") };
         c.warm_wait_secs = 3;
         c.gate_secret = None;
         c.gate_secret_file = dir.join("gate-secret");
@@ -275,7 +306,6 @@ impl Config {
         c.mirror_tmp_dir = dir.join("mirror-tmp");
         c.mirror_host_label = None;
         c.ciel_url = None;
-        c.aether_url = None;
         c.signin_user = Some("person".into());
         c
     }
@@ -295,6 +325,25 @@ mod tests {
         assert_eq!(gate_secret(Some(" from-env \n".into()), &file).as_deref(), Some("from-env"));
         assert_eq!(gate_secret(Some("  ".into()), &file).as_deref(), Some("from-file"));
         assert_eq!(gate_secret(Some(String::new()), &dir.path().join("none")), None);
+    }
+
+    #[test]
+    fn usage_source_is_chosen_by_nier_usage_with_no_default_url() {
+        let home = std::path::Path::new("/h");
+        let env = |pairs: &'static [(&'static str, &'static str)]| move |name: &str| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string());
+        assert_eq!(parse_usage(None, env(&[("NIER_AETHER_URL", "https://a")]), home), Ok(UsageConfig::None));
+        assert_eq!(parse_usage(Some(" "), env(&[]), home), Ok(UsageConfig::None));
+        assert_eq!(parse_usage(Some("aether"), env(&[("NIER_AETHER_URL", "https://a")]), home), Ok(UsageConfig::Aether { url: "https://a".into(), key_path: "/h/.config/aether/key".into() }));
+        assert_eq!(parse_usage(Some("aether"), env(&[("NIER_AETHER_URL", "https://a"), ("NIER_AETHER_KEY", "/k")]), home), Ok(UsageConfig::Aether { url: "https://a".into(), key_path: "/k".into() }));
+        assert!(parse_usage(Some("aether"), env(&[]), home).unwrap_err().contains("NIER_AETHER_URL"));
+        assert!(parse_usage(Some("aether"), env(&[("NIER_AETHER_URL", "  ")]), home).is_err());
+        assert_eq!(parse_usage(Some("ccflare"), env(&[("NIER_CCFLARE_URL", "https://c"), ("NIER_CCFLARE_KEY_FILE", "/k")]), home), Ok(UsageConfig::Ccflare { url: "https://c".into(), key: KeySource::File { path: "/k".into(), private: true } }));
+        assert_eq!(parse_usage(Some("ccflare"), env(&[("NIER_CCFLARE_URL", "https://c"), ("NIER_CCFLARE_KEY_COMMAND", " concierge  key claude-code ")]), home), Ok(UsageConfig::Ccflare { url: "https://c".into(), key: KeySource::Command(vec!["concierge".into(), "key".into(), "claude-code".into()]) }));
+        let none = parse_usage(Some("ccflare"), env(&[("NIER_CCFLARE_URL", "https://c"), ("NIER_CCFLARE_KEY_FILE", " ")]), home).unwrap_err();
+        assert!(none.contains("NIER_CCFLARE_KEY_COMMAND") && none.contains("NIER_CCFLARE_KEY_FILE"), "{none}");
+        assert!(parse_usage(Some("ccflare"), env(&[("NIER_CCFLARE_URL", "https://c"), ("NIER_CCFLARE_KEY_FILE", "/k"), ("NIER_CCFLARE_KEY_COMMAND", "concierge key")]), home).unwrap_err().contains("only one"));
+        assert!(parse_usage(Some("ccflare"), env(&[("NIER_CCFLARE_KEY_FILE", "/k"), ("NIER_AETHER_URL", "https://a")]), home).unwrap_err().contains("NIER_CCFLARE_URL"));
+        assert!(parse_usage(Some("claude"), env(&[]), home).is_err());
     }
 
     #[test]

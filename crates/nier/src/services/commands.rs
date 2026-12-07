@@ -130,8 +130,9 @@ async fn status_note(state: &AppState, thread_id: i64) -> ServiceResult<String> 
 
 async fn cost_note(state: &AppState, thread_id: i64) -> ServiceResult<String> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    match crate::services::stats::topic_points(state, thread.topic_id).await {
-        Ok(points) => Ok(format!("This topic cost {} points", points.round() as i64)),
+    match state.usage.topic_cost(state, thread.topic_id, crate::db::now_ms()).await {
+        Ok(crate::services::usage::TopicCost::Points(points)) => Ok(format!("This topic cost {} points", points.round() as i64)),
+        Ok(crate::services::usage::TopicCost::Share { account_pct, eur }) => Ok(format!("This topic cost {account_pct:.1}% of an account, {eur:.2} EUR over the last {} days", crate::services::stats::TOPIC_COST_DAYS)),
         Err(_) => Ok("The cost is not available right now".into()),
     }
 }

@@ -25,12 +25,14 @@ import { installKeyboard } from "./keyboard";
 import { mirrorLine } from "./logic/readonly";
 import { init, loadTheme, markCurrentRead, setRail, stopStream } from "./store/actions";
 import { installNotifications } from "./store/notify";
+import { currentThread } from "./store/selectors";
 import { set, useStore } from "./store/store";
 
 export function App() {
   const view = useStore((s) => s.view);
   const modal = useStore((s) => s.modal);
   const usage = useStore((s) => s.usage);
+  const engine = useStore((s) => currentThread(s)?.topic.engine ?? null);
   const toast = useStore((s) => s.toast);
   const live = useStore((s) => s.live);
   const alt = useStore((s) => s.alt);
@@ -61,7 +63,7 @@ export function App() {
 
   return (
     <div className="app">
-      <UsageStrip usage={usage} />
+      <UsageStrip usage={usage} engine={engine} />
       <Header />
       {!live && (
         <div className="sysline" role="status" id="offline">

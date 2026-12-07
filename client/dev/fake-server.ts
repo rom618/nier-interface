@@ -11,6 +11,8 @@ import type {
   ProposalView,
   Item,
   RawEvent,
+  PoolFamily,
+  PoolStats,
   StatsAccount,
   SubAgent,
   SubAgentStep,
@@ -23,6 +25,7 @@ import type {
 
 const PORT = Number(process.env.PORT ?? 7341);
 const AUTO = process.env.FAKE_AUTO !== "0";
+const USAGE_MODEL: "accounts" | "pool" = process.env.FAKE_USAGE === "pool" ? "pool" : "accounts";
 const DIST = join(fileURLToPath(new URL(".", import.meta.url)), "..", "dist");
 
 const TURN_LEN = 21;
@@ -91,6 +94,8 @@ interface Db {
   transcripts: Record<number, RawEvent[]>;
   usage: UsageAccount[];
   stats: StatsAccount[];
+  usageModel: "accounts" | "pool";
+  pool: PoolStats;
   eventId: number;
   itemId: number;
   turn: { n: number; start: number; running: boolean; emitted: Record<number, number>; bg: number[]; bgInfo: { n: number; at: number; arg: string; out: string[] }[] };
@@ -109,6 +114,34 @@ const undoers = new Map<number, () => void>();
 let db: Db = seed();
 const hooks = { delay: 0, failDelivery: false, hold: false };
 const me = { read_only: false, mirror: false, as_of: null as number | null, host_label: null as string | null };
+
+function poolSeed(now: number): PoolStats {
+  const day0 = new Date(now);
+  day0.setHours(0, 0, 0, 0);
+  const days = (pcts: number[], rate: number) => pcts.map((p, i) => ({ ts: day0.getTime() - (pcts.length - 1 - i) * 86_400_000, account_pct: p, eur: p * rate }));
+  const claude: PoolFamily = {
+    name: "claude", today_pct: 38, today_eur: 4.1, week_pct: 210, week_eur: 23.8, days: days([24, 41, 30, 0, 0, 77, 38], 0.1133),
+    serving: 5, total: 7, on_credits: 0, banked: 2, caps: [],
+    forecast: { left_accounts: 3.9, dry_at: null, shortfall_pct: 0, holds_with_banked: false, next_week_needed: 7.6, next_week_have: 5.5 },
+    status: "green", why: null,
+  };
+  const codex: PoolFamily = {
+    name: "codex", today_pct: 0, today_eur: 0, week_pct: 34.6, week_eur: 15.25, days: days([34.6, 0, 0, 0, 0, 0, 0], 0.44),
+    serving: 1, total: 2, on_credits: 1, banked: 1, caps: [],
+    forecast: { left_accounts: 0, dry_at: now + 9 * 3_600_000, shortfall_pct: 73.7, holds_with_banked: false, next_week_needed: 1.4, next_week_have: 1.1 },
+    status: "amber", why: "the pool runs dry before the weekly reset",
+  };
+  return {
+    families: [claude, codex], week_start_ms: claude.days[0].ts, week_eur: 39.05, outside_eur: 26.15, conversations: 14,
+    topics: [
+      { name: "roberta", account_pct: 9.8, eur: 4.07, warm_eur: 0.38 },
+      { name: "nier", account_pct: 8.6, eur: 3.57, warm_eur: 0.58 },
+      { name: "ciel", account_pct: 6.4, eur: 2.66, warm_eur: 0.21 },
+      { name: "kuro", account_pct: 2.6, eur: 1.08, warm_eur: 0.08 },
+      { name: "jetson", account_pct: 1.2, eur: 0.52, warm_eur: 0 },
+    ],
+  };
+}
 let held: { id: number; text: string; created: number }[] = [];
 let heldId = 1;
 let routeTarget = 0;
@@ -455,6 +488,8 @@ function seed(): Db {
         ],
       },
     ],
+    usageModel: USAGE_MODEL,
+    pool: poolSeed(now),
     eventId: eid,
     itemId: 100,
     turn: { n: 0, start: 0, running: false, emitted: {}, bg: [], bgInfo: [] },
@@ -961,6 +996,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       for (const c of clients) c.end();
       clients.clear();
       return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/usage") {
+      db.usageModel = b.model === "pool" ? "pool" : "accounts";
+      if (b.claude) Object.assign(db.pool.families[0], b.claude);
+      return json(res, 200, { model: db.usageModel });
     }
     if (path === "/dev/me") {
       Object.assign(me, b);
@@ -1477,9 +1517,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     applyProposal(p);
     return json(res, 200, p);
   }
-  if (path === "/api/usage") return json(res, 200, db.usage);
+  if (path === "/api/usage") return json(res, 200, db.usageModel === "pool" ? { model: "pool", families: db.pool.families } : { model: "accounts", accounts: db.usage });
   if (path === "/api/accounts/threads") return json(res, 200, []);
-  if (path === "/api/stats") return json(res, 200, db.stats);
+  if (path === "/api/stats") return json(res, 200, db.usageModel === "pool" ? { model: "pool", pool: db.pool } : { model: "accounts", accounts: db.stats });
   if (path === "/api/search") {
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const hits = Object.values(db.events).flat().filter((e) => e.kind === "user_text" && String((e.body as { text: string }).text).toLowerCase().includes(q)).map((e) => ({ thread_id: e.thread_id, seq: e.seq, snippet: (e.body as { text: string }).text }));

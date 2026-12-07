@@ -507,6 +507,56 @@ export interface UsageAccount {
   name: string;
   rows: UsageRow[];
 }
+export interface PoolCap {
+  name: string;
+  used_pct: number;
+  resets_at: number | null;
+}
+export interface PoolForecast {
+  left_accounts: number;
+  dry_at: number | null;
+  shortfall_pct: number | null;
+  holds_with_banked: boolean;
+  next_week_needed: number | null;
+  next_week_have: number | null;
+}
+export interface PoolDay {
+  ts: number;
+  account_pct: number;
+  eur: number;
+}
+export type PoolStatus = "green" | "amber" | "red";
+export interface PoolFamily {
+  name: string;
+  today_pct: number;
+  today_eur: number;
+  week_pct: number;
+  week_eur: number;
+  days: PoolDay[];
+  serving: number;
+  total: number;
+  on_credits: number;
+  banked: number;
+  caps: PoolCap[];
+  forecast: PoolForecast | null;
+  status: PoolStatus;
+  why: string | null;
+}
+export interface PoolTopicRow {
+  name: string;
+  account_pct: number;
+  eur: number;
+  warm_eur: number;
+}
+export interface PoolStats {
+  families: PoolFamily[];
+  week_start_ms: number;
+  week_eur: number;
+  outside_eur: number;
+  conversations: number;
+  topics: PoolTopicRow[];
+}
+export type UsageView = { model: "none" } | { model: "accounts"; accounts: UsageAccount[] } | { model: "pool"; families: PoolFamily[] };
 
 export interface TaskLine {
   id: string;
@@ -537,6 +587,7 @@ export interface StatsAccount {
   month_end_ms: number;
   topics: StatsTopicRow[];
 }
+export type StatsView = { model: "none" } | { model: "accounts"; accounts: StatsAccount[] } | { model: "pool"; pool: PoolStats };
 
 export type FolderDir = "in" | "out" | "pending" | "work" | "scratch-out" | "outputs";
 

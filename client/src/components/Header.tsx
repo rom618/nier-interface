@@ -1,6 +1,7 @@
 import { accountMark } from "../logic/accounts";
 import { showSettings, showStats } from "../store/actions";
 import { toggleReader } from "../store/reader";
+import { currentThread } from "../store/selectors";
 import { useStore } from "../store/store";
 import { IconGear, IconStats } from "./Icon";
 import { IconBtn, useMobile, useNow } from "./Primitives";
@@ -10,6 +11,7 @@ import { UsageMeter } from "./UsageMeter";
 export function Header() {
   const view = useStore((s) => s.view);
   const usage = useStore((s) => s.usage);
+  const engine = useStore((s) => currentThread(s)?.topic.engine ?? null);
   const current = useStore((s) => (s.current === null ? null : (s.threadAccounts[s.current] ?? null)));
   const route = useStore((s) => (s.current === null ? undefined : s.threadRoutes[s.current]));
   const meta = useStore((s) => (s.current === null ? undefined : s.meta[s.current]));
@@ -23,7 +25,7 @@ export function Header() {
         Nier
       </button>
       {!mobile && <SlotBar />}
-      <UsageMeter usage={usage} active={current} mark={mark} />
+      <UsageMeter usage={usage} engine={engine} active={current} mark={mark} />
       <IconBtn id="statsBtn" aria-label="Stats" aria-pressed={view === "stats"} onClick={() => showStats(view !== "stats")}>
         <IconStats />
       </IconBtn>

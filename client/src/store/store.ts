@@ -14,11 +14,11 @@ import type {
   ReaderIndex,
   ReaderPage,
   ReaderRepo,
-  StatsAccount,
+  StatsView,
   TaskLine,
   SubAgent,
   Topic,
-  UsageAccount,
+  UsageView,
   WorkerMeta,
 } from "../api/types";
 import type { ThreadAccounts, ThreadRoutes } from "../logic/accounts";
@@ -95,10 +95,10 @@ export interface State {
   topics: Topic[];
   items: Item[];
   slots: Slots;
-  usage: UsageAccount[];
+  usage: UsageView;
   threadAccounts: ThreadAccounts;
   threadRoutes: ThreadRoutes;
-  stats: StatsAccount[];
+  stats: StatsView | null;
   events: Record<number, ConversationEvent[]>;
   workers: Record<number, WorkerState>;
   turn: Record<number, boolean>;
@@ -166,10 +166,10 @@ const initial: State = {
   topics: [],
   items: [],
   slots: emptySlots(),
-  usage: [],
+  usage: { model: "none" },
   threadAccounts: {},
   threadRoutes: {},
-  stats: [],
+  stats: null,
   events: {},
   workers: {},
   turn: {},

@@ -21,7 +21,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/ThreadAccount'
         '500':
-          description: aether not reachable
+          description: the usage source is not reachable
   /api/agent:
     get:
       tags:
@@ -1506,11 +1506,9 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/StatsAccount'
+                $ref: '#/components/schemas/StatsView'
         '500':
-          description: aether not reachable
+          description: the usage source is not reachable
   /api/stream:
     get:
       tags:
@@ -2696,11 +2694,9 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/UsageAccount'
+                $ref: '#/components/schemas/UsageView'
         '500':
-          description: aether not reachable
+          description: the usage source is not reachable
   /api/workers:
     get:
       tags:
@@ -4236,6 +4232,184 @@ components:
           $ref: '#/components/schemas/Target'
         text:
           type: string
+    PoolCap:
+      type: object
+      required:
+      - name
+      - used_pct
+      properties:
+        name:
+          type: string
+        resets_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        used_pct:
+          type: number
+          format: double
+    PoolDay:
+      type: object
+      required:
+      - ts
+      - account_pct
+      - eur
+      properties:
+        account_pct:
+          type: number
+          format: double
+        eur:
+          type: number
+          format: double
+        ts:
+          type: integer
+          format: int64
+    PoolFamily:
+      type: object
+      required:
+      - name
+      - today_pct
+      - today_eur
+      - week_pct
+      - week_eur
+      - days
+      - serving
+      - total
+      - on_credits
+      - banked
+      - caps
+      - status
+      properties:
+        banked:
+          type: integer
+          format: int64
+        caps:
+          type: array
+          items:
+            $ref: '#/components/schemas/PoolCap'
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/PoolDay'
+        forecast:
+          oneOf:
+          - $ref: '#/components/schemas/PoolForecast'
+          - type: 'null'
+        name:
+          type: string
+        on_credits:
+          type: integer
+          format: int64
+        serving:
+          type: integer
+          format: int64
+        status:
+          $ref: '#/components/schemas/PoolStatus'
+        today_eur:
+          type: number
+          format: double
+        today_pct:
+          type: number
+          format: double
+        total:
+          type: integer
+          format: int64
+        week_eur:
+          type: number
+          format: double
+        week_pct:
+          type: number
+          format: double
+        why:
+          type:
+          - string
+          - 'null'
+    PoolForecast:
+      type: object
+      required:
+      - left_accounts
+      - holds_with_banked
+      properties:
+        dry_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        holds_with_banked:
+          type: boolean
+        left_accounts:
+          type: number
+          format: double
+        next_week_have:
+          type:
+          - number
+          - 'null'
+          format: double
+        next_week_needed:
+          type:
+          - number
+          - 'null'
+          format: double
+        shortfall_pct:
+          type:
+          - number
+          - 'null'
+          format: double
+    PoolStats:
+      type: object
+      required:
+      - families
+      - week_start_ms
+      - week_eur
+      - outside_eur
+      - conversations
+      - topics
+      properties:
+        conversations:
+          type: integer
+          format: int64
+        families:
+          type: array
+          items:
+            $ref: '#/components/schemas/PoolFamily'
+        outside_eur:
+          type: number
+          format: double
+        topics:
+          type: array
+          items:
+            $ref: '#/components/schemas/PoolTopicRow'
+        week_eur:
+          type: number
+          format: double
+        week_start_ms:
+          type: integer
+          format: int64
+    PoolStatus:
+      type: string
+      enum:
+      - green
+      - amber
+      - red
+    PoolTopicRow:
+      type: object
+      required:
+      - name
+      - account_pct
+      - eur
+      - warm_eur
+      properties:
+        account_pct:
+          type: number
+          format: double
+        eur:
+          type: number
+          format: double
+        name:
+          type: string
+        warm_eur:
+          type: number
+          format: double
     ProposalRow:
       type: object
       required:
@@ -4822,6 +4996,40 @@ components:
         warm_points:
           type: number
           format: double
+    StatsView:
+      oneOf:
+      - type: object
+        required:
+        - model
+        properties:
+          model:
+            type: string
+            enum:
+            - none
+      - type: object
+        required:
+        - accounts
+        - model
+        properties:
+          accounts:
+            type: array
+            items:
+              $ref: '#/components/schemas/StatsAccount'
+          model:
+            type: string
+            enum:
+            - accounts
+      - type: object
+        required:
+        - pool
+        - model
+        properties:
+          model:
+            type: string
+            enum:
+            - pool
+          pool:
+            $ref: '#/components/schemas/PoolStats'
     Step:
       type: object
       properties:
@@ -5455,6 +5663,42 @@ components:
           format: double
         r:
           type: string
+    UsageView:
+      oneOf:
+      - type: object
+        required:
+        - model
+        properties:
+          model:
+            type: string
+            enum:
+            - none
+      - type: object
+        required:
+        - accounts
+        - model
+        properties:
+          accounts:
+            type: array
+            items:
+              $ref: '#/components/schemas/UsageAccount'
+          model:
+            type: string
+            enum:
+            - accounts
+      - type: object
+        required:
+        - families
+        - model
+        properties:
+          families:
+            type: array
+            items:
+              $ref: '#/components/schemas/PoolFamily'
+          model:
+            type: string
+            enum:
+            - pool
     WarmupRow:
       type: object
       required:

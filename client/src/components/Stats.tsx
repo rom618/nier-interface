@@ -1,6 +1,7 @@
-import { useState } from "react";
-import type { StatsAccount } from "../api/types";
+import { type ReactNode, useState } from "react";
+import type { PoolFamily, PoolStats, StatsAccount } from "../api/types";
 import { scaleVar } from "../logic/format";
+import { capText, eurHt, familyLabel, forecastText, inAccounts, pct, poolLine } from "../logic/pool";
 import { useStore } from "../store/store";
 
 export function statsMath(a: StatsAccount) {
@@ -38,22 +39,50 @@ function ModelSplit({ models, width }: { models: number[]; width: number }) {
   );
 }
 
+function TopicRow({ name, bar, num, eur, warm }: { name: string; bar: ReactNode; num: string; eur: string; warm: string }) {
+  return (
+    <div className="srow">
+      <span className="nm">{name}</span>
+      <span className="mod">{bar}</span>
+      <span className="num">{num}</span>
+      <span className="eur">{eur}</span>
+      <span className="eur wm">{warm}</span>
+    </div>
+  );
+}
+
+function Plain({ width, color }: { width: number; color: string }) {
+  return (
+    <div className="split" style={{ width: `${width}%` }}>
+      <i style={{ width: "100%", background: color }} />
+    </div>
+  );
+}
+
+function Empty({ text }: { text: string }) {
+  return (
+    <section className="view page" id="v-stats">
+      <div className="pin">
+        <div className="phead">
+          <h2>Stats</h2>
+        </div>
+        <p className="note">{text}</p>
+      </div>
+    </section>
+  );
+}
+
 export function Stats() {
-  const stats = useStore((s) => s.stats);
+  const view = useStore((s) => s.stats);
+  if (view?.model === "pool") return <PoolPage pool={view.pool} />;
+  if (view?.model === "none") return <Empty text="Usage is off: Nier has no usage source (NIER_USAGE)." />;
+  return <AccountsPage stats={view?.model === "accounts" ? view.accounts : []} />;
+}
+
+function AccountsPage({ stats }: { stats: StatsAccount[] }) {
   const [key, setKey] = useState<string | null>(null);
   const a = stats.find((x) => x.key === key) ?? stats[0];
-  if (!a) {
-    return (
-      <section className="view page" id="v-stats">
-        <div className="pin">
-          <div className="phead">
-            <h2>Stats</h2>
-          </div>
-          <p className="note">No usage data yet.</p>
-          </div>
-      </section>
-    );
-  }
+  if (!a) return <Empty text="No usage data yet." />;
   const m = statsMath(a);
   const c = scaleVar(a.counter);
   const outsideC = `color-mix(in srgb,${c} 45%,var(--track))`;
@@ -120,15 +149,7 @@ export function Stats() {
             <span className="eur wm">warm-up EUR</span>
           </div>
           {a.topics.map((t) => (
-            <div className="srow" key={t.name}>
-              <span className="nm">{t.name}</span>
-              <span className="mod">
-                <ModelSplit models={t.models} width={(t.points / max) * 100} />
-              </span>
-              <span className="num">{t.points.toFixed(1)}</span>
-              <span className="eur">{m.eur(t.points)}</span>
-              <span className="eur wm">{m.eur(t.warm_points)}</span>
-            </div>
+            <TopicRow key={t.name} name={t.name} bar={<ModelSplit models={t.models} width={(t.points / max) * 100} />} num={t.points.toFixed(1)} eur={m.eur(t.points)} warm={m.eur(t.warm_points)} />
           ))}
           <div className="srow outside" id="outsideCc">
             <span className="nm" title="Claude Code and other agents through aether that no topic holds: terminal sessions, pi, scripts">Claude Code outside Nier</span>
@@ -189,6 +210,91 @@ export function Stats() {
           </div>
         </details>
         <p className="note">This week only (since the last reset). 1 point = 1% of an account's weekly limit. Per-topic points are estimates. The month ledger counts the billing month.</p>
+      </div>
+    </section>
+  );
+}
+
+function PoolPage({ pool }: { pool: PoolStats }) {
+  const [name, setName] = useState<string | null>(null);
+  const f: PoolFamily | undefined = pool.families.find((x) => x.name === name) ?? pool.families[0];
+  if (!f) return <Empty text="No usage data yet." />;
+  const dayMax = Math.max(1, ...f.days.map((d) => d.account_pct));
+  const topMax = Math.max(0.01, ...pool.topics.map((t) => t.eur));
+  const nierEur = pool.topics.reduce((s, t) => s + t.eur, 0);
+  const warmEur = pool.topics.reduce((s, t) => s + t.warm_eur, 0);
+  return (
+    <section className="view page" id="v-stats">
+      <div className="pin">
+        <div className="phead">
+          <h2>Stats</h2>
+          {pool.families.length > 1 && (
+            <div className="seg" id="famSeg" role="group" aria-label="Engine family">
+              {pool.families.map((x) => (
+                <button key={x.name} data-family={x.name} aria-pressed={x.name === f.name} onClick={() => setName(x.name)}>
+                  {familyLabel(x.name)}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div id="weekCard">
+          <div className="sum">
+            <b>{inAccounts(f.week_pct)} accounts</b>
+            <span>used this week, {eurHt(f.week_eur)}. Today {pct(f.today_pct)} of an account, {eurHt(f.today_eur)}</span>
+          </div>
+        </div>
+        <div id="dayTable">
+          <div className="srow shead">
+            <span>Day</span>
+            <span />
+            <span className="num">%</span>
+            <span className="eur">€ HT</span>
+            <span className="eur wm" />
+          </div>
+          {f.days.map((d) => (
+            <TopicRow key={d.ts} name={dayText(d.ts)} bar={<Plain width={(d.account_pct / dayMax) * 100} color={scaleVar(d.account_pct)} />} num={d.account_pct.toFixed(1)} eur={d.eur.toFixed(2)} warm="" />
+          ))}
+        </div>
+        <div id="poolCard" className="sum month" data-status={f.status}>
+          <i className={`pdot ${f.status}`} aria-hidden="true" />
+          <span>
+            {poolLine(f)}. {f.why ? `${f.why[0].toUpperCase()}${f.why.slice(1)}. ` : ""}
+            {forecastText(f)}
+            {f.caps.length ? ` Your caps: ${f.caps.map(capText).join(", ")}.` : " No cap on you."}
+          </span>
+        </div>
+        <div className="sech">
+          <h3>Topics</h3>
+          <span className="note">All engines, {pool.conversations} conversations</span>
+        </div>
+        <div id="topicTable">
+          <div className="srow shead">
+            <span>Topic</span>
+            <span />
+            <span className="num">%</span>
+            <span className="eur">€ HT</span>
+            <span className="eur wm">warm-up €</span>
+          </div>
+          {pool.topics.map((t) => (
+            <TopicRow key={t.name} name={t.name} bar={<Plain width={(t.eur / topMax) * 100} color="var(--accent)" />} num={t.account_pct.toFixed(1)} eur={t.eur.toFixed(2)} warm={t.warm_eur.toFixed(2)} />
+          ))}
+          <div className="srow outside" id="outsideNier">
+            <span className="nm" title="This week's use of every engine family that no topic holds: terminal sessions, other tools, scripts">Outside Nier</span>
+            <span />
+            <span className="num" />
+            <span className="eur">{pool.outside_eur.toFixed(2)}</span>
+            <span className="wm" />
+          </div>
+          <div className="srow total">
+            <span className="nm">Total</span>
+            <span />
+            <span className="num" />
+            <span className="eur">{(nierEur + pool.outside_eur).toFixed(2)}</span>
+            <span className="eur wm">{warmEur.toFixed(2)}</span>
+          </div>
+        </div>
+        <p className="note">The last 7 days from ccflare, the company pool. % is a share of one account's weekly limit. Topic costs are ccflare's own figures for each topic's sessions, warm-ups included; the warm-up share is an estimate.</p>
       </div>
     </section>
   );

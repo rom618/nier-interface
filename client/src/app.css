@@ -86,6 +86,14 @@ body.alt .slot{min-height:34px}
 .ub.mid i{background:var(--warn)}
 .ub.bad i{background:var(--danger)}
 .ustrip{display:none}
+.upool{gap:var(--space-2);white-space:nowrap}
+.upool .ub{width:56px}
+.upool .ul{color:var(--text-muted)}
+.uv{font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+.pdot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--ok)}
+.pdot.amber{background:var(--warn)}
+.pdot.red{background:var(--danger)}
+#poolCard{align-items:center}
 .utip{position:fixed;z-index:120;background:var(--surface);box-shadow:var(--shadow-2);border-radius:var(--radius-s);padding:var(--space-2) var(--space-3);font-size:var(--text-s);line-height:1.5;pointer-events:none;max-width:420px}
 .utip .ur{display:grid;grid-template-columns:minmax(0,auto) auto auto;gap:var(--space-3);align-items:baseline}
 .utip .ur em{font-style:normal;font-variant-numeric:tabular-nums}
@@ -551,6 +559,8 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
   .ustrip{display:flex;gap:4px;height:6px;padding:0 var(--space-4);flex:none;position:relative;border:0;background:none;width:100%;align-items:center}
   .ustrip::after{content:"";position:absolute;left:0;right:0;top:-4px;height:20px}
   .ustrip .ub{flex:1;height:3px}
+  .ustrip.upool{height:auto;min-height:20px;gap:var(--space-2);font-size:var(--text-s);color:var(--text-muted)}
+  .ustrip.upool .ub{height:4px}
   .slotwrap{flex:none;width:100%;padding:var(--space-1) 84px max(var(--space-1),env(safe-area-inset-bottom)) var(--space-2);background:var(--bg);min-height:56px}
   .slotbar{display:flex;overflow-x:auto;scrollbar-width:none}
   .slot{width:auto}
