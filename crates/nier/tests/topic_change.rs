@@ -213,6 +213,7 @@ async fn undo_of_a_merge_puts_events_threads_items_and_files_back() {
         assert!(!scratch(&env, &m.a).join(dir).join(format!("from-{}", m.b.id)).exists());
     }
     assert_eq!(topic_row(&env, m.b.id).await["state"], "active");
+    assert_eq!(std::fs::read_to_string(scratch(&env, &m.b).join("tmp/scratch.txt")).unwrap(), "tmp", "tmp/ comes back from the trash");
     let (_, hits) = env.call("GET", "/api/search?q=b-second", None).await;
     assert_eq!(hits[0]["thread_id"], m.b.thread);
     assert_eq!(hits[0]["topic_id"], m.b.id);
@@ -243,6 +244,35 @@ async fn undo_is_refused_while_a_later_change_on_the_same_topic_stands() {
     assert!(v["error"].as_str().unwrap().contains(&format!("change {}", r.id.unwrap())));
     assert_eq!(undo(&env, r.id.unwrap()).await.0, 200);
     assert_eq!(undo(&env, m.applied).await.0, 200);
+}
+
+#[tokio::test]
+async fn a_merge_whose_undo_record_cannot_be_written_puts_everything_back() {
+    let env = common::env().await;
+    let a = topic(&env, "alpha", "task").await;
+    let b = topic(&env, "beta", "task").await;
+    say(&env, a.thread, "a-first", 1000).await;
+    say(&env, b.thread, "b-second", 2000).await;
+    write(&b.folder.join("in/spec.pdf"), "spec");
+    write(&scratch(&env, &b).join("work/plan.md"), "plan");
+    write(&scratch(&env, &b).join("tmp/t.txt"), "t");
+    let it = item(&env, b.id, "beta item").await;
+    sqlx::query("CREATE TRIGGER no_record BEFORE INSERT ON sort_applied BEGIN SELECT RAISE(ABORT, 'no room'); END").execute(&env.state.pool).await.unwrap();
+    assert!(topic_change::apply(&env.state, b.id, Change::MergeInto(a.id), "rom", None, false).await.is_err());
+    let a_texts: Vec<String> = env.events(a.thread).await.iter().map(|e| e["body"]["text"].as_str().unwrap().to_string()).collect();
+    let b_texts: Vec<String> = env.events(b.thread).await.iter().map(|e| e["body"]["text"].as_str().unwrap().to_string()).collect();
+    assert_eq!((a_texts, b_texts), (vec!["a-first".to_string()], vec!["b-second".to_string()]));
+    let row = topic_row(&env, b.id).await;
+    assert_eq!((row["state"].as_str(), &row["moved_to"]), (Some("active"), &Value::Null));
+    assert_eq!(row["threads"][0]["state"], "active");
+    let (_, items) = env.call("GET", &format!("/api/items?topic={}", b.id), None).await;
+    assert_eq!(items[0]["id"], it);
+    assert_eq!(std::fs::read_to_string(b.folder.join("in/spec.pdf")).unwrap(), "spec");
+    assert_eq!(std::fs::read_to_string(scratch(&env, &b).join("work/plan.md")).unwrap(), "plan");
+    assert_eq!(std::fs::read_to_string(scratch(&env, &b).join("tmp/t.txt")).unwrap(), "t");
+    assert!(!a.folder.join("in").join(format!("from-{}", b.id)).join("spec.pdf").exists());
+    let (_, hits) = env.call("GET", "/api/search?q=b-second", None).await;
+    assert_eq!(hits[0]["topic_id"], b.id);
 }
 
 #[tokio::test]

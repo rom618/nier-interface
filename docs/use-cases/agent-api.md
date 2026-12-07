@@ -46,7 +46,8 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   account is the boundary, so the agent folder routes have no private-topic 403.
 - UC-agent-9 (client, e2e) The Stats screen shows agent writes; Undo on one reverts it. Covered
   by the client step.
-- UC-sort-4 Undo of rename, archive and kind puts the topic row back as it was. Each applied
+- UC-sort-4 Undo of rename, archive and kind puts the topic row back as it was (archive: and the
+  scratch `tmp/` entries back from `trash/`). Each applied
   change is recorded in `sort_applied` with the state before and after.
 - UC-sort-5 Undo of a merge puts events (thread and order), threads, items and the files moved
   into `from-<id>/` back. Refused when the target got new messages since.
@@ -54,7 +55,10 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   undone change cannot be undone twice.
 - UC-sort-8 Merge (and move under an area) moves the source folder's `in/ out/ work/ pending/`
   entries into the target's same dirs under `from-<source id>/`; handoffs stay. No "move it by
-  hand" item is written. A name clash aborts before anything moves.
+  hand" item is written. A name clash aborts before anything moves. Merge moves the files first,
+  then writes events, threads, items, `moved_to`, the slot hand-over, the archived state and its
+  `sort_applied` undo record in one transaction (`db::sort::merge_topic`); when that transaction
+  fails (the undo record included) the files move back and nothing changed.
 
 Alternative and failure scenarios: a busy worker of either topic answers 409 (also on a dry run);
 a target that is not an area for a move answers 400; an item reopen that would duplicate an open

@@ -368,20 +368,22 @@ async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id:
         return Ok(out(topic, change, true, None, true, summary, plan));
     }
     quiesce(state, topic.id).await?;
-    let before = Before { threads, items, files: files.clone(), into_topic: Some(area.id), ..base_before(topic) };
+    let mut before = Before { threads, items, files: files.clone(), into_topic: Some(area.id), ..base_before(topic) };
     do_moves(&files)?;
     let db = async {
         sq::move_threads(&state.pool, topic.id, area.id).await?;
         let root = before.threads.iter().filter(|t| t.depth == 0).map(|t| t.id).min();
         tq::set_moved_to(&state.pool, topic.id, root).await?;
         crate::services::slots::hand_over(state, topic.id, area.id).await?;
-        topics::set_topic_archived(state, topic.id, true).await?;
-        ServiceResult::Ok(())
+        topics::change_archived(state, topic.id, true).await
     }
     .await;
-    if let Err(e) = db {
-        revert_moves(&files);
-        return Err(e);
+    match db {
+        Ok(trashed) => before.files.extend(trashed),
+        Err(e) => {
+            revert_moves(&files);
+            return Err(e);
+        }
     }
     let after = After { summary: summary.clone(), touched: vec![topic.id, area.id], name: None, kind: None };
     let id = record(state, topic, change, Some(&area.name), &before, &after, actor, proposal_id).await?;
@@ -405,7 +407,7 @@ async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id
     let files = plan_file_moves(&src_areas, &topic_files::Areas::of(&state.config, into.id, &into.folder), topic.id)?;
     let summary = format!("conversation merged into {}", into.name);
     let events = sq::count_events(&state.pool, &all_ids).await?;
-    let mut plan = vec![format!("merge {events} event(s) of {} and {} by time into thread {into_thread}", topic.name, into.name), format!("move {} item(s) to {}", items.len(), into.name), "archive the source topic".to_string()];
+    let mut plan = vec![format!("merge {events} event(s) of {} and {} by time into thread {into_thread}", topic.name, into.name), format!("move {} item(s) to {}", items.len(), into.name), "archive the source topic".to_string(), "move the entries of its scratch tmp/ to scratch trash/".to_string()];
     plan.extend(file_plan_lines(&src_areas, &files, topic.id));
     if dry_run {
         return Ok(out(topic, change, true, None, true, summary, plan));
@@ -413,23 +415,33 @@ async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id
     quiesce(state, topic.id).await?;
     quiesce(state, into.id).await?;
     let event_snaps = sq::event_snaps(&state.pool, &all_ids).await?;
-    let before = Before { threads: from_threads, items, events: event_snaps, into_topic: Some(into.id), into_thread: Some(into_thread), files: files.clone(), ..base_before(topic) };
     do_moves(&files)?;
-    let db = async {
-        sq::merge_threads(&state.pool, &from_ids, into_thread, into.id).await?;
-        sq::move_items(&state.pool, topic.id, into.id).await?;
-        tq::set_moved_to(&state.pool, topic.id, Some(into_thread)).await?;
-        crate::services::slots::hand_over(state, topic.id, into.id).await?;
-        topics::set_topic_archived(state, topic.id, true).await?;
-        ServiceResult::Ok(())
+    let mut moved = files.clone();
+    match trash_tmp(&src_areas.scratch, now_ms()) {
+        Ok(trashed) => moved.extend(trashed),
+        Err(e) => {
+            revert_moves(&files);
+            return Err(e);
+        }
+    }
+    let before = Before { threads: from_threads, items, events: event_snaps, into_topic: Some(into.id), into_thread: Some(into_thread), files: moved.clone(), ..base_before(topic) };
+    let after = After { summary: summary.clone(), touched: vec![topic.id, into.id], name: None, kind: None };
+    let written = async {
+        let before_json = serde_json::to_string(&before).map_err(|e| ServiceError::Internal(e.to_string()))?;
+        let after_json = serde_json::to_string(&after).map_err(|e| ServiceError::Internal(e.to_string()))?;
+        let applied = aq::NewApplied { proposal_id, action: change.action(), topic_id: Some(topic.id), target: Some(into.name.as_str()), before_json: &before_json, after_json: &after_json, actor, now: now_ms() };
+        let id = sq::merge_topic(&state.pool, &sq::MergeWrite { from_topic: topic.id, from_threads: &from_ids, into_thread, into_topic: into.id, applied }).await?;
+        ServiceResult::Ok(id)
     }
     .await;
-    if let Err(e) = db {
-        revert_moves(&files);
-        return Err(e);
-    }
-    let after = After { summary: summary.clone(), touched: vec![topic.id, into.id], name: None, kind: None };
-    let id = record(state, topic, change, Some(&into.name), &before, &after, actor, proposal_id).await?;
+    let id = match written {
+        Ok(id) => id,
+        Err(e) => {
+            revert_moves(&moved);
+            return Err(e);
+        }
+    };
+    crate::services::slots::changed(state).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
 

@@ -85,8 +85,9 @@ Actor: rom through the client (person auth), unless noted.
   working files to `<scratch>/work/`; throwaway files to `<scratch>/tmp/` (30 days); never into
   `in/`.
 - UC-files-12 merge or thread_of. Main: besides `in out pending`, the scratch `work/` and `out/`
-  entries move under `from-<id>/` of the target's scratch; undo moves everything back. `tmp/` and
-  `handoffs/` stay.
+  entries move under `from-<id>/` of the target's scratch; the source's scratch `tmp/` entries go to
+  its scratch `trash/tmp-<unix ms>/` (the source is archived, UC-files-8); undo moves everything
+  back. `handoffs/` stay.
 - UC-files-13 large-file safety net. Trigger: the daily task or `POST /api/upkeep/large
   {dry_run=true}`. Main: any regular file of `large_file_bytes` (50 MB) or more under the topic's
   `out/` moves to scratch `scratch-out/<same path>`. Nothing outside `out/` is looked at, and no

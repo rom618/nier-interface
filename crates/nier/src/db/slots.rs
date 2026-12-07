@@ -38,11 +38,16 @@ pub async fn clear_topic(pool: &Pool, topic_id: i64) -> Result<(), DbError> {
 
 pub async fn hand_over(pool: &Pool, from: i64, to: i64) -> Result<(), DbError> {
     let mut tx = pool.begin().await?;
+    hand_over_in(&mut tx, from, to).await?;
+    tx.commit().await
+}
+
+pub async fn hand_over_in(tx: &mut sqlx::SqliteConnection, from: i64, to: i64) -> Result<(), DbError> {
     let has: Option<i64> = sqlx::query_scalar("SELECT slot FROM slots WHERE topic_id = ?").bind(to).fetch_optional(&mut *tx).await?;
     if has.is_some() {
         sqlx::query("UPDATE slots SET topic_id = NULL, pinned = 0 WHERE topic_id = ?").bind(from).execute(&mut *tx).await?;
     } else {
         sqlx::query("UPDATE slots SET topic_id = ? WHERE topic_id = ?").bind(to).bind(from).execute(&mut *tx).await?;
     }
-    tx.commit().await
+    Ok(())
 }
