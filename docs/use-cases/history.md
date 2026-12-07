@@ -87,7 +87,7 @@ Actor for all: the scan task (every 10 minutes in `serve`) or a person calling
   (migration 0012 backfilled the rows already culled); un-culling clears it and `culled_by`. A cull
   through `transcript_change::cull_many` records who decided in `culled_by`: `agent` when the actor is
   an agent key (`agent:<name>`, a direct cull or an agent accepting a sort proposal), else `person`
-  (the person accepting a sort proposal); the scan's automatic culls leave it empty (migration 0027
+  (the person accepting a sort proposal); the scan's automatic culls leave it empty (migration 0026
   filled it from the applied `cull_session` records). Trigger: the daily
   task or `POST /api/upkeep/culled {dry_run=true}`. Main: a culled main row with `culled_by = person`,
   `culled_at` 30 days old or more and `raw_deleted` empty has its raw files deleted and `raw_deleted` set (its subagent
