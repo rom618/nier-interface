@@ -631,11 +631,13 @@ export interface ReaderFront {
 export interface ReaderRepo {
   name: string;
   available: boolean;
+  kind: "briques" | "docs";
 }
 
 export interface ReaderChild {
   path: string;
   title: string;
+  summary?: string | null;
 }
 
 export interface ReaderEntry {
@@ -643,6 +645,8 @@ export interface ReaderEntry {
   title: string;
   summary?: string | null;
   status?: string | null;
+  audience?: string | null;
+  tools?: string[];
   children: ReaderChild[];
 }
 

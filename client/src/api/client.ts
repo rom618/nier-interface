@@ -14,6 +14,7 @@ import type {
   ReaderIndex,
   ReaderPage,
   ReaderRefresh,
+  ReaderRepo,
   CommandView,
   AcceptAllLine,
   AppliedView,
@@ -246,6 +247,8 @@ export const runItem = (id: number) => request<Item>("POST", `/api/items/${id}/r
 export const dismissItem = (id: number) => request<Item>("POST", `/api/items/${id}/dismiss`);
 
 export const getChat = () => request<ChatOut>("GET", "/api/chat");
+
+export const readerRepos = () => request<ReaderRepo[]>("GET", "/api/reader/repos");
 
 export const readerIndex = (repo: string) => request<ReaderIndex>("GET", `/api/reader/${encodeURIComponent(repo)}/index`);
 

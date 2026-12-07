@@ -1,0 +1,13 @@
+id: sous-agents
+label: Sous-agents
+description: >-
+  La bonne utilisation des sous-agents dans Claude Code, Codex et pi.
+version: "3.1"
+audience: tous
+categorie: agents
+tools: [claude-code, codex, pi]
+requires: [garde-fou]
+config:
+  - id: modeles
+    label: Modèles des sous-agents
+    type: text

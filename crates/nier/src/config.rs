@@ -34,7 +34,7 @@ pub struct Config {
     pub bug_repeat_secs: i64,
     pub docs_repos: Vec<PathBuf>,
     pub docs_pull: bool,
-    pub reader_repos: Vec<(String, PathBuf)>,
+    pub reader_repos: Vec<ReaderRepo>,
     pub todo_owner: String,
     pub polkit_agent: Option<bool>,
     pub warm_dir: PathBuf,
@@ -56,6 +56,53 @@ pub struct Config {
     pub mirror_config_path: PathBuf,
     pub mirror_state_path: PathBuf,
     pub mirror_tmp_dir: PathBuf,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReaderKind {
+    Briques,
+    Docs,
+}
+
+impl ReaderKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReaderKind::Briques => "briques",
+            ReaderKind::Docs => "docs",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReaderRepo {
+    pub name: String,
+    pub root: PathBuf,
+    pub kind: ReaderKind,
+}
+
+pub fn parse_reader_repos(value: &str) -> Result<Vec<ReaderRepo>, String> {
+    let mut out: Vec<ReaderRepo> = Vec::new();
+    for item in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let (name, rest) = item.split_once('=').ok_or_else(|| format!("`{item}` is not name=path:kind"))?;
+        let (path, kind) = rest.rsplit_once(':').ok_or_else(|| format!("`{item}` has no :kind"))?;
+        let kind = match kind {
+            "briques" => ReaderKind::Briques,
+            "docs" => ReaderKind::Docs,
+            other => return Err(format!("`{other}` is not a kind: briques or docs")),
+        };
+        let name = name.trim();
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Err(format!("`{name}` is not a name: letters, digits, - and _"));
+        }
+        if path.is_empty() {
+            return Err(format!("`{item}` has no path"));
+        }
+        if out.iter().any(|r| r.name == name) {
+            return Err(format!("`{name}` is listed twice"));
+        }
+        out.push(ReaderRepo { name: name.to_string(), root: PathBuf::from(path), kind });
+    }
+    Ok(out)
 }
 
 fn home() -> PathBuf {
@@ -113,11 +160,9 @@ impl Config {
             bug_repeat_secs: 3600,
             docs_repos: std::env::var("NIER_DOCS_REPOS").map(|v| v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_else(|_| vec![PathBuf::from("/opt/overseer"), home.join("Playground/9s")]),
             docs_pull: true,
-            reader_repos: vec![
-                ("nier".to_string(), env_path("NIER_READER_NIER", || PathBuf::from("/opt/nier"))),
-                ("overseer".to_string(), env_path("NIER_READER_OVERSEER", || PathBuf::from("/opt/overseer"))),
-                ("9s".to_string(), env_path("NIER_READER_9S", || home.join("Playground/9s"))),
-            ],
+            reader_repos: std::env::var("NIER_READER_REPOS")
+                .map(|v| parse_reader_repos(&v).unwrap_or_else(|e| panic!("NIER_READER_REPOS: {e}")))
+                .unwrap_or_else(|_| vec![ReaderRepo { name: "replicant".into(), root: home.join(".local/state/ccflare-concierge/briques"), kind: ReaderKind::Briques }]),
             polkit_agent: std::env::var("NIER_POLKIT_AGENT").ok().and_then(|v| match v.trim() {
                 "1" | "true" | "yes" => Some(true),
                 "0" | "false" | "no" => Some(false),
@@ -166,7 +211,10 @@ impl Config {
         c.dsn_path = dir.join("ciel-dsn");
         c.docs_repos = vec![dir.join("docs")];
         c.docs_pull = false;
-        c.reader_repos = ["nier", "overseer", "9s"].iter().map(|n| (n.to_string(), dir.join("repos").join(n))).collect();
+        c.reader_repos = vec![
+            ReaderRepo { name: "replicant".into(), root: dir.join("repos/replicant"), kind: ReaderKind::Briques },
+            ReaderRepo { name: "docs".into(), root: dir.join("repos/docs"), kind: ReaderKind::Docs },
+        ];
         c.todo_owner = "rom".into();
         c.warm_dir = dir.join("warm");
         c.rate_limits_path = dir.join("rate-limits.json");
@@ -198,5 +246,18 @@ mod tests {
         assert_eq!(gate_secret(Some(" from-env \n".into()), &file).as_deref(), Some("from-env"));
         assert_eq!(gate_secret(Some("  ".into()), &file).as_deref(), Some("from-file"));
         assert_eq!(gate_secret(Some(String::new()), &dir.path().join("none")), None);
+    }
+
+    #[test]
+    fn reader_repos_read_name_path_and_kind() {
+        let v = parse_reader_repos("replicant=/home/a/briques:briques, notes=/srv/my:notes:docs").unwrap();
+        assert_eq!(v, vec![
+            ReaderRepo { name: "replicant".into(), root: "/home/a/briques".into(), kind: ReaderKind::Briques },
+            ReaderRepo { name: "notes".into(), root: "/srv/my:notes".into(), kind: ReaderKind::Docs },
+        ]);
+        assert_eq!(parse_reader_repos("").unwrap(), Vec::new());
+        for bad in ["replicant", "a=/x", "a=/x:wiki", "=/x:docs", "a b=/x:docs", "a=:docs", "a=/x:docs,a=/y:docs"] {
+            assert!(parse_reader_repos(bad).is_err(), "{bad}");
+        }
     }
 }

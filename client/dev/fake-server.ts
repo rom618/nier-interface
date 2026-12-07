@@ -166,13 +166,18 @@ const topicView = (t: FTopic): TopicView => {
   };
 };
 
+const READER_REPOS = [
+  { name: "replicant", available: true, kind: "briques" },
+  { name: "overseer", available: true, kind: "docs" },
+];
+
 const READER_PAGES: Record<string, Record<string, string>> = {
-  nier: {
-    "AGENTS.md": "# Agent rules (nier)\n\nRules for every agent. See [the guidelines](guidelines/README.md) and [coding](guidelines/coding.md#tests).\n",
-    "guidelines/README.md": "# Guidelines\n\nHow code is written. Back to [the rules](../AGENTS.md), or the [outside repo](../../x.md).\n",
-    "guidelines/coding.md": "# Coding\n\nWrite tests first.\n",
-    "skills/ciel/SKILL.md": "# Ciel\n\nReviews issues.\n",
-    "tools/README.md": "# Tools\n\nScripts for agents.\n",
+  replicant: {
+    "methode/brique.yaml": "- Who it is for: tous\n\n## Pages\n\n- [Rules given to agents](instructions.md)\n",
+    "methode/instructions.md": "## Voir avant de raisonner\n\nRegarde l'image toi-même d'abord.\n",
+    "adminsys/brique.yaml": "- Who it is for: tech, adminsys\n- Works with: All tools\n\n## Pages\n\n- [What it does](README.md)\n- [Skill: ssh](skills/ssh/SKILL.md): Lancer des commandes par SSH sur une borne.\n",
+    "adminsys/README.md": "# Administration système\n\nVoir la skill [ssh](skills/ssh/SKILL.md). Un [lien hors du dossier](../../x.md).\n",
+    "adminsys/skills/ssh/SKILL.md": "\n# SSH — commandes sur une borne\n\nRetour à [la brique](../../README.md). Mot unique : zanzibar.\n",
   },
   overseer: {
     "topics/nier-interface.md": "# Nier interface\n\nSee the [details](nier-interface/design.md) and [CI](ci.md). A [web link](https://example.com/x) and a [file](notes.txt).\n",
@@ -180,24 +185,44 @@ const READER_PAGES: Record<string, Record<string, string>> = {
     "topics/nier-interface/design.md": "# Design\n\nBack to [the topic](../nier-interface.md). Unique needle word: zanzibar.\n",
     "topics/ci.md": "# CI\n\nCI and deploys.\n",
   },
-  "9s": { "topics/app.md": "# App\n\nA personal app.\n" },
 };
 
-const READER_INDEX: Record<string, unknown> = {
-  nier: {
-    repo: "nier",
+const READER_FRONT: Record<string, { title: string; name: string; summary: string }> = {
+  "replicant/methode/brique.yaml": { title: "Méthode", name: "methode", summary: "Les règles de travail communes à toutes les sessions de l'équipe." },
+  "replicant/methode/instructions.md": { title: "Méthode · Rules given to agents", name: "", summary: "" },
+  "replicant/adminsys/brique.yaml": { title: "Administration système", name: "adminsys", summary: "La référence de l'infrastructure de l'équipe : serveurs, réseau et sauvegardes." },
+  "replicant/adminsys/README.md": { title: "Administration système · What it does", name: "", summary: "" },
+  "replicant/adminsys/skills/ssh/SKILL.md": { title: "Administration système · Skill: ssh", name: "ssh", summary: "Lancer des commandes par SSH sur une borne, en lecture seule par défaut." },
+};
+
+const READER_INDEX: Record<string, { repo: string; sections: { id: string; title: string; entries: { path: string; title: string; summary?: string; status?: string; audience?: string; tools: string[]; children: { path: string; title: string; summary?: string }[] }[] }[] }> = {
+  replicant: {
+    repo: "replicant",
     sections: [
-      { id: "rules", title: "Agent rules", entries: [{ path: "AGENTS.md", title: "Agent rules (nier)", children: [] }] },
       {
-        id: "guidelines",
-        title: "Guidelines",
+        id: "agents",
+        title: "Agents",
         entries: [
-          { path: "guidelines/README.md", title: "Guidelines", summary: "How code is written.", children: [] },
-          { path: "guidelines/coding.md", title: "Coding", summary: "Write tests first.", children: [] },
+          { path: "methode/brique.yaml", title: "Méthode", summary: "Les règles de travail communes à toutes les sessions de l'équipe.", audience: "tous", tools: [], children: [{ path: "methode/instructions.md", title: "Rules given to agents" }] },
         ],
       },
-      { id: "skills", title: "Skills", entries: [{ path: "skills/ciel/SKILL.md", title: "ciel", summary: "Reviews issues.", children: [] }] },
-      { id: "tools", title: "Tools", entries: [{ path: "tools/README.md", title: "guard.sh", summary: "hard blocks", children: [] }] },
+      {
+        id: "developpement",
+        title: "Development",
+        entries: [
+          {
+            path: "adminsys/brique.yaml",
+            title: "Administration système",
+            summary: "La référence de l'infrastructure de l'équipe : serveurs, réseau et sauvegardes.",
+            audience: "tech, adminsys",
+            tools: ["All tools"],
+            children: [
+              { path: "adminsys/README.md", title: "What it does" },
+              { path: "adminsys/skills/ssh/SKILL.md", title: "Skill: ssh", summary: "Lancer des commandes par SSH sur une borne, en lecture seule par défaut." },
+            ],
+          },
+        ],
+      },
     ],
   },
   overseer: {
@@ -207,13 +232,12 @@ const READER_INDEX: Record<string, unknown> = {
         id: "topics",
         title: "Topics",
         entries: [
-          { path: "topics/nier-interface.md", title: "nier-interface", summary: "Nier, live on mikaela", status: "active", children: [{ path: "topics/nier-interface/design.md", title: "Design" }] },
-          { path: "topics/ci.md", title: "ci", summary: "CI and deploys", status: "dormant", children: [] },
+          { path: "topics/nier-interface.md", title: "nier-interface", summary: "Nier, live on mikaela", status: "active", tools: [], children: [{ path: "topics/nier-interface/design.md", title: "Design" }] },
+          { path: "topics/ci.md", title: "ci", summary: "CI and deploys", status: "dormant", tools: [], children: [] },
         ],
       },
     ],
   },
-  "9s": { repo: "9s", sections: [{ id: "topics", title: "Topics", entries: [{ path: "topics/app.md", title: "app", summary: "A personal app", status: "active", children: [] }] }] },
 };
 
 function seed(): Db {
@@ -1176,27 +1200,36 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const blocking = url.searchParams.get("blocking");
     return json(res, 200, db.items.filter((i) => (all || i.state !== "closed") && (!topic || i.topic_id === Number(topic)) && (blocking === null || i.blocking === (blocking === "true"))));
   }
-  if (path === "/api/reader/repos" && m === "GET") return json(res, 200, Object.keys(READER_INDEX).map((name) => ({ name, available: true })));
+  if (path === "/api/reader/repos" && m === "GET") return json(res, 200, READER_REPOS);
   if ((r = /^\/api\/reader\/([^/]+)\/(index|page|search|log|refresh)$/.exec(path))) {
     const repo = decodeURIComponent(r[1]);
     if (!READER_INDEX[repo]) return json(res, 404, { error: "not found" });
+    const briques = READER_REPOS.find((x) => x.name === repo)?.kind === "briques";
     if (r[2] === "index" && m === "GET") return json(res, 200, READER_INDEX[repo]);
-    if (r[2] === "log" && m === "GET") return json(res, 200, [{ hash: "abc1234", subject: `docs: update ${repo}`, date: Date.now() - 3600_000 }]);
-    if (r[2] === "refresh" && m === "POST") return json(res, 200, { ok: true, outcome: "Already up to date." });
+    if (r[2] === "log" && m === "GET") return json(res, 200, briques ? [] : [{ hash: "abc1234", subject: `docs: update ${repo}`, date: Date.now() - 3600_000 }]);
+    if (r[2] === "refresh" && m === "POST") return json(res, 200, { ok: true, outcome: briques ? "briques are read from disk on every request; nothing to pull" : "Already up to date." });
     if (r[2] === "page" && m === "GET") {
       const p = url.searchParams.get("path") ?? "";
       if (p.split("/").some((x) => x === ".." || x.startsWith("."))) return json(res, 400, { error: "path is outside the repository or hidden" });
       const text = READER_PAGES[repo]?.[p];
       if (text === undefined) return json(res, 404, { error: "not found" });
-      return json(res, 200, { repo, path: p, title: p, front: null, text, size: text.length, mtime: 0 });
+      const f = READER_FRONT[`${repo}/${p}`];
+      const front = f && (f.name || f.summary) ? { name: f.name || null, summary: f.summary || null, status: null } : null;
+      return json(res, 200, { repo, path: p, title: f?.title ?? p, front, text, size: text.length, mtime: 0 });
     }
     if (r[2] === "search" && m === "GET") {
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
       if (q.length < 2) return json(res, 200, []);
       const hits = Object.entries(READER_PAGES[repo] ?? {})
         .filter(([p, t]) => p.toLowerCase().includes(q) || t.toLowerCase().includes(q))
-        .map(([p, t]) => ({ path: p, title: p, snippet: t.toLowerCase().includes(q) ? t.slice(0, 60) : null, score: 1 }));
-      return json(res, 200, hits);
+        .map(([p, t]) => ({ path: p, title: READER_FRONT[`${repo}/${p}`]?.title ?? p, snippet: t.toLowerCase().includes(q) ? t.slice(0, 60) : null, score: 1 }));
+      const labels = briques
+        ? READER_INDEX[repo].sections
+            .flatMap((sec) => sec.entries)
+            .filter((e) => e.title.toLowerCase().includes(q) || (e.summary ?? "").toLowerCase().includes(q))
+            .map((e) => ({ path: e.path, title: e.title, snippet: e.summary ?? null, score: 20 }))
+        : [];
+      return json(res, 200, [...labels, ...hits.filter((h) => !labels.some((l) => l.path === h.path))]);
     }
   }
   if (path === "/api/chat" && m === "GET") {

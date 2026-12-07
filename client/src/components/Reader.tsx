@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ReaderCommit, ReaderEntry, ReaderHit, ReaderIndex } from "../api/types";
-import { commitAge, resolveLink, statusTone, REPOS } from "../logic/reader";
+import type { ReaderCommit, ReaderEntry, ReaderHit, ReaderIndex, ReaderPage, ReaderRepo } from "../api/types";
+import { BRIQUES_INTRO, commitAge, hasHeading, resolveLink, shortTag, statusTone } from "../logic/reader";
 import { askToChange, closeReader, followLink, loadIndex, loadLog, openPage, openReader, refreshRepo, runSearch, showPageList } from "../store/reader";
 import { loadLocal, saveLocal, useStore } from "../store/store";
 import { IconBook, IconLeft, IconRefresh, IconSearch } from "./Icon";
@@ -12,7 +12,25 @@ function Status({ status }: { status?: string | null }) {
   return <span className={`rstat ${statusTone(status)}`}>{status}</span>;
 }
 
-function EntryRow({ entry, current, onOpen }: { entry: ReaderEntry; current: string | null; onOpen: (path: string) => void }) {
+function Tags({ entry }: { entry: ReaderEntry }) {
+  if (!entry.audience && !entry.tools?.length) return null;
+  return (
+    <span className="rtags">
+      {entry.audience && (
+        <span className="rstat aud" title={`Who it is for: ${entry.audience}`}>
+          {shortTag(entry.audience)}
+        </span>
+      )}
+      {entry.tools?.map((t) => (
+        <span key={t} className="rstat tool">
+          {t}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function EntryRow({ entry, current, oneLine, onOpen }: { entry: ReaderEntry; current: string | null; oneLine: boolean; onOpen: (path: string) => void }) {
   const open = current === entry.path || entry.children.some((c) => c.path === current);
   return (
     <li>
@@ -21,13 +39,18 @@ function EntryRow({ entry, current, onOpen }: { entry: ReaderEntry; current: str
           <b>{entry.title}</b>
           <Status status={entry.status} />
         </span>
-        {entry.summary && <span className="rs">{entry.summary}</span>}
+        {entry.summary && (
+          <span className={oneLine ? "rs line" : "rs"} title={oneLine ? entry.summary : undefined}>
+            {entry.summary}
+          </span>
+        )}
+        <Tags entry={entry} />
       </button>
       {open && entry.children.length > 0 && (
         <ul className="rkids">
           {entry.children.map((c) => (
             <li key={c.path}>
-              <button className="rrow kid" data-path={c.path} aria-current={current === c.path ? "page" : undefined} onClick={() => onOpen(c.path)}>
+              <button className="rrow kid" data-path={c.path} title={c.summary ?? undefined} aria-current={current === c.path ? "page" : undefined} onClick={() => onOpen(c.path)}>
                 {c.title}
               </button>
             </li>
@@ -48,7 +71,7 @@ function loadOpen(): Set<string> {
   }
 }
 
-function Nav({ repo, index, current, hits, q, onOpen }: { repo: string; index: ReaderIndex | undefined; current: string | null; hits: ReaderHit[] | null; q: string; onOpen: (path: string) => void }) {
+function Nav({ repo, info, index, current, hits, q, onOpen }: { repo: string; info: ReaderRepo | undefined; index: ReaderIndex | undefined; current: string | null; hits: ReaderHit[] | null; q: string; onOpen: (path: string) => void }) {
   const [opened, setOpened] = useState<Set<string>>(loadOpen);
   const [shut, setShut] = useState<Set<string>>(() => new Set());
   useEffect(() => setShut(new Set()), [current]);
@@ -86,9 +109,16 @@ function Nav({ repo, index, current, hits, q, onOpen }: { repo: string; index: R
       </ul>
     );
   }
+  if (info && !info.available) return <p className="note bad">The folder of {repo} is missing on this machine</p>;
   if (!index) return <p className="note">Loading</p>;
+  const briques = info?.kind === "briques";
   return (
     <>
+      {briques && (
+        <p className="note rintro" id="readerIntro">
+          {BRIQUES_INTRO}
+        </p>
+      )}
       {index.sections.map((sec) => (
         <SectionFold
           key={sec.id}
@@ -101,7 +131,7 @@ function Nav({ repo, index, current, hits, q, onOpen }: { repo: string; index: R
           {!sec.entries.length && <p className="rempty">Nothing here</p>}
           <ul className="rlist">
             {sec.entries.map((e) => (
-              <EntryRow key={`${sec.id}:${e.title}:${e.path}`} entry={e} current={current} onOpen={onOpen} />
+              <EntryRow key={`${sec.id}:${e.title}:${e.path}`} entry={e} current={current} oneLine={briques} onOpen={onOpen} />
             ))}
           </ul>
         </SectionFold>
@@ -122,6 +152,19 @@ function SectionFold({ id, title, count, open, onToggle, children }: { id: strin
       </h3>
       {open && children}
     </section>
+  );
+}
+
+function FrontHeader({ page }: { page: ReaderPage }) {
+  const front = page.front;
+  const title = !hasHeading(page.text);
+  if (!title && !front?.name && !front?.summary) return null;
+  return (
+    <header className="rfront" id="readerFront">
+      {title && <h1 className="rtitle">{page.title}</h1>}
+      {front?.name && <span className="rstat">{front.name}</span>}
+      {front?.summary && <p className="rsum">{front.summary}</p>}
+    </header>
   );
 }
 
@@ -150,8 +193,12 @@ export function Reader() {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const index = r.indexes[r.repo];
   const log = r.logs[r.repo];
+  const repos = r.repos ?? [];
+  const info = repos.find((x) => x.name === r.repo);
+  const briques = info?.kind === "briques";
 
   useEffect(() => {
+    if (!r.repo) return;
     void loadIndex(r.repo);
     void loadLog(r.repo);
   }, [r.repo]);
@@ -183,13 +230,15 @@ export function Reader() {
             <IconLeft />
           </IconBtn>
           <h2>Nier reader</h2>
-          <div className="seg" role="group" aria-label="Repository">
-            {REPOS.map((name) => (
-              <button key={name} data-repo={name} aria-pressed={r.repo === name} onClick={() => void openReader(name)}>
-                {name}
-              </button>
-            ))}
-          </div>
+          {repos.length > 1 && (
+            <div className="seg" role="group" aria-label="Repository">
+              {repos.map(({ name }) => (
+                <button key={name} data-repo={name} aria-pressed={r.repo === name} onClick={() => void openReader(name)}>
+                  {name}
+                </button>
+              ))}
+            </div>
+          )}
           <Btn small id="readerRefresh" loading={r.refreshing} onClick={() => void refreshRepo()}>
             <IconRefresh />
             Refresh
@@ -202,13 +251,14 @@ export function Reader() {
         )}
         <Changes log={log} />
         {r.indexError && <p className="note bad">{r.indexError}</p>}
+        {r.repos && !r.repos.length && <p className="note">No repository configured (NIER_READER_REPOS)</p>}
         <div className="rbody">
           <nav className="rnav" aria-label="Pages">
             <label className="rsearch">
               <IconSearch />
               <input id="readerSearch" type="search" placeholder="Search" aria-label="Search pages" value={draft} onChange={(e) => onSearch(e.target.value)} />
             </label>
-            <Nav repo={r.repo} index={index} current={r.path} hits={r.hits} q={r.q} onOpen={open} />
+            <Nav repo={r.repo} info={info} index={index} current={r.path} hits={r.hits} q={r.q} onOpen={open} />
           </nav>
           <article className="rpage" aria-label="Page">
             <div className="rph">
@@ -220,8 +270,8 @@ export function Reader() {
                   <span className="rpath" id="readerPath" title={`${r.repo}/${r.path}`}>
                     {r.repo}/{r.path}
                   </span>
-                  <Btn small id="askChange" onClick={() => void askToChange()}>
-                    Ask to change this
+                  <Btn small id="askChange" title={briques ? "Briques are managed by the concierge and replaced on update: the change goes through the conciergerie" : undefined} onClick={() => void askToChange()}>
+                    {briques ? "Propose a change" : "Ask to change this"}
                   </Btn>
                 </>
               ) : (
@@ -238,11 +288,11 @@ export function Reader() {
             )}
             {r.page && r.page.path === r.path && !r.pageError && (
               <div className="rdoc" id="readerDoc">
-                {r.page.front?.summary && <p className="rsum">{r.page.front.summary}</p>}
+                <FrontHeader page={r.page} />
                 <Md source={r.page.text} link={link} />
               </div>
             )}
-            {!r.path && !r.pageError && <p className="note">Pick a page</p>}
+            {!r.path && !r.pageError && <p className="note">{briques ? "Pick a brique to read what it does" : "Pick a page"}</p>}
           </article>
         </div>
       </div>

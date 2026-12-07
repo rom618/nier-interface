@@ -1,0 +1,10 @@
+id: adminsys
+label: Administration système
+description: >-
+  La référence de l'infrastructure de l'équipe, lue depuis n'importe quelle conversation dans le
+  wiki du dépôt adminsys : serveurs, réseau et sauvegardes.
+version: "1.9"
+audience: tech, adminsys
+categorie: developpement
+tools: all
+requires: []

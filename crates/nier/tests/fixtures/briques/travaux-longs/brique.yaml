@@ -1,0 +1,6 @@
+id: travaux-longs
+label: Travaux longs
+description: Attendre un travail long sans boucle maison.
+audience: tous
+categorie: agents
+tools: [claude-code, pi]

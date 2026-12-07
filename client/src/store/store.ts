@@ -13,6 +13,7 @@ import type {
   ReaderHit,
   ReaderIndex,
   ReaderPage,
+  ReaderRepo,
   StatsAccount,
   TaskLine,
   SubAgent,
@@ -40,6 +41,7 @@ export interface ToastAction {
 }
 
 export interface ReaderState {
+  repos: ReaderRepo[] | null;
   repo: string;
   path: string | null;
   page: ReaderPage | null;
@@ -56,7 +58,8 @@ export interface ReaderState {
 }
 
 export const initialReader: ReaderState = {
-  repo: "nier",
+  repos: null,
+  repo: "",
   path: null,
   page: null,
   pageError: null,
