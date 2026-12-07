@@ -1,5 +1,5 @@
 mod common;
-use nier::engine::EngineEventKind;
+use nier::engine::{Engine, EngineEventKind};
 use nier::services::bugs::BugKind;
 use nier::services::{bootstrap, workers};
 use serde_json::json;

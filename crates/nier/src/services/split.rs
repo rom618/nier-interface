@@ -188,8 +188,8 @@ pub async fn apply(state: &AppState, source_id: i64, parts: Vec<SplitPart>, acto
     let (made, archived) = sq::split_apply(&state.pool, source.id, &sources, &rows, &state.config.topics_dir, now_ms()).await?;
     for (m, p) in made.iter().zip(&planned) {
         topic_files::ensure_layout(&topic_files::Areas::of(&state.config, m.topic_id, &m.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
-        if !p.threads.is_empty() || !p.range.is_empty() {
-            carry_handoff(Path::new(&source.folder), Path::new(&m.folder));
+        for t in &p.threads {
+            carry_handoff(Path::new(&source.folder), Path::new(&m.folder), *t);
         }
     }
     if archived {
@@ -230,8 +230,10 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
         }
     }
     let mut names = Vec::new();
+    let mut folders = Vec::new();
     for id in &before.created_topics {
         let t = tq::get_topic(&state.pool, *id).await?.ok_or(ServiceError::NotFound)?;
+        folders.push(t.folder.clone());
         let allowed: HashSet<i64> = before.moved.iter().chain(&before.created_threads).copied().collect();
         if tq::threads_of_topic(&state.pool, t.id).await?.iter().any(|x| !allowed.contains(&x.id)) {
             return Err(ServiceError::Conflict(format!("{} got another thread since the split; undo refused", t.name)));
@@ -269,6 +271,11 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
         created_topics: &before.created_topics,
     };
     sq::split_undo(&state.pool, &u, now_ms()).await?;
+    for folder in &folders {
+        for t in &before.moved {
+            carry_handoff(Path::new(folder), Path::new(&source.folder), *t);
+        }
+    }
     if source.state != before.source_state && let Some(first) = before.created_topics.first() {
         slots::hand_over(state, *first, source.id).await?;
     }
