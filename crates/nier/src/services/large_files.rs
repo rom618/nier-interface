@@ -28,19 +28,17 @@ pub const STATUS_MOVED: &str = "moved";
 pub const STATUS_EXISTS: &str = "skipped: target exists";
 pub const STATUS_FAILED: &str = "failed";
 
-fn skipped_top(name: &str) -> bool {
-    name == topic_files::IN || topic_files::ENGINE_DIRS.contains(&name)
-}
+const NEVER_TOUCHED: [&str; 4] = [".git", ".venv", "node_modules", "target"];
 
 fn walk(base: &Path, dir: &Path, min: u64, out: &mut Vec<(String, u64)>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.filter_map(|e| e.ok()) {
+        if NEVER_TOUCHED.iter().any(|n| e.file_name() == *n) {
+            continue;
+        }
         let path = e.path();
         let Ok(meta) = path.symlink_metadata() else { continue };
         let rel = path.strip_prefix(base).unwrap_or(&path).to_string_lossy().into_owned();
-        if dir == base && skipped_top(&rel) {
-            continue;
-        }
         if meta.is_dir() {
             walk(base, &path, min, out);
         } else if meta.is_file() && meta.len() >= min {
@@ -65,7 +63,10 @@ fn target_path(scratch: &Path, rel: &str) -> PathBuf {
 
 pub fn plan_topic(topic_id: i64, areas: &Areas, min: u64) -> Vec<LargeMove> {
     let mut found = Vec::new();
-    walk(&areas.folder, &areas.folder, min, &mut found);
+    let out = areas.folder.join(topic_files::OUT);
+    if out.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        walk(&areas.folder, &out, min, &mut found);
+    }
     found.sort();
     found
         .into_iter()
@@ -151,17 +152,22 @@ mod tests {
     }
 
     #[test]
-    fn plan_skips_in_engine_dirs_symlinks_and_small_files() {
+    fn plan_looks_only_in_out_and_skips_tool_dirs_symlinks_and_small_files() {
         let (_d, a) = fx();
         big(&a.folder.join("in/huge.bin"), 20);
         big(&a.folder.join(".claude/huge.bin"), 20);
         big(&a.folder.join("out/v.mp4"), 20);
         big(&a.folder.join("out/small"), 5);
         big(&a.folder.join("handoffs/h.md"), 20);
+        big(&a.folder.join("pending/p.bin"), 20);
+        big(&a.folder.join("repo/data.bin"), 20);
+        for dir in [".git", ".venv", "node_modules", "target"] {
+            big(&a.folder.join("out/proj").join(dir).join("blob.bin"), 20);
+        }
         std::os::unix::fs::symlink(a.folder.join("out/v.mp4"), a.folder.join("out/link")).unwrap();
         let plan = plan_topic(3, &a, 10);
         let got: Vec<(&str, &str)> = plan.iter().map(|m| (m.path.as_str(), m.to.as_str())).collect();
-        assert_eq!(got, vec![("handoffs/h.md", "work/handoffs/h.md"), ("out/v.mp4", "scratch-out/v.mp4")]);
+        assert_eq!(got, vec![("out/v.mp4", "scratch-out/v.mp4")]);
     }
 
     #[test]
@@ -174,9 +180,9 @@ mod tests {
         let mut plan = plan_topic(1, &a, 10);
         apply_topic(&a, &mut plan);
         let st: Vec<(&str, &str)> = plan.iter().map(|m| (m.path.as_str(), m.status.as_str())).collect();
-        assert_eq!(st, vec![("out/v.mp4", STATUS_MOVED), ("out/w.mp4", STATUS_EXISTS), ("pending/x.bin", STATUS_MOVED)]);
+        assert_eq!(st, vec![("out/v.mp4", STATUS_MOVED), ("out/w.mp4", STATUS_EXISTS)]);
         assert!(a.scratch.join("out/v.mp4").exists() && !a.folder.join("out/v.mp4").exists());
         assert!(a.folder.join("out/w.mp4").exists());
-        assert!(a.scratch.join("work/pending/x.bin").exists());
+        assert!(a.folder.join("pending/x.bin").exists());
     }
 }

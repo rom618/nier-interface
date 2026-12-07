@@ -82,8 +82,9 @@ Actor: rom through the client (person auth), unless noted.
   entries move under `from-<id>/` of the target's scratch; undo moves everything back. `tmp/` and
   `handoffs/` stay.
 - UC-files-13 large-file safety net. Trigger: the daily task or `POST /api/upkeep/large
-  {dry_run=true}`. Main: any regular file of `large_file_bytes` (50 MB) or more in a topic folder
-  except under `in/` and the engine dirs moves to scratch: under `out/` to `scratch-out/<same
-  path>`, anywhere else to `work/<same rel path>`. Symlinks are never followed; an existing target
+  {dry_run=true}`. Main: any regular file of `large_file_bytes` (50 MB) or more under the topic's
+  `out/` moves to scratch `scratch-out/<same path>`. Nothing outside `out/` is looked at, and no
+  path with a `.git`, `.venv`, `node_modules` or `target` component is ever touched (a repo, a
+  virtualenv or a build dragged into `out/` stays whole). Symlinks are never followed; an existing target
   is never overwritten (status `skipped: target exists`). The report lists `{topic_id, path, size,
   to, status}`.

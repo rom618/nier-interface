@@ -23,21 +23,27 @@ async fn uc_files_13_large_files_leave_the_topic_folder_for_scratch_and_dry_run_
     blob(&folder.join("handoffs/huge.md"), 120);
     blob(&folder.join("in/given.zip"), 500);
     blob(&folder.join(".claude/big.log"), 500);
+    blob(&folder.join("out/tool/node_modules/dep.node"), 500);
+    blob(&folder.join("out/tool/target/release/app"), 500);
+    blob(&folder.join("out/tool/.git/objects/pack.pack"), 500);
+    blob(&folder.join("out/tool/.venv/lib/x.so"), 500);
     let (s, v) = env.call("POST", "/api/upkeep/large", None).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["dry_run"], true);
     let got: Vec<(i64, &str, i64, &str)> = v["moves"].as_array().unwrap().iter().map(|m| (m["topic_id"].as_i64().unwrap(), m["path"].as_str().unwrap(), m["size"].as_i64().unwrap(), m["to"].as_str().unwrap())).collect();
-    assert_eq!(got, vec![(id, "handoffs/huge.md", 120, "work/handoffs/huge.md"), (id, "out/video/clip.mp4", 150, "scratch-out/video/clip.mp4"), (id, "pending/data.bin", 100, "work/pending/data.bin")]);
+    assert_eq!(got, vec![(id, "out/video/clip.mp4", 150, "scratch-out/video/clip.mp4")]);
     assert!(folder.join("out/video/clip.mp4").exists() && !scratch.join("out/video/clip.mp4").exists());
 
     let (s, v) = env.call("POST", "/api/upkeep/large", Some(json!({"dry_run": false}))).await;
     assert_eq!(s, 200, "{v}");
-    assert_eq!((v["moved"].as_i64(), v["bytes"].as_i64()), (Some(3), Some(370)));
+    assert_eq!((v["moved"].as_i64(), v["bytes"].as_i64()), (Some(1), Some(150)));
     assert_eq!(std::fs::read(scratch.join("out/video/clip.mp4")).unwrap().len(), 150);
-    assert_eq!(std::fs::read(scratch.join("work/pending/data.bin")).unwrap().len(), 100);
-    assert_eq!(std::fs::read(scratch.join("work/handoffs/huge.md")).unwrap().len(), 120);
-    assert!(!folder.join("out/video/clip.mp4").exists() && !folder.join("pending/data.bin").exists());
+    assert!(!folder.join("out/video/clip.mp4").exists());
+    assert!(folder.join("pending/data.bin").exists() && folder.join("handoffs/huge.md").exists());
     assert!(folder.join("out/small.txt").exists() && folder.join("in/given.zip").exists() && folder.join(".claude/big.log").exists());
+    for p in ["out/tool/node_modules/dep.node", "out/tool/target/release/app", "out/tool/.git/objects/pack.pack", "out/tool/.venv/lib/x.so"] {
+        assert!(folder.join(p).exists(), "{p} stays");
+    }
     let (_, again) = env.call("POST", "/api/upkeep/large", Some(json!({"dry_run": false}))).await;
     assert!(again["moves"].as_array().unwrap().is_empty());
 }
