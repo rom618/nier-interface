@@ -188,7 +188,7 @@ async fn items_create_close_and_reopen_for_later_and_check_only() {
     let (_, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/reopen"), None).await;
     assert_eq!(v["changed"], false);
     assert_eq!(call(&env, &w, "POST", "/api/agent/items/999/close", Some(json!({}))).await.0, 404);
-    assert_eq!(writes(&env).await.len(), 12);
+    assert_eq!(writes(&env).await.len(), 13);
 }
 
 #[tokio::test]

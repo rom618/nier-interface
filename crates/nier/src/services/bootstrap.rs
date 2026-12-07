@@ -200,7 +200,7 @@ mod tests {
     fn handoff_present_missing_and_tail() {
         let with = build(&TopicBlock::default(), &HandoffState::Present { text: "NEXT STEP: x".into() }, &tail(), true);
         assert!(with.contains("NEXT STEP: x") && with.contains("[user] question") && with.contains("[assistant] answer"));
-        assert!(with.find("question").unwrap() < with.find("answer").unwrap());
+        assert!(with.find("[user] question").unwrap() < with.find("[assistant] answer").unwrap());
         let without = build(&TopicBlock::default(), &HandoffState::Missing, &tail(), true);
         assert!(without.contains("## Where the conversation stands\nnothing recorded"));
     }

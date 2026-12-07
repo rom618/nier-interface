@@ -79,8 +79,9 @@ async fn archiving_frees_an_unpinned_slot() {
     let env = common::env().await;
     let (a, ta) = topic(&env, "a").await;
     env.call("POST", &format!("/api/threads/{ta}/messages"), Some(json!({"text": "hi"}))).await;
-    env.settle(ta).await;
-    env.call("POST", &format!("/api/topics/{a}/archive"), None).await;
+    env.wait_events(ta, 2).await;
+    let (s, v) = env.call("POST", &format!("/api/topics/{a}/archive"), None).await;
+    assert_eq!(s, 200, "{v}");
     let (_, v) = env.call("GET", "/api/slots", None).await;
     assert!(v["slots"][0].is_null());
 }
