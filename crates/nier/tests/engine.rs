@@ -255,6 +255,28 @@ async fn a_bootstrap_that_never_reaches_the_transcript_blocks_the_start() {
     assert!(tmux.sessions().is_empty());
 }
 
+#[tokio::test]
+async fn a_resume_waits_for_the_input_box_before_anything_is_pasted() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let mut cfg = config(dir.path());
+    cfg.resume_settle = Duration::from_millis(10);
+    let engine = ClaudeCodeEngine::new(tmux.clone(), cfg.clone());
+    let mut sp = spec(dir.path(), None);
+    sp.resume = Some(nier::engine::Resume { session: "s-old".into(), fork: false });
+    let project = nier::engine::claude_code::transcript::project_dir(&cfg.projects_dir, &sp.cwd);
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("s-old.jsonl"), "{\"type\":\"user\",\"uuid\":\"u0\",\"message\":{\"content\":\"before\"}}\n").unwrap();
+    let err = engine.start(sp.clone()).await.unwrap_err();
+    assert!(matches!(err, nier::engine::EngineError::StartBlocked), "no input box, no resumed worker");
+    assert!(tmux.sessions().is_empty());
+    tmux.set_pane("────────\n❯ \n────────\n");
+    let handle = engine.start(sp).await.unwrap();
+    assert_eq!(engine.session_id(&handle).await.as_deref(), Some("s-old"));
+    let new = tmux.calls().into_iter().rev().find(|c| c.args[0] == "new-session").unwrap();
+    assert!(new.args.last().unwrap().contains("--resume s-old"));
+}
+
 mod pi {
     use super::*;
     use nier::engine::pi::{PiConfig, PiEngine};

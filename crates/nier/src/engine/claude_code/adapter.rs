@@ -238,6 +238,16 @@ impl ClaudeCodeEngine {
             }
             return Err(EngineError::StartBlocked);
         }
+        if !spec.ephemeral {
+            let waited = std::time::Instant::now();
+            while !self.input_ready(&spec.name).await? {
+                if waited.elapsed() >= self.cfg.ready_wait {
+                    let _ = self.kill(&spec.name).await;
+                    return Err(EngineError::StartBlocked);
+                }
+                tokio::time::sleep(self.cfg.poll).await;
+            }
+        }
         let discard = spec.ephemeral.then(|| path.clone());
         let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session)), rx: Mutex::new(None), task: Mutex::new(None), discard });
         self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
