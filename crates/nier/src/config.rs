@@ -48,6 +48,7 @@ pub struct Config {
     pub hold_engines: Vec<String>,
     pub held_flush_secs: i64,
     pub gate_secret: Option<String>,
+    pub gate_secret_file: PathBuf,
     pub extra_http_addr: Option<String>,
     pub mirror: bool,
     pub web_dir: Option<PathBuf>,
@@ -130,6 +131,7 @@ impl Config {
             hold_engines: std::env::var("NIER_HOLD_ENGINES").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             held_flush_secs: 120,
             gate_secret: gate_secret(std::env::var("NIER_GATE_SECRET").ok(), &env_path("NIER_GATE_SECRET_FILE", || home.join(".config/nier/gate-secret"))),
+            gate_secret_file: env_path("NIER_GATE_SECRET_FILE", || home.join(".config/nier/gate-secret")),
             extra_http_addr: std::env::var("NIER_HTTP_EXTRA").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
             mirror_config_path: env_path("NIER_MIRROR_CONFIG", || home.join(".config/nier/mirror.json")),
             mirror_state_path: env_path("NIER_MIRROR_STATE", || home.join(".local/state/nier/mirror-state")),
@@ -168,6 +170,7 @@ impl Config {
         c.aether_key_path = dir.join("aether-key");
         c.warm_wait_secs = 3;
         c.gate_secret = None;
+        c.gate_secret_file = dir.join("gate-secret");
         c.extra_http_addr = None;
         c.mirror = false;
         c.web_dir = None;

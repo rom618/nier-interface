@@ -13,6 +13,7 @@ fn config(dir: &std::path::Path) -> AdapterConfig {
     c.ready_wait = Duration::from_millis(500);
     c.stop_grace = Duration::from_millis(50);
     c.handoff_wait = Duration::from_millis(300);
+    c.deny_rules = vec!["Read(//secret/agent-key)".into(), "Bash(*/secret/agent-key*)".into()];
     c
 }
 
@@ -121,6 +122,8 @@ async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
     let settings = std::fs::read_to_string(dir.path().join("w7/settings.json")).unwrap();
     assert!(settings.contains("Write(//") && settings.contains("/handoffs/**"), "{settings}");
     assert!(settings.contains("PermissionRequest") && settings.contains("'/opt/nier bin/nier' hook permission") && settings.contains("86400"));
+    let parsed: serde_json::Value = serde_json::from_str(&settings).unwrap();
+    assert_eq!(parsed["permissions"]["deny"], json!(["Read(//secret/agent-key)", "Bash(*/secret/agent-key*)"]));
     let mcp = std::fs::read_to_string(dir.path().join("w7/mcp.json")).unwrap();
     assert!(mcp.contains("\"mcp\""));
 

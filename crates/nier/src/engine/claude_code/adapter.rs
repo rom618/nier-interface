@@ -24,6 +24,7 @@ pub struct AdapterConfig {
     pub stop_grace: Duration,
     pub handoff_wait: Duration,
     pub resume_settle: Duration,
+    pub deny_rules: Vec<String>,
 }
 
 impl AdapterConfig {
@@ -39,6 +40,7 @@ impl AdapterConfig {
             stop_grace: Duration::from_secs(8),
             handoff_wait: Duration::from_secs(180),
             resume_settle: Duration::from_millis(1500),
+            deny_rules: Vec::new(),
         }
     }
 }
@@ -56,7 +58,22 @@ pub struct ClaudeCodeEngine {
     workers: Mutex<HashMap<String, Arc<WorkerRt>>>,
 }
 
-pub fn settings_json(nier_exe: &Path, cwd: &Path, extra_allow: &[String]) -> String {
+pub fn secret_deny_rules(secrets: &[PathBuf], home: Option<&Path>) -> Vec<String> {
+    let mut rules = Vec::new();
+    for path in secrets {
+        let abs = path.to_string_lossy();
+        rules.push(format!("Read(/{abs})"));
+        rules.push(format!("Bash(*{abs}*)"));
+        if let Some(rel) = home.and_then(|h| path.strip_prefix(h).ok()) {
+            let rel = rel.to_string_lossy();
+            rules.push(format!("Bash(*~/{rel}*)"));
+            rules.push(format!("Bash(*$HOME/{rel}*)"));
+        }
+    }
+    rules
+}
+
+pub fn settings_json(nier_exe: &Path, cwd: &Path, extra_allow: &[String], deny: &[String]) -> String {
     let quoted = tmux::shell_quote(&nier_exe.to_string_lossy());
     let command = format!("{quoted} hook permission");
     let status = format!("{quoted} hook status");
@@ -64,7 +81,7 @@ pub fn settings_json(nier_exe: &Path, cwd: &Path, extra_allow: &[String]) -> Str
     let mut allow = vec![format!("Write({handoffs})"), format!("Edit({handoffs})")];
     allow.extend(extra_allow.iter().cloned());
     json!({
-        "permissions": {"allow": allow},
+        "permissions": {"allow": allow, "deny": deny},
         "hooks": {"PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 86400}]}]},
         "statusLine": {"type": "command", "command": status}
     })
@@ -269,7 +286,7 @@ impl Engine for ClaudeCodeEngine {
             std::fs::write(&settings, ephemeral_settings_json()).map_err(|e| EngineError::Failed(e.to_string()))?;
             return self.start_resumed(&spec, resume, &dir, &settings, &mcp).await;
         }
-        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &spec.allow_rules)).map_err(|e| EngineError::Failed(e.to_string()))?;
+        std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &spec.allow_rules, &self.cfg.deny_rules)).map_err(|e| EngineError::Failed(e.to_string()))?;
         std::fs::write(&mcp, mcp_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
         if let Some(resume) = &spec.resume {
             return self.start_resumed(&spec, resume, &dir, &settings, &mcp).await;
@@ -424,11 +441,22 @@ mod tests {
 
     #[test]
     fn settings_json_has_extra_allow_rules() {
-        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &["Bash(ls:*)".into(), "WebFetch(domain:docs.rs)".into()])).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &["Bash(ls:*)".into(), "WebFetch(domain:docs.rs)".into()], &[])).unwrap();
         let allow: Vec<&str> = v["permissions"]["allow"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
         assert_eq!(allow, ["Write(//t/topic/handoffs/**)", "Edit(//t/topic/handoffs/**)", "Bash(ls:*)", "WebFetch(domain:docs.rs)"]);
-        let plain: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[])).unwrap();
+        let plain: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &[])).unwrap();
         assert_eq!(plain["permissions"]["allow"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn nier_secrets_are_denied_to_read_and_bash() {
+        let rules = secret_deny_rules(&[PathBuf::from("/h/.local/state/nier/client-token"), PathBuf::from("/srv/gate")], Some(Path::new("/h")));
+        assert_eq!(
+            rules,
+            ["Read(//h/.local/state/nier/client-token)", "Bash(*/h/.local/state/nier/client-token*)", "Bash(*~/.local/state/nier/client-token*)", "Bash(*$HOME/.local/state/nier/client-token*)", "Read(//srv/gate)", "Bash(*/srv/gate*)"]
+        );
+        let v: serde_json::Value = serde_json::from_str(&settings_json(Path::new("/n"), Path::new("/t/topic"), &[], &rules)).unwrap();
+        assert_eq!(v["permissions"]["deny"].as_array().unwrap().len(), 6);
     }
 
     #[test]
