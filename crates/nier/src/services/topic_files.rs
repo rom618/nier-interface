@@ -15,6 +15,7 @@ pub const PENDING: &str = "pending";
 pub const HANDOFFS: &str = "handoffs";
 pub const SCRATCH_OUT: &str = "scratch-out";
 pub const OUTPUTS: &str = "outputs";
+pub const TRASH: &str = "trash";
 
 pub const TOPIC_LAYOUT: [&str; 4] = [IN, OUT, PENDING, HANDOFFS];
 pub const SCRATCH_LAYOUT: [&str; 3] = [WORK, TMP, OUT];

@@ -223,6 +223,11 @@ pub async fn move_threads(pool: &Pool, from_topic: i64, to_topic: i64) -> Result
 
 pub async fn merge_threads(pool: &Pool, from_threads: &[i64], into_thread: i64, into_topic: i64) -> Result<(), DbError> {
     let mut tx = pool.begin().await?;
+    merge_threads_in(&mut tx, from_threads, into_thread, into_topic).await?;
+    tx.commit().await
+}
+
+pub async fn merge_threads_in(tx: &mut sqlx::SqliteConnection, from_threads: &[i64], into_thread: i64, into_topic: i64) -> Result<(), DbError> {
     let mut ids: Vec<(i64, i64, i64)> = Vec::new();
     for t in from_threads.iter().chain(std::iter::once(&into_thread)) {
         let rows: Vec<(i64, i64, i64)> = sqlx::query_as("SELECT id, ts, seq FROM events WHERE thread_id = ?").bind(t).fetch_all(&mut *tx).await?;
@@ -240,5 +245,25 @@ pub async fn merge_threads(pool: &Pool, from_threads: &[i64], into_thread: i64, 
         sqlx::query("UPDATE transcripts SET thread_id = ?, topic_id = ? WHERE thread_id = ?").bind(into_thread).bind(into_topic).bind(t).execute(&mut *tx).await?;
         sqlx::query("UPDATE threads SET state = 'done' WHERE id = ?").bind(t).execute(&mut *tx).await?;
     }
-    tx.commit().await
+    Ok(())
+}
+
+pub struct MergeWrite<'a> {
+    pub from_topic: i64,
+    pub from_threads: &'a [i64],
+    pub into_thread: i64,
+    pub into_topic: i64,
+    pub applied: super::agent::NewApplied<'a>,
+}
+
+pub async fn merge_topic(pool: &Pool, m: &MergeWrite<'_>) -> Result<i64, DbError> {
+    let mut tx = pool.begin().await?;
+    merge_threads_in(&mut tx, m.from_threads, m.into_thread, m.into_topic).await?;
+    sqlx::query("UPDATE items SET topic_id = ? WHERE topic_id = ?").bind(m.into_topic).bind(m.from_topic).execute(&mut *tx).await?;
+    sqlx::query("UPDATE topics SET moved_to_thread = ? WHERE id = ?").bind(m.into_thread).bind(m.from_topic).execute(&mut *tx).await?;
+    super::slots::hand_over_in(&mut tx, m.from_topic, m.into_topic).await?;
+    sqlx::query("UPDATE topics SET state = 'archived', updated = ? WHERE id = ?").bind(m.applied.now).bind(m.from_topic).execute(&mut *tx).await?;
+    let id = super::agent::insert_applied_in(&mut tx, &m.applied).await?;
+    tx.commit().await?;
+    Ok(id)
 }

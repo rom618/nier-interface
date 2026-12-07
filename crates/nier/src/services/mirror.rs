@@ -102,16 +102,21 @@ pub fn swap_command(target: &Target) -> String {
     format!("mv -f {p}/{DB_NEXT} {p}/{DB_LIVE}")
 }
 
+pub const CHMOD: &str = "--chmod=F600,D700";
+
 pub fn db_rsync_args(snapshot: &Path, target: &Target) -> Vec<String> {
-    ["-a", "--inplace", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=15", &snapshot.to_string_lossy(), &format!("{}:{}/{DB_NEXT}", target.host, target.path)].iter().map(|s| s.to_string()).collect()
+    ["-a", "--inplace", CHMOD, "-e", "ssh -o BatchMode=yes -o ConnectTimeout=15", &snapshot.to_string_lossy(), &format!("{}:{}/{DB_NEXT}", target.host, target.path)].iter().map(|s| s.to_string()).collect()
 }
 
-pub fn topics_rsync_args(topics: &Path, target: &Target) -> Vec<String> {
+pub fn topics_rsync_args(topics: &Path, target: &Target, private: &[i64]) -> Vec<String> {
     let mut src = topics.to_string_lossy().into_owned();
     if !src.ends_with('/') {
         src.push('/');
     }
-    let mut args: Vec<String> = ["-rt", "--delete", "--no-links", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=15"].iter().map(|s| s.to_string()).collect();
+    let mut args: Vec<String> = ["-rt", "--perms", CHMOD, "--delete", "--delete-excluded", "--no-links", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=15"].iter().map(|s| s.to_string()).collect();
+    for id in private {
+        args.push(format!("--exclude=/{id}/"));
+    }
     for rule in ["--include=/*/", "--include=/*/in/", "--include=/*/in/**", "--include=/*/out/", "--include=/*/out/**", "--exclude=*"] {
         args.push(rule.into());
     }
@@ -137,6 +142,7 @@ async fn push_db(config: &Config, target: &Target, runner: &dyn Runner) -> Resul
     let _ = std::fs::remove_file(&snapshot);
     let result = async {
         crate::db::vacuum_into(&config.db_path, &snapshot).await.map_err(|e| format!("snapshot failed: {e}"))?;
+        crate::db::scrub_for_mirror(&snapshot, crate::services::redact::MARK).await.map_err(|e| format!("scrubbing the snapshot failed: {e}"))?;
         let settled = fingerprint(&config.db_path);
         runner.run("ssh", &ssh_args(target, &prepare_command(target)))?;
         runner.run("rsync", &db_rsync_args(&snapshot, target))?;
@@ -159,7 +165,8 @@ pub async fn push(config: &Config, runner: &dyn Runner, force: bool) -> Result<O
     }
     let topics = config.topics_dir.is_dir();
     if topics {
-        runner.run("rsync", &topics_rsync_args(&config.topics_dir, &target))?;
+        let private = crate::db::private_topic_ids(&config.db_path).await.map_err(|e| format!("reading private topics failed: {e}"))?;
+        runner.run("rsync", &topics_rsync_args(&config.topics_dir, &target, &private))?;
     }
     Ok(Outcome::Pushed { db, topics })
 }
@@ -235,19 +242,63 @@ mod tests {
     fn argument_lists_send_the_snapshot_to_next_and_only_in_and_out_of_topics() {
         let t = target();
         let db = db_rsync_args(Path::new("/tmp/s.db"), &t);
-        assert_eq!(&db[..2], ["-a", "--inplace"]);
+        assert_eq!(&db[..3], ["-a", "--inplace", "--chmod=F600,D700"]);
         assert_eq!(db.last().unwrap(), "roberta:/srv/nier-mirror/nier.db.next");
         assert!(db.contains(&"/tmp/s.db".to_string()));
         assert_eq!(prepare_command(&t), "mkdir -p /srv/nier-mirror/topics && (cp -f /srv/nier-mirror/nier.db /srv/nier-mirror/nier.db.next 2>/dev/null || true)");
         assert_eq!(swap_command(&t), "mv -f /srv/nier-mirror/nier.db.next /srv/nier-mirror/nier.db");
-        let topics = topics_rsync_args(Path::new("/h/topics"), &t);
+        let topics = topics_rsync_args(Path::new("/h/topics"), &t, &[]);
         assert!(topics.contains(&"--delete".to_string()));
+        assert!(topics.contains(&"--perms".to_string()) && topics.contains(&"--chmod=F600,D700".to_string()));
         assert!(topics.contains(&"--exclude=*".to_string()));
         assert!(!topics.iter().any(|a| a.contains("pending") || a.contains("handoffs")));
         assert_eq!(topics[topics.len() - 2], "/h/topics/");
         assert_eq!(topics.last().unwrap(), "roberta:/srv/nier-mirror/topics/");
         let i = topics.iter().position(|a| a == "--exclude=*").unwrap();
         assert!(topics[..i].iter().filter(|a| a.starts_with("--include=")).count() == 5);
+        let hidden = topics_rsync_args(Path::new("/h/topics"), &t, &[7, 12]);
+        let first_include = hidden.iter().position(|a| a.starts_with("--include=")).unwrap();
+        assert_eq!(&hidden[first_include - 2..first_include], ["--exclude=/7/", "--exclude=/12/"]);
+        assert!(hidden.contains(&"--delete-excluded".to_string()));
+    }
+
+    #[tokio::test]
+    async fn the_pushed_snapshot_has_no_private_topic_no_tool_bodies_and_no_bugs() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = fixture(dir.path()).await;
+        let pool = crate::db::connect(&config.db_path).await.unwrap();
+        for sql in [
+            "INSERT INTO topics (id, name, kind, folder, created, updated, private) VALUES (1, 'open', 'task', '/t/1', 1, 1, 0), (2, 'secret', 'task', '/t/2', 1, 1, 1)",
+            "INSERT INTO threads (id, topic_id, title, created) VALUES (10, 1, 'open', 1), (20, 2, 'secret', 1)",
+            r#"INSERT INTO events (id, thread_id, seq, ts, kind, role, body_json) VALUES (100, 10, 1, 1, 'tool_call', 'assistant', '{"id":"t1","name":"Bash","input":{"command":"cat key"}}'), (101, 10, 2, 2, 'tool_result', 'tool', '{"tool_use_id":"t1","content":"hunter2","is_error":false}'), (200, 20, 1, 1, 'user_text', 'user', '{"text":"diary"}')"#,
+            "INSERT INTO events_fts (rowid, text, thread_id, topic_id) VALUES (200, 'diary', 20, 2)",
+            "INSERT INTO items (kind, text, short, topic_id, thread_id, created, updated) VALUES ('later', 'secret item', 's', 2, 20, 1, 1)",
+            "INSERT INTO bugs (fingerprint, kind, first, last, count) VALUES ('fp', 'Kind', 1, 1, 1)",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+        assert_eq!(crate::db::private_topic_ids(&config.db_path).await.unwrap(), vec![2]);
+        let snapshot = dir.path().join("snap.db");
+        crate::db::vacuum_into(&config.db_path, &snapshot).await.unwrap();
+        crate::db::scrub_for_mirror(&snapshot, crate::services::redact::MARK).await.unwrap();
+        let mut wal = snapshot.as_os_str().to_owned();
+        wal.push("-wal");
+        assert!(!Path::new(&wal).exists());
+        let snap = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&snapshot).read_only(true)).await.unwrap();
+        let names: Vec<String> = sqlx::query_scalar("SELECT name FROM topics").fetch_all(&snap).await.unwrap();
+        assert_eq!(names, ["open"]);
+        let bodies: Vec<String> = sqlx::query_scalar("SELECT body_json FROM events ORDER BY id").fetch_all(&snap).await.unwrap();
+        assert_eq!(bodies.len(), 2);
+        assert!(bodies.iter().all(|b| b.contains("[private]") && !b.contains("cat key") && !b.contains("hunter2")), "{bodies:?}");
+        assert!(bodies[0].contains("\"name\":\"Bash\""));
+        for table in ["items", "bugs", "events_fts"] {
+            let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}"))).fetch_one(&snap).await.unwrap();
+            assert_eq!(n, 0, "{table}");
+        }
+        snap.close().await;
+        let raw = std::fs::read(&snapshot).unwrap();
+        assert!(!raw.windows(5).any(|w| w == b"diary") && !raw.windows(7).any(|w| w == b"hunter2"), "deleted text is not left in free pages");
     }
 
     async fn fixture(dir: &Path) -> Config {

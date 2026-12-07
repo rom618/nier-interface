@@ -44,7 +44,7 @@ pub async fn run(state: &AppState, cmd: Cmd) -> anyhow::Result<i32> {
             opts.only = only;
             migrate::run(state, &ProcFs, &opts).await?
         }
-        Cmd::Trust { dry_run } => migrate::trust_only(state, &Opts::new(dry_run))?,
+        Cmd::Trust { dry_run } => migrate::trust_only(state, &ProcFs, &Opts::new(dry_run))?,
         Cmd::Docs { dry_run, repos } => migrate::docs(state, &repos, &Opts::new(dry_run)).await?,
     };
     Ok(if report.ok { 0 } else { 1 })

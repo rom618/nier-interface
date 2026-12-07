@@ -49,8 +49,9 @@ Actor: rom in a terminal, service stopped.
   orphan, trust and rmdir line and changes nothing (tree, database and `.claude.json` unchanged). Folders not
   yet imported are listed as `IMPORT <name>` only.
 - UC-migrate-2: the service answering on `http_addr`, a worker row not dead, a tmux session named `nier-*`,
-  a process of this user with its cwd under the legacy dir (pid, comm, cwd printed), or a different
-  filesystem aborts before any move; the cause is printed.
+  a process of this user with its cwd under the legacy dir (pid, comm, cwd printed), any `claude`
+  process of this user wherever it runs (it may rewrite `.claude.json` during UC-migrate-7), or a
+  different filesystem aborts before any move; the cause is printed.
 - UC-migrate-3: entries are mapped as in the table; `topics.folder` becomes the id path, the old path
   stays as a `legacy` row, the new one is `current`; goal, notes and doc page are stored when the topic had
   none; item texts and notes with old paths are rewritten; the emptied legacy dir is removed. No topic is
@@ -66,8 +67,11 @@ Actor: rom in a terminal, service stopped.
   `<name>.legacy.md`, identical files are dropped.
 - UC-migrate-7: `projects[<topics_dir>]` and `projects[<scratch_dir>]` (workers get it as `--add-dir`,
   which asks for trust too) get `hasTrustDialogAccepted = true` in `.claude.json` (key
-  order and other keys kept, temp file then rename, re-read after 5 s). `nier migrate trust [--dry-run]` does
-  only this.
+  order and other keys kept, temp file then rename, re-read after 5 s). Before the first write a copy
+  of the file goes to `<.claude.json>.before-nier-<unix ms>` next to it (`BACKUP` line; never
+  overwritten, none when both keys are already there). The write is refused (`TRUST refused` with the
+  pids, failure exit code, file and copy untouched) while any `claude` process of this user runs,
+  whatever its cwd. `nier migrate trust [--dry-run]` does only this.
 - UC-migrate-8: a project or pi dir whose folder no longer exists gets an archived topic named after the
   folder (`orphan` folder row); its memory moves; the next transcript scan links its sessions.
 - UC-migrate-9: `nier migrate docs [--dry-run] <repo>...` rewrites mapped paths line by line; lines that

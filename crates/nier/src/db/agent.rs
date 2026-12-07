@@ -95,16 +95,32 @@ pub async fn list_writes(pool: &Pool, limit: i64) -> Result<Vec<WriteRow>, DbErr
 
 #[allow(clippy::too_many_arguments)]
 pub async fn insert_applied(pool: &Pool, proposal_id: Option<i64>, action: &str, topic_id: Option<i64>, target: Option<&str>, before_json: &str, after_json: &str, actor: &str, now: i64) -> Result<i64, DbError> {
+    let mut conn = pool.acquire().await?;
+    insert_applied_in(&mut conn, &NewApplied { proposal_id, action, topic_id, target, before_json, after_json, actor, now }).await
+}
+
+pub struct NewApplied<'a> {
+    pub proposal_id: Option<i64>,
+    pub action: &'a str,
+    pub topic_id: Option<i64>,
+    pub target: Option<&'a str>,
+    pub before_json: &'a str,
+    pub after_json: &'a str,
+    pub actor: &'a str,
+    pub now: i64,
+}
+
+pub async fn insert_applied_in(tx: &mut sqlx::SqliteConnection, a: &NewApplied<'_>) -> Result<i64, DbError> {
     Ok(sqlx::query("INSERT INTO sort_applied (proposal_id, action, topic_id, target, before_json, after_json, actor, applied) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(proposal_id)
-        .bind(action)
-        .bind(topic_id)
-        .bind(target)
-        .bind(before_json)
-        .bind(after_json)
-        .bind(actor)
-        .bind(now)
-        .execute(pool)
+        .bind(a.proposal_id)
+        .bind(a.action)
+        .bind(a.topic_id)
+        .bind(a.target)
+        .bind(a.before_json)
+        .bind(a.after_json)
+        .bind(a.actor)
+        .bind(a.now)
+        .execute(&mut *tx)
         .await?
         .last_insert_rowid())
 }

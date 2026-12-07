@@ -4,6 +4,7 @@ use nier::services::buttons;
 use serde_json::{Value, json};
 
 async fn chat(env: &common::Env) -> (i64, i64) {
+    nier::services::topics::ensure_chat(&env.state).await.unwrap();
     let (s, v) = env.call("GET", "/api/chat", None).await;
     assert_eq!(s, 200, "{v}");
     (v["topic_id"].as_i64().unwrap(), v["thread_id"].as_i64().unwrap())
@@ -22,6 +23,21 @@ async fn press(env: &common::Env, thread: i64, data: Value) -> Result<Value, nie
 
 async fn items(env: &common::Env) -> Vec<Value> {
     env.call("GET", "/api/items?all=true", None).await.1.as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn get_chat_reads_only_and_the_startup_makes_it() {
+    let env = common::env().await;
+    let (s, _) = env.call("GET", "/api/chat", None).await;
+    assert_eq!(s, 404);
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert!(list.as_array().unwrap().is_empty(), "a GET created nothing: {list}");
+    nier::services::topics::ensure_chat(&env.state).await.unwrap();
+    nier::services::topics::ensure_chat(&env.state).await.unwrap();
+    let (s, v) = env.call("GET", "/api/chat", None).await;
+    assert_eq!(s, 200, "{v}");
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(list.as_array().unwrap().iter().filter(|t| t["kind"] == "chat").count(), 1);
 }
 
 #[tokio::test]

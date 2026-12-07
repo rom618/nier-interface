@@ -565,9 +565,11 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> Se
         log.push(format!("MEMORY {from}/memory -> {to}/memory{note}"));
     }
     if opts.only.is_none() {
-        for line in trust_lines(state, opts)? {
+        let (lines, trusted) = trust_lines(state, procs, opts)?;
+        for line in lines {
             log.push(line);
         }
+        ok &= trusted;
     }
     rewrite_texts(state, opts, &mut log, &map).await?;
     if opts.only.is_none() && legacy.exists() {
@@ -584,26 +586,45 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> Se
     Ok(Report { lines: log.lines, ok })
 }
 
-fn trust_lines(state: &AppState, opts: &Opts) -> ServiceResult<Vec<String>> {
+fn trust_lines(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> ServiceResult<(Vec<String>, bool)> {
+    let path = &state.config.claude_json_path;
+    let folders = [&state.config.topics_dir, &state.config.scratch_dir];
     let mut out = Vec::new();
-    for dir in [&state.config.topics_dir, &state.config.scratch_dir] {
+    if !opts.dry_run {
+        let running = preflight::claude_processes(&procs.processes(), std::process::id());
+        if !running.is_empty() {
+            let pids: Vec<String> = running.iter().map(|p| p.pid.to_string()).collect();
+            out.push(format!("TRUST refused: {} claude process(es) running (pid {}) may rewrite {}; quit them all, then run `nier migrate trust`", running.len(), pids.join(" "), short(path, &opts.home)));
+            return Ok((out, false));
+        }
+        let mut missing = false;
+        for dir in folders {
+            missing |= matches!(trust::ensure(path, &dir.to_string_lossy(), true, opts.verify_wait)?, trust::Outcome::WouldAdd);
+        }
+        if missing {
+            let copy = trust::backup(path, now_ms())?;
+            out.push(format!("BACKUP {} -> {}", short(path, &opts.home), short(&copy, &opts.home)));
+        }
+    }
+    for dir in folders {
         let folder = dir.to_string_lossy().into_owned();
         let shown = short(dir, &opts.home);
-        out.push(match trust::ensure(&state.config.claude_json_path, &folder, opts.dry_run, opts.verify_wait)? {
+        out.push(match trust::ensure(path, &folder, opts.dry_run, opts.verify_wait)? {
             trust::Outcome::Already => format!("TRUST {shown} (already trusted)"),
             trust::Outcome::WouldAdd => format!("TRUST {shown} (would add)"),
             trust::Outcome::Added => format!("TRUST {shown}"),
         });
     }
-    Ok(out)
+    Ok((out, true))
 }
 
-pub fn trust_only(state: &AppState, opts: &Opts) -> ServiceResult<Report> {
+pub fn trust_only(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> ServiceResult<Report> {
     let mut log = Log::new(opts.echo);
-    for line in trust_lines(state, opts)? {
+    let (lines, ok) = trust_lines(state, procs, opts)?;
+    for line in lines {
         log.push(line);
     }
-    Ok(Report { lines: log.lines, ok: true })
+    Ok(Report { lines: log.lines, ok })
 }
 
 pub async fn docs(state: &AppState, repos: &[PathBuf], opts: &Opts) -> ServiceResult<Report> {

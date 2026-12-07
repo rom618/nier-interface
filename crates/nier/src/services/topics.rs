@@ -1,6 +1,7 @@
 use crate::AppState;
 use crate::db::{now_ms, topics as q};
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::topic_change::{self, FileMove};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -78,20 +79,36 @@ pub async fn thread_views(state: &AppState, rows: Vec<q::ThreadRow>) -> ServiceR
 }
 
 pub async fn set_topic_archived(state: &AppState, topic_id: i64, archived: bool) -> ServiceResult<TopicView> {
-    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
-    let target = if archived { "archived" } else { "active" };
-    if topic.state != target {
-        q::set_topic_state(&state.pool, topic_id, target, now_ms()).await?;
-        if archived {
-            crate::services::slots::release(state, topic_id).await?;
-            for t in q::threads_of_topic(&state.pool, topic_id).await? {
-                crate::services::workers::retire_thread(state, t.id).await;
-            }
-            crate::services::retention::empty_tmp(&crate::services::topic_files::scratch_dir(&state.config, topic.id));
-        }
-    }
+    change_archived(state, topic_id, archived).await?;
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
     view(state, topic).await
+}
+
+pub async fn archive(state: &AppState, topic_id: i64) -> ServiceResult<TopicView> {
+    crate::services::topic_change::quiesce(state, topic_id).await?;
+    set_topic_archived(state, topic_id, true).await
+}
+
+pub async fn change_archived(state: &AppState, topic_id: i64, archived: bool) -> ServiceResult<Vec<FileMove>> {
+    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let target = if archived { "archived" } else { "active" };
+    if topic.state == target {
+        return Ok(Vec::new());
+    }
+    if !archived {
+        q::set_topic_state(&state.pool, topic_id, target, now_ms()).await?;
+        return Ok(Vec::new());
+    }
+    let trashed = topic_change::trash_tmp(&crate::services::topic_files::scratch_dir(&state.config, topic.id), now_ms())?;
+    if let Err(e) = q::set_topic_state(&state.pool, topic_id, target, now_ms()).await {
+        topic_change::revert_moves(&trashed);
+        return Err(e.into());
+    }
+    crate::services::slots::release(state, topic_id).await?;
+    for t in q::threads_of_topic(&state.pool, topic_id).await? {
+        crate::services::workers::retire_thread(state, t.id).await;
+    }
+    Ok(trashed)
 }
 
 pub fn valid_name(name: &str) -> ServiceResult<String> {
@@ -214,7 +231,7 @@ pub async fn list(state: &AppState) -> ServiceResult<Vec<TopicView>> {
 
 pub async fn create(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>) -> ServiceResult<TopicView> {
     if kind == TopicKind::Chat {
-        return Err(ServiceError::BadRequest("the Chat topic is made by GET /api/chat only".into()));
+        return Err(ServiceError::BadRequest("the Chat topic is made by the server at startup only".into()));
     }
     create_any(state, name, kind, parent_topic).await
 }
@@ -222,19 +239,21 @@ pub async fn create(state: &AppState, name: &str, kind: TopicKind, parent_topic:
 pub const CHAT_NAME: &str = "Chat";
 
 pub async fn chat(state: &AppState) -> ServiceResult<(q::TopicRow, i64)> {
-    let topic = match q::chat_topic(&state.pool).await? {
-        Some(t) => t,
-        None if state.config.mirror => return Err(ServiceError::NotFound),
-        None => {
-            let mut name = CHAT_NAME.to_string();
-            while q::get_topic_by_name(&state.pool, &name).await?.is_some() {
-                name.push_str("-nier");
-            }
-            create_any(state, &name, TopicKind::Chat, None).await?.topic
-        }
-    };
+    let topic = q::chat_topic(&state.pool).await?.ok_or(ServiceError::NotFound)?;
     let thread = q::threads_of_topic(&state.pool, topic.id).await?.into_iter().next().ok_or(ServiceError::NotFound)?;
     Ok((topic, thread.id))
+}
+
+pub async fn ensure_chat(state: &AppState) -> ServiceResult<()> {
+    if q::chat_topic(&state.pool).await?.is_some() {
+        return Ok(());
+    }
+    let mut name = CHAT_NAME.to_string();
+    while q::get_topic_by_name(&state.pool, &name).await?.is_some() {
+        name.push_str("-nier");
+    }
+    create_any(state, &name, TopicKind::Chat, None).await?;
+    Ok(())
 }
 
 async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>) -> ServiceResult<TopicView> {

@@ -115,7 +115,7 @@ pub async fn upsert_nier(pool: &Pool, engine: &str, session_id: &str, topic_id: 
         "INSERT INTO transcripts (engine, session_id, agent_id, path, start_cwd, origin, state, topic_id, thread_id, started, scanned)
          VALUES (?, ?, '', '', ?, 'nier', 'linked', ?, ?, ?, ?)
          ON CONFLICT(engine, session_id, agent_id) DO UPDATE SET
-           origin = 'nier', state = 'linked', cull_reason = NULL, culled_at = NULL, topic_id = excluded.topic_id, thread_id = excluded.thread_id,
+           origin = 'nier', state = 'linked', cull_reason = NULL, culled_at = NULL, culled_by = NULL, topic_id = excluded.topic_id, thread_id = excluded.thread_id,
            start_cwd = COALESCE(transcripts.start_cwd, excluded.start_cwd)",
     )
     .bind(engine)
@@ -136,7 +136,7 @@ pub async fn touch_seen(pool: &Pool, id: i64, path: &str, bytes: i64, ended: Opt
 }
 
 pub async fn set_state(pool: &Pool, id: i64, state: &str, cull_reason: Option<&str>, topic_id: Option<i64>, thread_id: Option<i64>) -> Result<(), DbError> {
-    sqlx::query("UPDATE transcripts SET state = ?1, cull_reason = ?2, topic_id = ?3, thread_id = ?4, culled_at = CASE WHEN ?1 = 'culled' THEN COALESCE(culled_at, ?6) ELSE NULL END WHERE id = ?5")
+    sqlx::query("UPDATE transcripts SET state = ?1, cull_reason = ?2, topic_id = ?3, thread_id = ?4, culled_at = CASE WHEN ?1 = 'culled' THEN COALESCE(culled_at, ?6) ELSE NULL END, culled_by = CASE WHEN ?1 = 'culled' THEN culled_by ELSE NULL END WHERE id = ?5")
         .bind(state)
         .bind(cull_reason)
         .bind(topic_id)
@@ -149,7 +149,12 @@ pub async fn set_state(pool: &Pool, id: i64, state: &str, cull_reason: Option<&s
 }
 
 pub async fn culled_due(pool: &Pool, cutoff: i64) -> Result<Vec<TranscriptRow>, DbError> {
-    sqlx::query_as(transcript_select!("WHERE state = 'culled' AND parent_id IS NULL AND culled_at IS NOT NULL AND culled_at <= ? AND raw_deleted IS NULL AND COALESCE(cull_reason, '') <> 'mirror' ORDER BY id")).bind(cutoff).fetch_all(pool).await
+    sqlx::query_as(transcript_select!("WHERE state = 'culled' AND culled_by = 'person' AND parent_id IS NULL AND culled_at IS NOT NULL AND culled_at <= ? AND raw_deleted IS NULL AND COALESCE(cull_reason, '') <> 'mirror' ORDER BY id")).bind(cutoff).fetch_all(pool).await
+}
+
+pub async fn set_culled_by(pool: &Pool, id: i64, by: &str) -> Result<(), DbError> {
+    sqlx::query("UPDATE transcripts SET culled_by = ? WHERE id = ? AND state = 'culled'").bind(by).bind(id).execute(pool).await?;
+    Ok(())
 }
 
 pub async fn mark_raw_deleted(pool: &Pool, id: i64, now: i64) -> Result<(), DbError> {

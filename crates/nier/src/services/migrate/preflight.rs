@@ -70,6 +70,10 @@ pub fn processes_in(procs: &[ProcInfo], dir: &Path, own_pid: u32) -> Vec<ProcInf
     procs.iter().filter(|p| p.pid != own_pid && p.cwd.starts_with(dir)).cloned().collect()
 }
 
+pub fn claude_processes(procs: &[ProcInfo], own_pid: u32) -> Vec<ProcInfo> {
+    procs.iter().filter(|p| p.pid != own_pid && p.comm == "claude").cloned().collect()
+}
+
 pub fn nier_tmux(sessions: &[String]) -> Vec<String> {
     sessions.iter().filter(|s| s.starts_with("nier-")).cloned().collect()
 }
@@ -93,7 +97,14 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, own_pid: u32) -> S
     checks.push(Check::new("live workers", live.len().to_string(), live.is_empty()));
     let tmux = nier_tmux(&procs.tmux_sessions());
     checks.push(Check::new("tmux nier-* sessions", if tmux.is_empty() { "none".into() } else { tmux.join(" ") }, tmux.is_empty()));
-    let busy = processes_in(&procs.processes(), &cfg.legacy_issues_dir, own_pid);
+    let all = procs.processes();
+    let claude = claude_processes(&all, own_pid);
+    let mut c = Check::new("claude processes", if claude.is_empty() { "none".into() } else { format!("{} (they may rewrite {})", claude.len(), cfg.claude_json_path.display()) }, claude.is_empty());
+    for p in &claude {
+        c.detail.push_str(&format!("\n  pid {} {} cwd {}", p.pid, p.comm, p.cwd.display()));
+    }
+    checks.push(c);
+    let busy = processes_in(&all, &cfg.legacy_issues_dir, own_pid);
     let label = format!("processes in {}", cfg.legacy_issues_dir.display());
     let mut c = Check::new(&label, if busy.is_empty() { "none".into() } else { busy.len().to_string() }, busy.is_empty());
     for p in &busy {
@@ -121,6 +132,16 @@ mod tests {
         ];
         let found = processes_in(&procs, Path::new("/h/claude/issues"), 4);
         assert_eq!(found.iter().map(|p| p.pid).collect::<Vec<_>>(), vec![1, 2]);
+    }
+
+    #[test]
+    fn claude_processes_are_found_anywhere_except_self() {
+        let procs = vec![
+            ProcInfo { pid: 1, comm: "claude".into(), cwd: PathBuf::from("/elsewhere") },
+            ProcInfo { pid: 2, comm: "node".into(), cwd: PathBuf::from("/h") },
+            ProcInfo { pid: 3, comm: "claude".into(), cwd: PathBuf::from("/h") },
+        ];
+        assert_eq!(claude_processes(&procs, 3).iter().map(|p| p.pid).collect::<Vec<_>>(), vec![1]);
     }
 
     #[test]

@@ -19,6 +19,10 @@ async fn set_culled_at(env: &common::Env, id: i64, at: i64) {
     sqlx::query("UPDATE transcripts SET culled_at = ? WHERE id = ?").bind(at).bind(id).execute(&env.state.pool).await.unwrap();
 }
 
+async fn by_person(env: &common::Env, id: i64) {
+    tq::set_culled_by(&env.state.pool, id, "person").await.unwrap();
+}
+
 async fn raw_deleted(env: &common::Env, id: i64) -> Option<i64> {
     sqlx::query_scalar("SELECT raw_deleted FROM transcripts WHERE id = ?").bind(id).fetch_one(&env.state.pool).await.unwrap()
 }
@@ -48,6 +52,9 @@ async fn fixture() -> Fx {
     tq::upsert(&env.state.pool, &sub).await.unwrap();
     let b = tq::upsert(&env.state.pool, &new("pi", "pi1", "", &pi, "culled")).await.unwrap();
     let d = tq::upsert(&env.state.pool, &new("codex", "cx1", "", &codex, "culled")).await.unwrap();
+    for id in [a.id, b.id, d.id] {
+        by_person(&env, id).await;
+    }
     Fx { env, claude_main, claude_dir, pi, codex, ids: [a.id, b.id, d.id] }
 }
 
@@ -90,11 +97,42 @@ async fn only_culled_rows_and_only_paths_under_the_roots_are_touched() {
     let srow = tq::upsert(&fx.env.state.pool, &new("claude-code", "sy", "", &link, "culled")).await.unwrap();
     for id in [row.id, lrow.id, srow.id] {
         set_culled_at(&fx.env, id, now - 90 * DAY).await;
+        by_person(&fx.env, id).await;
     }
     let (_, v) = fx.env.call("POST", "/api/upkeep/culled", Some(json!({"dry_run": false}))).await;
     assert_eq!(v["sessions"], 2, "{v}");
     assert!(outside.exists() && target.exists() && linked.exists());
     assert!(link.symlink_metadata().is_ok());
+}
+
+#[tokio::test]
+async fn automatic_and_agent_culls_keep_their_raw_files_and_a_person_cull_loses_them() {
+    let env = common::env().await;
+    let c = env.state.config.clone();
+    let auto = file(&c.pi_sessions_dir.join("d/2026_auto.jsonl"), "auto");
+    let by_agent = file(&c.pi_sessions_dir.join("d/2026_agent.jsonl"), "agent");
+    let by_rom = file(&c.pi_sessions_dir.join("d/2026_rom.jsonl"), "rom");
+    let a = tq::upsert(&env.state.pool, &new("pi", "auto", "", &auto, "culled")).await.unwrap();
+    let g = tq::upsert(&env.state.pool, &new("pi", "agent", "", &by_agent, "unsorted")).await.unwrap();
+    let r = tq::upsert(&env.state.pool, &new("pi", "rom", "", &by_rom, "unsorted")).await.unwrap();
+    nier::services::transcript_change::cull(&env.state, g.id, "throwaway", "agent:sorter", false).await.unwrap();
+    nier::services::transcript_change::cull(&env.state, r.id, "throwaway", "rom", false).await.unwrap();
+    let by = |id: i64| {
+        let pool = env.state.pool.clone();
+        async move { sqlx::query_scalar::<_, Option<String>>("SELECT culled_by FROM transcripts WHERE id = ?").bind(id).fetch_one(&pool).await.unwrap() }
+    };
+    assert_eq!((by(a.id).await, by(g.id).await, by(r.id).await), (None, Some("agent".to_string()), Some("person".to_string())));
+    for id in [a.id, g.id, r.id] {
+        set_culled_at(&env, id, nier::db::now_ms() - 90 * DAY).await;
+    }
+    let (_, v) = env.call("POST", "/api/upkeep/culled", Some(json!({"dry_run": false}))).await;
+    assert_eq!(v["sessions"], 1, "{v}");
+    assert!(auto.exists() && by_agent.exists());
+    assert!(!by_rom.exists());
+    assert!(raw_deleted(&env, a.id).await.is_none() && raw_deleted(&env, g.id).await.is_none());
+    assert_eq!(tq::get(&env.state.pool, a.id).await.unwrap().unwrap().state, "culled", "an automatic cull stays hidden");
+    tq::set_state(&env.state.pool, g.id, "unsorted", None, None, None).await.unwrap();
+    assert_eq!(by(g.id).await, None, "leaving the culled state forgets who culled");
 }
 
 #[tokio::test]
