@@ -144,7 +144,7 @@ pub fn held_by_hook(row: &PendingRow) -> bool {
 }
 
 pub fn expired_notice(summary: &str, why: &str) -> String {
-    format!("Expired before you answered ({why}): {summary}. Ask the agent to run it again if it is still needed.")
+    format!("\"{summary}\" expired before you answered ({why}); ask the agent to run it again if it is still needed.")
 }
 
 async fn expire_one(state: &AppState, id: i64, why: &str) -> ServiceResult<()> {
