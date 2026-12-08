@@ -490,6 +490,32 @@ routes:
     '401': no key, or a wrong key
     '404': topic, row or file not found
     '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: threads.rename
+  method: POST
+  path: /api/agent/threads/{id}/rename
+  does: rename one thread (title, 1 to 100 characters, unique in its topic); recorded for undo
+  when: a thread title is misleading, for example the old topic name after a move under an area
+  params:
+    id: row id
+  body:
+    dry_run: default true; false applies
+    title: 'required: title'
+  destructive: true
+  answer:
+    id: null
+    dry_run: true
+    changed: true
+    action: rename_thread
+    topic_id: 12
+    summary: thread kitty-themes renamed to themes
+    plan:
+    - rename the thread kitty-themes of dotfiles to themes
+    hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
 - id: todo.import
   method: POST
   path: /api/agent/todo/import
@@ -683,13 +709,14 @@ routes:
 - id: topics.move
   method: POST
   path: /api/agent/topics/{reference}/move
-  does: move a topic's threads, items and files under an area topic, then archive the source
+  does: move a topic's threads, items and files under an area topic, then archive the source; thread_name gives its moved thread a clean title in the same change
   when: a topic is a piece of work inside an area
   params:
     reference: topic id or exact name
   body:
     area: 'required: area topic id or exact name to move under'
     dry_run: default true; false applies
+    thread_name: thread_name
   destructive: true
   answer:
     id: null

@@ -61,6 +61,7 @@ pub struct MergeIn {
 #[serde(deny_unknown_fields)]
 pub struct MoveIn {
     pub area: String,
+    pub thread_name: Option<String>,
     #[serde(default = "yes")]
     pub dry_run: bool,
 }
@@ -116,7 +117,7 @@ pub async fn merge(State(state): State<AppState>, WriteKey(key): WriteKey, Path(
 
 #[utoipa::path(post, path = "/api/agent/topics/{reference}/move", tag = "agent", operation_id = "agent_topics_move_under", params(("reference" = String, Path)), request_body = MoveIn, responses((status = 200, body = ChangeOut), (status = 400, description = "target is not an area"), (status = 409)))]
 pub async fn move_under(State(state): State<AppState>, WriteKey(key): WriteKey, Path(reference): Path<String>, AgentJson(body): AgentJson<MoveIn>) -> Result<Json<Value>, AgentError> {
-    change(&state, &key, "POST /api/agent/topics/{reference}/move", &reference, body.dry_run, async |s| Ok(Change::ThreadOf(agent::resolve_topic(s, &body.area).await?.id))).await
+    change(&state, &key, "POST /api/agent/topics/{reference}/move", &reference, body.dry_run, async |s| Ok(Change::ThreadOf { area: agent::resolve_topic(s, &body.area).await?.id, thread_name: body.thread_name.clone() })).await
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -133,6 +134,24 @@ pub async fn move_thread(State(state): State<AppState>, WriteKey(key): WriteKey,
         let to = agent::resolve_topic(&state, &body.to).await?;
         let out: ChangeOut = crate::services::topic_ops::move_thread(&state, id, to.id, &actor(&key), body.dry_run).await?;
         let summary = format!("move_thread {id}: {}", out.summary);
+        done(&out, summary, out.id)
+    })
+    .await
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenameThreadIn {
+    pub title: String,
+    #[serde(default = "yes")]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/api/agent/threads/{id}/rename", tag = "agent", operation_id = "agent_threads_rename", params(("id" = i64, Path)), request_body = RenameThreadIn, responses((status = 200, body = ChangeOut), (status = 400, description = "title empty, over 100 characters, or with a slash or newline"), (status = 404), (status = 409, description = "another thread of the topic has that title")))]
+pub async fn rename_thread(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<RenameThreadIn>) -> Result<Json<Value>, AgentError> {
+    write(&state, &key, "POST /api/agent/threads/{id}/rename", body.dry_run, async {
+        let out: ChangeOut = crate::services::topic_ops::rename_thread(&state, id, &body.title, &actor(&key), body.dry_run).await?;
+        let summary = format!("rename_thread {id}: {}", out.summary);
         done(&out, summary, out.id)
     })
     .await

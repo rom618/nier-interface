@@ -427,3 +427,31 @@ async fn the_sweep_revokes_a_worker_key_whose_worker_is_no_longer_live() {
     let (s, _) = call(&env, &key, "GET", "/api/agent/topics", None).await;
     assert_eq!(s, 401);
 }
+
+#[tokio::test]
+async fn an_agent_renames_a_thread_and_moves_a_topic_under_an_area_with_a_thread_name() {
+    let env = common::env().await;
+    let (w, r) = keys(&env).await;
+    let area = topic(&env, "radis", "area").await;
+    let b = topic(&env, "radis-login", "task").await;
+    let (_, t) = env.call("GET", "/api/topics", None).await;
+    let thread = t.as_array().unwrap().iter().find(|x| x["id"] == area).unwrap()["threads"][0]["id"].as_i64().unwrap();
+    let path = format!("/api/agent/threads/{thread}/rename");
+    let (s, v) = call(&env, &w, "POST", &path, Some(json!({"title": "main"}))).await;
+    assert_eq!((s, v["dry_run"].as_bool(), v["changed"].as_bool()), (200, Some(true), Some(true)), "{v}");
+    assert!(writes(&env).await.is_empty());
+    assert_eq!(call(&env, &r, "POST", &path, Some(json!({"title": "main", "dry_run": false}))).await.0, 403);
+    let (s, v) = call(&env, &w, "POST", &path, Some(json!({"title": "main", "dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    let applied = v["id"].as_i64().unwrap();
+    let log = writes(&env).await;
+    assert_eq!((log[0]["route"].as_str(), log[0]["applied_id"].as_i64()), (Some("POST /api/agent/threads/{id}/rename"), Some(applied)));
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/topics/{b}/move"), Some(json!({"area": "radis", "thread_name": "login", "dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    let (_, t) = env.call("GET", "/api/topics", None).await;
+    let titles: Vec<&str> = t.as_array().unwrap().iter().find(|x| x["id"] == area).unwrap()["threads"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["main", "login"]);
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/undo/{applied}"), Some(json!({"dry_run": false}))).await;
+    assert_eq!(s, 409, "a later move into the same area stands: {v}");
+    assert_eq!(call(&env, &w, "POST", "/api/agent/threads/999/rename", Some(json!({"title": "x", "dry_run": false}))).await.0, 404);
+}

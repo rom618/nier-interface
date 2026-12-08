@@ -1364,6 +1364,26 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     });
     return json(res, 200, { id, dry_run: false, summary: `created the topic ${name}`, plan: [], topics: [{ topic_id: nid, name, thread_id: made.threads[0].id }] });
   }
+  if ((r = /^\/api\/threads\/(\d+)\/rename$/.exec(path)) && m === "POST") {
+    const f = findThread(Number(r[1]));
+    if (!f) return json(res, 404, { error: "no thread" });
+    const b = await body(req);
+    const title = String(b.title ?? "").trim();
+    if (!title || title.length > 100 || title.includes("/")) return json(res, 400, { error: "name must be 1 to 100 characters without slash or newline" });
+    if (f.topic.threads.some((x) => x.id !== f.thread.id && x.title === title)) return json(res, 409, { error: `${f.topic.name} already has a thread ${title}` });
+    const old = f.thread.title;
+    const summary = `thread ${old} renamed to ${title}`;
+    if (title === old) return json(res, 200, { id: null, dry_run: b.dry_run !== false, changed: false, action: "rename_thread", topic_id: f.topic.id, summary: `the thread is already named ${title}`, plan: [] });
+    if (b.dry_run !== false) return json(res, 200, { id: null, dry_run: true, changed: true, action: "rename_thread", topic_id: f.topic.id, summary, plan: [summary] });
+    f.thread.title = title;
+    const id = db.applied.reduce((n, a) => Math.max(n, a.id), 0) + 1;
+    db.applied.push({ id, action: "rename_thread", actor: "rom", applied: Date.now(), summary, target: title, topic: f.topic.name, topic_id: f.topic.id });
+    const thr = f.thread;
+    undoers.set(id, () => {
+      thr.title = old;
+    });
+    return json(res, 200, { id, dry_run: false, changed: true, action: "rename_thread", topic_id: f.topic.id, summary, plan: [summary] });
+  }
   if ((r = /^\/api\/threads\/(\d+)\/move$/.exec(path)) && m === "POST") {
     const f = findThread(Number(r[1]));
     if (!f) return json(res, 404, { error: "no thread" });

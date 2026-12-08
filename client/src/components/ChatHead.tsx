@@ -163,6 +163,16 @@ export function ChatHead() {
                   Topic info
                 </button>
                 <button
+                  id="renameThread"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    setModal("rename");
+                  }}
+                >
+                  Rename thread
+                </button>
+                <button
                   id="moveThread"
                   role="menuitem"
                   onClick={() => {

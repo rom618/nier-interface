@@ -20,9 +20,10 @@ pub enum Change {
     Kind(String),
     Archive,
     Unarchive,
-    ThreadOf(i64),
+    ThreadOf { area: i64, thread_name: Option<String> },
     MergeInto(i64),
     MoveThread { thread_id: i64, to_topic: i64 },
+    RenameThread { thread_id: i64, title: String },
 }
 
 impl Change {
@@ -32,9 +33,10 @@ impl Change {
             Change::Kind(_) => "kind",
             Change::Archive => "archive",
             Change::Unarchive => "unarchive",
-            Change::ThreadOf(_) => "thread_of",
+            Change::ThreadOf { .. } => "thread_of",
             Change::MergeInto(_) => "merge_into",
             Change::MoveThread { .. } => "move_thread",
+            Change::RenameThread { .. } => "rename_thread",
         }
     }
 }
@@ -95,6 +97,7 @@ struct Before {
     into_topic: Option<i64>,
     into_thread: Option<i64>,
     files: Vec<FileMove>,
+    thread_title: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -279,9 +282,10 @@ pub async fn apply(state: &AppState, topic_id: i64, change: Change, actor: &str,
     match change.clone() {
         Change::Rename(name) => rename(state, &topic, &change, &name, actor, proposal_id, dry_run).await,
         Change::Kind(kind) => set_kind(state, &topic, &change, &kind, actor, proposal_id, dry_run).await,
+        Change::RenameThread { thread_id, title } => rename_thread(state, &topic, &change, thread_id, &title, actor, proposal_id, dry_run).await,
         Change::Archive => archive(state, &topic, &change, true, actor, proposal_id, dry_run).await,
         Change::Unarchive => archive(state, &topic, &change, false, actor, proposal_id, dry_run).await,
-        Change::ThreadOf(area) => thread_of(state, &topic, &change, area, actor, proposal_id, dry_run).await,
+        Change::ThreadOf { area, thread_name } => thread_of(state, &topic, &change, area, thread_name.as_deref(), actor, proposal_id, dry_run).await,
         Change::MergeInto(into) => merge_into(state, &topic, &change, into, actor, proposal_id, dry_run).await,
         Change::MoveThread { thread_id, to_topic } => move_thread(state, &topic, &change, thread_id, to_topic, actor, proposal_id, dry_run).await,
     }
@@ -351,28 +355,45 @@ async fn archive(state: &AppState, topic: &TopicRow, change: &Change, archived: 
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
 
-async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id: i64, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
+#[allow(clippy::too_many_arguments)]
+async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id: i64, thread_name: Option<&str>, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
     let area = tq::get_topic(&state.pool, area_id).await?.ok_or(ServiceError::NotFound)?;
     if area.id == topic.id || area.kind != "area" {
         return Err(ServiceError::BadRequest("the target must be another topic of kind area; accept its area proposal first".into()));
     }
+    let thread_name = thread_name.map(topics::valid_name).transpose()?;
+    if let Some(name) = &thread_name
+        && tq::threads_of_topic(&state.pool, area.id).await?.iter().any(|t| &t.title == name)
+    {
+        return Err(ServiceError::Conflict(format!("{} already has a thread {name}", area.name)));
+    }
     ensure_idle(state, topic.id).await?;
     let threads = sq::thread_snaps(&state.pool, topic.id).await?;
+    let root = threads.iter().filter(|t| t.depth == 0).map(|t| t.id).min();
+    let renamed = match (&thread_name, root) {
+        (Some(name), Some(root)) => Some((root, tq::get_thread(&state.pool, root).await?.ok_or(ServiceError::NotFound)?.title, name.clone())),
+        _ => None,
+    };
     let items = sq::item_ids_of_topic(&state.pool, topic.id).await?;
     let src_areas = topic_files::Areas::of(&state.config, topic.id, &topic.folder);
     let files = plan_file_moves(&src_areas, &topic_files::Areas::of(&state.config, area.id, &area.folder), topic.id)?;
     let summary = format!("threads moved under {}", area.name);
     let mut plan = vec![format!("move {} thread(s) and {} item(s) of {} under {}", threads.len(), items.len(), topic.name, area.name), "archive the source topic".to_string()];
+    if let Some((_, old, new)) = &renamed {
+        plan.push(format!("name the moved thread {new} instead of {old}"));
+    }
     plan.extend(file_plan_lines(&src_areas, &files, topic.id));
     if dry_run {
         return Ok(out(topic, change, true, None, true, summary, plan));
     }
     quiesce(state, topic.id).await?;
-    let mut before = Before { threads, items, files: files.clone(), into_topic: Some(area.id), ..base_before(topic) };
+    let mut before = Before { threads, items, files: files.clone(), into_topic: Some(area.id), thread_title: renamed.as_ref().map(|(_, old, _)| old.clone()), ..base_before(topic) };
     do_moves(&files)?;
     let db = async {
         sq::move_threads(&state.pool, topic.id, area.id).await?;
-        let root = before.threads.iter().filter(|t| t.depth == 0).map(|t| t.id).min();
+        if let Some((id, _, new)) = &renamed {
+            tq::set_thread_title(&state.pool, *id, new).await?;
+        }
         tq::set_moved_to(&state.pool, topic.id, root).await?;
         crate::services::slots::hand_over(state, topic.id, area.id).await?;
         topics::change_archived(state, topic.id, true).await
@@ -387,6 +408,29 @@ async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id:
     }
     let after = After { summary: summary.clone(), touched: vec![topic.id, area.id], name: None, kind: None };
     let id = record(state, topic, change, Some(&area.name), &before, &after, actor, proposal_id).await?;
+    Ok(out(topic, change, false, Some(id), true, summary, plan))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn rename_thread(state: &AppState, topic: &TopicRow, change: &Change, thread_id: i64, title: &str, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
+    let thread = tq::get_thread(&state.pool, thread_id).await?.filter(|t| t.topic_id == topic.id).ok_or(ServiceError::NotFound)?;
+    let new = topics::valid_name(title)?;
+    if new == thread.title {
+        return Ok(out(topic, change, dry_run, None, false, format!("the thread is already named {new}"), vec![]));
+    }
+    if tq::threads_of_topic(&state.pool, topic.id).await?.iter().any(|t| t.id != thread.id && t.title == new) {
+        return Err(ServiceError::Conflict(format!("{} already has a thread {new}", topic.name)));
+    }
+    let summary = format!("thread {} renamed to {new}", thread.title);
+    let plan = vec![format!("rename the thread {} of {} to {new}", thread.title, topic.name)];
+    if dry_run {
+        return Ok(out(topic, change, true, None, true, summary, plan));
+    }
+    let snap = sq::thread_snaps(&state.pool, topic.id).await?.into_iter().filter(|t| t.id == thread.id).collect::<Vec<_>>();
+    tq::set_thread_title(&state.pool, thread.id, &new).await?;
+    let before = Before { threads: snap, thread_title: Some(thread.title.clone()), ..base_before(topic) };
+    let after = After { summary: summary.clone(), touched: vec![topic.id], name: Some(new.clone()), kind: None };
+    let id = record(state, topic, change, Some(&new), &before, &after, actor, proposal_id).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
 
@@ -620,6 +664,19 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
         "thread_of" => undo_thread_of(state, &topic, &before, dry_run, &mut changes).await?,
         "merge_into" => undo_merge(state, &topic, &before, dry_run, &mut changes).await?,
         "move_thread" => undo_move_thread(state, &topic, &before, dry_run, &mut changes).await?,
+        "rename_thread" => {
+            let (Some(snap), Some(old)) = (before.threads.first(), before.thread_title.as_ref()) else {
+                return Err(ServiceError::Internal("thread rename record has no thread".into()));
+            };
+            let thread = tq::get_thread(&state.pool, snap.id).await?.ok_or(ServiceError::NotFound)?;
+            if Some(&thread.title) != after.name.as_ref() {
+                return Err(ServiceError::Conflict("the thread was renamed since; undo refused".into()));
+            }
+            changes.push(format!("rename the thread {} back to {old}", thread.title));
+            if !dry_run {
+                tq::set_thread_title(&state.pool, thread.id, old).await?;
+            }
+        }
         other => return Err(ServiceError::Internal(format!("unknown applied action {other}"))),
     }
     if !dry_run {
@@ -638,6 +695,10 @@ async fn undo_thread_of(state: &AppState, topic: &TopicRow, before: &Before, dry
     }
     changes.push(format!("move {} thread(s) and {} item(s) back to {}", before.threads.len(), before.items.len(), topic.name));
     changes.push(format!("set the topic state back to {}", before.topic_state));
+    let root = before.threads.iter().filter(|t| t.depth == 0).map(|t| t.id).min();
+    if let (Some(old), Some(_)) = (&before.thread_title, root) {
+        changes.push(format!("name the moved thread {old} again"));
+    }
     if !todo.is_empty() {
         changes.push(format!("move {} file entries back", todo.len()));
     }
@@ -649,6 +710,9 @@ async fn undo_thread_of(state: &AppState, topic: &TopicRow, before: &Before, dry
     }
     sq::restore_threads(&state.pool, &before.threads).await?;
     sq::restore_items(&state.pool, &before.items, topic.id).await?;
+    if let (Some(old), Some(root)) = (&before.thread_title, root) {
+        tq::set_thread_title(&state.pool, root, old).await?;
+    }
     tq::set_moved_to(&state.pool, topic.id, None).await?;
     tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
     move_back(&todo)
@@ -717,7 +781,8 @@ mod tests {
     fn actions_are_named() {
         assert_eq!(Change::Rename("x".into()).action(), "rename");
         assert_eq!(Change::MergeInto(1).action(), "merge_into");
-        assert_eq!(Change::ThreadOf(1).action(), "thread_of");
+        assert_eq!(Change::ThreadOf { area: 1, thread_name: None }.action(), "thread_of");
+        assert_eq!(Change::RenameThread { thread_id: 1, title: "x".into() }.action(), "rename_thread");
     }
 
     fn areas(root: &Path, name: &str) -> topic_files::Areas {

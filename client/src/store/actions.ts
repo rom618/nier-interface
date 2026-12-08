@@ -1211,6 +1211,19 @@ export async function applyMove(): Promise<boolean> {
   return true;
 }
 
+export async function renameThread(thread: number, title: string): Promise<string | null> {
+  try {
+    const out = await api.renameThread(thread, title, false);
+    set({ modal: null });
+    if (!out.changed) return null;
+    await refresh();
+    toast(`Thread renamed to ${title.trim()}`, { label: "Undo", run: showApplied });
+    return null;
+  } catch (e) {
+    return fail(e);
+  }
+}
+
 export function startSplit(topic: number, range: SplitSheet["range"] = null) {
   set({ split: { topic, range }, modal: "split" });
 }

@@ -130,6 +130,11 @@ The look follows mockup a8 (kept outside this repo): tokens in
   other topics only (no pin, no Sort) and a pick calls `POST /api/threads/{id}/move {topic_id, dry_run:
   true}`; `MoveSheet` shows the summary and plan, Apply repeats it with `dry_run` false, reloads the topics
   and toasts "Moved to <topic>" with Undo, which opens Sort on the Applied tab (`store.sortTab`).
+- Rename a thread: ChatHead More menu "Rename thread" (not for Chat) opens `RenameThread`
+  (`SmallModals.tsx`, modal `rename`) with the current title; Enter or Rename calls `POST
+  /api/threads/{id}/rename {title, dry_run: false}`, reloads and toasts "Thread renamed to <title>" with
+  Undo (Sort, Applied); an error stays in the sheet. Topics have no rename screen: their names change
+  through Sort proposals.
 - Split: ChatHead More "Split topic..." (not for Chat) and the message menu "Split from here..." (`MsgMenu` `split`, the event id of a user block or of an agent block's first event, `eventIdOfKey`) call `startSplit`, which opens `SplitSheet` (name, goal, the range checkbox "From <first line> to the end of <thread>", the other threads as checkboxes; `logic/split.ts` builds one part). Preview runs `POST /api/topics/{id}/split` with `dry_run` true and shows summary and plan; Split repeats it, reloads, opens the new topic's thread and toasts "Split into <name>" with Undo (Sort, Applied). Fake server: a one-part split of whole threads.
 - Chat (WP12): `kind: "chat"` is a normal topic the backend makes when `nier serve` starts (`GET /api/chat` returns
   `{topic_id, thread_id}`, or 404 while it does not exist yet: no toast, `chatThread` just returns, and

@@ -119,7 +119,7 @@ async fn no_op_changes_are_not_recorded_and_bad_changes_fail() {
     assert!((same.id, same.changed) == (None, false));
     let other = topic(&env, "taken", "task").await;
     assert!(topic_change::apply(&env.state, t.id, Change::Rename("taken".into()), "rom", None, false).await.is_err());
-    assert!(topic_change::apply(&env.state, t.id, Change::ThreadOf(other.id), "rom", None, false).await.is_err());
+    assert!(topic_change::apply(&env.state, t.id, Change::ThreadOf { area: other.id, thread_name: None }, "rom", None, false).await.is_err());
     assert!(topic_change::apply(&env.state, t.id, Change::MergeInto(t.id), "rom", None, false).await.is_err());
     assert!(topic_change::apply(&env.state, t.id, Change::Kind("general".into()), "rom", None, false).await.is_err());
     let (_, list) = env.call("GET", "/api/sort/applied", None).await;
@@ -330,7 +330,7 @@ async fn thread_of_moves_threads_items_and_files_under_an_area_and_undoes() {
     write(&scratch(&env, &b).join("work/conf.txt"), "conf");
     write(&b.folder.join("handoffs/h.md"), "h");
     let it = item(&env, b.id, "kitty item").await;
-    let out = apply(&env, b.id, Change::ThreadOf(area.id)).await;
+    let out = apply(&env, b.id, Change::ThreadOf { area: area.id, thread_name: None }).await;
     let view = topic_row(&env, area.id).await;
     assert_eq!(view["threads"].as_array().unwrap().len(), 2);
     assert_eq!(topic_row(&env, b.id).await["state"], "archived");
@@ -363,4 +363,67 @@ async fn applied_rows_keep_the_actor_and_the_summary() {
     assert_eq!((rows[0].actor.as_str(), rows[0].action.as_str(), rows[0].target.as_deref()), ("agent:phase-b", "rename", Some("beta")));
     let (_, list) = env.call("GET", "/api/sort/applied", None).await;
     assert_eq!((list[0]["summary"].as_str(), list[0]["topic"].as_str()), (Some("renamed to beta"), Some("beta")));
+}
+
+fn titles(view: &Value) -> Vec<String> {
+    view["threads"].as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn thread_of_with_a_thread_name_retitles_the_moved_thread_and_undo_puts_the_old_title_back() {
+    let env = common::env().await;
+    let area = topic(&env, "radis", "area").await;
+    let b = topic(&env, "radis-fix-login", "task").await;
+    let dry = topic_change::apply(&env.state, b.id, Change::ThreadOf { area: area.id, thread_name: Some("login".into()) }, "rom", None, true).await.unwrap();
+    assert!(dry.plan.iter().any(|l| l.contains("name the moved thread login instead of radis-fix-login")), "{:?}", dry.plan);
+    let out = apply(&env, b.id, Change::ThreadOf { area: area.id, thread_name: Some(" login ".into()) }).await;
+    assert_eq!(titles(&topic_row(&env, area.id).await), ["radis", "login"]);
+    let (s, v) = undo(&env, out.id.unwrap()).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["changes"].as_array().unwrap().iter().any(|c| c.as_str().unwrap().contains("radis-fix-login again")));
+    assert_eq!(titles(&topic_row(&env, b.id).await), ["radis-fix-login"]);
+    let c = topic(&env, "radis-other", "task").await;
+    let err = topic_change::apply(&env.state, c.id, Change::ThreadOf { area: area.id, thread_name: Some("radis".into()) }, "rom", None, true).await.unwrap_err();
+    assert!(matches!(err, nier::error::ServiceError::Conflict(_)));
+    let err = topic_change::apply(&env.state, c.id, Change::ThreadOf { area: area.id, thread_name: Some("a/b".into()) }, "rom", None, true).await.unwrap_err();
+    assert!(matches!(err, nier::error::ServiceError::BadRequest(_)));
+}
+
+#[tokio::test]
+async fn the_person_renames_a_thread_dry_run_first_and_undoes_it() {
+    let env = common::env().await;
+    let t = topic(&env, "dotfiles", "area").await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{}/rename", t.thread), Some(json!({"title": "shell"}))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["dry_run"].as_bool(), v["changed"].as_bool(), v["action"].as_str()), (Some(true), Some(true), Some("rename_thread")));
+    assert_eq!(titles(&topic_row(&env, t.id).await), ["dotfiles"]);
+    let (s, v) = env.call("POST", &format!("/api/threads/{}/rename", t.thread), Some(json!({"title": "shell", "dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(titles(&topic_row(&env, t.id).await), ["shell"]);
+    let applied = v["id"].as_i64().unwrap();
+    let rows = agent_q::list_applied(&env.state.pool, 10).await.unwrap();
+    assert_eq!((rows[0].actor.as_str(), rows[0].action.as_str(), rows[0].target.as_deref()), ("rom", "rename_thread", Some("shell")));
+    let (s, v) = env.call("POST", &format!("/api/threads/{}/rename", t.thread), Some(json!({"title": "shell", "dry_run": false}))).await;
+    assert_eq!((s.as_u16(), v["changed"].as_bool()), (200, Some(false)));
+    let (s, v) = undo(&env, applied).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(titles(&topic_row(&env, t.id).await), ["dotfiles"]);
+    assert_eq!(env.call("POST", "/api/threads/999/rename", Some(json!({"title": "x", "dry_run": false}))).await.0, 404);
+    assert_eq!(env.call("POST", &format!("/api/threads/{}/rename", t.thread), Some(json!({"title": "", "dry_run": false}))).await.0, 400);
+}
+
+#[tokio::test]
+async fn a_thread_rename_refuses_a_title_taken_in_the_topic_and_its_undo_refuses_a_later_rename() {
+    let env = common::env().await;
+    let area = topic(&env, "dotfiles", "area").await;
+    nier::services::topics::create(&env.state, "kitty", nier::services::topics::TopicKind::Area, Some(area.id)).await.unwrap();
+    let err = topic_change::apply(&env.state, area.id, Change::RenameThread { thread_id: area.thread, title: "kitty".into() }, "rom", None, true).await.unwrap_err();
+    assert!(matches!(err, nier::error::ServiceError::Conflict(_)));
+    let first = apply(&env, area.id, Change::RenameThread { thread_id: area.thread, title: "shell".into() }).await;
+    let second = apply(&env, area.id, Change::RenameThread { thread_id: area.thread, title: "zsh".into() }).await;
+    let (s, v) = undo(&env, first.id.unwrap()).await;
+    assert_eq!(s, 409, "{v}");
+    assert_eq!(undo(&env, second.id.unwrap()).await.0, 200);
+    assert_eq!(undo(&env, first.id.unwrap()).await.0, 200);
+    assert_eq!(titles(&topic_row(&env, area.id).await)[0], "dotfiles");
 }

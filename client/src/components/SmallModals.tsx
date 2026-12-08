@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { type RewindTarget, rewindTargets, userMessages } from "../logic/events";
-import { rewindTo, setModal } from "../store/actions";
-import { useCurrentEvents } from "../store/selectors";
+import { renameThread, rewindTo, setModal } from "../store/actions";
+import { useCurrent, useCurrentEvents } from "../store/selectors";
 import { useStore } from "../store/store";
 
 import { Btn, Modal } from "./Primitives";
@@ -106,6 +106,55 @@ export function Rewind() {
             )}
           </div>
         )}
+      </div>
+    </Modal>
+  );
+}
+
+export function RenameThread() {
+  const cur = useCurrent();
+  const [title, setTitle] = useState(cur?.thread.title ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => input.current?.select(), []);
+  if (!cur) return null;
+  const save = async () => {
+    setBusy(true);
+    setError("");
+    const err = await renameThread(cur.thread.id, title);
+    setBusy(false);
+    if (err) setError(err);
+  };
+  return (
+    <Modal id="rnt" onClose={() => setModal(null)}>
+      <div className="mbox info">
+        <div className="swg">Rename thread, {cur.topic.name}</div>
+        <div className="ibody">
+          <label>
+            Title
+            <input
+              ref={input}
+              id="rntTitle"
+              value={title}
+              aria-label="Thread title"
+              maxLength={100}
+              onChange={(e) => setTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && title.trim()) void save();
+              }}
+            />
+          </label>
+          {error && <p className="note bad">{error}</p>}
+        </div>
+        <div className="acts iacts">
+          <Btn small variant="ghost" onClick={() => setModal(null)}>
+            Cancel
+          </Btn>
+          <Btn small variant="primary" id="rntSave" disabled={!title.trim()} loading={busy} onClick={() => void save()}>
+            Rename
+          </Btn>
+        </div>
       </div>
     </Modal>
   );

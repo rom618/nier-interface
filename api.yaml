@@ -386,6 +386,35 @@ paths:
         '404': {}
         '409':
           description: the thread works or waits for an answer, is the only thread of its topic, or is already there
+  /api/agent/threads/{id}/rename:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_rename
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameThreadIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400':
+          description: title empty, over 100 characters, or with a slash or newline
+        '404': {}
+        '409':
+          description: another thread of the topic has that title
   /api/agent/todo/import:
     post:
       tags:
@@ -2019,6 +2048,36 @@ paths:
         '200':
           description: '{read_seq}: the thread is read up to this event seq (never moves back); no seq marks everything read'
         '404': {}
+  /api/threads/{id}/rename:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: rename_thread
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameThreadIn'
+        required: true
+      responses:
+        '200':
+          description: dry_run defaults to true; apply with dry_run false, undo through POST /api/sort/applied/{id}/undo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400':
+          description: title empty, over 100 characters, or with a slash or newline
+        '404': {}
+        '409':
+          description: another thread of the topic has that title
   /api/threads/{id}/resume:
     post:
       tags:
@@ -4217,6 +4276,10 @@ components:
           type: string
         dry_run:
           type: boolean
+        thread_name:
+          type:
+          - string
+          - 'null'
       additionalProperties: false
     MoveThreadIn:
       type: object
@@ -4709,6 +4772,16 @@ components:
         dry_run:
           type: boolean
         name:
+          type: string
+      additionalProperties: false
+    RenameThreadIn:
+      type: object
+      required:
+      - title
+      properties:
+        dry_run:
+          type: boolean
+        title:
           type: string
       additionalProperties: false
     ReopenIn:
