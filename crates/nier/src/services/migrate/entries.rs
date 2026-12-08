@@ -161,7 +161,7 @@ pub fn parse_readme(text: &str) -> Readme {
     let mut goal = None;
     for (n, line) in lines.iter().enumerate() {
         let t = line.trim_start_matches(|c: char| c == '*' || c == '-' || c.is_whitespace());
-        if t.len() >= 5 && t[..5].eq_ignore_ascii_case("goal:") {
+        if t.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("goal:")) {
             let mut parts = vec![t[5..].trim().to_string()];
             for next in &lines[n + 1..] {
                 if next.trim().is_empty() || next.starts_with('#') {
@@ -250,6 +250,8 @@ mod tests {
         assert!(r.goal.is_none() && r.doc_page.is_none());
         let long = format!("Goal: {}", "w ".repeat(400));
         assert_eq!(parse_readme(&long).goal.unwrap().chars().count(), 300);
+        let r = parse_readme("# conf\n\net démarre dessus.\nGoal: régler le poste\n");
+        assert_eq!(r.goal.as_deref(), Some("régler le poste"));
     }
 
     fn resolver(name: &str) -> Option<Target> {
