@@ -22,8 +22,8 @@ own Nier and their own folders.
 
 Only top-level names of a legacy folder are printed. Nothing inside `in/`, `out/` or any directory moved
 whole is listed in the output; large files of `out/` are only counted (`LARGE out/: n files, x MB`).
-Worktree discovery reads `.git` files under entries that go to scratch `work/` (three levels), never
-inside `in/`, `out/`, `pending/` or `handoffs/`.
+Worktree discovery reads `.git` files and `.git/worktrees/` folders under entries that go to scratch
+`work/` (three levels), never inside `in/`, `out/`, `pending/` or `handoffs/`.
 
 ## Entry mapping
 
@@ -62,7 +62,9 @@ Actor: rom in a terminal, service stopped.
   entry. A name clash in the target aborts that topic only, untouched, and the run ends with a failure
   exit code.
 - UC-migrate-5: git worktrees found under the scratch `work/` get `git worktree repair` and `git status`
-  works there.
+  works there, also when their repository moved with them (next to them, in a sibling folder or deeper);
+  a repository found there with linked worktrees gets `git worktree repair`, so its worktrees outside the
+  moved tree follow it. A worktree whose repository is neither in place nor moved is a `WARN`.
 - UC-migrate-6: Claude Code `memory/` of a project dir whose sessions started in a legacy folder (or a
   subfolder) moves to the project dir named for the new path; a file that exists on both sides stays as
   `<name>.legacy.md`, identical files are dropped.

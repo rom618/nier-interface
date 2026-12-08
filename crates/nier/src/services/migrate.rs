@@ -337,7 +337,7 @@ async fn migrate_topic(state: &AppState, opts: &Opts, log: &mut Log, t: &q::Topi
         }
     }
     for step in plan.steps.iter().filter(|s| s.scratch && s.to.starts_with("work/") && s.is_dir) {
-        for wt in worktrees::find(&old.join(&step.from), 1) {
+        for (wt, _) in worktrees::find(&old.join(&step.from), 1) {
             let rel = wt.strip_prefix(old.join(&step.from)).unwrap_or(Path::new(""));
             log.push(format!("  REPAIR {} (git worktree repair)", Path::new(&step.to).join(rel).display()));
         }
@@ -359,8 +359,11 @@ async fn migrate_topic(state: &AppState, opts: &Opts, log: &mut Log, t: &q::Topi
     for step in &plan.steps {
         exec_step(&old, &areas, step)?;
     }
-    for wt in worktrees::all_in(&areas.scratch.join(topic_files::WORK)) {
-        match worktrees::repair(&wt) {
+    let here = HashMap::from([(base.clone(), Target { new_root: areas.folder.clone(), scratch_root: areas.scratch.clone(), sort })]);
+    let legacy = legacy_dir(&state.config)?;
+    let relocate = |p: &Path| map_cwd(p, legacy, &here);
+    for (wt, kind) in worktrees::all_in(&areas.scratch.join(topic_files::WORK)) {
+        match worktrees::repair(&wt, kind, &relocate) {
             Ok(()) => log.push(format!("  REPAIRED {}", wt.strip_prefix(&areas.scratch).unwrap_or(&wt).display())),
             Err(e) => log.push(format!("  WARN worktree {}: {e}", wt.strip_prefix(&areas.scratch).unwrap_or(&wt).display())),
         }
