@@ -5631,6 +5631,16 @@ components:
       properties:
         id:
           type: string
+        note:
+          type:
+          - string
+          - 'null'
+        progress:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          minimum: 0
         state:
           $ref: '#/components/schemas/TaskState'
         text:

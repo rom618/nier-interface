@@ -616,6 +616,8 @@ export interface TaskLine {
   id: string;
   state: "done" | "run" | "todo";
   text: string;
+  progress?: number | null;
+  note?: string | null;
 }
 
 export interface StatsTopicRow {

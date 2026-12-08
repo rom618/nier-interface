@@ -13,7 +13,7 @@ Components (`src/components/`): `Primitives` (Btn, LinkBtn, IconBtn, Chip, Chev,
 Modal), `Icon`, `Header`, `SlotBar`, `UsageMeter` (dot on the serving account, frame while its cache is warm, arrow on a different next account), `ChatScreen`, `ChatHead`, `Messages` (blocks and
 live activity), `Composer` (slash, @ files, shell mode, recall), `Prompt` (select, review, send),
 `ItemRow` (rail and later rows), `Rail`, `LaterList`, `AgentColumn` (list and transcript view),
-`Switcher` (counts, needs-you filter), `Triage`, `Help`, `SmallModals` (history, rewind), `TaskList` (agent checklist under the spinner), `MetaChip` (muted `model effort %` in the composer meta line, percentage in `--attn` from 80) and `MetaMenu` (model radio, effort segment, context bar, Compact and Clear; bottom sheet on the phone),
+`Switcher` (counts, needs-you filter), `Triage`, `Help`, `SmallModals` (history, rewind), `TaskList` (the thread's task list with progress bars, top of the left column), `MetaChip` (muted `model effort %` in the composer meta line, percentage in `--attn` from 80) and `MetaMenu` (model radio, effort segment, context bar, Compact and Clear; bottom sheet on the phone),
 `Stats` (with `AgentWrites`), `Sort` (proposals, applied), `Undo` (dry-run then confirm),
 `FilesPanel` (side column tab), `TopicInfo`, `History` (earlier sessions), `Blocks` (message
 blocks shared by the live thread and history), `Md` (markdown notes and previews; an optional `link` callback makes relative links clickable), `Reader` (the Nier reader: repo tabs, recent changes, page list with search, page view, Ask to change this; one pane at a time on the phone).

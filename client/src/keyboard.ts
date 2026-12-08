@@ -266,6 +266,11 @@ function onKeyDown(e: KeyboardEvent) {
     toggleChat();
     return;
   }
+  if (action?.type === "tasks" && e.altKey) {
+    e.preventDefault();
+    toggleTasks();
+    return;
+  }
   if (action?.type === "meta") {
     e.preventDefault();
     toggleMeta();
@@ -293,7 +298,6 @@ function onKeyDown(e: KeyboardEvent) {
       setFind(true);
       document.getElementById("findInput")?.focus();
     }
-    else if (action.type === "tasks") toggleTasks();
     else if (action.type === "background") backgroundIt();
     else if (action.type === "reopenSlot") reopenClosedSlot();
     return;

@@ -343,22 +343,41 @@ test.describe("keyboard", () => {
     await expect(page.locator(".marker").last()).toHaveText("Rewound to an earlier message");
   });
 
-  test("UC-tasks-1: Ctrl+T hides and shows the agent's checklist under the spinner", async ({ page }) => {
+  test("UC-tasks-1: the thread's tasks sit in the left column above Background, open by default, never in the conversation; Alt+T folds them and the choice is kept", async ({ page }) => {
     await start(page);
-    await post(page, "/dev/start-turn", {});
+    await post(page, "/dev/tasks", {
+      thread_id: 6,
+      tasks: [
+        { id: "1", text: "fix image pasting", state: "run", progress: 3, note: "branch fix/paste-image, waiting for review" },
+        { id: "2", text: "rename threads", state: "todo" },
+        { id: "3", text: "old request", state: "done" },
+      ],
+    });
     await page.keyboard.press("Alt+3");
-    await expect(page.locator("#act .av")).toBeVisible();
-    const list = page.locator("#tasklist");
-    await expect(list.locator("li")).toHaveCount(3);
-    await expect(list.locator("li.run")).toContainText("Map the worker spawn path");
-    await expect(page.locator("#act + #tasklist")).toHaveCount(1);
-    await page.locator("body").click({ position: { x: 5, y: 450 } });
-    await page.keyboard.press("Control+t");
+    await expect(page.locator("#tasksN")).toHaveText("2");
+    await expect(page.locator("#thread #tasklist, #thread #tasks")).toHaveCount(0);
+    await page.locator("#tasksChip").click();
+    const list = page.locator("#agcol #tasklist");
+    await expect(list.locator("li")).toHaveCount(2);
+    await expect(page.locator("#agbody > :first-child")).toHaveId("tasks");
+    const run = list.locator("li.run");
+    await expect(run).toHaveAttribute("title", "3/5 \u2014 branch fix/paste-image, waiting for review");
+    await expect(run.locator(".tkp i.on")).toHaveCount(3);
+    await expect(run.locator(".tkp i")).toHaveCount(5);
+    await expect(page.locator("#agcol .tkdone summary")).toHaveText("Done (1)");
+    await page.locator("#agcol .tkdone summary").click();
+    await expect(page.locator("#agcol .tkdone li.done .tkp i.on")).toHaveCount(5);
+    await page.locator("#msgbox").click();
+    await page.keyboard.press("Alt+t");
     await expect(list).toHaveCount(0);
-    await expect(page.locator("#act .av")).toBeVisible();
-    await page.keyboard.press("Control+t");
-    await expect(list).toBeVisible();
-    await expect(list.locator("li.done")).toHaveCount(1, { timeout: 12000 });
+    await expect(page.locator("#tasksHead")).toHaveAttribute("aria-expanded", "false");
+    await page.reload();
+    await page.waitForSelector(".slot");
+    await page.keyboard.press("Alt+3");
+    await page.locator("#agChip").click();
+    await expect(page.locator("#tasksHead")).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Alt+t");
+    await expect(page.locator("#agcol #tasklist li")).toHaveCount(2);
     await expect(page.locator("[id=help], .mbox")).toHaveCount(0);
   });
 
@@ -380,15 +399,18 @@ test.describe("keyboard", () => {
     await page.keyboard.press("Alt+3");
     await done;
     await page.waitForTimeout(300);
-    await expect(page.locator("#tasklist")).toHaveCount(0);
+    await expect(page.locator("#tasksN")).toHaveText("0");
   });
 
-  test("UC-tasks-1: an idle thread keeps the checklist while a task is open and drops it when all are done", async ({ page }) => {
+  test("UC-tasks-1: a finished task moves under Done and the open count follows", async ({ page }) => {
     await start(page);
     await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "first", state: "done" }, { id: "2", text: "second", state: "todo" }] });
     await page.keyboard.press("Alt+3");
-    await expect(page.locator("#tasklist li")).toHaveCount(2);
+    await page.locator("#tasksChip").click();
+    await expect(page.locator("#agcol #tasklist li")).toHaveCount(1);
     await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "first", state: "done" }, { id: "2", text: "second", state: "done" }] });
-    await expect(page.locator("#tasklist")).toHaveCount(0);
+    await expect(page.locator("#agcol #tasklist li")).toHaveCount(0);
+    await expect(page.locator("#agcol .tkdone summary")).toHaveText("Done (2)");
+    await expect(page.locator("#tasksN")).toHaveText("0");
   });
 });

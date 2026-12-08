@@ -72,11 +72,17 @@ The look follows mockup a8 (kept outside this repo): tokens in
   (compact, clear, status, cost) go to `POST /api/threads/{id}/command` and show the note as a system
   line, everything else (skills, unknown) is sent as text. `marker` events (compact, clear, rewind) draw
   as a centered divider.
-- Engines (`logic/engines.ts`, unit tested): `GET /api/engines` at start fills `store.engines` (name to capability list); `useCaps()` / `currentCaps()` give the open topic's set. The slash menu drops commands the engine cannot run (`allowedCommands`), `runSlash` answers a typed one with a system line, Ctrl+B needs `background`, Ctrl+T and `TaskList` need `tasks`, the meta chip needs models, effort or statusline and its menu shows only the parts the engine has, the mode tag needs `permission_modes`. Swap markers (`marker` kind `swap`) draw "Restarted from a summary at HH:MM"; the latest one carries "Resume full context (~N k tokens)" when the engine has `resume` and the marker a session (`POST /api/threads/{id}/resume-full`, `resumeFullContext`: 202 toasts "Resuming with the full context", a 409 (no `resume`, no swapped session, worker busy) toasts "Not resumed: <reason>"). `tool_search` is in the claude-code list but the client ignores it. Fake server: `GET /api/engines` answers the contract lists.
-- Agent checklist: `GET /api/threads/{id}/tasks` on thread open and the `tasks` stream message fill
-  `store.tasks`; `TaskList` draws it under the spinner (and at the end of an idle thread while a task is
-  open), at most 5 rows plus "N more" (`logic/tasks.ts`). Ctrl+T toggles `store.showTasks` (no modal);
-  `/tasks` opens the agents column (WP16). Fake server: scripted turn emits `tasks`, `/dev/tasks` sets a list.
+- Engines (`logic/engines.ts`, unit tested): `GET /api/engines` at start fills `store.engines` (name to capability list); `useCaps()` / `currentCaps()` give the open topic's set. The slash menu drops commands the engine cannot run (`allowedCommands`), `runSlash` answers a typed one with a system line, Ctrl+B needs `background`, Alt+T, the tasks chip and `TaskSection` need `tasks`, the meta chip needs models, effort or statusline and its menu shows only the parts the engine has, the mode tag needs `permission_modes`. Swap markers (`marker` kind `swap`) draw "Restarted from a summary at HH:MM"; the latest one carries "Resume full context (~N k tokens)" when the engine has `resume` and the marker a session (`POST /api/threads/{id}/resume-full`, `resumeFullContext`: 202 toasts "Resuming with the full context", a 409 (no `resume`, no swapped session, worker busy) toasts "Not resumed: <reason>"). `tool_search` is in the claude-code list but the client ignores it. Fake server: `GET /api/engines` answers the contract lists.
+- Task list: `GET /api/threads/{id}/tasks` on thread open and the `tasks` stream message fill
+  `store.tasks`; `TaskSection` (`TaskList.tsx`) draws it at the top of the left column's "Tasks &
+  background" tab and of the wide-screen left margin (`MarginAgents`), above Background: open tasks,
+  then "Done (n)" folded, each row with 5 diagonal progress bars (`ProgressBars`, `logic/tasks.ts`
+  `progressSteps`, tooltip `progressTitle` "3/5 — <description>"). Never in the conversation. It is
+  open by default (`prefs.tasksOpen`, saved with the other prefs); its header folds it. The header chip
+  `#tasksChip` ("tasks N", N open tasks, shown when the thread has tasks) and Alt+T call `toggleTasks`:
+  fold it when it is shown, else unfold it and open the column on that tab (the phone's full-screen
+  column too). `/tasks` opens the column (WP16). Fake server: scripted turn emits `tasks` with progress,
+  `/dev/tasks` sets a list.
 - Permission prompts (WP15): an item with `tool {name, input}` for Edit, MultiEdit or Write draws
   `DiffView` (`logic/diff.ts` line diff, tokens `--diff-add`, `--diff-del`) instead of the command line.
   Every permission has a Comment field (`takesComment`) that rides as `note` with Allow, Allow always or
@@ -86,8 +92,10 @@ The look follows mockup a8 (kept outside this repo): tokens in
   focuses the box. `/permissions` without argument opens `PermPanel` (mode radio, saved rules from
   `GET /api/topics/{id}/permissions` with Remove = `DELETE .../{rule_id}`); `/permissions plan` still sets
   the mode directly. Fake server: `/dev/item` adds a pending item, `/dev/state` returns `answers`.
-- Background list and /btw (WP16): sub-agents with `kind: "shell"` draw as non-clickable rows
-  (command, running or done, elapsed). `/btw <question>` calls `POST /api/threads/{id}/btw` and shows
+- Background list and /btw (WP16): the left column's tab "Tasks & background" (`AgentColumn`, chip
+  `#agChip` "background N") shows the task list, then Background: running shells first, then running
+  sub-agents, then "Finished (n)" folded (`backgroundOrder`). Sub-agents with `kind: "shell"` draw as
+  non-clickable rows (command, running or done, elapsed). No line above the box repeats them. `/btw <question>` calls `POST /api/threads/{id}/btw` and shows
   `SideAnswer` (spinner, answer or error; Esc, Space or Enter close, c copies); nothing enters the
   conversation. Fake server: `/dev/shell`, `/dev/btw {ms}`.
 - Model, effort, context (WP10): `MetaChip` in the composer meta line shows `opus medium 34%` from

@@ -106,7 +106,7 @@ interface Db {
   ruleId: number;
   btwDelay: number;
   metaPending: number[];
-  tasks: { id: string; text: string; state: "todo" | "run" | "done" }[];
+  tasks: { id: string; text: string; state: "todo" | "run" | "done"; progress?: number | null; note?: string | null }[];
 }
 
 const scriptLogs = new Map<number, string[]>();
@@ -701,7 +701,8 @@ const TASK_STARTS = [0, 6, 12];
 function tasksAt(e: number): Db["tasks"] {
   return TASK_TEXTS.map((text, i) => {
     const next = TASK_STARTS[i + 1] ?? TURN_LEN;
-    return { id: String(i + 1), text, state: e < TASK_STARTS[i] ? "todo" : e < next ? "run" : "done" };
+    const state = e < TASK_STARTS[i] ? "todo" : e < next ? "run" : "done";
+    return { id: String(i + 1), text, state, progress: state === "run" ? Math.floor(((e - TASK_STARTS[i]) / (next - TASK_STARTS[i])) * 5) : null, note: state === "run" ? "working on it" : null };
   });
 }
 

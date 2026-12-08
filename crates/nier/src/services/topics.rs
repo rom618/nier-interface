@@ -205,6 +205,7 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow) -> ServiceResult
         open_total,
         folder: topic.folder.clone(),
         scratch: crate::services::topic_files::scratch_dir(&state.config, topic.id).to_string_lossy().into_owned(),
+        tasks: chat_topics.is_none() && state.engine.has(&topic.engine, "tasks"),
         chat_topics,
     })
 }

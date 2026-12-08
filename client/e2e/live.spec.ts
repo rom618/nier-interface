@@ -20,24 +20,41 @@ test.describe("live agent", () => {
     await expect(page.locator("#agview")).toHaveCount(0);
   });
 
-  test("UC-agents-2: background tasks show above the box, the chip counts running ones, finished ones fold", async ({ page }) => {
+  test("UC-agents-2: the left column lists running shells above agents under Background, the chip counts them, finished ones fold, no bar above the box", async ({ page }) => {
     await start(page);
     await post(page, "/dev/start-turn", {});
     await openTopic(page, "nier");
-    await expect(page.locator("#bgLine")).toBeVisible({ timeout: 8000 });
-    await expect(page.locator("#bgLine")).toContainText("in background");
-    await page.locator("#bgLine").click();
-    await expect(page.locator("#agbody .agr").first()).toBeVisible();
+    await post(page, "/dev/shell", { command: "sleep 600" });
+    await expect(page.locator("#agChip")).toContainText("background");
+    await page.locator("#agChip").click();
+    await expect(page.locator("#agbody > .agr").first()).toBeVisible({ timeout: 8000 });
+    await expect(page.locator("#agbody .bgh")).toHaveText("Background");
+    await expect(page.locator("#tabAgents")).toHaveText("Tasks & background");
+    await expect(page.locator("#bgLine, .bgline")).toHaveCount(0);
     await expect
       .poll(() =>
         page.evaluate(() => {
-          const line = document.querySelector("#bgLine .bgl")?.textContent ?? "0";
+          const rows = [...document.querySelectorAll("#agbody > .agr")];
+          const kinds = rows.map((r) => (r.classList.contains("shell") ? "s" : "a")).join("");
           const chip = [...document.querySelectorAll("#agChip span")].pop()?.textContent ?? "";
-          return (line.match(/\d+/)?.[0] ?? "0") === chip;
+          return /^s*a*$/.test(kinds) && kinds.includes("s") && String(rows.length) === chip;
         }),
       )
       .toBe(true);
+    await expect(page.locator("#agcol .agdone")).toBeVisible({ timeout: 15000 });
     await expect(page.locator("#agcol .agdone")).not.toHaveAttribute("open", "");
+  });
+
+  test("UC-tasks-2: on the phone the tasks chip opens the column with the thread's tasks above Background", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "phone layout");
+    await start(page);
+    await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "fix image pasting", state: "run", progress: 2 }] });
+    await openTopic(page, "nier");
+    await expect(page.locator("#tasksN")).toHaveText("1");
+    await page.locator("#tasksChip").click();
+    await expect(page.locator("#agcol")).toBeVisible();
+    await expect(page.locator("#agcol #tasklist li .tkp i.on")).toHaveCount(2);
+    await expect(page.locator("#thread #tasklist")).toHaveCount(0);
   });
 
   test("UC-read-1: a read conversation stays read after a reload, a new reply elsewhere marks it again", async ({ page }) => {

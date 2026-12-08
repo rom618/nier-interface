@@ -110,7 +110,6 @@ export interface State {
   tasks: Record<number, TaskLine[]>;
   meta: Record<number, WorkerMeta>;
   metaApplies: Record<number, string>;
-  showTasks: boolean;
   held: Record<number, Held[]>;
   hold: Record<number, boolean>;
   commands: Record<number, CommandView[]>;
@@ -182,7 +181,6 @@ const initial: State = {
   tasks: {},
   meta: {},
   metaApplies: {},
-  showTasks: true,
   held: {},
   hold: {},
   commands: {},

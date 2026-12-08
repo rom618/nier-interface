@@ -1,19 +1,18 @@
 import type { TaskLine } from "../api/types";
 
-export const TASK_ROWS = 5;
+export const PROGRESS_STEPS = 5;
 
-export function visibleTasks(lines: TaskLine[], max = TASK_ROWS): { shown: TaskLine[]; more: number } {
-  if (lines.length <= max) return { shown: lines, more: 0 };
-  const open = lines.filter((x) => x.state !== "done").length;
-  const keepDone = Math.max(0, max - open);
-  let doneSeen = 0;
-  const doneTotal = lines.length - open;
-  const shown = lines.filter((x) => {
-    if (x.state !== "done") return true;
-    doneSeen++;
-    return doneSeen > doneTotal - keepDone;
-  });
-  return { shown: shown.slice(0, max), more: lines.length - Math.min(max, shown.length) };
-}
+const STATE_WORD: Record<TaskLine["state"], string> = { todo: "to do", run: "in progress", done: "done" };
 
 export const hasOpenTask = (lines: TaskLine[]) => lines.some((x) => x.state !== "done");
+
+export const openTasks = (lines: TaskLine[]) => lines.filter((x) => x.state !== "done");
+
+export function progressSteps(line: TaskLine): number {
+  if (line.state === "done") return PROGRESS_STEPS;
+  return Math.max(0, Math.min(PROGRESS_STEPS, Math.round(line.progress ?? 0)));
+}
+
+export function progressTitle(line: TaskLine): string {
+  return `${progressSteps(line)}/${PROGRESS_STEPS} \u2014 ${line.note?.trim() || STATE_WORD[line.state]}`;
+}

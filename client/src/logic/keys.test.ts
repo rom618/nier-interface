@@ -42,11 +42,14 @@ describe("global keys", () => {
       type: "killLine",
     });
   });
-  it("maps Ctrl O, R, F, T, B", () => {
+  it("maps Ctrl O, R, F, B and Alt T", () => {
     expect(globalKeyAction({ key: "o", ctrlKey: true }, idle)?.type).toBe("detail");
     expect(globalKeyAction({ key: "r", ctrlKey: true }, idle)?.type).toBe("history");
     expect(globalKeyAction({ key: "f", ctrlKey: true }, idle)?.type).toBe("find");
-    expect(globalKeyAction({ key: "t", ctrlKey: true }, idle)?.type).toBe("tasks");
+    expect(globalKeyAction({ key: "t", ctrlKey: true }, idle)).toBeNull();
+    expect(globalKeyAction({ key: "t", code: "KeyT", altKey: true }, idle)?.type).toBe("tasks");
+    expect(globalKeyAction({ key: "t", code: "KeyT", altKey: true }, { ...idle, typing: true, inComposer: true })?.type).toBe("tasks");
+    expect(globalKeyAction({ key: "t", code: "KeyT", altKey: true }, { ...idle, modalOpen: true })).toBeNull();
     expect(globalKeyAction({ key: "b", ctrlKey: true }, idle)?.type).toBe("background");
   });
   it("maps plain letters outside inputs", () => {
@@ -93,7 +96,7 @@ describe("slot placement keys", () => {
     expect(globalKeyAction({ key: "3", code: "Digit3" }, typing)).toBeNull();
   });
   it("Alt with a non-digit stays free", () => {
-    expect(globalKeyAction({ key: "t", code: "KeyT", altKey: true }, chat)).toBeNull();
+    expect(globalKeyAction({ key: "x", code: "KeyX", altKey: true }, chat)).toBeNull();
   });
 });
 

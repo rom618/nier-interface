@@ -8,12 +8,13 @@ export interface Prefs {
   blur: boolean;
   notify: boolean;
   notifyAfter: NotifyAfter;
+  tasksOpen: boolean;
 }
 
 export type NotifyAfter = 5 | 10 | 30;
 export const NOTIFY_AFTER: NotifyAfter[] = [5, 10, 30];
 
-export const DEFAULT_PREFS: Prefs = { glass: "off", textSize: "default", detailOpen: false, blur: true, notify: true, notifyAfter: 10 };
+export const DEFAULT_PREFS: Prefs = { glass: "off", textSize: "default", detailOpen: false, blur: true, notify: true, notifyAfter: 10, tasksOpen: true };
 
 export const GLASS: Record<Glass, { bg: number; surface: number } | null> = {
   off: null,
@@ -34,6 +35,7 @@ export function parsePrefs(raw: string | null): Prefs {
       blur: typeof v.blur === "boolean" ? v.blur : DEFAULT_PREFS.blur,
       notify: typeof v.notify === "boolean" ? v.notify : DEFAULT_PREFS.notify,
       notifyAfter: v.notifyAfter && NOTIFY_AFTER.includes(v.notifyAfter) ? v.notifyAfter : DEFAULT_PREFS.notifyAfter,
+      tasksOpen: typeof v.tasksOpen === "boolean" ? v.tasksOpen : DEFAULT_PREFS.tasksOpen,
     };
   } catch {
     return { ...DEFAULT_PREFS };

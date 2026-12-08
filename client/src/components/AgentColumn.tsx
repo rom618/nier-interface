@@ -8,6 +8,7 @@ import { useCurrent } from "../store/selectors";
 import { FilesPanel } from "./FilesPanel";
 import { IconAgent, IconLeft } from "./Icon";
 import { IconBtn, Ind, useMobile, useNow } from "./Primitives";
+import { TaskSection } from "./TaskList";
 
 export const useThreadAgents = useCurrentAgents;
 
@@ -54,11 +55,16 @@ function AgentRow({ a, now }: { a: SubAgent; now: number }) {
   );
 }
 
+export function backgroundOrder(agents: SubAgent[]): SubAgent[] {
+  return [...agents.filter((a) => a.kind === "shell"), ...agents.filter((a) => a.kind !== "shell")];
+}
+
 function AgentList({ agents, now }: { agents: SubAgent[]; now: number }) {
-  const running = agents.filter((a) => a.state === "running");
-  const done = agents.filter((a) => a.state !== "running");
+  const running = backgroundOrder(agents.filter((a) => a.state === "running"));
+  const done = backgroundOrder(agents.filter((a) => a.state !== "running"));
   return (
     <>
+      <div className="swg bgh">Background</div>
       {running.map((a) => (
         <AgentRow key={a.id} a={a} now={now} />
       ))}
@@ -83,8 +89,8 @@ export function AgentColumn() {
   const tab = useStore((s) => s.sideTab);
   const cur = useCurrent();
   return (
-    <aside className="agcol" id="agcol" aria-label="Sub-agents">
-      <button className="agstrip" id="agStrip" aria-label="Open sub-agents" onClick={() => set({ agMode: "open" })}>
+    <aside className="agcol" id="agcol" aria-label="Tasks and background">
+      <button className="agstrip" id="agStrip" aria-label="Open tasks and background" onClick={() => set({ agMode: "open" })}>
         <IconAgent />
         <span className="en">{agents.filter((a) => a.state === "running").length}</span>
       </button>
@@ -92,7 +98,7 @@ export function AgentColumn() {
         <div className="agtop2">
           <div className="seg stabs" role="group" aria-label="Side column">
             <button id="tabAgents" aria-pressed={tab === "agents"} onClick={() => set({ sideTab: "agents" })}>
-              Agents
+              Tasks &amp; background
             </button>
             <button id="tabFiles" aria-pressed={tab === "files"} onClick={() => set({ sideTab: "files" })}>
               Files
@@ -106,10 +112,11 @@ export function AgentColumn() {
         <div id="agbody">
           {tab === "files" ? (
             cur && <FilesPanel topic={cur.topic.id} />
-          ) : agents.length ? (
-            <AgentList agents={agents} now={now} />
           ) : (
-            <div className="swg">No sub-agents or background tasks</div>
+            <>
+              {cur && <TaskSection thread={cur.thread.id} />}
+              {agents.length ? <AgentList agents={agents} now={now} /> : <div className="swg">Nothing in the background</div>}
+            </>
           )}
         </div>
       </div>
@@ -120,8 +127,10 @@ export function AgentColumn() {
 export function MarginAgents() {
   const agents = useThreadAgents();
   const now = useNow(1000);
+  const cur = useCurrent();
   return (
     <div className="mgL" id="mgL">
+      {cur && <TaskSection thread={cur.thread.id} margin />}
       {agents.length > 0 && <AgentList agents={agents} now={now} />}
     </div>
   );

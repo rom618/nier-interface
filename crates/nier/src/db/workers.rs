@@ -70,8 +70,15 @@ pub async fn latest_sessions(pool: &Pool) -> Result<Vec<(i64, String)>, DbError>
     sqlx::query_as("SELECT w.thread_id, w.session_id FROM workers w JOIN threads t ON t.id = w.thread_id JOIN topics p ON p.id = t.topic_id WHERE w.session_id IS NOT NULL AND p.state <> 'archived' AND w.id = (SELECT max(x.id) FROM workers x WHERE x.thread_id = w.thread_id AND x.session_id IS NOT NULL)").fetch_all(pool).await
 }
 
-pub async fn latest_start(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
-    sqlx::query_scalar("SELECT MAX(started) FROM workers WHERE thread_id = ?").bind(thread_id).fetch_one(pool).await
+pub async fn session_start(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar(
+        "SELECT COALESCE((SELECT MIN(started) FROM workers WHERE thread_id = ? AND session_id = (SELECT session_id FROM workers WHERE thread_id = ? ORDER BY started DESC, id DESC LIMIT 1)), (SELECT MAX(started) FROM workers WHERE thread_id = ?))",
+    )
+    .bind(thread_id)
+    .bind(thread_id)
+    .bind(thread_id)
+    .fetch_one(pool)
+    .await
 }
 
 pub async fn count_for_thread(pool: &Pool, thread_id: i64) -> Result<i64, DbError> {
