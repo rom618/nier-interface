@@ -45,8 +45,8 @@ fn status_source() -> String {
     "status".into()
 }
 
-pub fn estimate_meta(model: &str, effort: &str, ctx_used: i64) -> WorkerMeta {
-    let ctx_size = if model.contains("[1m]") { 1_000_000 } else { 200_000 };
+pub fn estimate_meta(engine: &str, model: &str, effort: &str, ctx_used: i64) -> WorkerMeta {
+    let ctx_size = crate::engine::context_window(engine, model);
     WorkerMeta {
         model_id: model.to_string(),
         model_name: model.to_string(),
@@ -85,7 +85,12 @@ pub async fn meta_of(state: &AppState, running: &crate::services::workers::Runni
         model = topic.model.unwrap_or(model);
         effort = topic.effort.unwrap_or(effort);
     }
-    estimate_meta(last_model.as_deref().unwrap_or(&model), &effort, ctx)
+    let model = match last_model {
+        Some(id) if model.contains("[1m]") && !id.contains("[1m]") => format!("{id}[1m]"),
+        Some(id) => id,
+        None => model,
+    };
+    estimate_meta(&running.engine, &model, &effort, ctx)
 }
 
 pub async fn snapshot(state: &AppState) -> ServiceResult<BTreeMap<i64, WorkerSnapshot>> {

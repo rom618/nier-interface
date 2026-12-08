@@ -36,6 +36,14 @@ pub fn is_internal(text: &str) -> bool {
     without_app_label(text).starts_with(INTERNAL_MARKER)
 }
 
+pub fn context_window(engine: &str, model: &str) -> i64 {
+    match engine {
+        "claude-code" => claude_code::adapter::context_window(model, std::env::var("CLAUDE_CODE_DISABLE_1M_CONTEXT").is_ok_and(|v| v == "1")),
+        _ if model.contains("[1m]") => 1_000_000,
+        _ => 200_000,
+    }
+}
+
 pub fn capabilities_of(engine: &str) -> &'static [&'static str] {
     match engine {
         "claude-code" => claude_code::adapter::CAPABILITIES,

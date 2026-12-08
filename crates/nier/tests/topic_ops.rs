@@ -254,7 +254,31 @@ async fn without_a_status_line_each_usage_streams_an_estimate_from_the_transcrip
             _ => continue,
         }
     };
-    assert_eq!((id, meta.source.as_str(), meta.model_id.as_str(), meta.ctx_used, meta.ctx_size), (thread, "estimate", "fake", 15, 200_000));
+    assert_eq!((id, meta.source.as_str(), meta.model_id.as_str(), meta.ctx_used, meta.ctx_size), (thread, "estimate", "fake", 15, 1_000_000));
+}
+
+async fn meta_of_model(rx: &mut tokio::sync::broadcast::Receiver<nier::services::stream::StreamMsg>, thread: i64, model: &str) -> nier::services::live::WorkerMeta {
+    loop {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.expect("the stream got no meta").unwrap() {
+            nier::services::stream::StreamMsg::WorkerMeta { thread_id, meta } if thread_id == thread && meta.model_id.starts_with(model) => break meta,
+            _ => continue,
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_estimate_uses_the_window_claude_code_gives_the_model() {
+    let env = common::env().await;
+    let mut rx = env.state.bus.subscribe();
+    let (topic, thread) = warm_topic(&env).await;
+    env.engine.push("nier-1", EngineEventKind::Usage { model: "claude-haiku-5-5".into(), input: 2, cache_write: 100, cache_read: 119_898, output: 5, message_id: "m-h".into() });
+    let meta = meta_of_model(&mut rx, thread, "claude-haiku").await;
+    assert_eq!((meta.ctx_used, meta.ctx_size, meta.ctx_pct), (120_000, 1_000_000, 12.0));
+    env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"model": "opus[1m]"}))).await;
+    wait_worker(&env, "nier-2").await;
+    env.engine.push("nier-2", EngineEventKind::Usage { model: "claude-opus-4-6".into(), input: 0, cache_write: 0, cache_read: 300_000, output: 5, message_id: "m-o".into() });
+    let meta = meta_of_model(&mut rx, thread, "claude-opus").await;
+    assert_eq!((meta.model_id.as_str(), meta.ctx_size, meta.ctx_pct), ("claude-opus-4-6[1m]", 1_000_000, 30.0));
 }
 
 async fn allowed_always(env: &common::Env, thread: i64, command: &str) {

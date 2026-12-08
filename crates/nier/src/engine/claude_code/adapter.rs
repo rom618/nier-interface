@@ -13,6 +13,26 @@ use tokio::sync::mpsc;
 pub const CTRL_B_PRESSES: usize = 1;
 pub const CAPABILITIES: &[&str] = &["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id", "tool_search"];
 
+/// The window Claude Code gives a model (docs, model-config "Extended context"): 1M natively from Opus 4.7, Sonnet 5 and Haiku 5.5, for Fable and any id it does not recognise, 1M with `[1m]`; 200K for older models or with CLAUDE_CODE_DISABLE_1M_CONTEXT=1.
+pub fn context_window(model: &str, no_1m: bool) -> i64 {
+    let id = model.to_ascii_lowercase();
+    if !no_1m && (id.contains("[1m]") || native_1m(&id)) { 1_000_000 } else { 200_000 }
+}
+
+fn native_1m(id: &str) -> bool {
+    let Some(rest) = id.strip_prefix("claude-") else { return true };
+    let mut parts = rest.split('-');
+    let family = parts.next().unwrap_or("");
+    let version: Vec<u32> = parts.map_while(|p| if p.len() < 8 { p.parse().ok() } else { None }).collect();
+    let at_least = |major: u32, minor: u32| (version.first().copied().unwrap_or(0), version.get(1).copied().unwrap_or(0)) >= (major, minor);
+    match family {
+        "opus" => at_least(4, 7),
+        "sonnet" => at_least(5, 0),
+        "haiku" => at_least(5, 5),
+        f => !f.chars().all(|c| c.is_ascii_digit()),
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct AdapterConfig {
     pub claude_bin: String,
@@ -461,6 +481,18 @@ impl Engine for ClaudeCodeEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_window_follows_claude_code() {
+        for m in ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-7", "claude-sonnet-5", "claude-fable-5-2", "opus", "haiku", "my-gateway-opus", "claude-opus-4-6[1m]", "claude-sonnet-4-6[1M]"] {
+            assert_eq!(context_window(m, false), 1_000_000, "{m}");
+        }
+        for m in ["claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-opus-4-1-20250805", "claude-opus-4-20250514", "claude-3-5-sonnet-20241022"] {
+            assert_eq!(context_window(m, false), 200_000, "{m}");
+        }
+        assert_eq!(context_window("claude-haiku-5-5", true), 200_000);
+        assert_eq!(context_window("claude-opus-4-6[1m]", true), 200_000);
+    }
 
     fn spec(extra: Vec<PathBuf>) -> WorkerSpec {
         WorkerSpec { effort: None, name: "nier-1".into(), cwd: "/t/topic".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/t/w".into(), bootstrap: None, extra_dirs: extra, allow_rules: vec![], resume: None, ephemeral: false }
