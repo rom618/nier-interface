@@ -297,7 +297,7 @@ export const setPermMode = (thread: number, mode: PermMode) =>
   request<{ mode: PermMode }>("POST", `/api/threads/${thread}/mode`, { mode });
 
 export const setEngine = (topic: number, engine: string) =>
-  request<{ engine: string }>("POST", `/api/topics/${topic}/engine`, { engine });
+  request<{ engine: string; perm_mode: PermMode }>("POST", `/api/topics/${topic}/engine`, { engine });
 
 export const getActivity = (thread: number) => request<Activity | null>("GET", `/api/threads/${thread}/activity`);
 

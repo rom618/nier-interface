@@ -366,6 +366,25 @@ async fn an_external_judge_starts_new_topics_in_default_and_an_auto_topic_in_def
 }
 
 #[tokio::test]
+async fn with_the_external_judge_switching_to_pi_moves_the_topic_to_auto_with_a_notice() {
+    let env = common::env_with(|c| c.permission_judge = nier::config::PermissionJudge::External).await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let (id, thread) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
+    let (s, v) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!((s.as_u16(), v["engine"].as_str(), v["perm_mode"].as_str()), (200, Some("pi"), Some("auto")), "{v}");
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!((list[0]["engine"].as_str(), list[0]["perm_mode"].as_str()), (Some("pi"), Some("auto")));
+    let notice = nier::services::topic_ops::auto_on_switch_notice("pi");
+    let notices = |events: Vec<serde_json::Value>| events.iter().filter(|e| e["kind"] == "notice" && e["body"]["text"] == notice.as_str()).count();
+    assert_eq!(notices(env.events(thread).await), 1);
+    let (s, v) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "claude-code"}))).await;
+    assert_eq!((s.as_u16(), v["perm_mode"].as_str()), (200, Some("auto")));
+    let (s, _) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!(s, 200);
+    assert_eq!(notices(env.events(thread).await), 1, "already in auto: no second notice");
+}
+
+#[tokio::test]
 async fn the_nier_judge_keeps_new_topics_in_auto_with_no_notice() {
     let env = common::env().await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;

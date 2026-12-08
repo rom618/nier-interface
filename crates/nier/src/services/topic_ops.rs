@@ -117,14 +117,30 @@ pub async fn set_model_effort(state: &AppState, topic_id: i64, model: Option<Opt
     Ok(ModelOut { model: new_model, effort: new_effort, applies: applies.into() })
 }
 
-pub async fn set_engine(state: &AppState, topic_id: i64, engine: &str) -> ServiceResult<String> {
+pub fn auto_on_switch_notice(engine: &str) -> String {
+    format!("This topic now runs on {engine}, which has no permission modes, so its mode is now Auto.")
+}
+
+pub async fn set_engine(state: &AppState, topic_id: i64, engine: &str) -> ServiceResult<(String, String)> {
     if !ENGINES.contains(&engine) {
         return Err(ServiceError::BadRequest(format!("engine must be one of {}", ENGINES.join(", "))));
     }
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
-    refuse_mode(state, engine, &topic.perm_mode)?;
+    let to_auto = topic.perm_mode != "auto" && !state.engine.has(engine, "permission_modes") && state.config.permission_judge == crate::config::PermissionJudge::External;
+    if !to_auto {
+        refuse_mode(state, engine, &topic.perm_mode)?;
+    }
     q::set_engine(&state.pool, topic_id, engine, now_ms()).await?;
-    Ok(engine.to_string())
+    if !to_auto {
+        return Ok((engine.to_string(), topic.perm_mode));
+    }
+    q::set_perm_mode(&state.pool, topic_id, "auto", now_ms()).await?;
+    let text = auto_on_switch_notice(engine);
+    for t in q::threads_of_topic(&state.pool, topic_id).await? {
+        let notice = crate::services::conversation::Append { thread_id: t.id, kind: "notice", role: "system", body: serde_json::json!({"text": text}), internal: false, source_uuid: None, ts: None };
+        crate::services::conversation::append(state, notice).await?;
+    }
+    Ok((engine.to_string(), "auto".to_string()))
 }
 
 #[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]

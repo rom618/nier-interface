@@ -69,9 +69,10 @@ pub async fn mode(State(state): State<AppState>, Path(id): Path<i64>, Json(body)
     Ok(Json(json!({"mode": topic_ops::set_mode(&state, id, &body.mode).await?})))
 }
 
-#[utoipa::path(post, path = "/api/topics/{id}/engine", params(("id" = i64, Path)), request_body = EngineIn, responses((status = 200, description = "{engine}"), (status = 400), (status = 404), (status = 409, description = "the engine has no permission modes and the topic's mode is not auto")))]
+#[utoipa::path(post, path = "/api/topics/{id}/engine", params(("id" = i64, Path)), request_body = EngineIn, responses((status = 200, description = "{engine, perm_mode}; with the external permission judge, an engine without permission modes moves the topic to auto and each thread shows a notice"), (status = 400), (status = 404), (status = 409, description = "the engine has no permission modes and the topic's mode is not auto (judge nier)")))]
 pub async fn engine(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<EngineIn>) -> ServiceResult<Json<Value>> {
-    Ok(Json(json!({"engine": topic_ops::set_engine(&state, id, &body.engine).await?})))
+    let (engine, perm_mode) = topic_ops::set_engine(&state, id, &body.engine).await?;
+    Ok(Json(json!({"engine": engine, "perm_mode": perm_mode})))
 }
 
 #[utoipa::path(post, path = "/api/topics/{id}/model", params(("id" = i64, Path)), request_body = ModelIn, responses((status = 200, body = ModelOut, description = "an absent field stays, null returns to the default; applies is now, after_turn or next_start"), (status = 400, description = "invalid model or effort"), (status = 404), (status = 409, description = "the topic's engine takes no model or no effort from Nier")))]

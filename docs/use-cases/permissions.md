@@ -15,7 +15,9 @@ with full information.
   rules with Remove and the mode.
 - Failure: removing a rule restarts an idle worker so it applies; a comment on Allow reaches the
   running turn; a mode other than auto on a pi topic (pi approves every tool) is 409, and so is
-  switching a topic in such a mode to pi.
+  switching a topic in such a mode to pi with the default judge.
+- UC-judge-3 (unit) With `external`, switching a topic that is not in Auto to pi moves it to Auto
+  (pi has no modes) and each of its threads shows a notice saying so.
 - UC-judge-1 (unit) With `NIER_PERMISSION_JUDGE=external` a worker's `PermissionRequest` hook matches
   only `AskUserQuestion`: the external judge (the company garde-fou) answers every tool permission,
   Nier still shows question forms. Default `nier` keeps the hook on every tool.

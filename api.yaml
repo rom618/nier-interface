@@ -2258,11 +2258,11 @@ paths:
         required: true
       responses:
         '200':
-          description: '{engine}'
+          description: '{engine, perm_mode}; with the external permission judge, an engine without permission modes moves the topic to auto and each thread shows a notice'
         '400': {}
         '404': {}
         '409':
-          description: the engine has no permission modes and the topic's mode is not auto
+          description: the engine has no permission modes and the topic's mode is not auto (judge nier)
   /api/topics/{id}/files:
     get:
       tags:

@@ -210,7 +210,7 @@ export function ChatHead() {
                 role="menuitemradio"
                 aria-checked={topic.engine === e.id}
                 data-engine={e.id}
-                onClick={() => void setEngine(topic.id, e.id).then(() => set((s) => ({ topics: s.topics.map((t) => (t.id === topic.id ? { ...t, engine: e.id } : t)) }))).catch(() => undefined)}
+                onClick={() => void setEngine(topic.id, e.id).then((r) => set((s) => ({ topics: s.topics.map((t) => (t.id === topic.id ? { ...t, engine: r.engine, perm_mode: r.perm_mode } : t)) }))).catch(() => undefined)}
               >
                 {e.label}
                 <IconCheck className="ck" />
