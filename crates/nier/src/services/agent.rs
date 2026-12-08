@@ -242,7 +242,7 @@ pub async fn item_list(state: &AppState, topic: Option<&str>, state_filter: Opti
             Some(s) => r.state == s,
             None => matches!(r.state.as_str(), "open" | "selected"),
         })
-        .filter(|r| kind.is_none_or(|k| r.kind == k))
+        .filter(|r| kind.is_none_or(|k| r.kind == k) && r.laposte_mid.is_none())
         .take(clamp_limit(limit))
         .map(item_view)
         .collect())
@@ -270,6 +270,9 @@ async fn own_item(state: &AppState, id: i64) -> ServiceResult<iq::ItemRow> {
     let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     if !AGENT_ITEM_KINDS.contains(&row.kind.as_str()) {
         return Err(ServiceError::Forbidden(format!("an agent may only handle later and check items, not {}", row.kind)));
+    }
+    if row.laposte_mid.is_some() {
+        return Err(ServiceError::Forbidden("a La Poste message is the person's to handle".into()));
     }
     Ok(row)
 }

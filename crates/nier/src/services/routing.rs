@@ -5,7 +5,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::sort::{names_close, normalized_name};
 use crate::services::topics::{self, TopicKind};
 use crate::services::workers;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use utoipa::ToSchema;
 
@@ -18,7 +18,7 @@ pub struct RouteOut {
     pub created: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct SimilarTopic {
     pub topic_id: i64,
     pub name: String,

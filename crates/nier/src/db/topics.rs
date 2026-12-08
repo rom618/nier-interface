@@ -184,11 +184,11 @@ pub async fn item_counts(pool: &Pool, topic_id: i64, stale_before: i64, last_act
 }
 
 pub async fn open_todo_items(pool: &Pool, topic_id: i64, limit: i64) -> Result<Vec<TodoItem>, DbError> {
-    sqlx::query_as("SELECT id, short FROM items WHERE topic_id = ? AND state = 'open' AND kind IN ('later', 'check') ORDER BY id LIMIT ?").bind(topic_id).bind(limit).fetch_all(pool).await
+    sqlx::query_as("SELECT id, short FROM items WHERE topic_id = ? AND state = 'open' AND kind IN ('later', 'check') AND laposte_mid IS NULL ORDER BY id LIMIT ?").bind(topic_id).bind(limit).fetch_all(pool).await
 }
 
 pub async fn open_todo_total(pool: &Pool, topic_id: i64) -> Result<i64, DbError> {
-    sqlx::query_scalar("SELECT count(*) FROM items WHERE topic_id = ? AND state = 'open' AND kind IN ('later', 'check')").bind(topic_id).fetch_one(pool).await
+    sqlx::query_scalar("SELECT count(*) FROM items WHERE topic_id = ? AND state = 'open' AND kind IN ('later', 'check') AND laposte_mid IS NULL").bind(topic_id).fetch_one(pool).await
 }
 
 pub async fn get_topic(pool: &Pool, id: i64) -> Result<Option<TopicRow>, DbError> {

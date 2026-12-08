@@ -58,6 +58,41 @@ pub struct Config {
     pub mirror_tmp_dir: PathBuf,
     pub mirror_host_label: Option<String>,
     pub permission_judge: PermissionJudge,
+    pub laposte: Option<LaposteConfig>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LaposteConfig {
+    pub bin: Option<PathBuf>,
+    pub socket: Option<PathBuf>,
+    pub relay: Option<PathBuf>,
+    pub notify: Vec<String>,
+    pub retry_ms: u64,
+    pub busy_retry_ms: u64,
+    pub poll_ms: u64,
+    pub arm_ms: u64,
+}
+
+impl LaposteConfig {
+    pub fn new(bin: Option<PathBuf>) -> Self {
+        Self { bin, socket: None, relay: None, notify: vec!["notify-send".into(), "--app-name=Nier".into()], retry_ms: 2000, busy_retry_ms: 5000, poll_ms: 30_000, arm_ms: 5000 }
+    }
+}
+
+pub const LAPOSTE_BINS: [&str; 2] = [".local/state/laposte/bin/laposte", ".local/state/ccflare-laposte/bin/laposte"];
+
+pub fn parse_laposte(value: Option<&str>, laposte_bin: Option<&str>, home: &Path) -> Result<Option<LaposteConfig>, String> {
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None | Some("off") => Ok(None),
+        Some("on") => {
+            let bin = match laposte_bin.map(str::trim).filter(|v| !v.is_empty()) {
+                Some(b) => Some(PathBuf::from(b)),
+                None => LAPOSTE_BINS.iter().map(|p| home.join(p)).find(|p| p.is_file()),
+            };
+            Ok(Some(LaposteConfig::new(bin)))
+        }
+        Some(other) => Err(format!("`{other}` is not a La Poste setting: on, or off/unset")),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -291,6 +326,7 @@ impl Config {
             mirror_tmp_dir: env_path("NIER_MIRROR_TMP", || home.join(".cache/nier/mirror")),
             mirror_host_label: env_opt("NIER_MIRROR_HOST_LABEL"),
             permission_judge: parse_permission_judge(std::env::var("NIER_PERMISSION_JUDGE").ok().as_deref(), std::env::var("KEEPERS_GARDE_FOU_QUESTIONS").ok().as_deref()).unwrap_or_else(|e| panic!("NIER_PERMISSION_JUDGE: {e}")),
+            laposte: parse_laposte(std::env::var("NIER_LAPOSTE").ok().as_deref(), std::env::var("LAPOSTE_BIN").ok().as_deref(), &home).unwrap_or_else(|e| panic!("NIER_LAPOSTE: {e}")),
             web_dir: std::env::var_os("NIER_WEB_DIR").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()).or_else(|| Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))).filter(|p| p.join("index.html").is_file())),
             mirror: std::env::args().nth(1).as_deref() == Some("serve") && std::env::args().any(|a| a == "--mirror"),
             sort_weekly: std::env::var("NIER_SORT_WEEKLY").is_ok_and(|v| v == "1"),
@@ -339,6 +375,7 @@ impl Config {
         c.mirror_tmp_dir = dir.join("mirror-tmp");
         c.mirror_host_label = None;
         c.permission_judge = PermissionJudge::Nier;
+        c.laposte = None;
         c.ciel_url = None;
         c.signin_user = Some("person".into());
         c
@@ -404,6 +441,23 @@ mod tests {
         assert!(rules[0].starts_with("Bash(/") && rules[0].ends_with("/mods/nier/skills/nier/scripts/agent-client.py:*)"), "{rules:?}");
         assert!(worker_plugin_dirs(Some(String::new())).is_empty());
         assert_eq!(worker_plugin_dirs(Some("/a:/b".into())), [PathBuf::from("/a"), PathBuf::from("/b")]);
+    }
+
+    #[test]
+    fn la_poste_is_off_unless_on_and_finds_its_binary() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(parse_laposte(None, None, home.path()), Ok(None));
+        assert_eq!(parse_laposte(Some(" "), None, home.path()), Ok(None));
+        assert_eq!(parse_laposte(Some("off"), Some("/x"), home.path()), Ok(None));
+        assert!(parse_laposte(Some("yes"), None, home.path()).unwrap_err().contains("on, or off"));
+        assert_eq!(parse_laposte(Some("on"), None, home.path()).unwrap().unwrap().bin, None);
+        assert_eq!(parse_laposte(Some("on"), Some("/opt/laposte"), home.path()).unwrap().unwrap().bin, Some(PathBuf::from("/opt/laposte")));
+        let company = home.path().join(LAPOSTE_BINS[1]);
+        std::fs::create_dir_all(company.parent().unwrap()).unwrap();
+        std::fs::write(&company, "").unwrap();
+        let on = parse_laposte(Some("on"), None, home.path()).unwrap().unwrap();
+        assert_eq!(on.bin, Some(company));
+        assert_eq!((on.retry_ms, on.busy_retry_ms, on.poll_ms, on.arm_ms), (2000, 5000, 30_000, 5000));
     }
 
     #[test]
