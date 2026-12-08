@@ -10,6 +10,10 @@ worker start never makes the interface feel stuck.
 - Scenario: messages of one thread are delivered strictly in order; "sending" shows only after 1 s.
 - Failure: a done or paused thread refuses at once (409); a failed delivery never blocks the next.
 - UC-send-4 (unit) My own message reaches the agent exactly as I typed it; any text Nier composes
-  (bootstrap, handoff request, results block, question answers, Chat route, sort prompt) starts with
+  on its own (bootstrap, handoff request, script results, Chat route, sort prompt) starts with
   `<nier-app>Sent by the Nier app, not typed by the person.</nier-app>`, so neither the agent nor the
   company permission judge takes it for my words.
+- UC-send-5 (unit, live) My clicks in Nier are my words: an answer to a question, a form, a comment
+  on Allow, Done or a choice on an item reach the agent unlabelled and written as my answer, so the
+  company permission judge accepts the agent citing them as my agreement; script results Nier
+  reports follow them with the label.

@@ -209,11 +209,11 @@ pub async fn retry(state: &AppState, thread_id: i64, event_id: i64) -> ServiceRe
     let text = body.get("text").and_then(Value::as_str).unwrap_or("").to_string();
     let sent_text = body.get("sent_text").and_then(Value::as_str).map(str::to_string);
     let outbox = match &sent_text {
-        Some(_) => {
+        Some(sent) if !sent.starts_with(crate::engine::APP_LABEL) => {
             let thread = crate::db::topics::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
             crate::services::items::take_outbox_block(state, thread.topic_id).await?.map(|(_, rows)| rows)
         }
-        None => None,
+        _ => None,
     };
     publish(state, thread_id, event_id, "queued", None).await;
     enqueue(state, thread_id, Job::Message { event_id, text: sent_text.unwrap_or(text), outbox });

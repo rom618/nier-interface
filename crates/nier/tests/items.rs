@@ -47,9 +47,10 @@ async fn select_undo_and_outbox_then_delivered_with_next_message() {
     let kinds: Vec<_> = events.iter().map(|e| e["kind"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["results", "user_text", "assistant_text"]);
     assert_eq!(events[1]["body"]["text"], "go on");
-    assert!(events[0]["body"]["text"].as_str().unwrap().contains("Which db?: pg"));
+    assert_eq!(events[0]["body"]["text"], "My answers in Nier:\n- Answer to \"Which db?\": pg");
+    assert_eq!(events[0]["body"]["items"][0]["line"], "Which db?: pg");
     let sent = env.engine.sent("nier-1");
-    assert_eq!(sent[1], format!("go on\n\n{}\nThe user handled these items in the Nier interface:\n- Which db?: pg", nier::engine::APP_LABEL));
+    assert_eq!(sent[1], "go on\n\nMy answers in Nier:\n- Answer to \"Which db?\": pg");
     let (_, list) = env.call("GET", &format!("/api/items?topic={topic}&all=true"), None).await;
     assert_eq!(list[0]["state"], "closed");
     let (s, _) = env.call("POST", &format!("/api/items/{id}/undo"), None).await;
@@ -67,7 +68,7 @@ async fn send_now_delivers_the_outbox_alone_and_the_echo_is_not_duplicated() {
     assert_eq!(events[0]["kind"], "results");
     assert_eq!(events[1]["kind"], "assistant_text");
     assert_eq!(events.len(), 2);
-    assert!(env.engine.sent("nier-1").last().unwrap().starts_with(&format!("{}\nThe user handled these items", nier::engine::APP_LABEL)));
+    assert_eq!(env.engine.sent("nier-1").last().unwrap(), "My answers in Nier:\n- Answer to \"Which db?\": sqlite");
     let (_, v) = env.call("POST", &format!("/api/topics/{topic}/items/send"), None).await;
     assert_eq!(v["sent"], 0);
 }
@@ -111,7 +112,22 @@ async fn pending_items_are_mirrored_and_answerable_as_items() {
     let (s, _) = env.call("POST", &format!("/api/items/{id}/dismiss"), None).await;
     assert_eq!(s, 409);
     let sent = env.wait_sent("nier-1", 2).await;
-    assert_eq!(sent.last().unwrap(), &nier::engine::from_app("Answer to your question \"Ship it?\": y"));
+    assert_eq!(sent.last().unwrap(), "Answer to your question \"Ship it?\": y", "the person's answer is pasted as their own words");
+}
+
+#[tokio::test]
+async fn a_message_nier_composes_never_carries_the_persons_choices() {
+    let (env, topic, thread) = setup().await;
+    let id = decision(&env, topic, thread, false, true).await;
+    env.call("POST", &format!("/api/items/{id}/answer"), Some(json!({"choice": "pg"}))).await;
+    nier::services::workers::send_from_app(&env.state, thread, "from a route card").await.unwrap();
+    let sent = env.wait_sent("nier-1", 2).await;
+    assert_eq!(sent[1], nier::engine::from_app("from a route card"));
+    let (_, outbox) = env.call("GET", &format!("/api/topics/{topic}/outbox"), None).await;
+    assert_eq!(outbox.as_array().unwrap().len(), 1, "the choice waits for the person's next message or Send now");
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "go on"}))).await;
+    let sent = env.wait_sent("nier-1", 3).await;
+    assert_eq!(sent[2], "go on\n\nMy answers in Nier:\n- Answer to \"Which db?\": pg");
 }
 
 #[tokio::test]
@@ -264,7 +280,7 @@ async fn allow_with_a_comment_sends_it_into_the_turn() {
     let d = held.await.unwrap();
     assert!(d.allow && d.message.is_none());
     let sent = env.wait_sent("nier-1", 2).await;
-    assert!(sent.contains(&nier::engine::from_app("Comment on the permission you just got: fine, but use -l next time")), "{sent:?}");
+    assert!(sent.contains(&"Comment on the permission you just got: fine, but use -l next time".to_string()), "{sent:?}");
 }
 
 #[tokio::test]

@@ -483,12 +483,34 @@ pub fn result_line(r: &ItemRow) -> String {
     }
 }
 
+fn person_line(r: &ItemRow) -> Option<String> {
+    let note = r.note.as_deref().map(|n| format!(" (note: {n})")).unwrap_or_default();
+    Some(match (r.kind.as_str(), r.choice.as_deref()) {
+        ("script", Some("ran" | "failed")) => return None,
+        ("script", Some("not run")) => format!("Not now, and do not run it yourself: {}", r.short),
+        (_, Some("done")) => format!("Done: {}{note}", r.short),
+        (_, Some(c)) => format!("Answer to \"{}\": {c}{note}", r.short),
+        (_, None) => format!("Note on \"{}\": {}", r.short, r.note.as_deref().unwrap_or_default()),
+    })
+}
+
+/// The person's own choices, written as their answer, and what Nier itself reports (script runs).
+pub fn results_parts(rows: &[ItemRow]) -> (Option<String>, Option<String>) {
+    let mine: Vec<String> = rows.iter().filter_map(person_line).collect();
+    let app: Vec<String> = rows.iter().filter(|r| person_line(r).is_none()).map(result_line).collect();
+    let list = |head: &str, lines: Vec<String>| (!lines.is_empty()).then(|| format!("{head}\n- {}", lines.join("\n- ")));
+    (list("My answers in Nier:", mine), list("Scripts the user ran from Nier:", app))
+}
+
 pub fn results_block(rows: &[ItemRow]) -> String {
-    let mut out = String::from("The user handled these items in the Nier interface:\n");
-    for r in rows {
-        out.push_str(&format!("- {}\n", result_line(r)));
-    }
-    out
+    let (mine, app) = results_parts(rows);
+    [mine, app].into_iter().flatten().collect::<Vec<_>>().join("\n\n")
+}
+
+/// What Nier pastes: the person's part as their own words, Nier's part after it with the app label.
+pub fn results_sent(rows: &[ItemRow]) -> String {
+    let (mine, app) = results_parts(rows);
+    [mine, app.map(|a| crate::engine::from_app(&a))].into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
 pub async fn take_outbox_block(state: &AppState, topic_id: i64) -> ServiceResult<Option<(String, Vec<ItemRow>)>> {
@@ -534,7 +556,7 @@ pub async fn deliver_now(state: &AppState, topic_id: i64, rows: Vec<ItemRow>) ->
     }
     let thread_id = thread_for(state, topic_id, &rows).await?;
     let block = results_block(&rows);
-    let sent = crate::engine::from_app(&block);
+    let sent = results_sent(&rows);
     workers::send_raw(state, thread_id, &sent, results_event(thread_id, &block, &rows, Some(&sent))).await?;
     finalize_sent(state, &rows).await?;
     Ok(rows.len())

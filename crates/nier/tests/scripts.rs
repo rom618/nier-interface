@@ -64,6 +64,9 @@ async fn failing_script_streams_logs_beside_itself_and_tells_the_agent() {
     let events = env.wait_events(thread, 1).await;
     let results = events.iter().find(|e| e["kind"] == "results").unwrap();
     assert!(results["body"]["text"].as_str().unwrap().contains("exit 3") && results["body"]["text"].as_str().unwrap().contains("setup.log"));
+    let sent = env.wait_sent("nier-1", 2).await;
+    let report = sent.iter().find(|t| t.contains("setup.log")).unwrap();
+    assert!(report.starts_with(&format!("{}\nScripts the user ran from Nier:\n- install: failed (note: exit 3;", nier::engine::APP_LABEL)), "Nier's own report keeps the label: {report}");
     let (s, _) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
     assert_eq!(s, 409);
 }
@@ -114,6 +117,8 @@ async fn dismissing_a_script_closes_it_and_tells_the_agent_not_to_run_it() {
     let events = env.wait_events(thread, 1).await;
     let results = events.iter().find(|e| e["kind"] == "results").unwrap();
     assert!(results["body"]["text"].as_str().unwrap().contains("not run"));
+    let sent = env.wait_sent("nier-1", 2).await;
+    assert_eq!(sent.last().unwrap(), "My answers in Nier:\n- Not now, and do not run it yourself: install", "the person's choice is pasted as their own words");
     assert!(!sdir.path().join("later.log").exists());
     let (s, _) = env.call("POST", &format!("/api/items/{id}/dismiss"), None).await;
     assert_eq!(s, 409);

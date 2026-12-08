@@ -724,7 +724,10 @@ pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin
         "paused" => return Err(ServiceError::Conflict("thread is paused".into())),
         _ => {}
     }
-    let outbox = crate::services::items::take_outbox_block(state, thread.topic_id).await?;
+    let outbox = match origin {
+        Origin::Person => crate::services::items::take_outbox_block(state, thread.topic_id).await?,
+        Origin::App => None,
+    };
     let release = |rows: &Option<(String, Vec<crate::db::items::ItemRow>)>| {
         if let Some((_, rows)) = rows {
             state.lanes.release(rows);
@@ -735,7 +738,7 @@ pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin
         Origin::App => crate::engine::from_app(text),
     };
     let (sent, results) = match &outbox {
-        Some((block, rows)) => (format!("{own}\n\n{}", crate::engine::from_app(block.trim_end())), Some(crate::services::items::results_event(thread_id, block, rows, None))),
+        Some((block, rows)) => (format!("{own}\n\n{}", crate::services::items::results_sent(rows)), Some(crate::services::items::results_event(thread_id, block, rows, None))),
         None => (own, None),
     };
     let sent_text = (sent != text).then_some(sent);
@@ -1339,7 +1342,7 @@ mod tests {
         assert!(t.observe(&user(&format!("{INTERNAL_MARKER} handoff"))));
         assert!(t.observe(&assistant(None)));
         assert!(t.observe(&user(&crate::engine::handoff_prompt(std::path::Path::new("/t/h.md")))));
-        assert!(!t.observe(&user(&format!("{APP_LABEL}\nThe user handled these items in the Nier interface:"))));
+        assert!(!t.observe(&user(&format!("{APP_LABEL}\nScripts the user ran from Nier:"))));
     }
 
     #[test]
