@@ -427,12 +427,61 @@ async fn uc_migrate_7_trust_is_refused_while_any_claude_process_runs() {
     assert!(r.lines.join("\n").contains("pid 777"), "{:?}", r.lines);
     assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), r#"{"projects":{}}"#);
     assert!(trust_backups(&fx).is_empty());
+}
+
+#[tokio::test]
+async fn uc_migrate_7_a_claude_process_outside_the_legacy_dir_does_not_stop_the_moves_but_skips_trust() {
+    let fx = fixture().await;
+    fx.claude_json(r#"{"projects":{}}"#);
+    let elsewhere = FakeProcs { procs: vec![ProcInfo { pid: 777, comm: "claude".into(), cwd: fx.root.join("somewhere/else") }], tmux: vec![] };
+    let dry = migrate::run(&fx.env.state, &elsewhere, &fx.opts(true)).await.unwrap();
+    assert!(dry.ok, "{:?}", dry.lines);
+    let text = dry.lines.join("\n");
+    assert!(!text.contains("FAILED") && !text.contains("CHECK claude processes"), "{text}");
+    assert!(text.contains("TRUST would be skipped: 1 claude process(es) running (pid 777)"), "{text}");
     let r = fx.run_with(&elsewhere).await;
-    assert!(!r.ok);
+    assert!(r.ok, "{:?}", r.lines);
     let text = r.lines.join("\n");
-    assert!(text.contains("claude processes") && text.contains("ABORT"), "{text}");
-    assert!(fx.legacy.join("cc").exists());
+    assert!(text.contains("TRUST skipped: 1 claude process(es) running (pid 777); run `nier migrate trust` once they are closed"), "{text}");
+    assert!(!fx.legacy.join("cc").exists());
     assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), r#"{"projects":{}}"#);
+    assert!(trust_backups(&fx).is_empty());
+    let r = migrate::trust_only(&fx.env.state, &elsewhere, &fx.opts(false)).unwrap();
+    assert!(!r.ok);
+    let none = FakeProcs::default();
+    let r = migrate::trust_only(&fx.env.state, &none, &fx.opts(false)).unwrap();
+    assert!(r.ok, "{:?}", r.lines);
+    assert!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap().contains("hasTrustDialogAccepted"));
+}
+
+#[tokio::test]
+async fn uc_migrate_2_a_claude_process_inside_the_legacy_dir_still_aborts_even_with_only() {
+    let fx = fixture().await;
+    fx.claude_json(r#"{"projects":{}}"#);
+    let inside = FakeProcs { procs: vec![ProcInfo { pid: 778, comm: "claude".into(), cwd: fx.legacy.join("cc") }], tmux: vec![] };
+    let r = fx.run_with(&inside).await;
+    assert!(!r.ok);
+    assert!(r.lines.join("\n").contains("ABORT"));
+    let mut o = fx.opts(false);
+    o.only = Some("cc".into());
+    let r = migrate::run(&fx.env.state, &inside, &o).await.unwrap();
+    assert!(!r.ok);
+    assert!(fx.legacy.join("cc/plan.md").exists());
+}
+
+#[tokio::test]
+async fn uc_migrate_7_only_never_writes_trust_and_says_how_to() {
+    let fx = fixture().await;
+    fx.claude_json(r#"{"projects":{}}"#);
+    let mut o = fx.opts(false);
+    o.only = Some("cc".into());
+    let r = migrate::run(&fx.env.state, &FakeProcs::default(), &o).await.unwrap();
+    assert!(r.ok, "{:?}", r.lines);
+    let text = r.lines.join("\n");
+    assert!(text.contains("TRUST skipped") && text.contains("nier migrate trust"), "{text}");
+    assert!(!fx.legacy.join("cc").exists());
+    assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), r#"{"projects":{}}"#);
+    assert!(trust_backups(&fx).is_empty());
 }
 
 #[tokio::test]

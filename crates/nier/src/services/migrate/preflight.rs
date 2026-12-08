@@ -99,12 +99,6 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, own_pid: u32) -> S
     let tmux = nier_tmux(&procs.tmux_sessions());
     checks.push(Check::new("tmux nier-* sessions", if tmux.is_empty() { "none".into() } else { tmux.join(" ") }, tmux.is_empty()));
     let all = procs.processes();
-    let claude = claude_processes(&all, own_pid);
-    let mut c = Check::new("claude processes", if claude.is_empty() { "none".into() } else { format!("{} (they may rewrite {})", claude.len(), cfg.claude_json_path.display()) }, claude.is_empty());
-    for p in &claude {
-        c.detail.push_str(&format!("\n  pid {} {} cwd {}", p.pid, p.comm, p.cwd.display()));
-    }
-    checks.push(c);
     let busy = processes_in(&all, legacy, own_pid);
     let label = format!("processes in {}", legacy.display());
     let mut c = Check::new(&label, if busy.is_empty() { "none".into() } else { busy.len().to_string() }, busy.is_empty());

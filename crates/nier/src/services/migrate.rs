@@ -578,12 +578,20 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> Se
         let note = if clashes > 0 { format!(" ({clashes} kept as .legacy files)") } else { String::new() };
         log.push(format!("MEMORY {from}/memory -> {to}/memory{note}"));
     }
-    if opts.only.is_none() {
-        let (lines, trusted) = trust_lines(state, procs, opts)?;
-        for line in lines {
-            log.push(line);
+    if opts.only.is_some() {
+        log.push("TRUST skipped: --only never writes trust; run `nier migrate trust` once no claude process runs");
+    } else {
+        let running = preflight::claude_processes(&procs.processes(), std::process::id());
+        if running.is_empty() {
+            let (lines, trusted) = trust_lines(state, procs, opts)?;
+            for line in lines {
+                log.push(line);
+            }
+            ok &= trusted;
+        } else {
+            let pids: Vec<String> = running.iter().map(|p| p.pid.to_string()).collect();
+            log.push(format!("TRUST {}: {} claude process(es) running (pid {}); run `nier migrate trust` once they are closed", if opts.dry_run { "would be skipped" } else { "skipped" }, running.len(), pids.join(" ")));
         }
-        ok &= trusted;
     }
     rewrite_texts(state, opts, &mut log, &map).await?;
     if opts.only.is_none() && legacy.exists() {
