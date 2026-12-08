@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getSubAgentTranscript } from "../api/client";
 import type { SubAgent, SubAgentStep } from "../api/types";
-import { fmtS, tok } from "../logic/format";
+import { agentTokensTitle, fmtS, tok } from "../logic/format";
 import { useCurrentAgents } from "../store/selectors";
 import { set, useStore } from "../store/store";
 import { useCurrent } from "../store/selectors";
@@ -47,7 +47,14 @@ function AgentRow({ a, now }: { a: SubAgent; now: number }) {
         <span className="agn">{a.desc}</span>
         <span className="agm">
           {a.model}, {fmtS(elapsedOf(a, now))}
-          {a.tokens ? `, ${tok(a.tokens)}` : ""}
+          {a.tokens ? (
+            <>
+              {", "}
+              <span className="agtok" title={agentTokensTitle(a)}>
+                {tok(a.tokens)}
+              </span>
+            </>
+          ) : null}
         </span>
       </span>
     </button>
@@ -164,7 +171,14 @@ export function AgentView() {
         <div className="agmeta">
           <Ind mark={a.state === "running" ? "working" : a.state === "failed" ? "fail" : "ok"} />
           {a.type}, {a.model}, {fmtS(elapsedOf(a, now))}
-          {a.tokens ? `, ${tok(a.tokens)}` : ""}
+          {a.tokens ? (
+            <>
+              {", "}
+              <span className="agtok" title={agentTokensTitle(a)}>
+                {tok(a.tokens)}
+              </span>
+            </>
+          ) : null}
         </div>
         <details className="task">
           <summary>Task</summary>

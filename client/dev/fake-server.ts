@@ -768,13 +768,13 @@ function buildAgents(): SubAgent[] {
       out.push({
         id: `${n}${d.id}`, thread_id: WORKING_THREAD, type: d.type, desc: d.desc, prompt: d.prompt, model: d.model, state,
         started: startMs + d.start * 1000, ended: done ? startMs + d.end * 1000 : null,
-        tokens: d.tok * Math.min(1, (upto - d.start) / (d.end - d.start)), background: false,
+        tokens: d.tok * Math.min(1, (upto - d.start) / (d.end - d.start)), input_tokens: 40, output_tokens: Math.round(d.tok / 10), cache_read_tokens: d.tok * 3, cache_write_tokens: Math.round(d.tok / 2), background: false,
         now: state !== "running" ? state : step ? (step.m ?? `${step.tool} ${step.arg}`) : "starting",
       });
     }
     for (const b of db.turn.bgInfo) {
       if (b.n !== n) continue;
-      out.push({ id: `${n}bg${b.at}`, thread_id: WORKING_THREAD, type: "Background", desc: b.arg, prompt: "Run a background command.", model: "shell", state: runningTurn ? "running" : "done", started: startMs + b.at * 1000, ended: runningTurn ? null : startMs + TURN_LEN * 1000, tokens: 0, background: true, now: "running in the background", kind: "shell" });
+      out.push({ id: `${n}bg${b.at}`, thread_id: WORKING_THREAD, type: "Background", desc: b.arg, prompt: "Run a background command.", model: "shell", state: runningTurn ? "running" : "done", started: startMs + b.at * 1000, ended: runningTurn ? null : startMs + TURN_LEN * 1000, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: "running in the background", kind: "shell" });
     }
   }
   return out;

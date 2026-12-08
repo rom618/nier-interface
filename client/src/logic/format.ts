@@ -14,6 +14,16 @@ export function tok(n: number): string {
   return n < 1000 ? String(Math.round(n)) : `${(n / 1000).toFixed(1)}k`;
 }
 
+export function agentTokensTitle(a: { tokens: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number }): string {
+  return [
+    `Context at last request: ${tok(a.tokens)}`,
+    `Output total: ${tok(a.output_tokens)}`,
+    `Cache read total: ${tok(a.cache_read_tokens)}`,
+    `Cache write total: ${tok(a.cache_write_tokens)}`,
+    `New input total: ${tok(a.input_tokens)}`,
+  ].join("\n");
+}
+
 export function ageStr(minutes: number): string {
   if (minutes < 60) return `${Math.max(0, Math.floor(minutes))}m`;
   if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;

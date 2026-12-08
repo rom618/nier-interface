@@ -5498,11 +5498,21 @@ components:
       - state
       - started
       - tokens
+      - input_tokens
+      - output_tokens
+      - cache_read_tokens
+      - cache_write_tokens
       - background
       - now
       properties:
         background:
           type: boolean
+        cache_read_tokens:
+          type: integer
+          format: int64
+        cache_write_tokens:
+          type: integer
+          format: int64
         desc:
           type: string
         ended:
@@ -5512,12 +5522,18 @@ components:
           format: int64
         id:
           type: string
+        input_tokens:
+          type: integer
+          format: int64
         kind:
           type: string
         model:
           type: string
         now:
           type: string
+        output_tokens:
+          type: integer
+          format: int64
         prompt:
           type: string
         started:

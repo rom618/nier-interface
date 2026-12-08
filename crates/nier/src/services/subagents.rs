@@ -22,12 +22,16 @@ pub struct SubAgentView {
     pub started: i64,
     pub ended: Option<i64>,
     pub tokens: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
     pub background: bool,
     pub now: String,
 }
 
 fn view(thread_id: i64, s: sa::SubAgentInfo) -> SubAgentView {
-    SubAgentView { id: format!("{thread_id}-{}", s.agent_id), thread_id, agent_type: s.kind, kind: "agent".into(), desc: s.desc, prompt: s.prompt, model: s.model, state: s.state, started: s.started, ended: s.ended, tokens: s.tokens, background: s.background, now: s.now }
+    SubAgentView { id: format!("{thread_id}-{}", s.agent_id), thread_id, agent_type: s.kind, kind: "agent".into(), desc: s.desc, prompt: s.prompt, model: s.model, state: s.state, started: s.started, ended: s.ended, tokens: s.tokens, input_tokens: s.input_tokens, output_tokens: s.output_tokens, cache_read_tokens: s.cache_read_tokens, cache_write_tokens: s.cache_write_tokens, background: s.background, now: s.now }
 }
 
 async fn thread_cwd(state: &AppState, thread_id: i64) -> ServiceResult<(PathBuf, bool)> {
@@ -76,6 +80,10 @@ fn shell_view(thread_id: i64, b: BgShell) -> SubAgentView {
         started: b.started,
         ended: b.ended,
         tokens: 0,
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
         background: true,
         now: String::new(),
     }

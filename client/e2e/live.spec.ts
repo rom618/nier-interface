@@ -16,6 +16,7 @@ test.describe("live agent", () => {
     await row.click();
     await expect(page.locator("#agview")).toBeVisible();
     await expect(page.locator("#agview .agmeta")).toContainText("Explore");
+    await expect(page.locator("#agview .agmeta .agtok")).toHaveAttribute("title", /Context at last request: .*\nOutput total: .*\nCache read total: .*\nCache write total: .*\nNew input total: /);
     await page.locator("#agBack").click();
     await expect(page.locator("#agview")).toHaveCount(0);
   });
