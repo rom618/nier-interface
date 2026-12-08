@@ -1,6 +1,6 @@
 import { getState, set } from "./store/store";
 import { drafts } from "./logic/drafts";
-import { escAction, globalKeyAction, isTypingTarget, jumpIndex, letterKeys } from "./logic/keys";
+import { escAction, globalKeyAction, isTypingTarget, jumpIndex, letterKeys, typesIntoComposer } from "./logic/keys";
 import { rowChoices } from "./logic/outbox";
 import { choicesOf, cursorOf, initialForm } from "./logic/promptForm";
 import {
@@ -186,6 +186,21 @@ function railKey(e: KeyboardEvent): boolean {
   return false;
 }
 
+function typeIntoComposer(e: KeyboardEvent, target: HTMLElement | null): boolean {
+  const box = document.getElementById("msgbox") as HTMLTextAreaElement | null;
+  if (!box || box.offsetParent === null) return false;
+  const go = typesIntoComposer(e, {
+    typing: isTypingTarget(target),
+    overlay: getState().modal !== null || !!document.querySelector('[role="menu"], [role="dialog"]'),
+    onButton: !!target?.closest('button, a[href], [role="button"], [role="radio"], [role="checkbox"], [role="tab"], [role="menuitem"]'),
+    boxEmpty: !box.value.trim(),
+  });
+  if (!go) return false;
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
+  return true;
+}
+
 function onKeyDown(e: KeyboardEvent) {
   const s = getState();
   const target = e.target as HTMLElement | null;
@@ -283,6 +298,7 @@ function onKeyDown(e: KeyboardEvent) {
   }
 
   if (e.ctrlKey || e.metaKey) {
+    if (typeIntoComposer(e, target)) return;
     if (!action) return;
     if (action.type === "killLine") return;
     e.preventDefault();
@@ -307,12 +323,9 @@ function onKeyDown(e: KeyboardEvent) {
     if (promptKey(e)) return;
   }
   if (!isTypingTarget(target) && railKey(e)) return;
+  if (typeIntoComposer(e, target)) return;
   if (!action) return;
-  if (action.type === "slot") {
-    e.preventDefault();
-    openSlot(action.index);
-  }
-  else if (action.type === "chat") toggleChat();
+  if (action.type === "chat") toggleChat();
   else if (action.type === "triage") openTriage();
   else if (action.type === "switcher") {
     e.preventDefault();

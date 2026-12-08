@@ -129,14 +129,22 @@ export function globalKeyAction(e: KeyLike, ctx: KeyContext): GlobalAction | nul
     return at === null ? null : { type: "slot", index: at };
   }
   if (ctx.modalOpen || ctx.typing) return null;
-  const idx = slotIndexFromCode(e.code, !!e.shiftKey);
-  if (idx !== null) return { type: "slot", index: idx };
   if (e.key === "c") return { type: "chat" };
   if (e.key === "t") return { type: "triage" };
   if (e.key === "g") return { type: "switcher" };
   if (e.key === "?") return { type: "help" };
   if (e.key === "ArrowLeft") return { type: "agents" };
   return null;
+}
+
+export function typesIntoComposer(e: KeyLike, c: { typing: boolean; overlay: boolean; onButton: boolean; boxEmpty: boolean }): boolean {
+  if (c.typing || c.overlay || e.altKey) return false;
+  if (e.ctrlKey || e.metaKey) return e.key.toLowerCase() === "v";
+  if (e.key === "Dead") return true;
+  if ([...e.key].length !== 1) return false;
+  if (e.key === " ") return !c.onButton;
+  if (e.key === "?") return !c.boxEmpty;
+  return true;
 }
 
 export function letterKeys(labels: string[]): string[] {

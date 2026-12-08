@@ -10,6 +10,7 @@ import {
   nextOccurrence,
   slashToken,
   slotIndexFromCode,
+  typesIntoComposer,
 } from "./keys";
 
 const idle = { typing: false, inComposer: false, modalOpen: false, chatView: true };
@@ -27,11 +28,35 @@ describe("slot keys", () => {
   it("ignores non-digit codes", () => {
     expect(slotIndexFromCode("KeyA", false)).toBeNull();
   });
-  it("switches slots outside the composer only", () => {
-    expect(globalKeyAction({ key: "3", code: "Digit3" }, idle)).toEqual({ type: "slot", index: 2 });
-    expect(globalKeyAction({ key: "3", code: "Digit3" }, { ...idle, typing: true })).toBeNull();
-    expect(globalKeyAction({ key: "3", code: "Digit3" }, { ...idle, modalOpen: true })).toBeNull();
-    expect(globalKeyAction({ key: "3", code: "Digit3", altKey: true }, idle)?.type).toBe("slot");
+  it("switches slots with Alt only, a plain digit is a character", () => {
+    expect(globalKeyAction({ key: "3", code: "Digit3" }, idle)).toBeNull();
+    expect(globalKeyAction({ key: "!", code: "Digit1", shiftKey: true }, idle)).toBeNull();
+    expect(globalKeyAction({ key: "3", code: "Digit3", altKey: true }, idle)).toEqual({ type: "slot", index: 2 });
+  });
+});
+
+describe("typing anywhere goes to the composer", () => {
+  const out = { typing: false, overlay: false, onButton: false, boxEmpty: true };
+  it("takes printable characters, digits, dead keys and Ctrl+V typed outside a field", () => {
+    for (const key of ["a", "T", "3", "é", "!", "/", "@", "€"]) expect(typesIntoComposer({ key }, out)).toBe(true);
+    expect(typesIntoComposer({ key: "Dead" }, out)).toBe(true);
+    expect(typesIntoComposer({ key: " " }, out)).toBe(true);
+    expect(typesIntoComposer({ key: "v", ctrlKey: true }, out)).toBe(true);
+    expect(typesIntoComposer({ key: "V", ctrlKey: true, shiftKey: true }, out)).toBe(true);
+  });
+  it("leaves another field, a window or menu, and named and modified keys alone", () => {
+    expect(typesIntoComposer({ key: "a" }, { ...out, typing: true })).toBe(false);
+    expect(typesIntoComposer({ key: "a" }, { ...out, overlay: true })).toBe(false);
+    expect(typesIntoComposer({ key: "v", ctrlKey: true }, { ...out, typing: true })).toBe(false);
+    for (const key of ["Enter", "Escape", "Tab", "ArrowLeft", "F5", "Backspace", "Shift", "Alt", "AltGraph"]) expect(typesIntoComposer({ key }, out)).toBe(false);
+    expect(typesIntoComposer({ key: "3", code: "Digit3", altKey: true }, out)).toBe(false);
+    expect(typesIntoComposer({ key: "k", ctrlKey: true }, out)).toBe(false);
+    expect(typesIntoComposer({ key: "c", metaKey: true }, out)).toBe(false);
+  });
+  it("keeps Space for a focused button and ? as help while the box is empty", () => {
+    expect(typesIntoComposer({ key: " " }, { ...out, onButton: true })).toBe(false);
+    expect(typesIntoComposer({ key: "?" }, out)).toBe(false);
+    expect(typesIntoComposer({ key: "?" }, { ...out, boxEmpty: false })).toBe(true);
   });
 });
 

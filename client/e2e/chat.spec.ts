@@ -2,11 +2,11 @@ import { expect, test } from "@playwright/test";
 import { post, sendMessage, start } from "./helpers";
 
 test.describe("chat", () => {
-  test("UC-chat-3: c opens Chat, c again returns, Alt+C works from the box", async ({ page, isMobile }) => {
+  test("UC-chat-3: Alt+C opens Chat, again returns, also from the box", async ({ page, isMobile }) => {
     test.skip(isMobile, "keys are for the desktop client");
     await start(page);
     await expect(page.locator("#crumb .area").first()).toHaveText("rabbit");
-    await page.keyboard.press("c");
+    await page.keyboard.press("Alt+c");
     await expect(page.locator("#crumb .area").first()).toHaveText("Chat");
     await expect(page.locator("#msgbox")).toBeFocused();
     await page.locator("#msgbox").press("Alt+c");
