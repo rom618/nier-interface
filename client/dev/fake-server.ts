@@ -1693,7 +1693,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const t = db.topics.find((x) => x.id === Number(r![1]));
     const b = await body(req);
     if (t) t.engine = String(b.engine);
-    return json(res, 200, { engine: b.engine });
+    return json(res, 200, { engine: b.engine, perm_mode: t?.perm_mode });
   }
   return json(res, 404, { error: "not found" });
 }
