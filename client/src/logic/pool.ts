@@ -13,7 +13,9 @@ export const pct = (p: number) => `${Math.round(p)}%`;
 
 export const eurHt = (x: number) => `${x.toFixed(2)} € HT`;
 
-export const inAccounts = (p: number) => (p / 100).toFixed(1);
+export const pct1 = (p: number) => `${p.toFixed(1)}%`;
+
+export const last7Pct = (f: PoolFamily) => f.days.reduce((s, d) => s + d.account_pct, 0);
 
 function dayTime(ms: number): string {
   return new Date(ms).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
@@ -46,7 +48,8 @@ export interface TipRow {
 export function poolTipRows(f: PoolFamily): TipRow[] {
   return [
     { key: "today", b: "Today", em: `${pct(f.today_pct)} of an account · ${eurHt(f.today_eur)}`, span: "" },
-    { key: "week", b: "This week", em: `${inAccounts(f.week_pct)} accounts · ${eurHt(f.week_eur)}`, span: "" },
+    { key: "week", b: "This week (since Monday)", em: `${pct1(f.week_pct)} of an account · ${eurHt(f.week_eur)}`, span: "" },
+    { key: "last7", b: "Last 7 days", em: pct1(last7Pct(f)), span: "" },
     { key: "pool", b: "Pool", em: poolLine(f), span: "" },
     { key: "caps", b: "Your caps", em: capsLine(f), span: "" },
   ];

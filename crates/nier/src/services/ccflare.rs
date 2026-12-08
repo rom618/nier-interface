@@ -167,6 +167,17 @@ pub fn pool_status(live: i64, caps: &[PoolCap], bar_family: Option<&Value>, fore
     }
 }
 
+const DAY_MS: i64 = 86_400_000;
+
+fn local_offset_ms(midnight_ts: i64) -> i64 {
+    let r = (-midnight_ts).rem_euclid(DAY_MS);
+    if r > DAY_MS / 2 { r - DAY_MS } else { r }
+}
+
+pub fn week_start_ms(days: &[PoolDay]) -> Option<i64> {
+    days.iter().rev().find(|d| (d.ts + local_offset_ms(d.ts)).div_euclid(DAY_MS).rem_euclid(7) == 4).map(|d| d.ts)
+}
+
 pub fn families(bar: &Value, usage: &Value) -> Vec<PoolFamily> {
     let mut out = Vec::new();
     for (name, u) in usage.get("families").and_then(Value::as_object).into_iter().flatten() {
@@ -175,13 +186,14 @@ pub fn families(bar: &Value, usage: &Value) -> Vec<PoolFamily> {
         let caps: Vec<PoolCap> = u.get("caps").and_then(Value::as_array).into_iter().flatten().filter_map(parse_cap).collect();
         let forecast = u.get("forecast").and_then(parse_forecast);
         let pool = |k: &str| u.pointer(&format!("/pool/{k}")).and_then(Value::as_i64).unwrap_or(0);
+        let since = week_start_ms(&days).unwrap_or(i64::MAX);
         let (status, why) = pool_status(pool("live"), &caps, b, forecast.as_ref());
         out.push(PoolFamily {
             name: name.clone(),
             today_pct: b.and_then(|b| num(b, "todayPct")).or_else(|| days.last().map(|d| d.account_pct)).unwrap_or(0.0),
             today_eur: days.last().map(|d| d.eur).unwrap_or(0.0),
-            week_pct: days.iter().map(|d| d.account_pct).sum(),
-            week_eur: days.iter().map(|d| d.eur).sum(),
+            week_pct: days.iter().filter(|d| d.ts >= since).map(|d| d.account_pct).sum(),
+            week_eur: days.iter().filter(|d| d.ts >= since).map(|d| d.eur).sum(),
             days,
             serving: pool("live"),
             total: pool("total"),
@@ -218,7 +230,7 @@ impl UsageSource for Ccflare {
     async fn stats(&self, state: &AppState, now_ms: i64) -> ServiceResult<StatsView> {
         let (bar, usage) = self.me().await?;
         let families = families(&bar, &usage);
-        let week_start_ms = families.iter().filter_map(|f| f.days.first().map(|d| d.ts)).min().unwrap_or(now_ms - 7 * 86_400_000);
+        let week_start_ms = families.iter().filter_map(|f| week_start_ms(&f.days)).min().unwrap_or(now_ms - 7 * DAY_MS);
         let topic_names: HashMap<i64, String> = crate::db::topics::list_topics(&state.pool).await?.into_iter().map(|t| (t.id, t.name)).collect();
         let by_topic = crate::db::warmups::sessions_by_topic(&state.pool, week_start_ms).await?;
         let mut ids: Vec<String> = by_topic.iter().map(|(_, s)| s.clone()).collect();
@@ -277,7 +289,7 @@ mod tests {
 
     fn usage(live: i64, caps: Value, forecast: Value) -> Value {
         json!({"families": {"claude": {
-            "days": [{"ts": 1000, "accountPct": 4.0, "costEur": 1.5}, {"ts": 2000, "accountPct": 0, "costEur": 0}, {"ts": 3000, "accountPct": 7.5, "costEur": 3.25}],
+            "days": [{"ts": 1_796_169_600_000_i64, "accountPct": 4.0, "costEur": 1.5}, {"ts": 1_796_256_000_000_i64, "accountPct": 0, "costEur": 0}, {"ts": 1_796_342_400_000_i64, "accountPct": 3.0, "costEur": 1.0}, {"ts": 1_796_428_800_000_i64, "accountPct": 5.0, "costEur": 2.0}, {"ts": 1_796_601_600_000_i64, "accountPct": 0, "costEur": 0}, {"ts": 1_796_601_600_000_i64, "accountPct": 13.1, "costEur": 3.0}, {"ts": 1_796_688_000_000_i64, "accountPct": 14.8, "costEur": 4.0}],
             "pool": {"live": live, "total": 6, "banked": 6, "onCredits": 0},
             "forecast": forecast,
             "caps": caps
@@ -293,13 +305,25 @@ mod tests {
     }
 
     #[test]
-    fn a_family_sums_its_week_and_reads_today_from_the_bar() {
+    fn a_family_sums_its_week_since_monday_and_reads_today_from_the_bar() {
         let f = &families(&bar(json!([acct(json!(null), json!(98), true), acct(json!(null), json!(14), true)]), json!(null)), &usage(5, json!([]), holds()))[0];
-        assert_eq!((f.name.as_str(), f.today_pct, f.today_eur, f.week_pct, f.week_eur), ("claude", 7.7, 3.25, 11.5, 4.75));
+        assert_eq!((f.name.as_str(), f.today_pct, f.today_eur, f.week_pct, f.week_eur), ("claude", 7.7, 4.0, 27.9, 7.0));
         assert_eq!((f.serving, f.total, f.banked, f.on_credits), (5, 6, 6, 0));
         assert_eq!(f.forecast.as_ref().map(|x| (x.left_accounts, x.dry_at, x.next_week_needed)), Some((3.9, None, Some(7.6))));
         assert_eq!((f.status, f.why.clone()), (PoolStatus::Green, None));
-        assert_eq!(f.days.len(), 3);
+        assert_eq!(f.days.len(), 7);
+        assert_eq!(week_start_ms(&f.days), Some(1_796_601_600_000));
+    }
+
+    #[test]
+    fn the_week_starts_on_the_monday_midnight_of_ccflares_days_in_any_timezone() {
+        let day = |ts: i64| PoolDay { ts, account_pct: 0.0, eur: 0.0 };
+        let cet = 3_600_000;
+        let days: Vec<PoolDay> = (0..7).map(|i| day(1_796_169_600_000 + i * DAY_MS - cet)).collect();
+        assert_eq!(week_start_ms(&days), Some(1_796_601_600_000 - cet));
+        let west: Vec<PoolDay> = (0..7).map(|i| day(1_796_169_600_000 + i * DAY_MS + 5 * cet)).collect();
+        assert_eq!(week_start_ms(&west), Some(1_796_601_600_000 + 5 * cet));
+        assert_eq!(week_start_ms(&days[..2]), None);
     }
 
     #[test]

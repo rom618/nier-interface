@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import type { PoolFamily, PoolStats, StatsAccount } from "../api/types";
 import { scaleVar } from "../logic/format";
-import { capText, eurHt, familyLabel, forecastText, inAccounts, pct, poolLine } from "../logic/pool";
+import { capText, eurHt, familyLabel, forecastText, last7Pct, pct, pct1, poolLine } from "../logic/pool";
 import { useStore } from "../store/store";
 
 export function statsMath(a: StatsAccount) {
@@ -240,13 +240,13 @@ function PoolPage({ pool }: { pool: PoolStats }) {
         </div>
         <div id="weekCard">
           <div className="sum">
-            <b>{inAccounts(f.week_pct)} accounts</b>
-            <span>used this week, {eurHt(f.week_eur)}. Today {pct(f.today_pct)} of an account, {eurHt(f.today_eur)}</span>
+            <b>{pct1(f.week_pct)}</b>
+            <span>of an account used since Monday, {eurHt(f.week_eur)}. Last 7 days {pct1(last7Pct(f))}. Today {pct(f.today_pct)}, {eurHt(f.today_eur)}</span>
           </div>
         </div>
         <div id="dayTable">
           <div className="srow shead">
-            <span>Day</span>
+            <span>Last 7 days</span>
             <span />
             <span className="num">%</span>
             <span className="eur">€ HT</span>
@@ -266,7 +266,7 @@ function PoolPage({ pool }: { pool: PoolStats }) {
         </div>
         <div className="sech">
           <h3>Topics</h3>
-          <span className="note">All engines, {pool.conversations} conversations</span>
+          <span className="note">All engines, since Monday, {pool.conversations} conversations</span>
         </div>
         <div id="topicTable">
           <div className="srow shead">
@@ -294,7 +294,7 @@ function PoolPage({ pool }: { pool: PoolStats }) {
             <span className="eur wm">{warmEur.toFixed(2)}</span>
           </div>
         </div>
-        <p className="note">The last 7 days from ccflare, the company pool. % is a share of one account's weekly limit. Topic costs are ccflare's own figures for each topic's sessions, warm-ups included; the warm-up share is an estimate.</p>
+        <p className="note">From ccflare, the company pool. The week starts on Monday; the day table shows the last 7 days. % is a share of one account's weekly limit. Topic costs are ccflare's own figures for each topic's sessions, warm-ups included; the warm-up share is an estimate.</p>
       </div>
     </section>
   );
