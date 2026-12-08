@@ -34,10 +34,6 @@ pub async fn topic_of_conv(pool: &Pool, conv: &str) -> Result<Option<ConvRow>, D
     sqlx::query_as(sqlx::AssertSqlSafe(format!("{CONV} WHERE conv = ?"))).bind(conv).fetch_optional(pool).await
 }
 
-pub async fn convs(pool: &Pool) -> Result<Vec<ConvRow>, DbError> {
-    sqlx::query_as(sqlx::AssertSqlSafe(format!("{CONV} ORDER BY topic_id"))).fetch_all(pool).await
-}
-
 pub async fn insert_conv(pool: &Pool, topic_id: i64, thread_id: i64, session_id: &str, now: i64) -> Result<ConvRow, DbError> {
     sqlx::query("INSERT OR IGNORE INTO laposte_convs (topic_id, thread_id, session_id, created) VALUES (?, ?, ?, ?)").bind(topic_id).bind(thread_id).bind(session_id).bind(now).execute(pool).await?;
     conv_of_topic(pool, topic_id).await?.ok_or(DbError::RowNotFound)

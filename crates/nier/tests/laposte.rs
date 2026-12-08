@@ -482,6 +482,81 @@ async fn haiku_suggests_a_topic_by_its_conversation_and_the_helper_declines_the_
     assert_eq!(people[0], json!({"address": "mathieu", "name": "Mathieu", "machines": ["laptop"], "you": false}));
 }
 
+fn titles(calls: &[Call]) -> Vec<String> {
+    let mut t: Vec<String> = calls.iter().map(|c| c.params["title"].as_str().unwrap().to_string()).collect();
+    t.sort();
+    t
+}
+
+async fn helpers(state: &nier::AppState, n: usize) {
+    for _ in 0..400 {
+        if state.laposte.helper_count() == n {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(state.laposte.helper_count(), n);
+}
+
+fn bound(d: &Daemon, conv: &str) -> bool {
+    d.s.lock().unwrap().conns.values().any(|c| c.conv.as_deref() == Some(conv))
+}
+
+#[tokio::test]
+async fn every_topic_but_chat_and_archived_ones_holds_its_address_from_the_start() {
+    let lp = lp_env(|_| {}).await;
+    let ops = lp.topic("ops").await;
+    lp.topic("billing").await;
+    let old = lp.topic("old").await;
+    assert_eq!(lp.env.call("POST", &format!("/api/topics/{old}/archive"), None).await.0, 200);
+    lp.live().await;
+    lp.daemon.wait_call("driver.register", 2).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let reg = lp.daemon.calls("driver.register");
+    assert_eq!(titles(&reg), ["Nier · billing", "Nier · ops"], "registered at start, before anything was sent; not Chat, not the archived topic");
+    let thread = nier::db::topics::threads_of_topic(&lp.env.state.pool, ops).await.unwrap()[0].id;
+    let row = nier::db::laposte::conv_of_topic(&lp.env.state.pool, ops).await.unwrap().unwrap();
+    assert_eq!(row.conv, Some(format!("c{thread}")));
+    let ops_reg = reg.iter().find(|c| c.params["title"] == "Nier · ops").unwrap().clone();
+
+    lp.topic("printers").await;
+    assert_eq!(titles(&lp.daemon.wait_call("driver.register", 3).await[2..3]), ["Nier · printers"], "a new topic gets its address at once");
+    assert_eq!(lp.env.call("POST", &format!("/api/topics/{old}/unarchive"), None).await.0, 200);
+    assert_eq!(titles(&lp.daemon.wait_call("driver.register", 4).await[3..4]), ["Nier · old"], "an unarchived topic gets its address back");
+    helpers(&lp.env.state, 4).await;
+
+    let conv = format!("c{thread}");
+    assert_eq!(lp.env.call("POST", &format!("/api/topics/{ops}/archive"), None).await.0, 200);
+    for _ in 0..400 {
+        if !bound(&lp.daemon, &conv) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!bound(&lp.daemon, &conv), "an archived topic lets go of its address");
+    helpers(&lp.env.state, 3).await;
+    assert_eq!(lp.env.call("POST", &format!("/api/topics/{ops}/unarchive"), None).await.0, 200);
+    let back = lp.daemon.wait_call("driver.register", 5).await[4].clone();
+    assert_eq!(back.params["sessionId"], ops_reg.params["sessionId"], "the same address as before");
+    assert!(bound(&lp.daemon, &conv));
+    assert_ne!(back.peer, ops_reg.peer, "held by a new relay process");
+    assert!(lp.daemon.calls("driver.closed").is_empty());
+}
+
+#[tokio::test]
+async fn the_addresses_come_back_after_a_restart() {
+    let lp = lp_env(|_| {}).await;
+    lp.topic("ops").await;
+    lp.live().await;
+    let first = lp.daemon.wait_call("driver.register", 1).await;
+    let restarted = nier::AppState::new(lp.env.state.pool.clone(), lp.env.state.config.clone(), lp.env.engine.clone(), lp.env.sink.clone());
+    nier::services::laposte::spawn(&restarted);
+    let reg = lp.daemon.wait_call("driver.register", 2).await;
+    assert_eq!(reg[1].params["sessionId"], first[0].params["sessionId"], "same session id, so La Poste gives back the same conversation");
+    assert_eq!(reg[1].params["title"], "Nier · ops");
+    helpers(&restarted, 1).await;
+}
+
 #[tokio::test]
 async fn a_changed_protocol_holds_nothing_and_says_so() {
     let lp = lp_env(|f| f.proto = Some(2)).await;
@@ -510,4 +585,8 @@ async fn off_by_default() {
     assert_eq!(s, json!({"state": "off", "detail": null}));
     let (code, _) = env.call("GET", "/api/laposte/people", None).await;
     assert_eq!(code, 409);
+    env.new_thread("ops").await;
+    nier::services::laposte::spawn(&env.state);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(env.state.laposte.helper_count(), 0);
 }

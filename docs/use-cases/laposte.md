@@ -29,10 +29,13 @@ connects to La Poste and nothing below exists. Protocol: La Poste's local socket
 - UC-laposte-4 (integration, e2e) "Send La Poste message" in a topic's menu sends from the topic's
   address (recipient from La Poste's address book, or `moi`, `#team`); the thread gets a notice
   "La Poste · you sent to ...". The answer comes back to the topic (UC-laposte-3).
-- UC-laposte-5 (unit, integration) Each topic with La Poste activity has its own address: a
+- UC-laposte-5 (unit, integration) Every topic except Chat and archived ones has its own address
+  from the start, before it sends anything, so colleagues and other sessions can reach it: a
   `nier laposte-relay` child process registered as Claude Code with session id
-  `nier:<instance>:<thread id>`, no folder, so La Poste never opens a terminal for it and the
-  address survives worker swaps and Nier restarts (re-registered at start).
+  `nier:<instance>:<thread id>`, no folder, so La Poste never opens a terminal for it. Registered
+  when Nier reaches La Poste at start, when a topic is created or unarchived, and by a sweep every
+  minute; archiving a topic stops its process and unarchiving gives back the same address. The
+  address survives worker swaps and Nier restarts (same session id, same La Poste conversation).
 - UC-laposte-6 (engine tests) With `NIER_LAPOSTE=on` every Claude Code and pi worker starts with
   `LAPOSTE_NO_MOD=1` and `LAPOSTE_MOD=auto`: La Poste's Claude Code mod and hooks stay out of
   workers, so nothing is ever typed into one and test workers do not show up in La Poste.

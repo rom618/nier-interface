@@ -29,6 +29,7 @@ pub const LATER_SECS: i64 = 3600;
 pub const HARNESS: &str = "claude-code";
 const NOTIFY_WAIT: Duration = Duration::from_secs(10);
 const REBIND_MAX: Duration = Duration::from_secs(60);
+const SWEEP: Duration = Duration::from_secs(60);
 const RECENT: usize = 3;
 const RECENT_CHARS: usize = 500;
 
@@ -98,7 +99,7 @@ pub struct Helper {
     pub conv: String,
     pub delivery: String,
     pub mode_reason: Option<String>,
-    _child: tokio::process::Child,
+    child: Mutex<tokio::process::Child>,
 }
 
 #[derive(Default)]
@@ -108,6 +109,7 @@ pub struct Hub {
     helpers: Mutex<HashMap<i64, Arc<Helper>>>,
     starting: tokio::sync::Mutex<()>,
     harness_version: Mutex<Option<String>>,
+    wake: tokio::sync::Notify,
 }
 
 impl Hub {
@@ -120,7 +122,14 @@ impl Hub {
         if s.state != state || s.detail != detail {
             tracing::info!(state, detail = detail.as_deref().unwrap_or(""), "La Poste");
         }
+        if s.state != state {
+            self.wake.notify_one();
+        }
         *s = StatusView { state: state.into(), detail };
+    }
+
+    fn reachable(&self) -> bool {
+        matches!(self.status.lock().unwrap().state.as_str(), "live" | "popup")
     }
 
     fn main(&self) -> Option<Arc<Rpc>> {
@@ -140,6 +149,32 @@ impl Hub {
 
     pub fn helper_count(&self) -> usize {
         self.helpers.lock().unwrap().values().filter(|h| !h.rpc.is_closed()).count()
+    }
+
+    fn release_except(&self, keep: &HashSet<i64>) {
+        let mut gone = Vec::new();
+        self.helpers.lock().unwrap().retain(|id, h| {
+            keep.contains(id) || {
+                gone.push(h.clone());
+                false
+            }
+        });
+        for h in gone {
+            if let Err(e) = h.child.lock().unwrap().start_kill() {
+                tracing::warn!(error = %e, "La Poste relay not stopped");
+            }
+        }
+    }
+}
+
+fn holds_address(topic: &tq::TopicRow) -> bool {
+    topic.kind != TopicKind::Chat.as_str() && topic.state != "archived"
+}
+
+/// A topic was created, archived or unarchived: its La Poste address follows at once (the sweep catches any other change within a minute).
+pub fn topics_changed(state: &AppState) {
+    if state.config.laposte.is_some() {
+        state.laposte.wake.notify_one();
     }
 }
 
@@ -237,10 +272,11 @@ async fn cli(state: &AppState) -> ServiceResult<Arc<Rpc>> {
 pub fn spawn(state: &AppState) {
     let Some(cfg) = state.config.laposte.clone() else { return };
     state.laposte.set_status("connecting", None);
+    let retry = Duration::from_millis(cfg.retry_ms);
     let s = state.clone();
     tokio::spawn(async move { triage_loop(s, cfg).await });
     let s = state.clone();
-    tokio::spawn(async move { rebind_all(&s).await });
+    tokio::spawn(async move { keep_addresses(s, retry).await });
 }
 
 async fn triage_loop(state: AppState, cfg: LaposteConfig) {
@@ -408,31 +444,48 @@ async fn close_item(state: &AppState, id: i64, line: &str, result: Option<&ItemR
     items::publish(state, items_q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?).await
 }
 
-async fn rebind_all(state: &AppState) {
-    let Ok(rows) = q::convs(&state.pool).await else { return };
-    for row in rows {
-        let active = tq::get_topic(&state.pool, row.topic_id).await.ok().flatten().is_some_and(|t| t.state == "active");
-        if active && let Err(e) = ensure_helper(state, row.topic_id).await {
-            tracing::warn!(error = %e, topic = row.topic_id, "La Poste helper not started");
-            let s = state.clone();
-            tokio::spawn(async move { rebind_later(s, row.topic_id).await });
+async fn keep_addresses(state: AppState, retry: Duration) {
+    let mut wait = retry;
+    while state.laposte.status().state != "incompatible" {
+        let pause = if reconcile(&state).await {
+            let p = wait;
+            wait = (wait * 2).min(REBIND_MAX);
+            p
+        } else {
+            wait = retry;
+            SWEEP
+        };
+        tokio::select! {
+            _ = state.laposte.wake.notified() => {}
+            _ = tokio::time::sleep(pause) => {}
         }
     }
 }
 
-fn rebind_later(state: AppState, topic_id: i64) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
-    Box::pin(async move {
-        let Ok(cfg) = cfg(&state) else { return };
-        let mut wait = Duration::from_millis(cfg.retry_ms);
-        loop {
-            tokio::time::sleep(wait).await;
-            let active = tq::get_topic(&state.pool, topic_id).await.ok().flatten().is_some_and(|t| t.state == "active");
-            if !active || ensure_helper(&state, topic_id).await.is_ok() {
-                return;
-            }
-            wait = (wait * 2).min(REBIND_MAX);
+/// Registers every topic that holds an address and stops the relays of the others; true when a topic could not be registered.
+async fn reconcile(state: &AppState) -> bool {
+    let topics = match tq::list_topics(&state.pool).await {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::warn!(error = %e, "La Poste addresses not checked");
+            return true;
         }
-    })
+    };
+    let keep: Vec<i64> = topics.iter().filter(|t| holds_address(t)).map(|t| t.id).collect();
+    state.laposte.release_except(&keep.iter().copied().collect());
+    let mut failed = false;
+    for id in keep {
+        if !state.laposte.reachable() {
+            return failed;
+        }
+        if state.laposte.helper(id).is_none()
+            && let Err(e) = ensure_helper(state, id).await
+        {
+            tracing::warn!(error = %e, topic = id, "La Poste helper not started");
+            failed = true;
+        }
+    }
+    failed
 }
 
 async fn harness_version(state: &AppState) -> ServiceResult<String> {
@@ -521,7 +574,7 @@ async fn start_helper(state: &AppState, topic_id: i64) -> ServiceResult<Arc<Help
     if reg.delivery != "auto" {
         tracing::warn!(topic = topic_id, delivery = %reg.delivery, reason = reg.mode_reason.as_deref().unwrap_or(""), "La Poste keeps this topic's messages");
     }
-    let helper = Arc::new(Helper { rpc, token: reg.conv_token, conv: reg.conv, delivery: reg.delivery, mode_reason: reg.mode_reason, _child: child });
+    let helper = Arc::new(Helper { rpc, token: reg.conv_token, conv: reg.conv, delivery: reg.delivery, mode_reason: reg.mode_reason, child: Mutex::new(child) });
     state.laposte.helpers.lock().unwrap().insert(topic_id, helper.clone());
     let s = state.clone();
     let h = helper.clone();
@@ -557,7 +610,7 @@ async fn helper_loop(state: AppState, topic_id: i64, helper: Arc<Helper>, mut no
         }
     }
     state.laposte.drop_helper(topic_id, &helper);
-    rebind_later(state, topic_id).await;
+    state.laposte.wake.notify_one();
 }
 
 async fn ack(state: &AppState, topic_id: i64, mid: &str, stage: &str) -> ServiceResult<()> {
