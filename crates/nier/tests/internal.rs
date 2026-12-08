@@ -355,7 +355,7 @@ async fn todo_item(rig: &Rig, topic: i64, kind: &str, text: &str) -> i64 {
 }
 
 #[tokio::test]
-async fn uc_todo_6_item_done_closes_own_topic_later_items_only() {
+async fn uc_todo_6_item_done_closes_agent_items_of_its_topic_only() {
     let rig = rig().await;
     let c = caller(&rig, "tok-alpha");
     let (_, topics) = rig.env.call("GET", "/api/topics", None).await;
@@ -370,23 +370,27 @@ async fn uc_todo_6_item_done_closes_own_topic_later_items_only() {
     let check = v["item_id"].as_i64().unwrap();
     let foreign = todo_item(&rig, other, "later", "not mine").await;
     let decision = todo_item(&rig, own, "decision", "pick one").await;
-    let person = todo_item(&rig, own, "later", "added by rom").await;
+    let api = todo_item(&rig, own, "later", "added through the agent API").await;
+    let sibling = nier::db::topics::insert_thread(&rig.env.state.pool, own, None, "Earlier session", 0, 1).await.unwrap();
+    let n = nier::db::items::NewItem { kind: "check".into(), short: "from a sibling".into(), text: "from a sibling".into(), topic_id: Some(own), thread_id: Some(sibling.id), allow_other: true, ..Default::default() };
+    let theirs_here = nier::services::items::create(&rig.env.state, n).await.unwrap().id;
     let n = nier::db::items::NewItem { kind: "check".into(), short: "imported".into(), text: "imported".into(), topic_id: Some(own), allow_other: true, source_file: Some("topics/alpha.md".into()), source_line: Some(3), source_text: Some("- [ ] imported".into()), ..Default::default() };
     let imported = nier::services::items::create(&rig.env.state, n).await.unwrap().id;
 
     let (s, v) = c.call("GET", "/internal/items", None).await.unwrap();
     assert_eq!(s, 200);
     let ids: Vec<i64> = v["items"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
-    assert_eq!(ids, vec![later, check, person, imported]);
+    assert_eq!(ids, vec![later, check, api, theirs_here, imported]);
 
     let press = |id: Value| json!({"verb": "item-done", "text": "shipped it", "data": {"id": id}});
     let (s, _) = c.call("POST", "/internal/button", Some(press(json!(foreign)))).await.unwrap();
     assert_eq!(s, 400);
     let (s, _) = c.call("POST", "/internal/button", Some(press(json!(decision)))).await.unwrap();
     assert_eq!(s, 400);
-    let (s, v) = c.call("POST", "/internal/button", Some(press(json!(person)))).await.unwrap();
-    assert_eq!(s, 403, "an item the worker did not create stays open: {v}");
-    assert!(v.to_string().contains("not created in this conversation"), "{v}");
+    let (s, v) = c.call("POST", "/internal/button", Some(press(json!(api)))).await.unwrap();
+    assert_eq!(s, 200, "an item the agent API added to this topic is the worker's to close: {v}");
+    let (s, v) = c.call("POST", "/internal/button", Some(press(json!(theirs_here)))).await.unwrap();
+    assert_eq!(s, 200, "an item another thread of this topic created is the worker's to close: {v}");
     let (s, v) = c.call("POST", "/internal/button", Some(press(json!(imported)))).await.unwrap();
     assert_eq!(s, 403, "an imported TODO line stays open: {v}");
     assert!(v.to_string().contains("imported from topics/alpha.md"), "{v}");
@@ -409,7 +413,7 @@ async fn uc_todo_6_item_done_closes_own_topic_later_items_only() {
     assert_eq!(theirs[0]["state"], "open");
     let (_, v) = c.call("GET", "/internal/items", None).await.unwrap();
     let left: Vec<i64> = v["items"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
-    assert_eq!(left, vec![person, imported]);
+    assert_eq!(left, vec![imported]);
 }
 
 #[tokio::test]
