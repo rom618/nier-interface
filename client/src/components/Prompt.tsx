@@ -28,6 +28,7 @@ import {
   runScript,
   sendAnswers,
 } from "../store/actions";
+import { scriptLabel } from "../logic/topics";
 import { blockersOf, currentTopicId } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
 import { Btn, useNow } from "./Primitives";
@@ -116,8 +117,8 @@ export function Prompt() {
         <>
           {item.kind === "script" ? (
             <div className="prq scr">
-              <code className="prname">{item.name}</code>
-              {item.what && <span>{item.what}</span>}
+              <code className="prname">{scriptLabel(item).name}</code>
+              <span>{scriptLabel(item).what}</span>
             </div>
           ) : (
             <p className="prq">{item.text}</p>
@@ -227,7 +228,7 @@ export function Prompt() {
             const a = t.kind === "script" ? (t.run ? "running" : "not run yet") : isAnswered(t, form) ? answerText(t, form) : "not answered";
             return (
               <button key={t.id} className="rvr" onClick={() => promptTab(i)}>
-                <span className="rvq">{t.kind === "script" ? t.name : t.text}</span>
+                <span className="rvq">{t.kind === "script" ? scriptLabel(t).name || t.text : t.text}</span>
                 <span className={`rva${a === "not answered" || a === "not run yet" ? " none" : ""}`}>{a}</span>
               </button>
             );

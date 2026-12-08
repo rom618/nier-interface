@@ -2,6 +2,7 @@ import { ageStr, minutesSince } from "../logic/format";
 import { letterKeys } from "../logic/keys";
 import { pickText, rowChoices } from "../logic/outbox";
 import { findThread } from "../logic/threads";
+import { scriptLabel } from "../logic/topics";
 import { pickedCount } from "../logic/triage";
 import { openTopic, setModal, triBack, triDismiss, triPick, triRun, triSend, triSkip } from "../store/actions";
 import { set, useStore } from "../store/store";
@@ -39,7 +40,7 @@ export function Triage() {
               {list.map((t) => (
                 <div className="rvr" key={t.id}>
                   <span>
-                    {topics.find((x) => x.id === t.topic_id)?.name}: {t.kind === "script" ? t.name : t.text}
+                    {topics.find((x) => x.id === t.topic_id)?.name}: {t.kind === "script" ? scriptLabel(t).name || t.text : t.text}
                   </span>
                   <span className="rva">{picks[t.id] ? pickText(picks[t.id]) : t.run ? "running" : "not answered"}</span>
                 </div>
@@ -88,7 +89,7 @@ export function Triage() {
             <span className="trx">
               {script ? (
                 <>
-                  <b>{t.name}</b> {t.what}
+                  <b>{scriptLabel(t).name}</b> {scriptLabel(t).what}
                 </>
               ) : (
                 t.text

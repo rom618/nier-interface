@@ -3,7 +3,7 @@ import type { Item } from "../api/types";
 import { ageStr, minutesSince } from "../logic/format";
 import { letterKeys } from "../logic/keys";
 import { pickText, rowChoices } from "../logic/outbox";
-import { sourceLabel } from "../logic/topics";
+import { scriptLabel, sourceLabel } from "../logic/topics";
 import { dismissItem, pickItem, runScript, toggleOpenItem, unpick } from "../store/actions";
 import { set, useStore } from "../store/store";
 import { Chev, LinkBtn } from "./Primitives";
@@ -43,7 +43,8 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
   const pick = picks[item.id];
   const open = openId === item.id;
   const script = item.kind === "script";
-  const plain = script ? `${item.name} ${item.what}` : item.text;
+  const label = scriptLabel(item);
+  const plain = script ? `${label.name} ${label.what}`.trim() : item.text;
   const cls = ["ri", item.blocking ? "blk" : "", pick ? "picked" : "", open ? "open" : "", item.id === newId ? "new" : "", railCur === item.id ? "kb" : ""]
     .filter(Boolean)
     .join(" ");
@@ -74,7 +75,7 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
             <span className="rtx" title={plain}>
               {script ? (
                 <>
-                  <b>{item.name}</b> {item.what}
+                  <b>{label.name}</b> {label.what}
                 </>
               ) : (
                 item.text

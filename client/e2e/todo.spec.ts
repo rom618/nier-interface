@@ -65,6 +65,22 @@ test.describe("topic list as the macro TODO list", () => {
     await expect(pop.locator('.ri[data-id="4"]')).toHaveCount(0);
   });
 
+  test("a script with no name or what shows its text, and still offers its command and Run as root", async ({ page }) => {
+    await start(page);
+    const res = await post(page, "/dev/item", {
+      topic_id: 1,
+      item: { kind: "script", text: "Give 32 folders back to dev", short: "give back", name: null, what: null, cmd: "/home/rom/pending/give-back.sh", sudo: true, blocking: false, choices: [] },
+    });
+    const { id } = (await res.json()) as { id: number };
+    await page.locator("#laterChip").click();
+    const row = page.locator(`#laterList .ri[data-id="${id}"]`);
+    await expect(row.locator(".rtx")).toHaveText("Give 32 folders back to dev");
+    await row.locator(".rr").click();
+    await expect(row.locator('[data-act="run"]')).toHaveText("Run, asks your password");
+    await row.getByText("view script").click();
+    await expect(row.locator(".fst")).toContainText("/home/rom/pending/give-back.sh");
+  });
+
   test("UC-todo-8: the later list has one heading per group, named Later like the rail", async ({ page }) => {
     await start(page);
     await expect(page.locator("#laterChip")).toHaveText(/^later \d+$/);

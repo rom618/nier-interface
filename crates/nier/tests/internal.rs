@@ -342,6 +342,11 @@ async fn buttons_create_items_and_are_validated() {
     let (_, list) = rig.env.call("GET", &format!("/api/items?blocking=true"), None).await;
     let script = list.as_array().unwrap().iter().find(|i| i["id"] == v["item_id"]).unwrap().clone();
     assert_eq!((script["kind"].as_str(), script["sudo"].as_bool(), script["cmd"].as_str()), (Some("script"), Some(true), Some("/tmp/x.sh")));
+    let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "run-script", "text": "Give 32 folders back to dev", "data": {"cmd": "/home/rom/pending/give-back.sh --all", "sudo": true}}))).await.unwrap();
+    assert_eq!(s, 200);
+    let (_, list) = rig.env.call("GET", "/api/items", None).await;
+    let bare = list.as_array().unwrap().iter().find(|i| i["id"] == v["item_id"]).unwrap().clone();
+    assert_eq!((bare["name"].as_str(), bare["what"].as_str(), bare["cmd"].as_str(), bare["sudo"].as_bool()), (Some("give-back.sh"), Some("Give 32 folders back to dev"), Some("/home/rom/pending/give-back.sh --all"), Some(true)), "a script without name and what is named from its command and described by its text");
     let (_, topics) = rig.env.call("GET", "/api/topics", None).await;
     assert_eq!(topics[0]["threads"][0]["live"], "blocked_on_you");
     let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "todo-for-you", "text": "renew the domain"}))).await.unwrap();
