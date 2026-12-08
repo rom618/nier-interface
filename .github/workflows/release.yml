@@ -1,0 +1,92 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          workspace=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          client=$(sed -n 's/^version = "\(.*\)"/\1/p' client/src-tauri/Cargo.toml | head -1)
+          tauri=$(jq -r .version client/src-tauri/tauri.conf.json)
+          npm=$(jq -r .version client/package.json)
+          for v in "$workspace" "$client" "$tauri" "$npm"; do
+            [ "$v" = "$tag" ] || { echo "tag v$tag but versions are: workspace $workspace, nier-client $client, tauri.conf $tauri, package.json $npm"; exit 1; }
+          done
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+
+  server:
+    needs: version
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+      - run: cargo build --release --locked -p nier
+      - run: |
+          mkdir dist
+          cp target/release/nier "dist/nier-${{ needs.version.outputs.version }}-linux-x86_64"
+          strip "dist/nier-${{ needs.version.outputs.version }}-linux-x86_64"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server
+          path: dist/
+          if-no-files-found: error
+
+  client:
+    needs: version
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          npm run tauri build -- --bundles appimage
+      - run: |
+          mkdir dist
+          cp client/src-tauri/target/release/bundle/appimage/Nier_${{ needs.version.outputs.version }}_amd64.AppImage \
+            "dist/nier-client-${{ needs.version.outputs.version }}-linux-x86_64.AppImage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: [version, server, client]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - working-directory: dist
+        run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "Nier $GITHUB_REF_NAME" \
+            --notes "Linux x86-64: the server (nier serve) and the desktop client (AppImage). SHA-256 of each file in SHA256SUMS and in each asset's digest."
