@@ -23,11 +23,20 @@ pub fn deny(message: &str) -> Value {
 }
 
 pub async fn run(stdin: &str, caller: &dyn InternalCaller) -> Value {
+    run_with(stdin, caller, std::time::Duration::from_secs(1), crate::services::pending::HOOK_RECONNECT).await
+}
+
+/// A Nier restart cuts the held request: ask again until Nier is back (it gives the same pending back), for at most `give_up`.
+pub async fn run_with(stdin: &str, caller: &dyn InternalCaller, every: std::time::Duration, give_up: std::time::Duration) -> Value {
     let Ok(payload) = serde_json::from_str::<Value>(stdin) else { return deny("Nier could not read this permission request; nobody can answer it.") };
-    match caller.call("POST", "/internal/permission", Some(payload)).await {
-        Err(_) => deny(UNREACHABLE),
-        Ok((200, answer)) => hook_output(&answer).unwrap_or_else(|| deny("Nier gave no decision for this permission; nobody can answer it.")),
-        Ok((status, _)) => deny(&format!("Nier refused this permission request ({status}); nobody can answer it.")),
+    let until = std::time::Instant::now() + give_up;
+    loop {
+        match caller.call("POST", "/internal/permission", Some(payload.clone())).await {
+            Err(_) if std::time::Instant::now() < until => tokio::time::sleep(every).await,
+            Err(_) => return deny(UNREACHABLE),
+            Ok((200, answer)) => return hook_output(&answer).unwrap_or_else(|| deny("Nier gave no decision for this permission; nobody can answer it.")),
+            Ok((status, _)) => return deny(&format!("Nier refused this permission request ({status}); nobody can answer it.")),
+        }
     }
 }
 

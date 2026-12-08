@@ -110,6 +110,10 @@ impl Waiters {
     fn take(&self, id: i64) -> Option<oneshot::Sender<Decision>> {
         self.map.lock().unwrap().remove(&id)
     }
+
+    pub fn holds(&self, id: i64) -> bool {
+        self.map.lock().unwrap().contains_key(&id)
+    }
 }
 
 pub async fn open(state: &AppState, thread_id: i64, worker_id: Option<i64>, kind: &str, payload: &Value) -> ServiceResult<i64> {
@@ -126,9 +130,65 @@ pub async fn list_open(state: &AppState) -> ServiceResult<Vec<PendingView>> {
 struct HoldGuard {
     state: AppState,
     id: i64,
-    thread_id: i64,
-    kind: &'static str,
     armed: bool,
+}
+
+/// How long a permission hook keeps trying to reach Nier again (a restart), and how long a restarted Nier waits for it before expiring what it held.
+pub const HOOK_RECONNECT: std::time::Duration = std::time::Duration::from_secs(120);
+pub const WHY_HOOK_GONE: &str = "the agent stopped waiting for it";
+pub const WHY_WORKER_DEAD: &str = "the agent's session ended";
+pub const WHY_NOT_ASKED_AGAIN: &str = "the agent did not ask again after Nier restarted";
+
+pub fn held_by_hook(row: &PendingRow) -> bool {
+    row.kind == "permission" || serde_json::from_str::<Value>(&row.payload_json).is_ok_and(|p| p.get("questions").is_some())
+}
+
+pub fn expired_notice(summary: &str, why: &str) -> String {
+    format!("Expired before you answered ({why}): {summary}. Ask the agent to run it again if it is still needed.")
+}
+
+async fn expire_one(state: &AppState, id: i64, why: &str) -> ServiceResult<()> {
+    let Some(row) = q::get(&state.pool, id).await? else { return Ok(()) };
+    expire(state, row, why).await
+}
+
+pub async fn expire(state: &AppState, row: PendingRow, why: &str) -> ServiceResult<()> {
+    if !q::answer(&state.pool, row.id, &json!({"expired": why}).to_string(), "nier", now_ms()).await? {
+        return Ok(());
+    }
+    state.pending_waiters.take(row.id);
+    let (id, thread_id, kind) = (row.id, row.thread_id, row.kind.clone());
+    state.bus.send(StreamMsg::Pending { pending_id: id, thread_id, kind, open: false });
+    crate::services::items::close_for_pending(state, id, "expired").await?;
+    let summary = PendingView::from(row).summary;
+    let notice = crate::services::conversation::Append { thread_id, kind: "notice", role: "system", body: json!({"text": expired_notice(&summary, why)}), internal: false, source_uuid: None, ts: None };
+    crate::services::conversation::append(state, notice).await?;
+    Ok(())
+}
+
+pub async fn expire_for_worker(state: &AppState, worker_id: i64) -> ServiceResult<()> {
+    for row in q::list_open(&state.pool).await?.into_iter().filter(|r| r.worker_id == Some(worker_id) && held_by_hook(r)) {
+        expire(state, row, WHY_WORKER_DEAD).await?;
+    }
+    Ok(())
+}
+
+pub async fn expire_unheld(state: &AppState) -> ServiceResult<usize> {
+    let stale: Vec<PendingRow> = q::list_open(&state.pool).await?.into_iter().filter(|r| held_by_hook(r) && !state.pending_waiters.holds(r.id)).collect();
+    let n = stale.len();
+    for row in stale {
+        expire(state, row, WHY_NOT_ASKED_AGAIN).await?;
+    }
+    Ok(n)
+}
+
+pub fn spawn_restart_expiry(state: AppState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        tokio::time::sleep(HOOK_RECONNECT).await;
+        if let Err(e) = expire_unheld(&state).await {
+            tracing::warn!(error = %e, "pending prompts no hook came back for were not expired");
+        }
+    })
 }
 
 impl Drop for HoldGuard {
@@ -136,12 +196,13 @@ impl Drop for HoldGuard {
         if !self.armed {
             return;
         }
-        let (state, id, thread_id, kind) = (self.state.clone(), self.id, self.thread_id, self.kind);
+        let (state, id) = (self.state.clone(), self.id);
         tokio::spawn(async move {
             state.pending_waiters.take(id);
-            let _ = q::mark_hook_lost(&state.pool, id).await;
             bugs::report(&state, BugKind::PermissionHookLost, None, &format!("permission hook of pending {id} ended without an answer")).await;
-            state.bus.send(StreamMsg::Pending { pending_id: id, thread_id, kind: kind.into(), open: true });
+            if let Err(e) = expire_one(&state, id, WHY_HOOK_GONE).await {
+                tracing::warn!(error = %e, pending_id = id, "a pending whose hook ended was not expired");
+            }
         });
     }
 }
@@ -165,11 +226,18 @@ pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i6
         Some(form) => ("question", form),
         None => ("permission", payload),
     };
-    let id = q::insert(&state.pool, worker_thread, Some(worker_id), kind, &stored.to_string(), now_ms()).await?;
+    let stored_json = stored.to_string();
+    let again = q::list_open(&state.pool).await?.into_iter().find(|r| r.worker_id == Some(worker_id) && r.kind == kind && r.payload_json == stored_json && !state.pending_waiters.holds(r.id));
+    let (id, fresh) = match again {
+        Some(row) => (row.id, false),
+        None => (q::insert(&state.pool, worker_thread, Some(worker_id), kind, &stored_json, now_ms()).await?, true),
+    };
     let rx = state.pending_waiters.add(id);
-    let mut guard = HoldGuard { state: state.clone(), id, thread_id: worker_thread, kind, armed: true };
-    state.bus.send(StreamMsg::Pending { pending_id: id, thread_id: worker_thread, kind: kind.into(), open: true });
-    crate::services::items::mirror_pending(state, worker_thread, id, kind, &stored).await?;
+    let mut guard = HoldGuard { state: state.clone(), id, armed: true };
+    if fresh {
+        state.bus.send(StreamMsg::Pending { pending_id: id, thread_id: worker_thread, kind: kind.into(), open: true });
+        crate::services::items::mirror_pending(state, worker_thread, id, kind, &stored).await?;
+    }
     let decision = rx.await;
     guard.armed = false;
     decision.map_err(|_| ServiceError::Internal("pending was dropped".into()))

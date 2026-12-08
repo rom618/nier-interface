@@ -55,8 +55,3 @@ pub async fn answer(pool: &Pool, id: i64, answer_json: &str, session: &str, now:
         .await?;
     Ok(r.rows_affected() == 1)
 }
-
-pub async fn mark_hook_lost(pool: &Pool, id: i64) -> Result<(), DbError> {
-    sqlx::query("UPDATE pending SET hook_lost = 1 WHERE id = ? AND answered IS NULL").bind(id).execute(pool).await?;
-    Ok(())
-}

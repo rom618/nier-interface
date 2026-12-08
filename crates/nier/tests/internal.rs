@@ -208,7 +208,7 @@ async fn permission_is_held_until_answered_allow_and_deny() {
 }
 
 #[tokio::test]
-async fn permission_hook_that_vanishes_is_reported_and_stays_visible() {
+async fn permission_hook_that_vanishes_is_reported_and_its_prompt_expires() {
     let rig = rig().await;
     let mut stream = tokio::net::UnixStream::connect(&rig.socket).await.unwrap();
     let body = json!({"tool_name": "Bash"}).to_string();
@@ -223,11 +223,16 @@ async fn permission_hook_that_vanishes_is_reported_and_stays_visible() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(rig.env.sink.count_of(BugKind::PermissionHookLost), 1);
-    let views = pending::list_open(&rig.env.state).await.unwrap();
-    assert_eq!(views.len(), 1);
-    assert!(views[0].needs_you);
-    let out = pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None, answers: None }, "sess").await.unwrap();
-    assert!(!out.delivered);
+    for _ in 0..200 {
+        if pending::list_open(&rig.env.state).await.unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(pending::list_open(&rig.env.state).await.unwrap().is_empty());
+    let events = rig.env.wait_events(rig.thread, 1).await;
+    assert!(events.iter().any(|e| e["kind"] == "notice" && e["body"]["text"] == pending::expired_notice("Run Bash: ", pending::WHY_HOOK_GONE).as_str()), "{events:?}");
+    assert!(matches!(pending::answer(&rig.env.state, id, AnswerIn { allow: Some(true), choice: None, text: None, answers: None }, "sess").await, Err(nier::error::ServiceError::Conflict(_))));
 }
 
 #[tokio::test]
@@ -294,9 +299,9 @@ async fn hook_command_prints_decision_after_answer_and_a_deny_when_unreachable()
     let out = run.await.unwrap();
     assert_eq!(out["hookSpecificOutput"]["decision"]["behavior"], "allow");
     let dead = SocketCaller { socket: rig.env.dir.path().join("none.sock"), token: "t".into() };
-    let down = hook::run("{}", &dead).await;
+    let down = hook::run_with("{}", &dead, Duration::from_millis(10), Duration::from_millis(50)).await;
     assert_eq!(down["hookSpecificOutput"]["decision"], json!({"behavior": "deny", "message": "Nier is not reachable; nobody can answer this permission."}));
-    assert_eq!(hook::run("not json", &dead).await["hookSpecificOutput"]["decision"]["behavior"], "deny");
+    assert_eq!(hook::run_with("not json", &dead, Duration::from_millis(10), Duration::from_millis(50)).await["hookSpecificOutput"]["decision"]["behavior"], "deny");
     let stranger = caller(&rig, "tok-nobody");
     let refused = hook::run("{}", &stranger).await;
     assert_eq!(refused["hookSpecificOutput"]["decision"]["behavior"], "deny");

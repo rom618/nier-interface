@@ -238,6 +238,7 @@ async fn tail_for(state: &AppState, thread_id: i64, after_seq: Option<i64>) -> S
 
 async fn set_dead(state: &AppState, worker_id: i64) -> ServiceResult<()> {
     q::set_state(&state.pool, worker_id, "dead").await?;
+    crate::services::pending::expire_for_worker(state, worker_id).await?;
     crate::services::agent_keys::revoke_for_worker(&state.pool, worker_id).await
 }
 
