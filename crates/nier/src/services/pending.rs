@@ -265,16 +265,42 @@ pub fn form_answers_text(a: &AnswerIn) -> String {
     }
 }
 
-pub fn format_question_answer(payload: &Value, a: &AnswerIn) -> String {
-    let question = payload.get("text").and_then(Value::as_str).unwrap_or("");
+pub fn choice_label(choices: &[Choice], id: &str) -> String {
+    choices.iter().find(|c| c.id == id).map(|c| c.label.clone()).unwrap_or_else(|| id.to_string())
+}
+
+pub fn question_answer_text(id: i64, payload: &Value, a: &AnswerIn) -> String {
+    let choices = normalize_choices(Some(payload));
     let mut parts = Vec::new();
     if let Some(c) = &a.choice {
-        parts.push(c.clone());
+        parts.push(choice_label(&choices, c));
     }
     if let Some(t) = &a.text {
         parts.push(t.clone());
     }
-    format!("Answer to your question \"{question}\": {}", parts.join(" / "))
+    format!("Answer to question #{id}: {}", parts.join(" / "))
+}
+
+pub fn question_context(id: i64, payload: &Value) -> String {
+    format!("Question #{id} was: \"{}\"", payload.get("text").and_then(Value::as_str).unwrap_or(""))
+}
+
+fn form_questions(payload: &Value) -> Vec<&str> {
+    let list = payload.get("questions").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    list.iter().map(|q| q.get("question").and_then(Value::as_str).unwrap_or("")).collect()
+}
+
+pub fn form_answers_paste(id: i64, payload: &Value, a: &AnswerIn) -> (Option<String>, String) {
+    let questions = form_questions(payload);
+    let numbered: Vec<String> = questions.iter().enumerate().map(|(i, q)| format!("{}. {q}", i + 1)).collect();
+    let context = format!("Question #{id} was a form:\n{}", numbered.join("\n"));
+    match &a.answers {
+        Some(m) if !m.is_empty() => {
+            let given: Vec<String> = questions.iter().enumerate().filter_map(|(i, q)| m.get(*q).map(|v| format!("{}: {v}", i + 1))).collect();
+            (Some(format!("Answers to question #{id}: {}", given.join("; "))), context)
+        }
+        _ => (None, format!("{context}\nThe person did not pick answers: {}", a.text.as_deref().unwrap_or("declined"))),
+    }
 }
 
 pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> ServiceResult<AnswerOut> {
@@ -319,11 +345,17 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
         },
         "question" if is_form => match state.pending_waiters.take(id) {
             Some(tx) => tx.send(form_decision(&payload, &a)).is_ok(),
-            None => workers::send_message(state, row.thread_id, &format!("Answers to your earlier questions: {}", form_answers_text(&a))).await.is_ok(),
+            None => {
+                let (paste, context) = form_answers_paste(id, &payload, &a);
+                match paste {
+                    Some(text) => workers::send_with_context(state, row.thread_id, &text, &context).await.is_ok(),
+                    None => workers::send_from_app(state, row.thread_id, &context).await.is_ok(),
+                }
+            }
         },
         _ => {
-            let text = format_question_answer(&payload, &a);
-            workers::send_message(state, row.thread_id, &text).await.is_ok()
+            let text = question_answer_text(id, &payload, &a);
+            workers::send_with_context(state, row.thread_id, &text, &question_context(id, &payload)).await.is_ok()
         }
     };
     let line = match (row.kind.as_str(), permission_allow) {
@@ -436,10 +468,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn question_answer_text() {
-        let p = json!({"text": "Which db?"});
+    fn the_persons_question_answer_holds_only_their_choice_and_words() {
+        let p = json!({"text": "Which db?", "choices": [{"id": "sqlite", "label": "SQLite"}]});
         let a = AnswerIn { allow: None, choice: Some("sqlite".into()), text: Some("because".into()), answers: None };
-        assert_eq!(format_question_answer(&p, &a), "Answer to your question \"Which db?\": sqlite / because");
+        assert_eq!(question_answer_text(12, &p, &a), "Answer to question #12: SQLite / because");
+        assert_eq!(question_context(12, &p), "Question #12 was: \"Which db?\"");
+    }
+
+    #[test]
+    fn a_closed_forms_answers_are_numbered_and_its_questions_stay_in_the_context() {
+        let p = json!({"questions": [{"question": "Pick a color?"}, {"question": "Fruits?"}]});
+        let answers: BTreeMap<String, String> = [("Pick a color?".to_string(), "Blue".to_string()), ("Fruits?".to_string(), "Apple, Pear".to_string())].into();
+        let (paste, context) = form_answers_paste(7, &p, &AnswerIn { answers: Some(answers), ..Default::default() });
+        assert_eq!(paste.as_deref(), Some("Answers to question #7: 1: Blue; 2: Apple, Pear"));
+        assert_eq!(context, "Question #7 was a form:\n1. Pick a color?\n2. Fruits?");
+        let (paste, context) = form_answers_paste(7, &p, &AnswerIn { text: Some("let's talk".into()), ..Default::default() });
+        assert_eq!(paste, None);
+        assert!(context.ends_with("The person did not pick answers: let's talk"));
     }
 
     #[test]

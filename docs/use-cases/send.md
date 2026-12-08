@@ -13,7 +13,9 @@ worker start never makes the interface feel stuck.
   on its own (bootstrap, handoff request, script results, Chat route, sort prompt) starts with
   `<nier-app>Sent by the Nier app, not typed by the person.</nier-app>`, so neither the agent nor the
   company permission judge takes it for my words.
-- UC-send-5 (unit, live) My clicks in Nier are my words: an answer to a question, a form, a comment
-  on Allow, Done or a choice on an item reach the agent unlabelled and written as my answer, so the
-  company permission judge accepts the agent citing them as my agreement; script results Nier
-  reports follow them with the label.
+- UC-send-5 (unit, live) My clicks in Nier are my words, and only mine: an answer to a question, a form,
+  a comment on Allow, Done or a choice on an item reach the agent unlabelled and contain only the option
+  label I clicked or the text I typed, with a number (`question #N`, `item #N`) for what it answers. The
+  agent's own question or item text follows in a `<nier-app>` labelled block, so the company permission
+  judge accepts the agent citing my choice as my agreement and never accepts agent words as mine; script
+  results Nier reports follow with the label.

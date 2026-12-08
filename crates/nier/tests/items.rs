@@ -47,10 +47,10 @@ async fn select_undo_and_outbox_then_delivered_with_next_message() {
     let kinds: Vec<_> = events.iter().map(|e| e["kind"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["results", "user_text", "assistant_text"]);
     assert_eq!(events[1]["body"]["text"], "go on");
-    assert_eq!(events[0]["body"]["text"], "My answers in Nier:\n- Answer to \"Which db?\": pg");
+    assert_eq!(events[0]["body"]["text"], format!("My answers in Nier:\n- Item #{id}: Postgres\n\nThe items the answers above refer to:\n- Item #{id} (decision): \"Which db?\"."));
     assert_eq!(events[0]["body"]["items"][0]["line"], "Which db?: pg");
     let sent = env.engine.sent("nier-1");
-    assert_eq!(sent[1], "go on\n\nMy answers in Nier:\n- Answer to \"Which db?\": pg");
+    assert_eq!(sent[1], format!("go on\n\nMy answers in Nier:\n- Item #{id}: Postgres\n\n{}", nier::engine::from_app(&format!("The items the answers above refer to:\n- Item #{id} (decision): \"Which db?\"."))));
     let (_, list) = env.call("GET", &format!("/api/items?topic={topic}&all=true"), None).await;
     assert_eq!(list[0]["state"], "closed");
     let (s, _) = env.call("POST", &format!("/api/items/{id}/undo"), None).await;
@@ -68,7 +68,7 @@ async fn send_now_delivers_the_outbox_alone_and_the_echo_is_not_duplicated() {
     assert_eq!(events[0]["kind"], "results");
     assert_eq!(events[1]["kind"], "assistant_text");
     assert_eq!(events.len(), 2);
-    assert_eq!(env.engine.sent("nier-1").last().unwrap(), "My answers in Nier:\n- Answer to \"Which db?\": sqlite");
+    assert_eq!(env.engine.sent("nier-1").last().unwrap(), &format!("My answers in Nier:\n- Item #{id}: SQLite\n\n{}", nier::engine::from_app(&format!("The items the answers above refer to:\n- Item #{id} (decision): \"Which db?\"."))));
     let (_, v) = env.call("POST", &format!("/api/topics/{topic}/items/send"), None).await;
     assert_eq!(v["sent"], 0);
 }
@@ -108,11 +108,47 @@ async fn pending_items_are_mirrored_and_answerable_as_items() {
     assert_eq!(v["state"], "closed");
     let (_, open) = env.call("GET", "/api/pending", None).await;
     assert!(open.as_array().unwrap().is_empty());
-    let _ = pid;
     let (s, _) = env.call("POST", &format!("/api/items/{id}/dismiss"), None).await;
     assert_eq!(s, 409);
     let sent = env.wait_sent("nier-1", 2).await;
-    assert_eq!(sent.last().unwrap(), "Answer to your question \"Ship it?\": y", "the person's answer is pasted as their own words");
+    assert_eq!(sent.last().unwrap(), &format!("Answer to question #{pid}: Yes\n\n{}", nier::engine::from_app(&format!("Question #{pid} was: \"Ship it?\""))), "only the person's choice is typed as their words; the question text is in the labelled part");
+    let shown = env.events(thread).await.into_iter().find(|e| e["kind"] == "user_text").unwrap();
+    assert_eq!(shown["body"]["text"], format!("Answer to question #{pid}: Yes"), "the visible message is the person's part only");
+}
+
+#[tokio::test]
+async fn a_form_answered_after_its_hook_closed_is_pasted_as_numbers_and_choices_only() {
+    let (env, topic, thread) = setup().await;
+    let form = nier::services::pending::ask_form(&json!({"tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Pick a color?", "header": "Color", "options": [{"label": "Red"}, {"label": "Blue"}]}, {"question": "Pick a shape?", "header": "Shape", "options": [{"label": "Circle"}, {"label": "Square"}]}]}})).unwrap();
+    let pid = nier::services::pending::open(&env.state, thread, None, "question", &form).await.unwrap();
+    let (_, list) = env.call("GET", &format!("/api/items?topic={topic}"), None).await;
+    let id = list[0]["id"].as_i64().unwrap();
+    let (s, _) = env.call("POST", &format!("/api/items/{id}/answer"), Some(json!({"answers": {"Pick a shape?": "Square", "Pick a color?": "Blue"}}))).await;
+    assert_eq!(s, 200);
+    let sent = env.wait_sent("nier-1", 2).await;
+    let context = nier::engine::from_app(&format!("Question #{pid} was a form:\n1. Pick a color?\n2. Pick a shape?"));
+    assert_eq!(sent.last().unwrap(), &format!("Answers to question #{pid}: 1: Blue; 2: Square\n\n{context}"));
+}
+
+#[tokio::test]
+async fn retrying_a_failed_answer_does_not_take_the_outbox() {
+    let (env, topic, thread) = setup().await;
+    let v = json!({"verb": "question", "text": "Ship it?", "choices": [{"id": "y", "label": "Yes"}], "allow_other": false});
+    nier::services::pending::open(&env.state, thread, None, "question", &v).await.unwrap();
+    let (_, list) = env.call("GET", &format!("/api/items?topic={topic}"), None).await;
+    let id = list[0]["id"].as_i64().unwrap();
+    env.engine.set_block_start(true);
+    env.call("POST", &format!("/api/items/{id}/answer"), Some(json!({"choice": "y"}))).await;
+    let sent_id = env.events(thread).await.iter().find(|e| e["kind"] == "user_text").unwrap()["id"].as_i64().unwrap();
+    env.wait_delivery(thread, sent_id, "failed").await;
+    let later = decision(&env, topic, thread, false, true).await;
+    env.call("POST", &format!("/api/items/{later}/answer"), Some(json!({"choice": "pg"}))).await;
+    env.engine.set_block_start(false);
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/messages/{sent_id}/retry"), None).await;
+    assert_eq!(s, 200);
+    env.wait_delivery(thread, sent_id, "delivered").await;
+    let (_, outbox) = env.call("GET", &format!("/api/topics/{topic}/outbox"), None).await;
+    assert_eq!(outbox.as_array().unwrap().len(), 1, "the choice made after the answer still waits");
 }
 
 #[tokio::test]
@@ -127,7 +163,7 @@ async fn a_message_nier_composes_never_carries_the_persons_choices() {
     assert_eq!(outbox.as_array().unwrap().len(), 1, "the choice waits for the person's next message or Send now");
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "go on"}))).await;
     let sent = env.wait_sent("nier-1", 3).await;
-    assert_eq!(sent[2], "go on\n\nMy answers in Nier:\n- Answer to \"Which db?\": pg");
+    assert!(sent[2].starts_with(&format!("go on\n\nMy answers in Nier:\n- Item #{id}: Postgres\n\n{}", nier::engine::APP_LABEL)), "{}", sent[2]);
 }
 
 #[tokio::test]

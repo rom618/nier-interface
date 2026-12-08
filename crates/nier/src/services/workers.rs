@@ -717,7 +717,7 @@ pub enum Origin {
     App,
 }
 
-pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin: Origin) -> ServiceResult<Accepted> {
+pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin: Origin, context: Option<&str>) -> ServiceResult<Accepted> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     match thread.state.as_str() {
         "done" => return Err(ServiceError::Conflict("thread is done".into())),
@@ -741,6 +741,10 @@ pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin
         Some((block, rows)) => (format!("{own}\n\n{}", crate::services::items::results_sent(rows)), Some(crate::services::items::results_event(thread_id, block, rows, None))),
         None => (own, None),
     };
+    let sent = match context {
+        Some(c) => format!("{sent}\n\n{}", crate::engine::from_app(c)),
+        None => sent,
+    };
     let sent_text = (sent != text).then_some(sent);
     if let Some(results) = results
         && let Err(e) = conversation::append(state, results).await
@@ -748,7 +752,7 @@ pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin
         release(&outbox);
         return Err(e);
     }
-    let event = match crate::services::delivery::append_message(state, thread_id, text, sent_text.as_deref()).await {
+    let event = match crate::services::delivery::append_message(state, thread_id, text, sent_text.as_deref(), outbox.is_some()).await {
         Ok(e) => e,
         Err(e) => {
             release(&outbox);
@@ -759,16 +763,20 @@ pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin
 }
 
 pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<EventView> {
-    send_as(state, thread_id, text, Origin::Person).await
+    send_as(state, thread_id, text, Origin::Person, None).await
+}
+
+pub async fn send_with_context(state: &AppState, thread_id: i64, text: &str, context: &str) -> ServiceResult<EventView> {
+    send_as(state, thread_id, text, Origin::Person, Some(context)).await
 }
 
 pub async fn send_from_app(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<EventView> {
-    send_as(state, thread_id, text, Origin::App).await
+    send_as(state, thread_id, text, Origin::App, None).await
 }
 
-async fn send_as(state: &AppState, thread_id: i64, text: &str, origin: Origin) -> ServiceResult<EventView> {
+async fn send_as(state: &AppState, thread_id: i64, text: &str, origin: Origin, context: Option<&str>) -> ServiceResult<EventView> {
     validate_message(text)?;
-    let accepted = accept_message(state, thread_id, text, origin).await?;
+    let accepted = accept_message(state, thread_id, text, origin, context).await?;
     crate::services::delivery::enqueue(state, thread_id, crate::services::delivery::Job::Message { event_id: accepted.event.id, text: accepted.sent_text, outbox: accepted.outbox });
     Ok(accepted.event)
 }

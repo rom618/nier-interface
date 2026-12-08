@@ -484,22 +484,36 @@ pub fn result_line(r: &ItemRow) -> String {
 }
 
 fn person_line(r: &ItemRow) -> Option<String> {
-    let note = r.note.as_deref().map(|n| format!(" (note: {n})")).unwrap_or_default();
-    Some(match (r.kind.as_str(), r.choice.as_deref()) {
+    let choices: Vec<Choice> = r.choices_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+    let note = r.note.as_deref().filter(|n| !n.is_empty() && r.choice.as_deref() != Some("not run"));
+    let said = match (r.kind.as_str(), r.choice.as_deref()) {
         ("script", Some("ran" | "failed")) => return None,
-        ("script", Some("not run")) => format!("Not now, and do not run it yourself: {}", r.short),
-        (_, Some("done")) => format!("Done: {}{note}", r.short),
-        (_, Some(c)) => format!("Answer to \"{}\": {c}{note}", r.short),
-        (_, None) => format!("Note on \"{}\": {}", r.short, r.note.as_deref().unwrap_or_default()),
-    })
+        ("script", Some("not run")) => "Not now".to_string(),
+        (_, Some("done")) => "Done".to_string(),
+        (_, Some(c)) => pending::choice_label(&choices, c),
+        (_, None) => String::new(),
+    };
+    let tail = match (said.is_empty(), note) {
+        (_, None) => said,
+        (true, Some(n)) => n.to_string(),
+        (false, Some(n)) => format!("{said} (note: {n})"),
+    };
+    Some(format!("Item #{}: {tail}", r.id))
 }
 
-/// The person's own choices, written as their answer, and what Nier itself reports (script runs).
+fn context_line(r: &ItemRow) -> String {
+    let rule = if r.kind == "script" && r.choice.as_deref() == Some("not run") { " Not run now: do not run it yourself." } else { "" };
+    format!("Item #{} ({}): \"{}\".{rule}", r.id, r.kind, r.short)
+}
+
+/// The person's own choices, written as their answer, and what Nier itself says (script runs, what the item numbers are).
 pub fn results_parts(rows: &[ItemRow]) -> (Option<String>, Option<String>) {
     let mine: Vec<String> = rows.iter().filter_map(person_line).collect();
-    let app: Vec<String> = rows.iter().filter(|r| person_line(r).is_none()).map(result_line).collect();
+    let ran: Vec<String> = rows.iter().filter(|r| person_line(r).is_none()).map(result_line).collect();
+    let refs: Vec<String> = rows.iter().filter(|r| person_line(r).is_some()).map(context_line).collect();
     let list = |head: &str, lines: Vec<String>| (!lines.is_empty()).then(|| format!("{head}\n- {}", lines.join("\n- ")));
-    (list("My answers in Nier:", mine), list("Scripts the user ran from Nier:", app))
+    let app: Vec<String> = [list("Scripts the user ran from Nier:", ran), list("The items the answers above refer to:", refs)].into_iter().flatten().collect();
+    (list("My answers in Nier:", mine), (!app.is_empty()).then(|| app.join("\n\n")))
 }
 
 pub fn results_block(rows: &[ItemRow]) -> String {

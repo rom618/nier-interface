@@ -157,7 +157,7 @@ pub async fn flush(state: &AppState, thread_id: i64) {
     }
     crate::services::held::publish(state, thread_id).await;
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
-    match crate::services::workers::accept_message(state, thread_id, &text, crate::services::workers::Origin::Person).await {
+    match crate::services::workers::accept_message(state, thread_id, &text, crate::services::workers::Origin::Person, None).await {
         Ok(accepted) => {
             let event_id = accepted.event.id;
             deliver_message(state, thread_id, event_id, &accepted.sent_text, accepted.outbox).await;
@@ -178,10 +178,13 @@ pub async fn publish(state: &AppState, thread_id: i64, event_id: i64, delivery: 
     state.bus.send(StreamMsg::Delivery { thread_id, event_id, state: delivery.to_string(), error: error.map(str::to_string) });
 }
 
-pub async fn append_message(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>) -> ServiceResult<EventView> {
+pub async fn append_message(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool) -> ServiceResult<EventView> {
     let mut body = json!({"text": text, "delivery": "queued"});
     if let Some(full) = sent_text {
         body["sent_text"] = Value::String(full.to_string());
+    }
+    if carries_outbox {
+        body["outbox"] = Value::Bool(true);
     }
     let event = crate::services::conversation::append(state, Append { thread_id, kind: "user_text", role: "user", body, internal: false, source_uuid: None, ts: None }).await;
     match event {
@@ -208,12 +211,11 @@ pub async fn retry(state: &AppState, thread_id: i64, event_id: i64) -> ServiceRe
     let body: Value = serde_json::from_str(&row.body_json).unwrap_or(Value::Null);
     let text = body.get("text").and_then(Value::as_str).unwrap_or("").to_string();
     let sent_text = body.get("sent_text").and_then(Value::as_str).map(str::to_string);
-    let outbox = match &sent_text {
-        Some(sent) if !sent.starts_with(crate::engine::APP_LABEL) => {
-            let thread = crate::db::topics::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-            crate::services::items::take_outbox_block(state, thread.topic_id).await?.map(|(_, rows)| rows)
-        }
-        _ => None,
+    let outbox = if body.get("outbox").and_then(Value::as_bool) == Some(true) {
+        let thread = crate::db::topics::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+        crate::services::items::take_outbox_block(state, thread.topic_id).await?.map(|(_, rows)| rows)
+    } else {
+        None
     };
     publish(state, thread_id, event_id, "queued", None).await;
     enqueue(state, thread_id, Job::Message { event_id, text: sent_text.unwrap_or(text), outbox });
