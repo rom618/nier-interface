@@ -130,6 +130,10 @@ pub fn paste_buffer(buffer: &str, name: &str) -> Vec<String> {
     vec!["paste-buffer".into(), "-p".into(), "-d".into(), "-b".into(), buffer.into(), "-t".into(), exact(name)]
 }
 
+pub fn type_literal(name: &str, text: &str) -> Vec<String> {
+    vec!["send-keys".into(), "-t".into(), exact(name), "-l".into(), "--".into(), text.into()]
+}
+
 pub fn press(name: &str, key: &str) -> Vec<String> {
     vec!["send-keys".into(), "-t".into(), exact(name), key.into()]
 }
@@ -181,5 +185,10 @@ mod tests {
     fn paste_is_bracketed_and_targets_exact_session() {
         assert_eq!(paste_buffer("b", "nier-1"), ["paste-buffer", "-p", "-d", "-b", "b", "-t", "=nier-1:"]);
         assert_eq!(press("nier-1", "Enter"), ["send-keys", "-t", "=nier-1:", "Enter"]);
+    }
+
+    #[test]
+    fn typed_text_is_literal_even_when_it_starts_with_a_dash() {
+        assert_eq!(type_literal("nier-1", "- item"), ["send-keys", "-t", "=nier-1:", "-l", "--", "- item"]);
     }
 }

@@ -23,6 +23,9 @@ pub const INTERNAL_MARKER: &str = "[nier-internal]";
 // Starts with "<" on purpose: garde-fou does not count a message starting with "<" as words the person typed.
 pub const APP_LABEL: &str = "<nier-app>Sent by the Nier app, not typed by the person.</nier-app>";
 
+/// Claude Code turns a pasted tab into four spaces and drops a typed one, so Nier types a tab as four spaces and an echo is compared with tabs read so.
+pub const TAB: &str = "    ";
+
 pub fn from_app(text: &str) -> String {
     format!("{APP_LABEL}\n{text}")
 }

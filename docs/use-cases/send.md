@@ -19,3 +19,7 @@ worker start never makes the interface feel stuck.
   agent's own question or item text follows in a `<nier-app>` labelled block, so the company permission
   judge accepts the agent citing my choice as my agreement and never accepts agent words as mine; script
   results Nier reports follow with the label.
+- UC-send-6 (unit, live) My multi-line or long message reaches a Claude Code agent as the plain text I
+  typed, not as a `<pasted_content>` block that the company judge does not read as my words: Nier types
+  it line by line (Ctrl+J between lines, Enter once at the end) and pastes only its own labelled text and
+  short single lines. The echo still matches it, so it shows once.

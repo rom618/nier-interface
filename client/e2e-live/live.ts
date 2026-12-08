@@ -136,6 +136,16 @@ export function textOf(l: any): string {
   return "";
 }
 
+/** What reached the agent as typed input, in order: plain user messages and messages queued while it worked. */
+export function humanMessages(lines: any[]): string[] {
+  return lines.flatMap((l) => {
+    if (l.type === "user" && !l.isMeta && textOf(l)) return [textOf(l)];
+    const a = l.type === "attachment" ? l.attachment : null;
+    if (a?.type === "queued_command" && (a.origin?.kind ?? "human") === "human") return [typeof a.prompt === "string" ? a.prompt : textOf({ message: { content: a.prompt } })];
+    return [];
+  });
+}
+
 export function arrivalIdxs(lines: any[], word: string): number[] {
   const out: number[] = [];
   lines.forEach((l, i) => {

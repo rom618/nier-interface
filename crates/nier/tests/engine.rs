@@ -80,7 +80,8 @@ async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
     let tmux = Arc::new(FakeTmux::default());
     let cfg = config(dir.path());
     let engine = ClaudeCodeEngine::new(tmux.clone(), cfg.clone());
-    let s = spec(dir.path(), Some("[nier-internal] boot\nline two"));
+    let boot = nier::engine::from_app("[nier-internal] boot\nline two");
+    let s = spec(dir.path(), Some(&boot));
     let project = nier::engine::claude_code::transcript::project_dir(&cfg.projects_dir, &s.cwd);
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("old.jsonl"), "{\"type\":\"user\",\"uuid\":\"old\",\"message\":{\"content\":\"old\"}}\n").unwrap();
@@ -128,7 +129,7 @@ async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
     assert!(mcp.contains("\"mcp\""));
 
     assert_eq!(calls[1].args[0], "load-buffer");
-    assert_eq!(calls[1].stdin.as_deref(), Some("[nier-internal] boot\nline two"));
+    assert_eq!(calls[1].stdin.as_deref(), Some(boot.as_str()));
     assert_eq!(calls[2].args[0], "paste-buffer");
     assert!(calls[2].args.contains(&"-p".to_string()));
     assert_eq!(calls[3].args, ["send-keys", "-t", "=nier-7:", "Enter"]);
@@ -149,6 +150,26 @@ async fn send_only_pastes_then_enter_and_interrupt_is_escape() {
     assert_eq!(keys[0][3], "Enter");
     assert_eq!(keys[1][3], "Escape");
     assert!(tmux.calls().iter().all(|c| c.args[0] != "send-keys" || c.args[3] == "Enter" || c.args[3] == "Escape"));
+}
+
+#[tokio::test]
+async fn the_persons_multiline_text_is_typed_with_ctrl_j_and_nier_text_is_pasted() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
+    let sp = spec(dir.path(), None);
+    transcript_soon(dir.path(), &sp, &tmux);
+    let handle = engine.start(sp).await.unwrap();
+    let before = tmux.calls().len();
+    engine.send(&handle, &nier::engine::from_app("Question #3 was: \"Delete it?\"")).await.unwrap();
+    engine.send(&handle, "- yes\n\tthe old one too").await.unwrap();
+    let calls: Vec<Vec<String>> = tmux.calls()[before..].iter().map(|c| c.args.clone()).collect();
+    let target = calls[1][calls[1].len() - 1].clone();
+    let keys = |k: &[&str]| -> Vec<String> { ["send-keys", "-t", target.as_str()].iter().chain(k).map(|s| s.to_string()).collect() };
+    assert_eq!(calls[0][0], "load-buffer", "Nier's labelled text is pasted");
+    assert_eq!(calls[1][0], "paste-buffer");
+    assert_eq!(calls[2], keys(&["Enter"]));
+    assert_eq!(calls[3..], [keys(&["-l", "--", "- yes"]), keys(&["C-j"]), keys(&["-l", "--", "    the old one too"]), keys(&["Enter"])], "the person's lines are typed, joined by Ctrl+J, then submitted once");
 }
 
 #[tokio::test]

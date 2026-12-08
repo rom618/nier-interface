@@ -118,12 +118,12 @@ pub async fn append(state: &AppState, a: Append) -> ServiceResult<Option<EventVi
 
 pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str) -> ServiceResult<Option<i64>> {
     let (text, _) = redact::redact("user_text", text.trim(), &redact::live_paths(state));
-    let text = text.trim();
-    if let Some(id) = q::claim_unconfirmed_user_text(&state.pool, thread_id, text, uuid).await? {
+    let text = text.trim().replace('\t', crate::engine::TAB);
+    if let Some(id) = q::claim_unconfirmed_user_text(&state.pool, thread_id, &text, uuid).await? {
         return Ok(Some(id));
     }
     let candidates = q::unclaimed_user_texts(&state.pool, thread_id, MERGED_ECHO_CANDIDATES).await?;
-    match merged_run(&candidates, text) {
+    match merged_run(&candidates, &text) {
         Some(ids) => Ok(q::claim_run(&state.pool, &ids, uuid).await?),
         None => Ok(None),
     }

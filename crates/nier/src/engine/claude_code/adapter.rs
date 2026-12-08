@@ -185,6 +185,31 @@ pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, m
     command
 }
 
+/// Claude Code collapses a paste of more than three lines or 800 characters and keeps it as a `<pasted_content>` block (docs, terminal-config "Paste large content").
+pub const PASTE_COLLAPSE_CHARS: usize = 800;
+pub const TYPE_CHUNK_CHARS: usize = 200;
+
+/// The person's own text that a paste would store as a `<pasted_content>` block is typed instead, so it lands as the plain words they typed; Nier's labelled text and a short line are pasted.
+pub fn typed(text: &str) -> bool {
+    !text.starts_with(crate::engine::APP_LABEL) && (text.contains(['\n', '\r']) || text.chars().count() > PASTE_COLLAPSE_CHARS)
+}
+
+/// The tmux calls that type `text`: each line literally in chunks, lines joined by Ctrl+J, Claude Code's newline that does not submit.
+pub fn keystrokes(name: &str, text: &str) -> Vec<Vec<String>> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', crate::engine::TAB);
+    let mut calls = Vec::new();
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            calls.push(tmux::press(name, "C-j"));
+        }
+        let chars: Vec<char> = line.chars().collect();
+        for chunk in chars.chunks(TYPE_CHUNK_CHARS) {
+            calls.push(tmux::type_literal(name, &chunk.iter().collect::<String>()));
+        }
+    }
+    calls
+}
+
 pub(crate) fn no_line_continuation(text: &str) -> std::borrow::Cow<'_, str> {
     if text.trim_end_matches([' ', '\t']).ends_with('\\') { std::borrow::Cow::Owned(format!("{} ", text.trim_end_matches([' ', '\t']))) } else { std::borrow::Cow::Borrowed(text) }
 }
@@ -293,16 +318,24 @@ impl ClaudeCodeEngine {
         self.tmux.run(args, stdin).await.map_err(|e| EngineError::Failed(format!("tmux: {e}")))
     }
 
-    async fn paste(&self, name: &str, text: &str) -> EngineResult<()> {
-        let buffer = format!("{name}-in");
+    async fn enter_text(&self, name: &str, text: &str) -> EngineResult<()> {
         let text = no_line_continuation(text);
-        let loaded = self.tmux(tmux::load_buffer(&buffer), Some(text.as_bytes().to_vec())).await?;
-        if !loaded.success {
-            return Err(EngineError::Failed("tmux load-buffer failed".into()));
-        }
-        let pasted = self.tmux(tmux::paste_buffer(&buffer, name), None).await?;
-        if !pasted.success {
-            return Err(EngineError::Failed("tmux paste-buffer failed".into()));
+        if typed(&text) {
+            for call in keystrokes(name, &text) {
+                if !self.tmux(call, None).await?.success {
+                    return Err(EngineError::Failed("tmux send-keys failed".into()));
+                }
+            }
+        } else {
+            let buffer = format!("{name}-in");
+            let loaded = self.tmux(tmux::load_buffer(&buffer), Some(text.as_bytes().to_vec())).await?;
+            if !loaded.success {
+                return Err(EngineError::Failed("tmux load-buffer failed".into()));
+            }
+            let pasted = self.tmux(tmux::paste_buffer(&buffer, name), None).await?;
+            if !pasted.success {
+                return Err(EngineError::Failed("tmux paste-buffer failed".into()));
+            }
         }
         tokio::time::sleep(self.cfg.paste_delay).await;
         self.tmux(tmux::press(name, "Enter"), None).await?;
@@ -381,7 +414,7 @@ impl Engine for ClaudeCodeEngine {
         let transcript = dir.join(format!("{session}.jsonl"));
         self.spawn_tail(&rt, transcript.clone(), 0);
         if let Some(text) = &spec.bootstrap {
-            if let Err(e) = self.paste(&spec.name, text).await {
+            if let Err(e) = self.enter_text(&spec.name, text).await {
                 let _ = self.stop(&handle).await;
                 return Err(e);
             }
@@ -408,7 +441,7 @@ impl Engine for ClaudeCodeEngine {
 
     async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()> {
         self.rt(handle)?;
-        self.paste(&handle.name, text).await
+        self.enter_text(&handle.name, text).await
     }
 
     async fn events(&self, handle: &WorkerHandle) -> EngineResult<mpsc::Receiver<EngineEvent>> {
@@ -448,7 +481,7 @@ impl Engine for ClaudeCodeEngine {
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {
         let throwaway = self.rt(handle).is_ok_and(|rt| rt.discard.is_some());
         if !throwaway && self.alive(handle).await {
-            let _ = self.paste(&handle.name, "/exit").await;
+            let _ = self.enter_text(&handle.name, "/exit").await;
             let started = std::time::Instant::now();
             while started.elapsed() < self.cfg.stop_grace && self.alive(handle).await {
                 tokio::time::sleep(Duration::from_millis(200)).await;
@@ -481,6 +514,26 @@ impl Engine for ClaudeCodeEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_persons_text_that_a_paste_would_wrap_is_typed() {
+        assert!(typed("a\nb"));
+        assert!(typed("a\r\nb"));
+        assert!(typed(&"x".repeat(PASTE_COLLAPSE_CHARS + 1)));
+        assert!(!typed(&"é".repeat(PASTE_COLLAPSE_CHARS)));
+        assert!(!typed("one line"));
+        assert!(!typed(&crate::engine::from_app("a\nb")), "Nier's labelled text is pasted");
+    }
+
+    #[test]
+    fn typing_enters_each_line_literally_and_joins_lines_with_ctrl_j() {
+        let lit = |t: &str| tmux::type_literal("w", t);
+        let j = tmux::press("w", "C-j");
+        assert_eq!(keystrokes("w", "- a\tb\r\n\n/x !y"), [lit("- a    b"), j.clone(), j.clone(), lit("/x !y")]);
+        assert_eq!(keystrokes("w", "a\rb"), [lit("a"), j, lit("b")]);
+        let long = format!("{}漢", "é".repeat(TYPE_CHUNK_CHARS));
+        assert_eq!(keystrokes("w", &long), [lit(&"é".repeat(TYPE_CHUNK_CHARS)), lit("漢")], "chunks split on characters, not bytes");
+    }
 
     #[test]
     fn context_window_follows_claude_code() {

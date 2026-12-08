@@ -1,4 +1,4 @@
-import { archive, expect, newTopic, openByName, shot, test, transcriptLines, waitTranscript } from "./live";
+import { archive, expect, humanMessages, newTopic, openByName, shot, test, transcriptLines, waitTranscript } from "./live";
 
 function textOf(l: any): string {
   const c = l?.message?.content;
@@ -88,6 +88,26 @@ test("UC-send-3: the first message to a fresh topic is not lost", async ({ page 
     await page.waitForTimeout(2000);
     expect(arrivals(transcriptLines(topicId), word)).toBe(1);
     await shot(page, "UC-send-3");
+  } finally {
+    await archive(topicId);
+  }
+});
+
+test("UC-send-6: my multi-line message reaches the agent as the plain text I typed, not as a pasted block, and shows once", async ({ page }) => {
+  const { topicId, name } = await newTopic("send6");
+  try {
+    await openByName(page, name);
+    const word = `LINES${Date.now() % 100000}`;
+    const text = `First line ${word}: é漢😀 "quoted" \\ back\n- a bullet\n\n  indented after a blank line\n!not a shell command\n${Array(200).fill("long").join(" ")}\nReply with just: ${word}-done`;
+    await press(page, text);
+    await expect(page.locator(".msg.agent").filter({ hasText: `${word}-done` }).first()).toBeVisible({ timeout: 150000 });
+    const said = humanMessages(transcriptLines(topicId)).filter((t) => t.includes(word));
+    expect(said, "byte-equal to what I typed").toEqual([text]);
+    expect(said[0]).not.toContain("<pasted_content");
+    await page.waitForTimeout(2000);
+    const bubbles = await page.locator(".msg.user .bubble").allInnerTexts();
+    expect(bubbles.filter((t) => t.includes(word)), "the echo is matched to my message: no second bubble").toHaveLength(1);
+    await shot(page, "UC-send-6");
   } finally {
     await archive(topicId);
   }
