@@ -575,13 +575,16 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
         }
         EngineEventKind::UserText { text } => {
             let claimed = match (&uuid, observed.internal) {
-                (Some(u), false) => conversation::claim_echo(state, thread_id, text, u).await.ok().flatten().is_some(),
-                _ => false,
+                (Some(u), false) => conversation::claim_echo(state, thread_id, text, u).await,
+                _ => Ok(None),
             };
-            if claimed {
-                None
-            } else {
-                Some(Append { thread_id, kind: "user_text", role: "user", body: json!({"text": text}), internal: observed.internal, source_uuid: uuid, ts: event.ts })
+            match claimed {
+                Ok(Some(_)) => None,
+                Ok(None) => Some(Append { thread_id, kind: "user_text", role: "user", body: json!({"text": text}), internal: observed.internal, source_uuid: uuid, ts: event.ts }),
+                Err(e) => {
+                    bugs::report(state, BugKind::DbWriteFailed, None, &format!("echo of a message of thread {thread_id} not matched, not shown twice: {e}")).await;
+                    None
+                }
             }
         }
         EngineEventKind::AssistantText { text, message_id, .. } => {

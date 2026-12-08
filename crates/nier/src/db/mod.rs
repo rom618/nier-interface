@@ -31,11 +31,16 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true)
-        .busy_timeout(std::time::Duration::from_secs(5));
+        .busy_timeout(std::time::Duration::from_secs(30));
     let pool = SqlitePoolOptions::new().max_connections(8).connect_with(options).await?;
     backup_before_migrations(&pool, path).await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
     Ok(pool)
+}
+
+/// Takes the write lock at BEGIN: a deferred transaction that reads first fails with SQLITE_BUSY_SNAPSHOT (517) when another writer commits before its first write, and busy_timeout cannot retry that.
+pub async fn begin_write(pool: &SqlitePool) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, sqlx::Error> {
+    pool.begin_with("BEGIN IMMEDIATE").await
 }
 
 async fn backup_before_migrations(pool: &SqlitePool, path: &Path) -> Result<(), sqlx::Error> {
@@ -122,7 +127,7 @@ pub async fn scrub_for_mirror(snapshot: &Path, mark: &str) -> Result<(), sqlx::E
     let options = SqliteConnectOptions::new().filename(snapshot).journal_mode(SqliteJournalMode::Delete).foreign_keys(false);
     let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await?;
     let result = async {
-        let mut tx = pool.begin().await?;
+        let mut tx = begin_write(&pool).await?;
         for sql in mirror_scrub() {
             sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&mut *tx).await?;
         }

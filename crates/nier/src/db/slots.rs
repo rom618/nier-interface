@@ -19,7 +19,7 @@ pub async fn assign_first_free(pool: &Pool, topic_id: i64) -> Result<Option<i64>
 }
 
 pub async fn replace(pool: &Pool, topics: &[Option<i64>]) -> Result<(), DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     sqlx::query("UPDATE slots SET topic_id = NULL").execute(&mut *tx).await?;
     for (i, t) in topics.iter().enumerate() {
         sqlx::query("UPDATE slots SET topic_id = ? WHERE slot = ?").bind(t).bind(i as i64 + 1).execute(&mut *tx).await?;
@@ -37,7 +37,7 @@ pub async fn clear_topic(pool: &Pool, topic_id: i64) -> Result<(), DbError> {
 }
 
 pub async fn hand_over(pool: &Pool, from: i64, to: i64) -> Result<(), DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     hand_over_in(&mut tx, from, to).await?;
     tx.commit().await
 }

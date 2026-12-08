@@ -24,7 +24,7 @@ pub async fn take(pool: &Pool, thread_id: i64, id: i64) -> Result<Option<HeldRow
 }
 
 pub async fn delete_ids(pool: &Pool, thread_id: i64, ids: &[i64]) -> Result<(), DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     for id in ids {
         sqlx::query("DELETE FROM held_messages WHERE id = ? AND thread_id = ?").bind(id).bind(thread_id).execute(&mut *tx).await?;
     }

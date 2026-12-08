@@ -36,7 +36,7 @@ pub async fn legacy_folders(pool: &Pool) -> Result<Vec<LegacyFolder>, DbError> {
 }
 
 pub async fn move_topic(pool: &Pool, id: i64, new_path: &str, goal: Option<&str>, notes: Option<&str>, doc_page: Option<&str>, now: i64) -> Result<(), DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     super::topics::set_folder_in(&mut tx, id, new_path, now).await?;
     sqlx::query("UPDATE topics SET goal = COALESCE(goal, ?), notes = COALESCE(notes, ?), doc_page = COALESCE(doc_page, ?) WHERE id = ?")
         .bind(goal)
@@ -84,7 +84,7 @@ pub async fn notes_mentioning(pool: &Pool, needles: &[String]) -> Result<Vec<Not
 }
 
 pub async fn write_texts(pool: &Pool, items: &[ItemTexts], notes: &[NotesRow]) -> Result<(), DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     for i in items {
         sqlx::query("UPDATE items SET text = ?, short = ?, body = ?, cmd = ?, what = ? WHERE id = ?")
             .bind(&i.text)
