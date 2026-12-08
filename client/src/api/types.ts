@@ -480,6 +480,7 @@ export type StreamMessage =
   | { type: "tasks"; data: { thread_id: number; tasks: TaskLine[] } }
   | { type: "snapshot"; data: { as_of: number } }
   | { type: "slots"; data: SlotsView }
+  | { type: "topics"; data: Record<string, never> }
   | { type: "held"; data: { thread_id: number; items: Held[] } }
   | { type: "delivery"; data: { thread_id: number; event_id: number; state: Delivery; error?: string | null } };
 

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { start } from "./helpers";
+import { post, start } from "./helpers";
 
 const rows = (page: import("@playwright/test").Page) => page.locator("#swres .swopen[data-open]");
 
@@ -33,6 +33,16 @@ test.describe("topic list as the macro TODO list", () => {
     expect(names).toEqual(["ciel", "rabbit", "jetson"]);
     await page.locator("#swNeeds").click();
     expect(await rows(page).count()).toBeGreaterThan(3);
+  });
+
+  test("a topic archived or renamed elsewhere leaves the open topic list without a reload", async ({ page }) => {
+    await start(page);
+    await page.locator("#swBtn").click();
+    await expect(page.locator('.swopen[data-open="jetson"]')).toHaveCount(1);
+    await post(page, "/dev/topic", { id: 4, state: "archived" });
+    await expect(page.locator('.swopen[data-open="jetson"]')).toHaveCount(0);
+    await post(page, "/dev/topic", { id: 8, name: "music-box" });
+    await expect(page.locator('.swopen[data-open="music-box"]')).toHaveCount(1);
   });
 
   test("UC-todo-8: a topic with no session yet is labelled not started", async ({ page }) => {

@@ -92,6 +92,46 @@ async fn uc_agent_2_destructive_routes_plan_without_dry_run_false() {
     let _ = area;
 }
 
+fn topics_sent(rx: &mut tokio::sync::broadcast::Receiver<nier::services::stream::StreamMsg>) -> usize {
+    std::iter::from_fn(|| rx.try_recv().ok()).filter(|m| matches!(m, nier::services::stream::StreamMsg::Topics)).count()
+}
+
+#[tokio::test]
+async fn uc_agent_8_every_applied_topic_change_tells_the_clients_to_reload_topics() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let a = topic(&env, "alpha", "task").await;
+    let b = topic(&env, "beta", "task").await;
+    let c = topic(&env, "gamma", "task").await;
+    let d = topic(&env, "dots", "area").await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "second", "kind": "area", "parent_topic": d}))).await;
+    let second = t["threads"][1]["id"].as_i64().unwrap();
+    let mut rx = env.state.bus.subscribe();
+    let post = async |path: String, body: Value| {
+        let (s, v) = call(&env, &w, "POST", &path, Some(body)).await;
+        assert_eq!(s, 200, "{path} {v}");
+        v
+    };
+    post(format!("/api/agent/topics/{a}/rename"), json!({"name": "renamed"})).await;
+    assert_eq!(topics_sent(&mut rx), 0, "a dry run changes nothing");
+    post(format!("/api/agent/topics/{a}/rename"), json!({"name": "renamed", "dry_run": false})).await;
+    assert_eq!(topics_sent(&mut rx), 1, "rename");
+    nier::services::topic_change::apply(&env.state, c, nier::services::topic_change::Change::Kind("area".into()), "test", None, false).await.unwrap();
+    assert_eq!(topics_sent(&mut rx), 1, "kind");
+    post(format!("/api/agent/topics/{c}/archive"), json!({"dry_run": false})).await;
+    assert_eq!(topics_sent(&mut rx), 1, "archive");
+    env.call("POST", &format!("/api/topics/{c}/unarchive"), None).await;
+    assert_eq!(topics_sent(&mut rx), 1, "unarchive");
+    post(format!("/api/agent/threads/{second}/move"), json!({"to": "beta", "dry_run": false})).await;
+    assert_eq!(topics_sent(&mut rx), 1, "move thread");
+    post(format!("/api/agent/topics/{b}/merge"), json!({"into": "gamma", "dry_run": false})).await;
+    assert_eq!(topics_sent(&mut rx), 1, "merge");
+    let moved = post(format!("/api/agent/topics/{c}/move"), json!({"area": "dots", "dry_run": false})).await["id"].as_i64().unwrap();
+    assert_eq!(topics_sent(&mut rx), 1, "thread of");
+    post(format!("/api/agent/undo/{moved}"), json!({"dry_run": false})).await;
+    assert_eq!(topics_sent(&mut rx), 1, "undo");
+}
+
 #[tokio::test]
 async fn uc_agent_3_real_writes_and_failures_are_logged_with_key_and_summary() {
     let env = common::env().await;

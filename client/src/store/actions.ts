@@ -465,6 +465,9 @@ export function handleStream(m: StreamMessage) {
     case "slots":
       applySlots(m.data);
       break;
+    case "topics":
+      void loadTopics();
+      break;
     case "worker": {
       const t = m.data.thread_id;
       const ended = getState().workers[t] === "working" && m.data.state !== "working";
@@ -484,6 +487,14 @@ export function handleStream(m: StreamMessage) {
 
 function applySlots(v: SlotsView) {
   set({ slots: normalize(v.slots), pinned: normalizePinned(v.pinned) });
+}
+
+async function loadTopics() {
+  try {
+    set({ topics: await api.listTopics() });
+  } catch {
+    return;
+  }
 }
 
 async function loadSlots() {

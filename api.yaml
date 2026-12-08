@@ -5485,6 +5485,14 @@ components:
             type: string
             enum:
             - snapshot
+      - type: object
+        required:
+        - type
+        properties:
+          type:
+            type: string
+            enum:
+            - topics
     SubAgentView:
       type: object
       required:
