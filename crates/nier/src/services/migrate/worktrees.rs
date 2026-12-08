@@ -1,7 +1,14 @@
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const SKIP: [&str; 5] = [".git", ".venv", "node_modules", "target", "__pycache__"];
-const MAX_DEPTH: usize = 2;
+const MAX_DEPTH: usize = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Worktree,
+    Repo,
+}
 
 fn gitdir_of(dir: &Path) -> Option<PathBuf> {
     let git = dir.join(".git");
@@ -12,6 +19,20 @@ fn gitdir_of(dir: &Path) -> Option<PathBuf> {
     let target = PathBuf::from(text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim());
     let target = if target.is_absolute() { target } else { dir.join(target) };
     (target.parent()?.file_name()? == "worktrees").then_some(target)
+}
+
+fn has_worktrees(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir.join(".git")).is_ok_and(|m| m.is_dir()) && dir.join(".git").join("worktrees").is_dir()
+}
+
+fn kind_of(dir: &Path) -> Option<Kind> {
+    if gitdir_of(dir).is_some() {
+        Some(Kind::Worktree)
+    } else if has_worktrees(dir) {
+        Some(Kind::Repo)
+    } else {
+        None
+    }
 }
 
 fn subdirs(dir: &Path) -> Vec<PathBuf> {
@@ -25,10 +46,10 @@ fn subdirs(dir: &Path) -> Vec<PathBuf> {
     kids
 }
 
-pub fn find(dir: &Path, depth: usize) -> Vec<PathBuf> {
+pub fn find(dir: &Path, depth: usize) -> Vec<(PathBuf, Kind)> {
     let mut out = Vec::new();
-    if gitdir_of(dir).is_some() {
-        out.push(dir.to_path_buf());
+    if let Some(kind) = kind_of(dir) {
+        out.push((dir.to_path_buf(), kind));
     }
     if depth < MAX_DEPTH {
         for k in subdirs(dir) {
@@ -38,17 +59,24 @@ pub fn find(dir: &Path, depth: usize) -> Vec<PathBuf> {
     out
 }
 
-pub fn all_in(work: &Path) -> Vec<PathBuf> {
-    subdirs(work).iter().flat_map(|k| find(k, 1)).collect()
+pub fn all_in(work: &Path) -> Vec<(PathBuf, Kind)> {
+    let mut found: Vec<(PathBuf, Kind)> = subdirs(work).iter().flat_map(|k| find(k, 1)).collect();
+    found.sort_by_key(|(_, kind)| *kind == Kind::Repo);
+    found
 }
 
-pub fn repair(dir: &Path) -> Result<(), String> {
-    let gitdir = gitdir_of(dir).ok_or("no worktree .git file")?;
-    if !gitdir.exists() {
-        return Err("its repository is gone; repair by hand".into());
-    }
-    let common = gitdir.parent().and_then(Path::parent).ok_or("bad gitdir")?;
-    let out = std::process::Command::new("git").arg("--git-dir").arg(common).args(["worktree", "repair"]).arg(dir).output().map_err(|e| format!("git: {e}"))?;
+pub fn repair(dir: &Path, kind: Kind, relocate: &dyn Fn(&Path) -> Option<PathBuf>) -> Result<(), String> {
+    let mut git = Command::new("git");
+    match kind {
+        Kind::Repo => git.arg("-C").arg(dir).args(["worktree", "repair"]),
+        Kind::Worktree => {
+            let gitdir = gitdir_of(dir).ok_or("no worktree .git file")?;
+            let gitdir = if gitdir.exists() { gitdir } else { relocate(&gitdir).filter(|g| g.exists()).ok_or("its repository is gone; repair by hand")? };
+            let common = gitdir.parent().and_then(Path::parent).ok_or("bad gitdir")?;
+            git.arg("--git-dir").arg(common).args(["worktree", "repair"]).arg(dir)
+        }
+    };
+    let out = git.output().map_err(|e| format!("git: {e}"))?;
     if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
 }
 
@@ -57,7 +85,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finds_worktree_files_within_depth_and_ignores_submodules() {
+    fn finds_worktrees_within_three_levels_then_repos_with_worktrees_and_ignores_submodules() {
         let d = tempfile::tempdir().unwrap();
         let mk = |p: &str, content: &str| {
             let dir = d.path().join(p);
@@ -67,8 +95,12 @@ mod tests {
         mk("wt/a", "gitdir: /r/.git/worktrees/a\n");
         mk("wt/sub", "gitdir: ../.git/modules/sub\n");
         mk("deep/x/y/z", "gitdir: /r/.git/worktrees/z\n");
+        mk("deep/x/y", "gitdir: /r/.git/worktrees/y\n");
         mk("top", "gitdir: /r/.git/worktrees/top\n");
-        let rel: Vec<String> = all_in(d.path()).iter().map(|p| p.strip_prefix(d.path()).unwrap().display().to_string()).collect();
-        assert_eq!(rel, vec!["top", "wt/a"]);
+        std::fs::create_dir_all(d.path().join("repo/.git/worktrees/a")).unwrap();
+        std::fs::create_dir_all(d.path().join("lone/.git/objects")).unwrap();
+        let rel: Vec<(String, Kind)> = all_in(d.path()).into_iter().map(|(p, k)| (p.strip_prefix(d.path()).unwrap().display().to_string(), k)).collect();
+        let want = [("deep/x/y", Kind::Worktree), ("top", Kind::Worktree), ("wt/a", Kind::Worktree), ("repo", Kind::Repo)];
+        assert_eq!(rel, want.map(|(p, k)| (p.to_string(), k)));
     }
 }

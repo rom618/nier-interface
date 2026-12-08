@@ -342,6 +342,39 @@ async fn uc_migrate_5_worktree_works_after_repair() {
 }
 
 #[tokio::test]
+async fn uc_migrate_5_worktrees_whose_repo_moves_too_are_relinked_at_any_of_three_levels() {
+    let fx = fixture().await;
+    fx.claude_json(r#"{"projects":{}}"#);
+    let t = fx.legacy.join("nested");
+    let (fixes_repo, jarvis, outside) = (t.join("fixes/app"), t.join("jarvis"), fx.root.join("elsewhere/wt-out"));
+    for repo in [&fixes_repo, &jarvis] {
+        std::fs::create_dir_all(repo).unwrap();
+        git(repo, &["init", "-q", "-b", "main"]);
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    }
+    git(&fixes_repo, &["worktree", "add", "-q", "-b", "fix", t.join("fixes/app-fix").to_str().unwrap()]);
+    git(&jarvis, &["worktree", "add", "-q", "-b", "wt0", t.join("_work/replay/wt0").to_str().unwrap()]);
+    git(&jarvis, &["worktree", "add", "-q", "-b", "out", outside.to_str().unwrap()]);
+    migrate::import_folders(&fx.env.state).await.unwrap();
+    let dry = fx.run(true).await;
+    for rel in ["work/fixes/app-fix", "work/_work/replay/wt0", "work/jarvis/"] {
+        assert!(dry.lines.contains(&format!("  REPAIR {rel} (git worktree repair)")), "{rel}: {:?}", dry.lines);
+    }
+    let r = fx.run(false).await;
+    assert!(r.ok, "{:?}", r.lines);
+    assert!(!r.lines.iter().any(|l| l.contains("WARN worktree")), "{:?}", r.lines);
+    let work = fx.scratch(fx.topic("nested").await.id).join("work");
+    for (repo, wt) in [("fixes/app", "fixes/app-fix"), ("jarvis", "_work/replay/wt0")] {
+        assert!(r.lines.contains(&format!("  REPAIRED work/{wt}")), "{wt}: {:?}", r.lines);
+        git(&work.join(wt), &["status", "--porcelain"]);
+        let list = git(&work.join(repo), &["worktree", "list", "--porcelain"]);
+        assert!(list.contains(&work.join(wt).to_string_lossy().into_owned()) && !list.contains("prunable"), "{list}");
+    }
+    git(&outside, &["status", "--porcelain"]);
+    assert_eq!(git(&outside, &["rev-parse", "--git-common-dir"]).trim(), work.join("jarvis/.git").to_string_lossy());
+}
+
+#[tokio::test]
 async fn uc_migrate_6_memory_moves_to_the_new_encoded_name_and_clashes_keep_both() {
     let fx = fixture().await;
     fx.claude_json(r#"{"projects":{}}"#);
