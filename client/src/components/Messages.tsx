@@ -9,6 +9,7 @@ import { Blocks } from "./Blocks";
 import { History } from "./History";
 import { HeldList } from "./HeldList";
 import { RouteCards } from "./RouteCards";
+import { LaposteCards } from "./LaposteCards";
 import { Btn } from "./Primitives";
 import { IconArrowDown } from "./Icon";
 import { TaskList } from "./TaskList";
@@ -133,6 +134,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
         <BackgroundLine />
         <HeldList thread={thread} />
         <RouteCards topic={topicId} />
+        <LaposteCards topic={topicId} />
         {caps.has("tasks") && <TaskList thread={thread} running={!!activity?.running} />}
       </div>
       {away && (

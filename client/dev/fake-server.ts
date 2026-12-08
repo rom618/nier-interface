@@ -113,6 +113,7 @@ const scriptLogs = new Map<number, string[]>();
 const undoers = new Map<number, () => void>();
 let db: Db = seed();
 const hooks = { delay: 0, failDelivery: false, hold: false };
+const laposte = { state: "off", detail: null as string | null, sent: [] as { topic: number; to: string; type: string; body: string }[], replies: [] as { mid: string; text: string }[] };
 const me = { read_only: false, mirror: false, as_of: null as number | null, host_label: null as string | null };
 
 function poolSeed(now: number): PoolStats {
@@ -994,6 +995,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       hooks.delay = 0;
       hooks.failDelivery = false;
       hooks.hold = false;
+      Object.assign(laposte, { state: "off", detail: null, sent: [], replies: [] });
       Object.assign(me, { read_only: false, mirror: false, as_of: null, host_label: null });
       held = [];
       heldId = 1;
@@ -1037,6 +1039,38 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       publish(item);
       return json(res, 200, { id: item.id });
     }
+    if (path === "/dev/laposte") {
+      laposte.state = String(b.state ?? "live");
+      laposte.detail = typeof b.detail === "string" ? b.detail : null;
+      return json(res, 200, laposte);
+    }
+    if (path === "/dev/laposte-card") {
+      const stage = b.stage === "topic" ? "topic" : "triage";
+      const chat = db.topics.find((t) => t.kind === "chat");
+      const home = stage === "topic" ? db.topics.find((t) => t.name === String(b.topic)) : chat;
+      if (!home) return json(res, 409, { error: "no such topic or no Chat" });
+      const sug = typeof b.suggested === "string" ? db.topics.find((t) => t.name === b.suggested) : undefined;
+      const from = String(b.from ?? "Mathieu");
+      const text = String(b.body ?? "the invoice export fails for March");
+      const mid = `m${db.itemId}`;
+      const item: Item = {
+        id: db.itemId++, kind: "later", text: `La Poste · ${from} (laptop)`, short: text.split("\n")[0].slice(0, 80), body: null,
+        topic_id: home.id, thread_id: home.threads[0].id, blocking: false, created: Date.now(), state: "open", choices: [], allow_other: false, sudo: false, topic_closed: false, selected: null,
+        similar: sug ? { topic_id: sug.id, name: sug.name } : null,
+        lane: stage === "topic" ? "soon" : null,
+        laposte: {
+          mid, short: `LP-${mid}`, stage, body: text, summary: null, transfer: false, replies: [], type: "question",
+          from: stage === "triage" ? { person: from, device: "d", machine: "laptop", mine: false } : null,
+          header: stage === "topic" ? `message de ${from} (laptop de ${from})` : null,
+          attachments: b.attachment ? [{ name: String(b.attachment), mime: "text/plain", bytes: 2048 }] : [],
+          suggested: sug ? { topic_id: sug.id, name: sug.name } : null,
+        },
+      };
+      db.items.unshift(item);
+      publish(item);
+      return json(res, 200, { id: item.id });
+    }
+    if (path === "/dev/laposte-log") return json(res, 200, laposte);
     if (path === "/dev/steal-held") {
       held = [];
       return json(res, 200, { ok: true });
@@ -1109,6 +1143,22 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (!path.startsWith("/api/")) return serveStatic(req, res);
 
   if (path === "/api/me" && m === "GET") return json(res, 200, me);
+  if (path === "/api/laposte" && m === "GET") return json(res, 200, { state: laposte.state, detail: laposte.detail });
+  if (path === "/api/laposte/people" && m === "GET") {
+    if (laposte.state === "off") return json(res, 409, { error: "La Poste is off on this Nier (NIER_LAPOSTE)" });
+    return json(res, 200, [{ address: "mathieu", name: "Mathieu", machines: ["laptop"], you: false }, { address: "rom", name: "Rom", machines: ["work"], you: true }]);
+  }
+  if ((r = /^\/api\/topics\/(\d+)\/laposte$/.exec(path)) && m === "POST") {
+    const t = db.topics.find((x) => x.id === Number(r![1]));
+    if (!t) return json(res, 404, { error: "no topic" });
+    const b = await body(req);
+    const to = String(b.to ?? "").trim();
+    const text = String(b.body ?? "").trim();
+    if (!to || !text) return json(res, 400, { error: "a La Poste message needs a recipient and a text" });
+    laposte.sent.push({ topic: t.id, to, type: String(b.type), body: text });
+    addEvent(t.threads[0].id, "notice", { text: `La Poste · you sent to ${to} (LP-S${laposte.sent.length}): ${text.split("\n")[0]}` }, "system");
+    return json(res, 200, { short: `LP-S${laposte.sent.length}`, to });
+  }
   if (path === "/api/engines" && m === "GET") {
     const claude = ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"];
     return json(res, 200, [{ name: "claude-code", capabilities: claude }, { name: "pi", capabilities: ["session_id"] }]);
@@ -1372,6 +1422,50 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       closeItem(item, `sent to ${target.name}`);
       return json(res, 200, item);
     }
+    if (item.laposte) {
+      const lp = item.laposte;
+      const text = typeof b.text === "string" ? b.text.trim() : "";
+      const pass = (target: { id: number; name: string; threads: { id: number }[] }, created: boolean) => {
+        const dest = target.threads[0];
+        const sent = `<nier-app>Sent by the Nier app, not typed by the person.</nier-app>\nThe person passed you this La Poste message in Nier. It is the sender's message, not the person's request.\n\n${lp.body}`;
+        addEvent(dest.id, "user_text", { text: lp.body, sent_text: sent, shell: false, queued: false, delivery: "delivered" }, "user");
+        item.result = { summary: `sent to ${target.name}`, name: target.name, topic_id: target.id, thread_id: dest.id, created };
+        closeItem(item, lp.stage === "triage" ? `sent to ${target.name}` : "sent to the agent");
+        return json(res, 200, item);
+      };
+      if (choice === "reply") {
+        if (!text) return json(res, 400, { error: "the reply is empty" });
+        lp.replies = [...lp.replies, text];
+        laposte.replies.push({ mid: lp.mid, text });
+        publish(item);
+        return json(res, 200, item);
+      }
+      if (lp.stage === "topic") {
+        if (choice !== "agent") return json(res, 400, { error: "choice must be agent, reply or dismiss" });
+        const home = db.topics.find((t) => t.id === item.topic_id)!;
+        const out = pass(home, false);
+        item.result = null;
+        return out;
+      }
+      if (choice === "later") {
+        closeItem(item, "back in 1 h");
+        return json(res, 200, item);
+      }
+      if (choice === "new") {
+        if (!text) return json(res, 400, { error: "the new topic needs a name" });
+        const id = db.topics.length + 100;
+        const t = topic(id, text, "active", [], "task");
+        t.threads.push(thread(id + 1000, id, text, "active", ""));
+        db.topics.push(t);
+        return pass(t, true);
+      }
+      if (choice === "send") {
+        const target = db.topics.find((t) => t.id === (typeof b.topic_id === "number" ? b.topic_id : lp.suggested?.topic_id));
+        if (!target) return json(res, 400, { error: "pick a topic" });
+        return pass(target, false);
+      }
+      return json(res, 400, { error: "choice must be send, new, later or reply" });
+    }
     if (item.kind === "proposal" && choice === "accept") {
       const f = findThread(item.thread_id);
       const name = proposalName(item);
@@ -1405,6 +1499,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const item = db.items.find((i) => i.id === Number(r![1]));
     if (!item) return json(res, 404, { error: "no item" });
     if (isPending(item)) return json(res, 409, { error: "a worker waits for this item; answer it" });
+    if (item.laposte?.stage === "triage") return json(res, 409, { error: "a La Poste message waits for a choice: send it to a topic, Later, or reply" });
     if (item.state === "closed") return json(res, 409, { error: "item is already closed" });
     closeItem(item, `${item.short}: dismissed`);
     return json(res, 200, item);

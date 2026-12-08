@@ -85,7 +85,7 @@ export function Switcher() {
       <div className="mbox">
         {pick && (
           <div className="swg" id="swPick">
-            {"route" in pick ? "Send this message to which topic?" : "Move this thread to which topic?"}
+            {"route" in pick ? "Send this message to which topic?" : "laposte" in pick ? "Send this La Poste message to which topic?" : "Move this thread to which topic?"}
           </div>
         )}
         {assign !== null && (

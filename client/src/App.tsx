@@ -13,6 +13,7 @@ import { Lightbox } from "./components/Images";
 import { Reader } from "./components/Reader";
 import { PermPanel } from "./components/PermPanel";
 import { SideAnswer } from "./components/SideAnswer";
+import { LaposteSend } from "./components/LaposteCards";
 import { HistorySearch, Rewind } from "./components/SmallModals";
 import { Sort } from "./components/Sort";
 import { Stats } from "./components/Stats";
@@ -91,6 +92,7 @@ export function App() {
       {modal === "split" && <SplitSheet />}
       {modal === "perms" && <PermPanel />}
       {modal === "side" && <SideAnswer />}
+      {modal === "laposte" && <LaposteSend />}
       <div className={`toast${toast ? " show" : ""}`} id="toast" role="status">
         <span id="toastT">{toast?.text}</span>
         <button

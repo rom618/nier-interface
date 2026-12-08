@@ -8,7 +8,7 @@ import { MenuWrap, Chip, useNow } from "./Primitives";
 export function useLater() {
   const items = useStore((s) => s.items);
   const cur = useStore(currentTopicId);
-  return sortLater(items.filter((t) => !t.closed && !t.blocking && t.kind !== "route" && t.topic_id === cur));
+  return sortLater(items.filter((t) => !t.closed && !t.blocking && t.kind !== "route" && !t.laposte && t.topic_id === cur));
 }
 
 export function LaterChip() {

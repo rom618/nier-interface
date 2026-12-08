@@ -762,6 +762,15 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .rcedit{min-height:5em;padding:var(--space-2) var(--space-3);border:1px solid var(--border);border-radius:var(--radius-s);background:var(--surface);color:var(--text);font:var(--text-s)/1.45 var(--font-mono);resize:vertical}
 .rcsim{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-3);font-size:var(--text-s);color:var(--text-muted)}
 .rcsim b{color:var(--text)}
+.lphead{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);font-size:var(--text-s);color:var(--text-muted)}
+.lphead b{color:var(--text)}
+.lpatt{list-style:none;margin:0;padding:0;font-size:var(--text-s)}
+.lpatt span{color:var(--text-muted);font-variant-numeric:tabular-nums}
+.lpreply{font-size:var(--text-s);color:var(--text-muted);border-left:2px solid var(--border);padding-left:var(--space-2);white-space:pre-wrap}
+.lpbox{display:flex;flex-direction:column;gap:var(--space-2)}
+.lpname{min-height:var(--tap);padding:0 var(--space-3)}
+.lpstatus{align-self:flex-start;font-size:var(--text-s);color:var(--text-muted);padding:var(--space-1) var(--space-3);border:1px solid var(--border);border-radius:var(--radius-s)}
+.ibody select{min-height:var(--tap);padding:0 var(--space-3);border:0;background:var(--bg);border-radius:var(--radius-s);color:var(--text)}
 .diffv{border:1px solid var(--border);border-radius:var(--radius-s);overflow:hidden;background:var(--bg)}
 .diffp{padding:var(--space-1) var(--space-3);font-size:var(--text-s);color:var(--text-muted);border-bottom:1px solid var(--border)}
 .diffb{margin:0;max-height:240px;overflow:auto;font-size:var(--text-s);line-height:1.5}
