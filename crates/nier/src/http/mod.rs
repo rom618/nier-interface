@@ -14,6 +14,7 @@ pub mod topics;
 pub mod upkeep;
 pub mod dev;
 pub mod items;
+pub mod laposte;
 pub mod pending;
 pub mod perm_rules;
 pub mod reader;

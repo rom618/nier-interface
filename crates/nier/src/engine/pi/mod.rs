@@ -26,6 +26,7 @@ pub struct PiConfig {
     pub settle: Duration,
     pub stop_grace: Duration,
     pub handoff_wait: Duration,
+    pub extra_env: Vec<(String, String)>,
 }
 
 impl PiConfig {
@@ -42,6 +43,7 @@ impl PiConfig {
             settle: Duration::from_secs(4),
             stop_grace: Duration::from_secs(8),
             handoff_wait: Duration::from_secs(180),
+            extra_env: Vec::new(),
         }
     }
 }
@@ -187,6 +189,7 @@ impl Engine for PiEngine {
         let session_id = new_session_id();
         let mut env = spec.env.clone();
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
+        env.extend(self.cfg.extra_env.iter().cloned());
         let created = self.run(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &env, &pi_command(&self.cfg, &session_id)), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));

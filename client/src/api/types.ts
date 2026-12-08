@@ -352,7 +352,61 @@ export interface Item {
   tool?: ToolInput | null;
   form?: FormPart;
   similar?: SimilarTopic | null;
+  lane?: string | null;
+  laposte?: LaposteView | null;
 }
+
+export interface LaposteSender {
+  person: string;
+  device: string;
+  machine: string;
+  harness?: string | null;
+  conv_title?: string | null;
+  mine: boolean;
+}
+
+export interface LaposteAttachment {
+  name: string;
+  mime: string;
+  bytes: number;
+}
+
+export interface LaposteView {
+  mid: string;
+  short: string;
+  stage: "triage" | "topic";
+  from?: LaposteSender | null;
+  header?: string | null;
+  type?: string | null;
+  body: string;
+  summary?: string | null;
+  attachments: LaposteAttachment[];
+  transfer: boolean;
+  useful_until?: number | null;
+  suggested?: SimilarTopic | null;
+  replies: string[];
+}
+
+export type LaposteState = "off" | "connecting" | "live" | "popup" | "down" | "incompatible";
+
+export interface LaposteStatus {
+  state: LaposteState;
+  detail?: string | null;
+}
+
+export interface LapostePerson {
+  address: string;
+  name: string;
+  machines: string[];
+  you: boolean;
+}
+
+export interface LaposteSent {
+  short: string;
+  to: string;
+}
+
+export type LaposteType = "question" | "info" | "action";
 
 export interface SimilarTopic {
   topic_id: number;

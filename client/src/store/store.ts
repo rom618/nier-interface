@@ -9,6 +9,7 @@ import type {
   ChangeOut,
   Held,
   Item,
+  LaposteStatus,
   ReaderCommit,
   ReaderHit,
   ReaderIndex,
@@ -30,7 +31,7 @@ import { syncPicks } from "../logic/outbox";
 import { deriveStates } from "../logic/threads";
 import type { TriageState } from "../logic/triage";
 
-export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split";
+export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte";
 export type ThemeChoice = "light" | "auto" | "dark";
 export type SideTab = "agents" | "files";
 export type AgMode = "auto" | "open" | "closed";
@@ -74,7 +75,7 @@ export const initialReader: ReaderState = {
   refreshNote: null,
 };
 
-export type PickTarget = { thread: number } | { route: number; text?: string };
+export type PickTarget = { thread: number } | { route: number; text?: string } | { laposte: number };
 
 export interface SplitSheet {
   topic: number;
@@ -157,6 +158,7 @@ export interface State {
   mirror: boolean;
   asOf: number | null;
   hostLabel: string | null;
+  laposte: LaposteStatus | null;
 }
 
 const initial: State = {
@@ -228,6 +230,7 @@ const initial: State = {
   mirror: false,
   asOf: null,
   hostLabel: null,
+  laposte: null,
 };
 
 let state: State = initial;

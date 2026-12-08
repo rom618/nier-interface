@@ -22,6 +22,7 @@ import type {
 } from "../api/types";
 import { routeFor } from "../logic/commands";
 import { routeAnswer } from "../logic/route";
+import { answer as laposteAnswer } from "../logic/laposte";
 import { capsOf, commandAllowed, enginesMap } from "../logic/engines";
 import { drafts } from "../logic/drafts";
 import { appliesNote } from "../logic/meta";
@@ -69,6 +70,7 @@ let refreshing: Promise<void> | null = null;
 let refreshBuf: StreamMessage[] | null = null;
 let usageTimer: ReturnType<typeof setInterval> | undefined;
 let meTimer: ReturnType<typeof setInterval> | undefined;
+let laposteTimer: ReturnType<typeof setInterval> | undefined;
 
 function fail(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -170,6 +172,8 @@ export async function init() {
     void pollUsage();
     usageTimer = setInterval(pollUsage, 60000);
     meTimer = setInterval(() => void pollMe(), 60000);
+    void loadLaposte();
+    laposteTimer = setInterval(() => void loadLaposte(), 60000);
     api.getStats().then((stats) => set({ stats })).catch(() => undefined);
     const first = pickStart(topics, getState().slots);
     set({ loaded: true, loadError: null, rail: false });
@@ -225,6 +229,7 @@ export async function refresh() {
 export function stopStream() {
   clearInterval(usageTimer);
   clearInterval(meTimer);
+  clearInterval(laposteTimer);
   stream?.close();
   stream = null;
 }
@@ -1132,9 +1137,49 @@ export async function sendRoute(item: Item, topicId?: number, text?: string) {
   }
 }
 
+export async function loadLaposte() {
+  try {
+    set({ laposte: await api.getLaposte() });
+  } catch {
+    return;
+  }
+}
+
+export function startLapostePick(item: Item) {
+  set({ pickTarget: { laposte: item.id }, modal: "switcher", switcherNeeds: false, assignSlot: null });
+}
+
+export async function answerLaposte(item: Item, body: ItemAnswerIn): Promise<boolean> {
+  try {
+    const done = await api.answerItem(item.id, body);
+    applyItem(done);
+    if (done.result) resultToast(done);
+    else toast(body.choice === "later" ? "Back in 1 h" : body.choice === "reply" ? "Reply sent" : (done.closed?.line ?? "Done"));
+    return true;
+  } catch (e) {
+    toast(`Not done: ${fail(e)}`);
+    return false;
+  }
+}
+
+export async function dismissLaposte(item: Item) {
+  try {
+    applyItem(await api.dismissItem(item.id));
+    toast("Dismissed");
+  } catch (e) {
+    toast(`Not done: ${fail(e)}`);
+  }
+}
+
 export async function chooseMoveTarget(topic: Topic) {
   const pt = getState().pickTarget;
   if (!pt) return;
+  if ("laposte" in pt) {
+    const item = getState().items.find((i) => i.id === pt.laposte);
+    set({ pickTarget: null, modal: null });
+    if (item) await answerLaposte(item, laposteAnswer.send(topic.id));
+    return;
+  }
   if ("route" in pt) {
     const item = getState().items.find((i) => i.id === pt.route);
     if (item) await sendRoute(item, topic.id, pt.text);
@@ -1200,7 +1245,7 @@ function resultToast(item: Item) {
   const r = item.result;
   if (!r || item.closed?.fail) return;
   const name = r.name ?? "";
-  const text = item.kind === "route" ? `Sent to ${name}` : r.created ? `Created ${name}` : r.summary;
+  const text = item.kind === "route" || item.laposte ? `Sent to ${name}` : r.created ? `Created ${name}` : r.summary;
   const thread = r.thread_id ?? null;
   const topic = r.topic_id ?? null;
   void refresh();

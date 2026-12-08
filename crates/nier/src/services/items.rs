@@ -76,6 +76,9 @@ pub struct ItemView {
     pub questions: Option<serde_json::Value>,
     pub tool: Option<ToolView>,
     pub similar: Option<SimilarTopic>,
+    /// `soon` for a La Poste message La Poste delivered to a topic: the lanes migration puts it in Soon; null for every other item.
+    pub lane: Option<String>,
+    pub laposte: Option<crate::services::laposte::LaposteView>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -192,7 +195,14 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
             .and_then(|p| Some(ToolView { name: p.get("tool_name")?.as_str()?.to_string(), input: p.get("tool_input").cloned().unwrap_or(serde_json::Value::Null) })),
         _ => None,
     };
-    let similar = similar_of(state, &r).await?;
+    let laposte = if r.laposte_mid.is_some() { r.body.as_deref().and_then(crate::services::laposte::parse_view) } else { None };
+    let similar = match &laposte {
+        Some(l) => l.suggested.clone().filter(|_| r.state == "open"),
+        None => similar_of(state, &r).await?,
+    };
+    if laposte.is_some() {
+        body = None;
+    }
     Ok(ItemView {
         id: r.id,
         kind: r.kind.clone(),
@@ -219,6 +229,8 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         questions,
         tool,
         similar,
+        lane: r.lane,
+        laposte,
     })
 }
 
@@ -260,7 +272,7 @@ pub async fn open_todo(state: &AppState, topic_id: i64) -> ServiceResult<Vec<Tod
     Ok(q::list(&state.pool, Some(topic_id), None, false)
         .await?
         .into_iter()
-        .filter(|r| r.state == "open" && (r.kind == "later" || r.kind == "check"))
+        .filter(|r| r.state == "open" && (r.kind == "later" || r.kind == "check") && r.laposte_mid.is_none())
         .map(|r| TodoItemView { id: r.id, kind: r.kind, short: r.short, text: r.text })
         .collect())
 }
@@ -272,6 +284,9 @@ pub async fn close_by_agent(state: &AppState, topic_id: i64, thread_id: i64, ite
     };
     if item.kind != "later" && item.kind != "check" {
         return Err(ServiceError::BadRequest(format!("a {} item is closed by the user, not the agent", item.kind)));
+    }
+    if item.laposte_mid.is_some() {
+        return Err(ServiceError::Forbidden(format!("item {item_id} is a La Poste message; only the user handles it")));
     }
     if let Some(file) = &item.source_file {
         return Err(ServiceError::Forbidden(format!("item {item_id} is a TODO line imported from {file}; only the user closes it: tell them it looks done")));
@@ -354,6 +369,9 @@ pub async fn answer(state: &AppState, id: i64, a: ItemAnswer, session: &str) -> 
     }
     if item.kind == "route" {
         return answer_route(state, item, &a).await;
+    }
+    if item.laposte_mid.is_some() {
+        return crate::services::laposte::answer(state, item, &a).await;
     }
     if a.choice.as_deref() == Some("accept") && crate::services::proposals::applies(&item) {
         return accept_proposal(state, item).await;
@@ -447,6 +465,9 @@ pub async fn dismiss(state: &AppState, id: i64) -> ServiceResult<ItemView> {
     }
     if item.kind == "script" && item.state == "open" {
         return dismiss_script(state, item).await;
+    }
+    if item.laposte_mid.is_some() {
+        return crate::services::laposte::dismiss(state, item).await;
     }
     if !q::dismiss(&state.pool, id, now_ms()).await? {
         return Err(ServiceError::Conflict("item is already closed".into()));

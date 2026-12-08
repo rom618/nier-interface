@@ -1,6 +1,6 @@
 import { setEngine } from "../api/client";
 import { flat } from "../logic/threads";
-import { openThread, openTopicInfo, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone } from "../store/actions";
+import { openThread, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone } from "../store/actions";
 import { isChatTopic } from "../logic/topics";
 import { useCurrent, useCurrentAgents } from "../store/selectors";
 import { openDocPage } from "../store/reader";
@@ -25,6 +25,7 @@ export function ChatHead() {
   const picks = useStore((s) => s.picks);
   const workers = useStore((s) => s.workers);
   const sideTab = useStore((s) => s.sideTab);
+  const laposte = useStore((s) => s.laposte);
   const mobile = useMobile();
   if (!cur) return <div className="chead" />;
   const { thread, topic } = cur;
@@ -171,6 +172,18 @@ export function ChatHead() {
                 >
                   Move to topic
                 </button>
+                {laposte && laposte.state !== "off" && (
+                  <button
+                    id="laposteSend"
+                    role="menuitem"
+                    onClick={() => {
+                      close();
+                      setModal("laposte");
+                    }}
+                  >
+                    Send La Poste message
+                  </button>
+                )}
                 <button
                   id="splitTopic"
                   role="menuitem"

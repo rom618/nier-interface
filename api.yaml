@@ -1040,6 +1040,34 @@ paths:
                 $ref: '#/components/schemas/ItemView'
         '404': {}
         '409': {}
+  /api/laposte:
+    get:
+      tags:
+      - http::laposte
+      operationId: status
+      responses:
+        '200':
+          description: off when NIER_LAPOSTE is not on; live while Nier sorts new La Poste messages (Chat cards, no popup)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusView'
+  /api/laposte/people:
+    get:
+      tags:
+      - http::laposte
+      operationId: people
+      responses:
+        '200':
+          description: La Poste's address book (directory)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Person'
+        '409':
+          description: La Poste is off or unreachable
   /api/me:
     get:
       tags:
@@ -2431,6 +2459,36 @@ paths:
       responses:
         '200': {}
         '404': {}
+  /api/topics/{id}/laposte:
+    post:
+      tags:
+      - http::laposte
+      operationId: send
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LaposteSendIn'
+        required: true
+      responses:
+        '200':
+          description: 'sent from the topic''s own La Poste address: answers come back to this topic'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SentView'
+        '400':
+          description: no recipient or text, a type other than question, info or action, or Chat
+        '404': {}
+        '409':
+          description: La Poste is off, unreachable or refused it
   /api/topics/{id}/model:
     post:
       tags:
@@ -3136,6 +3194,21 @@ components:
         topic:
           type: string
       additionalProperties: false
+    Attachment:
+      type: object
+      required:
+      - name
+      - mime
+      - bytes
+      properties:
+        bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        mime:
+          type: string
+        name:
+          type: string
     BtwIn:
       type: object
       required:
@@ -3882,6 +3955,15 @@ components:
           format: int64
         kind:
           type: string
+        lane:
+          type:
+          - string
+          - 'null'
+          description: '`soon` for a La Poste message La Poste delivered to a topic: the lanes migration puts it in Soon; null for every other item.'
+        laposte:
+          oneOf:
+          - $ref: '#/components/schemas/LaposteView'
+          - type: 'null'
         name:
           type:
           - string
@@ -3931,6 +4013,74 @@ components:
           type:
           - string
           - 'null'
+    LaposteSendIn:
+      type: object
+      required:
+      - to
+      - type
+      - body
+      properties:
+        body:
+          type: string
+        to:
+          type: string
+        type:
+          type: string
+    LaposteView:
+      type: object
+      description: 'What a La Poste item holds (stored as its body): a new message to sort in Chat (`triage`), or one La Poste delivered to a topic (`topic`).'
+      required:
+      - mid
+      - short
+      - stage
+      - body
+      - attachments
+      - transfer
+      - replies
+      properties:
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Attachment'
+        body:
+          type: string
+        from:
+          oneOf:
+          - $ref: '#/components/schemas/Sender'
+          - type: 'null'
+        header:
+          type:
+          - string
+          - 'null'
+        mid:
+          type: string
+        replies:
+          type: array
+          items:
+            type: string
+        short:
+          type: string
+        stage:
+          type: string
+        suggested:
+          oneOf:
+          - $ref: '#/components/schemas/SimilarTopic'
+          - type: 'null'
+        summary:
+          type:
+          - string
+          - 'null'
+        transfer:
+          type: boolean
+        type:
+          type:
+          - string
+          - 'null'
+        useful_until:
+          type:
+          - integer
+          - 'null'
+          format: int64
     LargeMove:
       type: object
       required:
@@ -4198,6 +4348,24 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RuleView'
+    Person:
+      type: object
+      required:
+      - address
+      - name
+      - machines
+      - you
+      properties:
+        address:
+          type: string
+        machines:
+          type: array
+          items:
+            type: string
+        name:
+          type: string
+        you:
+          type: boolean
     PinIn:
       type: object
       required:
@@ -4782,6 +4950,40 @@ components:
           type:
           - string
           - 'null'
+    Sender:
+      type: object
+      required:
+      - person
+      - device
+      - machine
+      - mine
+      properties:
+        conv_title:
+          type:
+          - string
+          - 'null'
+        device:
+          type: string
+        harness:
+          type:
+          - string
+          - 'null'
+        machine:
+          type: string
+        mine:
+          type: boolean
+        person:
+          type: string
+    SentView:
+      type: object
+      required:
+      - short
+      - to
+      properties:
+        short:
+          type: string
+        to:
+          type: string
     SimilarTopic:
       type: object
       required:
@@ -5030,6 +5232,18 @@ components:
             - pool
           pool:
             $ref: '#/components/schemas/PoolStats'
+    StatusView:
+      type: object
+      required:
+      - state
+      properties:
+        detail:
+          type:
+          - string
+          - 'null'
+        state:
+          type: string
+          description: 'off (NIER_LAPOSTE unset), connecting, live (Nier sorts new messages), popup (La Poste''s own popup is open), down (La Poste unreachable), incompatible (its protocol changed: its popup works as before).'
     Step:
       type: object
       properties:

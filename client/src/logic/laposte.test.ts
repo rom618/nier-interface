@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import type { Item, LaposteView } from "../api/types";
+import { answer, cardTitle, laposteItems, senderLabel, sizeLabel, statusLine, topicNameFor } from "./laposte";
+
+const view = (over: Partial<LaposteView> = {}): LaposteView => ({
+  mid: "m1",
+  short: "LP-1",
+  stage: "triage",
+  from: { person: "Mathieu", device: "d", machine: "laptop", mine: false },
+  body: "The invoice export fails for March",
+  attachments: [],
+  transfer: false,
+  replies: [],
+  ...over,
+});
+
+const item = (id: number, topic: number, over: Partial<Item> = {}): Item => ({ id, kind: "later", text: "t", short: "s", topic_id: topic, thread_id: 1, blocking: false, created: id, laposte: view(), ...over });
+
+describe("La Poste cards", () => {
+  it("lists the open La Poste items of a topic, oldest first, and nothing else", () => {
+    const list = [item(3, 9), item(1, 9), item(2, 9, { closed: { line: "sent", fail: false, blocking: false, log: [] } }), item(4, 8), item(5, 9, { laposte: null })];
+    expect(laposteItems(list, 9).map((i) => i.id)).toEqual([1, 3]);
+  });
+
+  it("names the sender as a person, or the person's own conversation", () => {
+    expect(senderLabel(view().from)).toBe("Mathieu (laptop)");
+    expect(senderLabel({ person: "Rom", device: "d", machine: "work", mine: true })).toBe("you (work)");
+    expect(senderLabel({ person: "Rom", device: "d", machine: "work", mine: true, conv_title: "vertige" })).toBe('you, from "vertige" (work)');
+    expect(cardTitle(view({ stage: "topic", from: null, header: "message de Mathieu (laptop de Mathieu)" }))).toBe("message de Mathieu (laptop de Mathieu)");
+  });
+
+  it("says why Nier does not sort, and nothing while it does", () => {
+    expect(statusLine(null)).toBeNull();
+    expect(statusLine({ state: "live" })).toBeNull();
+    expect(statusLine({ state: "off" })).toBeNull();
+    expect(statusLine({ state: "incompatible", detail: "protocole 2" })).toContain("its own popup sorts new messages again");
+    expect(statusLine({ state: "popup" })).toContain("popup is open");
+    expect(statusLine({ state: "down" })).toContain("nothing is lost");
+  });
+
+  it("sizes and a default name for a new topic", () => {
+    expect([sizeLabel(820), sizeLabel(220_400), sizeLabel(8_700_000)]).toEqual(["820 B", "220 KB", "8.7 MB"]);
+    expect(topicNameFor(view())).toBe("the-invoice-export");
+    expect(topicNameFor(view({ summary: "Échéance du contrat", body: "x" }))).toBe("échéance-contrat");
+    expect(topicNameFor(view({ body: "?!" }))).toBe("la-poste");
+  });
+
+  it("answers carry only what the server reads", () => {
+    expect(answer.send()).toEqual({ choice: "send" });
+    expect(answer.send(7)).toEqual({ choice: "send", topic_id: 7 });
+    expect(answer.newTopic(" printers ")).toEqual({ choice: "new", text: "printers" });
+    expect(answer.later()).toEqual({ choice: "later" });
+    expect(answer.reply(" yes ")).toEqual({ choice: "reply", text: "yes" });
+    expect(answer.agent()).toEqual({ choice: "agent" });
+  });
+});

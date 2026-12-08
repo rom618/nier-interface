@@ -31,6 +31,10 @@ import type {
   Activity,
   Item,
   ItemAnswerIn,
+  LapostePerson,
+  LaposteSent,
+  LaposteStatus,
+  LaposteType,
   NewTopicIn,
   PermMode,
   PermissionsView,
@@ -247,6 +251,13 @@ export const runItem = (id: number) => request<Item>("POST", `/api/items/${id}/r
 export const dismissItem = (id: number) => request<Item>("POST", `/api/items/${id}/dismiss`);
 
 export const getChat = () => request<ChatOut>("GET", "/api/chat");
+
+export const getLaposte = () => request<LaposteStatus>("GET", "/api/laposte");
+
+export const lapostePeople = () => request<LapostePerson[]>("GET", "/api/laposte/people");
+
+export const laposteSend = (topic: number, to: string, type: LaposteType, body: string) =>
+  request<LaposteSent>("POST", `/api/topics/${topic}/laposte`, { to, type, body });
 
 export const readerRepos = () => request<ReaderRepo[]>("GET", "/api/reader/repos");
 

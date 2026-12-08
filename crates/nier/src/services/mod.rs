@@ -24,6 +24,7 @@ pub mod topic_ops;
 pub mod topics;
 pub mod dev;
 pub mod items;
+pub mod laposte;
 pub mod live;
 pub mod migrate;
 pub mod pending;

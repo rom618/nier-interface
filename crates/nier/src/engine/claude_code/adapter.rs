@@ -51,6 +51,7 @@ pub struct AdapterConfig {
     pub plugin_allow: Vec<String>,
     pub nier_url: Option<String>,
     pub judge: PermissionJudge,
+    pub extra_env: Vec<(String, String)>,
 }
 
 impl AdapterConfig {
@@ -72,6 +73,7 @@ impl AdapterConfig {
             plugin_allow: Vec::new(),
             nier_url: None,
             judge: PermissionJudge::Nier,
+            extra_env: Vec::new(),
         }
     }
 }
@@ -263,6 +265,7 @@ impl ClaudeCodeEngine {
         if let Some(url) = &self.cfg.nier_url {
             env.push(("NIER_URL".into(), url.clone()));
         }
+        env.extend(self.cfg.extra_env.iter().cloned());
         env
     }
 

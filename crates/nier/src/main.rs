@@ -19,6 +19,7 @@ async fn main() -> anyhow::Result<()> {
         "migrate" => migrate().await,
         "open" | "topics" => open_cmd(&command).await,
         "mirror" => mirror_cmd().await,
+        "laposte-relay" => laposte_relay().await,
         _ => {
             eprintln!("usage: nier serve | mcp | hook permission | agent-key | open | topics | migrate | mirror push");
             std::process::exit(2);
@@ -38,6 +39,8 @@ async fn build_state() -> anyhow::Result<AppState> {
     adapter.plugin_allow = nier::config::plugin_script_rules(&config.worker_plugin_dirs);
     adapter.nier_url = Some(format!("http://{}", config.http_addr));
     adapter.judge = config.permission_judge;
+    let laposte_env = if config.laposte.is_some() { nier::services::laposte::worker_env() } else { Vec::new() };
+    adapter.extra_env = laposte_env.clone();
     let claude = Arc::new(ClaudeCodeEngine::new(Arc::new(RealTmux), adapter));
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     let mut pi_cfg = PiConfig::new(
@@ -47,6 +50,7 @@ async fn build_state() -> anyhow::Result<AppState> {
         config.socket_path.clone(),
     );
     pi_cfg.model = std::env::var("NIER_PI_MODEL").ok();
+    pi_cfg.extra_env = laposte_env;
     let pi = Arc::new(PiEngine::new(Arc::new(RealTmux), pi_cfg));
     let engine = Arc::new(MultiEngine::new(claude, pi));
     let mut state = AppState::new(pool, config.clone(), engine, nier::services::bugs::load_sink(&config.dsn_path));
@@ -89,6 +93,7 @@ async fn serve() -> anyhow::Result<()> {
     nier::services::transcripts::spawn_scanner(state.clone());
     nier::services::upkeep::spawn_daily(state.clone());
     nier::services::auth::spawn_reconciler(state.clone());
+    nier::services::laposte::spawn(&state);
     tracing::info!(addr = %state.config.http_addr, "nier listening");
     let internal = state.clone();
     tokio::spawn(async move {
@@ -101,6 +106,15 @@ async fn serve() -> anyhow::Result<()> {
         nier::services::extra_listener::spawn(addr, nier::extra_router(state.clone()));
     }
     axum::serve(listener, router).await?;
+    Ok(())
+}
+
+async fn laposte_relay() -> anyhow::Result<()> {
+    let Some(socket) = std::env::args().nth(2) else {
+        eprintln!("usage: nier laposte-relay <socket> (started by nier serve, one per topic)");
+        std::process::exit(2);
+    };
+    nier::services::laposte::relay(std::path::Path::new(&socket)).await?;
     Ok(())
 }
 

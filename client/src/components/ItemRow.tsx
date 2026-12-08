@@ -86,7 +86,7 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
                 from {sourceLabel(item.source.file)}
               </span>
             )}
-            {open && !item.run && !item.topic_closed && short && (
+            {open && !item.run && !item.topic_closed && short && !item.laposte && (
               <span className="ra">
                 {item.kind !== "later" && <LinkBtn onClick={toggleNote}>note</LinkBtn>}
                 <Choices item={item} onPick={commit} />
@@ -103,7 +103,7 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
       {item.run && <pre className="out">{item.run.lines.slice(-4).join("\n") || "starting..."}</pre>}
       {runNote && <div className="fst rx">{runNote}</div>}
       {item.kind === "proposal" && open && !pick && !item.run && !item.topic_closed && <ProposalPreview item={item} />}
-      {!item.run && open && !pick && !item.topic_closed && (
+      {!item.run && open && !pick && !item.topic_closed && !item.laposte && (
         <Controls item={item} short={short} note={note} toggleNote={toggleNote} commit={commit} />
       )}
     </li>

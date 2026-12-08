@@ -75,6 +75,22 @@ async fn start_without_transcript_is_blocked_and_nothing_is_pasted() {
 }
 
 #[tokio::test]
+async fn workers_carry_the_extra_env_so_la_poste_stays_out_of_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let mut cfg = config(dir.path());
+    cfg.extra_env = nier::services::laposte::worker_env();
+    let engine = ClaudeCodeEngine::new(tmux.clone(), cfg);
+    let _ = engine.start(spec(dir.path(), None)).await;
+    let new = tmux.calls().into_iter().find(|c| c.args[0] == "new-session").unwrap();
+    assert!(new.args.windows(2).any(|w| w == ["-e", "LAPOSTE_NO_MOD=1"]), "{:?}", new.args);
+    assert!(new.args.windows(2).any(|w| w == ["-e", "LAPOSTE_MOD=auto"]), "{:?}", new.args);
+    let plain = Arc::new(FakeTmux::default());
+    let _ = ClaudeCodeEngine::new(plain.clone(), config(dir.path())).start(spec(dir.path(), None)).await;
+    assert!(!plain.calls()[0].args.iter().any(|a| a.starts_with("LAPOSTE")), "off: nothing added");
+}
+
+#[tokio::test]
 async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
     let dir = tempfile::tempdir().unwrap();
     let tmux = Arc::new(FakeTmux::default());
@@ -311,6 +327,19 @@ mod pi {
         c.stop_grace = Duration::from_millis(50);
         c.handoff_wait = Duration::from_millis(300);
         c
+    }
+
+    #[tokio::test]
+    async fn pi_workers_carry_the_extra_env_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let mut cfg = pcfg(dir.path());
+        cfg.extra_env = nier::services::laposte::worker_env();
+        let sp = spec(dir.path(), None);
+        std::fs::create_dir_all(&sp.cwd).unwrap();
+        let _ = PiEngine::new(tmux.clone(), cfg).start(sp).await;
+        let new = tmux.calls().into_iter().find(|c| c.args[0] == "new-session").unwrap();
+        assert!(new.args.windows(2).any(|w| w == ["-e", "LAPOSTE_NO_MOD=1"]) && new.args.windows(2).any(|w| w == ["-e", "LAPOSTE_MOD=auto"]), "{:?}", new.args);
     }
 
     #[tokio::test]

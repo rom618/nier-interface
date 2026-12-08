@@ -3,6 +3,7 @@ pub mod bugs;
 pub mod events;
 pub mod held;
 pub mod items;
+pub mod laposte;
 pub mod migrate;
 pub mod pending;
 pub mod perm_rules;
@@ -98,6 +99,8 @@ fn mirror_scrub() -> Vec<String> {
         format!("DELETE FROM held_messages WHERE thread_id IN ({t})"),
         format!("DELETE FROM warmups WHERE thread_id IN ({t}) OR topic_id IN ({p})"),
         format!("DELETE FROM workers WHERE thread_id IN ({t})"),
+        format!("DELETE FROM laposte_messages WHERE send_topic_id IN ({p}) OR card_id IN (SELECT id FROM items WHERE topic_id IN ({p}) OR thread_id IN ({t})) OR topic_item_id IN (SELECT id FROM items WHERE topic_id IN ({p}) OR thread_id IN ({t}))"),
+        format!("DELETE FROM laposte_convs WHERE topic_id IN ({p}) OR thread_id IN ({t})"),
         format!("DELETE FROM items WHERE topic_id IN ({p}) OR thread_id IN ({t}) OR target_topic_id IN ({p})"),
         format!("DELETE FROM transcripts WHERE parent_id IN (SELECT id FROM transcripts WHERE topic_id IN ({p}) OR thread_id IN ({t}))"),
         format!("DELETE FROM transcripts WHERE topic_id IN ({p}) OR thread_id IN ({t})"),
