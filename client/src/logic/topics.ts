@@ -59,3 +59,9 @@ export function todoGroups(list: Item[]): { label: string; items: Item[] }[] {
     { label: "Checks", items: checks },
   ].filter((g) => g.items.length);
 }
+
+export function kindTarget(item: Item): { name: string; kind: string } | null {
+  if (item.kind !== "proposal" || !item.name || !item.body) return null;
+  const body = JSON.parse(item.body) as { verb?: string; data?: { kind?: string } | null };
+  return body.verb === "propose-kind" && body.data?.kind ? { name: item.name, kind: body.data.kind } : null;
+}

@@ -245,3 +245,48 @@ async fn a_proposal_with_a_slot_puts_the_topic_in_that_slot() {
     let placed = slots["slots"].as_array().unwrap().iter().filter(|t| t.as_i64() == Some(target)).count();
     assert_eq!(placed, 1);
 }
+
+async fn kind_of(env: &common::Env, name: &str) -> String {
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    list.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap()["kind"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn a_kind_proposal_from_another_topic_names_its_target_and_applies_only_on_accept() {
+    let env = common::env().await;
+    let (radis, _) = topic(&env, "radis", "task").await;
+    let (here, thread) = topic(&env, "nier", "task").await;
+    let item = propose(&env, thread, "propose-kind", json!({"kind": "area", "topic": "radis"})).await;
+    let (_, items) = env.call("GET", &format!("/api/items?topic={here}"), None).await;
+    let card = items.as_array().unwrap().iter().find(|i| i["id"] == item).unwrap();
+    assert_eq!(card["name"], "radis", "{card}");
+    assert_eq!(kind_of(&env, "radis").await, "task");
+    let (s, v) = env.call("GET", &format!("/api/items/{item}/preview"), None).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["summary"], "sets the kind of radis to area");
+    assert_eq!(kind_of(&env, "radis").await, "task");
+    let (s, v) = accept(&env, item).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["result"]["topic_id"], radis);
+    assert_eq!(kind_of(&env, "radis").await, "area");
+    assert_eq!(kind_of(&env, "nier").await, "task");
+    let by_id = propose(&env, thread, "propose-kind", json!({"kind": "task", "topic": radis})).await;
+    assert_ne!(by_id, item);
+    let own = propose(&env, thread, "propose-kind", json!({"kind": "area"})).await;
+    let (_, items) = env.call("GET", &format!("/api/items?topic={here}"), None).await;
+    assert_eq!(items.as_array().unwrap().iter().find(|i| i["id"] == own).unwrap()["name"], "nier");
+    assert_eq!(accept(&env, own).await.0, 200);
+    assert_eq!(kind_of(&env, "nier").await, "area");
+}
+
+#[tokio::test]
+async fn a_kind_proposal_for_an_unknown_topic_is_refused_at_the_button() {
+    let env = common::env().await;
+    let (_, thread) = topic(&env, "nier", "task").await;
+    warm(&env, thread).await;
+    let worker = workers_q::live_for_thread(&env.state.pool, thread).await.unwrap().unwrap();
+    let err = buttons::press(&env.state, &worker, "propose-kind", "make it an area", Some(json!({"kind": "area", "topic": "nowhere"}))).await.unwrap_err();
+    assert!(err.to_string().contains("data.topic nowhere is not a topic"), "{err}");
+    let err = buttons::press(&env.state, &worker, "propose-kind", "make it an area", Some(json!({"kind": "area", "topic": true}))).await.unwrap_err();
+    assert!(matches!(err, nier::error::ServiceError::BadRequest(_)));
+}

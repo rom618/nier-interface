@@ -130,6 +130,9 @@ The look follows mockup a8 (kept outside this repo): tokens in
   other topics only (no pin, no Sort) and a pick calls `POST /api/threads/{id}/move {topic_id, dry_run:
   true}`; `MoveSheet` shows the summary and plan, Apply repeats it with `dry_run` false, reloads the topics
   and toasts "Moved to <topic>" with Undo, which opens Sort on the Applied tab (`store.sortTab`).
+- Kind proposals: a `propose-kind` card (`logic/topics.ts` `kindTarget`, from the item `name` and the
+  body's `data.kind`) shows the tag `<topic> → <kind>` next to its text, since the target may be
+  another topic than the card's.
 - Rename a thread: ChatHead More menu "Rename thread" (not for Chat) opens `RenameThread`
   (`SmallModals.tsx`, modal `rename`) with the current title; Enter or Rename calls `POST
   /api/threads/{id}/rename {title, dry_run: false}`, reloads and toasts "Thread renamed to <title>" with

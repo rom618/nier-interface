@@ -3,7 +3,7 @@ import type { Item } from "../api/types";
 import { ageStr, minutesSince } from "../logic/format";
 import { letterKeys } from "../logic/keys";
 import { pickText, rowChoices } from "../logic/outbox";
-import { sourceLabel } from "../logic/topics";
+import { kindTarget, sourceLabel } from "../logic/topics";
 import { dismissItem, pickItem, runScript, toggleOpenItem, unpick } from "../store/actions";
 import { set, useStore } from "../store/store";
 import { Chev, LinkBtn } from "./Primitives";
@@ -48,6 +48,7 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
     .filter(Boolean)
     .join(" ");
   const short = inlineOk(item);
+  const target = kindTarget(item);
   const commit = (i: number) => pickItem(item, i, noteRef.current?.value.trim() ?? "");
   const toggleNote = () => {
     set((s) => ({ noteOpenId: s.noteOpenId === item.id ? null : item.id }));
@@ -80,6 +81,11 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
                 item.text
               )}
             </span>
+            {target && (
+              <span className="tag" data-kind-target={target.name} title={`Accept makes the topic ${target.name} a${target.kind === "area" ? "n" : ""} ${target.kind}`}>
+                {target.name} {"\u2192"} {target.kind}
+              </span>
+            )}
             {item.topic_closed && <span className="tag">topic closed</span>}
             {open && item.source && (
               <span className="tag from" title={`${item.source.file}:${item.source.line}`}>

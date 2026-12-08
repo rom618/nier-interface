@@ -162,6 +162,21 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
             _ => return Err(ServiceError::BadRequest("give exactly one of data.topic_id or data.new_topic".into())),
         });
     }
+    let mut kind_target: Option<(i64, String)> = None;
+    if verb == "propose-kind" {
+        let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
+        let reference = match data.as_ref().and_then(|d| d.get("topic")) {
+            None | Some(Value::Null) => thread.topic_id.to_string(),
+            Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
+            Some(Value::Number(n)) => n.to_string(),
+            Some(_) => return Err(ServiceError::BadRequest("data.topic must be a topic id or exact name".into())),
+        };
+        let target = crate::services::agent::resolve_topic(state, &reference).await.map_err(|e| match e {
+            ServiceError::NotFound => ServiceError::BadRequest(format!("data.topic {reference} is not a topic; topic_list gives the ids")),
+            other => other,
+        })?;
+        kind_target = Some((target.id, target.name));
+    }
     let mut item_id = None;
     if let Some(kind) = known.item {
         let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
@@ -185,8 +200,8 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
             choices_json: (!offered.is_empty()).then(|| serde_json::to_string(&offered).unwrap_or_default()),
             allow_other: allow_other && !(kind == "proposal" || kind == "route" || verb == "approve"),
             cmd: str_of("cmd"),
-            name: route_target.as_ref().and_then(|(_, n, _)| n.clone()).or_else(|| str_of("name")),
-            target_topic_id: route_target.as_ref().and_then(|(id, _, _)| *id),
+            name: route_target.as_ref().and_then(|(_, n, _)| n.clone()).or_else(|| kind_target.as_ref().map(|(_, n)| n.clone())).or_else(|| str_of("name")),
+            target_topic_id: route_target.as_ref().and_then(|(id, _, _)| *id).or_else(|| kind_target.as_ref().map(|(id, _)| *id)),
             what: str_of("what"),
             sudo: d.and_then(|d| d.get("sudo")).and_then(Value::as_bool).unwrap_or(false),
             body: if kind == "proposal" { Some(json!({"verb": verb, "data": d}).to_string()) } else if kind == "route" { str_of("text") } else { None },
