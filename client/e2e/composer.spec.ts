@@ -100,6 +100,40 @@ test.describe("composer", () => {
     await expect(bubble).not.toContainText("pasted-");
   });
 
+  test("UC-nier-13: a screenshot pasted in the desktop app, which WebKitGTK leaves out of the paste event, is read from the clipboard and attached", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.pressSequentially("look");
+    await page.evaluate(() => {
+      const png = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
+      Object.defineProperty(navigator.clipboard, "read", { value: () => Promise.resolve([new ClipboardItem({ "image/png": png })]) });
+    });
+    const put = page.waitForRequest((r) => r.method() === "PUT" && /\/folder\/in\/pasted-\d{8}-\d{6}\.png/.test(r.url()));
+    await box.evaluate((el) => {
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }));
+    });
+    await put;
+    await expect(box).toHaveValue("look [Image #1] ");
+  });
+
+  test("UC-nier-13: pasting text leaves it to the box and never reads the clipboard", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    const box = page.locator("#msgbox");
+    await box.click();
+    const got = await box.evaluate((el) => {
+      let read = false;
+      Object.defineProperty(navigator.clipboard, "read", { value: () => ((read = true), Promise.resolve([])) });
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "hello");
+      const cancelled = !el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+      return { cancelled, read };
+    });
+    expect(got).toEqual({ cancelled: false, read: false });
+  });
+
   test("UC-attach-1: the paperclip picks files, uploads them to the topic and mentions them", async ({ page }) => {
     await start(page);
     await openTopic(page, "camera");

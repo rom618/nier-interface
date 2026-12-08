@@ -24,6 +24,15 @@ export function attachmentName(file: { name: string; type: string }, now: Date, 
   return validUploadName(file.name) ? file.name : null;
 }
 
+export async function clipboardImages(items: readonly Pick<ClipboardItem, "types" | "getType">[]): Promise<File[]> {
+  const out: File[] = [];
+  for (const it of items) {
+    const type = it.types.find((t) => t.startsWith("image/"));
+    if (type) out.push(new File([await it.getType(type)], "", { type }));
+  }
+  return out;
+}
+
 export function mentionText(names: string[]): string {
   return names.map((n) => `@in/${n}`).join(" ");
 }
