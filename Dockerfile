@@ -2,6 +2,7 @@ FROM rust:1.100.0-trixie AS server
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY mods ./mods
 RUN cargo build --release --locked -p nier
 
 FROM node:24.22.3-trixie-slim AS web

@@ -35,8 +35,8 @@ async fn build_state() -> anyhow::Result<AppState> {
     let secrets = [config.client_token_path.clone(), nier::cli::agent_key::default_key_file(), config.gate_secret_file.clone()];
     adapter.deny_rules = nier::engine::claude_code::adapter::secret_deny_rules(&secrets, std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref());
     adapter.disabled_plugins = config.worker_disabled_plugins.clone();
-    adapter.plugin_dirs = config.worker_plugin_dirs.clone();
-    adapter.plugin_allow = nier::config::plugin_script_rules(&config.worker_plugin_dirs);
+    adapter.plugin_dirs = nier::config::worker_plugin_dirs(config.worker_plugin_dirs_env.clone(), &config.bundled_mods_dir);
+    adapter.plugin_allow = nier::config::plugin_script_rules(&adapter.plugin_dirs);
     adapter.nier_url = Some(format!("http://{}", config.http_addr));
     adapter.judge = config.permission_judge;
     let laposte_env = if config.laposte.is_some() { nier::services::laposte::worker_env() } else { Vec::new() };

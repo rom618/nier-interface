@@ -38,7 +38,8 @@ pub struct Config {
     pub todo_owner: String,
     pub polkit_agent: Option<bool>,
     pub warm_dir: PathBuf,
-    pub worker_plugin_dirs: Vec<PathBuf>,
+    pub worker_plugin_dirs_env: Option<String>,
+    pub bundled_mods_dir: PathBuf,
     pub rate_limits_path: PathBuf,
     pub usage: UsageConfig,
     pub warm_wait_secs: u64,
@@ -217,10 +218,48 @@ fn env_opt(name: &str) -> Option<String> {
     std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
-pub fn worker_plugin_dirs(env: Option<String>) -> Vec<PathBuf> {
+include!(concat!(env!("OUT_DIR"), "/bundled_mods.rs"));
+
+/// Writes the `mods/` compiled into this binary to `<state>/<content hash>/mods` once, so an installed binary needs no source checkout.
+pub fn extract_bundled_mods(state: &Path) -> std::io::Result<PathBuf> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::PermissionsExt;
+    let mut hash = Sha256::new();
+    for (rel, bytes, exec) in BUNDLED_MODS {
+        hash.update(rel.as_bytes());
+        hash.update([0, *exec as u8]);
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    }
+    let root = state.join(&hex::encode(hash.finalize())[..16]);
+    let mods = root.join("mods");
+    if mods.is_dir() {
+        return Ok(mods);
+    }
+    std::fs::create_dir_all(&root)?;
+    let mut suffix = [0u8; 8];
+    getrandom::fill(&mut suffix).expect("os randomness");
+    let tmp = root.join(format!(".mods-{}", hex::encode(suffix)));
+    for (rel, bytes, exec) in BUNDLED_MODS {
+        let path = tmp.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(&path, bytes)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(if *exec { 0o755 } else { 0o644 }))?;
+    }
+    match std::fs::rename(&tmp, &mods) {
+        Ok(()) => Ok(mods),
+        Err(_) if mods.is_dir() => {
+            std::fs::remove_dir_all(&tmp)?;
+            Ok(mods)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+pub fn worker_plugin_dirs(env: Option<String>, state: &Path) -> Vec<PathBuf> {
     match env {
         Some(v) => v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect(),
-        None => bundled_plugins(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods")),
+        None => bundled_plugins(&extract_bundled_mods(state).unwrap_or_else(|e| panic!("bundled mods in {}: {e}", state.display()))),
     }
 }
 
@@ -310,7 +349,8 @@ impl Config {
                 _ => None,
             }),
             warm_dir: env_path("NIER_WARM_DIR", || runtime.join("cache-keepalive-fork")),
-            worker_plugin_dirs: worker_plugin_dirs(std::env::var("NIER_WORKER_PLUGIN_DIRS").ok()),
+            worker_plugin_dirs_env: std::env::var("NIER_WORKER_PLUGIN_DIRS").ok(),
+            bundled_mods_dir: home.join(".local/state/nier/bundled"),
             rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
             usage: parse_usage(std::env::var("NIER_USAGE").ok().as_deref(), |name| std::env::var(name).ok(), &home).unwrap_or_else(|e| panic!("NIER_USAGE: {e}")),
             warm_wait_secs: 90,
@@ -361,7 +401,8 @@ impl Config {
         ];
         c.todo_owner = "rom".into();
         c.warm_dir = dir.join("warm");
-        c.worker_plugin_dirs = Vec::new();
+        c.worker_plugin_dirs_env = Some(String::new());
+        c.bundled_mods_dir = dir.join("bundled");
         c.rate_limits_path = dir.join("rate-limits.json");
         c.usage = UsageConfig::Aether { url: "http://aether.invalid".into(), key_path: dir.join("aether-key") };
         c.warm_wait_secs = 3;
@@ -433,14 +474,20 @@ mod tests {
 
     #[test]
     fn worker_plugins_default_to_the_bundled_mod_and_an_empty_env_turns_them_off() {
-        let bundled = worker_plugin_dirs(None);
+        let state = tempfile::tempdir().unwrap();
+        let bundled = worker_plugin_dirs(None, state.path());
         let names: Vec<_> = bundled.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["keepalive-fork", "nier"]);
+        assert!(bundled.iter().all(|p| p.starts_with(state.path().canonicalize().unwrap())), "{bundled:?}");
         let rules = plugin_script_rules(&bundled);
         assert_eq!(rules.len(), 1);
         assert!(rules[0].starts_with("Bash(/") && rules[0].ends_with("/mods/nier/skills/nier/scripts/agent-client.py:*)"), "{rules:?}");
-        assert!(worker_plugin_dirs(Some(String::new())).is_empty());
-        assert_eq!(worker_plugin_dirs(Some("/a:/b".into())), [PathBuf::from("/a"), PathBuf::from("/b")]);
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/nier/skills/nier/scripts/agent-client.py");
+        assert_eq!(std::fs::read(bundled[1].join("skills/nier/scripts/agent-client.py")).unwrap(), std::fs::read(source).unwrap());
+        assert_eq!(worker_plugin_dirs(None, state.path()), bundled);
+        assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 1);
+        assert!(worker_plugin_dirs(Some(String::new()), state.path()).is_empty());
+        assert_eq!(worker_plugin_dirs(Some("/a:/b".into()), state.path()), [PathBuf::from("/a"), PathBuf::from("/b")]);
     }
 
     #[test]
