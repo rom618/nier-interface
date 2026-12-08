@@ -55,6 +55,13 @@ test.describe("topic list as the macro TODO list", () => {
     await expect(pop.locator('.ri[data-id="4"]')).toHaveCount(0);
   });
 
+  test("UC-todo-8: the later list has one heading per group, named Later like the rail", async ({ page }) => {
+    await start(page);
+    await expect(page.locator("#laterChip")).toHaveText(/^later \d+$/);
+    expect(await page.locator("#mgR .mgh").allTextContents()).toEqual(["Later", "Checks"]);
+    expect(await page.locator("#rb .rg").allTextContents()).toEqual(["Blocked on you", "Later"]);
+  });
+
   test("UC-split-2: a proposal card shows what Accept will do, and Accept says what was created with Open", async ({ page, isMobile }) => {
     test.skip(isMobile, "the for-later menu is a desktop surface");
     await start(page);
