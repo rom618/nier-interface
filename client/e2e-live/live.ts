@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 export { expect };
 
@@ -144,6 +145,14 @@ export function humanMessages(lines: any[]): string[] {
     if (a?.type === "queued_command" && (a.origin?.kind ?? "human") === "human") return [typeof a.prompt === "string" ? a.prompt : textOf({ message: { content: a.prompt } })];
     return [];
   });
+}
+
+/** The person's words the company permission judge reads in a message (garde-fou's `parole()`), null when it does not count it as theirs. */
+export async function judgeParole(text: string): Promise<string | null> {
+  const path = process.env.NIER_JUDGE_PAROLES;
+  if (!path) throw new Error("set NIER_JUDGE_PAROLES to the judge's paroles.mjs (garde-fou: hooks/paroles.mjs of its brique)");
+  const { parole } = await import(pathToFileURL(path).href);
+  return parole(text);
 }
 
 export function arrivalIdxs(lines: any[], word: string): number[] {

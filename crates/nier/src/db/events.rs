@@ -239,7 +239,7 @@ pub async fn has_notice(pool: &Pool, thread_id: i64, text: &str) -> Result<bool,
 
 pub async fn claim_unconfirmed_user_text(pool: &Pool, thread_id: i64, text: &str, uuid: &str) -> Result<Option<i64>, DbError> {
     let id: Option<i64> = sqlx::query_scalar(
-        "SELECT id FROM events WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND kind IN ('user_text', 'results') AND internal = 0 AND source_uuid IS NULL
+        "SELECT id FROM events WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND kind IN ('user_text', 'results') AND (internal = 0 OR json_extract(body_json, '$.delivery') IS NOT NULL) AND source_uuid IS NULL
          AND replace(trim(COALESCE(json_extract(body_json, '$.sent_text'), json_extract(body_json, '$.text')), ' ' || char(9) || char(10) || char(13)), char(9), '    ') = ? ORDER BY seq LIMIT 1",
     )
     .bind(thread_id)
@@ -254,7 +254,7 @@ pub async fn claim_unconfirmed_user_text(pool: &Pool, thread_id: i64, text: &str
 pub async fn unclaimed_user_texts(pool: &Pool, thread_id: i64, limit: i64) -> Result<Vec<(i64, String)>, DbError> {
     sqlx::query_as(
         "SELECT id, replace(trim(COALESCE(json_extract(body_json, '$.sent_text'), json_extract(body_json, '$.text')), ' ' || char(9) || char(10) || char(13)), char(9), '    ') FROM events
-         WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND kind = 'user_text' AND internal = 0 AND source_uuid IS NULL ORDER BY seq LIMIT ?",
+         WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND kind = 'user_text' AND (internal = 0 OR json_extract(body_json, '$.delivery') IS NOT NULL) AND source_uuid IS NULL ORDER BY seq LIMIT ?",
     )
     .bind(thread_id)
     .bind(limit)

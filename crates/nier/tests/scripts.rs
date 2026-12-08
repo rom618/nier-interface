@@ -117,9 +117,9 @@ async fn dismissing_a_script_closes_it_and_tells_the_agent_not_to_run_it() {
     let events = env.wait_events(thread, 1).await;
     let results = events.iter().find(|e| e["kind"] == "results").unwrap();
     assert!(results["body"]["text"].as_str().unwrap().contains("not run"));
-    let sent = env.wait_sent("nier-1", 2).await;
-    let context = nier::engine::from_app(&format!("The items the answers above refer to:\n- Item #{id} (script): \"install\". Not run now: do not run it yourself."));
-    assert_eq!(sent.last().unwrap(), &format!("My answers in Nier:\n- Item #{id}: Not now\n\n{context}"), "only the person's choice is typed as their words");
+    let sent = env.wait_sent("nier-1", 3).await;
+    let context = nier::engine::from_app(&format!("The items the person's answers refer to:\n- Item #{id} (script): \"install\". Not run now: do not run it yourself."));
+    assert_eq!(sent[sent.len() - 2..], [context, format!("My answers in Nier:\n- Item #{id}: Not now")], "Nier's part first, then only the person's choice as their words");
     assert!(!sdir.path().join("later.log").exists());
     let (s, _) = env.call("POST", &format!("/api/items/{id}/dismiss"), None).await;
     assert_eq!(s, 409);

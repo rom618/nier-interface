@@ -512,7 +512,7 @@ pub fn results_parts(rows: &[ItemRow]) -> (Option<String>, Option<String>) {
     let ran: Vec<String> = rows.iter().filter(|r| person_line(r).is_none()).map(result_line).collect();
     let refs: Vec<String> = rows.iter().filter(|r| person_line(r).is_some()).map(context_line).collect();
     let list = |head: &str, lines: Vec<String>| (!lines.is_empty()).then(|| format!("{head}\n- {}", lines.join("\n- ")));
-    let app: Vec<String> = [list("Scripts the user ran from Nier:", ran), list("The items the answers above refer to:", refs)].into_iter().flatten().collect();
+    let app: Vec<String> = [list("Scripts the user ran from Nier:", ran), list("The items the person's answers refer to:", refs)].into_iter().flatten().collect();
     (list("My answers in Nier:", mine), (!app.is_empty()).then(|| app.join("\n\n")))
 }
 
@@ -521,10 +521,13 @@ pub fn results_block(rows: &[ItemRow]) -> String {
     [mine, app].into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
-/// What Nier pastes: the person's part as their own words, Nier's part after it with the app label.
-pub fn results_sent(rows: &[ItemRow]) -> String {
+/// What Nier sends: Nier's part with the app label first, then the person's answers alone as their own words.
+pub fn results_sent(rows: &[ItemRow]) -> (Option<String>, String) {
     let (mine, app) = results_parts(rows);
-    [mine, app.map(|a| crate::engine::from_app(&a))].into_iter().flatten().collect::<Vec<_>>().join("\n\n")
+    match mine {
+        Some(m) => crate::services::workers::message_parts(&m, None, app.as_deref().into_iter().collect::<Vec<_>>().as_slice()),
+        None => (None, app.map(|a| crate::engine::from_app(&a)).unwrap_or_default()),
+    }
 }
 
 pub async fn take_outbox_block(state: &AppState, topic_id: i64) -> ServiceResult<Option<(String, Vec<ItemRow>)>> {
@@ -570,8 +573,8 @@ pub async fn deliver_now(state: &AppState, topic_id: i64, rows: Vec<ItemRow>) ->
     }
     let thread_id = thread_for(state, topic_id, &rows).await?;
     let block = results_block(&rows);
-    let sent = results_sent(&rows);
-    workers::send_raw(state, thread_id, &sent, results_event(thread_id, &block, &rows, Some(&sent))).await?;
+    let (before, sent) = results_sent(&rows);
+    workers::send_raw(state, thread_id, before.as_deref(), &sent, results_event(thread_id, &block, &rows, Some(&sent))).await?;
     finalize_sent(state, &rows).await?;
     Ok(rows.len())
 }

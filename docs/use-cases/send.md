@@ -16,9 +16,9 @@ worker start never makes the interface feel stuck.
 - UC-send-5 (unit, live) My clicks in Nier are my words, and only mine: an answer to a question, a form,
   a comment on Allow, Done or a choice on an item reach the agent unlabelled and contain only the option
   label I clicked or the text I typed, with a number (`question #N`, `item #N`) for what it answers. The
-  agent's own question or item text follows in a `<nier-app>` labelled block, so the company permission
-  judge accepts the agent citing my choice as my agreement and never accepts agent words as mine; script
-  results Nier reports follow with the label.
+  agent's own question or item text, and script results Nier reports, go just before it as a separate
+  `<nier-app>` labelled message, and my part follows alone as a plain message, so the company permission
+  judge accepts the agent citing my choice as my agreement and never accepts agent words as mine.
 - UC-send-6 (unit, live) My multi-line or long message reaches a Claude Code agent as the plain text I
   typed, not as a `<pasted_content>` block that the company judge does not read as my words: Nier types
   it line by line (Ctrl+J between lines, Enter once at the end) and pastes only its own labelled text and

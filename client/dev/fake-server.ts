@@ -633,7 +633,7 @@ function deliver(topicId: number, rows: Item[]) {
     const note = r.selected?.note;
     return `Item #${r.id}: ${note ? (label ? `${label} (note: ${note})` : note) : label}`;
   };
-  const text = `My answers in Nier:\n${rows.map((r) => `- ${said(r)}`).join("\n")}\n\nThe items the answers above refer to:\n${rows.map((r) => `- Item #${r.id} (${r.kind}): "${r.short}".`).join("\n")}`;
+  const text = `My answers in Nier:\n${rows.map((r) => `- ${said(r)}`).join("\n")}\n\nThe items the person's answers refer to:\n${rows.map((r) => `- Item #${r.id} (${r.kind}): "${r.short}".`).join("\n")}`;
   addEvent(thread, "results", { text, items: lines }, "system");
   for (const r of rows) closeItem(r, lines.find((l) => l.id === r.id)!.line);
   void topicId;

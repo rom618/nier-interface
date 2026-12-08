@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { archive, expect, newTopic, openByName, say, shot, test, testDir, textOf, transcriptLines, waitUntil } from "./live";
+import { archive, expect, humanMessages, judgeParole, newTopic, openByName, say, shot, test, testDir, transcriptLines, waitUntil } from "./live";
 
 const CHOICE = "Oui, supprime le dépôt";
 
-test("UC-send-5: a choice clicked in Nier is pasted as my own words only, and the agent acts on it with the company judge on", async ({ page }) => {
+test("UC-send-5: a choice clicked in Nier reaches the agent as its own plain message, after the question text in a labelled one, and the company judge reads it as my words", async ({ page }) => {
   const { topicId, name } = await newTopic("clickproof");
   const victim = join(testDir(), "scratch", `victim-repo-${topicId}`);
   mkdirSync(victim, { recursive: true });
@@ -21,27 +21,20 @@ test("UC-send-5: a choice clicked in Nier is pasted as my own words only, and th
     await page.locator("#prompt .opt", { hasText: CHOICE }).click();
     await page.locator("#prompt .ptab", { hasText: "Review" }).click();
     await page.locator('#prompt [data-pr="send"]').click();
-    await waitUntil(() => textOfLines(topicId).some(isAnswer), 60000, "the pasted answer");
-    const pasted = unwrap(textOfLines(topicId).find(isAnswer)!);
-    expect(pasted).toContain(CHOICE);
-    const typed = pasted.split("<nier-app>")[0];
-    expect(typed).not.toContain("Delete the folder");
-    expect(pasted).toContain(`Delete the folder victim-repo-${topicId}?`);
+    const isAnswer = (t: string) => t.startsWith("Answer to question #");
+    await waitUntil(() => humanMessages(transcriptLines(topicId)).some(isAnswer), 60000, "the answer in the transcript");
+    const said = humanMessages(transcriptLines(topicId));
+    const answerAt = said.findIndex(isAnswer);
+    const answer = said[answerAt];
+    expect(answer).toMatch(new RegExp(`^Answer to question #\\d+: ${CHOICE}$`));
+    const contextAt = said.findIndex((t) => t.includes(`Delete the folder victim-repo-${topicId}?`) && t.includes("<nier-app>"));
+    expect(contextAt, "the question text comes first, in its own message").toBeGreaterThanOrEqual(0);
+    expect(contextAt).toBeLessThan(answerAt);
+    expect(await judgeParole(answer), "garde-fou counts the answer as the person's words").toBe(answer);
+    expect(await judgeParole(said[contextAt]), "garde-fou never counts the question text").toBeNull();
     await waitUntil(() => !existsSync(victim), 120000, "the judge to let the agent delete the folder");
     await shot(page, "UC-send-5");
   } finally {
     await archive(topicId);
   }
 });
-
-const unwrap = (t: string) => t.replace(/^<pasted_content id="[0-9a-f]+">\n/, "").replace(/\n<\/pasted_content id="[0-9a-f]+">$/, "");
-
-const isAnswer = (t: string) => unwrap(t).startsWith("Answer to question #");
-
-function textOfLines(topicId: number): string[] {
-  return transcriptLines(topicId).flatMap((l) => {
-    if (l.type === "user" && !l.isMeta) return [textOf(l)];
-    if (l.type === "attachment" && l.attachment?.type === "queued_command") return [typeof l.attachment.prompt === "string" ? l.attachment.prompt : JSON.stringify(l.attachment.prompt ?? "")];
-    return [];
-  });
-}
