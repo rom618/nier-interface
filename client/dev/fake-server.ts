@@ -1406,9 +1406,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const note = typeof b.note === "string" ? b.note : null;
     if (isPending(item)) {
       if (item.kind === "permission" && choice !== "allow" && choice !== "allow_always" && choice !== "deny") return json(res, 400, { error: "choice must be allow, allow_always or deny" });
-      if (item.kind === "question" && !choice && !note) return json(res, 400, { error: "choice or note is required for a question" });
+      const hasAnswers = typeof b.answers === "object" && b.answers !== null;
+      if (item.kind === "question" && !choice && !note && !hasAnswers) return json(res, 400, { error: "choice, note or answers is required for a question" });
       item.selected = { choice, note };
-      db.answers.push({ id: item.id, choice, note, has_answers: typeof b.answers === "object" && b.answers !== null });
+      db.answers.push({ id: item.id, choice, note, has_answers: hasAnswers });
       if (item.kind === "permission" && choice === "allow_always") (db.rules[item.topic_id] ??= []).push({ id: db.ruleId++, rule: `Bash(${(item.cmd ?? "").split(" ").slice(0, 2).join(" ")}:*)` });
       const line = item.kind === "permission" ? `${labelOf(item, choice).toLowerCase()}: ${item.short}` : `answered: ${note ?? labelOf(item, choice)}`;
       closeItem(item, line);

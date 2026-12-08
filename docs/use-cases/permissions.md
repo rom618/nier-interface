@@ -8,6 +8,10 @@ with full information.
 - UC-ask-2 (live) "Chat about this" denies the form with the message and the agent answers in the
   chat.
 - UC-ask-3 (live) A form answered with the mouse only.
+- UC-ask-4 (e2e) A draft typed before a form opens is still in the box once the form is answered:
+  the box hides while the form shows and lets go of the focus, so the form's keys (digits, Enter,
+  Ctrl+Enter) answer the form instead of typing into or sending the draft (WebKitGTK, the desktop
+  app's engine, keeps the focus in a hidden box).
 - UC-perm-1 (live) An Edit permission shows the diff; Allow always means the next edit asks nothing.
 - UC-perm-2 (live) Deny with a comment: the transcript tool result carries the comment.
 - UC-perm-3 (e2e) An edit permission shows a colored diff.
