@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attachmentName, expandLabels, insertAt, mentionText, mentionWithLabels, pastedName } from "./attach";
+import { attachmentName, clipboardImages, expandLabels, insertAt, mentionText, mentionWithLabels, pastedName } from "./attach";
 
 const at = new Date(2026, 11, 2, 9, 5, 7);
 
@@ -21,6 +21,16 @@ describe("attach", () => {
     expect(insertAt("look", 4, "@in/a.png")).toEqual({ value: "look @in/a.png ", caret: 15 });
     expect(insertAt("a b", 2, "@in/x")).toEqual({ value: "a @in/x b", caret: 8 });
     expect(insertAt("", 0, "@in/x").value).toBe("@in/x ");
+  });
+  it("takes the images of a clipboard read and names them like a pasted screenshot", async () => {
+    const png = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
+    const items = [
+      { types: ["text/plain"], getType: () => Promise.reject(new Error("not asked")) },
+      { types: ["text/html", "image/png"], getType: (t: string) => (t === "image/png" ? Promise.resolve(png) : Promise.reject(new Error(t))) },
+    ];
+    const files = await clipboardImages(items);
+    expect(files.map((f) => [f.type, f.size])).toEqual([["image/png", 4]]);
+    expect(attachmentName(files[0], at, 0)).toBe("pasted-20261202-090507.png");
   });
 });
 

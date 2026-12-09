@@ -4,21 +4,62 @@ import { openTopic, post, sendMessage, start } from "./helpers";
 test.describe("keyboard", () => {
   test.skip(({ isMobile }) => !!isMobile, "keys are for the desktop client");
 
-  test("digit keys switch slots outside the composer, shift for slots 11-20", async ({ page }) => {
+  test("UC-slots-4: Alt+digit switches slots, Alt+Shift for slots 11-20", async ({ page }) => {
     await start(page);
     await page.locator("body").click({ position: { x: 5, y: 450 } });
-    await page.keyboard.press("5");
+    await page.keyboard.press("Alt+Digit5");
     await expect(page.locator("#crumb .area").first()).toHaveText("camera");
-    await page.keyboard.press("3");
+    await page.keyboard.press("Alt+Digit3");
     await expect(page.locator("#crumb .area").first()).toHaveText("nier");
-    await page.keyboard.press("0");
+    await page.keyboard.press("Alt+Digit0");
     await expect(page.locator("#swAssign")).toContainText("Slot 10 is empty");
     await page.keyboard.press("Escape");
     await expect(page.locator("#crumb .area").first()).toHaveText("nier");
-    await page.keyboard.press("Shift+Digit1");
+    await page.keyboard.press("Alt+Shift+Digit1");
     await expect(page.locator("#crumb .area").first()).toHaveText("kiosk");
-    await page.keyboard.press("Digit1");
+    await page.keyboard.press("Alt+Digit1");
     await expect(page.locator("#crumb .area").first()).toHaveText("rabbit");
+  });
+
+  test("UC-composer-12: typing with the focus outside the box writes in the box, digits included, and switches nothing", async ({ page }) => {
+    await start(page);
+    await page.locator('.slot[data-topic="camera"]').click();
+    await page.locator("#msgbox").fill("start ");
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await expect(page.locator("#msgbox")).not.toBeFocused();
+    await page.keyboard.type("go 3 c t g?");
+    await expect(page.locator("#msgbox")).toHaveValue("start go 3 c t g?");
+    await expect(page.locator("#msgbox")).toBeFocused();
+    await expect(page.locator("#crumb .area").first()).toHaveText("camera");
+    await expect(page.locator("#tri")).toHaveCount(0);
+    await expect(page.locator("#sw")).toHaveCount(0);
+  });
+
+  test("UC-composer-12: Ctrl+V with the focus outside the box pastes into the box", async ({ page }) => {
+    await start(page);
+    await page.locator('.slot[data-topic="camera"]').click();
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.evaluate(() => {
+      const box = document.getElementById("msgbox") as HTMLTextAreaElement;
+      box.addEventListener("paste", (e) => e.clipboardData && document.activeElement === box && box.setAttribute("data-pasted", "1"));
+    });
+    await page.keyboard.press("Control+v");
+    await expect(page.locator("#msgbox")).toBeFocused();
+    await expect(page.locator("#msgbox")).toHaveAttribute("data-pasted", "1");
+  });
+
+  test("UC-composer-12: keys keep their meaning in a field, a window, on a button and in an empty box", async ({ page }) => {
+    await start(page);
+    await page.locator('.slot[data-topic="camera"]').click();
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.keyboard.press("?");
+    await expect(page.locator("#help")).toBeVisible();
+    await page.keyboard.type("ab");
+    await expect(page.locator("#msgbox")).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+k");
+    await page.keyboard.type("mus");
+    await expect(page.locator("#msgbox")).toHaveValue("");
   });
 
   test("UC-slots-1: Ctrl+digit places and pins the open topic, Ctrl+Shift+digit in 11-20, swapping when occupied", async ({ page }) => {
@@ -61,7 +102,7 @@ test.describe("keyboard", () => {
     await page.keyboard.press("Control+Shift+Digit5");
     await expect(page.locator('.slot[data-i="4"]')).not.toHaveAttribute("data-topic", /.+/);
     await page.locator("body").click({ position: { x: 5, y: 450 } });
-    await page.keyboard.press("Digit5");
+    await page.keyboard.press("Alt+Digit5");
     await expect(page.locator("#swAssign")).toContainText("Slot 5 is empty");
     await page.keyboard.type("music");
     await page.keyboard.press("Enter");
@@ -70,10 +111,10 @@ test.describe("keyboard", () => {
     await expect(page.locator("#swAssign")).toHaveCount(0);
   });
 
-  test("UC-slots-3: Shift digit on an empty second-row slot opens the switcher for it", async ({ page }) => {
+  test("UC-slots-3: Alt+Shift digit on an empty second-row slot opens the switcher for it", async ({ page }) => {
     await start(page);
     await page.locator("body").click({ position: { x: 5, y: 450 } });
-    await page.keyboard.press("Shift+Digit8");
+    await page.keyboard.press("Alt+Shift+Digit8");
     await expect(page.locator("#swAssign")).toContainText("Slot 18 is empty");
     await page.keyboard.press("Escape");
     await expect(page.locator("#swAssign")).toHaveCount(0);
@@ -223,10 +264,10 @@ test.describe("keyboard", () => {
     await expect(page.locator("#help")).toHaveCount(0);
   });
 
-  test("t goes through other topics' blocking items, one at a time, then review and send", async ({ page }) => {
+  test("Go through blocking walks other topics' blocking items, one at a time, then review and send", async ({ page }) => {
     await start(page);
-    await page.locator("body").click({ position: { x: 5, y: 450 } });
-    await page.keyboard.press("t");
+    await page.locator("#todoBtn").click();
+    await page.locator('[data-act="triage"].goall').click();
     await expect(page.locator("#tri")).toContainText("1 of 3");
     await expect(page.locator("#tri")).toContainText("jetson");
     await page.keyboard.press("s");

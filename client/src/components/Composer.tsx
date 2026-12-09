@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, listFiles, uploadFile } from "../api/client";
 import type { Held } from "../api/types";
-import { type ImageLabels, attachmentName, expandLabels, insertAt, mentionWithLabels } from "../logic/attach";
+import { type ImageLabels, attachmentName, clipboardImages, expandLabels, insertAt, mentionWithLabels } from "../logic/attach";
 import { fitHeight } from "../logic/autosize";
 import { drafts, recallList } from "../logic/drafts";
 import { replaceEmoji } from "../logic/emoji";
@@ -541,9 +541,17 @@ export function Composer() {
             onKeyDown={onKeyDown}
             onPaste={(e) => {
               const files = Array.from(e.clipboardData.files);
-              if (!files.length) return;
+              if (files.length) {
+                e.preventDefault();
+                void attach(files);
+                return;
+              }
+              if (e.clipboardData.types.includes("text/plain")) return;
               e.preventDefault();
-              void attach(files);
+              navigator.clipboard
+                .read()
+                .then(clipboardImages)
+                .then(attach, (err: unknown) => toast(`Paste: ${err instanceof Error ? err.message : "clipboard not readable"}`));
             }}
             onDragOver={(e) => {
               if (e.dataTransfer.types.includes("Files")) e.preventDefault();

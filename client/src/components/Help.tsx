@@ -2,9 +2,8 @@ import { setModal, showSort } from "../store/actions";
 import { Modal } from "./Primitives";
 
 const NIER: [string, string][] = [
-  ["1 - 0", "Jump to slot 1-10 (0 is slot 10), outside the composer"],
-  ["Shift 1 - 0", "Jump to slot 11-20. An empty slot opens the topic switcher to choose what goes there"],
-  ["Alt 1 - 0", "Jump to slot 1-10 from anywhere, also while typing or with a window open"],
+  ["Any key", "A character typed anywhere goes to the message box, Ctrl V too"],
+  ["Alt 1 - 0", "Jump to slot 1-10 (0 is 10) from anywhere; an empty slot opens the switcher"],
   ["Alt Shift 1 - 0", "The same for slots 11-20"],
   ["Ctrl 1 - 0", "Move the open topic to slot 1-10 (swaps with the topic there) and pin it"],
   ["Ctrl Shift 1 - 0", "The same for slots 11-20"],
@@ -12,9 +11,9 @@ const NIER: [string, string][] = [
   ["Space, Enter", "In a question: select the choice (nothing is sent yet)"],
   ["Left Right, Tab", "In a question: previous or next question, then Review"],
   ["Ctrl Enter", "Send all answers"],
-  ["c, Alt C", "Open Chat, the free conversation with no topic; again to go back. Alt C works in the box too"],
-  ["Ctrl K, g", "Switch to any topic, pin it to a slot. In the composer Ctrl K kills to end of line, as in Claude Code"],
-  ["t", "Go through what other topics block on you, one at a time, then review and send"],
+  ["Alt C, c", "Open Chat, the free conversation with no topic; again to go back. c without a message box"],
+  ["Ctrl K, g", "Switch to any topic, pin it to a slot. In the composer Ctrl K kills to end of line, as in Claude Code. g without a message box"],
+  ["t", "Without a message box: go through what other topics block on you, one at a time, then review and send"],
   ["j k", "Move through the rail rows. Enter expands, a letter key picks a choice"],
   ["Alt, Ctrl", "Hold to show the slot numbers (Ctrl after half a second)"],
   ["Middle-click, x", "On a slot: close it. The topic stays and comes back to a slot when it needs you, or through Ctrl K"],

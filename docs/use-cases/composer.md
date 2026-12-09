@@ -13,4 +13,10 @@ As rom, I want the composer to behave like Claude Code's prompt, so that my habi
 - UC-composer-7 "/" after a space opens the slash menu; Tab takes the top match. Ctrl+] then a
   character moves the caret to its next occurrence.
 - UC-composer-8 "ultrathink" shows a tag; ":name:" turns into the emoji.
+- UC-composer-12 (e2e, live) Like a terminal (rom, 2026-12-08: « taper des choses lorsque la fenetre nier a le
+  focus le met directement dans la textbox »): a character typed while the focus is outside any field,
+  with no window or menu open, focuses the box and lands at the end of the text, first key included;
+  Ctrl+V there pastes into the box (an image attaches). Named keys (Enter, Esc, Tab, arrows, F-keys),
+  Ctrl and Alt shortcuts, Space on a focused button, "?" with an empty box (Help), a question's own
+  keys and the rail's j/k keep their meaning; c, g and t act only where no message box is shown.
 - Failure: Ctrl+C never clears the box while text is selected.

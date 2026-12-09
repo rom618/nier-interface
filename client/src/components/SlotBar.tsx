@@ -35,8 +35,8 @@ export function SlotBar() {
       <button
         className="icon sbtn chatbtn"
         id="chatBtn"
-        aria-label={noChat ? CHAT_NOT_READY : "Chat (c)"}
-        title={noChat ? CHAT_NOT_READY : "Chat (c, Alt C)"}
+        aria-label={noChat ? CHAT_NOT_READY : "Chat (Alt C)"}
+        title={noChat ? CHAT_NOT_READY : "Chat (Alt C)"}
         aria-pressed={onChat}
         disabled={noChat}
         onClick={() => void toggleChat()}
