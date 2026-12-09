@@ -163,7 +163,9 @@ impl Daemon {
                 if s.deliver_fails {
                     return Err((1003, "aucune conversation ouverte de ce nom sur cette machine".into()));
                 }
-                Ok(json!({"mid": p["ref"], "short": format!("LP-{}", p["ref"].as_str().unwrap()), "conv": p["conv"], "conv_title": null, "sender": "Mathieu", "expired": true}))
+                let r = p["ref"].as_str().unwrap();
+                let Some(mid) = r.strip_prefix("LP-") else { return Err((1003, format!("La Poste: aucun message LP-{} ici", r.to_uppercase()))) };
+                Ok(json!({"mid": mid, "short": r, "conv": p["conv"], "conv_title": null, "sender": "Mathieu", "expired": true}))
             }
             "driver.register" => {
                 let conv = format!("c{}", p["sessionId"].as_str().unwrap().rsplit(':').next().unwrap());
@@ -196,7 +198,7 @@ impl Daemon {
     }
 
     fn after_deliver(&self, p: &Value) {
-        let mid = p["ref"].as_str().unwrap().to_string();
+        let mid = p["ref"].as_str().unwrap().trim_start_matches("LP-").to_string();
         let conv = p["conv"].as_str().unwrap().to_string();
         self.s.lock().unwrap().tracks.insert(mid.clone(), ("delivered".into(), None));
         self.deliver(&conv, &mid, &delivery(&mid, "Mathieu", &format!("body of {mid}")));
@@ -857,7 +859,7 @@ async fn a_message_that_expired_while_sorted_is_delivered_with_deliver_conv_and_
     let del = lp.daemon.calls("deliver");
     assert_eq!(del.len(), 1);
     assert_eq!(del[0].role.as_deref(), Some("cli"));
-    assert_eq!(del[0].params, json!({"ref": "x1", "conv": format!("c{thread}"), "here": false, "env": {}}));
+    assert_eq!(del[0].params, json!({"ref": "LP-x1", "conv": format!("c{thread}"), "here": false, "env": {}}));
     lp.worker_text("body of x1").await;
 }
 

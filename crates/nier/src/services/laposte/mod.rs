@@ -924,16 +924,16 @@ enum Outcome {
     Expired,
 }
 
-async fn track(state: &AppState, mid: &str) -> Result<wire::Track, RpcError> {
+async fn track(state: &AppState, short: &str) -> Result<wire::Track, RpcError> {
     let rpc = state.laposte.main().ok_or_else(|| RpcError { code: code::CLOSED, message: "Nier is not sorting La Poste messages right now".into() })?;
-    Ok(rpc.call_as::<wire::Shown>("show", json!({"ref": mid})).await?.track)
+    Ok(rpc.call_as::<wire::Shown>("show", json!({"ref": short})).await?.track)
 }
 
 /// La Poste answers `popup.decide` before it delivers: the verdict (delivered, expired, refused) is in the message's track a moment later.
-async fn outcome(state: &AppState, mid: &str) -> Result<Outcome, RpcError> {
+async fn outcome(state: &AppState, short: &str) -> Result<Outcome, RpcError> {
     let deadline = tokio::time::Instant::now() + OUTCOME_WAIT;
     loop {
-        let t = track(state, mid).await?;
+        let t = track(state, short).await?;
         match (t.final_.as_deref(), t.stage.as_str()) {
             (Some("expired"), _) => return Ok(Outcome::Expired),
             (Some(f @ ("refused" | "kept")), _) => return Err(RpcError { code: code::BAD_TRANSITION, message: format!("La Poste did not deliver it: {f}") }),
@@ -946,18 +946,18 @@ async fn outcome(state: &AppState, mid: &str) -> Result<Outcome, RpcError> {
 
 /// Delivers the message into `conv`; a message that expired (before or while being sorted) is delivered anyway by `laposte deliver --conv`.
 async fn deliver_to(state: &AppState, view: &LaposteView, conv: &str) -> Result<(), RpcError> {
-    let expired = if track(state, &view.mid).await?.final_.as_deref() == Some("expired") {
+    let expired = if track(state, &view.short).await?.final_.as_deref() == Some("expired") {
         true
     } else {
         decide(state, json!({"mid": view.mid, "action": "deliver", "conv": conv, "follow_hours": FOLLOW_HOURS, "tell_conv": false})).await?;
-        matches!(outcome(state, &view.mid).await?, Outcome::Expired)
+        matches!(outcome(state, &view.short).await?, Outcome::Expired)
     };
     if !expired {
         return Ok(());
     }
     let rpc = cli(state).await.map_err(|e| RpcError { code: code::CLOSED, message: e.to_string() })?;
-    rpc.call_as::<wire::Delivered>("deliver", json!({"ref": view.mid, "conv": conv, "here": false, "env": {}})).await?;
-    match outcome(state, &view.mid).await? {
+    rpc.call_as::<wire::Delivered>("deliver", json!({"ref": view.short, "conv": conv, "here": false, "env": {}})).await?;
+    match outcome(state, &view.short).await? {
         Outcome::Delivered => Ok(()),
         Outcome::Expired => Err(RpcError { code: code::BAD_TRANSITION, message: "La Poste still reports it expired".into() }),
     }
