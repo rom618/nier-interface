@@ -13,7 +13,9 @@ export function fmtS(s: number): string {
 export function tok(n: number): string {
   if (n < 1000) return String(Math.round(n));
   const k = Math.round(n / 100) / 10;
-  return k < 1000 ? `${k.toFixed(1)}k` : `${(Math.round(n / 100000) / 10).toFixed(1)}M`;
+  if (k < 1000) return `${k.toFixed(1)}k`;
+  const m = Math.round(n / 100000) / 10;
+  return m < 1000 ? `${m.toFixed(1)}M` : `${(Math.round(n / 100000000) / 10).toFixed(1)}G`;
 }
 
 export function agentTokensTitle(a: { tokens: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number }): string {
