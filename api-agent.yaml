@@ -117,6 +117,30 @@ routes:
     '403': the item is not a later or check item
     '404': topic, row or file not found
     '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: search.all
+  method: GET
+  path: /api/agent/search
+  does: 'search every topic but private ones: topic names and goals, then session titles and first messages, then messages (word prefixes, by relevance then newest); each hit names topic, thread, date, snippet and event id, archived ones marked'
+  when: to find where something was discussed when the topic is not known
+  params:
+    limit: most rows to answer
+    q: words to find, each as a word prefix; under 2 characters answers nothing
+  body: null
+  destructive: false
+  answer:
+  - kind: message
+    topic_id: 93
+    topic_name: gitlab-accounts
+    thread_id: 120
+    thread_title: gitlab-accounts
+    event_id: 608193
+    seq: 41
+    transcript_id: null
+    ts: 1764592000000
+    snippet: '...the [service] [accounts] of GitLab...'
+    archived: false
+  errors:
+    '401': no key, or a wrong key
 - id: sessions.attach
   method: POST
   path: /api/agent/transcripts/{id}/attach

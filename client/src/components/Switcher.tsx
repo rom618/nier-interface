@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Topic } from "../api/types";
+import * as api from "../api/client";
+import type { AllHit, Topic } from "../api/types";
+import { dayLabel } from "../logic/events";
+import { hitPlace, wantsConversationSearch } from "../logic/searchAll";
 import { fuzzy } from "../logic/keys";
 import { firstFree, slotOf } from "../logic/slots";
 import { type Group, byWaiting, groupOf, markOf, topicState } from "../logic/threads";
 import { listedTopics, newTopicSlot, openCount, sortTopics, topicLabel } from "../logic/topics";
-import { cancelPick, chooseMoveTarget, createTopicNamed, moveTopic, openTopic, pinTopic, placeTopic, setModal, showSort, closeSlot } from "../store/actions";
+import { cancelPick, chooseMoveTarget, createTopicNamed, moveTopic, openHit, openTopic, pinTopic, placeTopic, setModal, showSort, closeSlot } from "../store/actions";
 import { useStore } from "../store/store";
 import { Chip, Ind, Modal } from "./Primitives";
 
@@ -44,10 +47,27 @@ export function Switcher() {
   const [onlyNeeds, setOnlyNeeds] = useState(false);
   const [naming, setNaming] = useState(false);
   const [error, setError] = useState("");
+  const [hits, setHits] = useState<{ q: string; list: AllHit[] }>({ q: "", list: [] });
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
 
   const query = q.trim().toLowerCase();
+  const searchAll = !pick && wantsConversationSearch(query, topics) ? q.trim() : "";
+  useEffect(() => {
+    if (!searchAll) return;
+    let alive = true;
+    const t = setTimeout(() => {
+      api
+        .searchAll(searchAll)
+        .then((list) => alive && setHits({ q: searchAll, list }))
+        .catch(() => alive && setHits({ q: searchAll, list: [] }));
+    }, 200);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [searchAll]);
+  const found = searchAll && hits.q === searchAll ? hits.list : [];
   const free = firstFree(slots);
   const { groups, rows } = useMemo(() => {
     const order: Group[] = (needsOnly || onlyNeeds) && !query ? ["needs"] : ["needs", "turn", "working", "recent", "paused", "done", "archive"];
@@ -80,11 +100,16 @@ export function Switcher() {
     if (target !== null) void placeTopic(t.id, target);
     openTopic(t.id);
   };
+  const jump = (h: AllHit) => {
+    close();
+    void openHit(h);
+  };
   const canNew = !pick && !readOnly;
   const slot = newTopicSlot(allTopics, q);
   const newAt = !canNew ? -1 : slot === "first" ? 0 : rows.length;
   const off = newAt === 0 ? 1 : 0;
-  const total = rows.length + (canNew ? 1 : 0);
+  const hitAt = rows.length + (canNew ? 1 : 0);
+  const total = hitAt + found.length;
   const name = q.trim();
   const create = async () => {
     if (!name) {
@@ -140,6 +165,7 @@ export function Switcher() {
             }
             if (e.key === "Enter") {
               if (canNew && sel === newAt) void create();
+              else if (sel >= hitAt && found[sel - hitAt]) jump(found[sel - hitAt]);
               else if (rows[sel - off]) open(rows[sel - off]);
             }
           }}
@@ -205,6 +231,24 @@ export function Switcher() {
           ))}
           {!rows.length && !canNew && <div className="swg">No match</div>}
           {newAt > 0 && newEntry}
+          {searchAll && hits.q === searchAll && (
+            <div id="swAll">
+              <div className="swg">{found.length ? "Search in all conversations" : "No match in any conversation"}</div>
+              {found.map((h, k) => (
+                <div key={`${h.kind}${h.event_id ?? h.transcript_id ?? h.topic_id}`} className={`swr swhit${hitAt + k === sel ? " sel" : ""}`} data-i={hitAt + k}>
+                  <button className="swopen" data-hit={h.event_id ?? ""} onClick={() => jump(h)}>
+                    <span className="swwhere">
+                      <span>{hitPlace(h)}</span>
+                      {h.kind === "session" && <span className="tag">session</span>}
+                      {h.archived && <span className="tag">archived</span>}
+                      <span className="swn" title={new Date(h.ts).toLocaleString()}>{dayLabel(h.ts, Date.now())}</span>
+                    </span>
+                    <span className="swsnip">{h.snippet}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           {error && <div className="swg bad" id="swNewError">{error}</div>}
           {!pick && !readOnly && (
             <button className="swopen swsort" id="swSort" onClick={showSort}>

@@ -1765,6 +1765,24 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const hits = Object.values(db.events).flat().filter((e) => e.kind === "user_text" && String((e.body as { text: string }).text).toLowerCase().includes(q)).map((e) => ({ thread_id: e.thread_id, seq: e.seq, snippet: (e.body as { text: string }).text }));
     return json(res, 200, hits);
   }
+  if (path === "/api/search/all") {
+    const words = (url.searchParams.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    const limit = Number(url.searchParams.get("limit") ?? 20);
+    if (words.join(" ").length < 2) return json(res, 200, []);
+    const has = (text: string) => words.every((w) => text.toLowerCase().includes(w));
+    const place = (thread: number) => {
+      const f = findThread(thread)!;
+      return { topic_id: f.topic.id, topic_name: f.topic.name, thread_id: thread, thread_title: f.thread.title, archived: !!f.thread.archived };
+    };
+    const textOf = (e: RawEvent) => String((e.body as { text?: string }).text ?? "");
+    const searchable = (e: RawEvent) => (e.kind === "user_text" || e.kind === "assistant_text") && has(textOf(e));
+    const topicHits = db.topics.filter((t) => has(`${t.name} ${t.goal ?? ""}`)).map((t) => ({ kind: "topic", topic_id: t.id, topic_name: t.name, thread_id: null, thread_title: null, event_id: null, seq: null, transcript_id: null, ts: t.last_activity, snippet: t.goal || t.name, archived: t.state === "archived" }));
+    const sessions = Object.entries(db.history).flatMap(([thread, list]) => list.map((h) => ({ thread: Number(thread), h })));
+    const sessionHits = sessions.filter(({ h }) => has(h.title ?? "")).map(({ thread, h }) => ({ kind: "session", ...place(thread), event_id: null, seq: null, transcript_id: h.transcript_id, ts: h.started, snippet: h.title ?? "" }));
+    const live = Object.entries(db.events).flatMap(([thread, list]) => list.filter(searchable).map((e) => ({ kind: "message", ...place(Number(thread)), event_id: e.id, seq: e.seq, transcript_id: null, ts: e.ts, snippet: textOf(e) })));
+    const old = sessions.flatMap(({ thread, h }) => (db.transcripts[h.transcript_id] ?? []).filter(searchable).map((e) => ({ kind: "message", ...place(thread), event_id: e.id, seq: e.seq, transcript_id: h.transcript_id, ts: e.ts, snippet: textOf(e) })));
+    return json(res, 200, [...topicHits, ...sessionHits, ...live, ...old].slice(0, limit));
+  }
   if ((r = /^\/api\/threads\/(\d+)\/activity$/.exec(path))) {
     if (!findThread(Number(r[1]))) return json(res, 404, { error: "no thread" });
     return json(res, 200, Number(r[1]) === WORKING_THREAD && db.turn.running ? buildActivity() : null);

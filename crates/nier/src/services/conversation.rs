@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::db::events::{self as q, EventRow, NewEvent, SearchHit};
+use crate::db::events::{self as q, AllHit, EventRow, NewEvent, SearchHit};
 use crate::db::{now_ms, topics};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::redact;
@@ -244,6 +244,33 @@ async fn search_scoped(state: &AppState, query: &str, limit: Option<i64>, topic_
     let Some(expr) = match_expression(query) else { return Ok(Vec::new()) };
     let limit = limit.unwrap_or(20).clamp(1, 100);
     Ok(q::search(&state.pool, &expr, topic_id, limit, live_only).await?)
+}
+
+pub fn prefix_expression(q: &str) -> Option<String> {
+    let terms: Vec<String> = q.split_whitespace().map(|w| format!("\"{}\"*", w.replace('"', "\"\""))).collect();
+    (!terms.is_empty()).then(|| terms.join(" "))
+}
+
+fn like_terms(q: &str) -> String {
+    let terms: Vec<String> = q.split_whitespace().map(|w| w.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")).collect();
+    Value::from(terms).to_string()
+}
+
+/// Topic names and goals, then session titles and first messages, newest first, then messages by relevance; private topics never.
+pub async fn search_all(state: &AppState, query: &str, limit: Option<i64>) -> ServiceResult<Vec<AllHit>> {
+    let query = query.trim();
+    if query.chars().count() < 2 {
+        return Ok(Vec::new());
+    }
+    let Some(expr) = prefix_expression(query) else { return Ok(Vec::new()) };
+    let limit = limit.unwrap_or(20).clamp(1, 100);
+    let like = like_terms(query);
+    let mut hits = q::search_all_topics(&state.pool, &like, limit).await?;
+    hits.extend(q::search_all_sessions(&state.pool, &like, limit).await?);
+    let mut seen = std::collections::HashSet::new();
+    hits.extend(q::search_all_messages(&state.pool, &expr, limit * 3).await?.into_iter().filter(|h| seen.insert((h.thread_id, h.snippet.clone()))));
+    hits.truncate(limit as usize);
+    Ok(hits)
 }
 
 #[cfg(test)]

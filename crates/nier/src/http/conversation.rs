@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::db::events::SearchHit;
+use crate::db::events::{AllHit, SearchHit};
 use crate::error::ServiceResult;
 use crate::services::commands::{self, CommandOut, CommandView};
 use crate::services::conversation::{self, EventView, RewindOut};
@@ -28,6 +28,11 @@ pub async fn events(State(state): State<AppState>, Path(id): Path<i64>, Query(q)
 #[utoipa::path(get, path = "/api/search", params(SearchQuery), responses((status = 200, body = Vec<SearchHit>)))]
 pub async fn search(State(state): State<AppState>, Query(q): Query<SearchQuery>) -> ServiceResult<Json<Vec<SearchHit>>> {
     Ok(Json(conversation::search(&state, &q.q, q.limit, None).await?))
+}
+
+#[utoipa::path(get, path = "/api/search/all", params(SearchQuery), responses((status = 200, body = Vec<AllHit>, description = "every topic but private ones: topics whose name and goal hold every word, then sessions whose title or first messages hold them, newest first, then messages (word prefixes, by relevance then newest, one per thread and snippet); archived threads and topics included with archived true; under 2 characters answers nothing")))]
+pub async fn search_all(State(state): State<AppState>, Query(q): Query<SearchQuery>) -> ServiceResult<Json<Vec<AllHit>>> {
+    Ok(Json(conversation::search_all(&state, &q.q, q.limit).await?))
 }
 
 #[derive(serde::Deserialize, utoipa::ToSchema)]

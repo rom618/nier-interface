@@ -15,6 +15,10 @@
   everything.
 - As an agent, I want a scan that reports what it found and what is still unsorted, so that I can
   sort the rest.
+- As rom, I want one search across all my conversations from the topic search box, so that I find
+  where something was said without knowing the topic.
+- As an agent, I want the same search as a tool (`search_all`), so that "where is the conversation
+  about X" gets an answer instead of a grep through the session files.
 
 ## Rules in force
 
@@ -104,3 +108,19 @@ Actor for all: the scan task (every 10 minutes in `serve`) or a person calling
   `SETTLE_MS`, with `last_change` and `settles_at`) or `queued` (quiet, waiting for the next
   scan); opening it shows "Running in a terminal, shown here once it has been quiet for 10
   minutes. Last changed 4m ago." instead of an empty view. Imported and Nier-run sessions are `done`.
+- UC-history-13 Search in all conversations (`GET /api/search/all?q=&limit=`, agent twin `GET
+  /api/agent/search`, worker tool `search_all` through `/internal/search-all`;
+  `conversation::search_all`). Every topic except private ones (`topics.private`); sessions in state
+  `private` or `culled`, internal and rewound messages are never returned. Each word matches as a
+  word prefix (`"word"*` in the events FTS, `LIKE` for names and titles). Order: topics whose name and
+  goal hold every word, then main sessions whose title or first user messages hold them (Nier's own
+  pasted bootstraps, `<...>` and `[nier-internal]`, left out), both newest first, then messages by
+  FTS rank then newest, one per thread and snippet (resumed sessions repeat messages). Each hit
+  carries topic and thread (id, name, title), date, snippet, event id, transcript id and `archived`
+  (thread or topic archived). Default 20, at most 100; under 2 characters answers nothing. In the
+  switcher (Ctrl+K), text that fuzzy-matches no topic name adds "Search in all conversations"
+  below the topics (`logic/searchAll.ts`, 200 ms debounce); Enter or a click on a hit opens the
+  thread with the message outlined and scrolled to (older live pages loaded until it is there), or
+  for an earlier session opens "Earlier sessions" and that session, paging until the message is
+  loaded; a session hit outlines the session, a topic hit opens the topic. e2e
+  `UC-search-all-1..3`.

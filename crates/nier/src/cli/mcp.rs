@@ -28,12 +28,32 @@ pub fn tools() -> Value {
             "name": "topic_list",
             "description": "List the user's active topics (id, name, slot, kind, goal) so you can find the one a request names, by name or by its slot number. Used in the Chat conversation with signal verb propose-route; from a topic, hand something to another topic as a later item there (nier skill, items.add).",
             "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "search_all",
+            "description": "Search every topic's conversations at once (private topics excepted) when you do not know which topic holds something: \"where is the conversation about X\". Each word matches as a word prefix. Returns topics whose name and goal hold every word, then sessions whose title or first messages hold them, then matching messages by relevance then date, one per line: topic › thread, UTC date, [archived] when archived, the snippet with matched words in brackets, and #<event id>. Answer with the topic and thread names; history_event only reads messages of this topic.",
+            "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["query"]}
         }
     ])
 }
 
 fn hit_text(h: &Value) -> String {
     format!("#{} (seq {}, {}, {})\n{}", h["event_id"], h["seq"], h["when"].as_str().unwrap_or(""), h["kind"].as_str().unwrap_or(""), h["text"].as_str().unwrap_or(""))
+}
+
+fn all_hit_text(h: &Value) -> String {
+    let place = match h["thread_title"].as_str() {
+        Some(t) => format!("{} › {}", h["topic_name"].as_str().unwrap_or(""), t),
+        None => format!("topic {}", h["topic_name"].as_str().unwrap_or("")),
+    };
+    let when = h["ts"].as_i64().map(crate::services::conversation::format_utc).unwrap_or_default();
+    let archived = if h["archived"] == true { " [archived]" } else { "" };
+    let what = match h["kind"].as_str().unwrap_or("") {
+        "message" => format!("#{}", h["event_id"]),
+        "session" => format!("session {}", h["transcript_id"]),
+        _ => format!("topic id {}", h["topic_id"]),
+    };
+    format!("{place} ({when}){archived} {what}: {}", h["snippet"].as_str().unwrap_or("").replace('\n', " "))
 }
 
 fn text_result(text: String, is_error: bool) -> Value {
@@ -60,6 +80,21 @@ pub async fn call_tool(name: &str, args: &Value, caller: &dyn InternalCaller) ->
                 Ok((200, v)) => {
                     let lines: Vec<String> = v["hits"].as_array().map(|hits| hits.iter().map(hit_text).collect()).unwrap_or_default();
                     text_result(if lines.is_empty() { "no matches".into() } else { lines.join("\n\n") }, false)
+                }
+                Ok((status, _)) => text_result(format!("search failed ({status})"), true),
+                Err(e) => text_result(format!("nier is not reachable: {e}"), true),
+            }
+        }
+        "search_all" => {
+            let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+            let mut path = format!("/internal/search-all?q={}", encode_query(query));
+            if let Some(limit) = args.get("limit").and_then(Value::as_i64) {
+                path.push_str(&format!("&limit={limit}"));
+            }
+            match caller.call("GET", &path, None).await {
+                Ok((200, v)) => {
+                    let lines: Vec<String> = v["hits"].as_array().map(|hits| hits.iter().map(all_hit_text).collect()).unwrap_or_default();
+                    text_result(if lines.is_empty() { "no matches".into() } else { lines.join("\n") }, false)
                 }
                 Ok((status, _)) => text_result(format!("search failed ({status})"), true),
                 Err(e) => text_result(format!("nier is not reachable: {e}"), true),

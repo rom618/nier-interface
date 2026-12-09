@@ -498,6 +498,20 @@ export interface SearchHit {
   snippet: string;
 }
 
+export interface AllHit {
+  kind: "topic" | "session" | "message";
+  topic_id: number;
+  topic_name: string;
+  thread_id: number | null;
+  thread_title: string | null;
+  event_id: number | null;
+  seq: number | null;
+  transcript_id: number | null;
+  ts: Ms;
+  snippet: string;
+  archived: boolean;
+}
+
 export type StreamMessage =
   | { type: "event"; data: { thread_id: number; event: RawEvent } }
   | { type: "worker"; data: { thread_id: number; state: WorkerState } }

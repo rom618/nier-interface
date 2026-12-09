@@ -123,6 +123,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api/agent/topics/{reference}/info", post(topics::info))
         .route("/api/agent/topics/{reference}/folder", get(topics::folder))
         .route("/api/agent/topics/{reference}/folder/raw", get(topics::folder_raw))
+        .route("/api/agent/search", get(topics::search_all))
         .route("/api/agent/threads/{id}/events", get(topics::thread_events))
         .route("/api/agent/threads/{id}/move", post(topics::move_thread))
         .route("/api/agent/threads/{id}/rename", post(topics::rename_thread))

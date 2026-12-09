@@ -205,6 +205,18 @@ pub struct EventsQuery {
     pub limit: Option<usize>,
 }
 
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SearchAllQuery {
+    pub q: String,
+    pub limit: Option<i64>,
+}
+
+#[utoipa::path(get, path = "/api/agent/search", tag = "agent", operation_id = "agent_search", params(SearchAllQuery), responses((status = 200, body = Vec<crate::db::events::AllHit>)))]
+pub async fn search_all(State(state): State<AppState>, Query(q): Query<SearchAllQuery>) -> Result<Json<Vec<crate::db::events::AllHit>>, AgentError> {
+    Ok(Json(crate::services::conversation::search_all(&state, &q.q, q.limit).await?))
+}
+
 #[utoipa::path(post, path = "/api/agent/topics/{reference}/info", tag = "agent", operation_id = "agent_topics_info", params(("reference" = String, Path)), request_body = InfoIn, responses((status = 200, body = TopicOut), (status = 400, description = "goal over 300 chars or not one line, notes over 20 KB, doc_page not <repo>/topics/...md of a docs repo")))]
 pub async fn info(State(state): State<AppState>, WriteKey(key): WriteKey, Path(reference): Path<String>, AgentJson(body): AgentJson<InfoIn>) -> Result<Json<Value>, AgentError> {
     if body.dry_run {
