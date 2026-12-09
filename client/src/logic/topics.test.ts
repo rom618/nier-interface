@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, Topic } from "../api/types";
-import { chatMissing, filterNeeds, isChatTopic, isRunTopic, kindTarget, listedTopics, openCount, scriptLabel, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
+import { canAddThread, chatMissing, filterNeeds, isChatTopic, isRunTopic, kindTarget, listedTopics, newTopicSlot, openCount, scriptLabel, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
 
 const t = (id: number, last: number, started = true): Topic => ({
   id,
@@ -95,5 +95,20 @@ describe("kind proposal target", () => {
     expect(kindTarget({ ...card, body: JSON.stringify({ verb: "propose-topic", data: { name: "radis" } }) })).toBeNull();
     expect(kindTarget({ ...card, name: null })).toBeNull();
     expect(kindTarget({ ...card, kind: "later" })).toBeNull();
+  });
+});
+
+describe("new topic entry", () => {
+  const named = (name: string) => ({ ...(({ id: 1, name, kind: "task", threads: [] }) as unknown as Topic) });
+  it("comes first when no topic has exactly the typed name, last otherwise", () => {
+    expect(newTopicSlot([named("rabbit")], "rab")).toBe("first");
+    expect(newTopicSlot([named("rabbit")], "Rabbit ")).toBe("last");
+  });
+  it("is last when the field is empty", () => {
+    expect(newTopicSlot([named("rabbit")], "  ")).toBe("last");
+  });
+  it("threads are added to area topics only", () => {
+    expect(canAddThread({ ...named("a"), kind: "area" })).toBe(true);
+    expect(canAddThread({ ...named("a"), kind: "task" })).toBe(false);
   });
 });

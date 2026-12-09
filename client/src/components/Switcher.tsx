@@ -3,8 +3,8 @@ import type { Topic } from "../api/types";
 import { fuzzy } from "../logic/keys";
 import { firstFree, slotOf } from "../logic/slots";
 import { type Group, byWaiting, groupOf, markOf, topicState } from "../logic/threads";
-import { listedTopics, openCount, sortTopics, topicLabel } from "../logic/topics";
-import { cancelPick, chooseMoveTarget, moveTopic, openTopic, pinTopic, placeTopic, setModal, showSort, closeSlot } from "../store/actions";
+import { listedTopics, newTopicSlot, openCount, sortTopics, topicLabel } from "../logic/topics";
+import { cancelPick, chooseMoveTarget, createTopicNamed, moveTopic, openTopic, pinTopic, placeTopic, setModal, showSort, closeSlot } from "../store/actions";
 import { useStore } from "../store/store";
 import { Chip, Ind, Modal } from "./Primitives";
 
@@ -42,6 +42,8 @@ export function Switcher() {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const [onlyNeeds, setOnlyNeeds] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
 
@@ -78,7 +80,31 @@ export function Switcher() {
     if (target !== null) void placeTopic(t.id, target);
     openTopic(t.id);
   };
-  let idx = -1;
+  const canNew = !pick && !readOnly;
+  const slot = newTopicSlot(allTopics, q);
+  const newAt = !canNew ? -1 : slot === "first" ? 0 : rows.length;
+  const off = newAt === 0 ? 1 : 0;
+  const total = rows.length + (canNew ? 1 : 0);
+  const name = q.trim();
+  const create = async () => {
+    if (!name) {
+      setNaming(true);
+      input.current?.focus();
+      return;
+    }
+    setError("");
+    const made = await createTopicNamed(name);
+    if (typeof made === "string") setError(made);
+    else open(made);
+  };
+  const newEntry = canNew && (
+    <div key="new" className={`swr${newAt === sel ? " sel" : ""}`} data-i={newAt}>
+      <button className="swopen" id="swNew" onClick={() => void create()}>
+        <span>{name ? `New topic \u201c${name}\u201d` : "New topic\u2026"}</span>
+      </button>
+    </div>
+  );
+  let idx = off - 1;
 
   return (
     <Modal id="sw" onClose={close}>
@@ -97,21 +123,25 @@ export function Switcher() {
           ref={input}
           id="swq"
           type="search"
-          placeholder="Search topics"
+          placeholder={naming ? "Name the new topic" : "Search topics"}
           aria-label="Search topics"
           autoComplete="off"
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
             setSel(0);
+            setError("");
           }}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault();
-              const n = rows.length;
+              const n = total;
               if (n) setSel((sel + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
             }
-            if (e.key === "Enter" && rows[sel]) open(rows[sel]);
+            if (e.key === "Enter") {
+              if (canNew && sel === newAt) void create();
+              else if (rows[sel - off]) open(rows[sel - off]);
+            }
           }}
         />
         <div className="swfilter">
@@ -120,6 +150,7 @@ export function Switcher() {
           </Chip>
         </div>
         <div className="swres" id="swres">
+          {newAt === 0 && newEntry}
           {groups.map(({ g, list }) => (
             <div key={g}>
               {!((needsOnly || onlyNeeds) && !query) && <div className="swg">{LABELS[g]}</div>}
@@ -172,7 +203,9 @@ export function Switcher() {
               })}
             </div>
           ))}
-          {!rows.length && <div className="swg">No match</div>}
+          {!rows.length && !canNew && <div className="swg">No match</div>}
+          {newAt > 0 && newEntry}
+          {error && <div className="swg bad" id="swNewError">{error}</div>}
           {!pick && !readOnly && (
             <button className="swopen swsort" id="swSort" onClick={showSort}>
               Sort topics

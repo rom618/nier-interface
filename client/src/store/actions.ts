@@ -1279,6 +1279,30 @@ export async function renameThread(thread: number, title: string): Promise<strin
   }
 }
 
+export async function createTopicNamed(name: string): Promise<Topic | string> {
+  try {
+    const made = await api.createTopic({ name, kind: "task" });
+    await refresh();
+    return getState().topics.find((t) => t.id === made.id) ?? made;
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function createThreadNamed(title: string): Promise<string | null> {
+  const cur = currentThread(getState());
+  if (!cur) return null;
+  try {
+    const made = await api.createTopic({ name: title, kind: "task", parent_topic: cur.topic.id });
+    await refresh();
+    const thread = made.threads.find((t) => t.title === title.trim());
+    if (thread) await openThread(thread.id);
+    return null;
+  } catch (e) {
+    return fail(e);
+  }
+}
+
 export function startSplit(topic: number, range: SplitSheet["range"] = null) {
   set({ split: { topic, range }, modal: "split" });
 }

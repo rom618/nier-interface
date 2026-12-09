@@ -30,6 +30,8 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .menu .mr{display:flex;align-items:center;gap:var(--space-3);min-width:0}
 .menu.tlist{max-height:min(70dvh,600px);overflow-y:auto;overscroll-behavior:contain}
 .menu.tlist>*{flex:none}
+.newname{display:flex;flex-direction:column;gap:var(--space-1);padding:var(--space-1) var(--space-2)}
+.newname input{min-height:var(--tap);width:100%}
 .menu .tarch{color:var(--text-muted);font-size:var(--text-s);border-top:1px solid var(--border);border-radius:0;margin-top:var(--space-1)}
 .noscrollbar,#agbody,.rb{scrollbar-width:none}
 .noscrollbar::-webkit-scrollbar,#agbody::-webkit-scrollbar,.rb::-webkit-scrollbar{display:none}

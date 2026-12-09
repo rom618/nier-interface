@@ -47,7 +47,7 @@ test.describe("move a thread", () => {
     await input.fill("lens tests");
     await input.press("Enter");
     await expect(page.locator("#toastT")).toHaveText("Thread renamed to lens tests");
-    await expect(page.locator("#crumb h1")).toHaveText("lens tests");
+    await expect(page.locator("#crumb .tpick")).toHaveText("lens tests");
     await expect(page.locator("#crumb .area").first()).toHaveText("camera");
     await page.locator("#toastGo").click();
     await expect(page.locator("#appliedList")).toContainText("thread manga volume import renamed to lens tests");
