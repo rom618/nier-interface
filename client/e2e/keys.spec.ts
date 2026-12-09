@@ -253,8 +253,10 @@ test.describe("keyboard", () => {
     await expect(page.locator("#sw")).toHaveCount(0);
   });
 
-  test("question mark opens the shortcuts, Escape closes", async ({ page }) => {
+  test("question mark opens the shortcuts when no question or text field is active, Escape closes", async ({ page }) => {
     await start(page);
+    await openTopic(page, "camera");
+    await expect(page.locator("#prompt")).toHaveCount(0);
     await page.locator("body").click({ position: { x: 5, y: 450 } });
     await page.keyboard.press("?");
     await expect(page.locator("#help")).toContainText("Jump to slot 1-10");
@@ -262,6 +264,16 @@ test.describe("keyboard", () => {
     await expect(page.locator("#help")).toContainText("Same as Claude Code");
     await page.keyboard.press("Escape");
     await expect(page.locator("#help")).toHaveCount(0);
+  });
+
+  test("question mark with a question open is typed into Other, not the shortcuts", async ({ page }) => {
+    await start(page);
+    await expect(page.locator("#prompt")).toBeVisible();
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.keyboard.press("?");
+    await expect(page.locator("#help")).toHaveCount(0);
+    await expect(page.locator("#prompt .opt.cur")).toContainText("Other");
+    await expect(page.locator("#prompt input.pfin")).toHaveValue("?");
   });
 
   test("Go through blocking walks other topics' blocking items, one at a time, then review and send", async ({ page }) => {
