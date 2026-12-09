@@ -302,6 +302,7 @@ details.task p{margin:0 0 var(--space-1)}
 @keyframes bump{0%{background:var(--attn);color:var(--bg);transform:scale(1.35)}100%{transform:scale(1)}}
 @media (min-width:768px){#v-chat[data-rail="open"] .edge{display:none}#v-chat[data-rail="closed"] .rin{display:none}}
 .rin{width:400px;flex:none;height:100%;display:flex;flex-direction:column;padding:0 0 0 var(--space-3)}
+@media (min-width:768px){#v-chat[data-rail="open"] .rail{background:var(--surface);border-radius:0 20px 0 0;border-left:1px solid var(--border)}#v-chat[data-rail="open"] .rin{padding:var(--space-2) var(--space-3) 0}#v-chat[data-rail="open"] .convo{border-top-right-radius:0}:root:not([data-glass]) #v-chat[data-rail="open"] .rg{background:var(--surface)}}
 .rh{display:flex;align-items:center;gap:var(--space-2);padding:var(--space-1) 0}
 .rh h2{margin:0;font-size:var(--text-m);font-weight:600;flex:1}
 .rb{flex:1;overflow:auto;padding-bottom:var(--space-5)}
@@ -892,7 +893,7 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 :root[data-glass],:root[data-glass] body{background:transparent}
 :root[data-glass] .app{background:color-mix(in srgb,var(--bg) var(--glass-bg),transparent)}
 :root[data-glass] .convo,:root[data-glass] .rpanel{background:color-mix(in srgb,var(--surface) var(--glass-surface),transparent)}
-@media (min-width:768px){:root[data-glass] .agcol{background:color-mix(in srgb,var(--surface) var(--glass-surface),transparent)}}
+@media (min-width:768px){:root[data-glass] .agcol,:root[data-glass] #v-chat[data-rail="open"] .rail{background:color-mix(in srgb,var(--surface) var(--glass-surface),transparent)}}
 :root[data-glass] .rg{background:transparent;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .imgstrip{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-2)}
 .msg.user .imgstrip{justify-content:flex-end}
