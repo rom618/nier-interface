@@ -81,6 +81,9 @@ pub struct ItemView {
     pub laposte: Option<crate::services::laposte::LaposteView>,
     /// `person`: the person's to-do (Later, needs you); `agent`: a session's own to-do, shown with the topic's tasks.
     pub owner: String,
+    /// `auto` for an item Nier made from a question or to-do left in a reply (the reply's event is `event_id`, the sentence is `body`); null otherwise.
+    pub origin: Option<String>,
+    pub event_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -242,6 +245,8 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         lane: r.lane,
         laposte,
         owner: r.owner,
+        origin: r.origin,
+        event_id: r.event_id,
     })
 }
 

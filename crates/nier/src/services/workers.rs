@@ -77,6 +77,7 @@ pub struct Status {
     pub estimate_cache: (Option<i64>, Option<i64>),
     pub expect_bg: HashSet<String>,
     pub expect_stop: HashSet<String>,
+    pub reply: crate::services::auto_items::TurnReply,
 }
 
 pub struct Running {
@@ -127,6 +128,7 @@ impl Running {
                 estimate_cache: (None, None),
                 expect_bg: HashSet::new(),
                 expect_stop: HashSet::new(),
+                reply: Default::default(),
             }),
         })
     }
@@ -468,16 +470,22 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         EngineEventKind::UserText { .. } => {
             if !before {
                 s.turn.start(now);
+                s.reply.start();
             }
+            s.reply.user_text();
             s.working = true;
             s.turn_open = true;
             s.stuck_reported = false;
         }
-        EngineEventKind::AssistantText { stop_reason, .. } if stop_reason.as_deref() != Some("tool_use") => {
+        EngineEventKind::AssistantText { text, stop_reason, .. } if stop_reason.as_deref() != Some("tool_use") => {
+            if !internal {
+                s.reply.said(text);
+            }
             s.working = false;
             s.turn_open = true;
         }
         EngineEventKind::ToolCall { id, name, input } => {
+            s.reply.tool(name, input);
             s.open_tools.insert(id.clone());
             if crate::services::tasks::is_task_tool(name) {
                 s.task_calls.insert(id.clone());
@@ -634,10 +642,12 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
             ts: event.ts,
         }),
     };
-    if let Some(a) = appended
-        && let Err(e) = conversation::append(state, a).await
-    {
-        bugs::report(state, BugKind::DbWriteFailed, None, &format!("event write failed: {e}")).await;
+    if let Some(a) = appended {
+        match conversation::append(state, a).await {
+            Ok(Some(view)) if view.kind == "assistant_text" && !observed.internal => running.status.lock().unwrap().reply.event_id = Some(view.id),
+            Ok(_) => {}
+            Err(e) => bugs::report(state, BugKind::DbWriteFailed, None, &format!("event write failed: {e}")).await,
+        }
     }
     if let Err(e) = q::touch(&state.pool, running.worker_id, now).await {
         tracing::error!(error = %e, "worker activity write failed");
@@ -670,6 +680,10 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
         _ => false,
     };
     if ended {
+        if matches!(event.kind, EngineEventKind::TurnEnd) && !observed.internal {
+            let reply = std::mem::take(&mut running.status.lock().unwrap().reply);
+            crate::services::auto_items::after_turn(state, thread_id, reply);
+        }
         on_turn_end(state, running);
     }
 }
@@ -680,6 +694,7 @@ fn mark_working(running: &Running) -> bool {
     let was = s.working;
     if !s.working {
         s.turn.start(now);
+        s.reply.start();
     }
     s.working = true;
     s.turn_open = true;

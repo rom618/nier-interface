@@ -1,17 +1,14 @@
 use crate::AppState;
 use crate::db::{now_ms, topics as tq};
-use crate::engine::WorkerSpec;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::topics::TopicKind;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 use std::time::Duration;
 use utoipa::ToSchema;
 
 pub const MODEL: &str = "haiku";
 pub const PREFIX: &str = "nier-lpadvice-";
 pub const WAIT: Duration = Duration::from_secs(10);
-const ENGINE: &str = "claude-code";
 const BODY_CHARS: usize = 2000;
 const LINE_CHARS: usize = 100;
 const REASON_CHARS: usize = 160;
@@ -158,26 +155,9 @@ pub async fn resumed(state: &AppState, events: &[super::wire::TrackEvent]) -> Se
 /// One Haiku turn through a throwaway Claude Code worker (same account as the workers, no tools), at most `WAIT`.
 pub async fn ask(state: &AppState, mid: &str, from: &str, kind: &str, body: &str) -> ServiceResult<Advice> {
     let places = places(state).await?;
-    let (chat, thread) = crate::services::topics::chat(state).await?;
     let prompt = prompt(from, kind, body, &places);
     let tag: String = mid.chars().filter(char::is_ascii_alphanumeric).take(12).collect();
-    let name = format!("{PREFIX}{tag}-{}", now_ms());
-    let spec = WorkerSpec {
-        settings_dir: state.config.workers_dir.join(&name),
-        name,
-        cwd: PathBuf::from(&chat.folder),
-        model: MODEL.into(),
-        effort: None,
-        perm_mode: crate::services::topic_ops::worker_mode(state, &chat).0.to_string(),
-        env: super::worker_env(),
-        bootstrap: Some(prompt.clone()),
-        extra_dirs: Vec::new(),
-        allow_rules: Vec::new(),
-        resume: None,
-        ephemeral: true,
-    };
-    let home = tq::TopicRow { engine: ENGINE.into(), ..chat };
-    let text = crate::services::side::one_turn(state, spec, &prompt, &home, thread, WAIT).await?;
+    let text = crate::services::side::throwaway(state, format!("{PREFIX}{tag}-{}", now_ms()), MODEL, super::worker_env(), &prompt, WAIT).await?;
     validate(&text, &places).map_err(|e| ServiceError::Internal(format!("Haiku's suggestion was not usable: {e}")))
 }
 
@@ -192,7 +172,7 @@ mod tests {
             kind: kind.into(),
             state: "active".into(),
             folder: format!("/t/{name}"),
-            engine: ENGINE.into(),
+            engine: "claude-code".into(),
             perm_mode: "auto".into(),
             created: 0,
             updated: 0,

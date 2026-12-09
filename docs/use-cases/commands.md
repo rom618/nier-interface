@@ -19,5 +19,8 @@ nothing opens a dialog I cannot see.
   available with <engine>"; the "<engine>, no permission prompts" note shows for an engine without
   `permission_hold`. An engine the list does not name has no capability; a failed list says
   "Engine features unknown".
+- UC-commands-7 `/auto-items off` (`on`) turns off (on) the items Nier makes from questions and
+  to-dos left in the replies of the thread's topic (UC-todo-9) and answers with a line saying the
+  state; with no argument it only says it; any other argument is 400.
 - Failure: `/compact` while the agent works is 409; a Nier or blocked command sent as a plain
   message is 400 with the reason; unknown names and skills pass to Claude Code.
