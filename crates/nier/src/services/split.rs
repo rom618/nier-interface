@@ -209,6 +209,7 @@ pub async fn apply(state: &AppState, source_id: i64, parts: Vec<SplitPart>, acto
     let mut touched = vec![source.id];
     touched.extend(made.iter().map(|m| m.topic_id));
     let id = record_external(state, Some(source.id), "split", Some(list.as_str()), &before, &summary, touched, actor, proposal_id).await?;
+    state.bus.send(crate::services::stream::StreamMsg::Topics);
     let topics = made.iter().zip(&planned).map(|(m, p)| SplitTopic { topic_id: m.topic_id, name: p.name.clone(), thread_id: m.open_thread }).collect();
     Ok(SplitOut { id: Some(id), dry_run, summary, plan, topics })
 }

@@ -213,6 +213,9 @@ pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_stat
     if let Some(g) = goal {
         topics::set_info(state, view.topic.id, InfoPatch { goal: Some(g.into()), ..Default::default() }).await?;
     }
+    if initial_state.is_some_and(|s| s != "active") || goal.is_some() {
+        state.bus.send(crate::services::stream::StreamMsg::Topics);
+    }
     Ok(TopicOut { changed: true, topic: topic_get(state, &view.topic.id.to_string()).await? })
 }
 

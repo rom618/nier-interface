@@ -278,6 +278,7 @@ async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic:
         q::insert_thread(&state.pool, parent.id, None, &name, 0, now).await?;
         q::touch_topic(&state.pool, parent.id, now).await?;
         let parent = q::get_topic(&state.pool, parent.id).await?.ok_or(ServiceError::NotFound)?;
+        state.bus.send(crate::services::stream::StreamMsg::Topics);
         return view(state, parent).await;
     }
     if q::get_topic_by_name(&state.pool, &name).await?.is_some() {
@@ -287,6 +288,7 @@ async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic:
     crate::services::topic_files::ensure_layout(&crate::services::topic_files::Areas::of(&state.config, topic.id, &topic.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
     q::insert_thread(&state.pool, topic.id, None, &name, 0, now).await?;
     crate::services::laposte::topics_changed(state);
+    state.bus.send(crate::services::stream::StreamMsg::Topics);
     view(state, topic).await
 }
 

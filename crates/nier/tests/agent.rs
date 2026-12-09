@@ -97,6 +97,27 @@ fn topics_sent(rx: &mut tokio::sync::broadcast::Receiver<nier::services::stream:
 }
 
 #[tokio::test]
+async fn uc_agent_8b_a_created_or_split_topic_tells_the_clients_to_reload_topics() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let mut rx = env.state.bus.subscribe();
+    let (s, v) = call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "alpha", "kind": "task"}))).await;
+    assert_eq!(s, 200, "{v}");
+    let a = v["topic"]["id"].as_i64().unwrap();
+    assert_eq!(topics_sent(&mut rx), 1, "agent create");
+    let (s, v) = env.call("POST", "/api/topics", Some(json!({"name": "beta", "kind": "task"}))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(topics_sent(&mut rx), 1, "person create");
+    let (s, v) = call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "alpha", "kind": "task"}))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(topics_sent(&mut rx), 0, "an existing topic changes nothing");
+    let thread = nier::db::topics::threads_of_topic(&env.state.pool, a).await.unwrap()[0].id;
+    let (s, v) = env.call("POST", &format!("/api/topics/{a}/split"), Some(json!({"parts": [{"name": "gamma", "threads": [thread]}], "dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(topics_sent(&mut rx), 1, "split");
+}
+
+#[tokio::test]
 async fn uc_agent_8_every_applied_topic_change_tells_the_clients_to_reload_topics() {
     let env = common::env().await;
     let (w, _) = keys(&env).await;
