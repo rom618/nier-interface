@@ -141,17 +141,17 @@ test.describe("keyboard", () => {
     expect(await page.locator('.slot[aria-label$="idle"]').count()).toBeGreaterThan(0);
   });
 
-  test("a topic reopens on the thread you used last, also after a restart", async ({ page }) => {
+  test("a topic with nothing waiting reopens on the thread you used last, also after a restart", async ({ page }) => {
     await start(page);
-    await page.locator('.slot[data-topic="rabbit"]').click();
+    await page.locator('.slot[data-topic="nier"]').click();
     await page.locator("#crumb .tpick").click();
-    await page.locator('[data-thread="2"]').click();
-    await expect(page.locator("#crumb .tpick")).toContainText("sudoers entry");
+    await page.locator('[data-thread="7"]').click();
+    await expect(page.locator("#crumb .tpick")).toContainText("permission hook waits");
     await page.locator('.slot[data-topic="camera"]').click();
     await expect(page.locator("#crumb .area").first()).toHaveText("camera");
     await page.reload();
-    await page.locator('.slot[data-topic="rabbit"]').click();
-    await expect(page.locator("#crumb .tpick")).toContainText("sudoers entry");
+    await page.locator('.slot[data-topic="nier"]').click();
+    await expect(page.locator("#crumb .tpick")).toContainText("permission hook waits");
   });
 
   test("a slot closes with its x or a middle-click, and the topic stays reachable", async ({ page, isMobile }) => {
