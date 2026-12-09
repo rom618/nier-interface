@@ -228,6 +228,7 @@ export function Composer() {
       }
     }
     if (!saved.length) return;
+    if (getState().shell) set({ shell: false });
     const cur0 = box?.value ?? value;
     const m = mentionWithLabels(saved, cur0, loadLabels(threadId));
     saveLabels(threadId, m.labels);
@@ -244,6 +245,7 @@ export function Composer() {
     if (!t) return;
     setAc(null);
     if (!sendComposer(t, shell, now)) return;
+    if (shell) set({ shell: false });
     drafts.pushCleared(threadId, t);
     const back = drafts.takeStash(threadId);
     setStashed(false);
@@ -502,6 +504,11 @@ export function Composer() {
           </div>
         )}
         <div className={`cbox${shell ? " shell" : ""}`} id="cbox">
+          {shell && (
+            <span className="shmark" aria-hidden="true">
+              !
+            </span>
+          )}
           {!shell && (
             <>
               <button type="button" className="attachb" id="attachBtn" aria-label="Add files" title="Add files (or paste, or drop them on the box)" onClick={() => fileIn.current?.click()}>

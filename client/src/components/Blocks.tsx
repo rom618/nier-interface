@@ -11,6 +11,7 @@ import { MsgMenu } from "./MsgMenu";
 import { ImageStrip } from "./Images";
 import { imagePaths, splitImages } from "../logic/images";
 import { findThread } from "../logic/threads";
+import type { ShellOutputBody } from "../api/types";
 
 function ToolRow({ line, open, onToggle, detail }: { line: ToolLine; open: boolean; onToggle: () => void; detail: boolean }) {
   const r = line.result;
@@ -25,6 +26,35 @@ function ToolRow({ line, open, onToggle, detail }: { line: ToolLine; open: boole
       </button>
       <pre className="to">{r?.out ?? ""}</pre>
     </li>
+  );
+}
+
+const SHELL_FOLD_LINES = 20;
+
+function ShellOut({ output }: { output: ShellOutputBody }) {
+  const [all, setAll] = useState(false);
+  const stdout = output.stdout.replace(/\s+$/, "");
+  const stderr = output.stderr.replace(/\s+$/, "");
+  const lines = (stdout ? stdout.split("\n").length : 0) + (stderr ? stderr.split("\n").length : 0);
+  const folded = lines > SHELL_FOLD_LINES && !all;
+  return (
+    <div className="shout">
+      {output.cwd && (
+        <div className="shcwd" title="Folder the command ran in">
+          in {output.cwd}
+        </div>
+      )}
+      <div className={`shbody${folded ? " fold" : ""}`}>
+        {stdout && <pre className="shso">{stdout}</pre>}
+        {stderr && <pre className="shse">{stderr}</pre>}
+        {!stdout && !stderr && <div className="shnone">(no output)</div>}
+      </div>
+      {lines > SHELL_FOLD_LINES && (
+        <LinkBtn className="shmore" onClick={() => setAll(!all)}>
+          {all ? "Show less" : `Show all ${lines} lines`}
+        </LinkBtn>
+      )}
+    </div>
   );
 }
 
@@ -175,6 +205,7 @@ export function Blocks({
                   </div>
                 </div>
                 {!b.shell && <ImageStrip topic={topic} paths={imagePaths(b.text, folder)} />}
+                {b.output && <ShellOut output={b.output} />}
                 {b.delivery === "failed" ? (
                   <div className="stamp failed" role="alert">
                     <span>not sent: {b.error || "unknown error"}</span>
@@ -207,6 +238,12 @@ export function Blocks({
                   p.kind === "text" ? <Md key={i} source={p.text} /> : <ToolsBlock key={i} tools={p.tools} detail={detail} />,
                 )}
                 <ImageStrip topic={topic} paths={imagePaths(b.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n"), folder)} />
+              </div>
+            );
+          case "shell":
+            return (
+              <div className="msg user" key={b.key}>
+                <ShellOut output={b.output} />
               </div>
             );
           case "chip":

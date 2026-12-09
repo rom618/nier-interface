@@ -140,6 +140,7 @@ export type EventKind =
   | "assistant_text"
   | "tool_call"
   | "tool_result"
+  | "shell_output"
   | "chip"
   | "system"
   | "flow"
@@ -168,6 +169,11 @@ export interface ToolResultBody {
   res: string;
   out: string;
   ok: boolean;
+}
+export interface ShellOutputBody {
+  stdout: string;
+  stderr: string;
+  cwd: string | null;
 }
 export interface ChipBody {
   text: string;
@@ -205,6 +211,7 @@ export interface EventBodies {
   assistant_text: AssistantTextBody;
   tool_call: ToolCallBody;
   tool_result: ToolResultBody;
+  shell_output: ShellOutputBody;
   chip: ChipBody;
   system: SystemBody;
   flow: FlowBody;

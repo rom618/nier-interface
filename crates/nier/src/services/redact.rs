@@ -109,6 +109,14 @@ pub fn redact_body(kind: &str, body: &Value, paths: &[String]) -> (Value, bool) 
                 changed = true;
             }
         }
+        "shell_output" => {
+            for field in ["stdout", "stderr"] {
+                if body.get(field).and_then(Value::as_str).is_some_and(|t| hits(t, paths)) {
+                    body[field] = Value::String(MARK.to_string());
+                    changed = true;
+                }
+            }
+        }
         "user_text" | "assistant_text" | "button" | "notice" => {
             for field in ["text", "sent_text"] {
                 if let Some(t) = body.get(field).and_then(Value::as_str) {

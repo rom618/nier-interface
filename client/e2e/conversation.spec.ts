@@ -129,7 +129,7 @@ test.describe("conversation", () => {
     await expect(page.locator(".sysline").last()).toContainText("Engine claude-code");
     await sendMessage(page, "!ls");
     await expect(page.locator(".bubble.sh").last()).toHaveText("! ls");
-    await expect(page.locator(".sysline").last()).toContainText("ran in shell");
+    await expect(page.locator(".msg.user .shout").last()).toContainText("ran: ls");
   });
 
   test("a done thread says so and reopens", async ({ page }) => {

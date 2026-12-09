@@ -608,6 +608,15 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
             source_uuid: uuid,
             ts: event.ts,
         }),
+        EngineEventKind::ShellOutput { stdout, stderr, cwd } => Some(Append {
+            thread_id,
+            kind: "shell_output",
+            role: "tool",
+            body: json!({"stdout": clip(stdout, MAX_TOOL_RESULT_BYTES), "stderr": clip(stderr, MAX_TOOL_RESULT_BYTES), "cwd": cwd}),
+            internal: observed.internal,
+            source_uuid: uuid,
+            ts: event.ts,
+        }),
         EngineEventKind::Usage { model, input, cache_write, cache_read, output, message_id } => Some(Append {
             thread_id,
             kind: "usage",

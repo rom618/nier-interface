@@ -318,6 +318,19 @@ async fn pasted_user_message_is_shown_once_and_internal_turns_stay_hidden() {
 }
 
 #[tokio::test]
+async fn a_bang_command_is_shown_once_with_its_output_and_cwd() {
+    use nier::engine::EngineEventKind as K;
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.engine.set_silent(true);
+    say(&env, t, "!git status").await;
+    env.engine.push("nier-1", K::ShellOutput { stdout: String::new(), stderr: "fatal: not a git repository\n".into(), cwd: Some("/topics/75".into()) });
+    let events = env.wait_events(t, 2).await;
+    assert_eq!(kinds(&events), vec!["user_text:!git status", "shell_output:"]);
+    assert_eq!(events[1]["body"], json!({"stdout": "", "stderr": "fatal: not a git repository\n", "cwd": "/topics/75"}));
+}
+
+#[tokio::test]
 async fn interrupt_notice_ends_the_turn_so_the_worker_can_be_swapped() {
     use nier::engine::EngineEventKind as K;
     let env = common::env_with(|c| c.idle_swap_secs = 0).await;

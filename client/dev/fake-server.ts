@@ -845,7 +845,7 @@ function flushHeld(id: number): number {
   held = [];
   emit("held", { type: "held", thread_id: id, items: [] });
   const ev = addEvent(id, "user_text", { text, shell: false, queued: false, delivery: "delivered" }, "user");
-  reply(id, text, false);
+  reply(id, text);
   return ev.id;
 }
 
@@ -905,14 +905,25 @@ function slashName(text: string): string | null {
   return m ? m[1] : null;
 }
 
-function reply(threadId: number, text: string, shell: boolean) {
+function shellOutput(cmd: string, cwd: string) {
+  if (cmd.startsWith("git ")) return { stdout: "", stderr: "fatal: not a git repository (or any of the parent directories): .git\n", cwd };
+  if (cmd === "true") return { stdout: "", stderr: "", cwd };
+  const seq = /^seq (\d+)$/.exec(cmd);
+  if (seq) return { stdout: Array.from({ length: Number(seq[1]) }, (_, i) => String(i + 1)).join("\n") + "\n", stderr: "", cwd };
+  return { stdout: `ran: ${cmd}\n`, stderr: "", cwd };
+}
+
+function reply(threadId: number, text: string) {
   const f = findThread(threadId);
   if (!f) return;
   if (threadId === WORKING_THREAD && db.turn.running) return;
+  if (text.startsWith("!")) {
+    later(150, () => addEvent(threadId, "shell_output", shellOutput(text.slice(1).trim(), `/home/dev/.local/share/nier/topics/${f.topic.id}`), "tool"));
+    return;
+  }
   setWorker(threadId, "working");
   later(700, () => {
-    if (shell) addEvent(threadId, "notice", { text: "ran in shell, exit 0" }, "system");
-    else if (text.startsWith("/")) addEvent(threadId, "notice", { text: `${text.split(/\s+/)[0]} done (fake engine)` }, "system");
+    if (text.startsWith("/")) addEvent(threadId, "notice", { text: `${text.split(/\s+/)[0]} done (fake engine)` }, "system");
     else addEvent(threadId, "assistant_text", { text: `Echo: ${text}` }, "assistant");
     setWorker(threadId, "warm");
   });
@@ -1240,7 +1251,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, 200, { held_id: h.id });
     }
     if (hooks.delay > 0) await new Promise((ok) => setTimeout(ok, hooks.delay));
-    const ev = addEvent(id, "user_text", { text: shell ? text.slice(1) : text, shell, queued, delivery: "queued" }, "user");
+    const ev = addEvent(id, "user_text", { text, queued, delivery: "queued" }, "user");
     if (hooks.failDelivery) {
       failing.add(ev.id);
       later(150, () => setDelivery(id, ev, "failed", "the worker did not start"));
@@ -1248,7 +1259,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     later(100, () => setDelivery(id, ev, "delivered"));
     deliver(f.topic.id, outboxOf(f.topic.id).filter((i) => !i.blocking));
-    if (!queued) reply(id, shell ? text.slice(1) : text, shell);
+    if (!queued) reply(id, text);
     return json(res, 200, { event_id: ev.id });
   }
   if ((r = /^\/api\/threads\/(\d+)\/held$/.exec(path)) && m === "GET") {
@@ -1269,14 +1280,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const id = Number(r[1]);
     const ev = (db.events[id] ?? []).find((e) => e.id === Number(r![2]));
     if (!ev) return json(res, 404, { error: "no message" });
-    const bd = ev.body as { text: string; shell?: boolean; delivery?: string };
+    const bd = ev.body as { text: string; delivery?: string };
     if (bd.delivery !== "failed") return json(res, 409, { error: "only a message that failed can be retried" });
     failing.delete(ev.id);
     setDelivery(id, ev, "queued");
     later(100, () => {
       if (hooks.failDelivery) return setDelivery(id, ev, "failed", "the worker did not start");
       setDelivery(id, ev, "delivered");
-      reply(id, bd.text, !!bd.shell);
+      reply(id, bd.text);
     });
     return json(res, 200, { queued: true });
   }
@@ -1447,7 +1458,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       const dest = target.threads[0];
       const text = typeof b.text === "string" ? b.text : (item.body ?? "");
       addEvent(dest.id, "user_text", { text, shell: false, queued: false, delivery: "delivered" }, "user");
-      reply(dest.id, text, false);
+      reply(dest.id, text);
       item.result = { summary: `sent to ${target.name}`, name: target.name, topic_id: target.id, thread_id: dest.id, created: false };
       closeItem(item, `sent to ${target.name}`);
       return json(res, 200, item);

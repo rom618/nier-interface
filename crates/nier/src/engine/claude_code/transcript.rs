@@ -72,7 +72,34 @@ pub fn is_harness_text(text: &str) -> bool {
         || (t.starts_with("<system-reminder>") && t.ends_with("</system-reminder>"))
 }
 
-fn user_event(uuid: Option<&str>, text: &str, task_origin: bool) -> EngineEvent {
+fn tag_body<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = text.find(&open)? + open.len();
+    let end = start + text[start..].find(&close)?;
+    Some(&text[start..end])
+}
+
+fn shell_event(uuid: Option<&str>, text: &str, cwd: Option<&str>) -> Option<EngineEvent> {
+    let t = text.trim();
+    let kind = if t.starts_with("<bash-input>") && t.ends_with("</bash-input>") {
+        EngineEventKind::UserText { text: format!("!{}", tag_body(t, "bash-input")?) }
+    } else if t.starts_with("<bash-stdout>") || t.starts_with("<bash-stderr>") {
+        EngineEventKind::ShellOutput {
+            stdout: tag_body(t, "bash-stdout").unwrap_or("").to_string(),
+            stderr: tag_body(t, "bash-stderr").unwrap_or("").to_string(),
+            cwd: cwd.map(str::to_string),
+        }
+    } else {
+        return None;
+    };
+    Some(EngineEvent::new(uuid.map(str::to_string), kind))
+}
+
+fn user_event(uuid: Option<&str>, text: &str, task_origin: bool, cwd: Option<&str>) -> EngineEvent {
+    if !task_origin && let Some(e) = shell_event(uuid, text, cwd) {
+        return e;
+    }
     let kind = if task_origin || is_harness_text(text) { EngineEventKind::HarnessText { text: text.to_string() } } else { EngineEventKind::UserText { text: unwrap_pasted(text) } };
     EngineEvent::new(uuid.map(str::to_string), kind)
 }
@@ -98,7 +125,7 @@ fn queued_command(v: &Value, uuid: Option<&str>) -> Vec<EngineEvent> {
     if text.trim().is_empty() {
         return Vec::new();
     }
-    vec![user_event(uuid, &text, origin != "human")]
+    vec![user_event(uuid, &text, origin != "human", v.get("cwd").and_then(Value::as_str))]
 }
 
 fn system_event(v: &Value, uuid: Option<&str>) -> Vec<EngineEvent> {
@@ -203,8 +230,9 @@ impl Parser {
         }
         let content = v.pointer("/message/content").unwrap_or(&Value::Null);
         let task_origin = v.pointer("/origin/kind").and_then(Value::as_str).is_some_and(|k| k != "human");
+        let cwd = v.get("cwd").and_then(Value::as_str);
         match content {
-            Value::String(text) => vec![user_event(uuid, text, task_origin)],
+            Value::String(text) => vec![user_event(uuid, text, task_origin, cwd)],
             Value::Array(parts) => {
                 let mut out = Vec::new();
                 let mut texts = Vec::new();
@@ -231,7 +259,7 @@ impl Parser {
                     }
                 }
                 if !texts.is_empty() {
-                    out.insert(0, user_event(uuid, &texts.join("\n"), task_origin));
+                    out.insert(0, user_event(uuid, &texts.join("\n"), task_origin, cwd));
                 }
                 out
             }
@@ -456,6 +484,20 @@ mod tests {
         assert_eq!(first.iter().filter(|e| matches!(e.kind, EngineEventKind::Usage { .. })).count(), 1);
         assert_eq!(second.iter().filter(|e| matches!(e.kind, EngineEventKind::Usage { .. })).count(), 0);
         assert_eq!(second.len(), 1);
+    }
+
+    #[test]
+    fn bang_command_lines_are_the_command_and_its_output() {
+        let mut p = Parser::new();
+        let line = |uuid: &str, text: &str| json!({"type": "user", "uuid": uuid, "cwd": "/topics/75", "message": {"role": "user", "content": text}}).to_string();
+        let e = p.parse_line(&line("i", "<bash-input>git status</bash-input>"));
+        assert_eq!(e[0].kind, EngineEventKind::UserText { text: "!git status".into() });
+        let e = p.parse_line(&line("o", "<bash-stdout></bash-stdout><bash-stderr>fatal: not a git repository\n</bash-stderr>"));
+        assert_eq!(e[0].kind, EngineEventKind::ShellOutput { stdout: String::new(), stderr: "fatal: not a git repository\n".into(), cwd: Some("/topics/75".into()) });
+        let e = p.parse_line(&line("o2", "<bash-stdout>a\nb</bash-stdout><bash-stderr></bash-stderr>"));
+        assert_eq!(e[0].kind, EngineEventKind::ShellOutput { stdout: "a\nb".into(), stderr: String::new(), cwd: Some("/topics/75".into()) });
+        let e = p.parse_line(&line("u", "why does <bash-input>x</bash-input> show?"));
+        assert_eq!(e[0].kind, EngineEventKind::UserText { text: "why does <bash-input>x</bash-input> show?".into() });
     }
 
     #[test]
