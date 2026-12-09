@@ -36,7 +36,7 @@ describe("swap marker", () => {
     const block = groupEvents([ev], 0).find((b) => b.type === "marker");
     expect(block).toMatchObject({ kind: "swap", sessionId: "abc", tokens: 184300 });
     expect(swapLine(ev.ts)).toBe("Restarted from a summary at 09:05");
-    expect(resumeLabel(184300)).toBe("Resume full context (~184k tokens)");
+    expect(resumeLabel(184300)).toBe("Resume full context (~184.3k tokens)");
     expect(resumeLabel(null)).toBe("Resume full context");
   });
   it("offers resume only on the latest swap, with a session and an engine that resumes", () => {
