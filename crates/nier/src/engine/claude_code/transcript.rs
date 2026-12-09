@@ -351,20 +351,32 @@ impl<P: LineParser> Tailer<P> {
         Self { path, offset: 0, partial: Vec::new(), parser }
     }
 
+    pub fn consumed(&self) -> u64 {
+        self.offset - self.partial.len() as u64
+    }
+
+    pub fn skip_to(&mut self, limit: u64) -> std::io::Result<()> {
+        self.read_to(limit).map(|_| ())
+    }
 
     pub fn poll(&mut self) -> std::io::Result<Vec<EngineEvent>> {
+        self.read_to(u64::MAX)
+    }
+
+    fn read_to(&mut self, limit: u64) -> std::io::Result<Vec<EngineEvent>> {
         let mut file = std::fs::File::open(&self.path)?;
         let len = file.metadata()?.len();
         if len < self.offset {
             self.offset = 0;
             self.partial.clear();
         }
-        if len == self.offset {
+        let end = len.min(limit);
+        if end <= self.offset {
             return Ok(Vec::new());
         }
         file.seek(SeekFrom::Start(self.offset))?;
         let mut buf = Vec::new();
-        file.read_to_end(&mut buf)?;
+        file.take(end - self.offset).read_to_end(&mut buf)?;
         self.offset += buf.len() as u64;
         self.partial.extend_from_slice(&buf);
         let mut events = Vec::new();
@@ -565,6 +577,23 @@ mod tests {
         let e = t.poll().unwrap();
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].uuid.as_deref(), Some("u2"));
+    }
+
+    #[test]
+    fn skip_to_reads_without_returning_events_and_consumed_counts_whole_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        let line = |id: &str| format!("{{\"type\":\"user\",\"uuid\":\"{id}\",\"message\":{{\"content\":\"a\"}}}}\n");
+        std::fs::write(&path, format!("{}{}{{\"type\":\"user\",\"uu", line("u1"), line("u2"))).unwrap();
+        let mut t = Tailer::new(path.clone());
+        t.skip_to((line("u1").len() + line("u2").len()) as u64).unwrap();
+        assert_eq!(t.consumed(), (line("u1").len() + line("u2").len()) as u64);
+        assert!(t.poll().unwrap().is_empty());
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(b"id\":\"u3\",\"message\":{\"content\":\"b\"}}\n").unwrap();
+        let e = t.poll().unwrap();
+        assert_eq!(e.iter().map(|e| e.uuid.clone().unwrap()).collect::<Vec<_>>(), ["u3"]);
     }
 
     #[test]

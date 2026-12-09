@@ -51,6 +51,7 @@ pub fn capabilities_of(engine: &str) -> &'static [&'static str] {
     match engine {
         "claude-code" => claude_code::adapter::CAPABILITIES,
         "pi" => pi::CAPABILITIES,
+        "codex" => codex::CAPABILITIES,
         _ => &[],
     }
 }

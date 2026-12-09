@@ -752,6 +752,51 @@ mod codex {
     }
 
     #[tokio::test]
+    async fn attach_after_a_restart_skips_what_was_followed_but_keeps_the_open_turn_and_new_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        tmux.add_session("nier-codex-7");
+        std::fs::create_dir_all(dir.path().join("7")).unwrap();
+        let out = dir.path().join("7/out.jsonl");
+        let fifo = dir.path().join("7/in");
+        mkfifo(&fifo);
+        let lines: Lines = Arc::default();
+        read_input(fifo, out.clone(), None, lines.clone());
+        append(&out, &started("t1"));
+        append(&out, &turn_started("turn-a"));
+        append(&out, &user_item("turn-a", "hello"));
+        append(&out, &json!({"method": "turn/completed", "params": {"threadId": "t1", "turn": {"id": "turn-a", "items": [], "status": "completed"}}}));
+
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let handle = engine.attach("nier-codex-7", &dir.path().join("cwd"), Some("t1")).await.unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::UserText { .. }));
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::TurnEnd));
+        for _ in 0..100 {
+            if std::fs::read_to_string(dir.path().join("7/followed")).is_ok_and(|s| s.parse::<u64>().ok() == Some(std::fs::metadata(&out).unwrap().len())) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        engine.stop(&handle).await.unwrap();
+        drop(rx);
+
+        append(&out, &turn_started("turn-b"));
+        append(&out, &json!({"method": "thread/compacted", "params": {"threadId": "t1", "turnId": "turn-b"}}));
+        let tmux = Arc::new(FakeTmux::default());
+        tmux.add_session("nier-codex-7");
+        let engine = CodexEngine::new(tmux, config(dir.path()));
+        let handle = engine.attach("nier-codex-7", &dir.path().join("cwd"), Some("t1")).await.unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        let e = next(&mut rx).await;
+        assert_eq!(e.kind, EngineEventKind::Compacted);
+        assert!(tokio::time::timeout(Duration::from_millis(600), rx.recv()).await.is_err(), "nothing else is replayed");
+        engine.send(&handle, "more").await.unwrap();
+        let l = wait_lines(&lines, 1).await;
+        assert_eq!((l[0]["method"].as_str(), l[0]["params"]["expectedTurnId"].as_str()), (Some("turn/steer"), Some("turn-b")));
+    }
+
+    #[tokio::test]
     async fn stop_kills_the_session_and_forgets_the_worker() {
         let dir = tempfile::tempdir().unwrap();
         let tmux = Arc::new(FakeTmux::default());

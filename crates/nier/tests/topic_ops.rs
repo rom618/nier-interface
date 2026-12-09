@@ -121,7 +121,7 @@ async fn mode_change_restarts_the_worker_with_the_new_mode_when_idle() {
 }
 
 #[tokio::test]
-async fn engine_route_knows_claude_code_and_pi_only() {
+async fn engine_route_knows_claude_code_pi_and_codex() {
     let env = common::env().await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let thread = t["threads"][0]["id"].as_i64().unwrap();
@@ -130,7 +130,9 @@ async fn engine_route_knows_claude_code_and_pi_only() {
     assert_eq!((s.as_u16(), v["engine"].as_str(), v["auto"].as_bool()), (200, Some("claude-code"), Some(false)));
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
     assert_eq!((s.as_u16(), v["engine"].as_str(), v["applies"].as_str(), v["auto"].as_bool()), (200, Some("pi"), Some("next_start"), Some(true)));
-    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "codex"}))).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "codex"}))).await;
+    assert_eq!((s.as_u16(), v["engine"].as_str(), v["applies"].as_str(), v["auto"].as_bool()), (200, Some("codex"), Some("next_start"), Some(true)));
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "gemini"}))).await;
     assert_eq!(s, 400);
     let (s, _) = env.call("POST", "/api/threads/999/engine", Some(json!({"engine": "claude-code"}))).await;
     assert_eq!(s, 404);
@@ -178,17 +180,48 @@ async fn a_pi_thread_starts_a_pi_named_worker() {
 }
 
 #[tokio::test]
+async fn a_codex_thread_starts_a_codex_named_worker() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "codex"}))).await;
+    assert_eq!((s.as_u16(), v["engine"].as_str()), (200, Some("codex")));
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 3).await;
+    assert_eq!(env.engine.names(), vec!["nier-codex-1".to_string()]);
+    let spec = env.engine.spec("nier-codex-1").unwrap();
+    assert_eq!(spec.perm_mode, "auto");
+    assert!(!spec.bootstrap.unwrap().contains("ToolSearch"));
+    assert_eq!(notices(env.events(thread).await, &nier::services::topic_ops::unchecked_notice("Codex")), 1);
+}
+
+#[tokio::test]
+async fn codex_compact_is_sent_as_a_command() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    set_thread_engine(&env, thread, "codex").await;
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 3).await;
+    idle(&env, thread).await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/command"), Some(json!({"name": "compact", "arg": "the middle"}))).await;
+    assert_eq!(s, 200);
+    assert!(env.wait_sent("nier-codex-1", 2).await.iter().any(|m| m == "/compact the middle"));
+}
+
+#[tokio::test]
 async fn engines_list_their_capabilities() {
     let env = common::env().await;
     let (s, v) = env.call("GET", "/api/engines", None).await;
     assert_eq!(s, 200);
     let names: Vec<&str> = v.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["claude-code", "pi"]);
+    assert_eq!(names, ["claude-code", "pi", "codex"]);
     let caps = |i: usize| v[i]["capabilities"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect::<Vec<_>>();
     for cap in ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"] {
         assert!(caps(0).contains(&cap.to_string()), "{cap}");
     }
     assert_eq!(caps(1), ["session_id", "models", "effort"]);
+    assert_eq!(caps(2), ["session_id", "resume", "compact", "models", "effort"]);
 }
 
 fn fake_models(dir: &std::path::Path, body: &str) -> Vec<String> {
@@ -229,7 +262,10 @@ async fn engines_list_labels_models_and_efforts() {
     assert_eq!(ids, ["ccflare-codex/astra", "ccflare-codex/gpt-6.2-astra"]);
     assert_eq!(pi["models"][0]["provider"], "ccflare-codex");
     assert_eq!(pi["efforts"], json!(["off", "minimal", "low", "medium", "high", "xhigh", "max"]));
-    assert_eq!(runs(dir.path()), 1);
+    let codex = &v[2];
+    assert_eq!((codex["label"].as_str(), codex["default_model"].as_str()), (Some("Codex"), None));
+    assert_eq!(codex["efforts"], json!(["low", "medium", "high", "xhigh", "max", "ultra"]));
+    assert_eq!(runs(dir.path()), 2, "one run per engine with models");
 }
 
 #[tokio::test]

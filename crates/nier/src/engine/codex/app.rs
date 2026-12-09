@@ -17,6 +17,7 @@ pub const CAPABILITIES: &[&str] = &["session_id", "resume", "compact", "models",
 
 pub const NAME_PREFIX: &str = "nier-codex-";
 
+const FOLLOWED: &str = "followed";
 const FIRST_ID: i64 = 3;
 const INITIALIZE_ID: i64 = 1;
 const START_ID: i64 = 2;
@@ -87,7 +88,7 @@ pub fn server_script(cfg: &CodexConfig, dir: &Path) -> String {
     let err = shell_quote(&dir.join("err.log").to_string_lossy());
     let setting = |s: String| shell_quote(&s);
     format!(
-        "mkfifo {fifo} && exec 3<>{fifo} && exec {} app-server --listen stdio:// -c {} -c {} -c {} <&3 >>{out} 2>>{err}",
+        "mkfifo {fifo} && exec 3<>{fifo} && exec 4>&2 && exec {} app-server --listen stdio:// -c {} -c {} -c {} <&3 >>{out} 2>>{err}",
         shell_quote(&cfg.codex_bin),
         setting(format!("mcp_servers.nier.command={}", toml_string(&cfg.nier_exe.to_string_lossy()))),
         setting("mcp_servers.nier.args=[\"mcp\"]".into()),
@@ -151,21 +152,32 @@ impl CodexEngine {
         sent
     }
 
-    fn spawn_tail(&self, rt: &Arc<Rt>, name: &str, out: PathBuf) {
+    fn spawn_tail(&self, rt: &Arc<Rt>, name: &str, dir: &Path, skip: u64) {
         let (tx, rx) = mpsc::channel(1024);
         *rt.rx.lock().unwrap() = Some(rx);
         let (poll, fifo, link) = (self.cfg.poll, rt.fifo.clone(), rt.link.clone());
-        let mut tailer = Tailer::with_parser(out, wire::Parser::new(rt.session_id.clone(), name.to_string(), link.clone()));
+        let followed = dir.join(FOLLOWED);
+        let mut tailer = Tailer::with_parser(dir.join("out.jsonl"), wire::Parser::new(rt.session_id.clone(), name.to_string(), link.clone()));
         let task = tokio::spawn(async move {
             let mut failing = false;
+            if skip > 0 {
+                if let Err(e) = tailer.skip_to(skip) {
+                    let _ = tx.send(EngineEvent::new(None, EngineEventKind::Unreadable { message: e.to_string() })).await;
+                }
+                link.requests.lock().unwrap().clear();
+            }
             loop {
                 match tailer.poll() {
                     Ok(events) => {
                         failing = false;
+                        let any = !events.is_empty();
                         for e in events {
                             if tx.send(e).await.is_err() {
                                 return;
                             }
+                        }
+                        if any {
+                            let _ = std::fs::write(&followed, tailer.consumed().to_string());
                         }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -254,7 +266,7 @@ impl Engine for CodexEngine {
     async fn start(&self, spec: WorkerSpec) -> EngineResult<WorkerHandle> {
         let dir = spec.settings_dir.clone();
         std::fs::create_dir_all(&dir).map_err(|e| EngineError::Failed(format!("{}: {e}", dir.display())))?;
-        for file in ["in", "out.jsonl", "err.log"] {
+        for file in ["in", "out.jsonl", "err.log", FOLLOWED] {
             match std::fs::remove_file(dir.join(file)) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -298,7 +310,7 @@ impl Engine for CodexEngine {
         };
         let rt = self.new_rt(session.to_string(), spec.model.clone(), spec.effort.clone(), &dir);
         self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
-        self.spawn_tail(&rt, &spec.name, dir.join("out.jsonl"));
+        self.spawn_tail(&rt, &spec.name, &dir, 0);
         let handle = WorkerHandle { name: spec.name.clone() };
         if let Some(text) = &spec.bootstrap
             && let Err(e) = self.send(&handle, text).await
@@ -315,7 +327,8 @@ impl Engine for CodexEngine {
         let dir = self.cfg.workers_dir.join(worker);
         let rt = self.new_rt(id.to_string(), String::new(), None, &dir);
         self.workers.lock().unwrap().insert(name.to_string(), rt.clone());
-        self.spawn_tail(&rt, name, dir.join("out.jsonl"));
+        let skip = std::fs::read_to_string(dir.join(FOLLOWED)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+        self.spawn_tail(&rt, name, &dir, skip);
         Ok(WorkerHandle { name: name.to_string() })
     }
 
@@ -407,10 +420,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn script_makes_the_fifo_holds_it_open_and_keeps_secrets_out_of_the_command_line() {
+    fn script_makes_the_fifo_holds_it_open_keeps_the_pane_tty_open_and_keeps_secrets_out_of_the_command_line() {
         let cfg = CodexConfig::new("/home/dev/.local/bin/codex".into(), "/w".into(), "/opt/nier bin/nier".into(), "/sock".into());
         let script = server_script(&cfg, Path::new("/w/7"));
-        assert!(script.starts_with("mkfifo /w/7/in && exec 3<>/w/7/in && exec /home/dev/.local/bin/codex app-server --listen stdio:// "), "{script}");
+        assert!(script.starts_with("mkfifo /w/7/in && exec 3<>/w/7/in && exec 4>&2 && exec /home/dev/.local/bin/codex app-server --listen stdio:// "), "{script}");
         assert!(script.contains(r#"-c 'mcp_servers.nier.command="/opt/nier bin/nier"'"#), "{script}");
         assert!(script.contains(r#"-c 'mcp_servers.nier.args=["mcp"]'"#), "{script}");
         assert!(script.contains(r#"-c 'mcp_servers.nier.env_vars=["NIER_WORKER_TOKEN","NIER_AGENT_KEY","NIER_SOCKET"]'"#), "{script}");

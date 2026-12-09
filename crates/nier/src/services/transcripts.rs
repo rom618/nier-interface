@@ -919,7 +919,7 @@ pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<ScanReport> 
 
 pub async fn record_nier_session(state: &AppState, worker_id: i64, session: &str) {
     let Ok(Some(worker)) = workers_q::get(&state.pool, worker_id).await else { return };
-    if !matches!(worker.engine.as_str(), "claude-code" | "pi") {
+    if !matches!(worker.engine.as_str(), "claude-code" | "pi" | "codex") {
         return;
     }
     let Ok(Some(thread)) = topics_q::get_thread(&state.pool, worker.thread_id).await else { return };

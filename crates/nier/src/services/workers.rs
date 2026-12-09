@@ -373,7 +373,7 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
         tracing::warn!(error = %e, topic = topic.id, "topic layout not created before worker start");
     }
     let scratch = areas.scratch;
-    let name = if thread.engine == "pi" { format!("{}{worker_id}", crate::engine::multi::PI_PREFIX) } else { format!("nier-{worker_id}") };
+    let name = crate::engine::multi::worker_name(&thread.engine, worker_id);
     let spec_had_bootstrap = text.is_some();
     let agent_key = crate::services::agent_keys::create_for_worker(&state.pool, worker_id).await?;
     let (perm_mode, notice) = crate::services::topic_ops::worker_mode(state, &topic, &thread.engine);
