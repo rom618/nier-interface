@@ -61,6 +61,14 @@ pub struct Queue {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Shown {
     pub header: String,
+    pub track: Track,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Track {
+    pub stage: String,
+    #[serde(rename = "final")]
+    pub final_: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -78,6 +86,11 @@ pub struct Deliver {
     pub mid: String,
     pub short: String,
     pub text: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Delivered {
+    pub expired: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]

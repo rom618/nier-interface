@@ -11,6 +11,7 @@ const view = (over: Partial<LaposteView> = {}): LaposteView => ({
   attachments: [],
   transfer: false,
   replies: [],
+  expired: false,
   ...over,
 });
 

@@ -397,6 +397,7 @@ export interface LaposteView {
   suggested?: SimilarTopic | null;
   advice?: LaposteAdvice | null;
   replies: string[];
+  expired: boolean;
 }
 
 /** Haiku's suggested destination for a new La Poste message: a topic (and maybe a thread of it), or a new topic. */
