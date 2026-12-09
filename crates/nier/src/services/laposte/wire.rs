@@ -59,6 +59,11 @@ pub struct Queue {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+pub struct Shown {
+    pub header: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Registered {
     pub conv_token: String,

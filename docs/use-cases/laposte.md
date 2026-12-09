@@ -52,7 +52,11 @@ connects to La Poste and nothing below exists. Protocol: La Poste's local socket
   `later` item with `lane = soon` (the lanes migration puts it in Soon) and `laposte_mid` set. It
   waits for Send to the agent (same labelled message), Reply… (from the topic's address, so the
   answer comes back to the topic) or Dismiss. Agents never see these items: not in `topic_items`,
-  the bootstrap, the agent API, nor closable by a worker.
+  the bootstrap, the agent API, nor closable by a worker. A topic's agent that runs `laposte send`
+  in its own shell sends "from a terminal" (workers are not children of the topic's relay), so La
+  Poste gives the answer to sorting; Nier sends it to that topic the same way (`popup.decide`
+  deliver, thread followed 7 days), no Chat card: the answer's thread (`show` header « fil LP-… »)
+  matches the receipt « Déposé · n° LP-… » in a tool result of that topic's threads.
 - UC-laposte-4 (integration, e2e) "Send La Poste message" in a topic's menu sends from the topic's
   address (recipient from La Poste's address book, or `moi`, `#team`); the thread gets a notice
   "La Poste · you sent to ...". The answer comes back to the topic (UC-laposte-3).

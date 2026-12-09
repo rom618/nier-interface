@@ -328,7 +328,7 @@ async fn sync_queue(state: &AppState, cfg: &LaposteConfig, rpc: &Rpc, shown: &mu
     let queue: wire::Queue = rpc.call_as("popup.queue", json!({})).await.map_err(stop_of)?;
     let mids: HashSet<String> = queue.items.iter().map(|i| i.mid.clone()).collect();
     for item in &queue.items {
-        match card_for(state, item).await {
+        match card_for(state, rpc, item).await {
             Ok(Some(new)) => {
                 if notify(cfg, &new.title, &new.body).await && rpc.call("popup.shown", json!({"mid": item.mid})).await.is_ok() {
                     shown.insert(item.mid.clone());
@@ -367,8 +367,8 @@ fn sender(from: &wire::Sender) -> String {
     }
 }
 
-/// The Chat card of a message to sort, made once per showing; `None` when its card is already open or it is being sent.
-async fn card_for(state: &AppState, item: &wire::QueueItem) -> ServiceResult<Option<NewCard>> {
+/// The Chat card of a message to sort, made once per showing; `None` when its card is already open, it is being sent, or it went back to the topic that started its thread.
+async fn card_for(state: &AppState, rpc: &Rpc, item: &wire::QueueItem) -> ServiceResult<Option<NewCard>> {
     let now = now_ms();
     let row = q::ensure_message(&state.pool, &item.mid, now).await?;
     if row.decided.as_deref() == Some("send") {
@@ -379,9 +379,12 @@ async fn card_for(state: &AppState, item: &wire::QueueItem) -> ServiceResult<Opt
     {
         return Ok(None);
     }
+    let transfer = item.transfert.as_ref().is_some_and(|t| !t.is_null());
+    if !transfer && claim_reply(state, rpc, item).await? {
+        return Ok(None);
+    }
     let (chat, thread) = topics::chat(state).await?;
     let suggested = suggest(state, item).await?;
-    let transfer = item.transfert.as_ref().is_some_and(|t| !t.is_null());
     let cached = match row.advice.as_deref() {
         Some(json) => serde_json::from_str::<Option<advice::Advice>>(json).map_err(|e| ServiceError::Internal(e.to_string()))?,
         None => None,
@@ -417,6 +420,39 @@ async fn card_for(state: &AppState, item: &wire::QueueItem) -> ServiceResult<Opt
         tokio::spawn(async move { advise(&s, &item, card).await });
     }
     Ok(Some(NewCard { title: format!("La Poste · {who}"), body: short }))
+}
+
+/// "LP-" and the 4 characters every short starts with; La Poste lengthens a short only when it becomes ambiguous.
+const SHORT_MIN: usize = 7;
+
+/// The thread a La Poste header names (« question · fil LP-AQAC · utile jusqu'à … »).
+fn thread_short(header: &str) -> Option<&str> {
+    header.lines().flat_map(|l| l.split(" · ")).find_map(|p| p.strip_prefix("fil "))
+}
+
+/// Whether a tool output holds the receipt of `laposte send` (« Déposé · n° LP-AQAC ») for `thread`; the printed short is a prefix of today's.
+fn receipt_names(output: &str, thread: &str) -> bool {
+    output.match_indices("n° ").any(|(i, m)| {
+        let printed: String = output[i + m.len()..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+        printed.len() >= SHORT_MIN && thread.starts_with(&printed)
+    })
+}
+
+/// The topic whose agent started this message's thread with `laposte send` in its own shell. La Poste counts that send as coming from a terminal, so the answer has no conversation to go back to and comes to sorting.
+async fn sender_topic(state: &AppState, rpc: &Rpc, item: &wire::QueueItem) -> ServiceResult<Option<i64>> {
+    let shown: wire::Shown = rpc.call_as("show", json!({"ref": item.mid})).await.map_err(unavailable)?;
+    let Some(thread) = thread_short(&shown.header).filter(|t| *t != item.short && t.len() >= SHORT_MIN) else { return Ok(None) };
+    let Some((topic_id, _)) = q::receipts(&state.pool, &thread[..SHORT_MIN]).await?.into_iter().find(|(_, out)| receipt_names(out, thread)) else { return Ok(None) };
+    Ok(tq::get_topic(&state.pool, topic_id).await?.filter(holds_address).map(|t| t.id))
+}
+
+/// Sends an answer straight to the topic whose agent started its thread, as if that topic had sent from its own address; true when it did.
+async fn claim_reply(state: &AppState, rpc: &Rpc, item: &wire::QueueItem) -> ServiceResult<bool> {
+    let Some(topic_id) = sender_topic(state, rpc, item).await? else { return Ok(false) };
+    let helper = ensure_helper(state, topic_id).await?;
+    decide(state, json!({"mid": item.mid, "action": "deliver", "conv": helper.conv, "follow_hours": FOLLOW_HOURS, "tell_conv": false})).await.map_err(unavailable)?;
+    tracing::info!(mid = %item.mid, topic = topic_id, "La Poste answer sent to the topic that started its thread");
+    Ok(true)
 }
 
 /// Asks Haiku once per message where it should go, keeps the answer (or its absence) and shows it on the card if still open.
@@ -967,6 +1003,20 @@ mod tests {
         assert_eq!(header, "message de Mathieu (laptop de Mathieu) · signature vérifiée");
         assert_eq!(body, "le corps\nsur deux lignes");
         assert_eq!(split_delivery("plain").1, "plain");
+    }
+
+    #[test]
+    fn a_receipt_names_the_thread_its_send_started() {
+        let header = "✉ La Poste · message de David (laptop de David) · signature vérifiée\nquestion · fil LP-AQAC · utile jusqu'à 11/12 16:00";
+        assert_eq!(thread_short(header), Some("LP-AQAC"));
+        assert_eq!(thread_short("✉ La Poste · message de David"), None);
+        let out = r#"{"content":"Déposé · n° LP-AQAC\nÀ : David · 2 appareils\nEnvoyé depuis un terminal : suis-le avec « laposte track LP-AQAC »."}"#;
+        assert!(receipt_names(out, "LP-AQAC"));
+        assert!(receipt_names(out, "LP-AQAC7"), "a short grown since the send still matches");
+        assert!(receipt_names("Déposé · suite de LP-X1 · n° LP-AQAC", "LP-AQAC"));
+        assert!(!receipt_names("Déposé · n° LP-AQACZ", "LP-AQAC7"), "another message whose short grew apart");
+        assert!(!receipt_names("LP-AQAC · à david · question · remis", "LP-AQAC"), "a tracking line is no receipt");
+        assert!(!receipt_names("n° LP-AQ", "LP-AQAC"));
     }
 
     #[test]
