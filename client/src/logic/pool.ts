@@ -2,8 +2,10 @@ import type { PoolCap, PoolDayTopic, PoolFamily, PoolStats, PoolTopicRow } from 
 
 export const FAMILY_OF_ENGINE: Record<string, string> = { "claude-code": "claude", codex: "codex" };
 
-export function familyFor(families: PoolFamily[], engine: string | null | undefined): PoolFamily | undefined {
-  const name = engine ? FAMILY_OF_ENGINE[engine] : undefined;
+export const FAMILY_OF_PROVIDER: Record<string, string> = { "ccflare-claude-code": "claude", "ccflare-codex": "codex" };
+
+export function familyFor(families: PoolFamily[], engine: string | null | undefined, provider?: string | null): PoolFamily | undefined {
+  const name = engine === "pi" ? (provider ? FAMILY_OF_PROVIDER[provider] : undefined) : engine ? FAMILY_OF_ENGINE[engine] : undefined;
   return families.find((f) => f.name === name) ?? families[0];
 }
 

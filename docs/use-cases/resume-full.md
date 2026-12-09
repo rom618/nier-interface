@@ -10,5 +10,8 @@ silently lose what it knew.
   engine with `resume`, carries "Resume full context (~N k tokens)" (no count when the backend gave
   none). A click calls `POST /api/threads/{id}/resume-full`; 202 toasts "Resuming with the full
   context", a 409 toasts its reason ("Not resumed: ...").
+- UC-resume-3 (unit) After an engine change (marker of kind `engine`), no swap before it keeps its
+  button, and a swap marker written on another engine than the conversation's current one carries
+  none: a session of one engine is never resumed on another.
 - Alternatives: earlier swap markers, history views, the phone (read-only) and engines without
   `resume` (pi) show the line without the button.

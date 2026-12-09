@@ -27,6 +27,11 @@ export function adaptThread(row: ThreadRow, lastLine = ""): Thread {
     depth: row.depth,
     archived: row.archived === true,
     last_activity: row.last_activity ?? row.created ?? 0,
+    engine: row.engine,
+    model: row.model ?? null,
+    effort: row.effort ?? null,
+    model_effective: row.model_effective ?? null,
+    effort_effective: row.effort_effective ?? null,
   };
 }
 
@@ -39,12 +44,7 @@ export function adaptTopic(v: TopicView): Topic {
     kind: kinds.includes(v.kind as TopicKind) ? (v.kind as TopicKind) : "task",
     state: states.includes(v.state as TopicState) ? (v.state as TopicState) : "active",
     folder: v.folder,
-    engine: v.engine,
     perm_mode: PERM_MODES.includes(v.perm_mode as PermMode) ? (v.perm_mode as PermMode) : "auto",
-    model: v.model ?? null,
-    effort: v.effort ?? null,
-    model_effective: v.model_effective ?? null,
-    effort_effective: v.effort_effective ?? null,
     goal: v.goal ?? "",
     doc_page: v.doc_page ?? "",
     notes: v.notes ?? "",
@@ -124,7 +124,7 @@ export function adaptEvent(raw: RawEvent): ConversationEvent | null {
     case "notice":
       return { ...base, kind: "system", role: "system", body: { text: str(b.text) } };
     case "marker": {
-      const swap = b.kind === "swap" ? { session_id: typeof b.session_id === "string" ? b.session_id : null, context_tokens: typeof b.context_tokens === "number" ? b.context_tokens : null } : {};
+      const swap = b.kind === "swap" ? { session_id: typeof b.session_id === "string" ? b.session_id : null, context_tokens: typeof b.context_tokens === "number" ? b.context_tokens : null, engine: typeof b.engine === "string" ? b.engine : null } : {};
       return { ...base, kind: "marker", role: "system", body: { kind: str(b.kind), text: str(b.text), ...swap } };
     }
     case "results":

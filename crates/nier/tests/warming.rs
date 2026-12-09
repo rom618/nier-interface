@@ -203,10 +203,10 @@ async fn an_engine_without_warming_is_never_warmed() {
     let env = common::env().await;
     fake_mod(env.state.config.warm_dir.clone(), true);
     let (_, tp) = env.call("POST", "/api/topics", Some(json!({"name": "pied", "kind": "task"}))).await;
-    let (id, t) = (tp["id"].as_i64().unwrap(), tp["threads"][0]["id"].as_i64().unwrap());
-    env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    let t = tp["threads"][0]["id"].as_i64().unwrap();
+    env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": "pi"}))).await;
     env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
-    env.wait_events(t, 2).await;
+    env.wait_events(t, 3).await;
     let running = env.state.workers.get(t).unwrap();
     for _ in 0..200 {
         let ready = {

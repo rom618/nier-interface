@@ -1,11 +1,11 @@
 use crate::AppState;
 use crate::db::{now_ms, topics as q};
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::workers;
+use crate::services::{models, workers};
 use std::path::Path;
 
 pub const MODES: &[&str] = &["default", "accept edits", "plan", "auto"];
-pub const ENGINES: &[&str] = &["claude-code", "pi"];
+pub const ENGINES: &[&str] = &["claude-code", "pi", "codex"];
 pub const FILE_LIMIT: usize = 50;
 const SCAN_LIMIT: usize = 20_000;
 
@@ -18,23 +18,37 @@ pub fn claude_mode(mode: &str) -> &str {
 
 pub const AUTO_OFF_NOTICE: &str = "Auto mode is off with the external permission judge: this agent runs in Default mode and the judge answers its tool permissions.";
 
-pub fn worker_mode<'a>(state: &AppState, topic: &'a q::TopicRow) -> (&'a str, bool) {
-    if topic.perm_mode == "auto" && state.config.permission_judge == crate::config::PermissionJudge::External && state.engine.has(&topic.engine, "permission_modes") {
-        return ("default", true);
-    }
-    (claude_mode(&topic.perm_mode), false)
+#[derive(Debug, PartialEq, Eq)]
+pub enum Notice {
+    None,
+    AutoOff,
+    Unchecked,
 }
 
-pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceResult<String> {
+pub fn unchecked_notice(label: &str) -> String {
+    format!("{label} runs in Auto: nothing checks its commands, neither Nier nor the permission judge.")
+}
+
+pub fn worker_mode<'a>(state: &AppState, topic: &'a q::TopicRow, engine: &str) -> (&'a str, Notice) {
+    if !state.engine.has(engine, "permission_modes") {
+        return ("auto", Notice::Unchecked);
+    }
+    if topic.perm_mode == "auto" && state.config.permission_judge == crate::config::PermissionJudge::External {
+        return ("default", Notice::AutoOff);
+    }
+    (claude_mode(&topic.perm_mode), Notice::None)
+}
+
+pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceResult<(String, String)> {
     if !MODES.contains(&mode) {
         return Err(ServiceError::BadRequest(format!("mode must be one of {}", MODES.join(", "))));
     }
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let topic = q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let effective = if state.engine.has(&thread.engine, "permission_modes") { mode } else { "auto" };
     if topic.perm_mode == mode {
-        return Ok(mode.to_string());
+        return Ok((mode.to_string(), effective.to_string()));
     }
-    refuse_mode(state, &topic.engine, mode)?;
     if let Some(running) = state.workers.get(thread_id)
         && workers::busy(state, &running).await
     {
@@ -42,16 +56,11 @@ pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceRe
     }
     q::set_perm_mode(&state.pool, topic.id, mode, now_ms()).await?;
     for t in q::threads_of_topic(&state.pool, topic.id).await? {
-        workers::restart_resume(state, t.id).await?;
+        if state.engine.has(&t.engine, "permission_modes") {
+            workers::restart_resume(state, t.id).await?;
+        }
     }
-    Ok(mode.to_string())
-}
-
-fn refuse_mode(state: &AppState, engine: &str, mode: &str) -> ServiceResult<()> {
-    if mode != "auto" && !state.engine.has(engine, "permission_modes") {
-        return Err(ServiceError::Conflict(format!("{engine} cannot honour the permission mode {mode}: it approves every tool, so only auto is possible")));
-    }
-    Ok(())
+    Ok((mode.to_string(), effective.to_string()))
 }
 
 pub async fn move_thread(state: &AppState, thread_id: i64, to_topic: i64, actor: &str, dry_run: bool) -> ServiceResult<crate::services::topic_change::ChangeOut> {
@@ -70,6 +79,8 @@ pub async fn archive_thread(state: &AppState, thread_id: i64, archived: bool, ac
 }
 
 pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+pub const PI_EFFORTS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+pub const CODEX_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
 pub const MODEL_ALIASES: &[&str] = &["opus", "sonnet", "haiku", "fable"];
 
 #[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
@@ -87,80 +98,150 @@ pub fn valid_model(model: &str) -> bool {
     base.strip_prefix("claude-").is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
 }
 
-pub async fn set_model_effort(state: &AppState, topic_id: i64, model: Option<Option<String>>, effort: Option<Option<String>>) -> ServiceResult<ModelOut> {
-    if let Some(Some(m)) = &model
-        && !valid_model(m)
-    {
-        return Err(ServiceError::BadRequest(format!("model must be one of {} (optionally with [1m]) or a full id like claude-opus-4-7", MODEL_ALIASES.join(", "))));
+pub fn efforts_of(engine: &str) -> &'static [&'static str] {
+    match engine {
+        "claude-code" => EFFORTS,
+        "pi" => PI_EFFORTS,
+        "codex" => CODEX_EFFORTS,
+        _ => &[],
+    }
+}
+
+pub fn effective_model(state: &AppState, thread: &q::ThreadRow) -> Option<String> {
+    thread.model.clone().or_else(|| match thread.engine.as_str() {
+        "claude-code" => Some(state.config.default_model.clone()),
+        "pi" => state.config.pi_model.clone(),
+        "codex" => state.config.codex_model.clone(),
+        _ => None,
+    })
+}
+
+pub fn effective_effort(state: &AppState, thread: &q::ThreadRow) -> Option<String> {
+    thread.effort.clone().or_else(|| Some(state.config.default_effort.clone()).filter(|e| thread.engine == "claude-code" && !e.is_empty()))
+}
+
+pub async fn set_model_effort(state: &AppState, thread_id: i64, model: Option<Option<String>>, effort: Option<Option<String>>) -> ServiceResult<ModelOut> {
+    let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    if let Some(Some(m)) = &model {
+        if thread.engine == "claude-code" {
+            if !valid_model(m) {
+                return Err(ServiceError::BadRequest(format!("model must be one of {} (optionally with [1m]) or a full id like claude-opus-4-7", MODEL_ALIASES.join(", "))));
+            }
+        } else if !models::list(state, &thread.engine, false).await.map_err(ServiceError::Internal)?.iter().any(|c| &c.id == m) {
+            return Err(ServiceError::BadRequest(format!("model {m} is not in the {} model list", engine_label(&thread.engine))));
+        }
     }
     if let Some(Some(e)) = &effort
-        && !EFFORTS.contains(&e.as_str())
+        && !efforts_of(&thread.engine).contains(&e.as_str())
     {
-        return Err(ServiceError::BadRequest(format!("effort must be one of {}", EFFORTS.join(", "))));
+        return Err(ServiceError::BadRequest(format!("effort must be one of {}", efforts_of(&thread.engine).join(", "))));
     }
-    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
-    if matches!(model, Some(Some(_))) && !state.engine.has(&topic.engine, "models") {
-        return Err(ServiceError::Conflict(format!("{} does not take a model from Nier", topic.engine)));
+    if matches!(model, Some(Some(_))) && !state.engine.has(&thread.engine, "models") {
+        return Err(ServiceError::Conflict(format!("{} takes no model from Nier", engine_label(&thread.engine))));
     }
-    if matches!(effort, Some(Some(_))) && !state.engine.has(&topic.engine, "effort") {
-        return Err(ServiceError::Conflict(format!("{} does not take an effort from Nier", topic.engine)));
+    if matches!(effort, Some(Some(_))) && !state.engine.has(&thread.engine, "effort") {
+        return Err(ServiceError::Conflict(format!("{} takes no effort from Nier", engine_label(&thread.engine))));
     }
-    let new_model = model.unwrap_or_else(|| topic.model.clone());
-    let new_effort = effort.unwrap_or_else(|| topic.effort.clone());
-    let changed = new_model != topic.model || new_effort != topic.effort;
-    if new_model != topic.model {
-        q::set_model_value(&state.pool, topic_id, new_model.as_deref(), now_ms()).await?;
-    }
-    if new_effort != topic.effort {
-        q::set_effort(&state.pool, topic_id, new_effort.as_deref(), now_ms()).await?;
-    }
+    let new_model = model.unwrap_or_else(|| thread.model.clone());
+    let new_effort = effort.unwrap_or_else(|| thread.effort.clone());
     let mut applies = "next_start";
-    if changed {
-        for t in q::threads_of_topic(&state.pool, topic_id).await? {
-            match workers::restart_resume(state, t.id).await? {
-                workers::Restart::AfterTurn => applies = "after_turn",
-                workers::Restart::Now if applies != "after_turn" => applies = "now",
-                _ => {}
-            }
+    if new_model != thread.model || new_effort != thread.effort {
+        q::set_thread_model(&state.pool, thread_id, new_model.as_deref()).await?;
+        q::set_thread_effort(&state.pool, thread_id, new_effort.as_deref()).await?;
+        match workers::restart_resume(state, thread_id).await? {
+            workers::Restart::AfterTurn => applies = "after_turn",
+            workers::Restart::Now => applies = "now",
+            workers::Restart::NoWorker => {}
         }
     }
     Ok(ModelOut { model: new_model, effort: new_effort, applies: applies.into() })
 }
 
-pub fn auto_on_switch_notice(engine: &str) -> String {
-    format!("This topic now runs on {engine}, which has no permission modes, so its mode is now Auto.")
+#[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
+pub struct EngineOut {
+    pub engine: String,
+    pub applies: String,
+    pub auto: bool,
 }
 
-pub async fn set_engine(state: &AppState, topic_id: i64, engine: &str) -> ServiceResult<(String, String)> {
+pub fn engine_label(name: &str) -> &'static str {
+    match name {
+        "claude-code" => "Claude Code",
+        "pi" => "pi",
+        "codex" => "Codex",
+        _ => "unknown engine",
+    }
+}
+
+pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> ServiceResult<EngineOut> {
     if !ENGINES.contains(&engine) {
         return Err(ServiceError::BadRequest(format!("engine must be one of {}", ENGINES.join(", "))));
     }
-    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
-    let to_auto = topic.perm_mode != "auto" && !state.engine.has(engine, "permission_modes") && state.config.permission_judge == crate::config::PermissionJudge::External;
-    if !to_auto {
-        refuse_mode(state, engine, &topic.perm_mode)?;
+    let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    if thread.state == "done" {
+        return Err(ServiceError::Conflict("thread is done".into()));
     }
-    q::set_engine(&state.pool, topic_id, engine, now_ms()).await?;
-    if !to_auto {
-        return Ok((engine.to_string(), topic.perm_mode));
+    let auto = !state.engine.has(engine, "permission_modes");
+    if thread.engine == engine {
+        return Ok(EngineOut { engine: engine.to_string(), applies: "next_start".into(), auto });
     }
-    q::set_perm_mode(&state.pool, topic_id, "auto", now_ms()).await?;
-    let text = auto_on_switch_notice(engine);
-    for t in q::threads_of_topic(&state.pool, topic_id).await? {
-        let notice = crate::services::conversation::Append { thread_id: t.id, kind: "notice", role: "system", body: serde_json::json!({"text": text}), internal: false, source_uuid: None, ts: None };
-        crate::services::conversation::append(state, notice).await?;
-    }
-    Ok((engine.to_string(), "auto".to_string()))
+    let mut session = None;
+    let applies = match state.workers.get(thread_id) {
+        Some(running) => {
+            let working = state.lanes.busy(thread_id) || workers::busy(state, &running).await || crate::db::pending::count_open_for_thread(&state.pool, thread_id).await? > 0;
+            if working {
+                return Err(ServiceError::Conflict("the agent is working; change the engine when it is idle".into()));
+            }
+            session = running.status.lock().unwrap().session_id.clone();
+            if !workers::swap_to(state, &running, Some(engine)).await {
+                return Err(ServiceError::Conflict("the agent did not write its summary; the engine is not changed".into()));
+            }
+            "now"
+        }
+        None => {
+            q::set_thread_engine(&state.pool, thread_id, engine, now_ms()).await?;
+            "next_start"
+        }
+    };
+    let text = format!("Engine changed: {} \u{2192} {}, resumed from a summary", engine_label(&thread.engine), engine_label(engine));
+    let body = serde_json::json!({"kind": "engine", "text": text, "from": thread.engine, "to": engine, "session_id": session});
+    crate::services::conversation::append(state, crate::services::conversation::Append { thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await?;
+    Ok(EngineOut { engine: engine.to_string(), applies: applies.into(), auto })
 }
 
 #[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
 pub struct EngineView {
     pub name: String,
+    pub label: String,
     pub capabilities: Vec<String>,
+    pub models: Vec<models::ModelChoice>,
+    pub efforts: Vec<String>,
+    pub default_model: Option<String>,
+    pub default_effort: Option<String>,
+    pub models_error: Option<String>,
 }
 
-pub fn engines(state: &AppState) -> Vec<EngineView> {
-    ENGINES.iter().map(|name| EngineView { name: name.to_string(), capabilities: state.engine.capabilities(name).iter().map(|c| c.to_string()).collect() }).collect()
+pub async fn engines(state: &AppState, refresh: bool) -> Vec<EngineView> {
+    let mut out = Vec::new();
+    for name in ENGINES {
+        let (models, models_error) = if state.engine.has(name, "models") {
+            match models::list(state, name, refresh).await {
+                Ok(list) => (list, None),
+                Err(e) => (Vec::new(), Some(e)),
+            }
+        } else {
+            (Vec::new(), None)
+        };
+        let efforts = if state.engine.has(name, "effort") { efforts_of(name).iter().map(|e| e.to_string()).collect() } else { Vec::new() };
+        let (default_model, default_effort) = match *name {
+            "claude-code" => (Some(state.config.default_model.clone()), Some(state.config.default_effort.clone()).filter(|e| !e.is_empty())),
+            "pi" => (state.config.pi_model.clone(), None),
+            "codex" => (state.config.codex_model.clone(), None),
+            _ => (None, None),
+        };
+        out.push(EngineView { name: name.to_string(), label: engine_label(name).into(), capabilities: state.engine.capabilities(name).iter().map(|c| c.to_string()).collect(), models, efforts, default_model, default_effort, models_error });
+    }
+    out
 }
 
 fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {

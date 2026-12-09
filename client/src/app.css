@@ -755,6 +755,7 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .preview .badl{color:var(--danger-text)}
 .preview .note{margin:0}
 .note.bad{color:var(--danger-text)}
+.tag.eng{color:var(--text);border-color:var(--text-muted)}
 .tag.bad{color:var(--danger-text);border-color:var(--danger-text)}
 .tag.act{color:var(--text);border-color:var(--text-muted)}
 .sortr.undone{opacity:0.6}

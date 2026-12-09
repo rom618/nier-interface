@@ -28,6 +28,10 @@ describe("pool usage", () => {
     expect(familyFor(list, "codex")?.name).toBe("codex");
     expect(familyFor(list, "claude-code")?.name).toBe("claude");
     expect(familyFor(list, "pi")?.name).toBe("claude");
+    expect(familyFor(list, "pi", "ccflare-codex")?.name).toBe("codex");
+    expect(familyFor(list, "pi", "ccflare-claude-code")?.name).toBe("claude");
+    expect(familyFor(list, "pi", "ccflare-openai")?.name).toBe("claude");
+    expect(familyFor(list, "claude-code", "ccflare-codex")?.name).toBe("claude");
     expect(familyFor(list, null)?.name).toBe("claude");
     expect(familyFor([], "codex")).toBeUndefined();
   });

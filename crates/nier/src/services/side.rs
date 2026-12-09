@@ -46,8 +46,8 @@ pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceRes
     }
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    if !state.engine.has(&topic.engine, "fork") {
-        return Err(ServiceError::Conflict(format!("{} has no side questions", topic.engine)));
+    if !state.engine.has(&thread.engine, "fork") {
+        return Err(ServiceError::Conflict(format!("{} has no side questions", thread.engine)));
     }
     let running = state.workers.get(thread_id).and_then(|r| r.status.lock().unwrap().session_id.clone());
     let session = match running {
@@ -60,9 +60,9 @@ pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceRes
         settings_dir: state.config.workers_dir.join(&name),
         name,
         cwd: PathBuf::from(&topic.folder),
-        model: topic.model.clone().unwrap_or_else(|| state.config.default_model.clone()),
+        model: crate::services::topic_ops::effective_model(state, &thread).unwrap_or_default(),
         effort: None,
-        perm_mode: crate::services::topic_ops::worker_mode(state, &topic).0.to_string(),
+        perm_mode: crate::services::topic_ops::worker_mode(state, &topic, &thread.engine).0.to_string(),
         env: Vec::new(),
         bootstrap: Some(prompt.clone()),
         extra_dirs: Vec::new(),
@@ -70,7 +70,7 @@ pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceRes
         resume: Some(Resume { session, fork: true }),
         ephemeral: true,
     };
-    one_turn(state, spec, &prompt, &topic, thread_id, Duration::from_millis(state.config.side_timeout_ms)).await
+    one_turn(state, spec, &prompt, &topic, &thread.engine, thread_id, Duration::from_millis(state.config.side_timeout_ms)).await
 }
 
 /// One turn of `model` through a throwaway Claude Code worker homed in Chat (no resume, nothing kept), at most `wait`.
@@ -82,7 +82,7 @@ pub async fn throwaway(state: &AppState, name: String, model: &str, env: Vec<(St
         cwd: PathBuf::from(&chat.folder),
         model: model.into(),
         effort: None,
-        perm_mode: crate::services::topic_ops::worker_mode(state, &chat).0.to_string(),
+        perm_mode: crate::services::topic_ops::worker_mode(state, &chat, "claude-code").0.to_string(),
         env,
         bootstrap: Some(prompt.to_string()),
         extra_dirs: Vec::new(),
@@ -90,15 +90,14 @@ pub async fn throwaway(state: &AppState, name: String, model: &str, env: Vec<(St
         resume: None,
         ephemeral: true,
     };
-    let home = topics_q::TopicRow { engine: "claude-code".into(), ..chat };
-    one_turn(state, spec, prompt, &home, thread, wait).await
+    one_turn(state, spec, prompt, &chat, "claude-code", thread, wait).await
 }
 
 /// Runs a throwaway worker for one answer to `prompt` (its bootstrap), then stops it and removes its settings; its session is Nier's own, tied to `thread_id`.
-pub async fn one_turn(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q::TopicRow, thread_id: i64, timeout: Duration) -> ServiceResult<String> {
+pub async fn one_turn(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q::TopicRow, engine: &str, thread_id: i64, timeout: Duration) -> ServiceResult<String> {
     let (name, settings_dir) = (spec.name.clone(), spec.settings_dir.clone());
     state.workers.hold_side(&name);
-    let answer = run(state, spec, prompt, topic, thread_id, timeout).await;
+    let answer = run(state, spec, prompt, topic, engine, thread_id, timeout).await;
     state.workers.release_side(&name);
     if let Err(e) = std::fs::remove_dir_all(&settings_dir)
         && e.kind() != std::io::ErrorKind::NotFound
@@ -108,18 +107,18 @@ pub async fn one_turn(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &
     answer
 }
 
-async fn run(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q::TopicRow, thread_id: i64, timeout: Duration) -> ServiceResult<String> {
+async fn run(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q::TopicRow, engine: &str, thread_id: i64, timeout: Duration) -> ServiceResult<String> {
     let handle = state.engine.start(spec).await.map_err(|e| ServiceError::Internal(format!("side question failed: {e}")))?;
-    let answer = tokio::time::timeout(timeout, answer_of(state, &handle, prompt, topic, thread_id)).await;
+    let answer = tokio::time::timeout(timeout, answer_of(state, &handle, prompt, topic, engine, thread_id)).await;
     if let Err(e) = state.engine.stop(&handle).await {
         tracing::warn!(error = %e, "side question worker not stopped");
     }
     answer.unwrap_or_else(|_| Err(ServiceError::Timeout(format!("the side question took longer than {} seconds", timeout.as_secs()))))
 }
 
-async fn answer_of(state: &AppState, handle: &WorkerHandle, prompt: &str, topic: &topics_q::TopicRow, thread_id: i64) -> ServiceResult<String> {
+async fn answer_of(state: &AppState, handle: &WorkerHandle, prompt: &str, topic: &topics_q::TopicRow, engine: &str, thread_id: i64) -> ServiceResult<String> {
     if let Some(session) = state.engine.session_id(handle).await {
-        transcripts_q::upsert_nier(&state.pool, &topic.engine, &session, topic.id, thread_id, &topic.folder, now_ms()).await?;
+        transcripts_q::upsert_nier(&state.pool, engine, &session, topic.id, thread_id, &topic.folder, now_ms()).await?;
     }
     let mut rx = state.engine.events(handle).await.map_err(|e| ServiceError::Internal(format!("side question failed: {e}")))?;
     read_answer(&mut rx, prompt).await

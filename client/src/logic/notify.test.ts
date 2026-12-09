@@ -3,8 +3,8 @@ import type { Item, Thread, Topic } from "../api/types";
 import { dueNotes, emptyMemo } from "./notify";
 import { parsePrefs } from "./prefs";
 
-const th = (id: number, state: Thread["state"] = "idle"): Thread => ({ id, topic_id: id, parent_thread_id: null, title: "t", base: "active", state, last_line: "the reply", depth: 0, archived: false, last_activity: 0 });
-const topic = (id: number, threads: Thread[], last = 0): Topic => ({ id, name: `t${id}`, kind: "task", state: "active", folder: "", engine: "claude-code", perm_mode: "auto", goal: "", doc_page: "", notes: "", open_items: 0, needs_you: false, started: true, last_activity: last, threads });
+const th = (id: number, state: Thread["state"] = "idle"): Thread => ({ id, topic_id: id, parent_thread_id: null, title: "t", base: "active", state, last_line: "the reply", depth: 0, archived: false, last_activity: 0, engine: "claude-code" });
+const topic = (id: number, threads: Thread[], last = 0): Topic => ({ id, name: `t${id}`, kind: "task", state: "active", folder: "", perm_mode: "auto", goal: "", doc_page: "", notes: "", open_items: 0, needs_you: false, started: true, last_activity: last, threads });
 const block = (id: number, topic: number, created = 0): Item => ({ id, kind: "question", text: "Which one?", short: "Which one?", topic_id: topic, thread_id: topic, blocking: true, created });
 const MIN = 60000;
 

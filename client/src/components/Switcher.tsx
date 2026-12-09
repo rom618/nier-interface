@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as api from "../api/client";
 import type { AllHit, Topic } from "../api/types";
+import { engineTags } from "../logic/engines";
 import { dayLabel } from "../logic/events";
 import { hitPlace, wantsConversationSearch } from "../logic/searchAll";
 import { fuzzy } from "../logic/keys";
@@ -32,6 +33,7 @@ export function Switcher() {
   const allTopics = useStore((s) => s.topics);
   const topics = useMemo(() => listedTopics(allTopics), [allTopics]);
   const items = useStore((s) => s.items);
+  const engines = useStore((s) => s.engines);
   const events = useStore((s) => s.events);
   const slots = useStore((s) => s.slots);
   const readOnly = useStore((s) => s.readOnly);
@@ -194,6 +196,11 @@ export function Switcher() {
                       <Ind mark={markOf(topicState(t, items))} />
                       <span>{t.name}</span>
                       {label && <span className="tag">{label}</span>}
+                      {engineTags(t, engines).map((e) => (
+                        <span key={e.name} className="tag eng" data-engine={e.name} title={e.label}>
+                          {e.label}
+                        </span>
+                      ))}
                       {count > 0 && (
                         <span className={`swc${topicState(t, items).needs ? " amb" : ""}`} title={`${count} open item${count === 1 ? "" : "s"}`} aria-label={`${count} open item${count === 1 ? "" : "s"}`}>
                           {count}

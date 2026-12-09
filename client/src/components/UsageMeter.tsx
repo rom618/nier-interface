@@ -136,14 +136,14 @@ function PoolMeter({ family: f }: { family: PoolFamily | undefined }) {
   );
 }
 
-export function UsageMeter({ usage, engine = null, active = null, mark }: { usage: UsageView; engine?: string | null; active?: string | null; mark?: AccountMark }) {
-  if (usage.model === "pool") return <PoolMeter family={familyFor(usage.families, engine)} />;
+export function UsageMeter({ usage, engine = null, provider = null, active = null, mark }: { usage: UsageView; engine?: string | null; provider?: string | null; active?: string | null; mark?: AccountMark }) {
+  if (usage.model === "pool") return <PoolMeter family={familyFor(usage.families, engine, provider)} />;
   return <AccountsMeter usage={usage.model === "accounts" ? usage.accounts : []} active={active} mark={mark} />;
 }
 
-export function UsageStrip({ usage, engine = null }: { usage: UsageView; engine?: string | null }) {
+export function UsageStrip({ usage, engine = null, provider = null }: { usage: UsageView; engine?: string | null; provider?: string | null }) {
   const [tip, setTip] = useState<{ x: number; y: number } | null>(null);
-  const f = usage.model === "pool" ? familyFor(usage.families, engine) : undefined;
+  const f = usage.model === "pool" ? familyFor(usage.families, engine, provider) : undefined;
   const accounts = usage.model === "accounts" ? usage.accounts : [];
   return (
     <>

@@ -981,9 +981,17 @@ paths:
       tags:
       - http::topic_ops
       operationId: engines
+      parameters:
+      - name: refresh
+        in: path
+        required: true
+        schema:
+          type:
+          - boolean
+          - 'null'
       responses:
         '200':
-          description: each engine with what it can do (resume, fork, compact, background, tasks, forms, statusline, permission_hold, permission_modes, warming, models, effort, session_id, tool_search)
+          description: each engine with its label, what it can do (resume, fork, compact, background, tasks, forms, statusline, permission_hold, permission_modes, warming, models, effort, session_id, tool_search), its models (from concierge models, cached until refresh=true), efforts and defaults; models_error says why a list is empty
           content:
             application/json:
               schema:
@@ -1895,6 +1903,36 @@ paths:
         '404': {}
         '409':
           description: tool running
+  /api/threads/{id}/engine:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: engine
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngineIn'
+        required: true
+      responses:
+        '200':
+          description: applies is now (live worker restarted from a summary) or next_start; a marker of kind engine is added to the conversation; auto is true when this engine runs without any check of its commands
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngineOut'
+        '400':
+          description: unknown engine
+        '404': {}
+        '409':
+          description: the thread is done, the agent is working or waits for an answer, or it did not write its summary; the engine is not changed
   /api/threads/{id}/events:
     get:
       tags:
@@ -2129,11 +2167,43 @@ paths:
         required: true
       responses:
         '200':
-          description: '{mode}; the worker restarts with the new mode on the next message'
+          description: '{mode, effective}; effective is auto when this thread''s engine has no permission modes; the Claude workers of the topic restart with the new mode on the next message'
         '400': {}
         '404': {}
         '409':
-          description: worker busy, or the engine has no permission modes and the mode is not auto
+          description: worker busy
+  /api/threads/{id}/model:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: model
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelIn'
+        required: true
+      responses:
+        '200':
+          description: an absent field stays, null returns to the default of the thread's engine; applies is now, after_turn or next_start
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelOut'
+        '400':
+          description: model or effort outside the lists of the thread's engine
+        '404': {}
+        '409':
+          description: the thread's engine takes no model or effort from Nier
+        '500':
+          description: the model list could not be read
   /api/threads/{id}/move:
     post:
       tags:
@@ -2508,31 +2578,6 @@ paths:
                 $ref: '#/components/schemas/TopicView'
         '404': {}
         '409': {}
-  /api/topics/{id}/engine:
-    post:
-      tags:
-      - http::topic_ops
-      operationId: engine
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/EngineIn'
-        required: true
-      responses:
-        '200':
-          description: '{engine, perm_mode}; with the external permission judge, an engine without permission modes moves the topic to auto and each thread shows a notice'
-        '400': {}
-        '404': {}
-        '409':
-          description: the engine has no permission modes and the topic's mode is not auto (judge nier)
   /api/topics/{id}/files:
     get:
       tags:
@@ -2731,36 +2776,6 @@ paths:
         '404': {}
         '409':
           description: La Poste is off, unreachable or refused it
-  /api/topics/{id}/model:
-    post:
-      tags:
-      - http::topic_ops
-      operationId: model
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ModelIn'
-        required: true
-      responses:
-        '200':
-          description: an absent field stays, null returns to the default; applies is now, after_turn or next_start
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ModelOut'
-        '400':
-          description: invalid model or effort
-        '404': {}
-        '409':
-          description: the topic's engine takes no model or no effort from Nier
   /api/topics/{id}/outbox:
     get:
       tags:
@@ -3911,16 +3926,54 @@ components:
       properties:
         engine:
           type: string
+    EngineOut:
+      type: object
+      required:
+      - engine
+      - applies
+      - auto
+      properties:
+        applies:
+          type: string
+        auto:
+          type: boolean
+        engine:
+          type: string
     EngineView:
       type: object
       required:
       - name
+      - label
       - capabilities
+      - models
+      - efforts
       properties:
         capabilities:
           type: array
           items:
             type: string
+        default_effort:
+          type:
+          - string
+          - 'null'
+        default_model:
+          type:
+          - string
+          - 'null'
+        efforts:
+          type: array
+          items:
+            type: string
+        label:
+          type: string
+        models:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelChoice'
+        models_error:
+          type:
+          - string
+          - 'null'
         name:
           type: string
     EventView:
@@ -4608,6 +4661,23 @@ components:
       properties:
         mode:
           type: string
+    ModelChoice:
+      type: object
+      required:
+      - id
+      - label
+      - group
+      properties:
+        group:
+          type: string
+        id:
+          type: string
+        label:
+          type: string
+        provider:
+          type:
+          - string
+          - 'null'
     ModelIn:
       type: object
       properties:
@@ -6150,6 +6220,7 @@ components:
       - depth
       - created
       - archived
+      - engine
       properties:
         archived:
           type: boolean
@@ -6159,9 +6230,19 @@ components:
         depth:
           type: integer
           format: int64
+        effort:
+          type:
+          - string
+          - 'null'
+        engine:
+          type: string
         id:
           type: integer
           format: int64
+        model:
+          type:
+          - string
+          - 'null'
         parent_thread_id:
           type:
           - integer
@@ -6181,6 +6262,10 @@ components:
         required:
         - live
         properties:
+          effort_effective:
+            type:
+            - string
+            - 'null'
           last_activity:
             type:
             - integer
@@ -6188,6 +6273,10 @@ components:
             format: int64
           live:
             type: string
+          model_effective:
+            type:
+            - string
+            - 'null'
     TodoImportIn:
       type: object
       properties:
@@ -6237,7 +6326,6 @@ components:
       - kind
       - state
       - folder
-      - engine
       - perm_mode
       - created
       - updated
@@ -6250,12 +6338,6 @@ components:
           type:
           - string
           - 'null'
-        effort:
-          type:
-          - string
-          - 'null'
-        engine:
-          type: string
         folder:
           type: string
         goal:
@@ -6267,10 +6349,6 @@ components:
           format: int64
         kind:
           type: string
-        model:
-          type:
-          - string
-          - 'null'
         name:
           type: string
         notes:
@@ -6296,15 +6374,10 @@ components:
         - blocking_items
         - needs_you
         - started
-        - model_effective
         properties:
           blocking_items:
             type: integer
             format: int64
-          effort_effective:
-            type:
-            - string
-            - 'null'
           last_activity:
             type:
             - integer
@@ -6314,8 +6387,6 @@ components:
             type:
             - string
             - 'null'
-          model_effective:
-            type: string
           moved_to:
             oneOf:
             - $ref: '#/components/schemas/MovedTo'

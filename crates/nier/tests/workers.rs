@@ -66,7 +66,7 @@ async fn idle_swap_leaves_a_marker_and_next_worker_gets_handoff_and_tail() {
     say(&env, t, "second question").await;
     let events = env.wait_events(t, 5).await;
     assert_eq!(kinds(&events), vec!["user_text:first question", "assistant_text:echo: first question", "marker:Restarted from a summary", "user_text:second question", "assistant_text:echo: second question"]);
-    assert_eq!(events[2]["body"], json!({"kind": "swap", "text": "Restarted from a summary", "session_id": "session-nier-1", "context_tokens": 15}));
+    assert_eq!(events[2]["body"], json!({"kind": "swap", "text": "Restarted from a summary", "session_id": "session-nier-1", "context_tokens": 15, "engine": "claude-code"}));
     let boot = &env.engine.sent("nier-2")[0];
     assert!(boot.contains("fake conversation state") && boot.contains("first question") && boot.contains("echo: first question"));
     assert!(env.sink.kinds().is_empty(), "{:?}", env.sink.kinds());
@@ -521,8 +521,8 @@ async fn ctrl_b_ignores_a_bash_that_started_in_the_background() {
 async fn ctrl_b_is_refused_on_pi() {
     let env = common::env().await;
     let (_, tp) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
-    let (id, t) = (tp["id"].as_i64().unwrap(), tp["threads"][0]["id"].as_i64().unwrap());
-    env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    let t = tp["threads"][0]["id"].as_i64().unwrap();
+    env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": "pi"}))).await;
     say(&env, t, "hi").await;
     env.wait_events(t, 2).await;
     env.engine.push("nier-pi-1", bash("b1", false));
@@ -781,14 +781,9 @@ async fn a_message_pasted_before_a_resume_restart_fails_with_a_retryable_error()
     let env = common::env_with(|c| c.undelivered_secs = 0).await;
     let t = env.new_thread("job").await;
     say(&env, t, "boot").await;
-    let events = env.wait_events(t, 2).await;
-    let topic = events[0]["topic_id"].as_i64();
+    env.wait_events(t, 2).await;
     let lost = pasted_without_echo(&env, t, "never read").await;
-    let topic_id: i64 = match topic {
-        Some(v) => v,
-        None => sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(t).fetch_one(&env.state.pool).await.unwrap(),
-    };
-    let (s, _) = env.call("POST", &format!("/api/topics/{topic_id}/model"), Some(json!({"effort": "high"}))).await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/model"), Some(json!({"effort": "high"}))).await;
     assert_eq!(s, 200);
     let failed = env.wait_delivery(t, lost, "failed").await;
     assert_eq!(failed["body"]["error"], "the agent restarted before reading this message; retry it");
@@ -830,8 +825,7 @@ async fn a_background_shell_delays_a_model_restart_to_after_the_turn() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
     with_background_shell(&env, t).await;
-    let topic_id: i64 = sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(t).fetch_one(&env.state.pool).await.unwrap();
-    let (s, v) = env.call("POST", &format!("/api/topics/{topic_id}/model"), Some(json!({"effort": "high"}))).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/model"), Some(json!({"effort": "high"}))).await;
     assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("after_turn")));
     let (s, _) = env.call("POST", &format!("/api/threads/{t}/mode"), Some(json!({"mode": "plan"}))).await;
     assert_eq!(s, 409);
@@ -881,8 +875,8 @@ async fn resume_full_restarts_the_swapped_session_with_its_whole_context() {
 async fn resume_full_is_refused_for_an_engine_without_resume() {
     let env = common::env_with(|c| c.idle_swap_secs = 0).await;
     let (_, tp) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
-    let (id, t) = (tp["id"].as_i64().unwrap(), tp["threads"][0]["id"].as_i64().unwrap());
-    env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    let t = tp["threads"][0]["id"].as_i64().unwrap();
+    env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": "pi"}))).await;
     say(&env, t, "hi").await;
     env.wait_events(t, 2).await;
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);

@@ -711,8 +711,8 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
   const arg = rawArg.toLowerCase();
   const route = routeFor(cmd, getState().commands[thread] ?? []);
   const f = findThread(getState().topics, thread);
-  if (f && !commandAllowed(cmd, capsOf(getState().engines, f.topic.engine))) {
-    localEvent(thread, "system", { text: `/${cmd} is not available with ${f.topic.engine}` }, "system");
+  if (f && !commandAllowed(cmd, capsOf(getState().engines, f.thread.engine))) {
+    localEvent(thread, "system", { text: `/${cmd} is not available with ${f.thread.engine}` }, "system");
     return true;
   }
   if (route === "server") return runServerCommand(thread, cmd, rawArg);
@@ -861,9 +861,9 @@ export async function chooseModelEffort(patch: { model?: string | null; effort?:
   const topic = cur.topic.id;
   const thread = cur.thread.id;
   try {
-    const out = await api.setModelEffort(topic, patch);
+    const out = await api.setModelEffort(thread, patch);
     set((s) => ({
-      topics: s.topics.map((t) => (t.id === topic ? { ...t, model: out.model, effort: out.effort, model_effective: out.model ?? t.model_effective, effort_effective: out.effort ?? t.effort_effective } : t)),
+      topics: s.topics.map((t) => (t.id === topic ? { ...t, threads: t.threads.map((x) => (x.id === thread ? { ...x, model: out.model, effort: out.effort, model_effective: out.model ?? x.model_effective, effort_effective: out.effort ?? x.effort_effective } : x)) } : t)),
       metaApplies: { ...s.metaApplies, [thread]: appliesNote(out.applies) },
     }));
   } catch (e) {
@@ -1784,4 +1784,13 @@ export async function triRun() {
   const item = s.items.find((t) => t.id === s.triage!.queue[s.triage!.i]);
   if (item) void runScript(item);
   set((st) => ({ triage: st.triage ? advance(st.triage) : null }));
+}
+
+export async function changeEngine(topicId: number, threadId: number, engine: string) {
+  try {
+    const r = await api.setEngine(threadId, engine);
+    set((s) => ({ topics: s.topics.map((t) => (t.id === topicId ? { ...t, threads: t.threads.map((x) => (x.id === threadId ? { ...x, engine: r.engine } : x)) } : t)) }));
+  } catch (e) {
+    toast(`Not changed: ${fail(e)}`);
+  }
 }

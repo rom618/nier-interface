@@ -51,6 +51,7 @@ pub fn capabilities_of(engine: &str) -> &'static [&'static str] {
     match engine {
         "claude-code" => claude_code::adapter::CAPABILITIES,
         "pi" => pi::CAPABILITIES,
+        "codex" => codex::CAPABILITIES,
         _ => &[],
     }
 }
@@ -113,6 +114,8 @@ pub enum EngineEventKind {
     Usage { model: String, input: i64, cache_write: i64, cache_read: i64, output: i64, message_id: String },
     Compacted,
     TurnEnd,
+    Notice { text: String },
+    ContextWindow { tokens: i64 },
     Skills { list: Vec<(String, String)> },
     Unknown { kind: String },
     Unreadable { message: String },

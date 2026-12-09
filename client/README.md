@@ -73,7 +73,7 @@ The look follows mockup a8 (kept outside this repo): tokens in
   (compact, clear, status, cost) go to `POST /api/threads/{id}/command` and show the note as a system
   line, everything else (skills, unknown) is sent as text. `marker` events (compact, clear, rewind) draw
   as a centered divider.
-- Engines (`logic/engines.ts`, unit tested): `GET /api/engines` at start fills `store.engines` (name to capability list); `useCaps()` / `currentCaps()` give the open topic's set. The slash menu drops commands the engine cannot run (`allowedCommands`), `runSlash` answers a typed one with a system line, Ctrl+B needs `background`, Alt+T, the tasks chip and `TaskSection` need `tasks`, the meta chip needs models, effort or statusline and its menu shows only the parts the engine has, the mode tag needs `permission_modes`. Swap markers (`marker` kind `swap`) draw "Restarted from a summary at HH:MM"; the latest one carries "Resume full context (~N k tokens)" when the engine has `resume` and the marker a session (`POST /api/threads/{id}/resume-full`, `resumeFullContext`: 202 toasts "Resuming with the full context", a 409 (no `resume`, no swapped session, worker busy) toasts "Not resumed: <reason>"). `tool_search` is in the claude-code list but the client ignores it. Fake server: `GET /api/engines` answers the contract lists.
+- Engines (`logic/engines.ts`, unit tested): `GET /api/engines` at start fills `store.engines` (name to `EngineView`: label, capabilities, models, efforts, defaults); `useCaps()` / `currentCaps()` give the open topic's set. The slash menu drops commands the engine cannot run (`allowedCommands`), `runSlash` answers a typed one with a system line, Ctrl+B needs `background`, Alt+T, the tasks chip and `TaskSection` need `tasks`, the meta chip needs models, effort or statusline and its menu shows only the parts the engine has, the mode tag needs `permission_modes`. Swap markers (`marker` kind `swap`) draw "Restarted from a summary at HH:MM"; the latest one carries "Resume full context (~N k tokens)" when the engine has `resume` and the marker a session (`POST /api/threads/{id}/resume-full`, `resumeFullContext`: 202 toasts "Resuming with the full context", a 409 (no `resume`, no swapped session, worker busy) toasts "Not resumed: <reason>"). `tool_search` is in the claude-code list but the client ignores it. Fake server: `GET /api/engines` answers the contract lists.
 - Task list: `GET /api/threads/{id}/tasks` on thread open and the `tasks` stream message fill
   `store.tasks`; `TaskSection` (`TaskList.tsx`) draws it at the top of the left column's "Tasks &
   background" view, above Background: open tasks, then "Done (n)" folded, each row with 5 diagonal
@@ -107,10 +107,10 @@ The look follows mockup a8 (kept outside this repo): tokens in
 - Sub-agent tokens: the number on a row and in the open view is `tokens`, the context size at the agent's last request; its `title` (`agentTokensTitle`) lists context, output, cache read, cache write and new input totals.
 - Model, effort, context (WP10): `MetaChip` in the composer meta line shows `opus medium 34%` from
   `store.meta` (`GET /api/workers` `meta` and the `worker_meta` stream message; before the first status
-  it falls back to the topic's `model_effective` and `effort_effective`); the percentage turns `--attn` at
+  it falls back to the thread's `model_effective` and `effort_effective`); the percentage turns `--attn` at
   80 or more (`logic/meta.ts`). Click, Alt+P, `/model`, `/effort` or `/context` without argument opens
-  `MetaMenu` (model radio, 5-way effort, context bar, cache warm or cold, Compact and Clear); a choice
-  calls `POST /api/topics/{id}/model` and the reply's `applies` shows "applies after this turn". `/model
+  `MetaMenu` (model radio and effort from the thread's engine in `store.engines`, `GET /api/engines`: `models` split into `main` and `older`, `efforts`, `default_model`; a `models_error` shows "Model list unavailable" with the message as tooltip; context bar, cache warm or cold, Compact and Clear); a choice
+  calls `POST /api/threads/{id}/model` and the reply's `applies` shows "applies after this turn". `/model
   opus` and `/effort high` set it directly. Phone: the menu is a bottom sheet. Fake server: `/dev/meta`
   sets a thread's meta. The chip is hidden while a question blocks the box (the meta line is).
 - Esc: `logic/keys.ts` `escAction` is the pure matrix (menu, modal, agent view, prompt, working, shell,

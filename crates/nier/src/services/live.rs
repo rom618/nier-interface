@@ -45,8 +45,8 @@ fn status_source() -> String {
     "status".into()
 }
 
-pub fn estimate_meta(engine: &str, model: &str, effort: &str, ctx_used: i64) -> WorkerMeta {
-    let ctx_size = crate::engine::context_window(engine, model);
+pub fn estimate_meta(engine: &str, model: &str, effort: &str, ctx_used: i64, ctx_window: Option<i64>) -> WorkerMeta {
+    let ctx_size = ctx_window.unwrap_or_else(|| crate::engine::context_window(engine, model));
     WorkerMeta {
         model_id: model.to_string(),
         model_name: model.to_string(),
@@ -71,26 +71,24 @@ pub struct WorkerSnapshot {
 }
 
 pub async fn meta_of(state: &AppState, running: &crate::services::workers::Running) -> WorkerMeta {
-    let (known, last_model, ctx) = {
+    let (known, last_model, ctx, ctx_window) = {
         let s = running.status.lock().unwrap();
-        (s.meta.clone(), s.last_model.clone(), s.context_tokens)
+        (s.meta.clone(), s.last_model.clone(), s.context_tokens, s.ctx_window)
     };
     if let Some(m) = known {
         return m;
     }
     let (mut model, mut effort) = (state.config.default_model.clone(), state.config.default_effort.clone());
-    if let Ok(Some(thread)) = crate::db::topics::get_thread(&state.pool, running.thread_id).await
-        && let Ok(Some(topic)) = crate::db::topics::get_topic(&state.pool, thread.topic_id).await
-    {
-        model = topic.model.unwrap_or(model);
-        effort = topic.effort.unwrap_or(effort);
+    if let Ok(Some(thread)) = crate::db::topics::get_thread(&state.pool, running.thread_id).await {
+        model = crate::services::topic_ops::effective_model(state, &thread).unwrap_or_default();
+        effort = crate::services::topic_ops::effective_effort(state, &thread).unwrap_or_default();
     }
     let model = match last_model {
         Some(id) if model.contains("[1m]") && !id.contains("[1m]") => format!("{id}[1m]"),
         Some(id) => id,
         None => model,
     };
-    let mut meta = estimate_meta(&running.engine, &model, &effort, ctx);
+    let mut meta = estimate_meta(&running.engine, &model, &effort, ctx, ctx_window);
     let guards = crate::services::warming::guards_ok(state, crate::db::now_ms());
     let mut s = running.status.lock().unwrap();
     crate::services::warming::apply_estimate_cache(&s, &mut meta, guards);

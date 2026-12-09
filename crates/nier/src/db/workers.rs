@@ -37,13 +37,16 @@ pub async fn insert(pool: &Pool, thread_id: i64, engine: &str, token_hash: &str,
     match res {
         Ok(r) => {
             let id = r.last_insert_rowid();
-            let prefix = if engine == "pi" { "nier-pi-" } else { "nier-" };
-            sqlx::query("UPDATE workers SET tmux_name = ? WHERE id = ?").bind(format!("{prefix}{id}")).bind(id).execute(pool).await?;
+            sqlx::query("UPDATE workers SET tmux_name = ? WHERE id = ?").bind(crate::engine::multi::worker_name(engine, id)).bind(id).execute(pool).await?;
             Ok(InsertOutcome::Inserted(id))
         }
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Ok(InsertOutcome::LiveWorkerExists),
         Err(e) => Err(e),
     }
+}
+
+pub async fn engine_of_session(pool: &Pool, session: &str) -> Result<Option<String>, DbError> {
+    sqlx::query_scalar("SELECT engine FROM workers WHERE session_id = ? ORDER BY id DESC LIMIT 1").bind(session).fetch_optional(pool).await
 }
 
 pub async fn get(pool: &Pool, id: i64) -> Result<Option<WorkerRow>, DbError> {

@@ -31,6 +31,8 @@ pub struct ThreadView {
     pub thread: q::ThreadRow,
     pub live: String,
     pub last_activity: Option<i64>,
+    pub model_effective: Option<String>,
+    pub effort_effective: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -44,8 +46,6 @@ pub struct TopicView {
     pub needs_you: bool,
     pub started: bool,
     pub last_activity: Option<i64>,
-    pub model_effective: String,
-    pub effort_effective: Option<String>,
     pub moved_to: Option<q::MovedTo>,
 }
 
@@ -75,7 +75,8 @@ pub async fn thread_views(state: &AppState, rows: Vec<q::ThreadRow>, activity: &
     for thread in rows {
         let live = crate::services::live::thread_live(state, &thread).await?.to_string();
         let last_activity = activity.iter().find(|(id, _)| *id == thread.id).map(|(_, ts)| *ts);
-        out.push(ThreadView { thread, live, last_activity });
+        let (model_effective, effort_effective) = (crate::services::topic_ops::effective_model(state, &thread), crate::services::topic_ops::effective_effort(state, &thread));
+        out.push(ThreadView { thread, live, last_activity, model_effective, effort_effective });
     }
     Ok(out)
 }
@@ -139,8 +140,6 @@ pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicVi
     let threads = thread_views(state, q::threads_of_topic(&state.pool, topic.id).await?, &activity).await?;
     let last_activity = activity.iter().map(|(_, ts)| *ts).max();
     let counts = q::item_counts(&state.pool, topic.id, now_ms() - STALE_ITEM_MS, last_activity).await?;
-    let model_effective = topic.model.clone().unwrap_or_else(|| state.config.default_model.clone());
-    let effort_effective = topic.effort.clone().or_else(|| Some(state.config.default_effort.clone()).filter(|e| !e.is_empty()));
     let moved_to = if threads.is_empty() { q::moved_to(&state.pool, topic.id).await? } else { None };
     Ok(TopicView {
         topic,
@@ -151,8 +150,6 @@ pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicVi
         needs_you: needs_you(counts.blocking, counts.stale),
         started: last_activity.is_some(),
         last_activity,
-        model_effective,
-        effort_effective,
         moved_to,
     })
 }
@@ -195,7 +192,7 @@ fn doc_page_changed(page: &str, topic: &q::TopicRow) -> bool {
     topic.doc_page.as_deref() != Some(page)
 }
 
-pub async fn topic_block(state: &AppState, topic: &q::TopicRow) -> ServiceResult<crate::services::bootstrap::TopicBlock> {
+pub async fn topic_block(state: &AppState, topic: &q::TopicRow, engine: &str) -> ServiceResult<crate::services::bootstrap::TopicBlock> {
     let items = q::open_todo_items(&state.pool, topic.id, BLOCK_ITEMS).await?;
     let open_total = q::open_todo_total(&state.pool, topic.id).await?;
     let chat_topics = if topic.kind == TopicKind::Chat.as_str() { Some(chat_topic_list(state, crate::services::bootstrap::MAX_CHAT_TOPICS).await?.into_iter().map(|t| (t.id, t.name, t.goal)).collect()) } else { None };
@@ -209,7 +206,7 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow) -> ServiceResult
         open_total,
         folder: topic.folder.clone(),
         scratch: crate::services::topic_files::scratch_dir(&state.config, topic.id).to_string_lossy().into_owned(),
-        tasks: chat_topics.is_none() && state.engine.has(&topic.engine, "tasks"),
+        tasks: chat_topics.is_none() && state.engine.has(engine, "tasks"),
         chat_topics,
     })
 }
@@ -398,7 +395,7 @@ mod tests {
     }
 
     fn row(id: i64, name: &str) -> q::TopicRow {
-        q::TopicRow { id, name: name.into(), kind: "task".into(), state: "active".into(), folder: String::new(), engine: "claude".into(), perm_mode: "default".into(), created: 0, updated: 0, model: None, effort: None, goal: None, notes: None, doc_page: None, private: false }
+        q::TopicRow { id, name: name.into(), kind: "task".into(), state: "active".into(), folder: String::new(), perm_mode: "default".into(), created: 0, updated: 0, goal: None, notes: None, doc_page: None, private: false }
     }
 
     #[test]

@@ -453,3 +453,378 @@ async fn ctrl_b_is_sent_as_tmux_c_b() {
     assert_eq!(keys.len(), nier::engine::claude_code::adapter::CTRL_B_PRESSES);
     assert!(keys.iter().all(|k| k[3] == "C-b"));
 }
+
+mod codex {
+    use nier::engine::claude_code::tmux::FakeTmux;
+    use nier::engine::codex::{CodexConfig, CodexEngine};
+    use nier::engine::{Engine, EngineError, EngineEvent, EngineEventKind, Key, Resume, WorkerSpec};
+    use serde_json::{Value, json};
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::io::AsyncBufReadExt;
+    use tokio::net::unix::pipe;
+
+    type Lines = Arc<Mutex<Vec<Value>>>;
+
+    fn config(dir: &Path) -> CodexConfig {
+        let mut c = CodexConfig::new("codex".into(), dir.to_path_buf(), "/opt/nier bin/nier".into(), dir.join("sock"));
+        c.poll = Duration::from_millis(20);
+        c.ready_wait = Duration::from_millis(600);
+        c.handoff_wait = Duration::from_millis(300);
+        c.extra_env = vec![("NIER_LAPOSTE".into(), "x".into())];
+        c
+    }
+
+    fn spec(dir: &Path, resume: Option<&str>) -> WorkerSpec {
+        WorkerSpec {
+            effort: Some("high".into()),
+            name: "nier-codex-7".into(),
+            cwd: dir.join("cwd"),
+            model: "astra".into(),
+            perm_mode: "auto".into(),
+            env: vec![("NIER_WORKER_TOKEN".into(), "tok".into())],
+            settings_dir: dir.join("7"),
+            bootstrap: None,
+            extra_dirs: vec![],
+            allow_rules: vec![],
+            resume: resume.map(|s| Resume { session: s.into(), fork: false }),
+            ephemeral: false,
+        }
+    }
+
+    fn mkfifo(path: &Path) {
+        assert!(std::process::Command::new("mkfifo").arg(path).status().unwrap().success());
+    }
+
+    fn append(path: &Path, v: &Value) {
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+        writeln!(f, "{v}").unwrap();
+    }
+
+    fn read_input(fifo: PathBuf, out: PathBuf, answer: Option<Value>, lines: Lines) {
+        let receiver = pipe::OpenOptions::new().read_write(true).open_receiver(&fifo).unwrap();
+        tokio::spawn(async move {
+            let mut reader = tokio::io::BufReader::new(receiver).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let v: Value = serde_json::from_str(&line).unwrap();
+                let is_start = v["id"] == 2;
+                lines.lock().unwrap().push(v);
+                if is_start && let Some(a) = &answer {
+                    append(&out, a);
+                }
+            }
+        });
+    }
+
+    fn fake_server(dir: &Path, tmux: &Arc<FakeTmux>, answer: Option<Value>) -> Lines {
+        let lines: Lines = Arc::default();
+        let (tmux, l, fifo, out) = (tmux.clone(), lines.clone(), dir.join("7/in"), dir.join("7/out.jsonl"));
+        tokio::spawn(async move {
+            while !tmux.calls().iter().any(|c| c.args[0] == "new-session") {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            mkfifo(&fifo);
+            read_input(fifo, out, answer, l);
+        });
+        lines
+    }
+
+    fn started(session: &str) -> Value {
+        json!({"id": 2, "result": {"thread": {"id": session, "status": {"type": "idle"}}, "model": "gpt-6-astra", "modelProvider": "ccflare", "reasoningEffort": "high"}})
+    }
+
+    async fn wait_lines(lines: &Lines, n: usize) -> Vec<Value> {
+        for _ in 0..300 {
+            if lines.lock().unwrap().len() >= n {
+                return lines.lock().unwrap().clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("expected {n} lines, got {:?}", lines.lock().unwrap());
+    }
+
+    async fn next(rx: &mut tokio::sync::mpsc::Receiver<EngineEvent>) -> EngineEvent {
+        tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.expect("event in time").expect("channel open")
+    }
+
+    fn turn_started(turn: &str) -> Value {
+        json!({"method": "turn/started", "params": {"threadId": "t1", "turn": {"id": turn, "items": [], "status": "inProgress"}}})
+    }
+
+    fn user_item(turn: &str, text: &str) -> Value {
+        json!({"method": "item/completed", "params": {"threadId": "t1", "turnId": turn, "completedAtMs": 1, "item": {"type": "userMessage", "id": "u1", "content": [{"type": "text", "text": text, "text_elements": []}]}}})
+    }
+
+    #[tokio::test]
+    async fn a_cold_start_writes_initialize_then_thread_start_and_reads_the_session_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started("t1")));
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+        assert_eq!(engine.session_id(&handle).await.as_deref(), Some("t1"));
+        let l = wait_lines(&lines, 3).await;
+        assert_eq!((l[0]["id"].clone(), l[0]["method"].as_str()), (json!(1), Some("initialize")));
+        assert_eq!(l[0]["params"]["clientInfo"]["name"], "nier");
+        let opt_out = l[0]["params"]["capabilities"]["optOutNotificationMethods"].as_array().unwrap();
+        assert!(opt_out.iter().any(|m| m == "item/agentMessage/delta") && opt_out.iter().any(|m| m == "remoteControl/status/changed"));
+        assert_eq!(l[1], json!({"method": "initialized"}));
+        assert_eq!(l[2]["method"], "thread/start");
+        assert_eq!(l[2]["params"]["approvalPolicy"], "never");
+        assert_eq!(l[2]["params"]["sandbox"], "danger-full-access");
+        assert_eq!(l[2]["params"]["model"], "astra");
+        assert_eq!(l[2]["params"]["ephemeral"], false);
+        assert_eq!(l[2]["params"]["cwd"], dir.path().join("cwd").to_string_lossy().as_ref());
+        let call = tmux.calls().into_iter().find(|c| c.args[0] == "new-session").unwrap();
+        assert_eq!(call.args[3], "nier-codex-7");
+        assert!(call.args.windows(2).any(|w| w == ["-e", "NIER_WORKER_TOKEN=tok"]));
+        assert!(call.args.windows(2).any(|w| w[0] == "-e" && w[1].starts_with("NIER_SOCKET=")));
+        assert!(call.args.windows(2).any(|w| w == ["-e", "NIER_LAPOSTE=x"]));
+        let script = call.args.last().unwrap();
+        assert!(script.contains("app-server --listen stdio://") && script.contains("exec 3<>"), "{script}");
+        assert!(engine.alive(&handle).await);
+        assert_eq!(engine.live_names().await, vec!["nier-codex-7".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn a_resume_writes_thread_resume_with_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started("old-session")));
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let handle = engine.start(spec(dir.path(), Some("old-session"))).await.unwrap();
+        assert_eq!(engine.session_id(&handle).await.as_deref(), Some("old-session"));
+        let l = wait_lines(&lines, 3).await;
+        assert_eq!(l[2]["method"], "thread/resume");
+        assert_eq!(l[2]["params"]["threadId"], "old-session");
+        assert_eq!(l[2]["params"]["approvalPolicy"], "never");
+        assert!(l[2]["params"].get("ephemeral").is_none());
+    }
+
+    #[tokio::test]
+    async fn send_starts_a_turn_steers_a_running_one_compacts_and_interrupts() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started("t1")));
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        let out = dir.path().join("7/out.jsonl");
+
+        engine.send(&handle, "hello").await.unwrap();
+        let l = wait_lines(&lines, 4).await;
+        assert_eq!(l[3]["method"], "turn/start");
+        assert_eq!(l[3]["id"], 3);
+        assert_eq!(l[3]["params"], json!({"threadId": "t1", "input": [{"type": "text", "text": "hello"}], "model": "astra", "effort": "high"}));
+
+        append(&out, &turn_started("turn-a"));
+        append(&out, &user_item("turn-a", "hello"));
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::UserText { .. }));
+
+        engine.send(&handle, "and also this").await.unwrap();
+        let l = wait_lines(&lines, 5).await;
+        assert_eq!(l[4]["method"], "turn/steer");
+        assert_eq!(l[4]["params"], json!({"threadId": "t1", "expectedTurnId": "turn-a", "input": [{"type": "text", "text": "and also this"}]}));
+
+        engine.send(&handle, "/compact the middle").await.unwrap();
+        let l = wait_lines(&lines, 6).await;
+        assert_eq!((l[5]["method"].as_str(), &l[5]["params"]), (Some("thread/compact/start"), &json!({"threadId": "t1"})));
+
+        engine.press(&handle, Key::Escape).await.unwrap();
+        let l = wait_lines(&lines, 7).await;
+        assert_eq!((l[6]["method"].as_str(), &l[6]["params"]), (Some("turn/interrupt"), &json!({"threadId": "t1", "turnId": "turn-a"})));
+
+        engine.send(&handle, "/quit").await.unwrap();
+        append(&out, &json!({"method": "turn/completed", "params": {"threadId": "t1", "turn": {"id": "turn-a", "items": [], "status": "interrupted"}}}));
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::UserText { ref text } if text == "[Request interrupted by user]"));
+        engine.press(&handle, Key::Escape).await.unwrap();
+        engine.send(&handle, "next").await.unwrap();
+        let l = wait_lines(&lines, 8).await;
+        assert_eq!(l.len(), 8);
+        assert_eq!(l[7]["method"], "turn/start");
+        assert!(matches!(engine.press(&handle, Key::CtrlB).await, Err(EngineError::Failed(m)) if m.contains("no background")));
+    }
+
+    #[tokio::test]
+    async fn the_bootstrap_is_the_first_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started("t1")));
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let mut sp = spec(dir.path(), None);
+        sp.bootstrap = Some("[nier-internal] boot".into());
+        engine.start(sp).await.unwrap();
+        let l = wait_lines(&lines, 4).await;
+        assert_eq!(l[3]["method"], "turn/start");
+        assert_eq!(l[3]["params"]["input"][0]["text"], "[nier-internal] boot");
+    }
+
+    #[tokio::test]
+    async fn a_server_request_is_declined_with_method_not_found_and_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started("t1")));
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        append(&dir.path().join("7/out.jsonl"), &json!({"id": 0, "method": "item/commandExecution/requestApproval", "params": {"threadId": "t1", "turnId": "x", "itemId": "c"}}));
+        let e = next(&mut rx).await;
+        assert!(matches!(e.kind, EngineEventKind::Notice { ref text } if text.contains("item/commandExecution/requestApproval") && text.contains("declined")));
+        let l = wait_lines(&lines, 4).await;
+        assert_eq!(l[3]["id"], 0);
+        assert_eq!(l[3]["error"]["code"], -32601);
+        assert!(l[3]["error"]["message"].as_str().unwrap().contains("item/commandExecution/requestApproval"));
+    }
+
+    #[tokio::test]
+    async fn no_answer_blocks_the_start_and_kills_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, None);
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let err = engine.start(spec(dir.path(), None)).await.unwrap_err();
+        assert!(matches!(err, EngineError::StartBlocked), "{err}");
+        assert!(tmux.sessions().is_empty());
+        assert!(tmux.calls().iter().any(|c| c.args[0] == "kill-session"));
+        assert_eq!(lines.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn no_answer_with_something_in_err_log_says_what() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        fake_server(dir.path(), &tmux, None);
+        let (t2, err_log) = (tmux.clone(), dir.path().join("7/err.log"));
+        tokio::spawn(async move {
+            while !t2.calls().iter().any(|c| c.args[0] == "new-session") {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            std::fs::write(err_log, "Error: unknown configuration key\n").unwrap();
+        });
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let err = engine.start(spec(dir.path(), None)).await.unwrap_err();
+        assert!(matches!(&err, EngineError::Failed(m) if m.contains("unknown configuration key")), "{err}");
+        assert!(tmux.sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_error_answer_fails_the_start_and_kills_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        fake_server(dir.path(), &tmux, Some(json!({"id": 2, "error": {"code": -32600, "message": "no such model"}})));
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let err = engine.start(spec(dir.path(), None)).await.unwrap_err();
+        assert!(matches!(&err, EngineError::Failed(m) if m.contains("thread/start") && m.contains("no such model")), "{err}");
+        assert!(tmux.sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn attach_after_a_restart_rereads_the_file_and_knows_the_open_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        tmux.add_session("nier-codex-7");
+        std::fs::create_dir_all(dir.path().join("7")).unwrap();
+        let out = dir.path().join("7/out.jsonl");
+        append(&out, &started("t1"));
+        append(&out, &turn_started("turn-a"));
+        append(&out, &user_item("turn-a", "hello"));
+        let fifo = dir.path().join("7/in");
+        mkfifo(&fifo);
+        let lines: Lines = Arc::default();
+        read_input(fifo, out.clone(), None, lines.clone());
+
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let handle = engine.attach("nier-codex-7", &dir.path().join("cwd"), Some("t1")).await.unwrap();
+        assert_eq!(engine.session_id(&handle).await.as_deref(), Some("t1"));
+        assert!(engine.alive(&handle).await);
+        let mut rx = engine.events(&handle).await.unwrap();
+        let e = next(&mut rx).await;
+        assert_eq!(e.uuid.as_deref(), Some("codex:t1:turn-a:u1:user"));
+        engine.send(&handle, "more").await.unwrap();
+        let l = wait_lines(&lines, 1).await;
+        assert_eq!(l[0]["method"], "turn/steer");
+        assert_eq!(l[0]["params"]["expectedTurnId"], "turn-a");
+        assert!(tmux.calls().iter().all(|c| c.args[0] != "new-session"));
+        assert!(matches!(engine.attach("nier-7", Path::new("/"), Some("t1")).await, Err(EngineError::Failed(_))));
+        assert!(matches!(engine.attach("nier-codex-7", Path::new("/"), None).await, Err(EngineError::Failed(_))));
+    }
+
+    #[tokio::test]
+    async fn attach_after_a_restart_skips_what_was_followed_but_keeps_the_open_turn_and_new_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        tmux.add_session("nier-codex-7");
+        std::fs::create_dir_all(dir.path().join("7")).unwrap();
+        let out = dir.path().join("7/out.jsonl");
+        let fifo = dir.path().join("7/in");
+        mkfifo(&fifo);
+        let lines: Lines = Arc::default();
+        read_input(fifo, out.clone(), None, lines.clone());
+        append(&out, &started("t1"));
+        append(&out, &turn_started("turn-a"));
+        append(&out, &user_item("turn-a", "hello"));
+        append(&out, &json!({"method": "turn/completed", "params": {"threadId": "t1", "turn": {"id": "turn-a", "items": [], "status": "completed"}}}));
+
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let handle = engine.attach("nier-codex-7", &dir.path().join("cwd"), Some("t1")).await.unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::UserText { .. }));
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::TurnEnd));
+        for _ in 0..100 {
+            if std::fs::read_to_string(dir.path().join("7/followed")).is_ok_and(|s| s.parse::<u64>().ok() == Some(std::fs::metadata(&out).unwrap().len())) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        engine.stop(&handle).await.unwrap();
+        drop(rx);
+
+        append(&out, &turn_started("turn-b"));
+        append(&out, &json!({"method": "thread/compacted", "params": {"threadId": "t1", "turnId": "turn-b"}}));
+        let tmux = Arc::new(FakeTmux::default());
+        tmux.add_session("nier-codex-7");
+        let engine = CodexEngine::new(tmux, config(dir.path()));
+        let handle = engine.attach("nier-codex-7", &dir.path().join("cwd"), Some("t1")).await.unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        let e = next(&mut rx).await;
+        assert_eq!(e.kind, EngineEventKind::Compacted);
+        assert!(tokio::time::timeout(Duration::from_millis(600), rx.recv()).await.is_err(), "nothing else is replayed");
+        engine.send(&handle, "more").await.unwrap();
+        let l = wait_lines(&lines, 1).await;
+        assert_eq!((l[0]["method"].as_str(), l[0]["params"]["expectedTurnId"].as_str()), (Some("turn/steer"), Some("turn-b")));
+    }
+
+    #[tokio::test]
+    async fn stop_kills_the_session_and_forgets_the_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        fake_server(dir.path(), &tmux, Some(started("t1")));
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+        engine.stop(&handle).await.unwrap();
+        assert!(!engine.alive(&handle).await);
+        assert!(matches!(engine.send(&handle, "x").await, Err(EngineError::NoWorker(_))));
+        assert!(engine.session_id(&handle).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn handoff_waits_for_the_file_or_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started("t1")));
+        let engine = CodexEngine::new(tmux.clone(), config(dir.path()));
+        let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+        let path = dir.path().join("handoff/h.md");
+        assert!(matches!(engine.request_handoff(&handle, &path).await, Err(EngineError::HandoffMissing)));
+        let l = wait_lines(&lines, 4).await;
+        assert!(l[3]["params"]["input"][0]["text"].as_str().unwrap().contains(&*path.to_string_lossy()));
+        let p2 = path.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            std::fs::write(p2, "summary").unwrap();
+        });
+        engine.request_handoff(&handle, &path).await.unwrap();
+    }
+}

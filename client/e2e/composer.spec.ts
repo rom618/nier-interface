@@ -447,7 +447,7 @@ test.describe("composer", () => {
     await expect(page.locator("#meta")).toBeVisible();
     await expect(page.locator("#metaCtx")).toContainText("68.0k / 200.0k tokens, 34%");
     await expect(page.locator("#metaCache")).toContainText("cache warm");
-    const req = page.waitForRequest((r) => /\/api\/topics\/\d+\/model$/.test(r.url()) && r.method() === "POST");
+    const req = page.waitForRequest((r) => /\/api\/threads\/\d+\/model$/.test(r.url()) && r.method() === "POST");
     await page.locator('#meta [data-effort="high"]').click();
     expect((await req).postDataJSON()).toEqual({ effort: "high" });
     await expect(chip).toHaveText("Opus 4.7high34%");
@@ -455,7 +455,7 @@ test.describe("composer", () => {
     await page.locator('#meta [data-model="sonnet"]').click();
     await expect(chip).toHaveText("Sonnet 4.7high34%");
     await expect(page.locator("#metaNote")).toHaveCount(0);
-    const older = page.waitForRequest((r) => /\/api\/topics\/\d+\/model$/.test(r.url()) && r.method() === "POST");
+    const older = page.waitForRequest((r) => /\/api\/threads\/\d+\/model$/.test(r.url()) && r.method() === "POST");
     await page.locator('#meta [data-model="claude-opus-4-8"]').click();
     expect((await older).postDataJSON()).toEqual({ model: "claude-opus-4-8" });
     await expect(page.locator('#meta [data-model="claude-opus-4-8"]')).toHaveAttribute("aria-checked", "true");

@@ -29,8 +29,7 @@ pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<q::Held
 }
 
 pub async fn should_hold(state: &AppState, thread: &ThreadRow) -> ServiceResult<bool> {
-    let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    if !state.config.hold_engines.iter().any(|e| e == &topic.engine) {
+    if !state.config.hold_engines.iter().any(|e| e == &thread.engine) {
         return Ok(false);
     }
     let running_active = state.workers.get(thread.id).is_some_and(|r| workers::turn_active(&r));

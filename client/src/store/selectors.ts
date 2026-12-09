@@ -4,7 +4,7 @@ import type { ConversationEvent, SubAgent } from "../api/types";
 import { findThread } from "../logic/threads";
 import { type State, useStore } from "./store";
 import { expandForms } from "../logic/promptForm";
-import { type Caps, NO_CAPS, capsOf } from "../logic/engines";
+import { type Caps, NO_CAPS, capsOf, providerOf } from "../logic/engines";
 import { sideViewOf } from "../logic/sideView";
 
 export function currentThread(s: State): { thread: Thread; topic: Topic } | null {
@@ -17,13 +17,20 @@ export const topicById = (s: State, id: number): Topic | undefined => s.topics.f
 
 export function currentCaps(s: State): Caps {
   const cur = currentThread(s);
-  return cur ? capsOf(s.engines, cur.topic.engine) : NO_CAPS;
+  return cur ? capsOf(s.engines, cur.thread.engine) : NO_CAPS;
 }
 
 export function useCaps(): Caps {
   const engines = useStore((s) => s.engines);
-  const engine = useCurrent()?.topic.engine;
+  const engine = useCurrent()?.thread.engine;
   return useMemo(() => capsOf(engines, engine), [engines, engine]);
+}
+
+export function useCurrentProvider(): string | null {
+  return useStore((s) => {
+    const cur = currentThread(s);
+    return cur ? providerOf(s.engines, cur.thread.engine, cur.thread.model_effective) : null;
+  });
 }
 
 export function currentTopicId(s: State): number | null {

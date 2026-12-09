@@ -6,13 +6,44 @@ export type Caps = ReadonlySet<string>;
 
 export const NO_CAPS: Caps = new Set();
 
-export function enginesMap(list: EngineView[]): Record<string, string[]> {
-  return Object.fromEntries(list.map((e) => [e.name, e.capabilities]));
+export function enginesMap(list: EngineView[]): Record<string, EngineView> {
+  return Object.fromEntries(list.map((e) => [e.name, e]));
 }
 
-export function capsOf(engines: Record<string, string[]>, engine: string | undefined): Caps {
-  const list = engine === undefined ? undefined : engines[engine];
-  return list ? new Set(list) : NO_CAPS;
+export function providerOf(engines: Record<string, EngineView>, engine: string | undefined, model: string | null | undefined): string | null {
+  if (engine === undefined || !model) return null;
+  return engines[engine]?.models.find((m) => m.id === model)?.provider ?? null;
+}
+
+export const DEFAULT_ENGINE = "claude-code";
+
+export function engineLabel(engines: Record<string, EngineView>, engine: string): string {
+  return engines[engine]?.label ?? engine;
+}
+
+export function isAuto(engines: Record<string, EngineView>, engine: string): boolean {
+  const view = engines[engine];
+  return !!view && !view.capabilities.includes("permission_hold");
+}
+
+export function autoNotice(label: string): string {
+  return `${label} runs in Auto: nothing checks its commands, neither Nier nor the permission judge.`;
+}
+
+export function engineBadge(engines: Record<string, EngineView>, thread: { engine: string; model_effective?: string | null; effort_effective?: string | null }): { label: string; title: string } | null {
+  if (thread.engine === DEFAULT_ENGINE) return null;
+  const label = engineLabel(engines, thread.engine);
+  return { label, title: [label, thread.model_effective, thread.effort_effective].filter((x) => !!x).join(" \u00b7 ") };
+}
+
+export function engineTags(topic: { threads: { engine: string }[] }, engines: Record<string, EngineView>): { name: string; label: string }[] {
+  const names = [...new Set(topic.threads.map((x) => x.engine))].filter((n) => n !== DEFAULT_ENGINE);
+  return names.map((name) => ({ name, label: engineLabel(engines, name) }));
+}
+
+export function capsOf(engines: Record<string, EngineView>, engine: string | undefined): Caps {
+  const view = engine === undefined ? undefined : engines[engine];
+  return view ? new Set(view.capabilities) : NO_CAPS;
 }
 
 const COMMAND_CAPS: Record<string, string[]> = {
@@ -46,11 +77,15 @@ export function resumeLabel(tokens: number | null): string {
   return tokens === null ? "Resume full context" : `Resume full context (~${tok(tokens)} tokens)`;
 }
 
-export function canResume(caps: Caps, sessionId: string | null): boolean {
-  return caps.has("resume") && !!sessionId;
+export function canResume(caps: Caps, sessionId: string | null, markerEngine: string | null | undefined, threadEngine: string | undefined): boolean {
+  return caps.has("resume") && !!sessionId && (markerEngine == null || markerEngine === threadEngine);
 }
 
 export function lastSwapKey(blocks: { type: string; key: string; kind?: string }[]): string | null {
-  for (let i = blocks.length - 1; i >= 0; i--) if (blocks[i].type === "marker" && blocks[i].kind === "swap") return blocks[i].key;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (blocks[i].type !== "marker") continue;
+    if (blocks[i].kind === "engine") return null;
+    if (blocks[i].kind === "swap") return blocks[i].key;
+  }
   return null;
 }

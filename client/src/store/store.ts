@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import type {
   Activity,
   CommandView,
+  EngineView,
   WorkerState,
   ConversationEvent,
   HistoryEntry,
@@ -114,7 +115,7 @@ export interface State {
   held: Record<number, Held[]>;
   hold: Record<number, boolean>;
   commands: Record<number, CommandView[]>;
-  engines: Record<string, string[]>;
+  engines: Record<string, EngineView>;
   current: number | null;
   lastThread: Record<number, number>;
   picks: Picks;

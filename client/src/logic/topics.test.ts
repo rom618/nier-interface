@@ -8,7 +8,6 @@ const t = (id: number, last: number, started = true): Topic => ({
   kind: "area",
   state: "active",
   folder: "",
-  engine: "claude-code",
   perm_mode: "auto",
   goal: "",
   doc_page: "",

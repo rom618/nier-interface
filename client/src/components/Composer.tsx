@@ -11,7 +11,7 @@ import { takeBackTarget } from "../logic/queue";
 import { userMessages } from "../logic/events";
 import { cycleMode, interrupt, openAgents, reopenClosedSlot, sendComposer, sendHeldNow, setModal, takeBackHeld, toast } from "../store/actions";
 import { useCaps, useCurrent, useCurrentAgents } from "../store/selectors";
-import { allowedCommands } from "../logic/engines";
+import { allowedCommands, autoNotice, engineLabel } from "../logic/engines";
 import { getState, set, useStore } from "../store/store";
 import { IconAttach, IconSend } from "./Icon";
 import { MetaChip } from "./MetaMenu";
@@ -322,7 +322,7 @@ export function Composer() {
         }
         return;
       }
-      if (e.key === "]" && cur?.topic.engine === "pi") {
+      if (e.key === "]" && cur?.thread.engine === "pi") {
         e.preventDefault();
         jumpRef.current = true;
         setJumpArmed(true);
@@ -466,8 +466,8 @@ export function Composer() {
         <span id="detailTag" hidden={!detail}>
           detailed transcript
         </span>
-        <span id="engineNote" hidden={!cur || !engines[cur.topic.engine] || caps.has("permission_hold")}>
-          {cur?.topic.engine}, no permission prompts
+        <span id="engineNote" title={cur ? autoNotice(engineLabel(engines, cur.thread.engine)) : undefined} hidden={!cur || !engines[cur.thread.engine] || caps.has("permission_hold")}>
+          {cur && engineLabel(engines, cur.thread.engine)} · Auto, no permission check
         </span>
         <span id="stashTag" hidden={!stashed}>
           stashed

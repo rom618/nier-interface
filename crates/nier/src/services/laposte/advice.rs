@@ -7,6 +7,7 @@ use std::time::Duration;
 use utoipa::ToSchema;
 
 pub const MODEL: &str = "haiku";
+const ENGINE: &str = "claude-code";
 pub const PREFIX: &str = "nier-lpadvice-";
 pub const WAIT: Duration = Duration::from_secs(10);
 const BODY_CHARS: usize = 2000;
@@ -172,12 +173,9 @@ mod tests {
             kind: kind.into(),
             state: "active".into(),
             folder: format!("/t/{name}"),
-            engine: "claude-code".into(),
             perm_mode: "auto".into(),
             created: 0,
             updated: 0,
-            model: None,
-            effort: None,
             goal: goal.map(String::from),
             notes: None,
             doc_page: None,
@@ -186,7 +184,7 @@ mod tests {
     }
 
     fn thread(id: i64, topic_id: i64, title: &str) -> tq::ThreadRow {
-        tq::ThreadRow { id, topic_id, parent_thread_id: None, title: title.into(), state: "active".into(), depth: 0, created: 0, archived: false }
+        tq::ThreadRow { id, topic_id, parent_thread_id: None, title: title.into(), state: "active".into(), depth: 0, created: 0, archived: false, engine: ENGINE.into(), model: None, effort: None }
     }
 
     fn sample() -> Vec<Place> {

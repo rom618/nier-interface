@@ -44,23 +44,22 @@ describe("wire adapters", () => {
       kind: "area",
       state: "active",
       folder: "/f",
-      engine: "Claude Code",
       perm_mode: "plan",
       created: 0,
       updated: 0,
       last_line: "hi",
-      threads: [{ id: 5, topic_id: 1, title: "t", state: "paused", depth: 0, created: 0 }],
+      threads: [{ id: 5, topic_id: 1, title: "t", state: "paused", depth: 0, created: 0, engine: "pi" }],
     });
     expect(t.perm_mode).toBe("plan");
-    expect(t.threads[0]).toMatchObject({ base: "paused", state: "paused", last_line: "hi", parent_thread_id: null });
+    expect(t.threads[0]).toMatchObject({ base: "paused", state: "paused", last_line: "hi", parent_thread_id: null, engine: "pi" });
   });
   it("orders a topic's threads by last activity, a thread without messages by its creation", () => {
     const t = adaptTopic({
-      id: 1, name: "n", kind: "area", state: "active", folder: "/f", engine: "Claude Code", perm_mode: "plan", created: 0, updated: 0, last_line: "",
+      id: 1, name: "n", kind: "area", state: "active", folder: "/f", perm_mode: "plan", created: 0, updated: 0, last_line: "",
       threads: [
-        { id: 1, topic_id: 1, title: "old", state: "active", depth: 0, created: 0, last_activity: 100 },
-        { id: 2, topic_id: 1, title: "recent", state: "active", depth: 0, created: 0, last_activity: 300, archived: true },
-        { id: 3, topic_id: 1, title: "new", state: "active", depth: 0, created: 200, last_activity: null },
+        { id: 1, topic_id: 1, title: "old", state: "active", depth: 0, created: 0, last_activity: 100, engine: "claude-code" },
+        { id: 2, topic_id: 1, title: "recent", state: "active", depth: 0, created: 0, last_activity: 300, archived: true, engine: "claude-code" },
+        { id: 3, topic_id: 1, title: "new", state: "active", depth: 0, created: 200, last_activity: null, engine: "claude-code" },
       ],
     });
     expect(t.threads.map((x) => [x.title, x.archived])).toEqual([["recent", true], ["new", false], ["old", false]]);

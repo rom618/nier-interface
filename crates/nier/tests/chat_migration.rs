@@ -19,8 +19,10 @@ async fn the_chat_migration_keeps_every_topic_and_item_and_allows_the_new_kinds(
     full.run(&pool).await.unwrap();
     let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys").fetch_one(&pool).await.unwrap();
     assert_eq!(fk, 1, "enforcement is back on after the rebuild");
-    let (name, kind, goal, effort, model): (String, String, Option<String>, Option<String>, Option<String>) = sqlx::query_as("SELECT name, kind, goal, effort, model FROM topics WHERE id = 1").fetch_one(&pool).await.unwrap();
-    assert_eq!((name.as_str(), kind.as_str(), goal.as_deref(), effort.as_deref(), model.as_deref()), ("alpha", "area", Some("the goal"), Some("high"), Some("opus")));
+    let (name, kind, goal): (String, String, Option<String>) = sqlx::query_as("SELECT name, kind, goal FROM topics WHERE id = 1").fetch_one(&pool).await.unwrap();
+    assert_eq!((name.as_str(), kind.as_str(), goal.as_deref()), ("alpha", "area", Some("the goal")));
+    let (effort, model): (Option<String>, Option<String>) = sqlx::query_as("SELECT effort, model FROM threads WHERE topic_id = 1").fetch_one(&pool).await.unwrap();
+    assert_eq!((effort.as_deref(), model.as_deref()), (Some("high"), Some("opus")));
     let (text, result): (String, Option<String>) = sqlx::query_as("SELECT text, result_json FROM items WHERE id = 1").fetch_one(&pool).await.unwrap();
     assert_eq!((text.as_str(), result.as_deref()), ("do it", Some("{}")));
     let threads: i64 = sqlx::query_scalar("SELECT count(*) FROM threads WHERE topic_id = 1").fetch_one(&pool).await.unwrap();

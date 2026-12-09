@@ -61,6 +61,7 @@ pub struct Status {
     pub session_saved: bool,
     pub session_id: Option<String>,
     pub context_tokens: i64,
+    pub ctx_window: Option<i64>,
     pub last_warm: i64,
     pub warm_ok_at: i64,
     pub warm_failed: bool,
@@ -112,6 +113,7 @@ impl Running {
                 session_saved,
                 session_id: None,
                 context_tokens: 0,
+                ctx_window: None,
                 last_warm: 0,
                 warm_ok_at: 0,
                 warm_failed: false,
@@ -322,8 +324,8 @@ async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRow, topic: &
         Some(h) => HandoffState::Present { text: h.text },
         None => HandoffState::Missing,
     };
-    let block = crate::services::topics::topic_block(state, topic).await?;
-    Ok(bootstrap::build(&block, &handoff_state, &tail, state.engine.has(&topic.engine, "tool_search")))
+    let block = crate::services::topics::topic_block(state, topic, &thread.engine).await?;
+    Ok(bootstrap::build(&block, &handoff_state, &tail, state.engine.has(&thread.engine, "tool_search")))
 }
 
 async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow, resume: Option<String>) -> ServiceResult<Arc<Running>> {
@@ -361,7 +363,7 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
     };
     let token = new_token();
     let now = now_ms();
-    let worker_id = match q::insert(&state.pool, thread.id, &topic.engine, &token_hash(&token), now).await? {
+    let worker_id = match q::insert(&state.pool, thread.id, &thread.engine, &token_hash(&token), now).await? {
         InsertOutcome::Inserted(id) => id,
         InsertOutcome::LiveWorkerExists => {
             bugs::report(state, BugKind::TwoWorkersOneThread, None, &format!("second worker requested for thread {}", thread.id)).await;
@@ -373,18 +375,20 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
         tracing::warn!(error = %e, topic = topic.id, "topic layout not created before worker start");
     }
     let scratch = areas.scratch;
-    let name = if topic.engine == "pi" { format!("{}{worker_id}", crate::engine::multi::PI_PREFIX) } else { format!("nier-{worker_id}") };
+    let name = crate::engine::multi::worker_name(&thread.engine, worker_id);
     let spec_had_bootstrap = text.is_some();
     let agent_key = crate::services::agent_keys::create_for_worker(&state.pool, worker_id).await?;
-    let (perm_mode, auto_off) = crate::services::topic_ops::worker_mode(state, &topic);
-    if auto_off {
-        notice_once(state, thread.id, crate::services::topic_ops::AUTO_OFF_NOTICE).await?;
+    let (perm_mode, notice) = crate::services::topic_ops::worker_mode(state, &topic, &thread.engine);
+    match notice {
+        crate::services::topic_ops::Notice::None => {}
+        crate::services::topic_ops::Notice::AutoOff => notice_once(state, thread.id, crate::services::topic_ops::AUTO_OFF_NOTICE).await?,
+        crate::services::topic_ops::Notice::Unchecked => notice_once(state, thread.id, &crate::services::topic_ops::unchecked_notice(crate::services::topic_ops::engine_label(&thread.engine))).await?,
     }
     let spec = WorkerSpec {
         name: name.clone(),
         cwd: folder,
-        model: topic.model.clone().unwrap_or_else(|| state.config.default_model.clone()),
-        effort: topic.effort.clone().or_else(|| Some(state.config.default_effort.clone())).filter(|e| !e.is_empty()),
+        model: crate::services::topic_ops::effective_model(state, thread).unwrap_or_default(),
+        effort: crate::services::topic_ops::effective_effort(state, thread),
         perm_mode: perm_mode.to_string(),
         env: vec![("NIER_WORKER_TOKEN".into(), token), ("NIER_AGENT_KEY".into(), agent_key)],
         settings_dir: state.config.workers_dir.join(worker_id.to_string()),
@@ -405,8 +409,8 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
         }
     };
     let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
-    let running = Running::new(worker_id, thread.id, &topic.engine, handle.clone(), now, false);
-    running.status.lock().unwrap().awaiting_bootstrap = topic.engine == "claude-code" && spec_had_bootstrap;
+    let running = Running::new(worker_id, thread.id, &thread.engine, handle.clone(), now, false);
+    running.status.lock().unwrap().awaiting_bootstrap = thread.engine == "claude-code" && spec_had_bootstrap;
     state.workers.insert(running.clone());
     q::set_state(&state.pool, worker_id, "warm").await?;
     save_session(state, &running).await;
@@ -566,6 +570,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
             s.context_tokens = input + cache_write + cache_read;
             s.turn.tokens += output;
         }
+        EngineEventKind::ContextWindow { tokens } => s.ctx_window = Some(*tokens),
         _ => {}
     }
     Observed { internal, working_changed: (s.working != before).then_some(s.working), tasks_changed, shells_changed, drift }
@@ -574,10 +579,14 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
 async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     let now = now_ms();
     let observed = observe(running, &event.kind, now);
-    let estimate = matches!(event.kind, EngineEventKind::Usage { .. }) && {
-        let mut s = running.status.lock().unwrap();
-        s.last_usage = s.last_usage.max(event.ts.unwrap_or(now));
-        s.meta.is_none()
+    let estimate = match event.kind {
+        EngineEventKind::Usage { .. } => {
+            let mut s = running.status.lock().unwrap();
+            s.last_usage = s.last_usage.max(event.ts.unwrap_or(now));
+            s.meta.is_none()
+        }
+        EngineEventKind::ContextWindow { .. } => running.status.lock().unwrap().meta.is_none(),
+        _ => false,
     };
     let thread_id = running.thread_id;
     let uuid = event.uuid.clone();
@@ -590,7 +599,8 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
             bugs::report(state, BugKind::TranscriptUnreadable, None, message).await;
             None
         }
-        EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd => None,
+        EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } => None,
+        EngineEventKind::Notice { text } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::Compacted => Some(Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "compact", "text": "Conversation compacted"}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::HarnessText { text } => Some(Append { thread_id, kind: "harness", role: "system", body: json!({"text": text}), internal: true, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
@@ -1075,7 +1085,7 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
     running.status.lock().unwrap().restart_pending = false;
     let session = running.status.lock().unwrap().session_id.clone();
     match session {
-        Some(session) if can(state, &running, "resume") => {
+        Some(session) if running.engine == thread.engine && can(state, &running, "resume") => {
             let _guard = state.workers.start_lock.lock().await;
             if state.workers.get(thread_id).is_none_or(|r| r.worker_id != running.worker_id) {
                 return Ok(Restart::Now);
@@ -1119,7 +1129,7 @@ pub async fn refresh_cache_view(state: &AppState, running: &Running, guards: boo
                 changed.then_some(Some(meta))
             }
             None => {
-                let mut probe = crate::services::live::estimate_meta(&running.engine, "", "", 0);
+                let mut probe = crate::services::live::estimate_meta(&running.engine, "", "", 0, None);
                 crate::services::warming::apply_estimate_cache(&s, &mut probe, guards);
                 (s.estimate_cache != (probe.cache_until, probe.warm_until)).then_some(None)
             }
@@ -1148,6 +1158,10 @@ pub fn on_turn_end(state: &AppState, running: &Running) {
 }
 
 pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {
+    swap_to(state, running, None).await
+}
+
+pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&str>) -> bool {
     if background_agents_run(state, running).await {
         return false;
     }
@@ -1182,6 +1196,15 @@ pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {
         broadcast_state(state, running.thread_id, "warm");
         return false;
     }
+    if let Some(engine) = engine
+        && let Err(e) = topics_q::set_thread_engine(&state.pool, running.thread_id, engine, now_ms()).await
+    {
+        bugs::report(state, BugKind::DbWriteFailed, None, &format!("engine write failed during swap of thread {}: {e}", running.thread_id)).await;
+        running.status.lock().unwrap().stopping = false;
+        let _ = q::set_state(&state.pool, running.worker_id, "warm").await;
+        broadcast_state(state, running.thread_id, "warm");
+        return false;
+    }
     let _ = state.engine.stop(&running.handle).await;
     mark_dead(state, running).await;
     broadcast_state(state, running.thread_id, "cold");
@@ -1195,7 +1218,7 @@ async fn mark_swap(state: &AppState, running: &Running) {
         let s = running.status.lock().unwrap();
         (s.session_id.clone(), (s.context_tokens > 0).then_some(s.context_tokens))
     };
-    let body = json!({"kind": "swap", "text": SWAP_TEXT, "session_id": session, "context_tokens": tokens});
+    let body = json!({"kind": "swap", "text": SWAP_TEXT, "session_id": session, "context_tokens": tokens, "engine": running.engine});
     if let Err(e) = conversation::append(state, Append { thread_id: running.thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await {
         bugs::report(state, BugKind::DbWriteFailed, None, &format!("swap marker write failed: {e}")).await;
     }
@@ -1208,12 +1231,16 @@ pub async fn resume_full(state: &AppState, thread_id: i64) -> ServiceResult<()> 
         "paused" => return Err(ServiceError::Conflict("thread is paused".into())),
         _ => {}
     }
-    let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    if !state.engine.has(&topic.engine, "resume") {
-        return Err(ServiceError::Conflict(format!("{} cannot resume a session", topic.engine)));
+    if !state.engine.has(&thread.engine, "resume") {
+        return Err(ServiceError::Conflict(format!("{} cannot resume a session", thread.engine)));
     }
     let (seq, session) = events_q::latest_swap(&state.pool, thread_id).await?.ok_or_else(|| ServiceError::Conflict("there is no swapped session to resume".into()))?;
     let session = session.ok_or_else(|| ServiceError::Conflict("the swap kept no session id".into()))?;
+    if let Some(engine) = q::engine_of_session(&state.pool, &session).await?
+        && engine != thread.engine
+    {
+        return Err(ServiceError::Conflict(format!("the swapped session ran on {engine}, this thread now runs on {}", thread.engine)));
+    }
     if events_q::last_reset(&state.pool, thread_id).await?.is_some_and(|(reset, _, _)| reset > seq) {
         return Err(ServiceError::Conflict("the conversation was cleared or rewound after the swap".into()));
     }

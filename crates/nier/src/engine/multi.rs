@@ -2,19 +2,36 @@ use super::*;
 use std::sync::Arc;
 
 pub const PI_PREFIX: &str = "nier-pi-";
+pub const CODEX_PREFIX: &str = super::codex::app::NAME_PREFIX;
+
+pub fn worker_name(engine: &str, worker_id: i64) -> String {
+    let prefix = match engine {
+        "pi" => PI_PREFIX,
+        "codex" => CODEX_PREFIX,
+        _ => "nier-",
+    };
+    format!("{prefix}{worker_id}")
+}
 
 pub struct MultiEngine {
     claude: Arc<dyn Engine>,
     pi: Arc<dyn Engine>,
+    codex: Arc<dyn Engine>,
 }
 
 impl MultiEngine {
-    pub fn new(claude: Arc<dyn Engine>, pi: Arc<dyn Engine>) -> Self {
-        Self { claude, pi }
+    pub fn new(claude: Arc<dyn Engine>, pi: Arc<dyn Engine>, codex: Arc<dyn Engine>) -> Self {
+        Self { claude, pi, codex }
     }
 
     fn route(&self, name: &str) -> &Arc<dyn Engine> {
-        if name.starts_with(PI_PREFIX) { &self.pi } else { &self.claude }
+        if name.starts_with(PI_PREFIX) {
+            &self.pi
+        } else if name.starts_with(CODEX_PREFIX) {
+            &self.codex
+        } else {
+            &self.claude
+        }
     }
 }
 
@@ -23,6 +40,7 @@ impl Engine for MultiEngine {
     fn capabilities(&self, engine: &str) -> &'static [&'static str] {
         match engine {
             "pi" => self.pi.capabilities(engine),
+            "codex" => self.codex.capabilities(engine),
             _ => self.claude.capabilities(engine),
         }
     }
@@ -65,7 +83,7 @@ impl Engine for MultiEngine {
 
     async fn live_names(&self) -> Vec<String> {
         let mut names = self.claude.live_names().await;
-        for n in self.pi.live_names().await {
+        for n in self.pi.live_names().await.into_iter().chain(self.codex.live_names().await) {
             if !names.contains(&n) {
                 names.push(n);
             }
@@ -85,13 +103,18 @@ mod tests {
 
     #[tokio::test]
     async fn names_route_to_the_right_engine() {
-        let (a, b) = (Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()));
-        let multi = MultiEngine::new(a.clone(), b.clone());
+        let (a, b, c) = (Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()));
+        let multi = MultiEngine::new(a.clone(), b.clone(), c.clone());
         let spec = |name: &str| WorkerSpec { effort: None, name: name.into(), cwd: "/tmp".into(), model: "m".into(), perm_mode: "auto".into(), env: vec![], settings_dir: "/tmp/w".into(), bootstrap: None, extra_dirs: vec![], allow_rules: vec![], resume: None, ephemeral: false };
         multi.start(spec("nier-1")).await.unwrap();
         multi.start(spec("nier-pi-2")).await.unwrap();
+        multi.start(spec("nier-codex-3")).await.unwrap();
         assert_eq!(a.names(), vec!["nier-1".to_string()]);
         assert_eq!(b.names(), vec!["nier-pi-2".to_string()]);
+        assert_eq!(c.names(), vec!["nier-codex-3".to_string()]);
+        multi.send(&WorkerHandle { name: "nier-codex-3".into() }, "y").await.unwrap();
+        assert_eq!(c.sent("nier-codex-3"), vec!["y".to_string()]);
+        assert!(b.sent("nier-pi-2").is_empty());
         multi.send(&WorkerHandle { name: "nier-pi-2".into() }, "x").await.unwrap();
         assert_eq!(b.sent("nier-pi-2"), vec!["x".to_string()]);
         assert!(a.sent("nier-1").is_empty());
@@ -102,12 +125,25 @@ mod tests {
 
     #[test]
     fn capabilities_are_per_engine() {
-        let multi = MultiEngine::new(Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()));
+        let multi = MultiEngine::new(Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()));
         assert!(multi.has("claude-code", "fork") && multi.has("claude-code", "permission_modes") && multi.has("claude-code", "session_id"));
-        assert!(multi.has("pi", "session_id"));
-        for cap in ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "tool_search"] {
+        assert!(multi.has("pi", "session_id") && multi.has("pi", "models") && multi.has("pi", "effort"));
+        for cap in ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "tool_search"] {
             assert!(!multi.has("pi", cap), "{cap}");
         }
-        assert!(multi.capabilities("codex").is_empty());
+        assert!(multi.capabilities("unknown").is_empty());
+        for cap in ["session_id", "resume", "compact", "models", "effort"] {
+            assert!(multi.has("codex", cap), "{cap}");
+        }
+        for cap in ["fork", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "tool_search"] {
+            assert!(!multi.has("codex", cap), "{cap}");
+        }
+    }
+
+    #[test]
+    fn worker_names_carry_the_engine_prefix() {
+        assert_eq!(worker_name("claude-code", 4), "nier-4");
+        assert_eq!(worker_name("pi", 4), "nier-pi-4");
+        assert_eq!(worker_name("codex", 4), "nier-codex-4");
     }
 }

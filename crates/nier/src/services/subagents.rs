@@ -37,7 +37,7 @@ fn view(thread_id: i64, s: sa::SubAgentInfo) -> SubAgentView {
 async fn thread_cwd(state: &AppState, thread_id: i64) -> ServiceResult<(PathBuf, bool)> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    Ok((PathBuf::from(topic.folder), state.engine.has(&topic.engine, "background")))
+    Ok((PathBuf::from(topic.folder), state.engine.has(&thread.engine, "background")))
 }
 
 async fn known_dir(state: &AppState, session: &str) -> Option<PathBuf> {
