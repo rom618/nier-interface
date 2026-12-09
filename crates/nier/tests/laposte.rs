@@ -22,6 +22,7 @@ struct Fake {
     proto: Option<u32>,
     holder: bool,
     refuse_first_decide: bool,
+    threads: HashMap<String, String>,
 }
 
 struct Conn {
@@ -133,6 +134,11 @@ impl Daemon {
             }
             "popup.queue" => Ok(json!({"items": s.queue, "new_harnesses": [], "recent_dirs": [], "open_defaults": {}, "terminal_ok": true})),
             "popup.shown" => Ok(json!({})),
+            "show" => {
+                let mid = p["ref"].as_str().unwrap();
+                let thread = s.threads.get(mid).cloned().unwrap_or_else(|| format!("LP-{mid}"));
+                Ok(json!({"header": format!("✉ La Poste · message de Mathieu (laptop de Mathieu) · signature vérifiée\nquestion · fil {thread} · utile jusqu'à 18:00")}))
+            }
             "popup.decide" => {
                 if s.refuse_first_decide {
                     s.refuse_first_decide = false;
@@ -614,6 +620,44 @@ async fn a_reply_routed_to_a_topic_makes_no_chat_card_and_asks_no_model() {
     assert!(lp.items().await.iter().all(|i| i["topic_id"] != chat.id), "no Chat card for a reply");
     assert!(lp.advice_workers().is_empty(), "no model call for a reply");
     assert!(nier::db::laposte::message(&lp.env.state.pool, "r1").await.unwrap().unwrap().advice.is_none());
+}
+
+async fn tool_output(lp: &Lp, thread_id: i64, text: &str) {
+    nier::services::conversation::append(&lp.env.state, nier::services::conversation::Append { thread_id, kind: "tool_result", role: "tool", body: json!({"tool_use_id": "t", "content": text, "is_error": false}), internal: false, source_uuid: None, ts: None }).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_answer_to_what_a_topic_agent_sent_from_its_shell_goes_back_to_that_topic() {
+    let lp = lp_env(|f| {
+        f.threads.insert("r9".into(), "LP-AQAC7".into());
+        f.threads.insert("n1".into(), "LP-ZZZZ".into());
+    })
+    .await;
+    let ops = lp.topic("ops").await;
+    let other = lp.topic("other").await;
+    let thread = nier::db::topics::threads_of_topic(&lp.env.state.pool, ops).await.unwrap()[0].id;
+    let other_thread = nier::db::topics::threads_of_topic(&lp.env.state.pool, other).await.unwrap()[0].id;
+    tool_output(&lp, other_thread, "Déposé · n° LP-AQACZ\nÀ : Mathieu · 1 appareil").await;
+    tool_output(&lp, other_thread, "LP-AQAC7 · à mathieu · question · remis").await;
+    tool_output(&lp, thread, "Déposé · n° LP-AQAC\nÀ : Mathieu · 1 appareil · clé vérifiée ✓\nEnvoyé depuis un terminal : suis-le avec « laposte track LP-AQAC ».").await;
+    lp.live().await;
+
+    lp.daemon.arrive("r9", "Mathieu", "here is the answer", None);
+    let item = lp.item_where(|i| i["laposte"]["mid"] == "r9").await;
+    assert_eq!((item["topic_id"].as_i64(), item["laposte"]["stage"].as_str(), item["lane"].as_str()), (Some(ops), Some("topic"), Some("soon")), "{item}");
+    let decide = lp.daemon.calls("popup.decide");
+    assert_eq!(decide[0].params, json!({"mid": "r9", "action": "deliver", "conv": format!("c{thread}"), "follow_hours": 168, "tell_conv": false}));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (chat, _) = nier::services::topics::chat(&lp.env.state).await.unwrap();
+    assert!(lp.items().await.iter().all(|i| i["topic_id"] != chat.id), "no Chat card for the answer");
+    assert!(lp.advice_workers().is_empty(), "no model call for the answer");
+    assert!(lp.worker_texts().is_empty(), "it waits for the person's click like any answer to the topic");
+    assert_eq!(acks(&lp.daemon, "r9"), ["delivered"]);
+
+    lp.daemon.arrive("n1", "Mathieu", "a thread nobody here started", None);
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "n1").await;
+    assert_eq!((card["topic_id"].as_i64(), card["laposte"]["stage"].as_str()), (Some(chat.id), Some("triage")));
+    assert_eq!(lp.daemon.calls("popup.decide").len(), 1);
 }
 
 fn titles(calls: &[Call]) -> Vec<String> {

@@ -46,6 +46,14 @@ pub async fn set_conv(pool: &Pool, topic_id: i64, conv: &str) -> Result<(), DbEr
     Ok(())
 }
 
+/// Tool results that printed a La Poste receipt starting `n° <prefix>`, oldest first: (topic, output).
+pub async fn receipts(pool: &Pool, prefix: &str) -> Result<Vec<(i64, String)>, DbError> {
+    sqlx::query_as("SELECT t.topic_id, e.body_json FROM events e JOIN threads t ON t.id = e.thread_id WHERE e.kind = 'tool_result' AND instr(e.body_json, ?) > 0 ORDER BY e.id LIMIT 20")
+        .bind(format!("n° {prefix}"))
+        .fetch_all(pool)
+        .await
+}
+
 pub async fn message(pool: &Pool, mid: &str) -> Result<Option<MessageRow>, DbError> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("{MESSAGE} WHERE mid = ?"))).bind(mid).fetch_optional(pool).await
 }
