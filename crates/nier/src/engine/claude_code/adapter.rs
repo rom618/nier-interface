@@ -49,6 +49,7 @@ pub struct AdapterConfig {
     pub disabled_plugins: Vec<String>,
     pub plugin_dirs: Vec<PathBuf>,
     pub plugin_allow: Vec<String>,
+    pub append_prompt_file: Option<PathBuf>,
     pub nier_url: Option<String>,
     pub judge: PermissionJudge,
     pub extra_env: Vec<(String, String)>,
@@ -71,6 +72,7 @@ impl AdapterConfig {
             disabled_plugins: Vec::new(),
             plugin_dirs: Vec::new(),
             plugin_allow: Vec::new(),
+            append_prompt_file: None,
             nier_url: None,
             judge: PermissionJudge::Nier,
             extra_env: Vec::new(),
@@ -151,7 +153,16 @@ pub fn ephemeral_settings_json(disabled_plugins: &[String]) -> String {
     with_plugins_off(json!({"disableAllHooks": true}), disabled_plugins)
 }
 
-pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, mcp: &Path, session_id: Option<&str>) -> Vec<String> {
+pub const APPEND_PROMPT_HEADER: &str = "These rules replace the team's older sub-agent rules where they conflict.";
+
+/// The text for `--append-system-prompt`, read afresh at each worker start so an edit applies to the next worker.
+pub fn append_prompt(cfg: &AdapterConfig) -> EngineResult<Option<String>> {
+    let Some(path) = &cfg.append_prompt_file else { return Ok(None) };
+    let body = std::fs::read_to_string(path).map_err(|e| EngineError::Failed(format!("NIER_WORKER_APPEND_PROMPT_FILE {}: {e}", path.display())))?;
+    Ok(Some(format!("{APPEND_PROMPT_HEADER}\n\n{}", body.trim())))
+}
+
+pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, mcp: &Path, session_id: Option<&str>, append: Option<&str>) -> Vec<String> {
     let mut command = vec![cfg.claude_bin.clone(), "--settings".into(), settings.to_string_lossy().into_owned()];
     if spec.ephemeral {
         command.extend(["--strict-mcp-config", "--tools", "", "--disable-slash-commands"].map(String::from));
@@ -162,6 +173,9 @@ pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, m
     if let Some(e) = &spec.effort {
         command.push("--effort".into());
         command.push(e.clone());
+    }
+    if let Some(text) = append {
+        command.extend(["--append-system-prompt".to_string(), text.to_string()]);
     }
     for dir in &spec.extra_dirs {
         command.push("--add-dir".into());
@@ -285,7 +299,8 @@ impl ClaudeCodeEngine {
                 (id.clone(), dir.join(format!("{id}.jsonl")), 0, Some(id))
             }
         };
-        let command = claude_command(&self.cfg, spec, settings, mcp, fork.as_deref());
+        let append = if spec.ephemeral { None } else { append_prompt(&self.cfg)? };
+        let command = claude_command(&self.cfg, spec, settings, mcp, fork.as_deref(), append.as_deref());
         let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &self.worker_env(spec), &command), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
@@ -408,7 +423,8 @@ impl Engine for ClaudeCodeEngine {
             return self.start_resumed(&spec, Some(resume), &dir, &settings, &mcp).await;
         }
         let session = new_session_uuid();
-        let command = claude_command(&self.cfg, &spec, &settings, &mcp, Some(&session));
+        let append = append_prompt(&self.cfg)?;
+        let command = claude_command(&self.cfg, &spec, &settings, &mcp, Some(&session), append.as_deref());
         let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &self.worker_env(&spec), &command), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
@@ -577,8 +593,30 @@ mod tests {
     }
 
     #[test]
+    fn append_prompt_flag_is_present_only_when_the_file_is_set_and_is_read_at_each_start() {
+        let dir = std::env::temp_dir().join(format!("nier-append-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("rules.md");
+        std::fs::write(&file, "rule one\n").unwrap();
+        let mut c = cfg();
+        let (s, m) = (Path::new("/t/w/s.json"), Path::new("/t/w/m.json"));
+        let unset = claude_command(&c, &spec(vec![]), s, m, None, append_prompt(&c).unwrap().as_deref());
+        assert!(!unset.iter().any(|a| a == "--append-system-prompt"));
+        c.append_prompt_file = Some(file.clone());
+        let first = append_prompt(&c).unwrap().unwrap();
+        let cmd = claude_command(&c, &spec(vec![]), s, m, None, Some(&first));
+        let at = cmd.iter().position(|a| a == "--append-system-prompt").unwrap();
+        assert_eq!(cmd[at + 1], format!("{APPEND_PROMPT_HEADER}\n\nrule one"));
+        std::fs::write(&file, "rule two\n").unwrap();
+        assert!(append_prompt(&c).unwrap().unwrap().ends_with("rule two"));
+        c.append_prompt_file = Some(dir.join("missing.md"));
+        assert!(append_prompt(&c).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn scratch_dir_is_added_after_the_stable_args() {
-        let cmd = claude_command(&cfg(), &spec(vec![PathBuf::from("/t/scratch/7")]), Path::new("/t/w/s.json"), Path::new("/t/w/m.json"), None);
+        let cmd = claude_command(&cfg(), &spec(vec![PathBuf::from("/t/scratch/7")]), Path::new("/t/w/s.json"), Path::new("/t/w/m.json"), None, None);
         assert_eq!(
             cmd,
             ["claude", "--settings", "/t/w/s.json", "--mcp-config", "/t/w/m.json", "--model", "m", "--permission-mode", "auto", "--add-dir", "/t/scratch/7"]
@@ -601,7 +639,7 @@ mod tests {
         assert_eq!(id.matches('-').count(), 4);
         assert_eq!(&id[14..15], "4");
         assert_ne!(id, new_session_uuid());
-        let cmd = claude_command(&cfg(), &spec(vec![]), Path::new("/a"), Path::new("/b"), Some(&id));
+        let cmd = claude_command(&cfg(), &spec(vec![]), Path::new("/a"), Path::new("/b"), Some(&id), None);
         assert_eq!(cmd[cmd.len() - 2..], ["--session-id".to_string(), id]);
     }
 
@@ -644,7 +682,7 @@ mod tests {
         s.ephemeral = true;
         s.bootstrap = Some("-what is my cat's name?".into());
         s.resume = Some(crate::engine::Resume { session: "old".into(), fork: true });
-        let cmd = claude_command(&cfg(), &s, Path::new("/w/s.json"), Path::new("/w/m.json"), Some("new-id"));
+        let cmd = claude_command(&cfg(), &s, Path::new("/w/s.json"), Path::new("/w/m.json"), Some("new-id"), None);
         assert_eq!(
             cmd,
             ["claude", "--settings", "/w/s.json", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--model", "m", "--permission-mode", "auto", "--resume", "old", "--fork-session", "--session-id", "new-id", "--", "-what is my cat's name?"]
@@ -652,7 +690,7 @@ mod tests {
         assert!(!cmd.iter().any(|a| a == "-p" || a == "--print"));
         assert_eq!(ephemeral_settings_json(&[]), r#"{"disableAllHooks":true}"#);
         s.resume = None;
-        let fresh = claude_command(&cfg(), &s, Path::new("/w/s.json"), Path::new("/w/m.json"), Some("new-id"));
+        let fresh = claude_command(&cfg(), &s, Path::new("/w/s.json"), Path::new("/w/m.json"), Some("new-id"), None);
         assert_eq!(
             fresh,
             ["claude", "--settings", "/w/s.json", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--model", "m", "--permission-mode", "auto", "--session-id", "new-id", "--", "-what is my cat's name?"]
@@ -680,7 +718,7 @@ mod tests {
 
     #[test]
     fn no_extra_dirs_means_no_flag() {
-        let cmd = claude_command(&cfg(), &spec(vec![]), Path::new("/a"), Path::new("/b"), None);
+        let cmd = claude_command(&cfg(), &spec(vec![]), Path::new("/a"), Path::new("/b"), None, None);
         assert!(!cmd.iter().any(|a| a == "--add-dir"));
     }
 }
