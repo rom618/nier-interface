@@ -9,7 +9,7 @@ export interface TriageState {
 
 export function triageItems(items: Item[], currentTopic: number | null): Item[] {
   return items
-    .filter((t) => !t.closed && t.blocking && t.topic_id !== currentTopic && !t.run)
+    .filter((t) => !t.closed && t.blocking && !t.laposte && t.topic_id !== currentTopic && !t.run)
     .sort((a, b) => a.created - b.created);
 }
 

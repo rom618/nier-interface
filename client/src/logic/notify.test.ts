@@ -18,6 +18,11 @@ describe("desktop notifications", () => {
     dueNotes(topics, [], {}, 0, 10, null, memo);
     expect(dueNotes(topics, [block(7, 1)], {}, 0, 10, null, memo)).toHaveLength(1);
   });
+  it("tells when a La Poste card waits to be sorted in Chat", () => {
+    const chat = { ...topic(3, [th(3)]), name: "Chat", kind: "chat" as const };
+    const card: Item = { id: 9, kind: "later", text: "La Poste · Paul (laptop)", short: "can you look at R3 stock?", topic_id: 3, thread_id: 3, blocking: true, created: 0, laposte: { mid: "m", short: "LP-R3DQ", stage: "triage", body: "", replies: [], attachments: [], transfer: false } as unknown as Item["laposte"] };
+    expect(dueNotes([chat], [card], {}, 0, 10, null, emptyMemo())).toEqual([{ topic: 3, title: "Chat needs you", body: "can you look at R3 stock?" }]);
+  });
   it("tells about an unread reply once it waited the chosen minutes, once per reply", () => {
     const memo = emptyMemo();
     const topics = [topic(2, [th(2, "your-turn")], 1000)];

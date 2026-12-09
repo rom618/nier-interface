@@ -333,7 +333,7 @@ async function openWait(t: WaitTarget) {
     if (i >= 0) setForm(t.topic, goTo(formOf(t.topic), list.length, i));
   }
   await opened;
-  requestAnimationFrame(() => document.getElementById("prompt")?.scrollIntoView({ block: "nearest" }));
+  requestAnimationFrame(() => (document.querySelector(`[data-laposte="${t.item}"]`) ?? document.getElementById("prompt"))?.scrollIntoView({ block: "nearest" }));
 }
 
 /** Opens the thread an item waits in, with its form selected. */
@@ -1135,6 +1135,9 @@ export async function toggleChat() {
     return;
   }
   if (cur) beforeChat = cur.thread.id;
+  const chat = s.topics.find(isChatTopic);
+  const wait = chat ? nextWait(waitTargets(chat, s.items, s.picks), waitLast, s.current) : null;
+  if (wait) return openWait(wait);
   const thread = await chatThread();
   if (thread === null) return;
   await openThread(thread);

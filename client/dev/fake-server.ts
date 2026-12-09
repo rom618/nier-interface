@@ -1073,7 +1073,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       const mid = `m${db.itemId}`;
       const item: Item = {
         id: db.itemId++, kind: "later", text: `La Poste · ${from} (laptop)`, short: text.split("\n")[0].slice(0, 80), body: null,
-        topic_id: home.id, thread_id: home.threads[0].id, blocking: false, created: Date.now(), state: "open", choices: [], allow_other: false, sudo: false, topic_closed: false, selected: null,
+        topic_id: home.id, thread_id: home.threads[0].id, blocking: stage === "triage", created: Date.now(), state: "open", choices: [], allow_other: false, sudo: false, topic_closed: false, selected: null,
         similar: sug ? { topic_id: sug.id, name: sug.name } : null,
         lane: stage === "topic" ? "soon" : null,
         laposte: {

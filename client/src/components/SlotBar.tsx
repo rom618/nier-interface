@@ -28,6 +28,7 @@ export function SlotBar() {
   const noChat = chatMissing(topics, loaded);
   const full = firstFree(slots) < 0;
   const oneRow = slots.slice(10).every((x) => x === null);
+  const chatNeeds = topics.some((t) => isChatTopic(t) && topicState(t, items).needs);
   const nb = items.filter((t) => !t.closed && t.blocking && t.topic_id !== curTopic && !picks[t.id]).length;
 
   return (
@@ -42,6 +43,7 @@ export function SlotBar() {
         onClick={() => void toggleChat()}
       >
         <IconChat />
+        {chatNeeds && <i className="dot" />}
       </button>
       <nav className={`slotbar${oneRow ? " one" : ""}`} id="slotbar" aria-label="Topic slots">
         {slots.map((tid, i) => {

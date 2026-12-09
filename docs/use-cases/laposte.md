@@ -13,6 +13,12 @@ connects to La Poste and nothing below exists. Protocol: La Poste's local socket
   (`notify-send`); only once the notification is up does Nier tell La Poste the message was shown
   (`popup.shown`). The card suggests a topic: the topic La Poste's own suggestion names, else the
   route cards' similar-topic match. Nothing reaches any worker before a click.
+- UC-laposte-7 (integration, e2e) A card waiting to be sorted needs rom now: it is a blocking
+  item, so Chat turns amber (a dot on the Chat button), the card counts with what blocks rom and
+  sits under Blocked on you in Other topics, Nier's own "Chat needs you" notification fires, and a
+  click on any of them opens Chat with the card in view. Sorting, Later or Reply clears it. Agents
+  still never see it. Migration 0030 made the cards already open blocking; cards in a topic
+  (UC-laposte-3) stay non-blocking.
 - UC-laposte-2 (integration, e2e) Send to <topic> (or Other topic… through the switcher, or New
   topic with a name) sorts the message to that topic's La Poste address (`popup.decide` deliver,
   thread followed 7 days) and, once La Poste delivers it there, Nier pastes it to the topic's

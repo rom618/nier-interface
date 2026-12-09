@@ -62,7 +62,7 @@ export function Rail() {
 
   const all = items.filter((t) => t.topic_id !== cur);
   const live = all.filter((t) => !t.closed);
-  const tn = live.filter((t) => t.blocking && !t.run).length;
+  const tn = live.filter((t) => t.blocking && !t.laposte && !t.run).length;
 
   const groups: [string, boolean][] = [
     ["Blocked on you", true],
