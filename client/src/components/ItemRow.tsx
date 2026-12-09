@@ -109,7 +109,7 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
             </span>
             {item.topic_closed ? (
               <LinkBtn onClick={() => dismissItem(item.id)}>Dismiss</LinkBtn>
-            ) : wait ? (
+            ) : wait && !item.laposte ? (
               <button type="button" className="chevb" data-act="exp" aria-label={open ? "Fold" : "Answer here"} title={open ? "Fold" : "Answer here"} aria-expanded={open} onClick={() => toggleOpenItem(item.id)}>
                 <Chev open={open} />
               </button>

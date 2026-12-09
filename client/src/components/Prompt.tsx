@@ -50,7 +50,7 @@ export function usePrompt(): { items: Item[]; form: FormState; topic: number | n
   const topic = useStore(currentTopicId);
   const all = useStore((s) => s.items);
   const forms = useStore((s) => s.forms);
-  const items = expandForms(all.filter((t) => !t.closed && t.blocking && t.topic_id === topic).sort((a, b) => a.created - b.created));
+  const items = expandForms(all.filter((t) => !t.closed && t.blocking && !t.laposte && t.topic_id === topic).sort((a, b) => a.created - b.created));
   const form = (topic !== null && forms[topic]) || initialForm();
   return { items, form, topic };
 }

@@ -32,7 +32,7 @@ export function currentTopicId(s: State): number | null {
 
 export function blockersOf(s: State, topic: number | null): Item[] {
   return expandForms(
-    s.items.filter((t) => !t.closed && t.blocking && t.topic_id === topic).sort((a, b) => a.created - b.created),
+    s.items.filter((t) => !t.closed && t.blocking && !t.laposte && t.topic_id === topic).sort((a, b) => a.created - b.created),
   );
 }
 

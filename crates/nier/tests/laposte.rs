@@ -322,7 +322,7 @@ async fn a_new_message_is_a_chat_card_and_only_the_click_hands_it_to_the_topic_w
     let card = lp.item_where(|i| i["laposte"]["mid"] == "m1").await;
     let (chat, _) = nier::services::topics::chat(&lp.env.state).await.unwrap();
     assert_eq!(card["topic_id"], chat.id);
-    assert_eq!((card["kind"].as_str(), card["blocking"].as_bool(), card["lane"].as_str()), (Some("later"), Some(false), None));
+    assert_eq!((card["kind"].as_str(), card["blocking"].as_bool(), card["lane"].as_str()), (Some("later"), Some(true), None), "a card to sort needs the person now: {card}");
     assert_eq!(card["text"], "La Poste · Mathieu (laptop)");
     assert_eq!(card["laposte"]["stage"], "triage");
     assert_eq!(card["laposte"]["attachments"][0]["name"], "export.csv");
@@ -333,9 +333,15 @@ async fn a_new_message_is_a_chat_card_and_only_the_click_hands_it_to_the_topic_w
     assert!(std::fs::read_to_string(&lp.notes).unwrap().starts_with("La Poste · Mathieu (laptop)|the invoice export"), "a desktop notification came first");
     assert!(lp.worker_texts().is_empty(), "nothing reaches a worker before the click");
     assert!(lp.daemon.calls("popup.decide").is_empty());
+    let chat_needs = || async {
+        let (_, list) = lp.env.call("GET", "/api/topics", None).await;
+        list.as_array().unwrap().iter().find(|t| t["id"] == chat.id).unwrap()["needs_you"].as_bool()
+    };
+    assert_eq!(chat_needs().await, Some(true), "Chat needs the person while a card waits to be sorted");
 
     let (s, done) = lp.answer(&card, json!({"choice": "send"})).await;
     assert_eq!(s, 200, "{done}");
+    assert_eq!(chat_needs().await, Some(false), "sorted: Chat no longer needs the person");
     assert_eq!(done["closed"]["line"], "sent to billing-export");
     assert_eq!(done["result"]["topic_id"], billing);
     let reg = lp.daemon.calls("driver.register");
@@ -609,4 +615,32 @@ async fn a_relay_ends_when_la_poste_closes_its_socket_while_nier_still_holds_its
     drop(conn);
     let status = tokio::time::timeout(Duration::from_secs(5), relay.wait()).await.expect("the relay outlived La Poste's connection").unwrap();
     assert!(status.success());
+}
+
+#[tokio::test]
+async fn migration_30_makes_open_chat_cards_blocking_and_leaves_topic_cards_and_closed_ones() {
+    use sqlx::sqlite::SqlitePoolOptions;
+    let dir = tempfile::tempdir().unwrap();
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("old.db")).create_if_missing(true).foreign_keys(true))
+        .await
+        .unwrap();
+    let full = sqlx::migrate!("./migrations");
+    let old = sqlx::migrate::Migrator { migrations: std::borrow::Cow::Owned(full.iter().filter(|m| m.version < 30).cloned().collect()), ..sqlx::migrate::Migrator::DEFAULT };
+    old.run(&pool).await.unwrap();
+    sqlx::query("INSERT INTO topics (name, kind, state, folder, created, updated) VALUES ('Chat', 'chat', 'active', '/t/1', 1, 1), ('ops', 'area', 'active', '/t/2', 1, 1)").execute(&pool).await.unwrap();
+    for (topic, state, lane, mid) in [(1, "open", None, Some("a")), (1, "closed", None, Some("b")), (2, "open", Some("soon"), Some("c")), (1, "open", None, None)] {
+        sqlx::query("INSERT INTO items (kind, text, short, topic_id, state, lane, laposte_mid, created, updated) VALUES ('later', 'x', 'x', ?, ?, ?, ?, 1, 1)")
+            .bind(topic)
+            .bind(state)
+            .bind(lane)
+            .bind(mid)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    full.run(&pool).await.unwrap();
+    let blocking: Vec<(i64, bool)> = sqlx::query_as("SELECT id, blocking FROM items ORDER BY id").fetch_all(&pool).await.unwrap();
+    assert_eq!(blocking, vec![(1, true), (2, false), (3, false), (4, false)]);
 }

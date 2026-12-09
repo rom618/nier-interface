@@ -29,6 +29,33 @@ test.describe("La Poste", () => {
     expect(got[0].body.sent_text).toMatch(/^<nier-app>/);
   });
 
+  test("UC-laposte-7: a card to sort needs you now: amber Chat button, counted with what blocks you, a click opens the card", async ({ page, isMobile }) => {
+    await start(page);
+    await expect(page.locator("#chatBtn .dot")).toHaveCount(0);
+    const before = isMobile ? 0 : Number(await page.locator("#todoB").textContent());
+    const res = await post(page, "/dev/laposte-card", { from: "Paul", body: "can you look at R3 stock?" });
+    const id = ((await res.json()) as { id: number }).id;
+    await expect(page.locator("#chatBtn .dot")).toBeVisible();
+    if (!isMobile) {
+      await expect(page.locator("#todoB")).toHaveText(String(before + 1));
+      await page.locator("#todoBtn").click();
+      const row = page.locator(`#rb .ri.blk[data-id="${id}"]`);
+      await expect(row).toBeVisible();
+      await expect(row.locator(".chevb")).toHaveCount(0);
+      await row.locator(".rtx").click();
+      await expect(page.locator("#crumb .area").first()).toHaveText("Chat");
+      await expect(page.locator(`[data-laposte="${id}"]`)).toBeInViewport();
+      await expect(page.locator("#prompt")).toHaveCount(0);
+      await page.locator('.slot[data-topic="nier"]').click();
+      await expect(page.locator("#crumb .area").first()).toHaveText("nier");
+    }
+    await page.locator("#chatBtn").click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("Chat");
+    await expect(page.locator(`[data-laposte="${id}"]`)).toBeInViewport();
+    await page.locator(`[data-laposte="${id}"] [data-act="lp-later"]`).click();
+    await expect(page.locator("#chatBtn .dot")).toHaveCount(0);
+  });
+
   test("UC-laposte-2: Other topic, New topic, Reply and Later", async ({ page }) => {
     await start(page);
     await chat(page);

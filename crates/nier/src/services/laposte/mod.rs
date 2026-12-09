@@ -21,7 +21,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use utoipa::ToSchema;
 
-/// La Poste items are the existing non-blocking `later` kind, told apart by `laposte_mid`; agents never see them.
+/// La Poste items are the existing `later` kind, told apart by `laposte_mid`; agents never see them. A Chat card waiting to be sorted is blocking (it needs the person now); a card in a topic is not.
 pub const KIND: &str = "later";
 pub const LANE_SOON: &str = "soon";
 pub const FOLLOW_HOURS: u32 = 168;
@@ -396,7 +396,7 @@ async fn card_for(state: &AppState, item: &wire::QueueItem) -> ServiceResult<Opt
     };
     let who = sender(&item.from);
     let short = items::short_of(item.summary.as_deref().unwrap_or(&item.body));
-    let n = NewItem { kind: KIND.into(), text: format!("La Poste · {who}"), short: short.clone(), topic_id: Some(chat.id), thread_id: Some(thread), body: Some(stored(&view)), laposte_mid: Some(item.mid.clone()), ..Default::default() };
+    let n = NewItem { kind: KIND.into(), text: format!("La Poste · {who}"), short: short.clone(), topic_id: Some(chat.id), thread_id: Some(thread), blocking: true, body: Some(stored(&view)), laposte_mid: Some(item.mid.clone()), ..Default::default() };
     let created = items::create(state, n).await?;
     q::set_card(&state.pool, &item.mid, created.id, now).await?;
     Ok(Some(NewCard { title: format!("La Poste · {who}"), body: short }))
