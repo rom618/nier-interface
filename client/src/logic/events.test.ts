@@ -113,3 +113,21 @@ describe("sending without waiting", () => {
     expect(again[0].kind === "user_text" && again[0].body.error).toBeUndefined();
   });
 });
+
+describe("answers", () => {
+  it("shows a click answer once, as a chip with its question, and drops the duplicate sent line", () => {
+    const sent = 'Answer to question #36: Oui\n\n<nier-app>Sent by the Nier app, not typed by the person.</nier-app>\nQuestion #36 was: "Ship it?"';
+    const blocks = groupEvents(
+      [ev(1, "user_text", { text: "Answer to question #36: Oui", sent_text: sent }), ev(2, "flow", { item_id: 9, line: "Oui", state: "sent", fail: false, log: [] })],
+      T,
+    );
+    const answers = blocks.filter((b) => b.type === "answer");
+    expect(answers).toEqual([{ type: "answer", key: "e1", answers: [{ id: 36, question: "Ship it?", answer: "Oui" }] }]);
+    expect(blocks.some((b) => b.type === "flow" || b.type === "user")).toBe(false);
+  });
+  it("groups a batch into one block and leaves other messages alone", () => {
+    const batch = groupEvents([ev(1, "user_text", { text: "Answer to question #1: A\nAnswer to question #2: B" })], T).find((b) => b.type === "answer");
+    expect(batch?.type === "answer" && batch.answers.map((a) => a.answer)).toEqual(["A", "B"]);
+    expect(groupEvents([ev(2, "user_text", { text: "Answer to question #1: A\nand more words" })], T).some((b) => b.type === "user")).toBe(true);
+  });
+});

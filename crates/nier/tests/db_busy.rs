@@ -83,7 +83,7 @@ async fn an_echo_that_meets_a_locked_database_does_not_show_the_message_twice() 
     let names = env.engine.names();
     assert_eq!(names.len(), 1, "{names:?}");
     let text = "the pc is lagging";
-    let sent = nier::services::delivery::append_message(&env.state, thread, text, None, false, None).await.unwrap();
+    let sent = nier::services::delivery::append_message(&env.state, thread, text, None, false).await.unwrap();
     events::set_delivery(&env.state.pool, sent.id, "delivered", None).await.unwrap();
 
     let lock = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&env.state.config.db_path)).await.unwrap();

@@ -157,6 +157,7 @@ export interface UserTextBody {
   text: string;
   shell?: boolean;
   queued?: boolean;
+  sent_text?: string;
   delivery?: Delivery;
   error?: string;
 }

@@ -43,15 +43,15 @@ async fn select_undo_and_outbox_then_delivered_with_next_message() {
     assert!(env.engine.names().is_empty());
 
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "go on"}))).await;
-    let events = env.wait_events(thread, 4).await;
+    let events = env.wait_events(thread, 3).await;
     let kinds: Vec<_> = events.iter().map(|e| e["kind"].as_str().unwrap()).filter(|k| *k != "assistant_text").collect();
     assert_eq!(kinds, ["results", "user_text"], "both echoes are claimed: no extra visible message");
     assert_eq!(events[1]["body"]["text"], "go on");
     assert_eq!(events[0]["body"]["text"], format!("My answers in Nier:\n- Item #{id}: Postgres\n\nThe items the person's answers refer to:\n- Item #{id} (decision): \"Which db?\"."));
     assert_eq!(events[0]["body"]["items"][0]["line"], "Which db?: pg");
     let sent = env.engine.sent("nier-1");
-    assert_eq!(sent[1], nier::engine::from_app(&format!("The items the person's answers refer to:\n- Item #{id} (decision): \"Which db?\".")), "Nier's part goes first, alone");
-    assert_eq!(sent[2], format!("go on\n\nMy answers in Nier:\n- Item #{id}: Postgres"), "then the person's words alone");
+    assert_eq!(sent.len(), 2, "one delivery: {sent:?}");
+    assert_eq!(sent[1], format!("go on\n\nMy answers in Nier:\n- Item #{id}: Postgres\n\n{}", nier::engine::from_app(&format!("The items the person's answers refer to:\n- Item #{id} (decision): \"Which db?\"."))), "the person's words first as plain lines, Nier's part after");
     let (_, list) = env.call("GET", &format!("/api/items?topic={topic}&all=true"), None).await;
     assert_eq!(list[0]["state"], "closed");
     let (s, _) = env.call("POST", &format!("/api/items/{id}/undo"), None).await;
@@ -65,12 +65,12 @@ async fn send_now_delivers_the_outbox_alone_and_the_echo_is_not_duplicated() {
     env.call("POST", &format!("/api/items/{id}/answer"), Some(json!({"choice": "sqlite"}))).await;
     let (s, v) = env.call("POST", &format!("/api/topics/{topic}/items/send"), None).await;
     assert_eq!((s.as_u16(), v["sent"].as_i64()), (200, Some(1)));
-    let events = env.wait_events(thread, 3).await;
+    let events = env.wait_events(thread, 2).await;
     let mine: Vec<_> = events.iter().map(|e| e["kind"].as_str().unwrap()).filter(|k| *k != "assistant_text").collect();
     assert_eq!(mine, ["results"], "both echoes are claimed: no extra visible message");
     let sent = env.engine.sent("nier-1");
-    assert_eq!(sent[sent.len() - 2], nier::engine::from_app(&format!("The items the person's answers refer to:\n- Item #{id} (decision): \"Which db?\".")));
-    assert_eq!(sent[sent.len() - 1], format!("My answers in Nier:\n- Item #{id}: SQLite"));
+    assert_eq!(sent.len(), 2, "one delivery: {sent:?}");
+    assert_eq!(sent[1], format!("My answers in Nier:\n- Item #{id}: SQLite\n\n{}", nier::engine::from_app(&format!("The items the person's answers refer to:\n- Item #{id} (decision): \"Which db?\"."))));
     let (_, v) = env.call("POST", &format!("/api/topics/{topic}/items/send"), None).await;
     assert_eq!(v["sent"], 0);
 }
@@ -112,10 +112,14 @@ async fn pending_items_are_mirrored_and_answerable_as_items() {
     assert!(open.as_array().unwrap().is_empty());
     let (s, _) = env.call("POST", &format!("/api/items/{id}/dismiss"), None).await;
     assert_eq!(s, 409);
-    let sent = env.wait_sent("nier-1", 3).await;
-    assert_eq!(sent[1], nier::engine::from_app(&format!("Question #{pid} was: \"Ship it?\"")), "the question text goes first, in its own labelled message");
-    assert_eq!(sent[2], format!("Answer to question #{pid}: Yes"), "the person's choice goes alone, as their words");
-    let events = env.wait_events(thread, 3).await;
+    env.wait_sent("nier-1", 2).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let sent = env.engine.sent("nier-1");
+    assert_eq!(sent.len(), 2, "one delivery for the answer: {sent:?}");
+    let answer = format!("Answer to question #{pid}: Yes");
+    assert_eq!(sent[1], format!("{answer}\n\n{}", nier::engine::from_app(&format!("Question #{pid} was: \"Ship it?\""))), "the answer line first, plain, then the labelled question text");
+    assert!(nier::engine::claude_code::adapter::typed(&sent[1]), "typed, so it stays plain in the transcript");
+    let events = env.wait_events(thread, 2).await;
     let user: Vec<_> = events.iter().filter(|e| e["kind"] == "user_text").collect();
     assert_eq!(user.len(), 1, "the labelled part is hidden and its echo claimed: {events:?}");
     assert_eq!(user[0]["body"]["text"], format!("Answer to question #{pid}: Yes"), "the visible message is the person's part only");
@@ -130,9 +134,9 @@ async fn a_form_answered_after_its_hook_closed_is_pasted_as_numbers_and_choices_
     let id = list[0]["id"].as_i64().unwrap();
     let (s, _) = env.call("POST", &format!("/api/items/{id}/answer"), Some(json!({"answers": {"Pick a shape?": "Square", "Pick a color?": "Blue"}}))).await;
     assert_eq!(s, 200);
-    let sent = env.wait_sent("nier-1", 3).await;
+    let sent = env.wait_sent("nier-1", 2).await;
     let context = nier::engine::from_app(&format!("Question #{pid} was a form:\n1. Pick a color?\n2. Pick a shape?"));
-    assert_eq!(sent[1..], [context, format!("Answers to question #{pid}: 1: Blue; 2: Square")]);
+    assert_eq!(sent[1..], [format!("Answers to question #{pid}: 1: Blue; 2: Square\n\n{context}")]);
 }
 
 #[tokio::test]
@@ -153,7 +157,7 @@ async fn retrying_a_failed_answer_does_not_take_the_outbox() {
     assert_eq!(s, 200);
     env.wait_delivery(thread, sent_id, "delivered").await;
     let sent: Vec<String> = env.engine.names().iter().flat_map(|n| env.engine.sent(n)).collect();
-    assert_eq!(sent[sent.len() - 2..], [nier::engine::from_app(&format!("Question #{pid} was: \"Ship it?\"")), format!("Answer to question #{pid}: Yes")], "the retry sends the failed question text again, first: {sent:?}");
+    assert_eq!(sent[sent.len() - 1], format!("Answer to question #{pid}: Yes\n\n{}", nier::engine::from_app(&format!("Question #{pid} was: \"Ship it?\""))), "the retry sends the whole message again: {sent:?}");
     let (_, outbox) = env.call("GET", &format!("/api/topics/{topic}/outbox"), None).await;
     assert_eq!(outbox.as_array().unwrap().len(), 1, "the choice made after the answer still waits");
 }
@@ -169,9 +173,8 @@ async fn a_message_nier_composes_never_carries_the_persons_choices() {
     let (_, outbox) = env.call("GET", &format!("/api/topics/{topic}/outbox"), None).await;
     assert_eq!(outbox.as_array().unwrap().len(), 1, "the choice waits for the person's next message or Send now");
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "go on"}))).await;
-    let sent = env.wait_sent("nier-1", 4).await;
-    assert!(sent[2].starts_with(nier::engine::APP_LABEL), "{}", sent[2]);
-    assert_eq!(sent[3], format!("go on\n\nMy answers in Nier:\n- Item #{id}: Postgres"));
+    let sent = env.wait_sent("nier-1", 3).await;
+    assert!(sent[2].starts_with(&format!("go on\n\nMy answers in Nier:\n- Item #{id}: Postgres\n\n{}", nier::engine::APP_LABEL)), "{}", sent[2]);
 }
 
 #[tokio::test]

@@ -159,9 +159,6 @@ pub async fn flush(state: &AppState, thread_id: i64) {
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
     match crate::services::workers::accept_message(state, thread_id, &text, crate::services::workers::Origin::Person, None).await {
         Ok(accepted) => {
-            if let Some((event_id, text)) = &accepted.context {
-                deliver_message(state, thread_id, *event_id, text, None).await;
-            }
             deliver_message(state, thread_id, accepted.event.id, &accepted.sent_text, accepted.outbox).await;
             clear_held(state, thread_id, &rows).await;
         }
@@ -180,7 +177,7 @@ pub async fn publish(state: &AppState, thread_id: i64, event_id: i64, delivery: 
     state.bus.send(StreamMsg::Delivery { thread_id, event_id, state: delivery.to_string(), error: error.map(str::to_string) });
 }
 
-pub async fn append_message(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool, context: Option<i64>) -> ServiceResult<EventView> {
+pub async fn append_message(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool) -> ServiceResult<EventView> {
     let mut body = json!({"text": text, "delivery": "queued"});
     if let Some(full) = sent_text {
         body["sent_text"] = Value::String(full.to_string());
@@ -188,15 +185,7 @@ pub async fn append_message(state: &AppState, thread_id: i64, text: &str, sent_t
     if carries_outbox {
         body["outbox"] = Value::Bool(true);
     }
-    if let Some(id) = context {
-        body["context"] = json!(id);
-    }
     store_message(state, Append { thread_id, kind: "user_text", role: "user", body, internal: false, source_uuid: None, ts: None }).await
-}
-
-/// Nier's labelled notes sent just before a message of the person: hidden like any Nier-only text, and matched to its echo like a message.
-pub async fn append_context(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<EventView> {
-    store_message(state, Append { thread_id, kind: "user_text", role: "user", body: json!({"text": text, "delivery": "queued"}), internal: true, source_uuid: None, ts: None }).await
 }
 
 async fn store_message(state: &AppState, a: Append) -> ServiceResult<EventView> {
@@ -231,15 +220,6 @@ pub async fn retry(state: &AppState, thread_id: i64, event_id: i64) -> ServiceRe
     } else {
         None
     };
-    if let Some(id) = body.get("context").and_then(Value::as_i64)
-        && let Some(context) = events_q::get(&state.pool, id).await?
-    {
-        let note: Value = serde_json::from_str(&context.body_json).unwrap_or(Value::Null);
-        if note.get("delivery").and_then(Value::as_str) == Some("failed") {
-            publish(state, thread_id, id, "queued", None).await;
-            enqueue(state, thread_id, Job::Message { event_id: id, text: note.get("text").and_then(Value::as_str).unwrap_or("").to_string(), outbox: None });
-        }
-    }
     publish(state, thread_id, event_id, "queued", None).await;
     enqueue(state, thread_id, Job::Message { event_id, text: sent_text.unwrap_or(text), outbox });
     Ok(())

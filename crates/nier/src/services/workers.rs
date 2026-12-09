@@ -689,19 +689,11 @@ fn mark_working(running: &Running) -> bool {
     was
 }
 
-pub async fn send_raw(state: &AppState, thread_id: i64, before: Option<&str>, text: &str, event: Append) -> ServiceResult<EventView> {
+pub async fn send_raw(state: &AppState, thread_id: i64, text: &str, event: Append) -> ServiceResult<EventView> {
     let running = ensure(state, thread_id).await?;
-    let context = match before {
-        Some(t) => Some(crate::services::delivery::append_context(state, thread_id, t).await?),
-        None => None,
-    };
     let event = conversation::append(state, event).await?.ok_or_else(|| ServiceError::Internal("event was not stored".into()))?;
     mark_working(&running);
     broadcast_state(state, thread_id, "working");
-    if let (Some(c), Some(t)) = (&context, before) {
-        state.engine.send(&running.handle, t).await.map_err(|e| ServiceError::Internal(format!("message not sent: {e}")))?;
-        crate::services::delivery::publish(state, thread_id, c.id, "delivered", None).await;
-    }
     state.engine.send(&running.handle, text).await.map_err(|e| ServiceError::Internal(format!("message not sent: {e}")))?;
     Ok(event)
 }
@@ -733,19 +725,22 @@ pub async fn deliver_text(state: &AppState, thread_id: i64, text: &str) -> Servi
 }
 
 pub struct Accepted {
-    pub context: Option<(i64, String)>,
     pub event: EventView,
     pub sent_text: String,
     pub outbox: Option<Vec<crate::db::items::ItemRow>>,
 }
 
-/// One message becomes two for the agent: Nier's notes in one labelled message sent first, then the person's own words alone, so the company judge reads that second message as theirs.
-pub fn message_parts(own: &str, answers: Option<&str>, notes: &[&str]) -> (Option<String>, String) {
+/// One message for the agent: the person's own words first, as a plain line the company judge reads as theirs, then Nier's notes under the app label. Typed, never pasted, so it stays plain in the transcript.
+pub fn message_parts(own: &str, answers: Option<&str>, notes: &[&str]) -> String {
     let person = match answers {
         Some(a) => format!("{own}\n\n{a}"),
         None => own.to_string(),
     };
-    ((!notes.is_empty()).then(|| crate::engine::from_app(&notes.join("\n\n"))), person)
+    if notes.is_empty() {
+        person
+    } else {
+        format!("{person}\n\n{}", crate::engine::from_app(&notes.join("\n\n")))
+    }
 }
 
 fn validate_message(text: &str) -> ServiceResult<()> {
@@ -789,32 +784,22 @@ pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin
         None => (None, None),
     };
     let notes: Vec<&str> = [context, ran.as_deref()].into_iter().flatten().collect();
-    let (before, sent) = message_parts(&own, answers.as_deref(), &notes);
+    let sent = message_parts(&own, answers.as_deref(), &notes);
     let sent_text = (sent != text).then_some(sent);
-    let context = match before {
-        Some(t) => match crate::services::delivery::append_context(state, thread_id, &t).await {
-            Ok(e) => Some((e.id, t)),
-            Err(e) => {
-                release(&outbox);
-                return Err(e);
-            }
-        },
-        None => None,
-    };
     if let Some((block, rows)) = &outbox
         && let Err(e) = conversation::append(state, crate::services::items::results_event(thread_id, block, rows, None)).await
     {
         release(&outbox);
         return Err(e);
     }
-    let event = match crate::services::delivery::append_message(state, thread_id, text, sent_text.as_deref(), outbox.is_some(), context.as_ref().map(|(id, _)| *id)).await {
+    let event = match crate::services::delivery::append_message(state, thread_id, text, sent_text.as_deref(), outbox.is_some()).await {
         Ok(e) => e,
         Err(e) => {
             release(&outbox);
             return Err(e);
         }
     };
-    Ok(Accepted { context, event, sent_text: sent_text.unwrap_or_else(|| text.to_string()), outbox: outbox.map(|(_, rows)| rows) })
+    Ok(Accepted { event, sent_text: sent_text.unwrap_or_else(|| text.to_string()), outbox: outbox.map(|(_, rows)| rows) })
 }
 
 pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<EventView> {
@@ -832,9 +817,6 @@ pub async fn send_from_app(state: &AppState, thread_id: i64, text: &str) -> Serv
 async fn send_as(state: &AppState, thread_id: i64, text: &str, origin: Origin, context: Option<&str>) -> ServiceResult<EventView> {
     validate_message(text)?;
     let accepted = accept_message(state, thread_id, text, origin, context).await?;
-    if let Some((event_id, text)) = accepted.context {
-        crate::services::delivery::enqueue(state, thread_id, crate::services::delivery::Job::Message { event_id, text, outbox: None });
-    }
     crate::services::delivery::enqueue(state, thread_id, crate::services::delivery::Job::Message { event_id: accepted.event.id, text: accepted.sent_text, outbox: accepted.outbox });
     Ok(accepted.event)
 }
@@ -1399,11 +1381,11 @@ mod tests {
     use crate::engine::{APP_LABEL, INTERNAL_MARKER};
 
     #[test]
-    fn nier_notes_go_first_in_one_labelled_message_and_the_persons_words_alone_after() {
-        assert_eq!(message_parts("go on", None, &[]), (None, "go on".to_string()));
-        let (before, person) = message_parts("Answer to question #4: Oui", Some("My answers in Nier:\n- Item #2: Done"), &["Question #4 was: \"Delete it?\"", "The items the person's answers refer to:\n- Item #2"]);
-        assert_eq!(before.unwrap(), format!("{APP_LABEL}\nQuestion #4 was: \"Delete it?\"\n\nThe items the person's answers refer to:\n- Item #2"));
-        assert_eq!(person, "Answer to question #4: Oui\n\nMy answers in Nier:\n- Item #2: Done");
+    fn the_persons_words_come_first_then_nier_notes_under_the_label_in_one_message() {
+        assert_eq!(message_parts("go on", None, &[]), "go on");
+        let sent = message_parts("Answer to question #4: Oui", Some("My answers in Nier:\n- Item #2: Done"), &["Question #4 was: \"Delete it?\"", "The items the person's answers refer to:\n- Item #2"]);
+        assert_eq!(sent, format!("Answer to question #4: Oui\n\nMy answers in Nier:\n- Item #2: Done\n\n{APP_LABEL}\nQuestion #4 was: \"Delete it?\"\n\nThe items the person's answers refer to:\n- Item #2"));
+        assert!(crate::engine::claude_code::adapter::typed(&sent));
     }
 
     fn user(text: &str) -> EngineEventKind {
