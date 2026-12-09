@@ -625,19 +625,33 @@ export interface PoolFamily {
   status: PoolStatus;
   why: string | null;
 }
+export interface PoolModelCost {
+  model: string;
+  account_pct: number;
+  eur: number;
+}
 export interface PoolTopicRow {
+  family: string;
   name: string;
   account_pct: number;
   eur: number;
   warm_eur: number;
+  conversations: number;
+  models: PoolModelCost[] | null;
+}
+export interface PoolDayTopic {
+  family: string;
+  ts: number;
+  name: string;
+  account_pct: number;
+  eur: number;
 }
 export interface PoolStats {
   families: PoolFamily[];
   week_start_ms: number;
-  week_eur: number;
-  outside_eur: number;
-  conversations: number;
+  pending: boolean;
   topics: PoolTopicRow[];
+  day_topics: PoolDayTopic[];
 }
 export type UsageView = { model: "none" } | { model: "accounts"; accounts: UsageAccount[] } | { model: "pool"; families: PoolFamily[] };
 

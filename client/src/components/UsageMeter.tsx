@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { PoolFamily, UsageAccount, UsageView } from "../api/types";
 import type { AccountMark } from "../logic/accounts";
 import { scale } from "../logic/format";
-import { type TipRow, familyFor, pct, pct1, poolTipRows } from "../logic/pool";
+import { type TipRow, familyFor, pct, poolTipRows } from "../logic/pool";
 import { IconArrowRight } from "./Icon";
 
 const cls = (p: number) => (scale(p) === "good" ? "" : ` ${scale(p)}`);
@@ -116,7 +116,7 @@ function PoolMeter({ family: f }: { family: PoolFamily | undefined }) {
           id="upool"
           data-family={f.name}
           data-status={f.status}
-          aria-label={`Usage today ${pct(f.today_pct)} of an account, this week since Monday ${pct1(f.week_pct)} of an account, pool ${f.status}${f.why ? `: ${f.why}` : ""}`}
+          aria-label={`Usage today ${pct(f.today_pct)} of an account, this week since Monday ${pct(f.week_pct)} of an account, pool ${f.status}${f.why ? `: ${f.why}` : ""}`}
           onPointerEnter={(e) => show(e.currentTarget, poolTipRows(f), note(f))}
           onPointerLeave={hide}
           onFocus={(e) => show(e.currentTarget, poolTipRows(f), note(f))}
@@ -126,7 +126,7 @@ function PoolMeter({ family: f }: { family: PoolFamily | undefined }) {
           <b className="uv">{pct(f.today_pct)}</b>
           <TodayBar f={f} />
           <span className="ul">Week</span>
-          <b className="uv">{pct1(f.week_pct)}</b>
+          <b className="uv">{pct(f.week_pct)}</b>
           <i className={`pdot ${f.status}`} aria-hidden="true" />
           <span className="ul">pool</span>
         </button>

@@ -82,9 +82,12 @@ pub async fn warm_usage_by_session(pool: &Pool) -> Result<Vec<TokenSums>, DbErro
 
 pub async fn sessions_by_topic(pool: &Pool, since_ms: i64) -> Result<Vec<(i64, String)>, DbError> {
     sqlx::query_as(
-        "SELECT t.topic_id, w.session_id FROM workers w JOIN threads t ON t.id = w.thread_id WHERE w.session_id IS NOT NULL \
+        "SELECT t.topic_id, w.session_id FROM workers w JOIN threads t ON t.id = w.thread_id WHERE w.session_id IS NOT NULL AND w.last_activity >= ? \
+         UNION SELECT topic_id, session_id FROM warmups WHERE ts >= ? \
          UNION SELECT topic_id, session_id FROM transcripts WHERE topic_id IS NOT NULL AND state = 'linked' AND agent_id = '' AND (ended IS NULL OR ended >= ?)",
     )
+    .bind(since_ms)
+    .bind(since_ms)
     .bind(since_ms)
     .fetch_all(pool)
     .await

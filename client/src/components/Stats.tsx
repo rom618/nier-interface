@@ -1,7 +1,8 @@
-import { type ReactNode, useState } from "react";
-import type { PoolFamily, PoolStats, StatsAccount } from "../api/types";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { PoolFamily, PoolModelCost, PoolStats, StatsAccount } from "../api/types";
 import { scaleVar } from "../logic/format";
-import { capText, eurHt, familyLabel, forecastText, last7Pct, pct, pct1, poolLine } from "../logic/pool";
+import { type DaySlice, capText, daySlices, eurHt, familyLabel, familyModels, familyTopics, forecastText, last7Pct, modelColors, modelName, pct, poolLine } from "../logic/pool";
+import { refreshStats } from "../store/actions";
 import { useStore } from "../store/store";
 
 export function statsMath(a: StatsAccount) {
@@ -215,14 +216,52 @@ function AccountsPage({ stats }: { stats: StatsAccount[] }) {
   );
 }
 
-function PoolPage({ pool }: { pool: PoolStats }) {
+const SHADES = [100, 62, 80, 45];
+const PENDING_TRIES = 20;
+
+function ModelBar({ models, width, colors }: { models: PoolModelCost[]; width: number; colors: Record<string, string> }) {
+  const total = models.reduce((s, m) => s + m.eur, 0);
+  const label = models.map((m) => `${modelName(m.model)} ${pct(m.account_pct)}, ${m.eur.toFixed(2)} €`).join("; ");
+  return (
+    <div className="split" style={{ width: `${width}%` }} role="img" aria-label={label} title={label}>
+      {models.map((m) => (
+        <i key={m.model} style={{ width: `${total > 0 ? (m.eur / total) * 100 : 0}%`, background: colors[m.model] }} />
+      ))}
+    </div>
+  );
+}
+
+function DayBar({ slices, width }: { slices: DaySlice[]; width: number }) {
+  const total = slices.reduce((s, x) => s + x.pct, 0);
+  return (
+    <div className="split" style={{ width: `${width}%` }}>
+      {slices.map((x, i) => (
+        <i
+          key={x.name}
+          title={`${x.name} ${pct(x.pct)}, ${x.eur.toFixed(2)} €`}
+          style={{ width: `${total > 0 ? (x.pct / total) * 100 : 0}%`, background: x.outside ? "color-mix(in srgb,var(--text-muted) 40%,var(--track))" : `color-mix(in srgb,var(--accent) ${SHADES[i % SHADES.length]}%,var(--track))` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function PoolPage({ pool }: { pool: PoolStats }) {
   const [name, setName] = useState<string | null>(null);
+  const tries = useRef(0);
+  useEffect(() => {
+    if (!pool.pending || tries.current >= PENDING_TRIES) return;
+    tries.current += 1;
+    const t = setTimeout(refreshStats, 1500);
+    return () => clearTimeout(t);
+  }, [pool]);
   const f: PoolFamily | undefined = pool.families.find((x) => x.name === name) ?? pool.families[0];
   if (!f) return <Empty text="No usage data yet." />;
   const dayMax = Math.max(1, ...f.days.map((d) => d.account_pct));
-  const topMax = Math.max(0.01, ...pool.topics.map((t) => t.eur));
-  const nierEur = pool.topics.reduce((s, t) => s + t.eur, 0);
-  const warmEur = pool.topics.reduce((s, t) => s + t.warm_eur, 0);
+  const t = familyTopics(pool, f);
+  const topMax = Math.max(0.01, ...t.rows.map((r) => r.eur));
+  const labels = familyModels(t.rows);
+  const colors = modelColors(labels);
   return (
     <section className="view page" id="v-stats">
       <div className="pin">
@@ -240,8 +279,8 @@ function PoolPage({ pool }: { pool: PoolStats }) {
         </div>
         <div id="weekCard">
           <div className="sum">
-            <b>{pct1(f.week_pct)}</b>
-            <span>of an account used since Monday, {eurHt(f.week_eur)}. Last 7 days {pct1(last7Pct(f))}. Today {pct(f.today_pct)}, {eurHt(f.today_eur)}</span>
+            <b>{pct(f.week_pct)}</b>
+            <span>of an account used since Monday, {eurHt(f.week_eur)}. Last 7 days {pct(last7Pct(f))}. Today {pct(f.today_pct)}, {eurHt(f.today_eur)}</span>
           </div>
         </div>
         <div id="dayTable">
@@ -252,9 +291,26 @@ function PoolPage({ pool }: { pool: PoolStats }) {
             <span className="eur">€ HT</span>
             <span className="eur wm" />
           </div>
-          {f.days.map((d) => (
-            <TopicRow key={d.ts} name={dayText(d.ts)} bar={<Plain width={(d.account_pct / dayMax) * 100} color={scaleVar(d.account_pct)} />} num={d.account_pct.toFixed(1)} eur={d.eur.toFixed(2)} warm="" />
-          ))}
+          {f.days.map((d) => {
+            const slices = daySlices(pool.day_topics, f.name, d);
+            return (
+              <div className="dday" key={d.ts} data-ts={d.ts}>
+                <TopicRow name={dayText(d.ts)} bar={slices.length ? <DayBar slices={slices} width={(d.account_pct / dayMax) * 100} /> : <Plain width={(d.account_pct / dayMax) * 100} color={scaleVar(d.account_pct)} />} num={d.account_pct.toFixed(1)} eur={d.eur.toFixed(2)} warm="" />
+                {slices.length > 0 && (
+                  <div className="srow dtopics">
+                    <span />
+                    <p>
+                      {slices.map((x) => (
+                        <span key={x.name} className={x.outside ? "dout" : undefined} title={`${x.eur.toFixed(2)} € HT`}>
+                          {x.name} {pct(x.pct)}
+                        </span>
+                      ))}
+                    </p>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
         <div id="poolCard" className="sum month" data-status={f.status}>
           <i className={`pdot ${f.status}`} aria-hidden="true" />
@@ -266,8 +322,19 @@ function PoolPage({ pool }: { pool: PoolStats }) {
         </div>
         <div className="sech">
           <h3>Topics</h3>
-          <span className="note">All engines, since Monday, {pool.conversations} conversations</span>
+          {labels.length > 0 && (
+            <div className="legend" id="modelLegend">
+              {labels.map((l) => (
+                <span key={l} style={{ "--c": colors[l] } as React.CSSProperties}>
+                  {modelName(l)}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
+        <p className="note" id="topicNote">
+          {familyLabel(f.name)}, since Monday, {t.conversations} conversations
+        </p>
         <div id="topicTable">
           <div className="srow shead">
             <span>Topic</span>
@@ -276,25 +343,27 @@ function PoolPage({ pool }: { pool: PoolStats }) {
             <span className="eur">€ HT</span>
             <span className="eur wm">warm-up €</span>
           </div>
-          {pool.topics.map((t) => (
-            <TopicRow key={t.name} name={t.name} bar={<Plain width={(t.eur / topMax) * 100} color="var(--accent)" />} num={t.account_pct.toFixed(1)} eur={t.eur.toFixed(2)} warm={t.warm_eur.toFixed(2)} />
+          {t.rows.map((r) => (
+            <TopicRow key={r.name} name={r.name} bar={r.models ? <ModelBar models={r.models} width={(r.eur / topMax) * 100} colors={colors} /> : <Plain width={(r.eur / topMax) * 100} color="var(--accent)" />} num={r.account_pct.toFixed(1)} eur={r.eur.toFixed(2)} warm={r.warm_eur.toFixed(2)} />
           ))}
           <div className="srow outside" id="outsideNier">
-            <span className="nm" title="This week's use of every engine family that no topic holds: terminal sessions, other tools, scripts">Outside Nier</span>
+            <span className="nm" title={`This week's ${familyLabel(f.name)} use that no topic holds: terminal sessions, other tools, scripts`}>
+              Outside Nier
+            </span>
             <span />
-            <span className="num" />
-            <span className="eur">{pool.outside_eur.toFixed(2)}</span>
+            <span className="num">{t.outside.pct.toFixed(1)}</span>
+            <span className="eur">{t.outside.eur.toFixed(2)}</span>
             <span className="wm" />
           </div>
           <div className="srow total">
             <span className="nm">Total</span>
             <span />
-            <span className="num" />
-            <span className="eur">{(nierEur + pool.outside_eur).toFixed(2)}</span>
-            <span className="eur wm">{warmEur.toFixed(2)}</span>
+            <span className="num">{f.week_pct.toFixed(1)}</span>
+            <span className="eur">{f.week_eur.toFixed(2)}</span>
+            <span className="eur wm">{t.warm.toFixed(2)}</span>
           </div>
         </div>
-        <p className="note">From ccflare, the company pool. The week starts on Monday; the day table shows the last 7 days. % is a share of one account's weekly limit. Topic costs are ccflare's own figures for each topic's sessions, warm-ups included; the warm-up share is an estimate.</p>
+        <p className="note">From ccflare, the company pool, for the engine family of the tab. The week starts on Monday; the day table shows the last 7 days, each day split by topic. % is a share of one account's weekly limit. Topic costs are ccflare's own figures for each topic's sessions, warm-ups included; the warm-up share is an estimate. The model bars fill in once ccflare has answered for each model.</p>
       </div>
     </section>
   );

@@ -502,6 +502,9 @@ details.task p{margin:0 0 var(--space-1)}
 .srow.total .eur{color:var(--text)}
 .split{display:flex;height:8px;border-radius:999px;overflow:hidden}
 .split i{display:block;height:100%}
+.srow.dtopics{min-height:0;padding:0 0 var(--space-2);margin-top:-6px}
+.dtopics p{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:0 var(--space-3);margin:0;font-size:var(--text-s);color:var(--text-muted)}
+.dtopics .dout{opacity:.75}
 .note{font-size:var(--text-s);color:var(--text-muted);margin:var(--space-5) 0 0}
 details.ledger{margin-top:var(--space-5)}
 details.ledger summary{cursor:pointer;list-style:none;min-height:var(--tap);display:flex;align-items:center;font-weight:600}
@@ -636,6 +639,8 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
   .srow .eur{grid-area:eur}
   .srow .wm,.srow .eur.wm{grid-area:wm;text-align:right}
   .srow .mod{grid-area:bar}
+  .dtopics>span{display:none}
+  .dtopics p{grid-column:1/-1}
 }
 @media (prefers-reduced-motion: reduce){.spin{animation:none}}
 .swopen .swlast{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
