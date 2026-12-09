@@ -28,6 +28,7 @@ import {
   runScript,
   sendAnswers,
 } from "../store/actions";
+import { promptKey } from "../keyboard";
 import { scriptLabel } from "../logic/topics";
 import { blockersOf, currentTopicId } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
@@ -60,6 +61,7 @@ export function Prompt() {
   const viewScript = useStore((s) => s.viewScriptId);
   const itemNote = useStore((s) => s.itemNote);
   const inputRef = useRef<HTMLInputElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const n = items.length;
   const idx = Math.min(form.idx, n);
 
@@ -70,7 +72,12 @@ export function Prompt() {
   const wantsInput = idx < n && wantsFree(items[idx], form);
   useEffect(() => {
     if (wantsInput) inputRef.current?.focus();
-  }, [wantsInput, idx]);
+  }, [wantsInput, idx, form.msg]);
+
+  useEffect(() => {
+    const a = document.activeElement;
+    if (n && (!a || a === document.body || a.id === "msgbox")) boxRef.current?.focus({ preventScroll: true });
+  });
 
   if (!n) return null;
   const ready = readyAnswers(items, form);
@@ -79,7 +86,16 @@ export function Prompt() {
   const preview = previewOf(item, form);
 
   return (
-    <div className="prompt" id="prompt">
+    <div
+      className="prompt"
+      id="prompt"
+      ref={boxRef}
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (getState().modal !== null || document.querySelector('#ac, [role="menu"], [role="dialog"]')) return;
+        if (promptKey(e.nativeEvent) || e.key === "Escape") e.stopPropagation();
+      }}
+    >
       <div className="prh">
         <div className="ptabs" role="tablist">
           {items.map((t, i) => (
@@ -157,7 +173,7 @@ export function Prompt() {
                 <div className="opts" role={item.form?.multi ? "group" : "radiogroup"}>
                   {choicesOf(item).map((c, i) => {
                     const on = isPicked(item, form, i);
-                    const kb = form.answers[item.id]?.kb && cursorOf(form, item) === i;
+                    const kb = cursorOf(form, item) === i;
                     return (
                       <button
                         key={c.label}
@@ -188,16 +204,15 @@ export function Prompt() {
                   aria-label="Your answer"
                   value={form.answers[item.id]?.free ?? ""}
                   onChange={(e) => promptFree(item.id, e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
-                      e.preventDefault();
-                      promptGo(1);
-                    }
-                  }}
                 />
               )}
+              {form.msg && (
+                <div className="prmsg" role="status">
+                  {form.msg}
+                </div>
+              )}
               {chatOffered(item) && (
-                <button className="opt chat" data-act="chat" onClick={() => void promptChat(item)}>
+                <button className={`opt chat${cursorOf(form, item) === choicesOf(item).length ? " cur" : ""}`} data-act="chat" onClick={() => void promptChat(item)}>
                   <span className="optt">
                     <span className="optl">Chat about this</span>
                     <span className="optd">Skip the questions and talk about them in the chat</span>
@@ -211,12 +226,6 @@ export function Prompt() {
                   aria-label="Comment"
                   value={form.answers[item.id]?.free ?? ""}
                   onChange={(e) => promptFree(item.id, e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
-                      e.preventDefault();
-                      promptGo(1);
-                    }
-                  }}
                 />
               )}
             </>
@@ -227,7 +236,7 @@ export function Prompt() {
           {items.map((t, i) => {
             const a = t.kind === "script" ? (t.run ? "running" : "not run yet") : isAnswered(t, form) ? answerText(t, form) : "not answered";
             return (
-              <button key={t.id} className="rvr" onClick={() => promptTab(i)}>
+              <button key={t.id} className={`rvr${form.rcur === i ? " cur" : ""}`} onClick={() => promptTab(i)}>
                 <span className="rvq">{t.kind === "script" ? scriptLabel(t).name || t.text : t.text}</span>
                 <span className={`rva${a === "not answered" || a === "not run yet" ? " none" : ""}`}>{a}</span>
               </button>

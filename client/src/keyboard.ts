@@ -13,12 +13,16 @@ import {
   reopenClosedSlot,
   openTriage,
   promptCursor,
+  promptFreeConfirm,
+  promptLeaveField,
   promptPick,
   promptGo,
   promptConfirm,
+  promptReviewMove,
   promptSelect,
+  promptSubmit,
+  promptTab,
   runScript,
-  sendAnswers,
   setFind,
   setModal,
   toggleChat,
@@ -59,7 +63,7 @@ function jumpMessage(dir: -1 | 1) {
   th.dispatchEvent(new Event("scroll"));
 }
 
-function promptKey(e: KeyboardEvent): boolean {
+export function promptKey(e: KeyboardEvent): boolean {
   const s = getState();
   const topic = currentTopicId(s);
   const list = blockersOf(s, topic);
@@ -67,60 +71,38 @@ function promptKey(e: KeyboardEvent): boolean {
   const form = (topic !== null && s.forms[topic]) || initialForm();
   const k = e.key;
   const target = e.target as HTMLElement | null;
-  const onBtn = !!target && target.tagName === "BUTTON" && !!target.closest("#prompt");
-  if (k === "ArrowRight" || (k === "Tab" && !e.shiftKey)) {
+  const field = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
+  const take = (run: () => void) => {
     e.preventDefault();
-    promptGo(1);
+    run();
     return true;
-  }
-  if (k === "ArrowLeft" || (k === "Tab" && e.shiftKey)) {
-    e.preventDefault();
-    promptGo(-1);
-    return true;
-  }
+  };
+  if (k === "Enter" && (e.ctrlKey || e.metaKey)) return take(promptSubmit);
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (k === "Escape") return take(() => (field ? promptLeaveField(false) : denyPrompt()));
+  if (k === "Tab") return take(() => promptGo(e.shiftKey ? -1 : 1));
+  if (!field && (k === "ArrowRight" || k === "ArrowLeft")) return take(() => promptGo(k === "ArrowRight" ? 1 : -1));
   if (form.idx >= n) {
-    if (k === "Enter" && !onBtn) {
-      e.preventDefault();
-      void sendAnswers();
-      return true;
-    }
+    if (k === "ArrowDown" || k === "ArrowUp") return take(() => promptReviewMove(k === "ArrowDown" ? 1 : -1));
+    if (k === "Enter") return take(promptSubmit);
+    if (/^[1-9]$/.test(k) && Number(k) <= n) return take(() => promptTab(Number(k) - 1));
     return false;
   }
   const item = list[form.idx];
   if (item.kind === "script") {
-    if (k === "Enter" && !onBtn && !item.run) {
-      e.preventDefault();
-      void runScript(item);
-      return true;
-    }
+    const onBtn = !!target && target.tagName === "BUTTON";
+    if (k === "Enter" && !onBtn && !item.run) return take(() => void runScript(item));
     return false;
   }
-  if (k === "ArrowDown" || k === "ArrowUp") {
-    e.preventDefault();
-    promptCursor(k === "ArrowDown" ? 1 : -1);
-    return true;
+  if (field) {
+    if (k === "ArrowUp") return take(() => promptLeaveField(true));
+    if (k === "Enter") return take(() => (target?.classList.contains("pcom") ? promptGo(1) : promptFreeConfirm()));
+    return false;
   }
-  const typing = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
-  if (!typing && /^[1-9]$/.test(k) && !e.ctrlKey && !e.altKey && !e.metaKey) {
-    const i = Number(k) - 1;
-    if (i < choicesOf(item).length) {
-      e.preventDefault();
-      promptPick(i);
-      return true;
-    }
-  }
-  if (k === "Enter") {
-    if (onBtn) return false;
-    e.preventDefault();
-    promptConfirm();
-    return true;
-  }
-  if (k === " ") {
-    if (onBtn) return false;
-    e.preventDefault();
-    promptSelect(cursorOf(form, item));
-    return true;
-  }
+  if (k === "ArrowDown" || k === "ArrowUp") return take(() => promptCursor(k === "ArrowDown" ? 1 : -1));
+  if (/^[1-9]$/.test(k) && Number(k) <= choicesOf(item).length) return take(() => promptPick(Number(k) - 1));
+  if (k === "Enter") return take(promptConfirm);
+  if (k === " ") return take(() => promptSelect(cursorOf(form, item)));
   return false;
 }
 
@@ -210,7 +192,7 @@ function onKeyDown(e: KeyboardEvent) {
 
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && hasPrompt && !modalOpen) {
     e.preventDefault();
-    void sendAnswers();
+    promptSubmit();
     return;
   }
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && s.modal === "triage" && s.triage?.review) {
@@ -323,7 +305,7 @@ function onKeyDown(e: KeyboardEvent) {
     triKey(e);
     return;
   }
-  if (hasPrompt && !modalOpen && !isTypingTarget(target) && !e.altKey) {
+  if (hasPrompt && !modalOpen && !isTypingTarget(target) && !e.altKey && !target?.closest("#prompt")) {
     if (promptKey(e)) return;
   }
   if (!isTypingTarget(target) && railKey(e)) return;

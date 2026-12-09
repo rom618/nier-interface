@@ -13,13 +13,14 @@ export interface Answer {
   sel?: number;
   cur?: number;
   free?: string;
-  kb?: boolean;
   multi?: number[];
 }
 
 export interface FormState {
   idx: number;
   answers: Record<number, Answer>;
+  msg?: string;
+  rcur?: number;
 }
 
 export const initialForm = (): FormState => ({ idx: 0, answers: {} });
@@ -95,11 +96,11 @@ export function answerText(item: Item, form: FormState): string {
 }
 
 export function go(form: FormState, count: number, delta: number): FormState {
-  return { ...form, idx: Math.max(0, Math.min(count, form.idx + delta)) };
+  return { ...form, idx: Math.max(0, Math.min(count, form.idx + delta)), rcur: undefined };
 }
 
 export function goTo(form: FormState, count: number, idx: number): FormState {
-  return { ...form, idx: Math.max(0, Math.min(count, idx)) };
+  return { ...form, idx: Math.max(0, Math.min(count, idx)), rcur: undefined };
 }
 
 export function select(form: FormState, items: Item[], i: number): FormState {
@@ -163,13 +164,32 @@ export function setFree(form: FormState, itemId: number, text: string): FormStat
 export function moveCursor(form: FormState, items: Item[], dir: 1 | -1): FormState {
   const item = items[form.idx];
   if (!item || item.kind === "script") return form;
-  const len = choicesOf(item).length;
+  const len = choicesOf(item).length + (chatOffered(item) ? 1 : 0);
   if (!len) return form;
-  const a = form.answers[item.id] ?? {};
-  const cur = a.cur ?? a.sel ?? 0;
-  const next = (cur + (dir === 1 ? 1 : len - 1)) % len;
-  return { ...form, answers: { ...form.answers, [item.id]: { ...a, cur: next, kb: true } } };
+  return setCursor(form, item, (cursorOf(form, item) + (dir === 1 ? 1 : len - 1)) % len);
 }
+
+export function setCursor(form: FormState, item: Item, cur: number): FormState {
+  const a = form.answers[item.id] ?? {};
+  return { ...form, answers: { ...form.answers, [item.id]: { ...a, cur } } };
+}
+
+export function moveReview(form: FormState, count: number, dir: 1 | -1): FormState {
+  if (!count) return form;
+  const r = form.rcur === undefined ? (dir === 1 ? 0 : count - 1) : (form.rcur + (dir === 1 ? 1 : count - 1)) % count;
+  return { ...form, rcur: r };
+}
+
+export function firstGap(items: Item[], form: FormState): number | null {
+  const started = new Set(items.filter((i) => i.form && isAnswered(i, form)).map((i) => i.form!.parent));
+  const inStarted = items.findIndex((i) => i.form && started.has(i.form.parent) && !isAnswered(i, form));
+  if (inStarted >= 0) return inStarted;
+  if (readyAnswers(items, form).length || formSends(items, form).length) return null;
+  const any = items.findIndex((i) => i.kind !== "script" && !isAnswered(i, form));
+  return any >= 0 ? any : null;
+}
+
+export const sendsAlone = (item: Item): boolean => !!item.form && item.form.count === 1 && !item.form.multi;
 
 export function cursorOf(form: FormState, item: Item): number {
   const a = form.answers[item.id];
