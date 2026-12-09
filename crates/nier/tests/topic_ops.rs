@@ -24,8 +24,8 @@ async fn warm_topic(env: &common::Env) -> (i64, i64) {
 #[tokio::test]
 async fn effort_on_an_idle_worker_restarts_it_on_the_same_session() {
     let env = common::env().await;
-    let (topic, _) = warm_topic(&env).await;
-    let (s, v) = env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"effort": "high"}))).await;
+    let (_, thread) = warm_topic(&env).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"effort": "high"}))).await;
     assert_eq!((s.as_u16(), v["applies"].as_str(), v["effort"].as_str()), (200, Some("now"), Some("high")));
     wait_worker(&env, "nier-2").await;
     let spec = env.engine.spec("nier-2").unwrap();
@@ -33,27 +33,28 @@ async fn effort_on_an_idle_worker_restarts_it_on_the_same_session() {
     assert_eq!(spec.resume.unwrap().session, "session-nier-1");
     assert_eq!(spec.bootstrap, None);
     let (_, list) = env.call("GET", "/api/topics", None).await;
-    assert_eq!((list[0]["effort"].as_str(), list[0]["effort_effective"].as_str(), list[0]["model_effective"].as_str()), (Some("high"), Some("high"), Some("opus")));
-    let (_, v) = env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"effort": null}))).await;
+    let t = &list[0]["threads"][0];
+    assert_eq!((t["effort"].as_str(), t["effort_effective"].as_str(), t["model_effective"].as_str()), (Some("high"), Some("high"), Some("opus")));
+    let (_, v) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"effort": null}))).await;
     assert_eq!(v["effort"], json!(null));
     let (_, list) = env.call("GET", "/api/topics", None).await;
-    assert_eq!(list[0]["effort_effective"], "medium");
+    assert_eq!(list[0]["threads"][0]["effort_effective"], "medium");
 }
 
 #[tokio::test]
 async fn model_and_effort_values_are_checked_and_unknown_topics_are_404() {
     let env = common::env().await;
-    let (topic, _) = warm_topic(&env).await;
+    let (_, thread) = warm_topic(&env).await;
     for body in [json!({"effort": "ultra"}), json!({"model": "gpt-5"})] {
-        let (s, _) = env.call("POST", &format!("/api/topics/{topic}/model"), Some(body)).await;
+        let (s, _) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(body)).await;
         assert_eq!(s, 400);
     }
-    let (s, v) = env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({}))).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({}))).await;
     assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("next_start")));
     assert_eq!(env.engine.names(), vec!["nier-1".to_string()]);
-    let (s, _) = env.call("POST", "/api/topics/999/model", Some(json!({"effort": "low"}))).await;
+    let (s, _) = env.call("POST", "/api/threads/999/model", Some(json!({"effort": "low"}))).await;
     assert_eq!(s, 404);
-    let (s, v) = env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"model": "sonnet"}))).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "sonnet"}))).await;
     assert_eq!((s.as_u16(), v["model"].as_str()), (200, Some("sonnet")));
     wait_worker(&env, "nier-2").await;
     assert_eq!(env.engine.spec("nier-2").unwrap().model, "sonnet");
@@ -62,10 +63,10 @@ async fn model_and_effort_values_are_checked_and_unknown_topics_are_404() {
 #[tokio::test]
 async fn a_busy_worker_restarts_after_its_turn() {
     let env = common::env().await;
-    let (topic, thread) = warm_topic(&env).await;
+    let (_, thread) = warm_topic(&env).await;
     env.engine.push("nier-1", EngineEventKind::ToolCall { id: "t".into(), name: "Bash".into(), input: json!({}) });
     env.wait_events(thread, 3).await;
-    let (s, v) = env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"model": "haiku"}))).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "haiku"}))).await;
     assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("after_turn")));
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(env.engine.names(), vec!["nier-1".to_string()]);
@@ -190,13 +191,114 @@ async fn engines_list_their_capabilities() {
     assert_eq!(caps(1), ["session_id"]);
 }
 
+fn fake_models(dir: &std::path::Path, body: &str) -> Vec<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("concierge-models");
+    std::fs::write(&script, format!("#!/bin/sh\necho run >> {0}/runs\ncat <<'EOF'\n{body}\nEOF\n", dir.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    vec![script.display().to_string()]
+}
+
+const PI_LIST: &str = r#"[{"tool":"pi","models":[{"model":"astra","label":"GPT Astra (gpt-6.2-astra)","provider":"ccflare-codex","window":null},{"model":"gpt-6.2-astra","label":"gpt-6.2-astra","provider":"ccflare-codex","window":null}]}]"#;
+
+fn runs(dir: &std::path::Path) -> usize {
+    std::fs::read_to_string(dir.join("runs")).unwrap_or_default().lines().count()
+}
+
+#[tokio::test]
+async fn engines_list_labels_models_and_efforts() {
+    let dir = tempfile::tempdir().unwrap();
+    let command = fake_models(dir.path(), PI_LIST);
+    let env = common::env_with(|c| {
+        c.models_command = command;
+        c.pi_model = Some("ccflare-codex/astra".into());
+    })
+    .await;
+    let (_, v) = env.call("GET", "/api/engines", None).await;
+    let claude = &v[0];
+    assert_eq!((claude["label"].as_str(), claude["default_model"].as_str(), claude["default_effort"].as_str()), (Some("Claude Code"), Some("opus"), Some("medium")));
+    let ids: Vec<&str> = claude["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(ids[..4], ["opus", "sonnet", "haiku", "fable"]);
+    assert_eq!(claude["models"][0]["group"], "main");
+    assert_eq!(claude["models"][4]["group"], "older");
+    assert_eq!(claude["efforts"], json!(["low", "medium", "high", "xhigh", "max"]));
+    assert_eq!(claude["models_error"], json!(null));
+    let pi = &v[1];
+    assert_eq!((pi["label"].as_str(), pi["default_model"].as_str()), (Some("pi"), Some("ccflare-codex/astra")));
+    assert_eq!(runs(dir.path()), 0, "pi takes no model yet, so its list is not read");
+}
+
+#[tokio::test]
+async fn a_model_outside_the_engine_list_is_400() {
+    let dir = tempfile::tempdir().unwrap();
+    let command = fake_models(dir.path(), PI_LIST);
+    let env = common::env_with(|c| c.models_command = command).await;
+    let (_, thread) = warm_topic(&env).await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "gpt-5"}))).await;
+    assert_eq!(s, 400);
+    sqlx::query("UPDATE threads SET engine = 'pi' WHERE id = ?").bind(thread).execute(&env.state.pool).await.unwrap();
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "ccflare-codex/nope"}))).await;
+    assert_eq!(s, 400);
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "ccflare-codex/astra"}))).await;
+    assert_eq!(s, 409);
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"effort": "xhigh"}))).await;
+    assert_eq!(s, 409);
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"effort": "ultra"}))).await;
+    assert_eq!(s, 400);
+    assert_eq!(runs(dir.path()), 1, "the list is cached");
+}
+
+#[tokio::test]
+async fn a_failing_models_command_is_reported_and_refresh_reads_again() {
+    let env = common::env().await;
+    let (_, v) = env.call("GET", "/api/engines", None).await;
+    assert_eq!(v[0]["models_error"], json!(null));
+    let dir = tempfile::tempdir().unwrap();
+    let command = fake_models(dir.path(), "oops");
+    let env = common::env_with(|c| c.models_command = command).await;
+    let (_, thread) = warm_topic(&env).await;
+    sqlx::query("UPDATE threads SET engine = 'pi' WHERE id = ?").bind(thread).execute(&env.state.pool).await.unwrap();
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "x"}))).await;
+    assert_eq!(s, 500);
+    assert!(v["error"].as_str().unwrap_or_default().contains("not JSON"), "{v}");
+    env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "x"}))).await;
+    assert_eq!(runs(dir.path()), 1);
+    env.call("GET", "/api/engines?refresh=1", None).await;
+    env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "x"}))).await;
+    assert_eq!(runs(dir.path()), 1, "pi has no models capability yet, so refresh reads nothing");
+}
+
+#[tokio::test]
+async fn model_is_per_thread() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let topic = t["id"].as_i64().unwrap();
+    let first = t["threads"][0]["id"].as_i64().unwrap();
+    let second = nier::db::topics::insert_thread(&env.state.pool, topic, None, "other", 0, nier::db::now_ms()).await.unwrap().id;
+    let (s, v) = env.call("POST", &format!("/api/threads/{first}/model"), Some(json!({"model": "haiku"}))).await;
+    assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("next_start")));
+    for t in [first, second] {
+        env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    }
+    env.wait_events(first, 2).await;
+    env.wait_events(second, 2).await;
+    let mut models: Vec<String> = env.engine.names().iter().map(|n| env.engine.spec(n).unwrap().model).collect();
+    models.sort();
+    assert_eq!(models, ["haiku", "opus"]);
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    let by_id = |id: i64| list[0]["threads"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap().clone();
+    assert_eq!((by_id(first)["model_effective"].as_str(), by_id(second)["model_effective"].as_str(), by_id(second)["model"].as_str()), (Some("haiku"), Some("opus"), None));
+}
+
 fn notices(events: Vec<serde_json::Value>, text: &str) -> usize {
     events.iter().filter(|e| e["kind"] == "notice" && e["body"]["text"] == text).count()
 }
 
 #[tokio::test]
 async fn a_pi_thread_runs_in_auto_whatever_the_topic_mode() {
-    let env = common::env().await;
+    let dir = tempfile::tempdir().unwrap();
+    let command = fake_models(dir.path(), PI_LIST);
+    let env = common::env_with(|c| c.models_command = command).await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let thread = t["threads"][0]["id"].as_i64().unwrap();
     env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
@@ -214,12 +316,11 @@ async fn a_pi_thread_runs_in_auto_whatever_the_topic_mode() {
     let (_, list) = env.call("GET", "/api/topics", None).await;
     assert_eq!(list[0]["perm_mode"], "default");
     assert_eq!(env.engine.names(), vec!["nier-pi-1".to_string()], "a mode change does not restart a pi worker");
-    let id = t["id"].as_i64().unwrap();
-    let (s, v) = env.call("POST", &format!("/api/topics/{id}/model"), Some(json!({"model": "sonnet"}))).await;
-    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("no thread of this topic takes a model from Nier")));
-    let (s, v) = env.call("POST", &format!("/api/topics/{id}/model"), Some(json!({"effort": "high"}))).await;
-    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("no thread of this topic takes an effort from Nier")));
-    let (s, _) = env.call("POST", &format!("/api/topics/{id}/model"), Some(json!({"model": null, "effort": null}))).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "ccflare-codex/astra"}))).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi takes no model from Nier")));
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"effort": "high"}))).await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi takes no effort from Nier")));
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": null, "effort": null}))).await;
     assert_eq!(s, 200);
 }
 
@@ -273,8 +374,8 @@ async fn compact_is_refused_on_an_engine_without_it() {
 #[tokio::test]
 async fn snapshot_has_an_estimate_before_the_first_status() {
     let env = common::env().await;
-    let (topic, _) = warm_topic(&env).await;
-    env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"effort": "high", "model": "sonnet[1m]"}))).await;
+    let (_, thread) = warm_topic(&env).await;
+    env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"effort": "high", "model": "sonnet[1m]"}))).await;
     wait_worker(&env, "nier-2").await;
     let (s, snap) = env.call("GET", "/api/workers", None).await;
     assert_eq!(s, 200);
@@ -334,11 +435,11 @@ async fn meta_of_model(rx: &mut tokio::sync::broadcast::Receiver<nier::services:
 async fn the_estimate_uses_the_window_claude_code_gives_the_model() {
     let env = common::env().await;
     let mut rx = env.state.bus.subscribe();
-    let (topic, thread) = warm_topic(&env).await;
+    let (_, thread) = warm_topic(&env).await;
     env.engine.push("nier-1", EngineEventKind::Usage { model: "claude-haiku-5-5".into(), input: 2, cache_write: 100, cache_read: 119_898, output: 5, message_id: "m-h".into() });
     let meta = meta_of_model(&mut rx, thread, "claude-haiku").await;
     assert_eq!((meta.ctx_used, meta.ctx_size, meta.ctx_pct), (120_000, 1_000_000, 12.0));
-    env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"model": "opus[1m]"}))).await;
+    env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "opus[1m]"}))).await;
     wait_worker(&env, "nier-2").await;
     env.engine.push("nier-2", EngineEventKind::Usage { model: "claude-opus-4-6".into(), input: 0, cache_write: 0, cache_read: 300_000, output: 5, message_id: "m-o".into() });
     let meta = meta_of_model(&mut rx, thread, "claude-opus").await;
@@ -375,7 +476,7 @@ async fn allow_always_rules_reach_the_next_worker_settings() {
     allowed_always(&env, thread, "cargo test").await;
     let (_, v) = env.call("GET", &format!("/api/topics/{topic}/permissions"), None).await;
     assert_eq!(v["rules"].as_array().unwrap().len(), 1, "the same rule is stored once");
-    env.call("POST", &format!("/api/topics/{topic}/model"), Some(json!({"effort": "high"}))).await;
+    env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"effort": "high"}))).await;
     wait_worker(&env, "nier-2").await;
     assert_eq!(env.engine.spec("nier-2").unwrap().allow_rules, vec!["Bash(cargo test:*)".to_string()]);
 }

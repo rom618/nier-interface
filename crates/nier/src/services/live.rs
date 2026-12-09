@@ -79,11 +79,9 @@ pub async fn meta_of(state: &AppState, running: &crate::services::workers::Runni
         return m;
     }
     let (mut model, mut effort) = (state.config.default_model.clone(), state.config.default_effort.clone());
-    if let Ok(Some(thread)) = crate::db::topics::get_thread(&state.pool, running.thread_id).await
-        && let Ok(Some(topic)) = crate::db::topics::get_topic(&state.pool, thread.topic_id).await
-    {
-        model = topic.model.unwrap_or(model);
-        effort = topic.effort.unwrap_or(effort);
+    if let Ok(Some(thread)) = crate::db::topics::get_thread(&state.pool, running.thread_id).await {
+        model = crate::services::topic_ops::effective_model(state, &thread).unwrap_or_default();
+        effort = crate::services::topic_ops::effective_effort(state, &thread).unwrap_or_default();
     }
     let model = match last_model {
         Some(id) if model.contains("[1m]") && !id.contains("[1m]") => format!("{id}[1m]"),

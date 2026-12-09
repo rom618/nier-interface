@@ -60,7 +60,7 @@ pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceRes
         settings_dir: state.config.workers_dir.join(&name),
         name,
         cwd: PathBuf::from(&topic.folder),
-        model: topic.model.clone().unwrap_or_else(|| state.config.default_model.clone()),
+        model: crate::services::topic_ops::effective_model(state, &thread).unwrap_or_default(),
         effort: None,
         perm_mode: crate::services::topic_ops::worker_mode(state, &topic, &thread.engine).0.to_string(),
         env: Vec::new(),

@@ -3,14 +3,14 @@ import { useCaps, useCurrent } from "../store/selectors";
 import { metaShown } from "../logic/engines";
 import { useStore } from "../store/store";
 import { tok } from "../logic/format";
-import { EFFORTS, MODELS, OLDER_MODELS, cacheLine, chipView, modelLabel, modelMatches, pctLevel } from "../logic/meta";
+import { cacheLine, chipView, modelLabel, modelMatches, pctLevel } from "../logic/meta";
 import { Btn, Chip, Modal, useNow } from "./Primitives";
 
 export function MetaChip() {
   const cur = useCurrent();
   const meta = useStore((s) => (s.current === null ? undefined : s.meta[s.current]));
   const caps = useCaps();
-  const view = chipView(meta, cur?.topic.model_effective ?? cur?.topic.model, cur?.topic.effort_effective ?? cur?.topic.effort);
+  const view = chipView(meta, cur?.thread.model_effective ?? cur?.thread.model, cur?.thread.effort_effective ?? cur?.thread.effort);
   if (!cur || !view || !metaShown(caps)) return null;
   const level = view.pct === null ? "ok" : pctLevel(view.pct);
   return (
@@ -35,9 +35,15 @@ export function MetaMenu() {
   const note = useStore((s) => (s.current === null ? "" : (s.metaApplies[s.current] ?? "")));
   const now = useNow(1000);
   const caps = useCaps();
+  const engines = useStore((s) => s.engines);
   if (!cur) return null;
-  const topic = cur.topic;
-  const effort = topic.effort ?? topic.effort_effective ?? meta?.effort ?? "";
+  const thread = cur.thread;
+  const engine = engines[thread.engine];
+  const models = engine?.models ?? [];
+  const main = models.filter((m) => m.group === "main");
+  const older = models.filter((m) => m.group !== "main");
+  const label = (id: string) => models.find((m) => m.id === id)?.label ?? modelLabel(id);
+  const effort = thread.effort ?? thread.effort_effective ?? meta?.effort ?? "";
   const pct = meta ? Math.round(meta.ctx_pct) : 0;
   return (
     <Modal id="meta" className="sheet" onClose={() => setModal(null)}>
@@ -46,33 +52,42 @@ export function MetaMenu() {
           {caps.has("models") && (
           <>
           <h3>Model</h3>
+          {engine?.models_error && (
+            <div className="mnote" title={engine.models_error}>
+              Model list unavailable
+            </div>
+          )}
           <div className="mrad" role="radiogroup" aria-label="Model">
-            {[null, ...MODELS].map((m) => (
-              <Chip key={m ?? "default"} role="radio" aria-checked={modelMatches(topic.model, m)} pressed={modelMatches(topic.model, m)} data-model={m ?? "default"} onClick={() => void chooseModelEffort({ model: m })}>
-                {m === null ? `Default (${modelLabel(topic.model_effective && !topic.model ? topic.model_effective : "opus")})` : modelLabel(m)}
+            {[null, ...main].map((m) => (
+              <Chip key={m?.id ?? "default"} role="radio" aria-checked={modelMatches(thread.model, m?.id ?? null)} pressed={modelMatches(thread.model, m?.id ?? null)} data-model={m?.id ?? "default"} onClick={() => void chooseModelEffort({ model: m?.id ?? null })}>
+                {m === null ? (engine?.default_model ? `Default (${label(engine.default_model)})` : "Default") : m.label}
               </Chip>
             ))}
           </div>
-          <h3>Older models</h3>
-          <div className="mrad" role="radiogroup" aria-label="Older models">
-            {OLDER_MODELS.map((m) => (
-              <Chip key={m} role="radio" aria-checked={modelMatches(topic.model, m)} pressed={modelMatches(topic.model, m)} data-model={m} onClick={() => void chooseModelEffort({ model: m })}>
-                {modelLabel(m)}
-              </Chip>
-            ))}
-            {topic.model && !MODELS.includes(topic.model) && !OLDER_MODELS.includes(topic.model) && (
-              <Chip role="radio" aria-checked pressed data-model={topic.model}>
-                {modelLabel(topic.model)}
-              </Chip>
-            )}
-          </div>
+          {(older.length > 0 || (thread.model && !models.some((m) => m.id === thread.model))) && (
+            <>
+              <h3>Older models</h3>
+              <div className="mrad" role="radiogroup" aria-label="Older models">
+                {older.map((m) => (
+                  <Chip key={m.id} role="radio" aria-checked={modelMatches(thread.model, m.id)} pressed={modelMatches(thread.model, m.id)} data-model={m.id} onClick={() => void chooseModelEffort({ model: m.id })}>
+                    {m.label}
+                  </Chip>
+                ))}
+                {thread.model && !models.some((m) => m.id === thread.model) && (
+                  <Chip role="radio" aria-checked pressed data-model={thread.model}>
+                    {modelLabel(thread.model)}
+                  </Chip>
+                )}
+              </div>
+            </>
+          )}
           </>
           )}
           {caps.has("effort") && (
           <>
           <h3>Effort</h3>
           <div className="seg" role="radiogroup" aria-label="Effort">
-            {EFFORTS.map((x) => (
+            {(engine?.efforts ?? []).map((x) => (
               <button key={x} type="button" role="radio" aria-checked={effort === x} aria-pressed={effort === x} data-effort={x} onClick={() => void chooseModelEffort({ effort: x })}>
                 {x}
               </button>

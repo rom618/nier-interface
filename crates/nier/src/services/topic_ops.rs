@@ -1,7 +1,7 @@
 use crate::AppState;
 use crate::db::{now_ms, topics as q};
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::workers;
+use crate::services::{models, workers};
 use std::path::Path;
 
 pub const MODES: &[&str] = &["default", "accept edits", "plan", "auto"];
@@ -79,6 +79,8 @@ pub async fn archive_thread(state: &AppState, thread_id: i64, archived: bool, ac
 }
 
 pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+pub const PI_EFFORTS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+pub const CODEX_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
 pub const MODEL_ALIASES: &[&str] = &["opus", "sonnet", "haiku", "fable"];
 
 #[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
@@ -96,42 +98,60 @@ pub fn valid_model(model: &str) -> bool {
     base.strip_prefix("claude-").is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
 }
 
-pub async fn set_model_effort(state: &AppState, topic_id: i64, model: Option<Option<String>>, effort: Option<Option<String>>) -> ServiceResult<ModelOut> {
-    if let Some(Some(m)) = &model
-        && !valid_model(m)
-    {
-        return Err(ServiceError::BadRequest(format!("model must be one of {} (optionally with [1m]) or a full id like claude-opus-4-7", MODEL_ALIASES.join(", "))));
+pub fn efforts_of(engine: &str) -> &'static [&'static str] {
+    match engine {
+        "claude-code" => EFFORTS,
+        "pi" => PI_EFFORTS,
+        "codex" => CODEX_EFFORTS,
+        _ => &[],
+    }
+}
+
+pub fn effective_model(state: &AppState, thread: &q::ThreadRow) -> Option<String> {
+    thread.model.clone().or_else(|| match thread.engine.as_str() {
+        "claude-code" => Some(state.config.default_model.clone()),
+        "pi" => state.config.pi_model.clone(),
+        "codex" => state.config.codex_model.clone(),
+        _ => None,
+    })
+}
+
+pub fn effective_effort(state: &AppState, thread: &q::ThreadRow) -> Option<String> {
+    thread.effort.clone().or_else(|| Some(state.config.default_effort.clone()).filter(|e| thread.engine == "claude-code" && !e.is_empty()))
+}
+
+pub async fn set_model_effort(state: &AppState, thread_id: i64, model: Option<Option<String>>, effort: Option<Option<String>>) -> ServiceResult<ModelOut> {
+    let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    if let Some(Some(m)) = &model {
+        if thread.engine == "claude-code" {
+            if !valid_model(m) {
+                return Err(ServiceError::BadRequest(format!("model must be one of {} (optionally with [1m]) or a full id like claude-opus-4-7", MODEL_ALIASES.join(", "))));
+            }
+        } else if !models::list(state, &thread.engine, false).await.map_err(ServiceError::Internal)?.iter().any(|c| &c.id == m) {
+            return Err(ServiceError::BadRequest(format!("model {m} is not in the {} model list", engine_label(&thread.engine))));
+        }
     }
     if let Some(Some(e)) = &effort
-        && !EFFORTS.contains(&e.as_str())
+        && !efforts_of(&thread.engine).contains(&e.as_str())
     {
-        return Err(ServiceError::BadRequest(format!("effort must be one of {}", EFFORTS.join(", "))));
+        return Err(ServiceError::BadRequest(format!("effort must be one of {}", efforts_of(&thread.engine).join(", "))));
     }
-    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
-    let threads = q::threads_of_topic(&state.pool, topic_id).await?;
-    if matches!(model, Some(Some(_))) && !threads.iter().any(|t| state.engine.has(&t.engine, "models")) {
-        return Err(ServiceError::Conflict("no thread of this topic takes a model from Nier".into()));
+    if matches!(model, Some(Some(_))) && !state.engine.has(&thread.engine, "models") {
+        return Err(ServiceError::Conflict(format!("{} takes no model from Nier", engine_label(&thread.engine))));
     }
-    if matches!(effort, Some(Some(_))) && !threads.iter().any(|t| state.engine.has(&t.engine, "effort")) {
-        return Err(ServiceError::Conflict("no thread of this topic takes an effort from Nier".into()));
+    if matches!(effort, Some(Some(_))) && !state.engine.has(&thread.engine, "effort") {
+        return Err(ServiceError::Conflict(format!("{} takes no effort from Nier", engine_label(&thread.engine))));
     }
-    let new_model = model.unwrap_or_else(|| topic.model.clone());
-    let new_effort = effort.unwrap_or_else(|| topic.effort.clone());
-    let changed = new_model != topic.model || new_effort != topic.effort;
-    if new_model != topic.model {
-        q::set_model_value(&state.pool, topic_id, new_model.as_deref(), now_ms()).await?;
-    }
-    if new_effort != topic.effort {
-        q::set_effort(&state.pool, topic_id, new_effort.as_deref(), now_ms()).await?;
-    }
+    let new_model = model.unwrap_or_else(|| thread.model.clone());
+    let new_effort = effort.unwrap_or_else(|| thread.effort.clone());
     let mut applies = "next_start";
-    if changed {
-        for t in threads.iter().filter(|t| state.engine.has(&t.engine, "models") || state.engine.has(&t.engine, "effort")) {
-            match workers::restart_resume(state, t.id).await? {
-                workers::Restart::AfterTurn => applies = "after_turn",
-                workers::Restart::Now if applies != "after_turn" => applies = "now",
-                _ => {}
-            }
+    if new_model != thread.model || new_effort != thread.effort {
+        q::set_thread_model(&state.pool, thread_id, new_model.as_deref()).await?;
+        q::set_thread_effort(&state.pool, thread_id, new_effort.as_deref()).await?;
+        match workers::restart_resume(state, thread_id).await? {
+            workers::Restart::AfterTurn => applies = "after_turn",
+            workers::Restart::Now => applies = "now",
+            workers::Restart::NoWorker => {}
         }
     }
     Ok(ModelOut { model: new_model, effort: new_effort, applies: applies.into() })
@@ -192,11 +212,36 @@ pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> Servi
 #[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
 pub struct EngineView {
     pub name: String,
+    pub label: String,
     pub capabilities: Vec<String>,
+    pub models: Vec<models::ModelChoice>,
+    pub efforts: Vec<String>,
+    pub default_model: Option<String>,
+    pub default_effort: Option<String>,
+    pub models_error: Option<String>,
 }
 
-pub fn engines(state: &AppState) -> Vec<EngineView> {
-    ENGINES.iter().map(|name| EngineView { name: name.to_string(), capabilities: state.engine.capabilities(name).iter().map(|c| c.to_string()).collect() }).collect()
+pub async fn engines(state: &AppState, refresh: bool) -> Vec<EngineView> {
+    let mut out = Vec::new();
+    for name in ENGINES {
+        let (models, models_error) = if state.engine.has(name, "models") {
+            match models::list(state, name, refresh).await {
+                Ok(list) => (list, None),
+                Err(e) => (Vec::new(), Some(e)),
+            }
+        } else {
+            (Vec::new(), None)
+        };
+        let efforts = if state.engine.has(name, "effort") { efforts_of(name).iter().map(|e| e.to_string()).collect() } else { Vec::new() };
+        let (default_model, default_effort) = match *name {
+            "claude-code" => (Some(state.config.default_model.clone()), Some(state.config.default_effort.clone()).filter(|e| !e.is_empty())),
+            "pi" => (state.config.pi_model.clone(), None),
+            "codex" => (state.config.codex_model.clone(), None),
+            _ => (None, None),
+        };
+        out.push(EngineView { name: name.to_string(), label: engine_label(name).into(), capabilities: state.engine.capabilities(name).iter().map(|c| c.to_string()).collect(), models, efforts, default_model, default_effort, models_error });
+    }
+    out
 }
 
 fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {

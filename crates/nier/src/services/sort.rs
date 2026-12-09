@@ -161,7 +161,7 @@ pub async fn propose_for(state: &AppState, only: Option<&std::collections::HashS
     }
     let name = format!("sort-{}", now_ms());
     let view = crate::services::topics::create(state, &name, TopicKind::Task, None).await?;
-    topics_q::set_model(&state.pool, view.topic.id, &state.config.sort_model).await?;
+    topics_q::set_thread_model(&state.pool, view.threads[0].thread.id, Some(&state.config.sort_model)).await?;
     let scratch = crate::services::topic_files::scratch_dir(&state.config, view.topic.id);
     let count = build_inputs(state, &scratch, view.topic.id, only).await?;
     let run_id = q::insert_run(&state.pool, Some(view.topic.id), count as i64, kind, now_ms()).await?;

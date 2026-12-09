@@ -155,8 +155,6 @@ mod tests {
             perm_mode: "auto".into(),
             created: 0,
             updated: 0,
-            model: None,
-            effort: None,
             goal: goal.map(String::from),
             notes: None,
             doc_page: None,
@@ -165,7 +163,7 @@ mod tests {
     }
 
     fn thread(id: i64, topic_id: i64, title: &str) -> tq::ThreadRow {
-        tq::ThreadRow { id, topic_id, parent_thread_id: None, title: title.into(), state: "active".into(), depth: 0, created: 0, archived: false, engine: ENGINE.into() }
+        tq::ThreadRow { id, topic_id, parent_thread_id: None, title: title.into(), state: "active".into(), depth: 0, created: 0, archived: false, engine: ENGINE.into(), model: None, effort: None }
     }
 
     fn sample() -> Vec<Place> {

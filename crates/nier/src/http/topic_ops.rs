@@ -103,14 +103,19 @@ pub async fn engine(State(state): State<AppState>, Path(id): Path<i64>, Json(bod
     Ok(Json(topic_ops::set_engine(&state, id, &body.engine).await?))
 }
 
-#[utoipa::path(post, path = "/api/topics/{id}/model", params(("id" = i64, Path)), request_body = ModelIn, responses((status = 200, body = ModelOut, description = "an absent field stays, null returns to the default; applies is now, after_turn or next_start"), (status = 400, description = "invalid model or effort"), (status = 404), (status = 409, description = "no thread of the topic takes a model or an effort from Nier")))]
+#[utoipa::path(post, path = "/api/threads/{id}/model", params(("id" = i64, Path)), request_body = ModelIn, responses((status = 200, body = ModelOut, description = "an absent field stays, null returns to the default of the thread's engine; applies is now, after_turn or next_start"), (status = 400, description = "model or effort outside the lists of the thread's engine"), (status = 404), (status = 409, description = "the thread's engine takes no model or effort from Nier"), (status = 500, description = "the model list could not be read")))]
 pub async fn model(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<ModelIn>) -> ServiceResult<Json<ModelOut>> {
     Ok(Json(topic_ops::set_model_effort(&state, id, body.model, body.effort).await?))
 }
 
-#[utoipa::path(get, path = "/api/engines", responses((status = 200, body = Vec<EngineView>, description = "each engine with what it can do (resume, fork, compact, background, tasks, forms, statusline, permission_hold, permission_modes, warming, models, effort, session_id, tool_search)")))]
-pub async fn engines(State(state): State<AppState>) -> Json<Vec<EngineView>> {
-    Json(topic_ops::engines(&state))
+#[derive(Deserialize, IntoParams)]
+pub struct EnginesQuery {
+    pub refresh: Option<bool>,
+}
+
+#[utoipa::path(get, path = "/api/engines", params(EnginesQuery), responses((status = 200, body = Vec<EngineView>, description = "each engine with its label, what it can do (resume, fork, compact, background, tasks, forms, statusline, permission_hold, permission_modes, warming, models, effort, session_id, tool_search), its models (from concierge models, cached until refresh=true), efforts and defaults; models_error says why a list is empty")))]
+pub async fn engines(State(state): State<AppState>, Query(q): Query<EnginesQuery>) -> Json<Vec<EngineView>> {
+    Json(topic_ops::engines(&state, q.refresh.unwrap_or(false)).await)
 }
 
 #[utoipa::path(get, path = "/api/topics/{id}/files", params(("id" = i64, Path), FilesQuery), responses((status = 200, body = Vec<String>), (status = 404)))]

@@ -6,13 +6,13 @@ export type Caps = ReadonlySet<string>;
 
 export const NO_CAPS: Caps = new Set();
 
-export function enginesMap(list: EngineView[]): Record<string, string[]> {
-  return Object.fromEntries(list.map((e) => [e.name, e.capabilities]));
+export function enginesMap(list: EngineView[]): Record<string, EngineView> {
+  return Object.fromEntries(list.map((e) => [e.name, e]));
 }
 
-export function capsOf(engines: Record<string, string[]>, engine: string | undefined): Caps {
-  const list = engine === undefined ? undefined : engines[engine];
-  return list ? new Set(list) : NO_CAPS;
+export function capsOf(engines: Record<string, EngineView>, engine: string | undefined): Caps {
+  const view = engine === undefined ? undefined : engines[engine];
+  return view ? new Set(view.capabilities) : NO_CAPS;
 }
 
 const COMMAND_CAPS: Record<string, string[]> = {

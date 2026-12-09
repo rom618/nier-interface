@@ -1,14 +1,22 @@
 import { describe, expect, it } from "vitest";
-import type { CommandView } from "../api/types";
+import type { CommandView, EngineView } from "../api/types";
 import { adaptEvent } from "../api/adapt";
 import { allowedCommands, canResume, capsOf, commandAllowed, enginesMap, lastSwapKey, metaShown, resumeLabel, swapLine } from "./engines";
 import { groupEvents } from "./events";
 
 const CLAUDE = ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"];
-const engines = enginesMap([{ name: "claude-code", capabilities: CLAUDE }, { name: "pi", capabilities: ["session_id"] }]);
+const view = (name: string, capabilities: string[]): EngineView => ({ name, label: name, capabilities, models: [], efforts: [], default_model: null, default_effort: null, models_error: null });
+const engines = enginesMap([view("claude-code", CLAUDE), view("pi", ["session_id"])]);
 const cmd = (name: string): CommandView => ({ name, desc: "", kind: "nier", client: true });
 
 describe("engine capabilities", () => {
+  it("UC-model-5: the whole engine view is kept, so the menu reads the models and efforts of the thread's engine", () => {
+    const list = enginesMap([{ ...view("pi", ["session_id", "models", "effort"]), models: [{ id: "ccflare-codex/astra", label: "GPT Astra", group: "main", provider: "ccflare-codex" }], efforts: ["low", "high"] }]);
+    expect(list.pi.models[0].provider).toBe("ccflare-codex");
+    expect(list.pi.efforts).toEqual(["low", "high"]);
+    expect(capsOf(list, "pi").has("models")).toBe(true);
+  });
+
   it("come from GET /api/engines; an unknown engine has none", () => {
     expect(capsOf(engines, "claude-code").has("tasks")).toBe(true);
     expect(capsOf(engines, "pi").has("tasks")).toBe(false);

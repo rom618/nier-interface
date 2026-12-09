@@ -214,8 +214,8 @@ export const interruptThread = (thread: number) => request<void>("POST", `/api/t
 export const rewindThread = (thread: number, event_id: number, dry_run: boolean) =>
   request<RewindOut>("POST", `/api/threads/${thread}/rewind`, { event_id, dry_run });
 
-export const setModelEffort = (topic: number, body: { model?: string | null; effort?: string | null }) =>
-  request<ModelOut>("POST", `/api/topics/${topic}/model`, body);
+export const setModelEffort = (thread: number, body: { model?: string | null; effort?: string | null }) =>
+  request<ModelOut>("POST", `/api/threads/${thread}/model`, body);
 
 export const getTasks = (thread: number) => request<TaskLine[]>("GET", `/api/threads/${thread}/tasks`);
 
@@ -227,7 +227,7 @@ export const removePermRule = (topic: number, rule: number) =>
 export const askSide = (thread: number, question: string) =>
   request<{ answer: string }>("POST", `/api/threads/${thread}/btw`, { question });
 
-export const getEngines = () => request<EngineView[]>("GET", "/api/engines");
+export const getEngines = (refresh?: boolean) => request<EngineView[]>("GET", refresh ? "/api/engines?refresh=true" : "/api/engines");
 
 export const resumeFull = (thread: number) => request<{ ok: boolean }>("POST", `/api/threads/${thread}/resume-full`);
 

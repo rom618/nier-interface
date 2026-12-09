@@ -833,9 +833,9 @@ export async function chooseModelEffort(patch: { model?: string | null; effort?:
   const topic = cur.topic.id;
   const thread = cur.thread.id;
   try {
-    const out = await api.setModelEffort(topic, patch);
+    const out = await api.setModelEffort(thread, patch);
     set((s) => ({
-      topics: s.topics.map((t) => (t.id === topic ? { ...t, model: out.model, effort: out.effort, model_effective: out.model ?? t.model_effective, effort_effective: out.effort ?? t.effort_effective } : t)),
+      topics: s.topics.map((t) => (t.id === topic ? { ...t, threads: t.threads.map((x) => (x.id === thread ? { ...x, model: out.model, effort: out.effort, model_effective: out.model ?? x.model_effective, effort_effective: out.effort ?? x.effort_effective } : x)) } : t)),
       metaApplies: { ...s.metaApplies, [thread]: appliesNote(out.applies) },
     }));
   } catch (e) {

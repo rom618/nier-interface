@@ -383,8 +383,8 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
     let spec = WorkerSpec {
         name: name.clone(),
         cwd: folder,
-        model: topic.model.clone().unwrap_or_else(|| state.config.default_model.clone()),
-        effort: topic.effort.clone().or_else(|| Some(state.config.default_effort.clone())).filter(|e| !e.is_empty()),
+        model: crate::services::topic_ops::effective_model(state, thread).unwrap_or_default(),
+        effort: crate::services::topic_ops::effective_effort(state, thread),
         perm_mode: perm_mode.to_string(),
         env: vec![("NIER_WORKER_TOKEN".into(), token), ("NIER_AGENT_KEY".into(), agent_key)],
         settings_dir: state.config.workers_dir.join(worker_id.to_string()),

@@ -630,8 +630,6 @@ mod tests {
             perm_mode: "default".into(),
             created: 0,
             updated: 0,
-            model: None,
-            effort: None,
             goal: None,
             notes: None,
             doc_page: None,

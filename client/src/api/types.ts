@@ -25,6 +25,10 @@ export interface ThreadRow {
   archived?: boolean;
   last_activity?: Ms | null;
   engine: string;
+  model?: string | null;
+  effort?: string | null;
+  model_effective?: string | null;
+  effort_effective?: string | null;
 }
 
 export interface MovedTo {
@@ -39,10 +43,6 @@ export interface TopicView {
   state: string;
   folder: string;
   perm_mode: string;
-  model?: string | null;
-  effort?: string | null;
-  model_effective?: string | null;
-  effort_effective?: string | null;
   moved_to?: MovedTo | null;
   created: Ms;
   last_line?: string | null;
@@ -70,6 +70,10 @@ export interface Thread {
   archived: boolean;
   last_activity: Ms;
   engine: string;
+  model?: string | null;
+  effort?: string | null;
+  model_effective?: string | null;
+  effort_effective?: string | null;
 }
 
 export interface Topic {
@@ -79,10 +83,6 @@ export interface Topic {
   state: TopicState;
   folder: string;
   perm_mode: PermMode;
-  model?: string | null;
-  effort?: string | null;
-  model_effective?: string | null;
-  effort_effective?: string | null;
   goal: string;
   doc_page: string;
   notes: string;
@@ -196,9 +196,22 @@ export interface MarkerBody {
   engine?: string | null;
 }
 
+export interface ModelChoice {
+  id: string;
+  label: string;
+  group: string;
+  provider: string | null;
+}
+
 export interface EngineView {
   name: string;
+  label: string;
   capabilities: string[];
+  models: ModelChoice[];
+  efforts: string[];
+  default_model: string | null;
+  default_effort: string | null;
+  models_error: string | null;
 }
 export interface ResultsBody {
   text: string;

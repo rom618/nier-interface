@@ -53,6 +53,8 @@ interface FThread {
   depth: number;
   archived?: boolean;
   engine: string;
+  model?: string | null;
+  effort?: string | null;
 }
 
 interface FTopic {
@@ -61,8 +63,6 @@ interface FTopic {
   kind: string;
   state: string;
   perm_mode: string;
-  model?: string | null;
-  effort?: string | null;
   goal: string;
   doc_page: string;
   notes: string;
@@ -200,10 +200,6 @@ const topicView = (t: FTopic): TopicView => {
   state: t.state,
   folder: `~/.local/share/nier/topics/${t.id}`,
   perm_mode: t.perm_mode,
-  model: t.model ?? null,
-  effort: t.effort ?? null,
-  model_effective: t.model ?? "opus",
-  effort_effective: t.effort ?? "medium",
   created: 0,
   updated: t.last_activity,
   goal: t.goal,
@@ -215,7 +211,7 @@ const topicView = (t: FTopic): TopicView => {
   started: t.started,
   last_activity: t.last_activity,
   last_line: t.threads.length ? t.threads[0].last_line : "",
-  threads: t.threads.map((x): ThreadRow => ({ id: x.id, topic_id: x.topic_id, parent_thread_id: x.parent, title: x.title, state: x.state, depth: x.depth, created: 0, archived: !!x.archived, last_activity: lastActivity(x.id), engine: x.engine })),
+  threads: t.threads.map((x): ThreadRow => ({ id: x.id, topic_id: x.topic_id, parent_thread_id: x.parent, title: x.title, state: x.state, depth: x.depth, created: 0, archived: !!x.archived, last_activity: lastActivity(x.id), engine: x.engine, model: x.model ?? null, effort: x.effort ?? null, model_effective: x.model ?? "opus", effort_effective: x.effort ?? "medium" })),
   };
 };
 
@@ -732,12 +728,12 @@ function tasksAt(e: number): Db["tasks"] {
 
 function metaFor(threadId: number): WorkerMeta {
   const f = findThread(threadId);
-  const model = f?.topic.model ?? "opus";
+  const model = f?.thread.model ?? "opus";
   const used = 68000;
   const base: WorkerMeta = {
     model_id: `claude-${model}-4-7`,
     model_name: model,
-    effort: f?.topic.effort ?? "medium",
+    effort: f?.thread.effort ?? "medium",
     ctx_used: used,
     ctx_size: 200000,
     ctx_pct: 34,
@@ -1244,7 +1240,18 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (path === "/api/engines" && m === "GET") {
     const claude = ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"];
-    return json(res, 200, [{ name: "claude-code", capabilities: claude }, { name: "pi", capabilities: ["session_id"] }]);
+    const choice = (id: string, label: string, group: string) => ({ id, label, group, provider: null });
+    const models = [
+      choice("opus", "Opus 5.5", "main"),
+      choice("sonnet", "Sonnet 5.5", "main"),
+      choice("haiku", "Haiku 5.5", "main"),
+      choice("fable", "Fable 5.2", "main"),
+      ...[["claude-opus-5", "Opus 5"], ["claude-opus-4-8", "Opus 4.8"], ["claude-sonnet-5", "Sonnet 5"], ["claude-sonnet-4-6", "Sonnet 4.6"], ["claude-haiku-4-5", "Haiku 4.5"], ["claude-fable-5-1", "Fable 5.1"]].map(([id, label]) => choice(id, label, "older")),
+    ];
+    return json(res, 200, [
+      { name: "claude-code", label: "Claude Code", capabilities: claude, models, efforts: ["low", "medium", "high", "xhigh", "max"], default_model: "opus", default_effort: "medium", models_error: null },
+      { name: "pi", label: "pi", capabilities: ["session_id"], models: [], efforts: [], default_model: null, default_effort: null, models_error: null },
+    ]);
   }
   if (path === "/api/health" && m === "GET") return json(res, 200, { ok: true, workers: 1, db: true, build: "fake", api: 1 });
   if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics.map(topicView));
@@ -1257,9 +1264,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     for (const [id, w] of Object.entries(db.workers)) out[Number(id)] = { ...w, meta: metaFor(Number(id)), hold: hooks.hold };
     return json(res, 200, out);
   }
-  if ((r = /^\/api\/topics\/(\d+)\/model$/.exec(path)) && m === "POST") {
-    const t = db.topics.find((x) => x.id === Number(r![1]));
-    if (!t) return json(res, 404, { error: "no such topic" });
+  if ((r = /^\/api\/threads\/(\d+)\/model$/.exec(path)) && m === "POST") {
+    const found = findThread(Number(r[1]));
+    if (!found) return json(res, 404, { error: "no such thread" });
+    const t = found.thread;
     const b = await body(req);
     const efforts = ["low", "medium", "high", "xhigh", "max"];
     const models = ["opus", "sonnet", "haiku", "fable"];
@@ -1268,12 +1276,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if ("model" in b) t.model = (b.model as string | null) ?? null;
     if ("effort" in b) t.effort = (b.effort as string | null) ?? null;
     let applies = "now";
-    for (const th of t.threads) {
-      if (!db.workers[th.id]) continue;
-      if (th.id === WORKING_THREAD && db.turn.running) {
+    if (db.workers[t.id]) {
+      if (t.id === WORKING_THREAD && db.turn.running) {
         applies = "after_turn";
-        db.metaPending.push(th.id);
-      } else emitMeta(th.id);
+        db.metaPending.push(t.id);
+      } else emitMeta(t.id);
     }
     return json(res, 200, { model: t.model ?? null, effort: t.effort ?? null, applies });
   }

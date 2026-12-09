@@ -1,11 +1,6 @@
 import type { Ms, WorkerMeta } from "../api/types";
 
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-export const MODELS = ["opus", "sonnet", "haiku", "fable"];
-
 const LATEST: Record<string, string> = { opus: "5.5", sonnet: "5.5", haiku: "5.5", fable: "5.2" };
-
-export const OLDER_MODELS = ["claude-opus-5", "claude-opus-4-8", "claude-sonnet-5", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-fable-5-1"];
 
 export function modelLabel(id: string | null | undefined): string {
   if (!id) return "";

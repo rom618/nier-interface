@@ -956,9 +956,17 @@ paths:
       tags:
       - http::topic_ops
       operationId: engines
+      parameters:
+      - name: refresh
+        in: path
+        required: true
+        schema:
+          type:
+          - boolean
+          - 'null'
       responses:
         '200':
-          description: each engine with what it can do (resume, fork, compact, background, tasks, forms, statusline, permission_hold, permission_modes, warming, models, effort, session_id, tool_search)
+          description: each engine with its label, what it can do (resume, fork, compact, background, tasks, forms, statusline, permission_hold, permission_modes, warming, models, effort, session_id, tool_search), its models (from concierge models, cached until refresh=true), efforts and defaults; models_error says why a list is empty
           content:
             application/json:
               schema:
@@ -2087,6 +2095,38 @@ paths:
         '404': {}
         '409':
           description: worker busy
+  /api/threads/{id}/model:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: model
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelIn'
+        required: true
+      responses:
+        '200':
+          description: an absent field stays, null returns to the default of the thread's engine; applies is now, after_turn or next_start
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelOut'
+        '400':
+          description: model or effort outside the lists of the thread's engine
+        '404': {}
+        '409':
+          description: the thread's engine takes no model or effort from Nier
+        '500':
+          description: the model list could not be read
   /api/threads/{id}/move:
     post:
       tags:
@@ -2659,36 +2699,6 @@ paths:
         '404': {}
         '409':
           description: La Poste is off, unreachable or refused it
-  /api/topics/{id}/model:
-    post:
-      tags:
-      - http::topic_ops
-      operationId: model
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ModelIn'
-        required: true
-      responses:
-        '200':
-          description: an absent field stays, null returns to the default; applies is now, after_turn or next_start
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ModelOut'
-        '400':
-          description: invalid model or effort
-        '404': {}
-        '409':
-          description: no thread of the topic takes a model or an effort from Nier
   /api/topics/{id}/outbox:
     get:
       tags:
@@ -3753,12 +3763,37 @@ components:
       type: object
       required:
       - name
+      - label
       - capabilities
+      - models
+      - efforts
       properties:
         capabilities:
           type: array
           items:
             type: string
+        default_effort:
+          type:
+          - string
+          - 'null'
+        default_model:
+          type:
+          - string
+          - 'null'
+        efforts:
+          type: array
+          items:
+            type: string
+        label:
+          type: string
+        models:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelChoice'
+        models_error:
+          type:
+          - string
+          - 'null'
         name:
           type: string
     EventView:
@@ -4432,6 +4467,23 @@ components:
       properties:
         mode:
           type: string
+    ModelChoice:
+      type: object
+      required:
+      - id
+      - label
+      - group
+      properties:
+        group:
+          type: string
+        id:
+          type: string
+        label:
+          type: string
+        provider:
+          type:
+          - string
+          - 'null'
     ModelIn:
       type: object
       properties:
@@ -5978,11 +6030,19 @@ components:
         depth:
           type: integer
           format: int64
+        effort:
+          type:
+          - string
+          - 'null'
         engine:
           type: string
         id:
           type: integer
           format: int64
+        model:
+          type:
+          - string
+          - 'null'
         parent_thread_id:
           type:
           - integer
@@ -6002,6 +6062,10 @@ components:
         required:
         - live
         properties:
+          effort_effective:
+            type:
+            - string
+            - 'null'
           last_activity:
             type:
             - integer
@@ -6009,6 +6073,10 @@ components:
             format: int64
           live:
             type: string
+          model_effective:
+            type:
+            - string
+            - 'null'
     TodoImportIn:
       type: object
       properties:
@@ -6070,10 +6138,6 @@ components:
           type:
           - string
           - 'null'
-        effort:
-          type:
-          - string
-          - 'null'
         folder:
           type: string
         goal:
@@ -6085,10 +6149,6 @@ components:
           format: int64
         kind:
           type: string
-        model:
-          type:
-          - string
-          - 'null'
         name:
           type: string
         notes:
@@ -6114,15 +6174,10 @@ components:
         - blocking_items
         - needs_you
         - started
-        - model_effective
         properties:
           blocking_items:
             type: integer
             format: int64
-          effort_effective:
-            type:
-            - string
-            - 'null'
           last_activity:
             type:
             - integer
@@ -6132,8 +6187,6 @@ components:
             type:
             - string
             - 'null'
-          model_effective:
-            type: string
           moved_to:
             oneOf:
             - $ref: '#/components/schemas/MovedTo'

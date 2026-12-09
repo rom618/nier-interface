@@ -781,14 +781,9 @@ async fn a_message_pasted_before_a_resume_restart_fails_with_a_retryable_error()
     let env = common::env_with(|c| c.undelivered_secs = 0).await;
     let t = env.new_thread("job").await;
     say(&env, t, "boot").await;
-    let events = env.wait_events(t, 2).await;
-    let topic = events[0]["topic_id"].as_i64();
+    env.wait_events(t, 2).await;
     let lost = pasted_without_echo(&env, t, "never read").await;
-    let topic_id: i64 = match topic {
-        Some(v) => v,
-        None => sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(t).fetch_one(&env.state.pool).await.unwrap(),
-    };
-    let (s, _) = env.call("POST", &format!("/api/topics/{topic_id}/model"), Some(json!({"effort": "high"}))).await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/model"), Some(json!({"effort": "high"}))).await;
     assert_eq!(s, 200);
     let failed = env.wait_delivery(t, lost, "failed").await;
     assert_eq!(failed["body"]["error"], "the agent restarted before reading this message; retry it");
@@ -830,8 +825,7 @@ async fn a_background_shell_delays_a_model_restart_to_after_the_turn() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
     with_background_shell(&env, t).await;
-    let topic_id: i64 = sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(t).fetch_one(&env.state.pool).await.unwrap();
-    let (s, v) = env.call("POST", &format!("/api/topics/{topic_id}/model"), Some(json!({"effort": "high"}))).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/model"), Some(json!({"effort": "high"}))).await;
     assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("after_turn")));
     let (s, _) = env.call("POST", &format!("/api/threads/{t}/mode"), Some(json!({"mode": "plan"}))).await;
     assert_eq!(s, 409);

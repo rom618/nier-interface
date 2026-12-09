@@ -25,6 +25,9 @@ pub struct Config {
     pub claude_bin: String,
     pub default_model: String,
     pub default_effort: String,
+    pub models_command: Vec<String>,
+    pub pi_model: Option<String>,
+    pub codex_model: Option<String>,
     pub idle_swap_secs: i64,
     pub chat_idle_clear_secs: i64,
     pub stuck_secs: i64,
@@ -292,6 +295,9 @@ impl Config {
             claude_bin: std::env::var("NIER_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
             default_model: std::env::var("NIER_MODEL").unwrap_or_else(|_| "opus".into()),
             default_effort: std::env::var("NIER_EFFORT").unwrap_or_else(|_| "medium".into()),
+            models_command: std::env::var("NIER_MODELS_COMMAND").map(|v| v.split_whitespace().map(String::from).collect()).unwrap_or_else(|_| vec!["concierge".into(), "models".into()]),
+            pi_model: env_opt("NIER_PI_MODEL"),
+            codex_model: env_opt("NIER_CODEX_MODEL"),
             idle_swap_secs: std::env::var("NIER_IDLE_SWAP_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(55 * 60),
             chat_idle_clear_secs: std::env::var("NIER_CHAT_IDLE_CLEAR_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(3600),
             stuck_secs: 20 * 60,
@@ -350,6 +356,7 @@ impl Config {
         c.mirrors_file = dir.join("mirrors.json");
         c.claude_json_path = dir.join("claude.json");
         c.workers_dir = dir.join("workers");
+        c.models_command = vec!["false".into()];
         c.hold_engines = Vec::new();
         c.worker_disabled_plugins = Vec::new();
         c.dsn_path = dir.join("ciel-dsn");
