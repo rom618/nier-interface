@@ -26,6 +26,7 @@ import { installKeyboard } from "./keyboard";
 import { mirrorLine } from "./logic/readonly";
 import { init, loadTheme, markCurrentRead, setRail, stopStream } from "./store/actions";
 import { installNotifications } from "./store/notify";
+import { installUpdates, relaunchNow } from "./store/update";
 import { currentThread } from "./store/selectors";
 import { set, useStore } from "./store/store";
 
@@ -38,6 +39,7 @@ export function App() {
   const live = useStore((s) => s.live);
   const alt = useStore((s) => s.alt);
   const mirror = useStore((s) => s.mirror);
+  const updateBanner = useStore((s) => s.updateBanner);
   const asOf = useStore((s) => s.asOf);
   const hostLabel = useStore((s) => s.hostLabel);
   const mobile = useMobile();
@@ -48,11 +50,13 @@ export function App() {
     const off = installKeyboard();
     const offLinks = isDesktop() ? installExternalLinks((url) => import("@tauri-apps/plugin-opener").then((m) => m.openUrl(url))) : () => undefined;
     const offNotes = installNotifications();
+    const offUpdates = installUpdates();
     window.addEventListener("focus", markCurrentRead);
     return () => {
       off();
       offLinks();
       offNotes();
+      offUpdates();
       window.removeEventListener("focus", markCurrentRead);
       stopStream();
     };
@@ -69,6 +73,14 @@ export function App() {
       {!live && (
         <div className="sysline" role="status" id="offline">
           Connection lost, retrying
+        </div>
+      )}
+      {updateBanner && (
+        <div className="sysline" role="status" id="updateBanner">
+          New version installed —{" "}
+          <button onClick={() => void relaunchNow()}>
+            Relaunch
+          </button>
         </div>
       )}
       {mirror && (

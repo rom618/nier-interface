@@ -157,6 +157,8 @@ export interface State {
   asOf: number | null;
   hostLabel: string | null;
   laposte: LaposteStatus | null;
+  serverApi: number | null;
+  updateBanner: boolean;
 }
 
 const initial: State = {
@@ -227,6 +229,8 @@ const initial: State = {
   asOf: null,
   hostLabel: null,
   laposte: null,
+  serverApi: null,
+  updateBanner: false,
 };
 
 let state: State = initial;

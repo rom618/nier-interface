@@ -9,6 +9,8 @@ async fn health_reports_db_and_workers() {
     assert_eq!(body["ok"], true);
     assert_eq!(body["db"], true);
     assert_eq!(body["workers"], 0);
+    assert_eq!(body["build"], nier::BUILD_ID);
+    assert_eq!(body["api"], nier::API_VERSION);
 }
 
 #[tokio::test]

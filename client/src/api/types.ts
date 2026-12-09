@@ -4,6 +4,8 @@ export interface HealthOut {
   ok: boolean;
   workers: number;
   db: boolean;
+  build: string;
+  api: number;
 }
 
 export type TopicKind = "area" | "task" | "general" | "chat";
@@ -504,6 +506,7 @@ export type StreamMessage =
   | { type: "worker_meta"; data: { thread_id: number; meta: WorkerMeta } }
   | { type: "tasks"; data: { thread_id: number; tasks: TaskLine[] } }
   | { type: "snapshot"; data: { as_of: number } }
+  | { type: "hello"; data: { build: string; api: number } }
   | { type: "lagged"; data: number }
   | { type: "slots"; data: SlotsView }
   | { type: "topics"; data: Record<string, never> }
