@@ -917,3 +917,62 @@ async fn claude_code_wording_that_no_longer_matches_is_reported_as_drift() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(env.sink.count_of(BugKind::EngineWordingDrift), 3, "the known wording is not drift");
 }
+
+async fn worker_state(env: &common::Env, t: i64) -> String {
+    let (_, v) = env.call("GET", "/api/workers", None).await;
+    v[t.to_string()]["state"].as_str().unwrap_or("none").to_string()
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_without_a_closing_reply_leaves_the_worker_warm() {
+    use nier::engine::EngineEventKind as K;
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_silent(true);
+    let mut rx = env.state.bus.subscribe();
+    say(&env, t, "go").await;
+    env.engine.push("nier-1", K::ToolCall { id: "t1".into(), name: "Bash".into(), input: json!({"command": "ls"}) });
+    env.engine.push("nier-1", K::ToolResult { tool_use_id: "t1".into(), content: "a".into(), is_error: false });
+    env.engine.push("nier-1", K::TurnEnd);
+    env.wait_events(t, 5).await;
+    for _ in 0..100 {
+        if worker_state(&env, t).await == "warm" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(worker_state(&env, t).await, "warm");
+    let mut last = None;
+    while let Ok(m) = rx.try_recv() {
+        if let nier::services::stream::StreamMsg::Worker { thread_id, state } = m
+            && thread_id == t
+        {
+            last = Some(state);
+        }
+    }
+    assert_eq!(last.as_deref(), Some("warm"));
+}
+
+#[tokio::test]
+async fn a_worker_marked_dead_sends_no_working_state_for_its_thread_afterwards() {
+    use nier::engine::EngineEventKind as K;
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.engine.die("nier-1");
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms()).await.died, 1);
+    let mut rx = env.state.bus.subscribe();
+    env.engine.push("nier-1", K::UserText { text: "late line".into() });
+    env.engine.push("nier-1", K::ToolCall { id: "t1".into(), name: "Bash".into(), input: json!({"command": "ls"}) });
+    env.wait_events(t, 4).await;
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    assert_eq!(worker_state(&env, t).await, "none");
+    while let Ok(m) = rx.try_recv() {
+        if let nier::services::stream::StreamMsg::Worker { thread_id, state } = m {
+            assert!(thread_id != t, "a dead worker sent state {state} for thread {t}");
+        }
+    }
+}
