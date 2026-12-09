@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as api from "../api/client";
 import type { ConversationEvent, HistoryEntry } from "../api/types";
 import { groupEvents } from "../logic/events";
@@ -31,6 +31,41 @@ function Session({ entry }: { entry: HistoryEntry }) {
     setBusy(false);
   };
 
+  const jumpTo = useStore((s) => (s.jump && s.jump.transcript === entry.transcript_id ? s.jump : null));
+  useEffect(() => {
+    if (!jumpTo) return;
+    setOpen(true);
+    if (notice) return;
+    let alive = true;
+    void (async () => {
+      setBusy(true);
+      setError("");
+      let have: ConversationEvent[] = [];
+      try {
+        for (;;) {
+          const page = await api.transcriptEvents(entry.transcript_id, lastId(have), HISTORY_PAGE);
+          have = mergePage(have, page);
+          const full = page.length > 0 && page.length >= HISTORY_PAGE;
+          if (!full || jumpTo.event === null || have.some((e) => e.id === jumpTo.event)) {
+            if (alive) {
+              setEvents(have);
+              setMore(full);
+            }
+            break;
+          }
+        }
+      } catch (e) {
+        if (alive) setError(e instanceof Error ? e.message : String(e));
+      }
+      if (!alive) return;
+      setBusy(false);
+      if (jumpTo.event === null) document.querySelector(`.hs[data-transcript="${entry.transcript_id}"]`)?.scrollIntoView({ block: "center" });
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [jumpTo, entry.transcript_id, notice]);
+
   const toggle = () => {
     const next = !open;
     setOpen(next);
@@ -38,7 +73,7 @@ function Session({ entry }: { entry: HistoryEntry }) {
   };
 
   return (
-    <li className="hs" data-transcript={entry.transcript_id}>
+    <li className={`hs${jumpTo && jumpTo.event === null ? " jumped" : ""}`} data-transcript={entry.transcript_id}>
       <button className="hrow" aria-expanded={open} onClick={toggle}>
         <span className="tag">{entry.engine}</span>
         <span className="hd">{rangeLabel(entry)}</span>
@@ -66,9 +101,15 @@ function Session({ entry }: { entry: HistoryEntry }) {
 
 export function History({ thread }: { thread: number }) {
   const list = useStore((s) => s.history[thread] ?? NONE);
+  const jumpTranscript = useStore((s) => (s.jump?.thread === thread ? s.jump.transcript : null));
+  const ref = useRef<HTMLDetailsElement>(null);
+  const jumpHere = jumpTranscript !== null && list.some((e) => e.transcript_id === jumpTranscript);
+  useEffect(() => {
+    if (jumpHere) ref.current?.setAttribute("open", "");
+  }, [jumpHere, jumpTranscript]);
   if (!list.length) return null;
   return (
-    <details className="hist" id="history">
+    <details className="hist" id="history" ref={ref}>
       <summary>Earlier sessions ({list.length})</summary>
       <ul>
         {list.map((e) => (

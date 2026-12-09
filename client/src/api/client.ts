@@ -41,6 +41,7 @@ import type {
   ProposalView,
   RawEvent,
   SearchHit,
+  AllHit,
   ChangeOut,
   ChatOut,
   Held,
@@ -241,6 +242,9 @@ export const backgroundThread = (thread: number) =>
 
 export const search = (q: string, limit = 20) =>
   request<SearchHit[]>("GET", `/api/search?q=${encodeURIComponent(q)}&limit=${limit}`);
+
+export const searchAll = (q: string, limit = 20) =>
+  request<AllHit[]>("GET", `/api/search/all?q=${encodeURIComponent(q)}&limit=${limit}`);
 
 export const listItems = (all = false) => request<Item[]>("GET", `/api/items${all ? "?all=true" : ""}`);
 

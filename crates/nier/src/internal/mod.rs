@@ -19,6 +19,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/permission", post(permission))
         .route("/internal/history", get(history))
         .route("/internal/history/event", get(history_event))
+        .route("/internal/search-all", get(search_all))
         .route("/internal/items", get(topic_items))
         .route("/internal/status", post(status))
         .route("/internal/topics", get(topic_list))
@@ -65,6 +66,11 @@ async fn history(State(state): State<AppState>, headers: HeaderMap, Query(q): Qu
     let thread = crate::db::topics::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
     let hits = conversation::history_search(&state, &q.q, q.limit, thread.topic_id).await?;
     Ok(Json(json!({"hits": hits})))
+}
+
+async fn search_all(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<HistoryQuery>) -> ServiceResult<Json<Value>> {
+    worker_of(&state, &headers).await?;
+    Ok(Json(json!({"hits": conversation::search_all(&state, &q.q, q.limit).await?})))
 }
 
 #[derive(Deserialize)]

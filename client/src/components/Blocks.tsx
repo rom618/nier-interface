@@ -11,6 +11,7 @@ import { MsgMenu } from "./MsgMenu";
 import { ImageStrip } from "./Images";
 import { imagePaths, splitImages } from "../logic/images";
 import { findThread } from "../logic/threads";
+import { blockKeyOf } from "../logic/searchAll";
 import type { ShellOutputBody } from "../api/types";
 
 function ToolRow({ line, open, onToggle, detail }: { line: ToolLine; open: boolean; onToggle: () => void; detail: boolean }) {
@@ -161,6 +162,16 @@ export const Blocks = memo(function Blocks({
   const splitAt = (event: number | null) => (event !== null && topic !== null && threadId !== undefined ? { topic, thread: threadId, event } : null);
   const topic = useStore((s) => (s.current === null ? null : (findThread(s.topics, s.current)?.topic.id ?? null)));
   const folder = useStore((s) => (s.current === null ? null : (findThread(s.topics, s.current)?.topic.folder ?? null)));
+  const jumpEvent = useStore((s) => s.jump?.event ?? null);
+  const hitKey = jumpEvent === null ? null : blockKeyOf(blocks, jumpEvent);
+  useEffect(() => {
+    const el = hitKey ? document.querySelector(`[data-key="${hitKey}"]`) : null;
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    // tells the thread at once that it left the bottom, before a re-render sticks it back down
+    document.getElementById("thread")?.dispatchEvent(new Event("scroll"));
+  }, [hitKey]);
+  const hitCls = (key: string) => (key === hitKey ? " jumped" : "");
   const [sel, setSel] = useState<string | null>(null);
   const pick = (key: string) => (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest("a,button,summary,input,textarea")) return;
@@ -179,7 +190,7 @@ export const Blocks = memo(function Blocks({
             );
           case "user":
             return (
-              <div className={`msg user${selCls(b.key)}`} key={b.key} data-seq={b.seq} onClick={menus ? pick(b.key) : undefined}>
+              <div className={`msg user${selCls(b.key)}${hitCls(b.key)}`} key={b.key} data-key={b.key} data-seq={b.seq} onClick={menus ? pick(b.key) : undefined}>
                 <div className="urow">
                   {menus && <MsgMenu text={b.text} user={!b.shell} rewindId={b.id > 0 && !b.shell && b.delivery !== "failed" ? b.id : null} split={splitAt(b.id > 0 ? b.id : null)} />}
                   <div className={`bubble${b.shell ? " sh" : ""}`}>
@@ -225,7 +236,7 @@ export const Blocks = memo(function Blocks({
             );
           case "agent":
             return (
-              <div className={`msg agent${selCls(b.key)}`} key={b.key} onClick={menus ? pick(b.key) : undefined}>
+              <div className={`msg agent${selCls(b.key)}${hitCls(b.key)}`} key={b.key} data-key={b.key} onClick={menus ? pick(b.key) : undefined}>
                 {menus && (
                   <MsgMenu
                     text={b.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n")}

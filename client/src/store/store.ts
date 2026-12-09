@@ -31,6 +31,7 @@ import { syncPicks } from "../logic/outbox";
 import { deriveStates } from "../logic/threads";
 import { type SideTab, parseSideViews } from "../logic/sideView";
 import type { TriageState } from "../logic/triage";
+import type { Jump } from "../logic/searchAll";
 
 export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename";
 export type ThemeChoice = "light" | "auto" | "dark";
@@ -126,6 +127,7 @@ export interface State {
   rewindPick: number | null;
   side: { thread: number; question: string; answer?: string; error?: string } | null;
   switcherNeeds: boolean;
+  jump: Jump | null;
   assignSlot: number | null;
   rail: boolean;
   agPhone: boolean;
@@ -198,6 +200,7 @@ const initial: State = {
   rewindPick: null,
   side: null,
   switcherNeeds: false,
+  jump: null,
   assignSlot: null,
   rail: false,
   agPhone: false,

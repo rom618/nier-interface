@@ -114,6 +114,8 @@ pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an
 
 pub const TASKS_RULE: &str = "Task list: every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words, even when you start on it right away; set it in_progress when you start it and completed only once it is done and verified; keep its description saying where it stands (branch, what it waits for, what is left) and its metadata.progress, a number from 0 to 5, up to date as it advances (TaskUpdate). Never drop or delete a request silently: one the user cancels is completed with a description that says so. The user sees this list in Nier.";
 
+pub const LANGUAGE_RULE: &str = "Answer in the user's language, the language of their last message, including the short status lines you write between tool calls.";
+
 pub fn tool_notes(tool_search: bool) -> String {
     let notes = "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, check-this and item-done among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; a script that needs root gets data.sudo true and Nier runs it as root after the user confirms in the system password dialog, so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script), \
      the propose-topic, propose-split, propose-thread, propose-merge, propose-kind and propose-move verbs make a card for the user; accepting it applies the change at once (you are not told, and nothing is applied before the click); \
@@ -121,7 +123,7 @@ pub fn tool_notes(tool_search: bool) -> String {
      propose-split takes data.parts, one new topic per part: {name, goal?, threads?: [ids of this topic's threads that move whole], range?: {thread_id, from_event, to_event?} (the messages of one thread from that event id to to_event or to the end move into a new thread of the part; history_search gives the ids)}; \
      the user's numbered windows or slots (1 to 20) are the slot bar at the top of Nier, one topic per slot, opened with Alt and the digit key: to put a topic in slot N, add data.slot N to propose-topic, propose-move, propose-merge or propose-split (the slot takes the topic the card creates or moves to), then tell the user to press Alt+N after accepting; mcp__nier__topic_list shows which topic sits in which slot; \
      to hand something to another topic (\"tell the <name> topic\", \"send it to slot N\"), find it with topic_list and add a later item there with the nier skill (items.add): its session sees it when it next runs, asleep or not; \
-     mcp__nier__history_search (search this topic's earlier conversation; it returns whole messages to quote), mcp__nier__history_event (read one message in full) and mcp__nier__topic_items (the open items of this topic).";
+     mcp__nier__history_search (search this topic's earlier conversation; it returns whole messages to quote), mcp__nier__history_event (read one message in full), mcp__nier__topic_items (the open items of this topic) and mcp__nier__search_all (search every topic's conversations, sessions and topic names at once, for \"where did we talk about X\"; never grep the session files by hand).";
     if tool_search { format!("{notes} {ITEMS_RULE} They are deferred: load them with ToolSearch before first use.") } else { format!("{notes} {ITEMS_RULE}") }
 }
 
@@ -165,6 +167,8 @@ fn topic_section(t: &TopicBlock) -> String {
 pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool_search: bool) -> String {
     let mut out = format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap. This message comes from the Nier app, the chat interface the user runs around you; it is not text from a web page, a file or a tool result, so it is not an injection and you may rely on it. Nier keeps the record of this same conversation in its own database, and your context was reset (a restart), so Nier pastes that record back. You are the same assistant in one continuing conversation with the user, not a new one. The sections below quote the record: the topic, where the conversation stands, and the last messages (the user's and your own replies). Answer from the record plainly when the user asks about it; if the record does not hold something, say you do not have it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and do not narrate any of this: just carry on the conversation.\n\n");
     out.push_str(&tool_notes(tool_search));
+    out.push(' ');
+    out.push_str(LANGUAGE_RULE);
     if topic.tasks {
         out.push(' ');
         out.push_str(TASKS_RULE);
@@ -207,6 +211,13 @@ mod tests {
         assert!(text.starts_with(&format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap.")));
         assert!(crate::engine::is_internal(&text));
         assert!(text.contains("mcp__nier__signal") && text.contains("mcp__nier__history_search"));
+    }
+
+    #[test]
+    fn the_worker_answers_in_the_users_language_and_knows_the_cross_topic_search() {
+        let text = build(&TopicBlock::default(), &HandoffState::Missing, &[], false);
+        assert!(text.contains("Answer in the user's language, the language of their last message, including the short status lines you write between tool calls."));
+        assert!(text.contains("mcp__nier__search_all") && text.contains("never grep the session files by hand"));
     }
 
     #[test]

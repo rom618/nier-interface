@@ -4,6 +4,7 @@ import * as api from "../api/client";
 import { adaptEvent } from "../api/adapt";
 import { openStream } from "../api/stream";
 import type {
+  AllHit,
   SplitOut,
   SplitPartIn,
   ConversationEvent,
@@ -68,6 +69,7 @@ import { isChatTopic, listedTopics } from "../logic/topics";
 import { withSideView } from "../logic/sideView";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
 import { blockersOf, currentCaps, currentThread, currentTopicId } from "./selectors";
+import { type Jump, jumpOf } from "../logic/searchAll";
 import { type Me, meChanged } from "../logic/readonly";
 import { checkUpdate } from "./update";
 import { type Modal, type SideTab, type SplitSheet, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "./store";
@@ -305,7 +307,7 @@ function loadCommands(id: number) {
     .catch(() => undefined);
 }
 
-export async function openThread(id: number) {
+export async function openThread(id: number, jump: Jump | null = null) {
   const f = findThread(getState().topics, id);
   if (!f) return;
   saveLocal("nier-thread", String(id));
@@ -316,11 +318,35 @@ export async function openThread(id: number) {
     view: "chat",
     agSel: null,
     modal: null,
+    jump,
     lastThread: { ...s.lastThread, [f.topic.id]: id },
     forms: { ...s.forms, [f.topic.id]: { ...(s.forms[f.topic.id] ?? initialForm()), idx: 0 } },
   }));
   saveLocal("nier-last-thread", JSON.stringify(getState().lastThread));
   await loadThread(id);
+}
+
+/** Opens a hit of the search in all conversations, loading older live messages until the hit is among them. */
+export async function openHit(hit: AllHit) {
+  const jump = jumpOf(hit);
+  if (!jump) {
+    openTopic(hit.topic_id);
+    return;
+  }
+  await openThread(jump.thread);
+  if (jump.event !== null && jump.transcript === null && hit.seq !== null) {
+    const have = getState().events[jump.thread] ?? [];
+    let older: ConversationEvent[] = [];
+    let first = have[0]?.seq;
+    while (first !== undefined && first > hit.seq && !have.some((e) => e.id === jump.event)) {
+      const page = await api.listEvents(jump.thread, first);
+      if (!page.length) break;
+      older = page.concat(older);
+      first = page[0].seq;
+    }
+    if (older.length) set((st) => ({ events: { ...st.events, [jump.thread]: older.concat(st.events[jump.thread] ?? []) } }));
+  }
+  if (getState().current === jump.thread) set({ jump });
 }
 
 let waitLast: string | null = null;

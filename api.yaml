@@ -162,6 +162,31 @@ paths:
           description: not a later or check item
         '404': {}
         '409': {}
+  /api/agent/search:
+    get:
+      tags:
+      - agent
+      operationId: agent_search
+      parameters:
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AllHit'
   /api/agent/sort/accept-all:
     post:
       tags:
@@ -1361,6 +1386,34 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/SearchHit'
+  /api/search/all:
+    get:
+      tags:
+      - http::conversation
+      operationId: search_all
+      parameters:
+      - name: q
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: limit
+        in: path
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      responses:
+        '200':
+          description: 'every topic but private ones: topics whose name and goal hold every word, then sessions whose title or first messages hold them, newest first, then messages (word prefixes, by relevance then newest, one per thread and snippet); archived threads and topics included with archived true; under 2 characters answers nothing'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AllHit'
   /api/slots:
     get:
       tags:
@@ -3304,6 +3357,54 @@ components:
           - 'null'
           format: int64
         user_msgs:
+          type: integer
+          format: int64
+    AllHit:
+      type: object
+      required:
+      - kind
+      - topic_id
+      - topic_name
+      - ts
+      - snippet
+      - archived
+      properties:
+        archived:
+          type: boolean
+        event_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        kind:
+          type: string
+        seq:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        snippet:
+          type: string
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        thread_title:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type: integer
+          format: int64
+        topic_name:
+          type: string
+        transcript_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        ts:
           type: integer
           format: int64
     AnswerIn:

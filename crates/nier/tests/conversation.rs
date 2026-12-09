@@ -130,3 +130,55 @@ async fn topic_list_shows_last_line() {
     let (_, list) = env.call("GET", "/api/topics", None).await;
     assert_eq!(list[0]["last_line"], "last words");
 }
+
+#[tokio::test]
+async fn search_all_covers_every_topic_but_private_ones_with_topics_and_sessions_first() {
+    let env = common::env().await;
+    let pool = &env.state.pool;
+    let ops = thread(&env, "gitlab-service-accounts").await;
+    let other = thread(&env, "billing").await;
+    let hidden = thread(&env, "diary").await;
+    let old = thread(&env, "old-work").await;
+    sqlx::query("UPDATE topics SET goal = 'one gitlab service account per person' WHERE name = 'gitlab-service-accounts'").execute(pool).await.unwrap();
+    sqlx::query("UPDATE topics SET private = 1 WHERE name = 'diary'").execute(pool).await.unwrap();
+    sqlx::query("UPDATE threads SET archived = 1 WHERE id = ?").bind(old).execute(pool).await.unwrap();
+    conversation::append(&env.state, Append { ts: Some(1_000), ..text(other, "user_text", "where are the gitlab service accounts kept", false, None) }).await.unwrap();
+    conversation::append(&env.state, Append { ts: Some(2_000), ..text(other, "assistant_text", "the gitlab service accounts live in the vault", false, None) }).await.unwrap();
+    conversation::append(&env.state, Append { ts: Some(2_000), ..text(other, "assistant_text", "the gitlab service accounts live in the vault", false, None) }).await.unwrap();
+    conversation::append(&env.state, text(hidden, "user_text", "my gitlab service accounts password", false, None)).await.unwrap();
+    conversation::append(&env.state, text(old, "user_text", "rotate the gitlab services tokens", false, None)).await.unwrap();
+    conversation::append(&env.state, text(other, "user_text", "gitlab service secret", true, None)).await.unwrap();
+    sqlx::query("INSERT INTO transcripts (engine, session_id, path, origin, state, topic_id, thread_id, started, scanned, title, first_user) VALUES ('claude-code', 's1', '/a', 'terminal', 'linked', (SELECT topic_id FROM threads WHERE id = ?1), ?1, 5000, 1, 'Gitlab service tokens', '[\"rotate them\"]'), ('claude-code', 's2', '/b', 'terminal', 'linked', (SELECT topic_id FROM threads WHERE id = ?2), ?2, 6000, 1, NULL, '[\"gitlab service of my own\"]'), ('claude-code', 's3', '/c', 'nier', 'linked', (SELECT topic_id FROM threads WHERE id = ?1), ?1, 7000, 1, '<pasted_content id=\"1\">', '[\"<pasted_content>[nier-internal] bootstrap gitlab service\"]')")
+        .bind(other)
+        .bind(hidden)
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let (s, hits) = env.call("GET", "/api/search/all?q=gitlab%20servic", None).await;
+    assert_eq!(s, 200);
+    let hits = hits.as_array().unwrap();
+    let kinds: Vec<&str> = hits.iter().map(|h| h["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["topic", "session", "message", "message", "message"]);
+    assert_eq!(hits[0]["topic_name"], "gitlab-service-accounts");
+    assert_eq!(hits[0]["thread_id"], serde_json::Value::Null);
+    assert_eq!((hits[1]["topic_name"].as_str(), hits[1]["thread_id"].as_i64(), hits[1]["snippet"].as_str()), (Some("billing"), Some(other), Some("Gitlab service tokens")));
+    assert!(hits.iter().all(|h| h["topic_name"] != "diary"));
+    let messages: Vec<&serde_json::Value> = hits.iter().filter(|h| h["kind"] == "message").collect();
+    assert!(messages.iter().all(|h| h["event_id"].as_i64().is_some() && h["thread_title"].as_str().is_some()));
+    assert!(messages.iter().any(|h| h["snippet"].as_str().unwrap().contains("the [gitlab] [service] accounts live")));
+    let archived: Vec<&&serde_json::Value> = messages.iter().filter(|h| h["archived"] == true).collect();
+    assert_eq!((archived.len(), archived[0]["thread_id"].as_i64()), (1, Some(old)));
+    assert!(messages.iter().all(|h| !h["snippet"].as_str().unwrap().contains("secret")));
+    let _ = ops;
+
+    let (_, hits) = env.call("GET", "/api/search/all?q=password", None).await;
+    assert!(hits.as_array().unwrap().is_empty());
+    let (_, hits) = env.call("GET", "/api/search/all?q=g", None).await;
+    assert!(hits.as_array().unwrap().is_empty());
+    let (s, hits) = env.call("GET", "/api/search/all?q=%22%20OR%20NEAR(%20100%25_", None).await;
+    assert_eq!(s, 200);
+    assert!(hits.as_array().unwrap().is_empty());
+    let (_, hits) = env.call("GET", "/api/search/all?q=gitlab&limit=2", None).await;
+    assert_eq!(hits.as_array().unwrap().len(), 2);
+}

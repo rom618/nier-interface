@@ -140,6 +140,31 @@ async fn history_is_scoped_to_the_workers_topic() {
 }
 
 #[tokio::test]
+async fn search_all_reaches_other_topics_but_never_private_ones() {
+    let rig = rig().await;
+    let other = rig.env.new_thread("beta").await;
+    let hidden = rig.env.new_thread("diary").await;
+    sqlx::query("UPDATE topics SET private = 1 WHERE name = 'diary'").execute(&rig.env.state.pool).await.unwrap();
+    sqlx::query("UPDATE threads SET archived = 1 WHERE id = ?").bind(other).execute(&rig.env.state.pool).await.unwrap();
+    for (t, text) in [(other, "the gitlab service accounts are in the vault"), (hidden, "my gitlab service accounts password")] {
+        nier::services::conversation::append(&rig.env.state, nier::services::conversation::Append { thread_id: t, kind: "assistant_text", role: "assistant", body: json!({"text": text}), internal: false, source_uuid: None, ts: Some(1_796_032_800_000) }).await.unwrap();
+    }
+    let c = caller(&rig, "tok-alpha");
+    let (s, v) = c.call("GET", "/internal/search-all?q=gitlab%20service", None).await.unwrap();
+    assert_eq!(s, 200);
+    let hits = v["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["topic_name"], "beta");
+    let id = hits[0]["event_id"].as_i64().unwrap();
+    let out = mcp::call_tool("search_all", &json!({"query": "gitlab service"}), &c).await;
+    assert_eq!(out["isError"], false);
+    assert_eq!(out["content"][0]["text"].as_str().unwrap(), format!("beta › beta (2026-11-30 10:00 UTC) [archived] #{id}: the [gitlab] [service] accounts are in the vault"));
+    assert_eq!(mcp::call_tool("search_all", &json!({"query": "password"}), &c).await["content"][0]["text"], "no matches");
+    let (s, _) = caller(&rig, "nope").call("GET", "/internal/search-all?q=gitlab", None).await.unwrap();
+    assert_eq!(s, 401);
+}
+
+#[tokio::test]
 async fn history_returns_whole_messages_in_time_order_and_one_event_by_id_inside_the_topic() {
     let rig = rig().await;
     let other = rig.env.new_thread("beta").await;
@@ -278,7 +303,7 @@ async fn mcp_server_talks_to_the_socket() {
     assert_eq!(replies.len(), 7);
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "nier");
     let names: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["signal", "history_search", "history_event", "topic_items", "topic_list"]);
+    assert_eq!(names, ["signal", "history_search", "history_event", "topic_items", "topic_list", "search_all"]);
     assert_eq!(replies[2]["result"]["isError"], false);
     assert_eq!(replies[3]["result"]["isError"], true);
     assert!(replies[4]["result"]["content"][0]["text"].as_str().unwrap().contains("(seq 1, "), "{:?}", replies[4]);

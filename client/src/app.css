@@ -645,6 +645,10 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 }
 @media (prefers-reduced-motion: reduce){.spin{animation:none}}
 .swopen .swlast{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.swhit .swopen{flex-direction:column;align-items:stretch;gap:0}
+.swhit .swwhere{display:flex;gap:var(--space-2);align-items:baseline;min-width:0}
+.swhit .swsnip{font-size:var(--text-s);color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg.jumped,.hs.jumped{outline:2px solid var(--attn);outline-offset:var(--space-1);border-radius:var(--radius-s)}
 .toast.show button,.toast button{cursor:pointer}
 .swsort{width:100%;margin-top:var(--space-2);color:var(--text-muted);font-size:var(--text-s);padding:0 var(--space-3)}
 #engineNote{color:var(--text-muted)}

@@ -22,7 +22,7 @@ export type Block =
       output?: ShellOutputBody;
     }
   | { type: "shell"; key: string; output: ShellOutputBody }
-  | { type: "agent"; key: string; parts: AgentPart[] }
+  | { type: "agent"; key: string; ids: number[]; parts: AgentPart[] }
   | { type: "chip"; key: string; text: string; link?: string }
   | { type: "results"; key: string; lines: string[] }
   | { type: "system"; key: string; text: string }
@@ -123,17 +123,19 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
         break;
       case "assistant_text":
         if (!agent) {
-          agent = { type: "agent", key: `e${e.id}`, parts: [] };
+          agent = { type: "agent", key: `e${e.id}`, ids: [], parts: [] };
           out.push(agent);
         }
+        agent.ids.push(e.id);
         agent.parts.push({ kind: "text", text: e.body.text });
         tools = null;
         break;
       case "tool_call": {
         if (!agent) {
-          agent = { type: "agent", key: `e${e.id}`, parts: [] };
+          agent = { type: "agent", key: `e${e.id}`, ids: [], parts: [] };
           out.push(agent);
         }
+        agent.ids.push(e.id);
         if (!tools) {
           tools = [];
           agent.parts.push({ kind: "tools", tools });
