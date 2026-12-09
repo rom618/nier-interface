@@ -75,13 +75,12 @@ The look follows mockup a8 (kept outside this repo): tokens in
 - Engines (`logic/engines.ts`, unit tested): `GET /api/engines` at start fills `store.engines` (name to capability list); `useCaps()` / `currentCaps()` give the open topic's set. The slash menu drops commands the engine cannot run (`allowedCommands`), `runSlash` answers a typed one with a system line, Ctrl+B needs `background`, Alt+T, the tasks chip and `TaskSection` need `tasks`, the meta chip needs models, effort or statusline and its menu shows only the parts the engine has, the mode tag needs `permission_modes`. Swap markers (`marker` kind `swap`) draw "Restarted from a summary at HH:MM"; the latest one carries "Resume full context (~N k tokens)" when the engine has `resume` and the marker a session (`POST /api/threads/{id}/resume-full`, `resumeFullContext`: 202 toasts "Resuming with the full context", a 409 (no `resume`, no swapped session, worker busy) toasts "Not resumed: <reason>"). `tool_search` is in the claude-code list but the client ignores it. Fake server: `GET /api/engines` answers the contract lists.
 - Task list: `GET /api/threads/{id}/tasks` on thread open and the `tasks` stream message fill
   `store.tasks`; `TaskSection` (`TaskList.tsx`) draws it at the top of the left column's "Tasks &
-  background" tab and of the wide-screen left margin (`MarginAgents`), above Background: open tasks,
-  then "Done (n)" folded, each row with 5 diagonal progress bars (`ProgressBars`, `logic/tasks.ts`
-  `progressSteps`, tooltip `progressTitle` "3/5 — <description>"). Never in the conversation. It is
-  open by default (`prefs.tasksOpen`, saved with the other prefs); its header folds it. The header chip
-  `#tasksChip` ("tasks N", N open tasks, shown when the thread has tasks) and Alt+T call `toggleTasks`:
-  fold it when it is shown, else unfold it and open the column on that tab (the phone's full-screen
-  column too). `/tasks` opens the column (WP16). Fake server: scripted turn emits `tasks` with progress,
+  background" view, above Background: open tasks, then "Done (n)" folded, each row with 5 diagonal
+  progress bars (`ProgressBars`, `logic/tasks.ts` `progressSteps`, tooltip `progressTitle` "3/5 —
+  <description>"). Never in the conversation, never folded (an old `tasksOpen` in the saved prefs is
+  ignored). The header chip `#tasksChip` ("tasks N", N open tasks, shown when the thread has tasks) and
+  Alt+T call `showTasks`: the column shows Tasks & background (on the phone, the full-screen column
+  opens). `/tasks` does the same (WP16). Fake server: scripted turn emits `tasks` with progress,
   `/dev/tasks` sets a list.
 - Permission prompts (WP15): an item with `tool {name, input}` for Edit, MultiEdit or Write draws
   `DiffView` (`logic/diff.ts` line diff, tokens `--diff-add`, `--diff-del`) instead of the command line.
@@ -92,8 +91,14 @@ The look follows mockup a8 (kept outside this repo): tokens in
   focuses the box. `/permissions` without argument opens `PermPanel` (mode radio, saved rules from
   `GET /api/topics/{id}/permissions` with Remove = `DELETE .../{rule_id}`); `/permissions plan` still sets
   the mode directly. Fake server: `/dev/item` adds a pending item, `/dev/state` returns `answers`.
-- Background list and /btw (WP16): the left column's tab "Tasks & background" (`AgentColumn`, chip
-  `#agChip` "background N") shows the task list, then Background: running shells first, then running
+- Left column (`AgentColumn`): always shown on the desktop, nothing opens or closes it. It shows one
+  view at a time: "Tasks & background" (default) or "Files" (`FilesPanel`). The header chips
+  `#agChip` ("background N") and `#filesChip` ("files"), the tabs at its top, Alt+T, `/tasks`, Left in
+  an empty box and a file link in a message call `showSide(tab)`, which switches the view in place.
+  The view is kept per thread (`state.sideViews`, `logic/sideView.ts`, saved in `nier-side-view`, only
+  the non-default ones). On the phone the column stays a full screen opened by those chips
+  (`agPhone`) and closed by its Collapse button. The docs chip opens the Reader view, not the column.
+- Background list and /btw (WP16): the left column's "Tasks & background" view shows the task list, then Background: running shells first, then running
   sub-agents, then "Finished (n)" folded (`backgroundOrder`). Sub-agents with `kind: "shell"` draw as
   non-clickable rows (command, running or done, elapsed). No line above the box repeats them. `/btw <question>` calls `POST /api/threads/{id}/btw` and shows
   `SideAnswer` (spinner, answer or error; Esc, Space or Enter close, c copies); nothing enters the

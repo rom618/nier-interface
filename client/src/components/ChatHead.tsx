@@ -1,8 +1,8 @@
 import { setEngine } from "../api/client";
 import { flat } from "../logic/threads";
-import { openThread, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, toggleTasks } from "../store/actions";
+import { openThread, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks } from "../store/actions";
 import { isChatTopic } from "../logic/topics";
-import { useCaps, useCurrent, useCurrentAgents } from "../store/selectors";
+import { useCaps, useCurrent, useCurrentAgents, useSideView } from "../store/selectors";
 import { openTasks } from "../logic/tasks";
 import { openDocPage } from "../store/reader";
 import { set, useStore } from "../store/store";
@@ -25,12 +25,11 @@ export function ChatHead() {
   const agOpen = useAgentsOpen();
   const picks = useStore((s) => s.picks);
   const workers = useStore((s) => s.workers);
-  const sideTab = useStore((s) => s.sideTab);
+  const sideTab = useSideView();
   const laposte = useStore((s) => s.laposte);
   const mobile = useMobile();
   const caps = useCaps();
   const tasks = useStore((s) => (s.current === null ? undefined : s.tasks[s.current]));
-  const tasksOpen = useStore((s) => s.prefs.tasksOpen);
   if (!cur) return <div className="chead" />;
   const { thread, topic } = cur;
   const archived = topic.state === "archived";
@@ -53,19 +52,14 @@ export function ChatHead() {
         id="agChip"
         pressed={agOpen && sideTab === "agents"}
         hidden={mobile && !agents.length && !agOpen}
-        onClick={() =>
-          set(() => {
-            const mobile = window.matchMedia("(max-width:767px)").matches;
-            return mobile ? { agPhone: !agOpen, agSel: null, sideTab: "agents" as const } : { agMode: agOpen ? "closed" : "open", agSel: null, sideTab: "agents" as const };
-          })
-        }
+        onClick={() => showSide("agents")}
       >
         {running ? <i className="spin" /> : <IconAgent />}
         <span className="cl">background</span>
         <span>{agents.filter((a) => a.state === "running").length}</span>
       </Chip>
       {caps.has("tasks") && tasks && tasks.length > 0 && (
-        <Chip id="tasksChip" className="cnt" pressed={agOpen && sideTab === "agents" && tasksOpen} title="Tasks of this thread (Alt T)" aria-label={`${openTasks(tasks).length} open tasks`} onClick={toggleTasks}>
+        <Chip id="tasksChip" className="cnt" pressed={agOpen && sideTab === "agents"} title="Tasks of this thread (Alt T)" aria-label={`${openTasks(tasks).length} open tasks`} onClick={showTasks}>
           <IconCheck />
           <span className="cl">tasks</span>
           <span id="tasksN">{openTasks(tasks).length}</span>

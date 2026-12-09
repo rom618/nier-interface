@@ -5,6 +5,7 @@ import { findThread } from "../logic/threads";
 import { type State, useStore } from "./store";
 import { expandForms } from "../logic/promptForm";
 import { type Caps, NO_CAPS, capsOf } from "../logic/engines";
+import { sideViewOf } from "../logic/sideView";
 
 export function currentThread(s: State): { thread: Thread; topic: Topic } | null {
   return s.current === null ? null : findThread(s.topics, s.current);
@@ -47,3 +48,5 @@ export function useCurrent(): { thread: Thread; topic: Topic } | null {
 export const useCurrentEvents = () => useStore((s) => (s.current === null ? NO_EVENTS : (s.events[s.current] ?? NO_EVENTS)));
 
 export const useCurrentAgents = () => useStore((s) => (s.current === null ? NO_AGENTS : (s.subagents[s.current] ?? NO_AGENTS)));
+
+export const useSideView = () => useStore((s) => sideViewOf(s.sideViews, s.current));

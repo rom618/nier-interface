@@ -1,7 +1,8 @@
 import { Fragment, type ReactNode } from "react";
 import { type MathSpan, type Seg, type Token, type Tokens, parseWithMath, requestOpenFile, safeHref, splitText, topicPath } from "../logic/markdown";
 import { findThread } from "../logic/threads";
-import { getState, set } from "../store/store";
+import { getState } from "../store/store";
+import { showSide } from "../store/actions";
 import { CodeBlock } from "./CodeBlock";
 import { Diagram, Tex } from "./Diagram";
 import "../md.css";
@@ -20,14 +21,9 @@ function currentFolder(): string | null {
   return findThread(s.topics, s.current)?.topic.folder ?? null;
 }
 
-function revealFiles() {
-  const mobile = typeof window !== "undefined" && window.matchMedia("(max-width:767px)").matches;
-  set(mobile ? { sideTab: "files", agPhone: true, agSel: null } : { sideTab: "files", agMode: "open", agSel: null });
-}
-
 function FileLink({ path, text }: { path: string; text: string }) {
   return (
-    <button type="button" className="mdfile" data-path={path} title={`Open ${path}`} onClick={() => requestOpenFile(path, revealFiles)}>
+    <button type="button" className="mdfile" data-path={path} title={`Open ${path}`} onClick={() => requestOpenFile(path, () => showSide("files"))}>
       {text}
     </button>
   );

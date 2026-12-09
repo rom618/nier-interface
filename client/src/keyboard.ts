@@ -24,7 +24,7 @@ import {
   toggleChat,
   toggleDetail,
   toggleMeta,
-  toggleTasks,
+  showTasks,
   triBack,
   triPick,
   triRun,
@@ -268,7 +268,7 @@ function onKeyDown(e: KeyboardEvent) {
   }
   if (action?.type === "tasks" && e.altKey) {
     e.preventDefault();
-    toggleTasks();
+    showTasks();
     return;
   }
   if (action?.type === "meta") {
