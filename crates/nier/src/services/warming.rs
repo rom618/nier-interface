@@ -89,6 +89,13 @@ pub fn apply_cache_view(s: &crate::services::workers::Status, meta: &mut crate::
     meta.warm_until = warm_until;
 }
 
+/// Without a status line, the last model call read in the transcript stands for `prompt_cache`.
+pub fn apply_estimate_cache(s: &crate::services::workers::Status, meta: &mut crate::services::live::WorkerMeta, guards: bool) {
+    meta.cache_warm = s.last_usage > 0;
+    meta.cache_expires_at = meta.cache_warm.then_some(s.last_usage + CACHE_TTL_MS);
+    apply_cache_view(s, meta, guards);
+}
+
 pub const LIMITS_EVERY_MS: i64 = 120_000;
 
 pub fn limits_from_statusline(body: &Value, now_ms: i64) -> Option<Value> {
@@ -171,7 +178,7 @@ async fn warm_one(state: &AppState, running: &Arc<Running>, session: &str, now: 
             s.warm_ok_at = now;
         }
     }
-    crate::services::workers::refresh_cache_view(state, running, guards_ok(state, now));
+    crate::services::workers::refresh_cache_view(state, running, guards_ok(state, now)).await;
     Ok(ok)
 }
 
@@ -184,7 +191,7 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
             _ => true,
         };
         running.status.lock().unwrap().warm_paused = paused;
-        crate::services::workers::refresh_cache_view(state, &running, guards);
+        crate::services::workers::refresh_cache_view(state, &running, guards).await;
     }
     if !guards {
         return 0;

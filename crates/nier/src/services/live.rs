@@ -90,7 +90,12 @@ pub async fn meta_of(state: &AppState, running: &crate::services::workers::Runni
         Some(id) => id,
         None => model,
     };
-    estimate_meta(&running.engine, &model, &effort, ctx)
+    let mut meta = estimate_meta(&running.engine, &model, &effort, ctx);
+    let guards = crate::services::warming::guards_ok(state, crate::db::now_ms());
+    let mut s = running.status.lock().unwrap();
+    crate::services::warming::apply_estimate_cache(&s, &mut meta, guards);
+    s.estimate_cache = (meta.cache_until, meta.warm_until);
+    meta
 }
 
 pub async fn snapshot(state: &AppState) -> ServiceResult<BTreeMap<i64, WorkerSnapshot>> {

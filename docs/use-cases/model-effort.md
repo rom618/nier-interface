@@ -10,7 +10,8 @@ Nier, so that I never type /model into a hidden dialog.
 - UC-model-3 (e2e) The chip shows model, effort and context; choosing high calls the route.
 - UC-context-1 (live) The chip shows the same percentage as the status line after the first reply.
 - UC-context-2 (unit) When a managed policy's status line replaces Nier's, each reply's usage still
-  streams an estimate (model and context from the transcript, effort from the topic) to the chip.
+  streams an estimate (model and context from the transcript, effort from the topic) to the chip,
+  with the cache warm for an hour after that reply (and after each warm-up) like a status would say.
 - UC-context-3 (unit, live) The estimate divides by the window Claude Code gives the model: 1M for
   Opus 5.5, Sonnet 5.5 and Haiku 5.5 with no `[1m]`, so the chip shows the same percentage as
   Claude Code's `/context`.

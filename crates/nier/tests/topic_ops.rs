@@ -257,6 +257,27 @@ async fn without_a_status_line_each_usage_streams_an_estimate_from_the_transcrip
     assert_eq!((id, meta.source.as_str(), meta.model_id.as_str(), meta.ctx_used, meta.ctx_size), (thread, "estimate", "fake", 15, 1_000_000));
 }
 
+#[tokio::test]
+async fn without_a_status_line_the_cache_is_warm_for_an_hour_after_the_last_model_call() {
+    let env = common::env().await;
+    let mut rx = env.state.bus.subscribe();
+    let before = nier::db::now_ms();
+    let (_, thread) = warm_topic(&env).await;
+    let meta = loop {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.expect("the stream got no meta").unwrap() {
+            nier::services::stream::StreamMsg::WorkerMeta { thread_id, meta } if thread_id == thread => break meta,
+            _ => continue,
+        }
+    };
+    let hour = 3600 * 1000;
+    let until = meta.cache_until.expect("an estimate after a model call has a cache expiry");
+    assert!(meta.cache_warm);
+    assert!((before + hour..=nier::db::now_ms() + hour).contains(&until), "{until}");
+    assert_eq!(meta.cache_expires_at, Some(until));
+    let (_, snap) = env.call("GET", "/api/workers", None).await;
+    assert!(snap[thread.to_string()]["meta"]["cache_until"].as_i64().unwrap() >= until);
+}
+
 async fn meta_of_model(rx: &mut tokio::sync::broadcast::Receiver<nier::services::stream::StreamMsg>, thread: i64, model: &str) -> nier::services::live::WorkerMeta {
     loop {
         match tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.expect("the stream got no meta").unwrap() {
