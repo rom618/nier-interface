@@ -70,6 +70,17 @@ async fn claim_echo_sets_uuid_once() {
 }
 
 #[tokio::test]
+async fn an_echo_read_again_is_already_matched_even_when_a_message_with_its_text_is_unclaimed() {
+    let env = common::env().await;
+    let t = thread(&env, "a").await;
+    let stale = conversation::append(&env.state, text(t, "user_text", "hello", false, None)).await.unwrap().unwrap();
+    let stored = conversation::append(&env.state, text(t, "user_text", "hello", false, Some("u1"))).await.unwrap().unwrap();
+    assert_eq!(conversation::claim_echo(&env.state, t, "hello", "u1").await.unwrap(), Some(stored.id));
+    let open: Option<String> = sqlx::query_scalar("SELECT source_uuid FROM events WHERE id = ?").bind(stale.id).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(open, None);
+}
+
+#[tokio::test]
 async fn merged_queued_echo_claims_every_message_of_the_run() {
     let env = common::env().await;
     let t = thread(&env, "a").await;

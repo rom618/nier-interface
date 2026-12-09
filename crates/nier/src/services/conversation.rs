@@ -118,6 +118,9 @@ pub async fn append(state: &AppState, a: Append) -> ServiceResult<Option<EventVi
 pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str) -> ServiceResult<Option<i64>> {
     let (text, _) = redact::redact("user_text", text.trim(), &redact::live_paths(state));
     let text = text.trim().replace('\t', crate::engine::TAB);
+    if let Some(id) = q::with_source_uuid(&state.pool, uuid).await? {
+        return Ok(Some(id));
+    }
     if let Some(id) = q::claim_unconfirmed_user_text(&state.pool, thread_id, &text, uuid).await? {
         return Ok(Some(id));
     }

@@ -114,8 +114,9 @@ async fn laposte_relay() -> anyhow::Result<()> {
         eprintln!("usage: nier laposte-relay <socket> (started by nier serve, one per topic)");
         std::process::exit(2);
     };
-    nier::services::laposte::relay(std::path::Path::new(&socket)).await?;
-    Ok(())
+    let done = nier::services::laposte::relay(std::path::Path::new(&socket)).await;
+    // tokio's stdin read sits on a blocking thread the runtime waits for at shutdown: without exit, a relay whose daemon left lives until Nier closes its stdin.
+    std::process::exit(if done.is_ok() { 0 } else { 1 })
 }
 
 async fn mcp() -> anyhow::Result<()> {

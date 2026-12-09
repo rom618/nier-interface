@@ -590,3 +590,23 @@ async fn off_by_default() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(env.state.laposte.helper_count(), 0);
 }
+
+#[tokio::test]
+async fn a_relay_ends_when_la_poste_closes_its_socket_while_nier_still_holds_its_stdin() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("laposte.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_nier"))
+        .arg("laposte-relay")
+        .arg(&path)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let _held = relay.stdin.take();
+    let (conn, _) = listener.accept().await.unwrap();
+    drop(conn);
+    let status = tokio::time::timeout(Duration::from_secs(5), relay.wait()).await.expect("the relay outlived La Poste's connection").unwrap();
+    assert!(status.success());
+}

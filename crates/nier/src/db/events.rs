@@ -239,6 +239,10 @@ pub async fn has_notice(pool: &Pool, thread_id: i64, text: &str) -> Result<bool,
     sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM events WHERE thread_id = ? AND kind = 'notice' AND json_extract(body_json, '$.text') = ?)").bind(thread_id).bind(text).fetch_one(pool).await
 }
 
+pub async fn with_source_uuid(pool: &Pool, uuid: &str) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT id FROM events WHERE source_uuid = ?").bind(uuid).fetch_optional(pool).await
+}
+
 pub async fn claim_unconfirmed_user_text(pool: &Pool, thread_id: i64, text: &str, uuid: &str) -> Result<Option<i64>, DbError> {
     let id: Option<i64> = sqlx::query_scalar(
         "SELECT id FROM events WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND kind IN ('user_text', 'results') AND (internal = 0 OR json_extract(body_json, '$.delivery') IS NOT NULL) AND source_uuid IS NULL
