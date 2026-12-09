@@ -1,6 +1,6 @@
 import { setEngine } from "../api/client";
 import { flat } from "../logic/threads";
-import { createThreadNamed, openThread, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks, toggleThreadArchive } from "../store/actions";
+import { createThreadNamed, openThread, openWaitOthers, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks, toggleThreadArchive } from "../store/actions";
 import { useState } from "react";
 import type { Thread, Topic, WorkerState } from "../api/types";
 import { canAddThread, isChatTopic } from "../logic/topics";
@@ -110,7 +110,18 @@ export function ChatHead() {
       <Chip id="todoBtn" aria-label="Other topics" pressed={rail} hidden={!others.length} className="cnt" onClick={() => setRail(!rail)}>
         <IconTodo />
         <span className="cl">other topics</span>
-        <span className="amb" id="todoB">
+        <span
+          className="amb"
+          id="todoB"
+          role={bn ? "button" : undefined}
+          aria-label={bn ? `Open the oldest of ${bn} waiting on you` : undefined}
+          title={bn ? "Open the conversation that waits on you, oldest first; click again for the next" : undefined}
+          onClick={(e) => {
+            if (!bn) return;
+            e.stopPropagation();
+            openWaitOthers();
+          }}
+        >
           {bn || ""}
         </span>
         <span id="todoL">{ln ? `${bn ? "\u00b7 " : ""}${ln}` : ""}</span>
