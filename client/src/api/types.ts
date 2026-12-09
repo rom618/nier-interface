@@ -481,6 +481,7 @@ export interface ItemAnswerIn {
   topic_id?: number;
   thread_id?: number;
   text?: string;
+  until?: number;
 }
 
 export interface SearchHit {

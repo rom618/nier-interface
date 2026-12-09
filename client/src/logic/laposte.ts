@@ -56,7 +56,19 @@ export const answer = {
     return out;
   },
   newTopic: (name: string): ItemAnswerIn => ({ choice: "new", text: name.trim() }),
-  later: (): ItemAnswerIn => ({ choice: "later" }),
+  later: (until?: number, label?: string): ItemAnswerIn => (until === undefined ? { choice: "later" } : { choice: "later", until, text: label }),
+  refuse: (reason: string): ItemAnswerIn => ({ choice: "refuse", text: reason.trim() }),
   reply: (text: string): ItemAnswerIn => ({ choice: "reply", text: text.trim() }),
   agent: (): ItemAnswerIn => ({ choice: "agent" }),
 };
+
+export type LaterChoice = { label: string; until: number };
+
+export function laterChoices(now: Date): LaterChoice[] {
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0);
+  return [
+    { label: "in 1 h", until: Math.floor(now.getTime() / 1000) + 3600 },
+    { label: "in 4 h", until: Math.floor(now.getTime() / 1000) + 4 * 3600 },
+    { label: "tomorrow 9:00", until: Math.floor(tomorrow.getTime() / 1000) },
+  ];
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, LaposteView } from "../api/types";
-import { adviceLine, answer, cardTitle, laposteItems, senderLabel, sizeLabel, statusLine, topicNameFor } from "./laposte";
+import { adviceLine, answer, cardTitle, laposteItems, laterChoices, senderLabel, sizeLabel, statusLine, topicNameFor } from "./laposte";
 
 const view = (over: Partial<LaposteView> = {}): LaposteView => ({
   mid: "m1",
@@ -51,6 +51,8 @@ describe("La Poste cards", () => {
     expect(answer.send(7)).toEqual({ choice: "send", topic_id: 7 });
     expect(answer.newTopic(" printers ")).toEqual({ choice: "new", text: "printers" });
     expect(answer.later()).toEqual({ choice: "later" });
+    expect(answer.later(5, "in 4 h")).toEqual({ choice: "later", until: 5, text: "in 4 h" });
+    expect(answer.refuse(" no ")).toEqual({ choice: "refuse", text: "no" });
     expect(answer.reply(" yes ")).toEqual({ choice: "reply", text: "yes" });
     expect(answer.agent()).toEqual({ choice: "agent" });
   });
@@ -63,5 +65,16 @@ describe("La Poste cards", () => {
     expect(answer.there({ topic_id: 4, topic: "printers", thread_id: null, reason: "printers" })).toEqual({ choice: "send", topic_id: 4 });
     expect(adviceLine({ new_topic: "lunch", reason: "nothing fits" })).toBe("Suggestion: new topic lunch — nothing fits");
     expect(answer.there({ new_topic: "lunch", reason: "nothing fits" })).toEqual({ choice: "new", text: "lunch" });
+  });
+});
+
+describe("laterChoices", () => {
+  it("offers 1 h, 4 h and tomorrow 9:00", () => {
+    const now = new Date(2026, 11, 9, 15, 30);
+    const [a, b, c] = laterChoices(now);
+    const t = Math.floor(now.getTime() / 1000);
+    expect([a.until - t, b.until - t]).toEqual([3600, 14400]);
+    expect(new Date(c.until * 1000)).toEqual(new Date(2026, 11, 10, 9, 0));
+    expect(c.label).toBe("tomorrow 9:00");
   });
 });

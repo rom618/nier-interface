@@ -25,6 +25,7 @@ struct Fake {
     threads: HashMap<String, String>,
     expiring: Vec<String>,
     deliver_fails: bool,
+    refusal_ends: Option<String>,
     tracks: HashMap<String, (String, Option<String>)>,
 }
 
@@ -182,6 +183,11 @@ impl Daemon {
     }
 
     fn after_decide(&self, p: &Value) {
+        if p["action"] == "refuse" {
+            let mid = p["mid"].as_str().unwrap().to_string();
+            let end = self.s.lock().unwrap().refusal_ends.clone().unwrap_or_else(|| "refused".into());
+            self.s.lock().unwrap().tracks.insert(mid, ("arrived".into(), Some(end)));
+        }
         if p["action"] != "deliver" {
             self.changed();
             return;
@@ -912,4 +918,48 @@ async fn a_card_past_its_useful_until_says_so() {
     lp.daemon.changed();
     let card = lp.item_where(|i| i["laposte"]["mid"] == "e2").await;
     assert_eq!(card["laposte"]["expired"], true, "{card}");
+}
+
+#[tokio::test]
+async fn refusing_sends_the_reason_and_closes_the_card_and_a_failure_keeps_it() {
+    let lp = lp_env(|_| {}).await;
+    lp.live().await;
+    lp.daemon.arrive("f1", "Yohan", "buy me a pony", None);
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "f1").await;
+    let (s, v) = lp.answer(&card, json!({"choice": "refuse", "text": "  not my job "})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["state"].as_str(), v["closed"]["line"].as_str()), (Some("closed"), Some("refused: not my job")));
+    let d = lp.daemon.calls("popup.decide");
+    assert_eq!(d[0].params, json!({"mid": "f1", "action": "refuse", "reason": "not my job"}));
+
+    lp.daemon.arrive("f2", "Yohan", "again", None);
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "f2").await;
+    let (s, v) = lp.answer(&card, json!({"choice": "refuse", "text": " "})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["closed"]["line"], "refused: refusé");
+    assert_eq!(lp.daemon.calls("popup.decide")[1].params["reason"], "refusé");
+
+    lp.daemon.s.lock().unwrap().refusal_ends = Some("kept".into());
+    lp.daemon.arrive("f3", "Yohan", "third", None);
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "f3").await;
+    let (s, v) = lp.answer(&card, json!({"choice": "refuse", "text": "no"})).await;
+    assert_ne!(s, 200, "{v}");
+    assert!(v.to_string().contains("did not refuse it: kept"), "{v}");
+    let open = lp.items().await.into_iter().find(|i| i["laposte"]["mid"] == "f3" && i["state"] == "open");
+    assert!(open.is_some(), "the card stays open after a failure");
+}
+
+#[tokio::test]
+async fn later_takes_a_time_and_refuses_a_bad_one() {
+    let lp = lp_env(|_| {}).await;
+    lp.live().await;
+    lp.daemon.arrive("t1", "Yohan", "later please", None);
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "t1").await;
+    let now = nier::db::now_ms() / 1000;
+    let (s, v) = lp.answer(&card, json!({"choice": "later", "until": now - 5, "text": "in 4 h"})).await;
+    assert_eq!(s, 400, "{v}");
+    let (s, v) = lp.answer(&card, json!({"choice": "later", "until": now + 4 * 3600, "text": "in 4 h"})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["closed"]["line"], "back in 4 h");
+    assert_eq!(lp.daemon.calls("popup.decide")[0].params["later_until"].as_i64(), Some(now + 4 * 3600));
 }

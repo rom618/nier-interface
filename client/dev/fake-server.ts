@@ -114,7 +114,7 @@ const scriptLogs = new Map<number, string[]>();
 const undoers = new Map<number, () => void>();
 let db: Db = seed();
 const hooks = { delay: 0, failDelivery: false, hold: false };
-const laposte = { state: "off", detail: null as string | null, sent: [] as { topic: number; to: string; type: string; body: string }[], replies: [] as { mid: string; text: string }[] };
+const laposte = { state: "off", detail: null as string | null, sent: [] as { topic: number; to: string; type: string; body: string }[], replies: [] as { mid: string; text: string }[], refused: [] as { mid: string; reason: string }[] };
 const me = { read_only: false, mirror: false, as_of: null as number | null, host_label: null as string | null };
 
 function poolSeed(now: number): PoolStats {
@@ -1033,7 +1033,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       hooks.delay = 0;
       hooks.failDelivery = false;
       hooks.hold = false;
-      Object.assign(laposte, { state: "off", detail: null, sent: [], replies: [] });
+      Object.assign(laposte, { state: "off", detail: null, sent: [], replies: [], refused: [] });
       Object.assign(me, { read_only: false, mirror: false, as_of: null, host_label: null });
       held = [];
       heldId = 1;
@@ -1580,7 +1580,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         return out;
       }
       if (choice === "later") {
-        closeItem(item, "back in 1 h");
+        closeItem(item, `back ${text || "in 1 h"}`);
+        return json(res, 200, item);
+      }
+      if (choice === "refuse") {
+        const reason = text || "refusé";
+        laposte.refused.push({ mid: lp.mid, reason });
+        closeItem(item, `refused: ${reason}`);
         return json(res, 200, item);
       }
       if (choice === "new") {

@@ -1237,7 +1237,7 @@ export async function answerLaposte(item: Item, body: ItemAnswerIn): Promise<boo
     const done = await api.answerItem(item.id, body);
     applyItem(done);
     if (done.result) resultToast(done);
-    else toast(body.choice === "later" ? "Back in 1 h" : body.choice === "reply" ? "Reply sent" : (done.closed?.line ?? "Done"));
+    else toast(body.choice === "later" ? `Back ${body.text ?? "in 1 h"}` : body.choice === "reply" ? "Reply sent" : (done.closed?.line ?? "Done"));
     return true;
   } catch (e) {
     toast(`Not done: ${fail(e)}`);
