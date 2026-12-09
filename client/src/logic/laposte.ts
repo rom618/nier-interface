@@ -1,4 +1,4 @@
-import type { Item, ItemAnswerIn, LaposteSender, LaposteStatus, LaposteView } from "../api/types";
+import type { Item, ItemAnswerIn, LaposteAdvice, LaposteSender, LaposteStatus, LaposteView } from "../api/types";
 
 export function laposteItems(items: Item[], topic: number | null): Item[] {
   return items.filter((i) => !!i.laposte && !i.closed && i.topic_id === topic).sort((a, b) => a.created - b.created);
@@ -42,8 +42,19 @@ export function topicNameFor(view: LaposteView): string {
   return words.join("-") || "la-poste";
 }
 
+export function adviceLine(a: LaposteAdvice): string {
+  const where = a.new_topic ? `new topic ${a.new_topic}` : a.thread ? `${a.topic} › ${a.thread}` : (a.topic ?? "");
+  return `Suggestion: ${where} — ${a.reason}`;
+}
+
 export const answer = {
   send: (topicId?: number): ItemAnswerIn => (topicId === undefined ? { choice: "send" } : { choice: "send", topic_id: topicId }),
+  there: (a: LaposteAdvice): ItemAnswerIn => {
+    if (a.new_topic) return { choice: "new", text: a.new_topic };
+    const out: ItemAnswerIn = { choice: "send", topic_id: a.topic_id ?? undefined };
+    if (a.thread_id) out.thread_id = a.thread_id;
+    return out;
+  },
   newTopic: (name: string): ItemAnswerIn => ({ choice: "new", text: name.trim() }),
   later: (): ItemAnswerIn => ({ choice: "later" }),
   reply: (text: string): ItemAnswerIn => ({ choice: "reply", text: text.trim() }),

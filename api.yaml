@@ -3089,6 +3089,36 @@ components:
             $ref: '#/components/schemas/ActivityTool'
         verb:
           type: string
+    Advice:
+      type: object
+      description: 'Haiku''s suggested destination for a new message: a topic and maybe one of its threads, or a new topic.'
+      required:
+      - reason
+      properties:
+        new_topic:
+          type:
+          - string
+          - 'null'
+        reason:
+          type: string
+        thread:
+          type:
+          - string
+          - 'null'
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        topic:
+          type:
+          - string
+          - 'null'
+        topic_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
     AgentItem:
       type: object
       required:
@@ -4049,6 +4079,11 @@ components:
           type:
           - string
           - 'null'
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
         topic_id:
           type:
           - integer
@@ -4216,6 +4251,10 @@ components:
       - transfer
       - replies
       properties:
+        advice:
+          oneOf:
+          - $ref: '#/components/schemas/Advice'
+          - type: 'null'
         attachments:
           type: array
           items:

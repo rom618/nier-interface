@@ -314,6 +314,30 @@ async fn a_resume_waits_for_the_input_box_before_anything_is_pasted() {
     assert!(new.args.last().unwrap().contains("--resume s-old"));
 }
 
+#[tokio::test]
+async fn a_throwaway_without_a_session_to_fork_starts_a_new_one_and_discards_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let mut cfg = config(dir.path());
+    cfg.resume_settle = Duration::from_millis(10);
+    let engine = ClaudeCodeEngine::new(tmux.clone(), cfg.clone());
+    let mut sp = spec(dir.path(), Some("route this"));
+    sp.ephemeral = true;
+    let handle = engine.start(sp.clone()).await.unwrap();
+    let session = engine.session_id(&handle).await.unwrap();
+    let new = tmux.calls().into_iter().find(|c| c.args[0] == "new-session").unwrap();
+    let command = new.args.last().unwrap();
+    assert!(command.contains(&format!("--session-id {session}")) && command.contains("--tools ''") && !command.contains("--resume"), "{command}");
+    assert!(!tmux.calls().iter().any(|c| c.args[0] == "paste-buffer"), "the question is on the command line");
+    let project = nier::engine::claude_code::transcript::project_dir(&cfg.projects_dir, &sp.cwd);
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join(format!("{session}.jsonl")), "{}\n").unwrap();
+    engine.stop(&handle).await.unwrap();
+    assert!(!project.join(format!("{session}.jsonl")).exists(), "a throwaway session leaves no transcript");
+    sp.resume = Some(nier::engine::Resume { session: "s-old".into(), fork: false });
+    assert!(engine.start(sp).await.is_err(), "a throwaway never resumes a session in place");
+}
+
 mod pi {
     use super::*;
     use nier::engine::pi::{PiConfig, PiEngine};

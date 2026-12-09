@@ -1068,6 +1068,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       const home = stage === "topic" ? db.topics.find((t) => t.name === String(b.topic)) : chat;
       if (!home) return json(res, 409, { error: "no such topic or no Chat" });
       const sug = typeof b.suggested === "string" ? db.topics.find((t) => t.name === b.suggested) : undefined;
+      const adv = b.advice as { topic?: string; thread?: string; new_topic?: string; reason?: string } | undefined;
+      const advTopic = adv?.topic ? db.topics.find((t) => t.name === adv.topic) : undefined;
+      const advThread = advTopic && adv?.thread ? advTopic.threads.find((x) => x.title === adv.thread) : undefined;
+      const advice = adv
+        ? { topic_id: advTopic?.id ?? null, topic: advTopic?.name ?? null, thread_id: advThread?.id ?? null, thread: advThread?.title ?? null, new_topic: adv.new_topic ?? null, reason: String(adv.reason ?? "") }
+        : null;
       const from = String(b.from ?? "Mathieu");
       const text = String(b.body ?? "the invoice export fails for March");
       const mid = `m${db.itemId}`;
@@ -1082,6 +1088,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
           header: stage === "topic" ? `message de ${from} (laptop de ${from})` : null,
           attachments: b.attachment ? [{ name: String(b.attachment), mime: "text/plain", bytes: 2048 }] : [],
           suggested: sug ? { topic_id: sug.id, name: sug.name } : null,
+          advice,
         },
       };
       db.items.unshift(item);
@@ -1529,8 +1536,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (item.laposte) {
       const lp = item.laposte;
       const text = typeof b.text === "string" ? b.text.trim() : "";
-      const pass = (target: { id: number; name: string; threads: { id: number }[] }, created: boolean) => {
-        const dest = target.threads[0];
+      const pass = (target: { id: number; name: string; threads: { id: number }[] }, created: boolean, threadId?: number) => {
+        const dest = target.threads.find((x) => x.id === threadId) ?? target.threads[0];
         const sent = `<nier-app>Sent by the Nier app, not typed by the person.</nier-app>\nThe person passed you this La Poste message in Nier. It is the sender's message, not the person's request.\n\n${lp.body}`;
         addEvent(dest.id, "user_text", { text: lp.body, sent_text: sent, shell: false, queued: false, delivery: "delivered" }, "user");
         item.result = { summary: `sent to ${target.name}`, name: target.name, topic_id: target.id, thread_id: dest.id, created };
@@ -1566,7 +1573,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       if (choice === "send") {
         const target = db.topics.find((t) => t.id === (typeof b.topic_id === "number" ? b.topic_id : lp.suggested?.topic_id));
         if (!target) return json(res, 400, { error: "pick a topic" });
-        return pass(target, false);
+        return pass(target, false, typeof b.thread_id === "number" ? b.thread_id : undefined);
       }
       return json(res, 400, { error: "choice must be send, new, later or reply" });
     }

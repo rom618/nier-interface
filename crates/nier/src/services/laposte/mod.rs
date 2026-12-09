@@ -1,3 +1,4 @@
+pub mod advice;
 pub mod rpc;
 pub mod wire;
 
@@ -66,6 +67,8 @@ pub struct LaposteView {
     pub transfer: bool,
     pub useful_until: Option<i64>,
     pub suggested: Option<SimilarTopic>,
+    #[serde(default)]
+    pub advice: Option<advice::Advice>,
     pub replies: Vec<String>,
     #[serde(default, skip_serializing)]
     pub full: Option<String>,
@@ -378,6 +381,15 @@ async fn card_for(state: &AppState, item: &wire::QueueItem) -> ServiceResult<Opt
     }
     let (chat, thread) = topics::chat(state).await?;
     let suggested = suggest(state, item).await?;
+    let transfer = item.transfert.as_ref().is_some_and(|t| !t.is_null());
+    let cached = match row.advice.as_deref() {
+        Some(json) => serde_json::from_str::<Option<advice::Advice>>(json).map_err(|e| ServiceError::Internal(e.to_string()))?,
+        None => None,
+    };
+    let advice = match cached {
+        Some(a) => advice::still_valid(&a, &advice::places(state).await?),
+        None => None,
+    };
     let view = LaposteView {
         mid: item.mid.clone(),
         short: item.short.clone(),
@@ -388,9 +400,10 @@ async fn card_for(state: &AppState, item: &wire::QueueItem) -> ServiceResult<Opt
         body: item.body.clone(),
         summary: item.summary.clone(),
         attachments: item.attachments.clone(),
-        transfer: item.transfert.as_ref().is_some_and(|t| !t.is_null()),
+        transfer,
         useful_until: Some(item.useful_until),
         suggested,
+        advice,
         replies: Vec::new(),
         full: None,
     };
@@ -399,7 +412,35 @@ async fn card_for(state: &AppState, item: &wire::QueueItem) -> ServiceResult<Opt
     let n = NewItem { kind: KIND.into(), text: format!("La Poste · {who}"), short: short.clone(), topic_id: Some(chat.id), thread_id: Some(thread), blocking: true, body: Some(stored(&view)), laposte_mid: Some(item.mid.clone()), ..Default::default() };
     let created = items::create(state, n).await?;
     q::set_card(&state.pool, &item.mid, created.id, now).await?;
+    if row.advice.is_none() && !transfer {
+        let (s, item, card) = (state.clone(), item.clone(), created.id);
+        tokio::spawn(async move { advise(&s, &item, card).await });
+    }
     Ok(Some(NewCard { title: format!("La Poste · {who}"), body: short }))
+}
+
+/// Asks Haiku once per message where it should go, keeps the answer (or its absence) and shows it on the card if still open.
+async fn advise(state: &AppState, item: &wire::QueueItem, card: i64) {
+    let advice = match advice::ask(state, &item.mid, &sender(&item.from), &item.kind, &item.body).await {
+        Ok(a) => Some(a),
+        Err(e) => {
+            tracing::warn!(error = %e, mid = %item.mid, "La Poste: no Haiku suggestion");
+            None
+        }
+    };
+    if let Err(e) = show_advice(state, &item.mid, card, advice).await {
+        tracing::warn!(error = %e, mid = %item.mid, "La Poste: Haiku suggestion not kept");
+    }
+}
+
+async fn show_advice(state: &AppState, mid: &str, card: i64, advice: Option<advice::Advice>) -> ServiceResult<()> {
+    q::set_advice(&state.pool, mid, &serde_json::to_string(&advice).map_err(|e| ServiceError::Internal(e.to_string()))?, now_ms()).await?;
+    let Some(advice) = advice else { return Ok(()) };
+    let Some(row) = items_q::get(&state.pool, card).await?.filter(|c| c.state == "open") else { return Ok(()) };
+    let view = LaposteView { advice: Some(advice), ..view_of(&row)? };
+    items_q::set_body(&state.pool, card, &stored(&view), now_ms()).await?;
+    items::publish(state, items_q::get(&state.pool, card).await?.ok_or(ServiceError::NotFound)?).await?;
+    Ok(())
 }
 
 async fn suggest(state: &AppState, item: &wire::QueueItem) -> ServiceResult<Option<SimilarTopic>> {
@@ -644,6 +685,18 @@ async fn thread_of(state: &AppState, topic_id: i64) -> ServiceResult<i64> {
     threads.iter().find(|t| t.state == "active").or(threads.first()).map(|t| t.id).ok_or(ServiceError::NotFound)
 }
 
+/// The thread the person picked when sending this message to `topic_id`, while it is still open there; else the topic's La Poste thread.
+async fn thread_for(state: &AppState, topic_id: i64, mid: &str) -> ServiceResult<i64> {
+    if let Some(row) = q::message(&state.pool, mid).await?
+        && row.send_topic_id == Some(topic_id)
+        && let Some(t) = row.send_thread_id
+        && tq::get_thread(&state.pool, t).await?.is_some_and(|th| th.topic_id == topic_id && th.state == "active" && !th.archived)
+    {
+        return Ok(t);
+    }
+    thread_of(state, topic_id).await
+}
+
 async fn on_deliver(state: &AppState, topic_id: i64, helper: &Helper, d: wire::Deliver) -> ServiceResult<()> {
     if let Err(e) = helper.rpc.call("driver.ack", json!({"convToken": helper.token, "mid": d.mid, "stage": "delivered"})).await {
         tracing::warn!(error = %e, "La Poste delivered ack failed");
@@ -668,7 +721,7 @@ async fn on_deliver(state: &AppState, topic_id: i64, helper: &Helper, d: wire::D
         return Ok(());
     }
     let (header, body) = split_delivery(&d.text);
-    let thread = thread_of(state, topic_id).await?;
+    let thread = thread_for(state, topic_id, &d.mid).await?;
     let view = LaposteView {
         mid: d.mid.clone(),
         short: d.short.clone(),
@@ -682,6 +735,7 @@ async fn on_deliver(state: &AppState, topic_id: i64, helper: &Helper, d: wire::D
         transfer: false,
         useful_until: None,
         suggested: None,
+        advice: None,
         replies: Vec::new(),
         full: Some(d.text.clone()),
     };
@@ -714,7 +768,7 @@ async fn forward(state: &AppState, topic_id: i64, mid: &str, text: &str) -> Serv
         return Err(ServiceError::Conflict("this message was already passed to the agent".into()));
     }
     let sent = async {
-        let thread = thread_of(state, topic_id).await?;
+        let thread = thread_for(state, topic_id, mid).await?;
         crate::services::workers::send_from_app(state, thread, &forward_text(text)).await
     }
     .await;
@@ -764,7 +818,7 @@ pub async fn answer(state: &AppState, item: ItemRow, a: &ItemAnswer) -> ServiceR
     match (view.stage.as_str(), a.choice.as_deref()) {
         ("triage", Some("send")) => {
             let to = a.topic_id.or(view.suggested.as_ref().map(|s| s.topic_id)).ok_or_else(|| ServiceError::BadRequest("pick a topic".into()))?;
-            send_card(state, &item, &view, to, false).await
+            send_card(state, &item, &view, to, a.thread_id, false).await
         }
         ("triage", Some("new")) => {
             let name = a.text.as_deref().map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| ServiceError::BadRequest("the new topic needs a name".into()))?;
@@ -772,7 +826,7 @@ pub async fn answer(state: &AppState, item: ItemRow, a: &ItemAnswer) -> ServiceR
                 return Err(transfer_refusal(&view));
             }
             let topic = topics::create(state, name, TopicKind::Task, None).await?.topic;
-            send_card(state, &item, &view, topic.id, true).await
+            send_card(state, &item, &view, topic.id, None, true).await
         }
         ("triage", Some("later")) => later(state, &item, &view).await,
         (_, Some("reply")) => reply(state, &item, view, a.text.as_deref()).await,
@@ -791,7 +845,7 @@ fn transfer_refusal(view: &LaposteView) -> ServiceError {
     ServiceError::BadRequest(format!("a conversation transfer opens in a terminal: run `laposte deliver {}` there", view.short))
 }
 
-async fn send_card(state: &AppState, item: &ItemRow, view: &LaposteView, to: i64, created: bool) -> ServiceResult<ItemView> {
+async fn send_card(state: &AppState, item: &ItemRow, view: &LaposteView, to: i64, thread: Option<i64>, created: bool) -> ServiceResult<ItemView> {
     if view.transfer {
         return Err(transfer_refusal(view));
     }
@@ -799,17 +853,22 @@ async fn send_card(state: &AppState, item: &ItemRow, view: &LaposteView, to: i64
     if topic.state == "archived" {
         return Err(ServiceError::Conflict(format!("{} is archived", topic.name)));
     }
+    if let Some(t) = thread
+        && !tq::get_thread(&state.pool, t).await?.is_some_and(|th| th.topic_id == topic.id && th.state == "active" && !th.archived)
+    {
+        return Err(ServiceError::Conflict(format!("that thread is no longer open in {}", topic.name)));
+    }
     let helper = ensure_helper(state, topic.id).await?;
-    q::decide(&state.pool, &view.mid, Some("send"), Some(topic.id), now_ms()).await?;
+    q::decide(&state.pool, &view.mid, Some("send"), Some(topic.id), thread, now_ms()).await?;
     let params = json!({"mid": view.mid, "action": "deliver", "conv": helper.conv, "follow_hours": FOLLOW_HOURS, "tell_conv": false});
     if let Err(e) = decide(state, params).await {
-        q::decide(&state.pool, &view.mid, None, None, now_ms()).await?;
+        q::decide(&state.pool, &view.mid, None, None, None, now_ms()).await?;
         if e.code == code::NO_MESSAGE {
             close_item(state, item.id, "sorted elsewhere", None).await?;
         }
         return Err(unavailable(e));
     }
-    let thread = thread_of(state, topic.id).await?;
+    let thread = thread_for(state, topic.id, &view.mid).await?;
     let summary = format!("sent to {}", topic.name);
     let result = ItemResult { summary: summary.clone(), name: Some(topic.name.clone()), topic_id: Some(topic.id), thread_id: Some(thread), created };
     if items_q::get(&state.pool, item.id).await?.is_some_and(|i| i.state == "open") {
@@ -820,9 +879,9 @@ async fn send_card(state: &AppState, item: &ItemRow, view: &LaposteView, to: i64
 
 async fn later(state: &AppState, item: &ItemRow, view: &LaposteView) -> ServiceResult<ItemView> {
     let until = now_ms() / 1000 + LATER_SECS;
-    q::decide(&state.pool, &view.mid, Some("later"), None, now_ms()).await?;
+    q::decide(&state.pool, &view.mid, Some("later"), None, None, now_ms()).await?;
     if let Err(e) = decide(state, json!({"mid": view.mid, "action": "later", "later_until": until})).await {
-        q::decide(&state.pool, &view.mid, None, None, now_ms()).await?;
+        q::decide(&state.pool, &view.mid, None, None, None, now_ms()).await?;
         return Err(unavailable(e));
     }
     close_item(state, item.id, "back in 1 h", None).await
@@ -912,7 +971,7 @@ mod tests {
 
     #[test]
     fn the_stored_view_keeps_the_delivery_but_never_shows_it() {
-        let v = LaposteView { mid: "m".into(), short: "LP-1".into(), stage: "topic".into(), from: None, header: Some("h".into()), kind: None, body: "b".into(), summary: None, attachments: vec![], transfer: false, useful_until: None, suggested: None, replies: vec![], full: Some("full block".into()) };
+        let v = LaposteView { mid: "m".into(), short: "LP-1".into(), stage: "topic".into(), from: None, header: Some("h".into()), kind: None, body: "b".into(), summary: None, attachments: vec![], transfer: false, useful_until: None, suggested: None, advice: None, replies: vec![], full: Some("full block".into()) };
         let back = parse_view(&stored(&v)).unwrap();
         assert_eq!(back, v);
         assert!(!serde_json::to_string(&back).unwrap().contains("full block"));

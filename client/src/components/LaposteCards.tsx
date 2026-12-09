@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as api from "../api/client";
 import type { Item, LapostePerson, LaposteType, LaposteView } from "../api/types";
-import { answer, cardTitle, laposteItems, sizeLabel, statusLine, topicNameFor } from "../logic/laposte";
+import { adviceLine, answer, cardTitle, laposteItems, sizeLabel, statusLine, topicNameFor } from "../logic/laposte";
 import { isChatTopic } from "../logic/topics";
 import { answerLaposte, dismissLaposte, setModal, startLapostePick, toast } from "../store/actions";
 import { useCurrent } from "../store/selectors";
@@ -16,6 +16,7 @@ function Card({ item, view }: { item: Item; view: LaposteView }) {
   const [text, setText] = useState("");
   const triage = view.stage === "triage";
   const suggested = item.similar ?? view.suggested ?? null;
+  const advice = triage && !view.transfer ? (view.advice ?? null) : null;
   const run = async (body: Parameters<typeof answerLaposte>[1]) => {
     setBusy(true);
     const ok = await answerLaposte(item, body);
@@ -27,13 +28,28 @@ function Card({ item, view }: { item: Item; view: LaposteView }) {
     setText(b === "new" ? topicNameFor(view) : "");
   };
   return (
-    <div className="routecard lpcard" data-laposte={item.id} data-mid={view.mid}>
+    <div
+      className="routecard lpcard"
+      data-laposte={item.id}
+      data-mid={view.mid}
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" || e.target !== e.currentTarget || !advice || busy || box) return;
+        e.preventDefault();
+        void run(answer.there(advice));
+      }}
+    >
       <div className="lphead">
         <b>La Poste</b>
         <span>{cardTitle(view)}</span>
         {view.type && <span className="tag">{view.type}</span>}
       </div>
       {view.summary && <div className="rctext">{view.summary}</div>}
+      {advice && (
+        <div className="rcsim lpadvice" title="Haiku's suggestion. Enter on the card sends it there.">
+          {adviceLine(advice)}
+        </div>
+      )}
       <pre className="rcbody">{view.body}</pre>
       {view.attachments.length > 0 && (
         <ul className="lpatt" aria-label="Attachments">
@@ -71,14 +87,19 @@ function Card({ item, view }: { item: Item; view: LaposteView }) {
       )}
       {!box && (
         <div className="rcacts">
-          {triage && !view.transfer && suggested && (
+          {advice && (
+            <Btn variant="primary" data-act="lp-there" loading={busy} onClick={() => void run(answer.there(advice))}>
+              Send there
+            </Btn>
+          )}
+          {triage && !view.transfer && !advice && suggested && (
             <Btn variant="primary" data-act="lp-send" loading={busy} onClick={() => void run(answer.send(suggested.topic_id))}>
               Send to {suggested.name}
             </Btn>
           )}
           {triage && !view.transfer && (
             <LinkBtn data-act="lp-other" disabled={busy} onClick={() => startLapostePick(item)}>
-              {suggested ? "Other topic…" : "Send to a topic…"}
+              {advice || suggested ? "Other topic…" : "Send to a topic…"}
             </LinkBtn>
           )}
           {triage && !view.transfer && (
