@@ -69,3 +69,10 @@ export function kindTarget(item: Item): { name: string; kind: string } | null {
   const body = JSON.parse(item.body) as { verb?: string; data?: { kind?: string } | null };
   return body.verb === "propose-kind" && body.data?.kind ? { name: item.name, kind: body.data.kind } : null;
 }
+
+export function newTopicSlot(topics: Topic[], query: string): "first" | "last" {
+  const q = query.trim().toLowerCase();
+  return q && !topics.some((t) => t.name.toLowerCase() === q) ? "first" : "last";
+}
+
+export const canAddThread = (topic: Topic) => topic.kind === "area";

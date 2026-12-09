@@ -1,9 +1,9 @@
 import { setEngine } from "../api/client";
 import { flat } from "../logic/threads";
-import { openThread, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks, toggleThreadArchive } from "../store/actions";
+import { createThreadNamed, openThread, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks, toggleThreadArchive } from "../store/actions";
 import { useState } from "react";
 import type { Thread, Topic, WorkerState } from "../api/types";
-import { isChatTopic } from "../logic/topics";
+import { canAddThread, isChatTopic } from "../logic/topics";
 import { useCaps, useCurrent, useCurrentAgents, useSideView } from "../store/selectors";
 import { openTasks } from "../logic/tasks";
 import { openDocPage } from "../store/reader";
@@ -76,7 +76,7 @@ export function ChatHead() {
         ) : (
           <>
             <span className="area">{topic.name}</span>
-            {topic.threads.length > 1 ? (
+            {topic.threads.length > 1 || canAddThread(topic) ? (
               <ThreadPicker topic={topic} thread={thread} workers={workers} />
             ) : (
               <>
@@ -235,6 +235,43 @@ export function ChatHead() {
   );
 }
 
+function NewThread({ close }: { close: () => void }) {
+  const [naming, setNaming] = useState(false);
+  const [title, setTitle] = useState("");
+  const [error, setError] = useState("");
+  if (!naming)
+    return (
+      <button id="newThread" onClick={() => setNaming(true)}>
+        <span className="mi">New thread</span>
+      </button>
+    );
+  return (
+    <div className="newname">
+      <input
+        id="newThreadName"
+        autoFocus
+        value={title}
+        placeholder="Name the new thread"
+        aria-label="New thread name"
+        maxLength={100}
+        onChange={(e) => setTitle(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            setNaming(false);
+            setTitle("");
+            setError("");
+          }
+          if (e.key === "Enter" && title.trim()) {
+            void createThreadNamed(title).then((err) => (err ? setError(err) : close()));
+          }
+        }}
+      />
+      {error && <small className="bad">{error}</small>}
+    </div>
+  );
+}
+
 function ThreadPicker({ topic, thread, workers }: { topic: Topic; thread: Thread; workers: Record<number, WorkerState> }) {
   const [showArchived, setShowArchived] = useState(false);
   const list = flat(topic);
@@ -273,6 +310,7 @@ function ThreadPicker({ topic, thread, workers }: { topic: Topic; thread: Thread
     >
       {(close) => (
         <>
+          {canAddThread(topic) && <NewThread close={close} />}
           {list.map(row(close))}
           {archived.length > 0 && (
             <button id="archivedThreads" className="tarch" aria-expanded={showArchived} onClick={() => setShowArchived(!showArchived)}>

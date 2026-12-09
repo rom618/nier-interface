@@ -1252,6 +1252,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (path === "/api/topics" && m === "POST") {
     const b = await body(req);
+    if (b.parent_topic !== undefined) {
+      const parent = db.topics.find((t) => t.id === b.parent_topic);
+      if (!parent) return json(res, 404, { error: "not found" });
+      if (parent.kind !== "area") return json(res, 400, { error: "threads are added to area topics only" });
+      if (parent.threads.some((x) => x.title === b.name)) return json(res, 409, { error: "thread exists" });
+      parent.threads.push(thread(Math.max(0, ...db.topics.flatMap((t) => t.threads.map((x) => x.id))) + 1, parent.id, String(b.name), "active", ""));
+      return json(res, 200, topicView(parent));
+    }
     if (db.topics.some((t) => t.name === b.name)) return json(res, 409, { error: "exists" });
     const id = db.topics.length + 100;
     const t = topic(id, String(b.name), "active", [], String(b.kind ?? "task"));
