@@ -79,6 +79,9 @@ pub struct ItemView {
     /// `soon` for a La Poste message La Poste delivered to a topic: the lanes migration puts it in Soon; null for every other item.
     pub lane: Option<String>,
     pub laposte: Option<crate::services::laposte::LaposteView>,
+    /// `auto` for an item Nier made from a question or to-do left in a reply (the reply's event is `event_id`, the sentence is `body`); null otherwise.
+    pub origin: Option<String>,
+    pub event_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -238,6 +241,8 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         similar,
         lane: r.lane,
         laposte,
+        origin: r.origin,
+        event_id: r.event_id,
     })
 }
 

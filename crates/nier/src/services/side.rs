@@ -73,6 +73,27 @@ pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceRes
     one_turn(state, spec, &prompt, &topic, thread_id, Duration::from_millis(state.config.side_timeout_ms)).await
 }
 
+/// One turn of `model` through a throwaway Claude Code worker homed in Chat (no resume, nothing kept), at most `wait`.
+pub async fn throwaway(state: &AppState, name: String, model: &str, env: Vec<(String, String)>, prompt: &str, wait: Duration) -> ServiceResult<String> {
+    let (chat, thread) = crate::services::topics::chat(state).await?;
+    let spec = WorkerSpec {
+        settings_dir: state.config.workers_dir.join(&name),
+        name,
+        cwd: PathBuf::from(&chat.folder),
+        model: model.into(),
+        effort: None,
+        perm_mode: crate::services::topic_ops::worker_mode(state, &chat).0.to_string(),
+        env,
+        bootstrap: Some(prompt.to_string()),
+        extra_dirs: Vec::new(),
+        allow_rules: Vec::new(),
+        resume: None,
+        ephemeral: true,
+    };
+    let home = topics_q::TopicRow { engine: "claude-code".into(), ..chat };
+    one_turn(state, spec, prompt, &home, thread, wait).await
+}
+
 /// Runs a throwaway worker for one answer to `prompt` (its bootstrap), then stops it and removes its settings; its session is Nier's own, tied to `thread_id`.
 pub async fn one_turn(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q::TopicRow, thread_id: i64, timeout: Duration) -> ServiceResult<String> {
     let (name, settings_dir) = (spec.name.clone(), spec.settings_dir.clone());

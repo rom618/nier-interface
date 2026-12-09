@@ -4,6 +4,7 @@ pub mod agent_keys;
 pub mod agent_log;
 pub mod agent_spec;
 pub mod auth;
+pub mod auto_items;
 pub mod extra_listener;
 pub mod me;
 pub mod mirror;

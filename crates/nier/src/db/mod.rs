@@ -113,6 +113,7 @@ fn mirror_scrub() -> Vec<String> {
         format!("DELETE FROM perm_rules WHERE topic_id IN ({p})"),
         format!("UPDATE slots SET topic_id = NULL, pinned = 0 WHERE topic_id IN ({p})"),
         format!("DELETE FROM topic_folders WHERE topic_id IN ({p})"),
+        format!("DELETE FROM topic_auto_items_off WHERE topic_id IN ({p})"),
         format!("DELETE FROM agent_writes WHERE applied_id IN (SELECT id FROM sort_applied WHERE topic_id IN ({p}))"),
         format!("DELETE FROM sort_applied WHERE topic_id IN ({p})"),
         format!("DELETE FROM sort_proposals WHERE topic_id IN ({p})"),

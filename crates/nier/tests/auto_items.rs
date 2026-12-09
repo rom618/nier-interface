@@ -1,0 +1,181 @@
+mod common;
+use nier::engine::{Engine, EngineEventKind};
+use nier::services::auto_items::PREFIX;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+const REPLY: &str = "C'est corrigé et testé.\n\nTu veux que je déploie en prod maintenant ? Oui ou non.\nIl te reste à prévenir Mathieu.";
+
+async fn auto_env() -> common::Env {
+    let env = common::env_with(|c| c.auto_items = true).await;
+    nier::services::topics::ensure_chat(&env.state).await.unwrap();
+    env
+}
+
+/// A thread whose worker took one message and has not answered it yet.
+async fn busy(env: &common::Env, name: &str) -> (i64, String) {
+    env.engine.set_silent(true);
+    let t = env.new_thread(name).await;
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "fix the export"}))).await;
+    for _ in 0..400 {
+        if let Some(r) = env.state.workers.get(t) {
+            let worker = r.handle.name.clone();
+            if env.engine.sent(&worker).iter().any(|s| s.contains("fix the export")) {
+                return (t, worker);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the message never reached a worker");
+}
+
+fn end_turn(env: &common::Env, worker: &str, text: &str) {
+    env.engine.push(worker, EngineEventKind::AssistantText { text: text.into(), message_id: Some("m-final".into()), stop_reason: Some("end_turn".into()) });
+    env.engine.push(worker, EngineEventKind::TurnEnd);
+}
+
+fn classifiers(env: &common::Env) -> Vec<String> {
+    let mut names: Vec<String> = env.engine.names().into_iter().filter(|n| n.starts_with(PREFIX)).collect();
+    names.sort();
+    names
+}
+
+async fn classifier(env: &common::Env, n: usize) -> String {
+    for _ in 0..400 {
+        if let Some(name) = classifiers(env).get(n - 1) {
+            return name.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the reply was not classified {n} times");
+}
+
+fn haiku_says(env: &common::Env, worker: &str, answer: Value) {
+    env.engine.push(worker, EngineEventKind::AssistantText { text: answer.to_string(), message_id: Some("h1".into()), stop_reason: Some("end_turn".into()) });
+    env.engine.push(worker, EngineEventKind::TurnEnd);
+}
+
+async fn items(env: &common::Env, t: i64) -> Vec<Value> {
+    let (_, list) = env.call("GET", "/api/items", None).await;
+    list.as_array().unwrap().iter().filter(|i| i["thread_id"] == t).cloned().collect()
+}
+
+async fn wait_items(env: &common::Env, t: i64, n: usize) -> Vec<Value> {
+    for _ in 0..400 {
+        let list = items(env, t).await;
+        if list.len() >= n {
+            return list;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("thread {t} never had {n} items: {:?}", items(env, t).await);
+}
+
+async fn classifier_done(env: &common::Env, name: &str) {
+    for _ in 0..400 {
+        if !env.engine.live_names().await.contains(&name.to_string()) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{name} was never stopped");
+}
+
+#[tokio::test]
+async fn a_question_and_an_action_left_in_the_reply_become_items_and_the_answer_goes_to_the_session() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    end_turn(&env, &worker, REPLY);
+    let name = classifier(&env, 1).await;
+    let spec = env.engine.spec(&name).unwrap();
+    assert_eq!((spec.model.as_str(), spec.ephemeral, spec.resume.is_none()), ("haiku", true, true));
+    let prompt = spec.bootstrap.unwrap();
+    assert!(prompt.contains(REPLY) && prompt.contains("Open items of this conversation:\n(none)"), "{prompt}");
+    haiku_says(
+        &env,
+        &name,
+        json!({"items": [
+            {"kind": "question", "text": "Déployer en prod maintenant ?", "quote": "Tu veux que je déploie en prod maintenant ?", "choices": ["Oui", "Non"]},
+            {"kind": "todo", "text": "Prévenir Mathieu", "quote": "Il te reste à prévenir Mathieu."},
+        ]}),
+    );
+    let list = wait_items(&env, t, 2).await;
+    let final_event = env.events(t).await.into_iter().rev().find(|e| e["kind"] == "assistant_text").unwrap()["id"].clone();
+    let q = list.iter().find(|i| i["kind"] == "question").unwrap();
+    assert_eq!((q["text"].as_str(), q["blocking"].as_bool(), q["origin"].as_str()), (Some("Déployer en prod maintenant ?"), Some(true), Some("auto")));
+    assert_eq!((q["body"].as_str(), &q["event_id"]), (Some("Tu veux que je déploie en prod maintenant ?"), &final_event));
+    assert_eq!(q["choices"], json!([{"id": "Oui", "label": "Oui"}, {"id": "Non", "label": "Non"}]));
+    let todo = list.iter().find(|i| i["kind"] == "later").unwrap();
+    assert_eq!((todo["text"].as_str(), todo["blocking"].as_bool(), todo["origin"].as_str()), (Some("Prévenir Mathieu"), Some(false), Some("auto")));
+    classifier_done(&env, &name).await;
+
+    let id = q["id"].as_i64().unwrap();
+    let before = env.engine.sent(&worker).len();
+    let (s, v) = env.call("POST", &format!("/api/items/{id}/answer"), Some(json!({"choice": "Oui"}))).await;
+    assert_eq!(s, 200, "{v}");
+    let sent = env.wait_sent(&worker, before + 1).await;
+    assert!(sent.last().unwrap().contains(&format!("Item #{id}: Oui")), "{sent:?}");
+}
+
+#[tokio::test]
+async fn what_an_open_item_already_covers_is_not_made_twice() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    let topic_id = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
+    nier::db::items::insert(
+        &env.state.pool,
+        &nier::db::items::NewItem { kind: "later".into(), text: "Prévenir  Mathieu".into(), short: "Prévenir Mathieu".into(), topic_id: Some(topic_id), thread_id: Some(t), ..Default::default() },
+        nier::db::now_ms(),
+    )
+    .await
+    .unwrap();
+    end_turn(&env, &worker, REPLY);
+    let name = classifier(&env, 1).await;
+    assert!(env.engine.spec(&name).unwrap().bootstrap.unwrap().contains("- [later] Prévenir Mathieu\n"), "the open items are listed for Haiku");
+    haiku_says(&env, &name, json!({"items": [{"kind": "todo", "text": "prévenir mathieu", "quote": "Il te reste à prévenir Mathieu."}]}));
+    classifier_done(&env, &name).await;
+    assert_eq!(items(&env, t).await.len(), 1, "no second item");
+}
+
+#[tokio::test]
+async fn small_talk_a_pressed_button_chat_and_a_topic_turned_off_make_nothing() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    end_turn(&env, &worker, "Avec plaisir, bonne soirée !");
+    let name = classifier(&env, 1).await;
+    haiku_says(&env, &name, json!({"items": []}));
+    classifier_done(&env, &name).await;
+    assert!(items(&env, t).await.is_empty());
+
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "note it"}))).await;
+    env.wait_sent(&worker, 3).await;
+    env.engine.push(&worker, EngineEventKind::ToolCall { id: "c1".into(), name: "mcp__nier__signal".into(), input: json!({"verb": "todo-for-you", "text": "Prévenir Mathieu"}) });
+    env.engine.push(&worker, EngineEventKind::ToolResult { tool_use_id: "c1".into(), content: "{\"shown\": true}".into(), is_error: false });
+    end_turn(&env, &worker, "C'est noté dans tes items. Il te reste à prévenir Mathieu.");
+
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/command"), Some(json!({"name": "auto-items", "arg": "off"}))).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["note"].as_str().unwrap().contains("/auto-items on"), "{v}");
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "and then?"}))).await;
+    env.wait_sent(&worker, 4).await;
+    end_turn(&env, &worker, REPLY);
+
+    let (_, chat) = nier::services::topics::chat(&env.state).await.unwrap();
+    env.call("POST", &format!("/api/threads/{chat}/messages"), Some(json!({"text": "salut"}))).await;
+    let chat_worker = loop {
+        if let Some(r) = env.state.workers.get(chat) {
+            break r.handle.name.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    env.wait_sent(&chat_worker, 2).await;
+    end_turn(&env, &chat_worker, REPLY);
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(classifiers(&env).len(), 1, "only the small talk turn was classified");
+    let (_, v) = env.call("POST", &format!("/api/threads/{t}/command"), Some(json!({"name": "auto-items", "arg": "on"}))).await;
+    assert!(v["note"].as_str().unwrap().contains("/auto-items off"), "{v}");
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/command"), Some(json!({"name": "auto-items", "arg": "maybe"}))).await;
+    assert_eq!(s, 400);
+}

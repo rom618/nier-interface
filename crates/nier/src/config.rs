@@ -43,6 +43,7 @@ pub struct Config {
     pub usage: UsageConfig,
     pub warm_wait_secs: u64,
     pub side_timeout_ms: u64,
+    pub auto_items: bool,
     pub sort_model: String,
     pub sort_weekly: bool,
     pub hold_engines: Vec<String>,
@@ -315,6 +316,7 @@ impl Config {
             usage: parse_usage(std::env::var("NIER_USAGE").ok().as_deref(), |name| std::env::var(name).ok(), &home).unwrap_or_else(|e| panic!("NIER_USAGE: {e}")),
             warm_wait_secs: 90,
             side_timeout_ms: 120_000,
+            auto_items: true,
             hold_engines: std::env::var("NIER_HOLD_ENGINES").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             worker_disabled_plugins: std::env::var("NIER_WORKER_DISABLED_PLUGINS").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             held_flush_secs: 120,
@@ -376,6 +378,7 @@ impl Config {
         c.mirror_host_label = None;
         c.permission_judge = PermissionJudge::Nier;
         c.laposte = None;
+        c.auto_items = false;
         c.ciel_url = None;
         c.signin_user = Some("person".into());
         c

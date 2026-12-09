@@ -67,5 +67,21 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   the same way).
 - UC-todo-7 the worker's bootstrap `## Topic` block lists the first 10 open later/check items with the
   total and carries the layout paragraph (also UC-files-11).
+- UC-todo-9 items from a reply. Trigger: a worker turn ends (Claude Code Stop) with a reply that
+  asks the person something or leaves them an action or a check ("Tu veux que je … ?", "Il te reste
+  à …") while the turn pressed no item button (signal with an item verb, AskUserQuestion,
+  ExitPlanMode). Main: Nier gives the final text of the reply and the thread's open items to Haiku
+  (a throwaway Claude Code worker, no tools, 20 s at most) and makes at most 3 items: a question
+  (blocking, with the options the reply lists when there are 2 to 6, else a free answer), a `later`
+  (todo-for-you) or a `check` (check-this). Each item has `origin: "auto"`, a one-line text in the
+  reply's language, the quoted sentence as `body` and the reply's `event_id`. Answering it is a
+  normal item answer: the question's answer goes to the session at once, the others with the next
+  message. Alternatives: Haiku finds nothing (small talk, a report) and nothing is made; an item
+  whose quote is not in the reply is dropped; an open item of the thread with the same text or made
+  from the same sentence, or one Haiku judges the same intent, is not made again; the person wrote
+  again before Haiku answered and nothing is made; internal turns, interrupted turns, the Chat topic
+  and sort runs are never classified. `/auto-items off` (or `on`) in a thread turns it off (on) for
+  its topic; it is on by default. The worker rules also say that anything the person must answer,
+  do or check becomes an item, never only a sentence of the reply.
 - UC-todo-8 (client step, e2e) the topic list shows open counts, the blocking mark, the "needs you"
   filter and "not started".

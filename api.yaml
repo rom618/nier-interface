@@ -4176,6 +4176,11 @@ components:
         created:
           type: integer
           format: int64
+        event_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
         id:
           type: integer
           format: int64
@@ -4194,6 +4199,11 @@ components:
           type:
           - string
           - 'null'
+        origin:
+          type:
+          - string
+          - 'null'
+          description: '`auto` for an item Nier made from a question or to-do left in a reply (the reply''s event is `event_id`, the sentence is `body`); null otherwise.'
         questions: {}
         result:
           oneOf:

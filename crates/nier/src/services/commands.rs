@@ -19,6 +19,7 @@ pub const NATIVE: &[(&str, &str, bool)] = &[
     ("btw", "Ask a side question without adding it to the conversation", true),
     ("model", "Choose the model: opus, sonnet, haiku, fable, default", true),
     ("effort", "Choose the effort: low, medium, high, xhigh, max, default", true),
+    ("auto-items", "Turn into items the questions and to-dos left in replies of this topic: on, off", false),
 ];
 
 pub const BLOCKED: &[&str] = &[
@@ -153,6 +154,7 @@ pub async fn run(state: &AppState, thread_id: i64, name: &str, arg: Option<&str>
         }
         "status" => Ok(CommandOut { done: true, note: Some(status_note(state, thread_id).await?) }),
         "cost" => Ok(CommandOut { done: true, note: Some(cost_note(state, thread_id).await?) }),
+        "auto-items" => Ok(CommandOut { done: true, note: Some(crate::services::auto_items::set(state, thread_id, arg.unwrap_or("")).await?) }),
         other if is_native(other) => Err(ServiceError::BadRequest(format!("/{other} is handled by the app, not by the server"))),
         other => Err(ServiceError::BadRequest(format!("/{other} is not a Nier command; send it as a message"))),
     }

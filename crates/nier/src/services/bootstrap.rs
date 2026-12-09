@@ -110,7 +110,7 @@ pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
     )
 }
 
-pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an item (todo-for-you, check-this, question and the other verbs): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created, since it is yours now (item-done cannot close imported TODO lines or items of another topic).";
+pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an item (todo-for-you, check-this, question and the other verbs): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created, since it is yours now (item-done cannot close imported TODO lines or items of another topic). Anything the person must answer, do or check becomes an item (question / todo-for-you / check-this), never only a sentence in your reply.";
 
 pub const TASKS_RULE: &str = "Task list: every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words, even when you start on it right away; set it in_progress when you start it and completed only once it is done and verified; keep its description saying where it stands (branch, what it waits for, what is left) and its metadata.progress, a number from 0 to 5, up to date as it advances (TaskUpdate). Never drop or delete a request silently: one the user cancels is completed with a description that says so. The user sees this list in Nier.";
 

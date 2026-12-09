@@ -33,6 +33,8 @@ pub struct ItemRow {
     pub target_topic_id: Option<i64>,
     pub lane: Option<String>,
     pub laposte_mid: Option<String>,
+    pub origin: Option<String>,
+    pub event_id: Option<i64>,
     pub created: i64,
     pub updated: i64,
 }
@@ -41,7 +43,7 @@ macro_rules! item_select {
     ($tail:literal) => {
         concat!(
             "SELECT id, kind, text, short, topic_id, thread_id, blocking, state, choice, note, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, \
-             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, target_topic_id, lane, laposte_mid, created, updated FROM items ",
+             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, target_topic_id, lane, laposte_mid, origin, event_id, created, updated FROM items ",
             $tail
         )
     };
@@ -69,12 +71,14 @@ pub struct NewItem {
     pub target_topic_id: Option<i64>,
     pub lane: Option<String>,
     pub laposte_mid: Option<String>,
+    pub origin: Option<String>,
+    pub event_id: Option<i64>,
 }
 
 pub async fn insert(pool: &Pool, n: &NewItem, now: i64) -> Result<ItemRow, DbError> {
     let id = sqlx::query(
-        "INSERT INTO items (kind, text, short, topic_id, thread_id, blocking, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, source_file, source_line, source_text, target_topic_id, lane, laposte_mid, created, updated)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO items (kind, text, short, topic_id, thread_id, blocking, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, source_file, source_line, source_text, target_topic_id, lane, laposte_mid, origin, event_id, created, updated)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&n.kind)
     .bind(&n.text)
@@ -96,6 +100,8 @@ pub async fn insert(pool: &Pool, n: &NewItem, now: i64) -> Result<ItemRow, DbErr
     .bind(n.target_topic_id)
     .bind(&n.lane)
     .bind(&n.laposte_mid)
+    .bind(&n.origin)
+    .bind(n.event_id)
     .bind(now)
     .bind(now)
     .execute(pool)
@@ -178,6 +184,20 @@ pub async fn find_open_text(pool: &Pool, topic_id: i64, kind: &str, text: &str) 
 
 pub async fn open_of_kind(pool: &Pool, topic_id: i64, kind: &str) -> Result<Vec<ItemRow>, DbError> {
     sqlx::query_as(item_select!("WHERE topic_id = ? AND kind = ? AND pending_id IS NULL AND laposte_mid IS NULL AND state IN ('open', 'selected') ORDER BY id")).bind(topic_id).bind(kind).fetch_all(pool).await
+}
+
+pub async fn open_of_thread(pool: &Pool, thread_id: i64) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE thread_id = ? AND state IN ('open', 'selected') ORDER BY id")).bind(thread_id).fetch_all(pool).await
+}
+
+pub async fn auto_items_on(pool: &Pool, topic_id: i64) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM topic_auto_items_off WHERE topic_id = ?").bind(topic_id).fetch_one(pool).await? == 0)
+}
+
+pub async fn set_auto_items(pool: &Pool, topic_id: i64, on: bool) -> Result<(), DbError> {
+    let sql = if on { "DELETE FROM topic_auto_items_off WHERE topic_id = ?" } else { "INSERT OR IGNORE INTO topic_auto_items_off (topic_id) VALUES (?)" };
+    sqlx::query(sql).bind(topic_id).execute(pool).await?;
+    Ok(())
 }
 
 pub async fn reopen(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
