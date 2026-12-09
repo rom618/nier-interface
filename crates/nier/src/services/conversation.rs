@@ -108,7 +108,6 @@ pub async fn append(state: &AppState, a: Append) -> ServiceResult<Option<EventVi
     )
     .await?;
     let Some(row) = row else { return Ok(None) };
-    topics::touch_topic(&state.pool, thread.topic_id, ts).await?;
     let view = EventView::from(row);
     if !a.internal {
         state.bus.send(StreamMsg::Event { thread_id: a.thread_id, event: view.clone() });

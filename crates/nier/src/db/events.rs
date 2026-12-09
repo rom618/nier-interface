@@ -45,7 +45,7 @@ macro_rules! event_select {
 }
 
 pub async fn append(pool: &Pool, e: &NewEvent<'_>) -> Result<Option<EventRow>, DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     let result = sqlx::query(
         "INSERT OR IGNORE INTO events (thread_id, seq, ts, kind, role, body_json, internal, source_uuid)
          SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5, ?6, ?7 FROM events WHERE thread_id = ?1",
@@ -73,8 +73,10 @@ pub async fn append(pool: &Pool, e: &NewEvent<'_>) -> Result<Option<EventRow>, D
             .execute(&mut *tx)
             .await?;
     }
+    sqlx::query("UPDATE topics SET updated = ? WHERE id = ?").bind(e.ts).bind(e.topic_id).execute(&mut *tx).await?;
+    let row = sqlx::query_as(event_select!("WHERE id = ?")).bind(id).fetch_optional(&mut *tx).await?;
     tx.commit().await?;
-    get(pool, id).await
+    Ok(row)
 }
 
 pub struct NewImported<'a> {
@@ -90,7 +92,7 @@ pub struct NewImported<'a> {
 }
 
 pub async fn insert_imported(pool: &Pool, e: &NewImported<'_>) -> Result<Option<i64>, DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     let result = sqlx::query(
         "INSERT INTO events (thread_id, seq, ts, kind, role, body_json, internal, source_uuid, transcript_id)
          SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5, 0, ?6, ?7 FROM events WHERE thread_id = ?1
@@ -118,7 +120,7 @@ pub async fn insert_imported(pool: &Pool, e: &NewImported<'_>) -> Result<Option<
 }
 
 pub async fn delete_of_transcript(pool: &Pool, transcript_id: i64) -> Result<(), DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     sqlx::query("DELETE FROM events_fts WHERE rowid IN (SELECT id FROM events WHERE transcript_id = ?)").bind(transcript_id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM events WHERE transcript_id = ?").bind(transcript_id).execute(&mut *tx).await?;
     tx.commit().await
@@ -263,7 +265,7 @@ pub async fn unclaimed_user_texts(pool: &Pool, thread_id: i64, limit: i64) -> Re
 }
 
 pub async fn claim_run(pool: &Pool, ids: &[i64], uuid: &str) -> Result<Option<i64>, DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     for (n, id) in ids.iter().enumerate() {
         let value = if n == 0 { uuid.to_string() } else { format!("{uuid}#{}", n + 1) };
         let done = sqlx::query("UPDATE events SET source_uuid = ? WHERE id = ? AND source_uuid IS NULL").bind(value).bind(id).execute(&mut *tx).await?;
@@ -309,7 +311,7 @@ pub async fn set_delivery(pool: &Pool, id: i64, delivery: &str, error: Option<&s
 }
 
 pub async fn withdraw(pool: &Pool, thread_id: i64, id: i64) -> Result<(), DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     sqlx::query("UPDATE events SET internal = 1 WHERE id = ? AND thread_id = ?").bind(id).bind(thread_id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM events_fts WHERE rowid = ?").bind(id).execute(&mut *tx).await?;
     tx.commit().await

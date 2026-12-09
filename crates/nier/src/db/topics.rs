@@ -68,7 +68,7 @@ macro_rules! thread_select {
 }
 
 pub async fn insert_topic(pool: &Pool, name: &str, kind: &str, folder: &str, perm_mode: &str, now: i64) -> Result<TopicRow, DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     let id = sqlx::query("INSERT INTO topics (name, kind, folder, perm_mode, created, updated) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(name)
         .bind(kind)
@@ -85,7 +85,7 @@ pub async fn insert_topic(pool: &Pool, name: &str, kind: &str, folder: &str, per
 }
 
 pub async fn create_in(pool: &Pool, name: &str, kind: &str, topics_dir: &std::path::Path, perm_mode: &str, now: i64) -> Result<TopicRow, DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     let id = sqlx::query("INSERT INTO topics (name, kind, folder, perm_mode, created, updated) VALUES (?, ?, '', ?, ?, ?)")
         .bind(name)
         .bind(kind)
@@ -108,7 +108,7 @@ pub async fn set_info(pool: &Pool, id: i64, goal: Option<&str>, notes: Option<&s
 }
 
 pub async fn set_folder(pool: &Pool, id: i64, path: &str, now: i64) -> Result<(), DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     set_folder_in(&mut tx, id, path, now).await?;
     tx.commit().await?;
     Ok(())
@@ -282,7 +282,7 @@ pub async fn set_engine(pool: &Pool, id: i64, engine: &str, now: i64) -> Result<
 }
 
 pub async fn move_thread(pool: &Pool, thread_id: i64, to_topic: i64) -> Result<(), DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_write(pool).await?;
     sqlx::query("UPDATE threads SET topic_id = ?, parent_thread_id = NULL, depth = 0 WHERE id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
     sqlx::query("UPDATE events_fts SET topic_id = ? WHERE thread_id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
     sqlx::query("UPDATE items SET topic_id = ? WHERE thread_id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
