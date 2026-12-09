@@ -47,6 +47,7 @@ pub struct Config {
     pub sort_weekly: bool,
     pub hold_engines: Vec<String>,
     pub worker_disabled_plugins: Vec<String>,
+    pub worker_append_prompt_file: Option<PathBuf>,
     pub held_flush_secs: i64,
     pub gate_secret: Option<String>,
     pub gate_secret_file: PathBuf,
@@ -317,6 +318,7 @@ impl Config {
             side_timeout_ms: 120_000,
             hold_engines: std::env::var("NIER_HOLD_ENGINES").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             worker_disabled_plugins: std::env::var("NIER_WORKER_DISABLED_PLUGINS").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
+            worker_append_prompt_file: env_opt("NIER_WORKER_APPEND_PROMPT_FILE").map(PathBuf::from),
             held_flush_secs: 120,
             gate_secret: gate_secret(std::env::var("NIER_GATE_SECRET").ok(), &env_path("NIER_GATE_SECRET_FILE", || home.join(".config/nier/gate-secret"))),
             gate_secret_file: env_path("NIER_GATE_SECRET_FILE", || home.join(".config/nier/gate-secret")),
@@ -352,6 +354,7 @@ impl Config {
         c.workers_dir = dir.join("workers");
         c.hold_engines = Vec::new();
         c.worker_disabled_plugins = Vec::new();
+        c.worker_append_prompt_file = None;
         c.dsn_path = dir.join("ciel-dsn");
         c.docs_repos = vec![dir.join("docs")];
         c.docs_pull = false;

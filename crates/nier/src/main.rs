@@ -35,6 +35,7 @@ async fn build_state() -> anyhow::Result<AppState> {
     let secrets = [config.client_token_path.clone(), nier::cli::agent_key::default_key_file(), config.gate_secret_file.clone()];
     adapter.deny_rules = nier::engine::claude_code::adapter::secret_deny_rules(&secrets, std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref());
     adapter.disabled_plugins = config.worker_disabled_plugins.clone();
+    adapter.append_prompt_file = config.worker_append_prompt_file.clone();
     adapter.plugin_dirs = config.worker_plugin_dirs.clone();
     adapter.plugin_allow = nier::config::plugin_script_rules(&config.worker_plugin_dirs);
     adapter.nier_url = Some(format!("http://{}", config.http_addr));
