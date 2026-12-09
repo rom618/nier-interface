@@ -17,12 +17,12 @@ export const topicById = (s: State, id: number): Topic | undefined => s.topics.f
 
 export function currentCaps(s: State): Caps {
   const cur = currentThread(s);
-  return cur ? capsOf(s.engines, cur.topic.engine) : NO_CAPS;
+  return cur ? capsOf(s.engines, cur.thread.engine) : NO_CAPS;
 }
 
 export function useCaps(): Caps {
   const engines = useStore((s) => s.engines);
-  const engine = useCurrent()?.topic.engine;
+  const engine = useCurrent()?.thread.engine;
   return useMemo(() => capsOf(engines, engine), [engines, engine]);
 }
 

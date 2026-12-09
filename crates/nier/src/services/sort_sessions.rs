@@ -136,7 +136,7 @@ pub async fn propose_sessions(state: &AppState) -> ServiceResult<RunRow> {
     let count = build_session_inputs(state, &scratch).await?;
     let run_id = q::insert_run(&state.pool, Some(view.topic.id), count as i64, "sessions", now_ms()).await?;
     let thread_id = view.threads[0].thread.id;
-    if let Err(e) = workers::send_from_app(state, thread_id, &prompt(count, &scratch.to_string_lossy(), state.engine.has(&view.topic.engine, "tool_search"))).await {
+    if let Err(e) = workers::send_from_app(state, thread_id, &prompt(count, &scratch.to_string_lossy(), state.engine.has(&view.threads[0].thread.engine, "tool_search"))).await {
         q::finish_run(&state.pool, run_id, "failed", now_ms()).await?;
         crate::services::sort::retire_run_topic(state, view.topic.id).await;
         return Err(e);

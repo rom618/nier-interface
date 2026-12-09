@@ -59,8 +59,8 @@ async fn btw_errors_are_409_without_a_session_and_without_fork_504_on_timeout() 
     let (s, _) = env.call("POST", &format!("/api/threads/{cold}/btw"), Some(json!({"question": "  "}))).await;
     assert_eq!(s, 400);
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "pied", "kind": "task"}))).await;
-    let (topic, pi) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
-    env.call("POST", &format!("/api/topics/{topic}/engine"), Some(json!({"engine": "pi"}))).await;
+    let pi = t["threads"][0]["id"].as_i64().unwrap();
+    env.call("POST", &format!("/api/threads/{pi}/engine"), Some(json!({"engine": "pi"}))).await;
     let (s, v) = env.call("POST", &format!("/api/threads/{pi}/btw"), Some(json!({"question": "x"}))).await;
     assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi has no side questions")));
     let t = warm(&env, "job").await;

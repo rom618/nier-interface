@@ -11,7 +11,7 @@ import { UsageMeter } from "./UsageMeter";
 export function Header() {
   const view = useStore((s) => s.view);
   const usage = useStore((s) => s.usage);
-  const engine = useStore((s) => currentThread(s)?.topic.engine ?? null);
+  const engine = useStore((s) => currentThread(s)?.thread.engine ?? null);
   const current = useStore((s) => (s.current === null ? null : (s.threadAccounts[s.current] ?? null)));
   const route = useStore((s) => (s.current === null ? undefined : s.threadRoutes[s.current]));
   const meta = useStore((s) => (s.current === null ? undefined : s.meta[s.current]));

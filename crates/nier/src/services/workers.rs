@@ -320,8 +320,8 @@ async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRow, topic: &
         Some(h) => HandoffState::Present { text: h.text },
         None => HandoffState::Missing,
     };
-    let block = crate::services::topics::topic_block(state, topic).await?;
-    Ok(bootstrap::build(&block, &handoff_state, &tail, state.engine.has(&topic.engine, "tool_search")))
+    let block = crate::services::topics::topic_block(state, topic, &thread.engine).await?;
+    Ok(bootstrap::build(&block, &handoff_state, &tail, state.engine.has(&thread.engine, "tool_search")))
 }
 
 async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow, resume: Option<String>) -> ServiceResult<Arc<Running>> {
@@ -359,7 +359,7 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
     };
     let token = new_token();
     let now = now_ms();
-    let worker_id = match q::insert(&state.pool, thread.id, &topic.engine, &token_hash(&token), now).await? {
+    let worker_id = match q::insert(&state.pool, thread.id, &thread.engine, &token_hash(&token), now).await? {
         InsertOutcome::Inserted(id) => id,
         InsertOutcome::LiveWorkerExists => {
             bugs::report(state, BugKind::TwoWorkersOneThread, None, &format!("second worker requested for thread {}", thread.id)).await;
@@ -371,12 +371,14 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
         tracing::warn!(error = %e, topic = topic.id, "topic layout not created before worker start");
     }
     let scratch = areas.scratch;
-    let name = if topic.engine == "pi" { format!("{}{worker_id}", crate::engine::multi::PI_PREFIX) } else { format!("nier-{worker_id}") };
+    let name = if thread.engine == "pi" { format!("{}{worker_id}", crate::engine::multi::PI_PREFIX) } else { format!("nier-{worker_id}") };
     let spec_had_bootstrap = text.is_some();
     let agent_key = crate::services::agent_keys::create_for_worker(&state.pool, worker_id).await?;
-    let (perm_mode, auto_off) = crate::services::topic_ops::worker_mode(state, &topic);
-    if auto_off {
-        notice_once(state, thread.id, crate::services::topic_ops::AUTO_OFF_NOTICE).await?;
+    let (perm_mode, notice) = crate::services::topic_ops::worker_mode(state, &topic, &thread.engine);
+    match notice {
+        crate::services::topic_ops::Notice::None => {}
+        crate::services::topic_ops::Notice::AutoOff => notice_once(state, thread.id, crate::services::topic_ops::AUTO_OFF_NOTICE).await?,
+        crate::services::topic_ops::Notice::Unchecked => notice_once(state, thread.id, &crate::services::topic_ops::unchecked_notice(&thread.engine)).await?,
     }
     let spec = WorkerSpec {
         name: name.clone(),
@@ -403,8 +405,8 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
         }
     };
     let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
-    let running = Running::new(worker_id, thread.id, &topic.engine, handle.clone(), now, false);
-    running.status.lock().unwrap().awaiting_bootstrap = topic.engine == "claude-code" && spec_had_bootstrap;
+    let running = Running::new(worker_id, thread.id, &thread.engine, handle.clone(), now, false);
+    running.status.lock().unwrap().awaiting_bootstrap = thread.engine == "claude-code" && spec_had_bootstrap;
     state.workers.insert(running.clone());
     q::set_state(&state.pool, worker_id, "warm").await?;
     save_session(state, &running).await;
@@ -1069,7 +1071,6 @@ pub enum Restart {
 
 pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<Restart> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
     let Some(running) = state.workers.get(thread_id) else { return Ok(Restart::NoWorker) };
     let waiting = pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0;
     if busy(state, &running).await || waiting {
@@ -1079,7 +1080,7 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
     running.status.lock().unwrap().restart_pending = false;
     let session = running.status.lock().unwrap().session_id.clone();
     match session {
-        Some(session) if running.engine == topic.engine && can(state, &running, "resume") => {
+        Some(session) if running.engine == thread.engine && can(state, &running, "resume") => {
             let _guard = state.workers.start_lock.lock().await;
             if state.workers.get(thread_id).is_none_or(|r| r.worker_id != running.worker_id) {
                 return Ok(Restart::Now);
@@ -1212,16 +1213,15 @@ pub async fn resume_full(state: &AppState, thread_id: i64) -> ServiceResult<()> 
         "paused" => return Err(ServiceError::Conflict("thread is paused".into())),
         _ => {}
     }
-    let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    if !state.engine.has(&topic.engine, "resume") {
-        return Err(ServiceError::Conflict(format!("{} cannot resume a session", topic.engine)));
+    if !state.engine.has(&thread.engine, "resume") {
+        return Err(ServiceError::Conflict(format!("{} cannot resume a session", thread.engine)));
     }
     let (seq, session) = events_q::latest_swap(&state.pool, thread_id).await?.ok_or_else(|| ServiceError::Conflict("there is no swapped session to resume".into()))?;
     let session = session.ok_or_else(|| ServiceError::Conflict("the swap kept no session id".into()))?;
     if let Some(engine) = q::engine_of_session(&state.pool, &session).await?
-        && engine != topic.engine
+        && engine != thread.engine
     {
-        return Err(ServiceError::Conflict(format!("the swapped session ran on {engine}, this thread now runs on {}", topic.engine)));
+        return Err(ServiceError::Conflict(format!("the swapped session ran on {engine}, this thread now runs on {}", thread.engine)));
     }
     if events_q::last_reset(&state.pool, thread_id).await?.is_some_and(|(reset, _, _)| reset > seq) {
         return Err(ServiceError::Conflict("the conversation was cleared or rewound after the swap".into()));

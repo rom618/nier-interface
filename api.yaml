@@ -1818,6 +1818,34 @@ paths:
         '404': {}
         '409':
           description: tool running
+  /api/threads/{id}/engine:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: engine
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngineIn'
+        required: true
+      responses:
+        '200':
+          description: applies is now, after_turn or next_start; auto is true when this engine runs without any check of its commands
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngineOut'
+        '400':
+          description: unknown engine
+        '404': {}
   /api/threads/{id}/events:
     get:
       tags:
@@ -2052,11 +2080,11 @@ paths:
         required: true
       responses:
         '200':
-          description: '{mode}; the worker restarts with the new mode on the next message'
+          description: '{mode, effective}; effective is auto when this thread''s engine has no permission modes; the Claude workers of the topic restart with the new mode on the next message'
         '400': {}
         '404': {}
         '409':
-          description: worker busy, or the engine has no permission modes and the mode is not auto
+          description: worker busy
   /api/threads/{id}/move:
     post:
       tags:
@@ -2431,31 +2459,6 @@ paths:
                 $ref: '#/components/schemas/TopicView'
         '404': {}
         '409': {}
-  /api/topics/{id}/engine:
-    post:
-      tags:
-      - http::topic_ops
-      operationId: engine
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/EngineIn'
-        required: true
-      responses:
-        '200':
-          description: '{engine, perm_mode}; with the external permission judge, an engine without permission modes moves the topic to auto and each thread shows a notice'
-        '400': {}
-        '404': {}
-        '409':
-          description: the engine has no permission modes and the topic's mode is not auto (judge nier)
   /api/topics/{id}/files:
     get:
       tags:
@@ -2683,7 +2686,7 @@ paths:
           description: invalid model or effort
         '404': {}
         '409':
-          description: the topic's engine takes no model or no effort from Nier
+          description: no thread of the topic takes a model or an effort from Nier
   /api/topics/{id}/outbox:
     get:
       tags:
@@ -3729,6 +3732,19 @@ components:
       required:
       - engine
       properties:
+        engine:
+          type: string
+    EngineOut:
+      type: object
+      required:
+      - engine
+      - applies
+      - auto
+      properties:
+        applies:
+          type: string
+        auto:
+          type: boolean
         engine:
           type: string
     EngineView:
@@ -5950,6 +5966,7 @@ components:
       - depth
       - created
       - archived
+      - engine
       properties:
         archived:
           type: boolean
@@ -5959,6 +5976,8 @@ components:
         depth:
           type: integer
           format: int64
+        engine:
+          type: string
         id:
           type: integer
           format: int64
@@ -6037,7 +6056,6 @@ components:
       - kind
       - state
       - folder
-      - engine
       - perm_mode
       - created
       - updated
@@ -6054,8 +6072,6 @@ components:
           type:
           - string
           - 'null'
-        engine:
-          type: string
         folder:
           type: string
         goal:

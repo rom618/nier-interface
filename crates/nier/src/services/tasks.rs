@@ -181,8 +181,7 @@ pub fn steps_of(rows: &[events_q::EventRow]) -> Vec<TaskStep> {
 
 pub async fn for_thread(state: &AppState, thread_id: i64) -> ServiceResult<Vec<TaskLine>> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    if !state.engine.has(&topic.engine, "tasks") {
+    if !state.engine.has(&thread.engine, "tasks") {
         return Ok(Vec::new());
     }
     let Some(since) = workers_q::session_start(&state.pool, thread_id).await? else { return Ok(Vec::new()) };

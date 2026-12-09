@@ -322,7 +322,7 @@ export function Composer() {
         }
         return;
       }
-      if (e.key === "]" && cur?.topic.engine === "pi") {
+      if (e.key === "]" && cur?.thread.engine === "pi") {
         e.preventDefault();
         jumpRef.current = true;
         setJumpArmed(true);
@@ -466,8 +466,8 @@ export function Composer() {
         <span id="detailTag" hidden={!detail}>
           detailed transcript
         </span>
-        <span id="engineNote" hidden={!cur || !engines[cur.topic.engine] || caps.has("permission_hold")}>
-          {cur?.topic.engine}, no permission prompts
+        <span id="engineNote" hidden={!cur || !engines[cur.thread.engine] || caps.has("permission_hold")}>
+          {cur?.thread.engine}, no permission prompts
         </span>
         <span id="stashTag" hidden={!stashed}>
           stashed

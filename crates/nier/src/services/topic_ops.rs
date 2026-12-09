@@ -18,23 +18,37 @@ pub fn claude_mode(mode: &str) -> &str {
 
 pub const AUTO_OFF_NOTICE: &str = "Auto mode is off with the external permission judge: this agent runs in Default mode and the judge answers its tool permissions.";
 
-pub fn worker_mode<'a>(state: &AppState, topic: &'a q::TopicRow) -> (&'a str, bool) {
-    if topic.perm_mode == "auto" && state.config.permission_judge == crate::config::PermissionJudge::External && state.engine.has(&topic.engine, "permission_modes") {
-        return ("default", true);
-    }
-    (claude_mode(&topic.perm_mode), false)
+#[derive(Debug, PartialEq, Eq)]
+pub enum Notice {
+    None,
+    AutoOff,
+    Unchecked,
 }
 
-pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceResult<String> {
+pub fn unchecked_notice(label: &str) -> String {
+    format!("{label} runs in Auto: nothing checks its commands, neither Nier nor the permission judge.")
+}
+
+pub fn worker_mode<'a>(state: &AppState, topic: &'a q::TopicRow, engine: &str) -> (&'a str, Notice) {
+    if !state.engine.has(engine, "permission_modes") {
+        return ("auto", Notice::Unchecked);
+    }
+    if topic.perm_mode == "auto" && state.config.permission_judge == crate::config::PermissionJudge::External {
+        return ("default", Notice::AutoOff);
+    }
+    (claude_mode(&topic.perm_mode), Notice::None)
+}
+
+pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceResult<(String, String)> {
     if !MODES.contains(&mode) {
         return Err(ServiceError::BadRequest(format!("mode must be one of {}", MODES.join(", "))));
     }
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let topic = q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let effective = if state.engine.has(&thread.engine, "permission_modes") { mode } else { "auto" };
     if topic.perm_mode == mode {
-        return Ok(mode.to_string());
+        return Ok((mode.to_string(), effective.to_string()));
     }
-    refuse_mode(state, &topic.engine, mode)?;
     if let Some(running) = state.workers.get(thread_id)
         && workers::busy(state, &running).await
     {
@@ -42,16 +56,11 @@ pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceRe
     }
     q::set_perm_mode(&state.pool, topic.id, mode, now_ms()).await?;
     for t in q::threads_of_topic(&state.pool, topic.id).await? {
-        workers::restart_resume(state, t.id).await?;
+        if state.engine.has(&t.engine, "permission_modes") {
+            workers::restart_resume(state, t.id).await?;
+        }
     }
-    Ok(mode.to_string())
-}
-
-fn refuse_mode(state: &AppState, engine: &str, mode: &str) -> ServiceResult<()> {
-    if mode != "auto" && !state.engine.has(engine, "permission_modes") {
-        return Err(ServiceError::Conflict(format!("{engine} cannot honour the permission mode {mode}: it approves every tool, so only auto is possible")));
-    }
-    Ok(())
+    Ok((mode.to_string(), effective.to_string()))
 }
 
 pub async fn move_thread(state: &AppState, thread_id: i64, to_topic: i64, actor: &str, dry_run: bool) -> ServiceResult<crate::services::topic_change::ChangeOut> {
@@ -99,11 +108,12 @@ pub async fn set_model_effort(state: &AppState, topic_id: i64, model: Option<Opt
         return Err(ServiceError::BadRequest(format!("effort must be one of {}", EFFORTS.join(", "))));
     }
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
-    if matches!(model, Some(Some(_))) && !state.engine.has(&topic.engine, "models") {
-        return Err(ServiceError::Conflict(format!("{} does not take a model from Nier", topic.engine)));
+    let threads = q::threads_of_topic(&state.pool, topic_id).await?;
+    if matches!(model, Some(Some(_))) && !threads.iter().any(|t| state.engine.has(&t.engine, "models")) {
+        return Err(ServiceError::Conflict("no thread of this topic takes a model from Nier".into()));
     }
-    if matches!(effort, Some(Some(_))) && !state.engine.has(&topic.engine, "effort") {
-        return Err(ServiceError::Conflict(format!("{} does not take an effort from Nier", topic.engine)));
+    if matches!(effort, Some(Some(_))) && !threads.iter().any(|t| state.engine.has(&t.engine, "effort")) {
+        return Err(ServiceError::Conflict("no thread of this topic takes an effort from Nier".into()));
     }
     let new_model = model.unwrap_or_else(|| topic.model.clone());
     let new_effort = effort.unwrap_or_else(|| topic.effort.clone());
@@ -116,7 +126,7 @@ pub async fn set_model_effort(state: &AppState, topic_id: i64, model: Option<Opt
     }
     let mut applies = "next_start";
     if changed {
-        for t in q::threads_of_topic(&state.pool, topic_id).await? {
+        for t in threads.iter().filter(|t| state.engine.has(&t.engine, "models") || state.engine.has(&t.engine, "effort")) {
             match workers::restart_resume(state, t.id).await? {
                 workers::Restart::AfterTurn => applies = "after_turn",
                 workers::Restart::Now if applies != "after_turn" => applies = "now",
@@ -127,30 +137,29 @@ pub async fn set_model_effort(state: &AppState, topic_id: i64, model: Option<Opt
     Ok(ModelOut { model: new_model, effort: new_effort, applies: applies.into() })
 }
 
-pub fn auto_on_switch_notice(engine: &str) -> String {
-    format!("This topic now runs on {engine}, which has no permission modes, so its mode is now Auto.")
+#[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
+pub struct EngineOut {
+    pub engine: String,
+    pub applies: String,
+    pub auto: bool,
 }
 
-pub async fn set_engine(state: &AppState, topic_id: i64, engine: &str) -> ServiceResult<(String, String)> {
+pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> ServiceResult<EngineOut> {
     if !ENGINES.contains(&engine) {
         return Err(ServiceError::BadRequest(format!("engine must be one of {}", ENGINES.join(", "))));
     }
-    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
-    let to_auto = topic.perm_mode != "auto" && !state.engine.has(engine, "permission_modes") && state.config.permission_judge == crate::config::PermissionJudge::External;
-    if !to_auto {
-        refuse_mode(state, engine, &topic.perm_mode)?;
+    let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let auto = !state.engine.has(engine, "permission_modes");
+    if thread.engine == engine {
+        return Ok(EngineOut { engine: engine.to_string(), applies: "next_start".into(), auto });
     }
-    q::set_engine(&state.pool, topic_id, engine, now_ms()).await?;
-    if !to_auto {
-        return Ok((engine.to_string(), topic.perm_mode));
-    }
-    q::set_perm_mode(&state.pool, topic_id, "auto", now_ms()).await?;
-    let text = auto_on_switch_notice(engine);
-    for t in q::threads_of_topic(&state.pool, topic_id).await? {
-        let notice = crate::services::conversation::Append { thread_id: t.id, kind: "notice", role: "system", body: serde_json::json!({"text": text}), internal: false, source_uuid: None, ts: None };
-        crate::services::conversation::append(state, notice).await?;
-    }
-    Ok((engine.to_string(), "auto".to_string()))
+    q::set_thread_engine(&state.pool, thread_id, engine, now_ms()).await?;
+    let applies = match workers::restart_resume(state, thread_id).await? {
+        workers::Restart::NoWorker => "next_start",
+        workers::Restart::Now => "now",
+        workers::Restart::AfterTurn => "after_turn",
+    };
+    Ok(EngineOut { engine: engine.to_string(), applies: applies.into(), auto })
 }
 
 #[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]

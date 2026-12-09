@@ -27,6 +27,7 @@ export function adaptThread(row: ThreadRow, lastLine = ""): Thread {
     depth: row.depth,
     archived: row.archived === true,
     last_activity: row.last_activity ?? row.created ?? 0,
+    engine: row.engine,
   };
 }
 
@@ -39,7 +40,6 @@ export function adaptTopic(v: TopicView): Topic {
     kind: kinds.includes(v.kind as TopicKind) ? (v.kind as TopicKind) : "task",
     state: states.includes(v.state as TopicState) ? (v.state as TopicState) : "active",
     folder: v.folder,
-    engine: v.engine,
     perm_mode: PERM_MODES.includes(v.perm_mode as PermMode) ? (v.perm_mode as PermMode) : "auto",
     model: v.model ?? null,
     effort: v.effort ?? null,

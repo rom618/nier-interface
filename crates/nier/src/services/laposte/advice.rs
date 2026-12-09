@@ -129,7 +129,7 @@ pub async fn ask(state: &AppState, mid: &str, from: &str, kind: &str, body: &str
         cwd: PathBuf::from(&chat.folder),
         model: MODEL.into(),
         effort: None,
-        perm_mode: crate::services::topic_ops::worker_mode(state, &chat).0.to_string(),
+        perm_mode: crate::services::topic_ops::worker_mode(state, &chat, ENGINE).0.to_string(),
         env: super::worker_env(),
         bootstrap: Some(prompt.clone()),
         extra_dirs: Vec::new(),
@@ -137,8 +137,7 @@ pub async fn ask(state: &AppState, mid: &str, from: &str, kind: &str, body: &str
         resume: None,
         ephemeral: true,
     };
-    let home = tq::TopicRow { engine: ENGINE.into(), ..chat };
-    let text = crate::services::side::one_turn(state, spec, &prompt, &home, thread, WAIT).await?;
+    let text = crate::services::side::one_turn(state, spec, &prompt, &chat, ENGINE, thread, WAIT).await?;
     validate(&text, &places).map_err(|e| ServiceError::Internal(format!("Haiku's suggestion was not usable: {e}")))
 }
 
@@ -153,7 +152,6 @@ mod tests {
             kind: kind.into(),
             state: "active".into(),
             folder: format!("/t/{name}"),
-            engine: ENGINE.into(),
             perm_mode: "auto".into(),
             created: 0,
             updated: 0,
@@ -167,7 +165,7 @@ mod tests {
     }
 
     fn thread(id: i64, topic_id: i64, title: &str) -> tq::ThreadRow {
-        tq::ThreadRow { id, topic_id, parent_thread_id: None, title: title.into(), state: "active".into(), depth: 0, created: 0, archived: false }
+        tq::ThreadRow { id, topic_id, parent_thread_id: None, title: title.into(), state: "active".into(), depth: 0, created: 0, archived: false, engine: ENGINE.into() }
     }
 
     fn sample() -> Vec<Place> {

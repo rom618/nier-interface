@@ -2,7 +2,7 @@ use crate::AppState;
 use crate::error::ServiceResult;
 use crate::services::topic_change::ChangeOut;
 use crate::services::split::{SplitOut, SplitPart};
-use crate::services::topic_ops::{self, EngineView, ModelOut};
+use crate::services::topic_ops::{self, EngineOut, EngineView, ModelOut};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
@@ -92,18 +92,18 @@ pub struct FilesQuery {
     pub q: Option<String>,
 }
 
-#[utoipa::path(post, path = "/api/threads/{id}/mode", params(("id" = i64, Path)), request_body = ModeIn, responses((status = 200, description = "{mode}; the worker restarts with the new mode on the next message"), (status = 400), (status = 404), (status = 409, description = "worker busy, or the engine has no permission modes and the mode is not auto")))]
+#[utoipa::path(post, path = "/api/threads/{id}/mode", params(("id" = i64, Path)), request_body = ModeIn, responses((status = 200, description = "{mode, effective}; effective is auto when this thread's engine has no permission modes; the Claude workers of the topic restart with the new mode on the next message"), (status = 400), (status = 404), (status = 409, description = "worker busy")))]
 pub async fn mode(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<ModeIn>) -> ServiceResult<Json<Value>> {
-    Ok(Json(json!({"mode": topic_ops::set_mode(&state, id, &body.mode).await?})))
+    let (mode, effective) = topic_ops::set_mode(&state, id, &body.mode).await?;
+    Ok(Json(json!({"mode": mode, "effective": effective})))
 }
 
-#[utoipa::path(post, path = "/api/topics/{id}/engine", params(("id" = i64, Path)), request_body = EngineIn, responses((status = 200, description = "{engine, perm_mode}; with the external permission judge, an engine without permission modes moves the topic to auto and each thread shows a notice"), (status = 400), (status = 404), (status = 409, description = "the engine has no permission modes and the topic's mode is not auto (judge nier)")))]
-pub async fn engine(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<EngineIn>) -> ServiceResult<Json<Value>> {
-    let (engine, perm_mode) = topic_ops::set_engine(&state, id, &body.engine).await?;
-    Ok(Json(json!({"engine": engine, "perm_mode": perm_mode})))
+#[utoipa::path(post, path = "/api/threads/{id}/engine", params(("id" = i64, Path)), request_body = EngineIn, responses((status = 200, body = EngineOut, description = "applies is now, after_turn or next_start; auto is true when this engine runs without any check of its commands"), (status = 400, description = "unknown engine"), (status = 404)))]
+pub async fn engine(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<EngineIn>) -> ServiceResult<Json<EngineOut>> {
+    Ok(Json(topic_ops::set_engine(&state, id, &body.engine).await?))
 }
 
-#[utoipa::path(post, path = "/api/topics/{id}/model", params(("id" = i64, Path)), request_body = ModelIn, responses((status = 200, body = ModelOut, description = "an absent field stays, null returns to the default; applies is now, after_turn or next_start"), (status = 400, description = "invalid model or effort"), (status = 404), (status = 409, description = "the topic's engine takes no model or no effort from Nier")))]
+#[utoipa::path(post, path = "/api/topics/{id}/model", params(("id" = i64, Path)), request_body = ModelIn, responses((status = 200, body = ModelOut, description = "an absent field stays, null returns to the default; applies is now, after_turn or next_start"), (status = 400, description = "invalid model or effort"), (status = 404), (status = 409, description = "no thread of the topic takes a model or an effort from Nier")))]
 pub async fn model(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<ModelIn>) -> ServiceResult<Json<ModelOut>> {
     Ok(Json(topic_ops::set_model_effort(&state, id, body.model, body.effort).await?))
 }

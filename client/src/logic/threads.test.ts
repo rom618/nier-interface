@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ConversationEvent, Item, Thread, Topic } from "../api/types";
 import { byActivity, byWaiting, defaultThread, deriveStates, flat, groupOf, nextWait, topicSubtitle, touchThread, waitTargets, waitingSince, workerTurnUpdate } from "./threads";
 
-const th = (id: number, base: Thread["base"] = "active"): Thread => ({ id, topic_id: 1, parent_thread_id: null, title: "t", base, state: "idle", last_line: "", depth: 0, archived: false, last_activity: 0 });
-const topic = (threads: Thread[], state: Topic["state"] = "active"): Topic => ({ id: 1, name: "a", kind: "area", state, folder: "", engine: "Claude Code", perm_mode: "auto", goal: "", doc_page: "", notes: "", open_items: 0, needs_you: false, started: true, last_activity: 0, threads });
+const th = (id: number, base: Thread["base"] = "active"): Thread => ({ id, topic_id: 1, parent_thread_id: null, title: "t", base, state: "idle", last_line: "", depth: 0, archived: false, last_activity: 0, engine: "claude-code" });
+const topic = (threads: Thread[], state: Topic["state"] = "active"): Topic => ({ id: 1, name: "a", kind: "area", state, folder: "", perm_mode: "auto", goal: "", doc_page: "", notes: "", open_items: 0, needs_you: false, started: true, last_activity: 0, threads });
 const blocking: Item = { id: 1, kind: "permission", text: "", short: "", topic_id: 1, thread_id: 1, blocking: true, created: 0 };
 
 describe("thread state derivation", () => {

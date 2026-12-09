@@ -122,7 +122,7 @@ async fn status_note(state: &AppState, thread_id: i64) -> ServiceResult<String> 
     };
     Ok(format!(
         "Engine {}, model {model}, effort {effort}, permission mode {}, context {context} tokens, session {}",
-        topic.engine,
+        thread.engine,
         topic.perm_mode,
         session.unwrap_or_else(|| "none yet".into())
     ))

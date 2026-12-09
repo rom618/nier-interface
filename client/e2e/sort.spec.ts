@@ -42,7 +42,7 @@ test.describe("sort, engine and usage", () => {
     await page.locator('[data-engine="claude-code"]').click();
     await expect(page.locator("#engineNote")).toBeHidden();
     const topics = await (await page.request.get("/api/topics")).json();
-    expect(topics.find((t: { name: string }) => t.name === "kiosk").engine).toBe("claude-code");
+    expect(topics.find((t: { name: string }) => t.name === "kiosk").threads[0].engine).toBe("claude-code");
   });
 
   test("usage bars show 5h and 7d per account, month in the tooltip", async ({ page, isMobile }) => {

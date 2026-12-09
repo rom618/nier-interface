@@ -627,7 +627,6 @@ mod tests {
             kind: "task".into(),
             state: "active".into(),
             folder: String::new(),
-            engine: "claude".into(),
             perm_mode: "default".into(),
             created: 0,
             updated: 0,

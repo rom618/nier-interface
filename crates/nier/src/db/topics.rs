@@ -10,7 +10,6 @@ pub struct TopicRow {
     pub kind: String,
     pub state: String,
     pub folder: String,
-    pub engine: String,
     pub perm_mode: String,
     pub created: i64,
     pub updated: i64,
@@ -54,17 +53,18 @@ pub struct ThreadRow {
     pub depth: i64,
     pub created: i64,
     pub archived: bool,
+    pub engine: String,
 }
 
 macro_rules! topic_select {
     ($tail:literal) => {
-        concat!("SELECT id, name, kind, state, folder, engine, perm_mode, created, updated, model, effort, goal, notes, doc_page, private FROM topics ", $tail)
+        concat!("SELECT id, name, kind, state, folder, perm_mode, created, updated, model, effort, goal, notes, doc_page, private FROM topics ", $tail)
     };
 }
 
 macro_rules! thread_select {
     ($tail:literal) => {
-        concat!("SELECT id, topic_id, parent_thread_id, title, state, depth, created, archived FROM threads ", $tail)
+        concat!("SELECT id, topic_id, parent_thread_id, title, state, depth, created, archived, engine FROM threads ", $tail)
     };
 }
 
@@ -286,8 +286,11 @@ pub async fn set_perm_mode(pool: &Pool, id: i64, mode: &str, now: i64) -> Result
     Ok(())
 }
 
-pub async fn set_engine(pool: &Pool, id: i64, engine: &str, now: i64) -> Result<(), DbError> {
-    sqlx::query("UPDATE topics SET engine = ?, updated = ? WHERE id = ?").bind(engine).bind(now).bind(id).execute(pool).await?;
+pub async fn set_thread_engine(pool: &Pool, thread_id: i64, engine: &str, now: i64) -> Result<(), DbError> {
+    let mut tx = super::begin_write(pool).await?;
+    let topic_id: i64 = sqlx::query_scalar("UPDATE threads SET engine = ? WHERE id = ? RETURNING topic_id").bind(engine).bind(thread_id).fetch_one(&mut *tx).await?;
+    sqlx::query("UPDATE topics SET updated = ? WHERE id = ?").bind(now).bind(topic_id).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(())
 }
 

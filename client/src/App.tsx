@@ -34,7 +34,7 @@ export function App() {
   const view = useStore((s) => s.view);
   const modal = useStore((s) => s.modal);
   const usage = useStore((s) => s.usage);
-  const engine = useStore((s) => currentThread(s)?.topic.engine ?? null);
+  const engine = useStore((s) => currentThread(s)?.thread.engine ?? null);
   const toast = useStore((s) => s.toast);
   const live = useStore((s) => s.live);
   const alt = useStore((s) => s.alt);

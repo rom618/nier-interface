@@ -24,6 +24,7 @@ export interface ThreadRow {
   created: Ms;
   archived?: boolean;
   last_activity?: Ms | null;
+  engine: string;
 }
 
 export interface MovedTo {
@@ -37,7 +38,6 @@ export interface TopicView {
   kind: string;
   state: string;
   folder: string;
-  engine: string;
   perm_mode: string;
   model?: string | null;
   effort?: string | null;
@@ -69,6 +69,7 @@ export interface Thread {
   depth: number;
   archived: boolean;
   last_activity: Ms;
+  engine: string;
 }
 
 export interface Topic {
@@ -77,7 +78,6 @@ export interface Topic {
   kind: TopicKind;
   state: TopicState;
   folder: string;
-  engine: string;
   perm_mode: PermMode;
   model?: string | null;
   effort?: string | null;

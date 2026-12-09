@@ -311,10 +311,10 @@ export const listFiles = (topic: number, q: string) =>
   request<string[]>("GET", `/api/topics/${topic}/files?q=${encodeURIComponent(q)}`);
 
 export const setPermMode = (thread: number, mode: PermMode) =>
-  request<{ mode: PermMode }>("POST", `/api/threads/${thread}/mode`, { mode });
+  request<{ mode: PermMode; effective: PermMode }>("POST", `/api/threads/${thread}/mode`, { mode });
 
-export const setEngine = (topic: number, engine: string) =>
-  request<{ engine: string; perm_mode: PermMode }>("POST", `/api/topics/${topic}/engine`, { engine });
+export const setEngine = (thread: number, engine: string) =>
+  request<{ engine: string; applies: string; auto: boolean }>("POST", `/api/threads/${thread}/engine`, { engine });
 
 export const getActivity = (thread: number) => request<Activity | null>("GET", `/api/threads/${thread}/activity`);
 

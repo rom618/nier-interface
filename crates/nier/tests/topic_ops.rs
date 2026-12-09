@@ -123,12 +123,15 @@ async fn mode_change_restarts_the_worker_with_the_new_mode_when_idle() {
 async fn engine_route_knows_claude_code_and_pi_only() {
     let env = common::env().await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
-    let id = t["id"].as_i64().unwrap();
-    let (s, v) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "claude-code"}))).await;
-    assert_eq!((s.as_u16(), v["engine"].as_str()), (200, Some("claude-code")));
-    let (s, _) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "codex"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    assert_eq!(t["threads"][0]["engine"], "claude-code");
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "claude-code"}))).await;
+    assert_eq!((s.as_u16(), v["engine"].as_str(), v["auto"].as_bool()), (200, Some("claude-code"), Some(false)));
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!((s.as_u16(), v["engine"].as_str(), v["applies"].as_str(), v["auto"].as_bool()), (200, Some("pi"), Some("next_start"), Some(true)));
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "codex"}))).await;
     assert_eq!(s, 400);
-    let (s, _) = env.call("POST", "/api/topics/999/engine", Some(json!({"engine": "claude-code"}))).await;
+    let (s, _) = env.call("POST", "/api/threads/999/engine", Some(json!({"engine": "claude-code"}))).await;
     assert_eq!(s, 404);
 }
 
@@ -162,11 +165,11 @@ async fn file_list_walks_folder_skips_hidden_and_respects_gitignore() {
 }
 
 #[tokio::test]
-async fn a_pi_topic_starts_a_pi_named_worker_and_pi_is_a_known_engine() {
+async fn a_pi_thread_starts_a_pi_named_worker() {
     let env = common::env().await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
-    let (id, thread) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
-    let (s, v) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
     assert_eq!((s.as_u16(), v["engine"].as_str()), (200, Some("pi")));
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 2).await;
@@ -187,38 +190,78 @@ async fn engines_list_their_capabilities() {
     assert_eq!(caps(1), ["session_id"]);
 }
 
+fn notices(events: Vec<serde_json::Value>, text: &str) -> usize {
+    events.iter().filter(|e| e["kind"] == "notice" && e["body"]["text"] == text).count()
+}
+
 #[tokio::test]
-async fn pi_refuses_modes_models_and_efforts_it_cannot_honour() {
+async fn a_pi_thread_runs_in_auto_whatever_the_topic_mode() {
     let env = common::env().await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
-    let (id, thread) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
-    env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "plan"}))).await;
-    let (s, v) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
-    assert_eq!(s, 409, "{v}");
-    assert!(v["error"].as_str().unwrap().contains("only auto"), "{v}");
-    env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "auto"}))).await;
-    let (s, _) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
-    assert_eq!(s, 200);
-    for mode in ["plan", "default", "accept edits"] {
-        let (s, v) = env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": mode}))).await;
-        assert_eq!(s, 409, "{mode}: {v}");
-    }
-    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "auto"}))).await;
-    assert_eq!(s, 200);
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "plan"}))).await;
+    assert_eq!((s.as_u16(), v["mode"].as_str(), v["effective"].as_str()), (200, Some("plan"), Some("auto")), "{v}");
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(list[0]["perm_mode"], "plan");
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    assert_eq!(env.engine.spec("nier-pi-1").unwrap().perm_mode, "auto");
+    let text = nier::services::topic_ops::unchecked_notice("pi");
+    assert_eq!(notices(env.events(thread).await, &text), 1);
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "default"}))).await;
+    assert_eq!((s.as_u16(), v["effective"].as_str()), (200, Some("auto")));
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert_eq!(list[0]["perm_mode"], "default");
+    assert_eq!(env.engine.names(), vec!["nier-pi-1".to_string()], "a mode change does not restart a pi worker");
+    let id = t["id"].as_i64().unwrap();
     let (s, v) = env.call("POST", &format!("/api/topics/{id}/model"), Some(json!({"model": "sonnet"}))).await;
-    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi does not take a model from Nier")));
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("no thread of this topic takes a model from Nier")));
     let (s, v) = env.call("POST", &format!("/api/topics/{id}/model"), Some(json!({"effort": "high"}))).await;
-    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi does not take an effort from Nier")));
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("no thread of this topic takes an effort from Nier")));
     let (s, _) = env.call("POST", &format!("/api/topics/{id}/model"), Some(json!({"model": null, "effort": null}))).await;
     assert_eq!(s, 200);
+}
+
+#[tokio::test]
+async fn two_threads_of_one_topic_run_two_engines() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let (topic, first) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
+    let second = nier::db::topics::insert_thread(&env.state.pool, topic, None, "second", 0, 1).await.unwrap();
+    assert_eq!(second.engine, "claude-code");
+    env.call("POST", &format!("/api/threads/{}/engine", second.id), Some(json!({"engine": "pi"}))).await;
+    env.call("POST", &format!("/api/threads/{first}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(first, 2).await;
+    env.call("POST", &format!("/api/threads/{}/messages", second.id), Some(json!({"text": "hi"}))).await;
+    env.wait_events(second.id, 2).await;
+    wait_worker(&env, "nier-1").await;
+    wait_worker(&env, "nier-pi-2").await;
+    assert_eq!(env.engine.live_names().await.len(), 2);
+    let first_row = nier::db::topics::get_thread(&env.state.pool, first).await.unwrap().unwrap();
+    assert_eq!(first_row.engine, "claude-code");
+}
+
+#[tokio::test]
+async fn moving_a_thread_keeps_its_engine() {
+    let env = common::env().await;
+    let (_, a) = env.call("POST", "/api/topics", Some(json!({"name": "a", "kind": "task"}))).await;
+    let (_, b) = env.call("POST", "/api/topics", Some(json!({"name": "b", "kind": "task"}))).await;
+    let (topic_a, tb) = (a["id"].as_i64().unwrap(), b["id"].as_i64().unwrap());
+    let ta = nier::db::topics::insert_thread(&env.state.pool, topic_a, None, "second", 0, 1).await.unwrap().id;
+    env.call("POST", &format!("/api/threads/{ta}/engine"), Some(json!({"engine": "pi"}))).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{ta}/move"), Some(json!({"topic_id": tb, "dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    let row = nier::db::topics::get_thread(&env.state.pool, ta).await.unwrap().unwrap();
+    assert_eq!((row.topic_id, row.engine.as_str()), (tb, "pi"));
 }
 
 #[tokio::test]
 async fn compact_is_refused_on_an_engine_without_it() {
     let env = common::env().await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
-    let (id, thread) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
-    env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 2).await;
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/command"), Some(json!({"name": "compact"}))).await;
@@ -387,22 +430,19 @@ async fn an_external_judge_starts_new_topics_in_default_and_an_auto_topic_in_def
 }
 
 #[tokio::test]
-async fn with_the_external_judge_switching_to_pi_moves_the_topic_to_auto_with_a_notice() {
+async fn with_the_external_judge_a_pi_thread_leaves_the_topic_mode_alone_and_gets_the_unchecked_notice() {
     let env = common::env_with(|c| c.permission_judge = nier::config::PermissionJudge::External).await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
-    let (id, thread) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
-    let (s, v) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
-    assert_eq!((s.as_u16(), v["engine"].as_str(), v["perm_mode"].as_str()), (200, Some("pi"), Some("auto")), "{v}");
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!((s.as_u16(), v["engine"].as_str(), v["auto"].as_bool()), (200, Some("pi"), Some(true)), "{v}");
     let (_, list) = env.call("GET", "/api/topics", None).await;
-    assert_eq!((list[0]["engine"].as_str(), list[0]["perm_mode"].as_str()), (Some("pi"), Some("auto")));
-    let notice = nier::services::topic_ops::auto_on_switch_notice("pi");
-    let notices = |events: Vec<serde_json::Value>| events.iter().filter(|e| e["kind"] == "notice" && e["body"]["text"] == notice.as_str()).count();
-    assert_eq!(notices(env.events(thread).await), 1);
-    let (s, v) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "claude-code"}))).await;
-    assert_eq!((s.as_u16(), v["perm_mode"].as_str()), (200, Some("auto")));
-    let (s, _) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "pi"}))).await;
-    assert_eq!(s, 200);
-    assert_eq!(notices(env.events(thread).await), 1, "already in auto: no second notice");
+    assert_eq!(list[0]["perm_mode"], "default");
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    assert_eq!(env.engine.spec("nier-pi-1").unwrap().perm_mode, "auto");
+    assert_eq!(notices(env.events(thread).await, &nier::services::topic_ops::unchecked_notice("pi")), 1);
+    assert_eq!(notices(env.events(thread).await, nier::services::topic_ops::AUTO_OFF_NOTICE), 0);
 }
 
 #[tokio::test]
@@ -416,20 +456,20 @@ async fn the_nier_judge_keeps_new_topics_in_auto_with_no_notice() {
     assert!(env.events(thread).await.iter().all(|e| e["kind"] != "notice"));
 }
 
-async fn set_topic_engine(env: &common::Env, topic: i64, engine: &str) {
-    let (s, _) = env.call("POST", &format!("/api/topics/{topic}/engine"), Some(json!({"engine": engine}))).await;
+async fn set_thread_engine(env: &common::Env, thread: i64, engine: &str) {
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": engine}))).await;
     assert_eq!(s, 200);
 }
 
 async fn restart_across_engines(from: &str, to: &str, first: &str, second: &str) {
     let env = common::env().await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
-    let (topic, thread) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
-    set_topic_engine(&env, topic, from).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    set_thread_engine(&env, thread, from).await;
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 2).await;
     wait_worker(&env, first).await;
-    set_topic_engine(&env, topic, to).await;
+    set_thread_engine(&env, thread, to).await;
     nier::services::workers::restart_resume(&env.state, thread).await.unwrap();
     assert!(env.engine.sent(first).iter().any(|t| t.contains("handoff")));
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "again"}))).await;
@@ -453,15 +493,15 @@ async fn restart_resume_from_pi_to_claude_code_swaps_with_a_summary() {
 async fn resume_full_refuses_a_session_of_another_engine() {
     let env = common::env_with(|c| c.idle_swap_secs = 0).await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
-    let (topic, thread) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
-    set_topic_engine(&env, topic, "pi").await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    set_thread_engine(&env, thread, "pi").await;
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 2).await;
     assert_eq!(nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
     let events = env.events(thread).await;
     let marker = events.iter().find(|e| e["body"]["kind"] == "swap").unwrap();
     assert_eq!(marker["body"]["engine"], "pi");
-    set_topic_engine(&env, topic, "claude-code").await;
+    set_thread_engine(&env, thread, "claude-code").await;
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/resume-full"), None).await;
     assert_eq!(s, 409, "{v}");
     assert!(v["error"].as_str().unwrap().contains("ran on pi"), "{v}");

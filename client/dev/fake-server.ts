@@ -52,6 +52,7 @@ interface FThread {
   last_line: string;
   depth: number;
   archived?: boolean;
+  engine: string;
 }
 
 interface FTopic {
@@ -59,7 +60,6 @@ interface FTopic {
   name: string;
   kind: string;
   state: string;
-  engine: string;
   perm_mode: string;
   model?: string | null;
   effort?: string | null;
@@ -184,11 +184,11 @@ function emit(event: string, data: unknown) {
 }
 
 function thread(id: number, topic: number, title: string, state: string, last: string, parent: number | null = null): FThread {
-  return { id, topic_id: topic, parent, title, state: state === "paused" ? "paused" : state === "done" ? "done" : "active", last_line: last, depth: parent ? 1 : 0 };
+  return { id, topic_id: topic, parent, title, state: state === "paused" ? "paused" : state === "done" ? "done" : "active", last_line: last, depth: parent ? 1 : 0, engine: "claude-code" };
 }
 
 function topic(id: number, name: string, state: string, threads: FThread[], kind = "area"): FTopic {
-  return { id, name, kind, state, engine: "claude-code", perm_mode: "auto", goal: "", doc_page: "", notes: "", started: true, last_activity: 0, threads };
+  return { id, name, kind, state, perm_mode: "auto", goal: "", doc_page: "", notes: "", started: true, last_activity: 0, threads };
 }
 
 const topicView = (t: FTopic): TopicView => {
@@ -199,7 +199,6 @@ const topicView = (t: FTopic): TopicView => {
   kind: t.kind,
   state: t.state,
   folder: `~/.local/share/nier/topics/${t.id}`,
-  engine: t.engine,
   perm_mode: t.perm_mode,
   model: t.model ?? null,
   effort: t.effort ?? null,
@@ -216,7 +215,7 @@ const topicView = (t: FTopic): TopicView => {
   started: t.started,
   last_activity: t.last_activity,
   last_line: t.threads.length ? t.threads[0].last_line : "",
-  threads: t.threads.map((x): ThreadRow => ({ id: x.id, topic_id: x.topic_id, parent_thread_id: x.parent, title: x.title, state: x.state, depth: x.depth, created: 0, archived: !!x.archived, last_activity: lastActivity(x.id) })),
+  threads: t.threads.map((x): ThreadRow => ({ id: x.id, topic_id: x.topic_id, parent_thread_id: x.parent, title: x.title, state: x.state, depth: x.depth, created: 0, archived: !!x.archived, last_activity: lastActivity(x.id), engine: x.engine })),
   };
 };
 
@@ -320,7 +319,7 @@ function seed(): Db {
     topic(15, "Chat", "active", [thread(17, 15, "Chat", "active", "")], "chat"),
   ];
 
-  topics.find((t) => t.id === 10)!.engine = "pi";
+  for (const th of topics.find((t) => t.id === 10)!.threads) th.engine = "pi";
   const ago: Record<number, number> = { 1: 30, 2: 10, 3: 300, 4: 60, 5: 5, 6: 90, 7: 120, 8: 400, 9: 200, 10: 700, 11: 5000, 12: 4000, 13: 9000, 14: 9500 };
   for (const t of topics) t.last_activity = now - (ago[t.id] ?? 1000) * 60000;
   topics.find((t) => t.id === 11)!.started = false;
@@ -1378,7 +1377,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!f) return json(res, 404, { error: "no thread" });
     f.thread.state = r[2] === "pause" ? "paused" : r[2] === "done" ? "done" : "active";
     f.topic.state = f.topic.threads.every((t) => t.state === "done") ? "done" : "active";
-    const row: ThreadRow = { id: f.thread.id, topic_id: f.thread.topic_id, parent_thread_id: f.thread.parent, title: f.thread.title, state: f.thread.state, depth: f.thread.depth, created: 0 };
+    const row: ThreadRow = { id: f.thread.id, topic_id: f.thread.topic_id, parent_thread_id: f.thread.parent, title: f.thread.title, state: f.thread.state, depth: f.thread.depth, created: 0, engine: f.thread.engine };
     return json(res, 200, row);
   }
   if (path === "/api/items" && m === "GET") {
@@ -1915,7 +1914,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, 200, { done: true });
     }
     if (name === "cost") return json(res, 200, { done: true, note: "This topic cost 12 points" });
-    return json(res, 200, { done: true, note: `Engine ${f.topic.engine}, model opus, permission mode ${f.topic.perm_mode}` });
+    return json(res, 200, { done: true, note: `Engine ${f.thread.engine}, model opus, permission mode ${f.topic.perm_mode}` });
   }
   if ((r = /^\/api\/threads\/(\d+)\/background$/.exec(path)) && m === "POST") {
     if (!findThread(Number(r[1]))) return json(res, 404, { error: "no such thread" });
@@ -1927,13 +1926,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const f = findThread(Number(r[1]));
     const b = await body(req);
     if (f) f.topic.perm_mode = String(b.mode);
-    return json(res, 200, { mode: b.mode });
+    return json(res, 200, { mode: b.mode, effective: f && f.thread.engine !== "claude-code" ? "auto" : b.mode });
   }
-  if ((r = /^\/api\/topics\/(\d+)\/engine$/.exec(path)) && m === "POST") {
-    const t = db.topics.find((x) => x.id === Number(r![1]));
+  if ((r = /^\/api\/threads\/(\d+)\/engine$/.exec(path)) && m === "POST") {
+    const f = findThread(Number(r[1]));
     const b = await body(req);
-    if (t) t.engine = String(b.engine);
-    return json(res, 200, { engine: b.engine, perm_mode: t?.perm_mode });
+    if (!f) return json(res, 404, { error: "no such thread" });
+    f.thread.engine = String(b.engine);
+    return json(res, 200, { engine: b.engine, applies: "next_start", auto: b.engine !== "claude-code" });
   }
   return json(res, 404, { error: "not found" });
 }

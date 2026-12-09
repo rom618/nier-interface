@@ -195,7 +195,7 @@ fn doc_page_changed(page: &str, topic: &q::TopicRow) -> bool {
     topic.doc_page.as_deref() != Some(page)
 }
 
-pub async fn topic_block(state: &AppState, topic: &q::TopicRow) -> ServiceResult<crate::services::bootstrap::TopicBlock> {
+pub async fn topic_block(state: &AppState, topic: &q::TopicRow, engine: &str) -> ServiceResult<crate::services::bootstrap::TopicBlock> {
     let items = q::open_todo_items(&state.pool, topic.id, BLOCK_ITEMS).await?;
     let open_total = q::open_todo_total(&state.pool, topic.id).await?;
     let chat_topics = if topic.kind == TopicKind::Chat.as_str() { Some(chat_topic_list(state, crate::services::bootstrap::MAX_CHAT_TOPICS).await?.into_iter().map(|t| (t.id, t.name, t.goal)).collect()) } else { None };
@@ -209,7 +209,7 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow) -> ServiceResult
         open_total,
         folder: topic.folder.clone(),
         scratch: crate::services::topic_files::scratch_dir(&state.config, topic.id).to_string_lossy().into_owned(),
-        tasks: chat_topics.is_none() && state.engine.has(&topic.engine, "tasks"),
+        tasks: chat_topics.is_none() && state.engine.has(engine, "tasks"),
         chat_topics,
     })
 }
@@ -398,7 +398,7 @@ mod tests {
     }
 
     fn row(id: i64, name: &str) -> q::TopicRow {
-        q::TopicRow { id, name: name.into(), kind: "task".into(), state: "active".into(), folder: String::new(), engine: "claude".into(), perm_mode: "default".into(), created: 0, updated: 0, model: None, effort: None, goal: None, notes: None, doc_page: None, private: false }
+        q::TopicRow { id, name: name.into(), kind: "task".into(), state: "active".into(), folder: String::new(), perm_mode: "default".into(), created: 0, updated: 0, model: None, effort: None, goal: None, notes: None, doc_page: None, private: false }
     }
 
     #[test]
