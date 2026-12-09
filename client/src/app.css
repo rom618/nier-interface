@@ -360,11 +360,12 @@ details.task p{margin:0 0 var(--space-1)}
 .stamp.failed button{font:inherit;color:var(--text);background:none;border:1px solid currentColor;border-radius:6px;padding:0 8px;cursor:pointer}
 .held{display:flex;flex-direction:column;gap:var(--space-3)}
 .held-bubble{color:var(--text-muted);background:transparent;border:1px dashed var(--border)}
-.act{display:flex;flex-direction:column;gap:var(--space-2);font-size:var(--text-s);color:var(--text-muted)}
-.ah{display:flex;align-items:center;gap:var(--space-3)}
-.av{color:var(--text);font-weight:600}
-.am{flex:1}
-.tcl{list-style:none;margin:0;padding:0 0 0 var(--space-5);display:flex;flex-direction:column;gap:var(--space-1)}
+.actslot{height:28px;flex:none;position:relative}
+.act{display:flex;align-items:center;gap:var(--space-3);height:28px;font-size:var(--text-s);color:var(--text-muted)}
+.av{color:var(--text);font-weight:600;white-space:nowrap}
+.am{white-space:nowrap}
+.acur{flex:1;min-width:0;display:flex;gap:var(--space-2);border:0;background:none;padding:0;font-size:inherit;color:var(--text-muted);text-align:left;cursor:pointer}
+.act .tcl{position:absolute;left:0;right:0;bottom:100%;max-height:40vh;overflow:auto;z-index:5;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:var(--space-2) var(--space-3);margin:0 0 4px;list-style:none;display:flex;flex-direction:column;gap:var(--space-1)}
 .tn{font-weight:600;color:var(--text);margin-right:var(--space-3)}
 .arg{font-family:var(--font-mono);overflow-wrap:anywhere}
 .arg em{font-family:var(--font-body)}

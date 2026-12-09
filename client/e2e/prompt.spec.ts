@@ -118,6 +118,7 @@ test.describe("blocking prompt", () => {
     );
     await start(page);
     await openTopic(page, "camera");
+    await page.locator("#actCur").click();
     await expect(page.locator("#act .tcl li:not(.tmore)")).toHaveCount(4);
     await expect(page.locator("#act .tmore")).toHaveText("8 earlier steps");
     await expect(page.locator("#act .tcl li").last()).toContainText("cmd 11");
