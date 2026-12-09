@@ -94,6 +94,11 @@ pub fn item_id_of(data: Option<&Value>) -> Option<i64> {
     }
 }
 
+fn script_name(cmd: &str) -> String {
+    let program = cmd.split_whitespace().next().unwrap_or(cmd);
+    program.rsplit('/').next().unwrap_or(program).to_string()
+}
+
 pub fn lookup(verb: &str) -> Option<&'static Verb> {
     REGISTRY.iter().find(|v| v.name == verb)
 }
@@ -114,7 +119,7 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
     if verb == "item-done" {
         let id = item_id_of(data.as_ref()).ok_or_else(|| ServiceError::BadRequest("data.id must be an item id".into()))?;
         let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
-        items::close_by_agent(state, thread.topic_id, worker.thread_id, id, text).await?;
+        items::close_by_agent(state, thread.topic_id, id, text).await?;
         body["item_id"] = json!(id);
         conversation::append(state, Append { thread_id: worker.thread_id, kind: "button", role: "assistant", body, internal: false, source_uuid: None, ts: None }).await?;
         state.bus.send(StreamMsg::Button { thread_id: worker.thread_id, verb: verb.to_string(), text: text.to_string() });
@@ -185,9 +190,9 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
             choices_json: (!offered.is_empty()).then(|| serde_json::to_string(&offered).unwrap_or_default()),
             allow_other: allow_other && !(kind == "proposal" || kind == "route" || verb == "approve"),
             cmd: str_of("cmd"),
-            name: route_target.as_ref().and_then(|(_, n, _)| n.clone()).or_else(|| str_of("name")),
+            name: route_target.as_ref().and_then(|(_, n, _)| n.clone()).or_else(|| str_of("name")).or_else(|| (kind == "script").then(|| str_of("cmd").map(|c| script_name(&c))).flatten()),
             target_topic_id: route_target.as_ref().and_then(|(id, _, _)| *id),
-            what: str_of("what"),
+            what: str_of("what").or_else(|| (kind == "script").then(|| text.to_string())),
             sudo: d.and_then(|d| d.get("sudo")).and_then(Value::as_bool).unwrap_or(false),
             body: if kind == "proposal" { Some(json!({"verb": verb, "data": d}).to_string()) } else if kind == "route" { str_of("text") } else { None },
             ..Default::default()
@@ -236,6 +241,7 @@ mod tests {
         let script = lookup("run-script").unwrap();
         assert!(validate(script, "run it", Some(&json!({"cmd": "rm -rf /"}))).is_err());
         assert!(validate(script, "run it", Some(&json!({"cmd": "/tmp/x.sh"}))).is_ok());
+        assert_eq!((script_name("/home/rom/pending/give-back.sh --all"), script_name("/usr/bin/rsync -a x y")), ("give-back.sh".to_string(), "rsync".to_string()));
         assert!(validate(lookup("propose-split").unwrap(), "s", Some(&json!({"parts": []}))).is_err());
     }
 

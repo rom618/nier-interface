@@ -4,6 +4,7 @@ use crate::db::now_ms;
 use crate::db::sort::{self as sq, EventSnap, ThreadSnap};
 use crate::db::topics::{self as tq, TopicRow};
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::stream::StreamMsg;
 use crate::services::{topic_files, topics, workers};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -276,7 +277,7 @@ fn base_before(topic: &TopicRow) -> Before {
 
 pub async fn apply(state: &AppState, topic_id: i64, change: Change, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
     let topic = tq::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
-    match change.clone() {
+    let out = match change.clone() {
         Change::Rename(name) => rename(state, &topic, &change, &name, actor, proposal_id, dry_run).await,
         Change::Kind(kind) => set_kind(state, &topic, &change, &kind, actor, proposal_id, dry_run).await,
         Change::Archive => archive(state, &topic, &change, true, actor, proposal_id, dry_run).await,
@@ -284,7 +285,11 @@ pub async fn apply(state: &AppState, topic_id: i64, change: Change, actor: &str,
         Change::ThreadOf(area) => thread_of(state, &topic, &change, area, actor, proposal_id, dry_run).await,
         Change::MergeInto(into) => merge_into(state, &topic, &change, into, actor, proposal_id, dry_run).await,
         Change::MoveThread { thread_id, to_topic } => move_thread(state, &topic, &change, thread_id, to_topic, actor, proposal_id, dry_run).await,
+    }?;
+    if !dry_run && out.changed {
+        state.bus.send(StreamMsg::Topics);
     }
+    Ok(out)
 }
 
 async fn rename(state: &AppState, topic: &TopicRow, change: &Change, name: &str, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
@@ -550,6 +555,7 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
         crate::services::transcript_change::undo(state, &row, dry_run, &mut changes).await?;
         if !dry_run {
             aq::mark_undone(&state.pool, applied_id, now_ms()).await?;
+            state.bus.send(StreamMsg::Topics);
         }
         let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());
         return Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes, hint });
@@ -559,6 +565,7 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
         crate::services::split::undo(state, &row, dry_run, &mut changes).await?;
         if !dry_run {
             aq::mark_undone(&state.pool, applied_id, now_ms()).await?;
+            state.bus.send(StreamMsg::Topics);
         }
         let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());
         return Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes, hint });
@@ -624,6 +631,7 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
     }
     if !dry_run {
         aq::mark_undone(&state.pool, applied_id, now_ms()).await?;
+        state.bus.send(StreamMsg::Topics);
     }
     let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());
     Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes, hint })

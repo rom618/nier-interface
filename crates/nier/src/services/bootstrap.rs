@@ -109,7 +109,7 @@ pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
     )
 }
 
-pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an item (todo-for-you, check-this, question and the other verbs): never restate open items in your replies, at most one line \"N open items\"; close an item your own thread created with item-done as soon as it is done (item-done cannot close imported TODO lines, items the user made or items of another thread).";
+pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an item (todo-for-you, check-this, question and the other verbs): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created, since it is yours now (item-done cannot close imported TODO lines or items of another topic).";
 
 pub fn tool_notes(tool_search: bool) -> String {
     let notes = "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, check-this and item-done among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; a script that needs root gets data.sudo true and Nier runs it as root after the user confirms in the system password dialog, so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script), \
@@ -285,7 +285,7 @@ mod tests {
     #[test]
     fn open_items_are_not_restated_and_own_items_are_closed() {
         for t in [tool_notes(true), tool_notes(false)] {
-            assert!(t.contains("never restate open items in your replies, at most one line \"N open items\"") && t.contains("close an item your own thread created with item-done") && t.contains("cannot close imported TODO lines"), "{t}");
+            assert!(t.contains("never restate open items in your replies, at most one line \"N open items\"") && t.contains("close an item of this topic with item-done") && t.contains("another thread or an earlier session created") && t.contains("cannot close imported TODO lines"), "{t}");
             assert!(t.contains("propose-split takes data.parts") && t.contains("threads?: [ids") && t.contains("range?: {thread_id, from_event, to_event?}"), "{t}");
         }
     }

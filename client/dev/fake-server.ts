@@ -542,7 +542,7 @@ function applyProposal(p: ProposalView) {
     if (t && before) Object.assign(t, before);
     if (created !== null) db.topics = db.topics.filter((x) => x.id !== created);
     p.state = "pending";
-  });
+  });  emit("topics", { type: "topics" });
 }
 
 function mime(name: string): string {
@@ -1114,6 +1114,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       emit("tasks", { type: "tasks", thread_id: Number(b.thread_id ?? WORKING_THREAD), tasks: db.tasks });
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/topic") {
+      const t = db.topics.find((x) => x.id === Number(b.id));
+      if (!t) return json(res, 404, { error: "no topic" });
+      if (typeof b.state === "string") t.state = b.state as FTopic["state"];
+      if (typeof b.name === "string") t.name = b.name;
+      emit("topics", { type: "topics" });
+      return json(res, 200, topicView(t));
+    }
     if (path === "/dev/item") {
       const topic = db.topics.find((t) => t.id === Number(b.topic_id ?? 5));
       if (!topic) return json(res, 404, { error: "no topic" });
@@ -1398,9 +1406,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const note = typeof b.note === "string" ? b.note : null;
     if (isPending(item)) {
       if (item.kind === "permission" && choice !== "allow" && choice !== "allow_always" && choice !== "deny") return json(res, 400, { error: "choice must be allow, allow_always or deny" });
-      if (item.kind === "question" && !choice && !note) return json(res, 400, { error: "choice or note is required for a question" });
+      const hasAnswers = typeof b.answers === "object" && b.answers !== null;
+      if (item.kind === "question" && !choice && !note && !hasAnswers) return json(res, 400, { error: "choice, note or answers is required for a question" });
       item.selected = { choice, note };
-      db.answers.push({ id: item.id, choice, note, has_answers: typeof b.answers === "object" && b.answers !== null });
+      db.answers.push({ id: item.id, choice, note, has_answers: hasAnswers });
       if (item.kind === "permission" && choice === "allow_always") (db.rules[item.topic_id] ??= []).push({ id: db.ruleId++, rule: `Bash(${(item.cmd ?? "").split(" ").slice(0, 2).join(" ")}:*)` });
       const line = item.kind === "permission" ? `${labelOf(item, choice).toLowerCase()}: ${item.short}` : `answered: ${note ?? labelOf(item, choice)}`;
       closeItem(item, line);
@@ -1536,6 +1545,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const t = db.topics.find((x) => x.id === Number(r![1]));
     if (!t) return json(res, 404, { error: "no topic" });
     t.state = r[2] === "archive" ? "archived" : "active";
+    emit("topics", { type: "topics" });
     return json(res, 200, topicView(t));
   }
   if (path === "/api/slots" && m === "GET") return json(res, 200, { slots: db.slots, pinned: db.pinned });
@@ -1593,6 +1603,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!dry) {
       undoers.get(id)?.();
       a.undone = Date.now();
+      emit("topics", { type: "topics" });
     }
     return json(res, 200, { applied_id: id, dry_run: dry, undone: !dry, changes: [`undo: ${a.summary}`], ...(dry ? { hint: "nothing changed yet; send dry_run false to undo" } : {}) });
   }

@@ -66,7 +66,7 @@ export function Rail() {
 
   const groups: [string, boolean][] = [
     ["Blocked on you", true],
-    ["For later", false],
+    ["Later", false],
   ];
 
   return (

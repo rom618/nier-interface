@@ -51,6 +51,10 @@ export function sourceLabel(file: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
+export function scriptLabel(item: Pick<Item, "name" | "what" | "text">): { name: string; what: string } {
+  return { name: item.name ?? "", what: item.what || item.text };
+}
+
 export function todoGroups(list: Item[]): { label: string; items: Item[] }[] {
   const checks = list.filter((i) => i.kind === "check");
   const later = list.filter((i) => i.kind !== "check");

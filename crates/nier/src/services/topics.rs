@@ -80,6 +80,7 @@ pub async fn thread_views(state: &AppState, rows: Vec<q::ThreadRow>) -> ServiceR
 
 pub async fn set_topic_archived(state: &AppState, topic_id: i64, archived: bool) -> ServiceResult<TopicView> {
     change_archived(state, topic_id, archived).await?;
+    state.bus.send(crate::services::stream::StreamMsg::Topics);
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
     view(state, topic).await
 }

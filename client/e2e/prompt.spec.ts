@@ -254,6 +254,24 @@ test.describe("ask forms", () => {
     await expect(page.locator(".msg.agent").last()).toContainText("what would you like to discuss");
   });
 
+  test("UC-ask-4: a draft typed before a form survives the form, even where the hidden box keeps the focus", async ({ page, isMobile }) => {
+    test.skip(!!isMobile, "keyboard flow");
+    await start(page);
+    await page.addStyleTag({ content: ".composer.asking .cbw{display:block!important;height:0;overflow:hidden}" });
+    await openTopic(page, "music");
+    await page.locator("#msgbox").click();
+    await page.keyboard.type("half a prompt");
+    await post(page, "/dev/item", { topic_id: 8, item: FORM });
+    await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
+    await page.keyboard.press("2");
+    await page.keyboard.press("1");
+    await page.keyboard.press("Control+Enter");
+    await expect(page.locator("#prompt")).toHaveCount(0);
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    await expect(page.locator("#msgbox")).toHaveValue("half a prompt");
+    await expect(page.locator(".msg.user", { hasText: "half a prompt" })).toHaveCount(0);
+  });
+
   test("UC-ask-1: the form keeps its options, number keys and Review", async ({ page, isMobile }) => {
     test.skip(!!isMobile, "keyboard flow");
     await start(page);

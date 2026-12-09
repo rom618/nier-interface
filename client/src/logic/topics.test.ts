@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, Topic } from "../api/types";
-import { chatMissing, filterNeeds, isChatTopic, isRunTopic, listedTopics, openCount, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
+import { chatMissing, filterNeeds, isChatTopic, isRunTopic, listedTopics, openCount, scriptLabel, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
 
 const t = (id: number, last: number, started = true): Topic => ({
   id,
@@ -52,6 +52,10 @@ describe("topic list", () => {
     expect(sourceLabel("topics/nier-interface.md")).toBe("nier-interface");
     expect(sourceLabel("TODO.md")).toBe("TODO");
     expect(sourceLabel("notes")).toBe("notes");
+  });
+  it("labels a script by its name and what, else by its text", () => {
+    expect(scriptLabel({ name: "give-back.sh", what: "gives the folders back", text: "Give 32 folders back" })).toEqual({ name: "give-back.sh", what: "gives the folders back" });
+    expect(scriptLabel({ name: null, what: null, text: "Give 32 folders back" })).toEqual({ name: "", what: "Give 32 folders back" });
   });
   it("splits the per-topic list into later and checks", () => {
     const g = todoGroups([item(1, 1, false), { ...item(2, 1, false), kind: "check" }, { ...item(3, 1, false), kind: "decision" }]);

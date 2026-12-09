@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { start } from "./helpers";
+import { post, start } from "./helpers";
 
 const rows = (page: import("@playwright/test").Page) => page.locator("#swres .swopen[data-open]");
 
@@ -35,6 +35,16 @@ test.describe("topic list as the macro TODO list", () => {
     expect(await rows(page).count()).toBeGreaterThan(3);
   });
 
+  test("a topic archived or renamed elsewhere leaves the open topic list without a reload", async ({ page }) => {
+    await start(page);
+    await page.locator("#swBtn").click();
+    await expect(page.locator('.swopen[data-open="jetson"]')).toHaveCount(1);
+    await post(page, "/dev/topic", { id: 4, state: "archived" });
+    await expect(page.locator('.swopen[data-open="jetson"]')).toHaveCount(0);
+    await post(page, "/dev/topic", { id: 8, name: "music-box" });
+    await expect(page.locator('.swopen[data-open="music-box"]')).toHaveCount(1);
+  });
+
   test("UC-todo-8: a topic with no session yet is labelled not started", async ({ page }) => {
     await start(page);
     await page.locator("#swBtn").click();
@@ -53,6 +63,29 @@ test.describe("topic list as the macro TODO list", () => {
     await expect(li.locator(".from")).toHaveText("from rabbit");
     await li.locator('[data-act="dismiss"]').click();
     await expect(pop.locator('.ri[data-id="4"]')).toHaveCount(0);
+  });
+
+  test("a script with no name or what shows its text, and still offers its command and Run as root", async ({ page }) => {
+    await start(page);
+    const res = await post(page, "/dev/item", {
+      topic_id: 1,
+      item: { kind: "script", text: "Give 32 folders back to dev", short: "give back", name: null, what: null, cmd: "/home/rom/pending/give-back.sh", sudo: true, blocking: false, choices: [] },
+    });
+    const { id } = (await res.json()) as { id: number };
+    await page.locator("#laterChip").click();
+    const row = page.locator(`#laterList .ri[data-id="${id}"]`);
+    await expect(row.locator(".rtx")).toHaveText("Give 32 folders back to dev");
+    await row.locator(".rr").click();
+    await expect(row.locator('[data-act="run"]')).toHaveText("Run, asks your password");
+    await row.getByText("view script").click();
+    await expect(row.locator(".fst")).toContainText("/home/rom/pending/give-back.sh");
+  });
+
+  test("UC-todo-8: the later list has one heading per group, named Later like the rail", async ({ page }) => {
+    await start(page);
+    await expect(page.locator("#laterChip")).toHaveText(/^later \d+$/);
+    expect(await page.locator("#mgR .mgh").allTextContents()).toEqual(["Later", "Checks"]);
+    expect(await page.locator("#rb .rg").allTextContents()).toEqual(["Blocked on you", "Later"]);
   });
 
   test("UC-split-2: a proposal card shows what Accept will do, and Accept says what was created with Open", async ({ page, isMobile }) => {

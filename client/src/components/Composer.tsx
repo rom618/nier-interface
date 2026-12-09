@@ -434,6 +434,10 @@ export function Composer() {
 
   const running = agents.filter((a) => a.state === "running").length;
   const asking = blockers.length > 0;
+  useEffect(() => {
+    // WebKitGTK keeps the focus in the hidden box, where the form's keys would type into or send the draft
+    if (asking && document.activeElement === ta.current) ta.current?.blur();
+  }, [asking]);
 
   if (readOnly) {
     return (
