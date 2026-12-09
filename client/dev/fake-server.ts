@@ -1104,7 +1104,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         similar: sug ? { topic_id: sug.id, name: sug.name } : null,
         lane: stage === "topic" ? "soon" : null,
         laposte: {
-          mid, short: `LP-${mid}`, stage, body: text, summary: null, transfer: false, replies: [], type: "question",
+          mid, short: `LP-${mid}`, stage, body: text, summary: null, transfer: false, replies: [], expired: false, type: "question",
           from: stage === "triage" ? { person: from, device: "d", machine: "laptop", mine: false } : null,
           header: stage === "topic" ? `message de ${from} (laptop de ${from})` : null,
           attachments: b.attachment ? [{ name: String(b.attachment), mime: "text/plain", bytes: 2048 }] : [],
