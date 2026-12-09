@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 import { type MathSpan, type Seg, type Token, type Tokens, parseWithMath, requestOpenFile, safeHref, splitText, topicPath } from "../logic/markdown";
 import { findThread } from "../logic/threads";
 import { getState } from "../store/store";
@@ -191,7 +191,18 @@ function blocks(tokens: Token[], prefix: string, ctx: Ctx): ReactNode[] {
   return out;
 }
 
-export function Md({ source, link }: { source: string; link?: PageLink }) {
-  const p = parseWithMath(source);
-  return <div className="md">{blocks(p.tokens, "m", { folder: currentFolder(), math: p.math, link })}</div>;
+const parsed = new Map<string, ReturnType<typeof parseWithMath>>();
+
+function parseCached(source: string) {
+  let p = parsed.get(source);
+  if (p) parsed.delete(source);
+  else p = parseWithMath(source);
+  parsed.set(source, p);
+  if (parsed.size > 600) parsed.delete(parsed.keys().next().value as string);
+  return p;
 }
+
+export const Md = memo(function Md({ source, link }: { source: string; link?: PageLink }) {
+  const p = parseCached(source);
+  return <div className="md">{blocks(p.tokens, "m", { folder: currentFolder(), math: p.math, link })}</div>;
+});
