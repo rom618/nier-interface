@@ -33,15 +33,53 @@ pub struct ItemRow {
     pub target_topic_id: Option<i64>,
     pub lane: Option<String>,
     pub laposte_mid: Option<String>,
+    pub owner: String,
+    pub closed_by: Option<String>,
     pub created: i64,
     pub updated: i64,
+}
+
+/// Who an item is for: the person (Later, needs you) or the agent sessions of its topic (their own to-do).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Owner {
+    #[default]
+    Person,
+    Agent,
+}
+
+impl Owner {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Owner::Person => "person",
+            Owner::Agent => "agent",
+        }
+    }
+}
+
+/// Who closed or dismissed an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    Person,
+    Agent,
+    Nier,
+}
+
+impl By {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            By::Person => "person",
+            By::Agent => "agent",
+            By::Nier => "nier",
+        }
+    }
 }
 
 macro_rules! item_select {
     ($tail:literal) => {
         concat!(
             "SELECT id, kind, text, short, topic_id, thread_id, blocking, state, choice, note, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, \
-             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, target_topic_id, lane, laposte_mid, created, updated FROM items ",
+             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, target_topic_id, lane, laposte_mid, owner, closed_by, created, updated FROM items ",
             $tail
         )
     };
@@ -69,12 +107,13 @@ pub struct NewItem {
     pub target_topic_id: Option<i64>,
     pub lane: Option<String>,
     pub laposte_mid: Option<String>,
+    pub owner: Owner,
 }
 
 pub async fn insert(pool: &Pool, n: &NewItem, now: i64) -> Result<ItemRow, DbError> {
     let id = sqlx::query(
-        "INSERT INTO items (kind, text, short, topic_id, thread_id, blocking, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, source_file, source_line, source_text, target_topic_id, lane, laposte_mid, created, updated)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO items (kind, text, short, topic_id, thread_id, blocking, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, source_file, source_line, source_text, target_topic_id, lane, laposte_mid, owner, created, updated)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&n.kind)
     .bind(&n.text)
@@ -96,6 +135,7 @@ pub async fn insert(pool: &Pool, n: &NewItem, now: i64) -> Result<ItemRow, DbErr
     .bind(n.target_topic_id)
     .bind(&n.lane)
     .bind(&n.laposte_mid)
+    .bind(n.owner.as_str())
     .bind(now)
     .bind(now)
     .execute(pool)
@@ -144,18 +184,22 @@ pub async fn undo(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
     Ok(sqlx::query("UPDATE items SET state = 'open', choice = NULL, note = NULL, updated = ? WHERE id = ? AND state = 'selected'").bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
 }
 
-pub async fn close(pool: &Pool, id: i64, line: &str, fail: bool, now: i64) -> Result<(), DbError> {
-    sqlx::query("UPDATE items SET state = 'closed', closed_line = ?, closed_fail = ?, updated = ? WHERE id = ? AND state IN ('open', 'selected')").bind(line).bind(fail).bind(now).bind(id).execute(pool).await?;
+pub async fn close(pool: &Pool, id: i64, line: &str, fail: bool, by: By, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET state = 'closed', closed_line = ?, closed_fail = ?, closed_by = ?, updated = ? WHERE id = ? AND state IN ('open', 'selected')").bind(line).bind(fail).bind(by.as_str()).bind(now).bind(id).execute(pool).await?;
     Ok(())
 }
 
-pub async fn close_with_result(pool: &Pool, id: i64, line: &str, result_json: &str, now: i64) -> Result<bool, DbError> {
-    let r = sqlx::query("UPDATE items SET state = 'closed', closed_line = ?, closed_fail = 0, result_json = ?, updated = ? WHERE id = ? AND state = 'open'").bind(line).bind(result_json).bind(now).bind(id).execute(pool).await?;
+pub async fn close_with_result(pool: &Pool, id: i64, line: &str, result_json: &str, by: By, now: i64) -> Result<bool, DbError> {
+    let r = sqlx::query("UPDATE items SET state = 'closed', closed_line = ?, closed_fail = 0, result_json = ?, closed_by = ?, updated = ? WHERE id = ? AND state = 'open'").bind(line).bind(result_json).bind(by.as_str()).bind(now).bind(id).execute(pool).await?;
     Ok(r.rows_affected() == 1)
 }
 
-pub async fn dismiss(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
-    Ok(sqlx::query("UPDATE items SET state = 'dismissed', updated = ? WHERE id = ? AND state IN ('open', 'selected')").bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
+pub async fn dismiss(pool: &Pool, id: i64, by: By, now: i64) -> Result<bool, DbError> {
+    Ok(sqlx::query("UPDATE items SET state = 'dismissed', closed_by = ?, updated = ? WHERE id = ? AND state IN ('open', 'selected')").bind(by.as_str()).bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
+}
+
+pub async fn ended_since(pool: &Pool, topic_id: Option<i64>, since: i64) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE state IN ('closed', 'dismissed') AND updated >= ?1 AND (?2 IS NULL OR topic_id = ?2) ORDER BY updated DESC, id DESC")).bind(since).bind(topic_id).fetch_all(pool).await
 }
 
 pub async fn by_source(pool: &Pool, file: &str, text: &str) -> Result<Option<ItemRow>, DbError> {
@@ -181,7 +225,7 @@ pub async fn open_of_kind(pool: &Pool, topic_id: i64, kind: &str) -> Result<Vec<
 }
 
 pub async fn reopen(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
-    let res = sqlx::query("UPDATE items SET state = 'open', choice = NULL, note = NULL, closed_line = NULL, closed_fail = 0, updated = ? WHERE id = ? AND state IN ('closed', 'dismissed')").bind(now).bind(id).execute(pool).await;
+    let res = sqlx::query("UPDATE items SET state = 'open', choice = NULL, note = NULL, closed_line = NULL, closed_fail = 0, closed_by = NULL, updated = ? WHERE id = ? AND state IN ('closed', 'dismissed')").bind(now).bind(id).execute(pool).await;
     match res {
         Ok(r) => Ok(r.rows_affected() == 1),
         Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => Ok(false),

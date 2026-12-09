@@ -22,6 +22,17 @@ pub async fn list(State(state): State<AppState>, Query(q): Query<ItemsQuery>) ->
     Ok(Json(items::list(&state, q.topic, q.blocking, q.all.unwrap_or(false)).await?))
 }
 
+#[derive(Deserialize, IntoParams)]
+pub struct ClosedQuery {
+    /// One topic; every topic when absent.
+    pub topic: Option<i64>,
+}
+
+#[utoipa::path(get, path = "/api/items/closed", params(ClosedQuery), responses((status = 200, body = Vec<items::ClosedItem>, description = "items closed or dismissed in the last 30 days, newest first")))]
+pub async fn closed(State(state): State<AppState>, Query(q): Query<ClosedQuery>) -> ServiceResult<Json<Vec<items::ClosedItem>>> {
+    Ok(Json(items::closed_recent(&state, q.topic).await?))
+}
+
 #[utoipa::path(post, path = "/api/items/{id}/answer", params(("id" = i64, Path)), request_body = ItemAnswer, responses((status = 200, body = ItemView), (status = 400), (status = 404), (status = 409)))]
 pub async fn answer(State(state): State<AppState>, Extension(person): Extension<Person>, Path(id): Path<i64>, Json(body): Json<ItemAnswer>) -> ServiceResult<Json<ItemView>> {
     Ok(Json(items::answer(&state, id, body, &person.session).await?))

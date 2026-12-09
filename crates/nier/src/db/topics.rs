@@ -184,7 +184,7 @@ pub async fn item_counts(pool: &Pool, topic_id: i64, stale_before: i64, last_act
     sqlx::query_as(
         "SELECT count(*) AS open, COALESCE(SUM(blocking), 0) AS blocking,
                 COALESCE(SUM(CASE WHEN blocking = 0 AND created < ?2 AND created > ?3 THEN 1 ELSE 0 END), 0) AS stale
-         FROM items WHERE topic_id = ?1 AND state = 'open'",
+         FROM items WHERE topic_id = ?1 AND state = 'open' AND owner = 'person'",
     )
     .bind(topic_id)
     .bind(stale_before)
@@ -194,7 +194,7 @@ pub async fn item_counts(pool: &Pool, topic_id: i64, stale_before: i64, last_act
 }
 
 pub async fn open_todo_items(pool: &Pool, topic_id: i64, limit: i64) -> Result<Vec<TodoItem>, DbError> {
-    sqlx::query_as("SELECT id, short FROM items WHERE topic_id = ? AND state = 'open' AND kind IN ('later', 'check') AND laposte_mid IS NULL ORDER BY id LIMIT ?").bind(topic_id).bind(limit).fetch_all(pool).await
+    sqlx::query_as("SELECT id, CASE owner WHEN 'agent' THEN short || ' (your own to-do)' ELSE short END AS short FROM items WHERE topic_id = ? AND state = 'open' AND kind IN ('later', 'check') AND laposte_mid IS NULL ORDER BY id LIMIT ?").bind(topic_id).bind(limit).fetch_all(pool).await
 }
 
 pub async fn open_todo_total(pool: &Pool, topic_id: i64) -> Result<i64, DbError> {

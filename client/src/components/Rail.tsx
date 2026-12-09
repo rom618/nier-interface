@@ -1,9 +1,12 @@
+import { useState } from "react";
 import type { Item } from "../api/types";
+import { forPerson } from "../logic/closed";
 import { chipText, planSendBlocking, planSendQueued, queued, sortLater } from "../logic/outbox";
 import { findThread } from "../logic/threads";
 import { currentTopicId } from "../store/selectors";
 import { openTopic, openTriage, sendQueued, sendTopic, setRail } from "../store/actions";
 import { set, useStore } from "../store/store";
+import { ClosedLink, ClosedList } from "./ClosedList";
 import { IconRight } from "./Icon";
 import { ItemRow } from "./ItemRow";
 import { Btn, IconBtn, LinkBtn, useMobile, useNow } from "./Primitives";
@@ -59,8 +62,9 @@ export function Rail() {
   const moreOpen = useStore((s) => s.moreOpen);
   const mobile = useMobile();
   const now = useNow(30000);
+  const [closedOpen, setClosedOpen] = useState(false);
 
-  const all = items.filter((t) => t.topic_id !== cur);
+  const all = items.filter((t) => t.topic_id !== cur && forPerson(t));
   const live = all.filter((t) => !t.closed);
   const tn = live.filter((t) => t.blocking && !t.laposte && !t.run).length;
 
@@ -83,7 +87,8 @@ export function Rail() {
           </IconBtn>
         </div>
         <div className="rb" id="rb">
-          {groups.map(([label, blocking]) => {
+          {closedOpen && <ClosedList onBack={() => setClosedOpen(false)} />}
+          {!closedOpen && groups.map(([label, blocking]) => {
             const list = all.filter((t) => !!(t.closed ? t.closed.blocking : t.blocking) === blocking);
             if (!list.length) return null;
             const ids = [...new Set(list.map((t) => t.topic_id))];
@@ -140,11 +145,12 @@ export function Rail() {
               </div>
             );
           })}
-          {tn > 0 && (
+          {!closedOpen && tn > 0 && (
             <Btn small className="goall" data-act="triage" onClick={openTriage}>
               Go through blocking ({tn})
             </Btn>
           )}
+          {!closedOpen && <ClosedLink id="railClosed" onClick={() => setClosedOpen(true)} />}
         </div>
       </div>
     </aside>

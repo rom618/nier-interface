@@ -18,6 +18,11 @@ default `$USER`, empty when both are unset).
   lists never mix.
 - As an agent, I want to see my topic's open items and mark one done, so that finished work does
   not stay on the list.
+- As rom, I want Later to hold only what I must do, so that a session's own next step ("La Poste
+  U1: to test…") does not sit in my list ("si c'est a toi, pourquoi il est dans ma litse de tache a
+  faire?", rom 2026-12-09).
+- As rom, I want to find what became of an item once I sent or closed it, so that it does not vanish
+  without a trace ("et ou sont-ils parti une fois envoyé?", rom 2026-12-09).
 
 ## Use cases
 
@@ -57,7 +62,7 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   importing TODO lines, so those stay theirs); an item that is not open 409. `topic_items` (MCP, `GET /internal/items`) lists the open later/check
   items of the worker's topic.
 - UC-todo-6b same item twice. Trigger: a worker presses an item verb (`todo-for-you`, `check-this`,
-  `approve`, a proposal...) while an open item of the same topic and kind has the same text once
+  `approve`, a proposal...) while an open item of the same topic, kind and owner has the same text once
   trimmed, spaces collapsed and lowercased (for proposals the verb must match too). Main: nothing is
   created and no button line is added; the answer is `{"shown": true, "item_id": <existing>,
   "existing": true}`. The agent API `POST /api/agent/items` folds text the same way (`changed: false`).
@@ -69,3 +74,32 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   total and carries the layout paragraph (also UC-files-11).
 - UC-todo-8 (client step, e2e) the topic list shows open counts, the blocking mark, the "needs you"
   filter and "not started".
+- UC-todo-9 an agent's own to-do. Trigger: a worker presses `todo-for-me` (its next step must outlive
+  the session; within a session it uses its task list, TaskCreate). Main: a later item with owner
+  `agent` (every other item is owner `person`); it is not an open item of the topic for the person
+  (`open_items`, `needs_you`, even when old), is left out of the Later menu, the margin list, the
+  rail, the "other topics" count, the topic switcher counts and the new-item toast, and shows in the
+  left column's Tasks section under "Kept by the agent" (Done and Dismiss as usual), counted in the
+  Tasks header. `topic_items` marks it "yours" and the bootstrap open items "(your own to-do)";
+  `item-done` closes it like any agent-made item. The same text pressed with `todo-for-you` is
+  another item (owner person). The bootstrap ITEMS_RULE and the `signal` description say
+  `todo-for-you` and `check-this` are only for what the user does himself, never for the agent's own
+  next steps (to test, to finish, to propose).
+- UC-todo-10 agent API owner. Main: `POST /api/agent/items` requires `owner`, `person` (rom must do or
+  check it) or `agent` (work handed to a topic's sessions, the bootstrap's "tell the <name> topic"
+  way); a missing or other value is 400. The answer's item carries `owner`.
+- UC-todo-11 Closed. Trigger: rom clicks Closed at the bottom of the Later menu (or the margin list)
+  for the open topic, or at the bottom of the "other topics" rail for every topic; the later chip
+  stays in the header when nothing is open so the topic's Closed stays one click away. Main:
+  `GET /api/items/closed?topic=<id>` (all topics without it) lists the items closed or dismissed in
+  the last 30 days, newest first: the item's short text, its result line (`applied: set the kind of
+  radis to area`, `sent to fun`, `replied`, `done by the agent: …`, `dismissed`), who closed it (you,
+  the agent, Nier, from `closed_by`) and how long ago (time in the tooltip), plus the topic in the
+  global list; a search box keeps the rows whose text, line, closer or topic hold every word. Back
+  returns to the list. Alternatives: nothing closed shows "Nothing closed in the last 30 days";
+  older items are left out.
+- UC-todo-12 migration 0033. Main: open later items the agent API made (no thread, no source file, not
+  La Poste, no pending) become owner `agent` in one pass; every closed or dismissed item gets
+  `closed_by` from its line (`done by the agent: …` and `closed by the agent: …` agent; `expired`,
+  `sorted elsewhere`, `sent to the agent` and `La Poste changed: …` Nier; the rest the person). The
+  database is copied before pending migrations.

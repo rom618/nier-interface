@@ -1,6 +1,7 @@
 use super::{AgentJson, WriteKey, done, preview, write};
 use crate::AppState;
 use crate::error::AgentError;
+use crate::db::items::Owner;
 use crate::services::agent::{self, AgentItem, ItemOut};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -23,6 +24,8 @@ pub struct CreateItemIn {
     pub topic: String,
     pub kind: String,
     pub text: String,
+    /// `person`: the user must do or check it (their Later list); `agent`: a to-do for the topic's sessions, shown with its tasks.
+    pub owner: Owner,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -50,10 +53,10 @@ pub async fn list(State(state): State<AppState>, Query(q): Query<ItemsQuery>) ->
 #[utoipa::path(post, path = "/api/agent/items", tag = "agent", operation_id = "agent_items_create", request_body = CreateItemIn, responses((status = 200, body = ItemOut), (status = 400), (status = 404), (status = 409)))]
 pub async fn create(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<CreateItemIn>) -> Result<Json<Value>, AgentError> {
     if body.dry_run {
-        return preview(format!("add a {} item to {}", body.kind, body.topic));
+        return preview(format!("add a {} item for the {} to {}", body.kind, body.owner.as_str(), body.topic));
     }
     write(&state, &key, "POST /api/agent/items", false, async {
-        let out = agent::item_create(&state, &body.topic, &body.kind, &body.text).await?;
+        let out = agent::item_create(&state, &body.topic, &body.kind, &body.text, body.owner).await?;
         let summary = if out.changed { format!("created {} item {}: {}", out.item.kind, out.item.id, out.item.short) } else { format!("item {} already open", out.item.id) };
         done(&out, summary, None)
     })

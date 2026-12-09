@@ -4,6 +4,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   AcceptAllLine,
+  ClosedItem,
   ActivityTool,
   AppliedView,
   HistoryEntry,
@@ -81,6 +82,7 @@ interface FFile {
 const SCRATCH = ["work", "scratch-out"];
 
 interface Db {
+  ended: ClosedItem[];
   topics: FTopic[];
   workers: Record<number, { state: WorkerState; turn: boolean }>;
   events: Record<number, RawEvent[]>;
@@ -192,7 +194,7 @@ function topic(id: number, name: string, state: string, threads: FThread[], kind
 }
 
 const topicView = (t: FTopic): TopicView => {
-  const open = db.items.filter((i) => i.topic_id === t.id && i.state !== "closed");
+  const open = db.items.filter((i) => i.topic_id === t.id && i.state !== "closed" && i.owner !== "agent");
   return {
   id: t.id,
   name: t.name,
@@ -456,7 +458,16 @@ function seed(): Db {
   workers[7].state = "working";
   workers[8].state = "working";
 
+  const ended: ClosedItem[] = [
+    { id: 90, kind: "proposal", short: "set the kind of radis to area", text: "Make radis an area: it has several threads", topic_id: 1, state: "closed", line: "applied: set the kind of radis to area", fail: false, by: "person", owner: "person", at: m(50) },
+    { id: 91, kind: "later", short: "La Poste U1: to test with a real message", text: "La Poste U1: to test here with a real message from a colleague, then propose", topic_id: 1, state: "closed", line: "done by the agent: tested with Ana's message", fail: false, by: "agent", owner: "agent", at: m(130) },
+    { id: 92, kind: "route", short: "This goes to fun", text: "This goes to fun", topic_id: 5, state: "closed", line: "sent to fun", fail: false, by: "person", owner: "person", at: m(300) },
+    { id: 93, kind: "later", short: "La Poste · Ana (laptop)", text: "La Poste · Ana (laptop)", topic_id: 9, state: "closed", line: "replied", fail: false, by: "person", owner: "person", at: m(1600) },
+    { id: 94, kind: "later", short: "Prune the old snapshots", text: "Prune the old snapshots", topic_id: 1, state: "dismissed", line: "dismissed", fail: false, by: "person", owner: "person", at: m(4000) },
+  ];
+
   return {
+    ended,
     topics,
     workers,
     events,
@@ -636,9 +647,10 @@ function publish(item: Item) {
   emit("item", { type: "item", ...item });
 }
 
-function closeItem(item: Item, line: string, fail = false, log: string[] = []) {
+function closeItem(item: Item, line: string, fail = false, log: string[] = [], by: ClosedItem["by"] = "person", state: ClosedItem["state"] = "closed") {
   item.state = "closed";
   item.closed = { line, fail, blocking: item.blocking, log };
+  db.ended.unshift({ id: item.id, kind: item.kind, short: item.short, text: item.text, topic_id: item.topic_id, state, line, fail, by, owner: item.owner ?? "person", at: Date.now() });
   item.selected = null;
   publish(item);
   if (isPending(item)) emit("pending", { type: "pending", pending_id: item.id, thread_id: item.thread_id, kind: item.kind, open: false });
@@ -1381,6 +1393,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const row: ThreadRow = { id: f.thread.id, topic_id: f.thread.topic_id, parent_thread_id: f.thread.parent, title: f.thread.title, state: f.thread.state, depth: f.thread.depth, created: 0 };
     return json(res, 200, row);
   }
+  if (path === "/api/items/closed" && m === "GET") {
+    const topic = url.searchParams.get("topic");
+    return json(res, 200, db.ended.filter((i) => !topic || i.topic_id === Number(topic)));
+  }
   if (path === "/api/items" && m === "GET") {
     const all = url.searchParams.get("all") === "true";
     const topic = url.searchParams.get("topic");
@@ -1639,7 +1655,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (isPending(item)) return json(res, 409, { error: "a worker waits for this item; answer it" });
     if (item.laposte?.stage === "triage") return json(res, 409, { error: "a La Poste message waits for a choice: send it to a topic, Later, or reply" });
     if (item.state === "closed") return json(res, 409, { error: "item is already closed" });
-    closeItem(item, `${item.short}: dismissed`);
+    closeItem(item, `${item.short}: dismissed`, false, [], "person", "dismissed");
     return json(res, 200, item);
   }
   if ((r = /^\/api\/items\/(\d+)\/run$/.exec(path)) && m === "POST") {

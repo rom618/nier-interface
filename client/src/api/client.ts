@@ -3,6 +3,7 @@ import { type Me, NOT_READ_ONLY, blocksWrite } from "../logic/readonly";
 import { isRunTopic } from "../logic/topics";
 import { adaptEvent, adaptThread, adaptTopic } from "./adapt";
 import type {
+  ClosedItem,
   EngineView,
   SplitOut,
   SplitPartIn,
@@ -247,6 +248,8 @@ export const searchAll = (q: string, limit = 20) =>
   request<AllHit[]>("GET", `/api/search/all?q=${encodeURIComponent(q)}&limit=${limit}`);
 
 export const listItems = (all = false) => request<Item[]>("GET", `/api/items${all ? "?all=true" : ""}`);
+
+export const closedItems = (topic?: number) => request<ClosedItem[]>("GET", `/api/items/closed${topic === undefined ? "" : `?topic=${topic}`}`);
 
 export const answerItem = (id: number, body: ItemAnswerIn) => request<Item>("POST", `/api/items/${id}/answer`, body);
 

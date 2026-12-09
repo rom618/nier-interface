@@ -11,13 +11,14 @@ routes:
 - id: items.add
   method: POST
   path: /api/agent/items
-  does: add a later or check item to a topic; the same open text answers changed false
-  when: something is left for rom to do or to check
+  does: 'add a later or check item to a topic with owner person (rom must do or check it: his Later list) or agent (a to-do for that topic''s sessions, shown with its tasks, never in rom''s list); the same open text answers changed false'
+  when: something is left for rom to do or to check (owner person), or work handed to a topic's session (owner agent)
   params: {}
   body:
     dry_run: true answers the plan and writes nothing; default false
     kind: 'required: item kind: later or check'
-    text: 'required: what rom has to do or to check'
+    owner: 'required: person: rom must do or check it (his Later list); agent: a to-do for the topic''s sessions, never in rom''s list'
+    text: 'required: what has to be done or checked'
     topic: 'required: topic id or exact name'
   destructive: false
   answer:
@@ -32,6 +33,7 @@ routes:
       blocking: false
       created: 1764592000000
       closed_line: null
+      owner: person
   errors:
     '400': bad input
     '401': no key, or a wrong key
@@ -60,6 +62,7 @@ routes:
       blocking: false
       created: 1764592000000
       closed_line: null
+      owner: person
   errors:
     '401': no key, or a wrong key
     '403': the item is not a later or check item
@@ -86,6 +89,7 @@ routes:
     blocking: false
     created: 1764592000000
     closed_line: null
+    owner: person
   errors:
     '400': bad input
     '401': no key, or a wrong key
@@ -112,6 +116,7 @@ routes:
       blocking: false
       created: 1764592000000
       closed_line: null
+      owner: person
   errors:
     '401': no key, or a wrong key
     '403': the item is not a later or check item

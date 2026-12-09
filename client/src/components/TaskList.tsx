@@ -1,8 +1,10 @@
 import type { TaskLine } from "../api/types";
+import { agentTodos } from "../logic/closed";
 import { PROGRESS_STEPS, openTasks, progressSteps, progressTitle } from "../logic/tasks";
 import { useCaps } from "../store/selectors";
 import { useStore } from "../store/store";
-import { Ind } from "./Primitives";
+import { ItemRow } from "./ItemRow";
+import { Ind, useNow } from "./Primitives";
 
 export function ProgressBars({ line }: { line: TaskLine }) {
   const filled = progressSteps(line);
@@ -25,23 +27,40 @@ function TaskRow({ line }: { line: TaskLine }) {
   );
 }
 
-export function TaskSection({ thread }: { thread: number }) {
-  const lines = useStore((s) => s.tasks[thread]);
+export function TaskSection({ thread, topic }: { thread: number; topic: number }) {
   const caps = useCaps();
-  if (!caps.has("tasks") || !lines || !lines.length) return null;
+  const lines = useStore((s) => (caps.has("tasks") ? s.tasks[thread] : undefined)) ?? [];
+  const items = useStore((s) => s.items);
+  const now = useNow(30000);
+  const kept = agentTodos(items, topic);
+  if (!lines.length && !kept.length) return null;
   const todo = openTasks(lines);
   const done = lines.filter((x) => x.state === "done");
   return (
     <section className="tks" id="tasks" aria-label="Tasks">
       <div className="tkh" id="tasksHead" title="The requests you gave this thread (Alt T)">
         <span>Tasks</span>
-        <span className="tkc">{todo.length}</span>
+        <span className="tkc">{todo.length + kept.length}</span>
       </div>
-      <ul className="tkl" id="tasklist" aria-label="Tasks of this thread">
-        {todo.map((x) => (
-          <TaskRow key={x.id} line={x} />
-        ))}
-      </ul>
+      {lines.length > 0 && (
+        <ul className="tkl" id="tasklist" aria-label="Tasks of this thread">
+          {todo.map((x) => (
+            <TaskRow key={x.id} line={x} />
+          ))}
+        </ul>
+      )}
+      {kept.length > 0 && (
+        <>
+          <div className="mgh tkkh" title="What a session of this topic noted to do itself; it outlives the session and is not on your Later list">
+            Kept by the agent
+          </div>
+          <ul className="rl tkkl" id="agentTodos" aria-label="The agent's own to-dos">
+            {kept.map((t) => (
+              <ItemRow key={t.id} item={t} now={now} />
+            ))}
+          </ul>
+        </>
+      )}
       {done.length > 0 && (
         <details className="agdone tkdone">
           <summary>Done ({done.length})</summary>

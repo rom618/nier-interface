@@ -88,6 +88,55 @@ test.describe("topic list as the macro TODO list", () => {
     expect(await page.locator("#rb .rg").allTextContents()).toEqual(["Blocked on you", "Later"]);
   });
 
+  test("UC-todo-9: an agent's own to-do stays out of Later and the counts, and shows with the topic's tasks", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the left column is a desktop surface");
+    await start(page);
+    await expect(page.locator("#laterN")).toHaveText("5");
+    const later = { kind: "later", short: "U1: to test", choices: [{ id: "done", label: "Done" }], allow_other: false, blocking: false, owner: "agent" };
+    const mine = (await (await post(page, "/dev/item", { topic_id: 1, item: { ...later, text: "La Poste U1: to test with a real message" } })).json()) as { id: number };
+    const other = (await (await post(page, "/dev/item", { topic_id: 9, item: { ...later, text: "Rotate the agent's scratch key", thread_id: 11 } })).json()) as { id: number };
+    await expect(page.locator(`#agentTodos .ri[data-id="${mine.id}"]`)).toContainText("La Poste U1: to test with a real message");
+    await expect(page.locator("#tasksHead .tkc")).toHaveText("1");
+    await expect(page.locator(`#agentTodos .ri[data-id="${other.id}"]`)).toHaveCount(0);
+    await expect(page.locator("#laterN")).toHaveText("5");
+    await page.locator("#laterChip").click();
+    await expect(page.locator(`#laterList .ri[data-id="${mine.id}"]`)).toHaveCount(0);
+    await page.locator("#laterChip").click();
+    await expect(page.locator("#rb")).not.toContainText("scratch key");
+    await page.locator("#swBtn").click();
+    await expect(page.locator('.swopen[data-open="rabbit"] .swc')).toHaveText("9");
+  });
+
+  test("UC-todo-11: Closed lists what closing each item did, who closed it and when, per topic and for all topics", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the for-later menu is a desktop surface");
+    await start(page);
+    await page.locator("#laterChip").click();
+    await page.locator('#laterList .ri[data-id="4"] .rr').click();
+    await page.locator('#laterList .ri[data-id="4"] [data-act="dismiss"]').click();
+    await page.locator("#laterClosed").click();
+    const rows = page.locator("#closedTopic .clr");
+    await expect(rows).toHaveCount(4);
+    expect(await rows.evaluateAll((els) => els.map((e) => e.getAttribute("data-id")))).toEqual(["4", "90", "91", "94"]);
+    await expect(rows.nth(0).locator(".cll")).toHaveText("checked the dock's USB cable: dismissed · you");
+    await expect(rows.nth(1).locator(".cll")).toHaveText("applied: set the kind of radis to area · you");
+    await expect(rows.nth(2).locator(".cll")).toHaveText("done by the agent: tested with Ana's message · the agent");
+    await page.locator("#closedTopic .clq").fill("agent ana");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.nth(0)).toHaveAttribute("data-id", "91");
+    await page.locator('#closedTopic [data-act="closed-back"]').click();
+    await expect(page.locator("#laterList .tg2").first()).toBeVisible();
+    await page.locator("#laterChip").click();
+
+    await page.locator("#todoBtn").click();
+    await page.locator("#railClosed").click();
+    const all = page.locator("#closedAll .clr");
+    await expect(all).toHaveCount(6);
+    await expect(page.locator('#closedAll .clr[data-id="92"] .cll')).toHaveText("sent to fun · you · nier");
+    await expect(page.locator('#closedAll .clr[data-id="93"] .cll')).toHaveText("replied · you · dotfiles");
+    await page.locator("#closedAll .clq").fill("dotfiles");
+    await expect(all).toHaveCount(1);
+  });
+
   test("UC-split-2: a proposal card shows what Accept will do, and Accept says what was created with Open", async ({ page, isMobile }) => {
     test.skip(isMobile, "the for-later menu is a desktop surface");
     await start(page);
