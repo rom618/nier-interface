@@ -399,7 +399,7 @@ async fn a_message_delivered_to_a_topic_waits_as_a_soon_item_until_the_person_cl
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["laposte"]["replies"], json!(["thanks!"]));
     let reply = lp.daemon.calls("reply");
-    assert_eq!((reply[0].conv.as_deref(), reply[0].params["ref"].as_str(), reply[0].params["body"].as_str()), (Some(conv.as_str()), Some("r1"), Some("thanks!")));
+    assert_eq!((reply[0].conv.as_deref(), reply[0].params["ref"].as_str(), reply[0].params["body"].as_str()), (Some(conv.as_str()), Some("LP-r1"), Some("thanks!")));
 
     let (s, v) = lp.answer(&item, json!({"choice": "agent"})).await;
     assert_eq!(s, 200, "{v}");
@@ -424,11 +424,17 @@ async fn later_new_topic_other_topic_and_reply_from_a_card() {
     lp.daemon.arrive("a", "Yohan", "lunch at noon?", None);
     let card = lp.item_where(|i| i["laposte"]["mid"] == "a").await;
     assert!(card["similar"].is_null());
-    let (s, v) = lp.answer(&card, json!({"choice": "reply", "text": "yes"})).await;
+    lp.daemon.arrive("d", "Yohan", "ping", None);
+    let dcard = lp.item_where(|i| i["laposte"]["mid"] == "d").await;
+    let (s, v) = lp.answer(&dcard, json!({"choice": "reply", "text": "yes"})).await;
     assert_eq!(s, 200, "{v}");
-    assert_eq!(v["state"], "open", "a reply leaves the message to sort");
+    assert_eq!((v["state"].as_str(), v["closed"]["line"].as_str()), (Some("closed"), Some("replied")));
+    assert_eq!(v["laposte"]["replies"], json!(["yes"]));
     let reply = lp.daemon.calls("reply");
-    assert_eq!((reply[0].role.as_deref(), reply[0].params["ref"].as_str()), (Some("cli"), Some("a")));
+    assert_eq!((reply[0].role.as_deref(), reply[0].params["ref"].as_str()), (Some("cli"), Some("LP-d")));
+    lp.daemon.changed();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(lp.items().await.iter().all(|i| !(i["laposte"]["mid"] == "d" && i["state"] == "open")), "a replied message gets no second card");
     let (s, v) = lp.answer(&card, json!({"choice": "later"})).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["closed"]["line"], "back in 1 h");

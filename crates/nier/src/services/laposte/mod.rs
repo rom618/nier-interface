@@ -372,7 +372,7 @@ async fn card_for(state: &AppState, item: &wire::QueueItem) -> ServiceResult<Opt
         return Ok(None);
     }
     if let Some(card) = row.card_id
-        && items_q::get(&state.pool, card).await?.is_some_and(|c| c.state == "open")
+        && items_q::get(&state.pool, card).await?.is_some_and(|c| c.state == "open" || c.closed_line.as_deref() == Some(REPLIED))
     {
         return Ok(None);
     }
@@ -828,9 +828,11 @@ async fn later(state: &AppState, item: &ItemRow, view: &LaposteView) -> ServiceR
     close_item(state, item.id, "back in 1 h", None).await
 }
 
+const REPLIED: &str = "replied";
+
 async fn reply(state: &AppState, item: &ItemRow, mut view: LaposteView, text: Option<&str>) -> ServiceResult<ItemView> {
     let text = text.map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| ServiceError::BadRequest("the reply is empty".into()))?;
-    let params = json!({"request_id": crate::services::auth::random_token(), "ref": view.mid, "body": text, "attachments": [], "env": {}});
+    let params = json!({"request_id": crate::services::auth::random_token(), "ref": view.short, "body": text, "attachments": [], "env": {}});
     let sent: wire::Sent = match view.stage.as_str() {
         "topic" => {
             let topic_id = item.topic_id.unwrap_or(0);
@@ -843,6 +845,9 @@ async fn reply(state: &AppState, item: &ItemRow, mut view: LaposteView, text: Op
     tracing::info!(mid = %sent.mid, "La Poste reply sent");
     view.replies.push(text.to_string());
     items_q::set_body(&state.pool, item.id, &stored(&view), now_ms()).await?;
+    if view.stage == "triage" {
+        return close_item(state, item.id, REPLIED, None).await;
+    }
     items::publish(state, items_q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?).await
 }
 
