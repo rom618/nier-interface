@@ -344,6 +344,10 @@ details.task p{margin:0 0 var(--space-1)}
 .wh .wn{font-weight:400;color:var(--text-muted)}
 .chev{width:6px;height:6px;border-right:1.6px solid var(--text-muted);border-bottom:1.6px solid var(--text-muted);transform:rotate(-45deg);transition:transform .15s;margin:0 var(--space-1)}
 .chev.open{transform:rotate(45deg)}
+.chevb{border:0;background:none;padding:0;display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:var(--radius-s);cursor:pointer}
+.chevb:hover{background:var(--surface-2)}
+#todoB[role="button"]{cursor:pointer;border-radius:var(--radius-s);padding:0 2px}
+#todoB[role="button"]:hover{text-decoration:underline}
 .cmeta{max-width:760px;margin:0 auto var(--space-1);display:flex;align-items:center;gap:var(--space-3);font-size:var(--text-s);color:var(--text-muted);min-height:28px}
 .cmeta button{border:0;background:none;color:var(--text-muted);font-size:var(--text-s);padding:0 var(--space-2);min-height:28px;border-radius:var(--radius-s)}
 .cmeta button:hover{background:var(--surface-2);color:var(--text)}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationEvent, Item, Thread, Topic } from "../api/types";
-import { byActivity, byWaiting, defaultThread, deriveStates, flat, groupOf, topicSubtitle, touchThread, waitingSince, workerTurnUpdate } from "./threads";
+import { byActivity, byWaiting, defaultThread, deriveStates, flat, groupOf, nextWait, topicSubtitle, touchThread, waitTargets, waitingSince, workerTurnUpdate } from "./threads";
 
 const th = (id: number, base: Thread["base"] = "active"): Thread => ({ id, topic_id: 1, parent_thread_id: null, title: "t", base, state: "idle", last_line: "", depth: 0, archived: false, last_activity: 0 });
 const topic = (threads: Thread[], state: Topic["state"] = "active"): Topic => ({ id: 1, name: "a", kind: "area", state, folder: "", engine: "Claude Code", perm_mode: "auto", goal: "", doc_page: "", notes: "", open_items: 0, needs_you: false, started: true, last_activity: 0, threads });
@@ -95,5 +95,26 @@ describe("thread order and archive", () => {
     expect(touchThread(topics, ev("tool_call", 60))).toBe(topics);
     expect(touchThread(topics, ev("assistant_text", 5))).toBe(topics);
     expect(touchThread(topics, ev("user_text", 60, -1))).toBe(topics);
+  });
+});
+
+describe("what waits on the person", () => {
+  const it2 = (id: number, thread: number, created: number, extra: Partial<Item> = {}): Item => ({ ...blocking, id, thread_id: thread, created, ...extra });
+  it("lists open blocking items oldest first with their thread, skipping answered, closed and non-blocking ones", () => {
+    const t = topic([th(1), th(2), th(3)]);
+    const items = [it2(1, 1, 30), it2(2, 2, 10), it2(3, 3, 5), it2(4, 3, 1, { blocking: false }), it2(5, 3, 2, { closed: { blocking: true } as Item["closed"] }), { ...it2(6, 1, 3), topic_id: 9 }];
+    expect(waitTargets(t, items, { 3: {} }).map((x) => [x.item, x.thread])).toEqual([[2, 2], [1, 1]]);
+  });
+  it("adds a needs-you thread with nothing left to answer after the items", () => {
+    const t = topic([{ ...th(1), state: "needs-you" }, { ...th(2), state: "needs-you" }]);
+    expect(waitTargets(t, [it2(1, 2, 5)], {}).map((x) => x.key)).toEqual(["i1", "t1"]);
+  });
+  it("opens the oldest, then the next while the last one is on screen, and wraps", () => {
+    const list = waitTargets(topic([th(1), th(2)]), [it2(1, 1, 1), it2(2, 2, 2)], {});
+    expect(nextWait(list, null, 9)?.key).toBe("i1");
+    expect(nextWait(list, "i1", 1)?.key).toBe("i2");
+    expect(nextWait(list, "i2", 2)?.key).toBe("i1");
+    expect(nextWait(list, "i1", 2)?.key).toBe("i1");
+    expect(nextWait([], null, 1)).toBeNull();
   });
 });

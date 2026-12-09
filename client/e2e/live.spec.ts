@@ -91,7 +91,7 @@ test.describe("live agent", () => {
     await row.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.locator('#rb .ri.closed[data-id="20"]')).toContainText("ran refresh-index.sh", { timeout: 8000 });
     const sudo = page.locator('#rb .ri[data-id="5"]');
-    await sudo.locator(".rr").click();
+    await sudo.locator(".chevb").click();
     await sudo.getByRole("button", { name: /Run, asks your password/ }).click();
     await expect(sudo).toContainText("not available yet");
   });
@@ -110,7 +110,7 @@ test.describe("live agent", () => {
     await withText.getByText("view script").click();
     await expect(withText.locator("pre.cmd")).toContainText("rescan --all");
     const empty = page.locator('#rb .ri[data-id="5"]');
-    await empty.locator(".rr").click();
+    await empty.locator(".chevb").click();
     await empty.getByText("view script").click();
     await expect(empty.locator("pre.cmd")).toHaveCount(0);
     await expect(empty).toContainText("The script text is not available here");

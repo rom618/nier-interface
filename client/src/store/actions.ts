@@ -63,7 +63,7 @@ import {
   wantsFree,
 } from "../logic/promptForm";
 import { firstFree, moveToFree, normalize, normalizePinned, place, reopenIndex, slotOf, swap, unpin } from "../logic/slots";
-import { defaultThread, findThread, touchThread, workerTurnUpdate } from "../logic/threads";
+import { type WaitTarget, defaultThread, findThread, nextWait, touchThread, waitTargets, workerTurnUpdate } from "../logic/threads";
 import { isChatTopic, listedTopics } from "../logic/topics";
 import { withSideView } from "../logic/sideView";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
@@ -322,10 +322,43 @@ export async function openThread(id: number) {
   await loadThread(id);
 }
 
+let waitLast: string | null = null;
+
+async function openWait(t: WaitTarget) {
+  waitLast = t.key;
+  const opened = openThread(t.thread);
+  if (t.item !== null) {
+    const list = blockersOf(getState(), t.topic);
+    const i = list.findIndex((x) => x.id === t.item || x.form?.parent === t.item);
+    if (i >= 0) setForm(t.topic, goTo(formOf(t.topic), list.length, i));
+  }
+  await opened;
+  requestAnimationFrame(() => document.getElementById("prompt")?.scrollIntoView({ block: "nearest" }));
+}
+
+/** Opens the thread an item waits in, with its form selected. */
+export function openWaitItem(item: Item) {
+  void openWait({ key: `i${item.id}`, topic: item.topic_id, thread: item.thread_id, item: item.id, created: item.created });
+}
+
+/** Opens what waits on the person in the other topics, oldest first; each click goes to the next. */
+export function openWaitOthers() {
+  const s = getState();
+  const cur = currentTopicId(s);
+  const all = s.topics.filter((t) => t.id !== cur).flatMap((t) => waitTargets(t, s.items, s.picks)).sort((a, b) => a.created - b.created);
+  const t = nextWait(all, waitLast, s.current);
+  if (t) void openWait(t);
+}
+
 export function openTopic(topicId: number) {
   const s = getState();
   const topic = s.topics.find((t) => t.id === topicId);
   if (!topic) return;
+  const wait = nextWait(waitTargets(topic, s.items, s.picks), waitLast, s.current);
+  if (wait) {
+    void openWait(wait);
+    return;
+  }
   const id = defaultThread(topic, s.lastThread[topicId]) ?? topic.moved_to?.thread_id ?? null;
   if (id !== null) void openThread(id);
 }
