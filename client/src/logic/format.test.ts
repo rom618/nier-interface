@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentTokensTitle } from "./format";
+import { agentTokensTitle, tok } from "./format";
 
 describe("agentTokensTitle", () => {
   it("names the context at the last request first, then the totals", () => {
@@ -7,9 +7,15 @@ describe("agentTokensTitle", () => {
     expect(t.split("\n")).toEqual([
       "Context at last request: 152.0k",
       "Output total: 2.4k",
-      "Cache read total: 1200.0k",
+      "Cache read total: 1.2M",
       "Cache write total: 30.0k",
       "New input total: 12",
     ]);
+  });
+});
+
+describe("tok", () => {
+  it("uses k from 1000 and M from 1 000 000 with one decimal", () => {
+    expect([tok(999), tok(1000), tok(152400), tok(999949), tok(999950), tok(1000000), tok(12500000)]).toEqual(["999", "1.0k", "152.4k", "999.9k", "1.0M", "1.0M", "12.5M"]);
   });
 });

@@ -1,5 +1,6 @@
 import type { CommandView, EngineView } from "../api/types";
 import { clock } from "./meta";
+import { tok } from "./format";
 
 export type Caps = ReadonlySet<string>;
 
@@ -42,7 +43,7 @@ export function swapLine(ts: number): string {
 }
 
 export function resumeLabel(tokens: number | null): string {
-  return tokens === null ? "Resume full context" : `Resume full context (~${Math.max(1, Math.round(tokens / 1000))}k tokens)`;
+  return tokens === null ? "Resume full context" : `Resume full context (~${tok(tokens)} tokens)`;
 }
 
 export function canResume(caps: Caps, sessionId: string | null): boolean {
