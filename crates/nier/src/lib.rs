@@ -7,6 +7,9 @@ pub mod http;
 pub mod internal;
 pub mod services;
 
+pub const BUILD_ID: &str = env!("NIER_BUILD_ID");
+pub const API_VERSION: u32 = 1;
+
 use axum::Router;
 use axum::routing::{get, post};
 use std::sync::Arc;

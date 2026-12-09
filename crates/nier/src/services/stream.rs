@@ -20,6 +20,7 @@ pub enum StreamMsg {
     Tasks { thread_id: i64, tasks: Vec<crate::services::tasks::TaskLine> },
     Snapshot { as_of: i64 },
     Topics,
+    Hello { build: String, api: u32 },
 }
 
 impl StreamMsg {
@@ -39,6 +40,7 @@ impl StreamMsg {
             StreamMsg::WorkerMeta { .. } => "worker_meta",
             StreamMsg::Snapshot { .. } => "snapshot",
             StreamMsg::Topics => "topics",
+            StreamMsg::Hello { .. } => "hello",
         }
     }
 }

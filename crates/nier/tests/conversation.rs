@@ -111,6 +111,9 @@ async fn stream_delivers_visible_events_only() {
     let res = env.app().oneshot(Request::get("/api/stream").header("x-nier-client", common::CLIENT_TOKEN).body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(res.headers()["content-type"], "text/event-stream");
     let mut body = res.into_body().into_data_stream();
+    let hello = tokio::time::timeout(std::time::Duration::from_secs(5), body.next()).await.unwrap().unwrap().unwrap();
+    let hello = String::from_utf8(hello.to_vec()).unwrap();
+    assert!(hello.contains("event: hello") && hello.contains(nier::BUILD_ID) && hello.contains(&format!("\"api\":{}", nier::API_VERSION)), "{hello}");
     conversation::append(&env.state, text(t, "user_text", "hidden", true, None)).await.unwrap();
     conversation::append(&env.state, text(t, "user_text", "shown", false, None)).await.unwrap();
     let chunk = tokio::time::timeout(std::time::Duration::from_secs(5), body.next()).await.unwrap().unwrap().unwrap();

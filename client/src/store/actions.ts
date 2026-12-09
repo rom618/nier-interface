@@ -69,6 +69,7 @@ import { withSideView } from "../logic/sideView";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
 import { blockersOf, currentCaps, currentThread, currentTopicId } from "./selectors";
 import { type Me, meChanged } from "../logic/readonly";
+import { checkUpdate } from "./update";
 import { type Modal, type SideTab, type SplitSheet, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "./store";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
@@ -509,6 +510,10 @@ export function handleStream(m: StreamMessage) {
       break;
     case "snapshot":
       void pollMe();
+      break;
+    case "hello":
+      set({ serverApi: m.data.api });
+      void checkUpdate().catch((e) => console.warn("update check", e));
       break;
     case "slots":
       applySlots(m.data);

@@ -1625,7 +1625,7 @@ paths:
       operationId: get
       responses:
         '200':
-          description: 'SSE: events named event, worker, pending, button; data is the JSON of StreamMsg'
+          description: 'SSE: events named hello (first, build and api), event, worker, pending, button; data is the JSON of StreamMsg'
           content:
             text/event-stream: {}
   /api/subagents/{id}/transcript:
@@ -3853,12 +3853,20 @@ components:
       - ok
       - workers
       - db
+      - build
+      - api
       properties:
+        api:
+          type: integer
+          format: int32
+          minimum: 0
         as_of:
           type:
           - integer
           - 'null'
           format: int64
+        build:
+          type: string
         db:
           type: boolean
         mirror:
@@ -5772,6 +5780,22 @@ components:
             type: string
             enum:
             - topics
+      - type: object
+        required:
+        - build
+        - api
+        - type
+        properties:
+          api:
+            type: integer
+            format: int32
+            minimum: 0
+          build:
+            type: string
+          type:
+            type: string
+            enum:
+            - hello
     SubAgentView:
       type: object
       required:

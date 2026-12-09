@@ -1011,7 +1011,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 
   if (path === "/api/stream") {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
-    res.write(": hello\n\n");
+    res.write(`event: hello\ndata: ${JSON.stringify({ type: "hello", build: "fake", api: 1 })}\n\n`);
     clients.add(res);
     const hb = setInterval(() => res.write(": ping\n\n"), 15000);
     req.on("close", () => {
@@ -1247,7 +1247,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const claude = ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"];
     return json(res, 200, [{ name: "claude-code", capabilities: claude }, { name: "pi", capabilities: ["session_id"] }]);
   }
-  if (path === "/api/health" && m === "GET") return json(res, 200, { ok: true, workers: 1, db: true });
+  if (path === "/api/health" && m === "GET") return json(res, 200, { ok: true, workers: 1, db: true, build: "fake", api: 1 });
   if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics.map(topicView));
   if ((r = /^\/api\/threads\/(\d+)\/tasks$/.exec(path)) && m === "GET") {
     if (!findThread(Number(r[1]))) return json(res, 404, { error: "no such thread" });
