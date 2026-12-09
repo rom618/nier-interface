@@ -73,8 +73,29 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  web:
+    needs: version
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - run: |
+          mkdir dist
+          tar -C client/dist -czf "dist/nier-web-${{ needs.version.outputs.version }}.tar.gz" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: dist/
+          if-no-files-found: error
+
   publish:
-    needs: [version, server, client]
+    needs: [version, server, client, web]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -89,4 +110,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "Nier $GITHUB_REF_NAME" \
-            --notes "Linux x86-64: the server (nier serve) and the desktop client (AppImage). SHA-256 of each file in SHA256SUMS and in each asset's digest."
+            --notes "Linux x86-64: the server (nier serve), the desktop client (AppImage) and the web app (unpack it into the folder NIER_WEB_DIR names). SHA-256 of each file in SHA256SUMS and in each asset's digest."
