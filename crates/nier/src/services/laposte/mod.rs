@@ -987,11 +987,13 @@ async fn later(state: &AppState, item: &ItemRow, view: &LaposteView, until: Opti
 /// La Poste sends `reason` to the sender; the track must then end "refused".
 async fn refuse(state: &AppState, item: &ItemRow, view: &LaposteView, reason: Option<&str>) -> ServiceResult<ItemView> {
     let reason = reason.map(str::trim).filter(|r| !r.is_empty()).unwrap_or(DEFAULT_REFUSAL);
+    q::decide(&state.pool, &view.mid, Some("later"), None, None, now_ms()).await?;
     let sent = async {
         decide(state, json!({"mid": view.mid, "action": "refuse", "reason": reason})).await?;
         refusal_outcome(state, &view.short).await
     };
     if let Err(e) = sent.await {
+        q::decide(&state.pool, &view.mid, None, None, None, now_ms()).await?;
         if e.code == code::NO_MESSAGE {
             close_item(state, item.id, "sorted elsewhere", None).await?;
         }
