@@ -393,9 +393,15 @@ async fn card_for(state: &AppState, rpc: &Rpc, item: &wire::QueueItem) -> Servic
         Some(json) => serde_json::from_str::<Option<advice::Advice>>(json).map_err(|e| ServiceError::Internal(e.to_string()))?,
         None => None,
     };
-    let advice = match cached {
-        Some(a) => advice::still_valid(&a, &advice::places(state).await?),
-        None => None,
+    let shown: wire::Shown = rpc.call_as("show", json!({"ref": item.short})).await.map_err(unavailable)?;
+    let resumed = if transfer { None } else { advice::resumed(state, &shown.track.events).await? };
+    if let Some(a) = &resumed {
+        q::set_advice(&state.pool, &item.mid, &serde_json::to_string(&Some(a)).map_err(|e| ServiceError::Internal(e.to_string()))?, now).await?;
+    }
+    let advice = match (&resumed, cached) {
+        (Some(a), _) => Some(a.clone()),
+        (None, Some(a)) => advice::still_valid(&a, &advice::places(state).await?),
+        (None, None) => None,
     };
     let view = LaposteView {
         mid: item.mid.clone(),
@@ -420,7 +426,7 @@ async fn card_for(state: &AppState, rpc: &Rpc, item: &wire::QueueItem) -> Servic
     let n = NewItem { kind: KIND.into(), text: format!("La Poste · {who}"), short: short.clone(), topic_id: Some(chat.id), thread_id: Some(thread), blocking: true, body: Some(stored(&view)), laposte_mid: Some(item.mid.clone()), ..Default::default() };
     let created = items::create(state, n).await?;
     q::set_card(&state.pool, &item.mid, created.id, now).await?;
-    if row.advice.is_none() && !transfer {
+    if row.advice.is_none() && resumed.is_none() && !transfer {
         let (s, item, card) = (state.clone(), item.clone(), created.id);
         tokio::spawn(async move { advise(&s, &item, card).await });
     }

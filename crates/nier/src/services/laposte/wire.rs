@@ -69,6 +69,14 @@ pub struct Track {
     pub stage: String,
     #[serde(rename = "final")]
     pub final_: Option<String>,
+    #[serde(default)]
+    pub events: Vec<TrackEvent>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct TrackEvent {
+    pub code: String,
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

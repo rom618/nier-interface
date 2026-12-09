@@ -44,7 +44,7 @@ export function topicNameFor(view: LaposteView): string {
 
 export function adviceLine(a: LaposteAdvice): string {
   const where = a.new_topic ? `new topic ${a.new_topic}` : a.thread ? `${a.topic} › ${a.thread}` : (a.topic ?? "");
-  return `Suggestion: ${where} — ${a.reason}`;
+  return `${a.resume ? "Continue in" : "Suggestion:"} ${where} — ${a.reason}`;
 }
 
 export const answer = {

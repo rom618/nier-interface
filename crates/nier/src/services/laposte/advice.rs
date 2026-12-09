@@ -26,6 +26,9 @@ pub struct Advice {
     pub thread: Option<String>,
     pub new_topic: Option<String>,
     pub reason: String,
+    /// La Poste could not resume the old conversation: this is the topic that took its place, not Haiku's guess.
+    #[serde(default)]
+    pub resume: bool,
 }
 
 pub struct Place {
@@ -100,7 +103,7 @@ fn check(a: Answer, places: &[Place]) -> Result<Advice, String> {
         if places.iter().any(|p| p.topic.name.eq_ignore_ascii_case(name)) {
             return Err(format!("{name} already exists"));
         }
-        return Ok(Advice { topic_id: None, topic: None, thread_id: None, thread: None, new_topic: Some(name.to_string()), reason });
+        return Ok(Advice { topic_id: None, topic: None, thread_id: None, thread: None, new_topic: Some(name.to_string()), reason, resume: false });
     }
     let id = a.topic_id.ok_or("neither topic_id nor new_topic_name")?;
     let place = places.iter().find(|p| p.topic.id == id).ok_or_else(|| format!("no topic {id}"))?;
@@ -108,12 +111,48 @@ fn check(a: Answer, places: &[Place]) -> Result<Advice, String> {
         Some(t) => Some(place.threads.iter().find(|x| x.id == t).ok_or_else(|| format!("no thread {t} in topic {id}"))?),
         None => None,
     };
-    Ok(Advice { topic_id: Some(id), topic: Some(place.topic.name.clone()), thread_id: thread.map(|t| t.id), thread: thread.map(|t| t.title.clone()), new_topic: None, reason })
+    Ok(Advice { topic_id: Some(id), topic: Some(place.topic.name.clone()), thread_id: thread.map(|t| t.id), thread: thread.map(|t| t.title.clone()), new_topic: None, reason, resume: false })
 }
 
 /// A cached advice still pointing at an open topic and thread, with their current names.
 pub fn still_valid(a: &Advice, places: &[Place]) -> Option<Advice> {
-    check(Answer { topic_id: a.topic_id, thread_id: a.thread_id, new_topic_name: a.new_topic.clone(), reason: a.reason.clone() }, places).ok()
+    check(Answer { topic_id: a.topic_id, thread_id: a.thread_id, new_topic_name: a.new_topic.clone(), reason: a.reason.clone() }, places).ok().map(|n| Advice { resume: a.resume, ..n })
+}
+
+const RESUME_MARK: &str = "reprise impossible";
+
+/// Why La Poste handed the message back to triage, when it is a failed resume of a closed conversation (its last "conv_closed" event).
+pub fn resume_reason(events: &[super::wire::TrackEvent]) -> Option<&str> {
+    events.iter().rev().find(|e| e.code == "conv_closed").and_then(|e| e.detail.as_deref()).filter(|d| d.contains(RESUME_MARK))
+}
+
+fn paths(reason: &str) -> impl Iterator<Item = &str> {
+    reason.split_whitespace().filter(|w| w.starts_with('/')).map(|w| w.trim_end_matches(['.', ',', ';', ':', ')', '\'', '"', '`']))
+}
+
+/// The topic (and thread) that took over the folder of a conversation La Poste could not resume: the old issue folder, or a topic folder, followed through the topics moved into another since.
+pub async fn resumed(state: &AppState, events: &[super::wire::TrackEvent]) -> ServiceResult<Option<Advice>> {
+    let Some(reason) = resume_reason(events) else { return Ok(None) };
+    let mut found = None;
+    for path in paths(reason) {
+        if let Some(t) = tq::topic_by_folder_prefix(&state.pool, path).await? {
+            found = Some(t.id);
+            break;
+        }
+    }
+    let Some(mut topic_id) = found else { return Ok(None) };
+    let mut thread = None;
+    for _ in 0..8 {
+        let Some(moved) = tq::moved_to(&state.pool, topic_id).await? else { break };
+        (topic_id, thread) = (moved.topic_id, Some(moved.thread_id));
+    }
+    let places = places(state).await?;
+    if thread.is_none() {
+        thread = places.iter().find(|p| p.topic.id == topic_id).and_then(|p| p.threads.iter().find(|t| p.topic.name.eq_ignore_ascii_case(&t.title))).map(|t| t.id);
+    }
+    let why = reason.split_once(RESUME_MARK).map(|(_, w)| w.trim_start_matches([' ', ':'])).unwrap_or(reason);
+    let answer = |thread_id| Answer { topic_id: Some(topic_id), thread_id, new_topic_name: None, reason: format!("old conversation cannot be resumed: {why}") };
+    Ok(check(answer(thread), &places).or_else(|_| check(answer(None), &places)).ok().map(|a| Advice { resume: true, ..a }))
 }
 
 /// One Haiku turn through a throwaway Claude Code worker (same account as the workers, no tools), at most `WAIT`.
@@ -194,7 +233,7 @@ mod tests {
         let ok = validate(r#"{"topic_id": 3, "thread_id": 31, "new_topic_name": null, "reason": "about the invoice export\nmore"}"#, &places).unwrap();
         assert_eq!(
             ok,
-            Advice { topic_id: Some(3), topic: Some("vertige".into()), thread_id: Some(31), thread: Some("invoice export".into()), new_topic: None, reason: "about the invoice export".into() }
+            Advice { topic_id: Some(3), topic: Some("vertige".into()), thread_id: Some(31), thread: Some("invoice export".into()), new_topic: None, reason: "about the invoice export".into(), resume: false }
         );
         let fenced = validate("```json\n{\"topic_id\": 4, \"thread_id\": null, \"new_topic_name\": null, \"reason\": \"printers\"}\n```", &places).unwrap();
         assert_eq!((fenced.topic_id, fenced.thread_id), (Some(4), None));

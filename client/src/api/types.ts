@@ -410,6 +410,8 @@ export interface LaposteAdvice {
   thread?: string | null;
   new_topic?: string | null;
   reason: string;
+  /** La Poste could not resume the old conversation: the topic that took its place, not Haiku's guess. */
+  resume?: boolean;
 }
 
 export type LaposteState = "off" | "connecting" | "live" | "popup" | "down" | "incompatible";
