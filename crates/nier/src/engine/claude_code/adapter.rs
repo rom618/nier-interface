@@ -269,13 +269,21 @@ impl ClaudeCodeEngine {
         env
     }
 
-    async fn start_resumed(&self, spec: &WorkerSpec, resume: &crate::engine::Resume, dir: &Path, settings: &Path, mcp: &Path) -> EngineResult<WorkerHandle> {
-        let resumed = dir.join(format!("{}.jsonl", resume.session));
-        let offset = std::fs::metadata(&resumed).map_err(|e| EngineError::Failed(format!("session file to resume: {e}")))?.len();
-        let fork = resume.fork.then(new_session_uuid);
-        let (session, path, offset) = match &fork {
-            Some(id) => (id.clone(), dir.join(format!("{id}.jsonl")), 0),
-            None => (resume.session.clone(), resumed, offset),
+    /// Resumes or forks `resume`; without it (a throwaway only), starts a new session that is discarded with the worker.
+    async fn start_resumed(&self, spec: &WorkerSpec, resume: Option<&crate::engine::Resume>, dir: &Path, settings: &Path, mcp: &Path) -> EngineResult<WorkerHandle> {
+        let (session, path, offset, fork) = match resume {
+            Some(resume) => {
+                let resumed = dir.join(format!("{}.jsonl", resume.session));
+                let offset = std::fs::metadata(&resumed).map_err(|e| EngineError::Failed(format!("session file to resume: {e}")))?.len();
+                match resume.fork.then(new_session_uuid) {
+                    Some(id) => (id.clone(), dir.join(format!("{id}.jsonl")), 0, Some(id)),
+                    None => (resume.session.clone(), resumed, offset, None),
+                }
+            }
+            None => {
+                let id = new_session_uuid();
+                (id.clone(), dir.join(format!("{id}.jsonl")), 0, Some(id))
+            }
         };
         let command = claude_command(&self.cfg, spec, settings, mcp, fork.as_deref());
         let created = self.tmux(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &self.worker_env(spec), &command), None).await?;
@@ -388,14 +396,16 @@ impl Engine for ClaudeCodeEngine {
         let mcp = spec.settings_dir.join("mcp.json");
         let dir = project_dir(&self.cfg.projects_dir, &spec.cwd);
         if spec.ephemeral {
-            let resume = spec.resume.as_ref().filter(|r| r.fork).ok_or_else(|| EngineError::Failed("a throwaway worker must fork a session".into()))?;
+            if spec.resume.as_ref().is_some_and(|r| !r.fork) {
+                return Err(EngineError::Failed("a throwaway worker forks a session or starts a new one".into()));
+            }
             std::fs::write(&settings, ephemeral_settings_json(&self.cfg.disabled_plugins)).map_err(|e| EngineError::Failed(e.to_string()))?;
-            return self.start_resumed(&spec, resume, &dir, &settings, &mcp).await;
+            return self.start_resumed(&spec, spec.resume.as_ref(), &dir, &settings, &mcp).await;
         }
         std::fs::write(&settings, settings_json(&self.cfg.nier_exe, &spec.cwd, &[spec.allow_rules.as_slice(), self.cfg.plugin_allow.as_slice()].concat(), &self.cfg.deny_rules, &self.cfg.disabled_plugins, &self.cfg.plugin_dirs, self.cfg.judge)).map_err(|e| EngineError::Failed(e.to_string()))?;
         std::fs::write(&mcp, mcp_json(&self.cfg.nier_exe)).map_err(|e| EngineError::Failed(e.to_string()))?;
         if let Some(resume) = &spec.resume {
-            return self.start_resumed(&spec, resume, &dir, &settings, &mcp).await;
+            return self.start_resumed(&spec, Some(resume), &dir, &settings, &mcp).await;
         }
         let session = new_session_uuid();
         let command = claude_command(&self.cfg, &spec, &settings, &mcp, Some(&session));
@@ -641,6 +651,12 @@ mod tests {
         );
         assert!(!cmd.iter().any(|a| a == "-p" || a == "--print"));
         assert_eq!(ephemeral_settings_json(&[]), r#"{"disableAllHooks":true}"#);
+        s.resume = None;
+        let fresh = claude_command(&cfg(), &s, Path::new("/w/s.json"), Path::new("/w/m.json"), Some("new-id"));
+        assert_eq!(
+            fresh,
+            ["claude", "--settings", "/w/s.json", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--model", "m", "--permission-mode", "auto", "--session-id", "new-id", "--", "-what is my cat's name?"]
+        );
     }
 
     #[test]

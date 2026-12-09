@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, LaposteView } from "../api/types";
-import { answer, cardTitle, laposteItems, senderLabel, sizeLabel, statusLine, topicNameFor } from "./laposte";
+import { adviceLine, answer, cardTitle, laposteItems, senderLabel, sizeLabel, statusLine, topicNameFor } from "./laposte";
 
 const view = (over: Partial<LaposteView> = {}): LaposteView => ({
   mid: "m1",
@@ -52,5 +52,15 @@ describe("La Poste cards", () => {
     expect(answer.later()).toEqual({ choice: "later" });
     expect(answer.reply(" yes ")).toEqual({ choice: "reply", text: "yes" });
     expect(answer.agent()).toEqual({ choice: "agent" });
+  });
+
+  it("Send there goes to Haiku's topic and thread, or creates its new topic", () => {
+    const there = { topic_id: 3, topic: "vertige", thread_id: 31, thread: "radis", reason: "the radis request" };
+    expect(adviceLine(there)).toBe("Suggestion: vertige › radis — the radis request");
+    expect(answer.there(there)).toEqual({ choice: "send", topic_id: 3, thread_id: 31 });
+    expect(adviceLine({ topic_id: 4, topic: "printers", reason: "printers" })).toBe("Suggestion: printers — printers");
+    expect(answer.there({ topic_id: 4, topic: "printers", thread_id: null, reason: "printers" })).toEqual({ choice: "send", topic_id: 4 });
+    expect(adviceLine({ new_topic: "lunch", reason: "nothing fits" })).toBe("Suggestion: new topic lunch — nothing fits");
+    expect(answer.there({ new_topic: "lunch", reason: "nothing fits" })).toEqual({ choice: "new", text: "lunch" });
   });
 });

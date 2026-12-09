@@ -19,6 +19,27 @@ connects to La Poste and nothing below exists. Protocol: La Poste's local socket
   click on any of them opens Chat with the card in view. Sorting, Later or Reply clears it. Agents
   still never see it. Migration 0030 made the cards already open blocking; cards in a topic
   (UC-laposte-3) stay non-blocking.
+- UC-laposte-8 (unit, integration, e2e) Each new message (a Chat card, never a reply La Poste
+  delivers straight to a topic, UC-laposte-3, and never a conversation transfer) is shown to Haiku
+  once: Nier sends it the sender, the type, the text (first 2000 characters) and the list of active
+  topics (id, name, kind, goal) with their open threads (id, title), and asks for one line of JSON
+  `{topic_id, thread_id, new_topic_name, reason}` (`services/laposte/advice.rs`). The card does not
+  wait: it shows at once, and "Suggestion: <topic> › <thread> — <reason>" (or "new topic <name>")
+  appears when the answer comes, with Send there as the main button (Enter on the card does the
+  same); Other topic…, New topic, Later and Reply stay. Send there is Send to <topic> with that
+  thread: La Poste delivers to the topic's address as before and Nier files the message in the
+  chosen thread (`laposte_messages.send_thread_id`). An answer that is not that JSON, names a topic
+  or thread that does not exist or is closed, or takes more than 10 s gives no suggestion; the card
+  works as before. The answer, or its absence, is kept per message (`laposte_messages.advice`,
+  migration 0031), so a card back from Later shows it again (re-checked against the topics) and
+  Haiku is never asked twice for the same message. Privacy: the call is a throwaway Claude Code
+  worker (`--model haiku`, no tools, no MCP, no hooks, its session file deleted after), started
+  like every worker with the same Claude Code account; the message goes nowhere else (no new
+  service, no key of its own). Cost: one Haiku turn per new message. Measured on 2026-12-09 with
+  the same flags (`claude -p`, one-line prompt): 11.5 k input tokens of Claude Code's own context
+  (system prompt with tools off, the person's CLAUDE.md and instructions; written to the 1 h prompt
+  cache, so a second message within the hour reads most of it from cache), about 0.1 k output
+  tokens, 1.6 s; the message and the topic list add about 0.5 to 2 k input tokens.
 - UC-laposte-2 (integration, e2e) Send to <topic> (or Other topic… through the switcher, or New
   topic with a name) sorts the message to that topic's La Poste address (`popup.decide` deliver,
   thread followed 7 days) and, once La Poste delivers it there, Nier pastes it to the topic's

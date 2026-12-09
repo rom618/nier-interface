@@ -1,5 +1,7 @@
 mod common;
 use nier::config::LaposteConfig;
+use nier::engine::EngineEventKind;
+use nier::services::laposte::advice;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -284,7 +286,38 @@ impl Lp {
     }
 
     fn worker_texts(&self) -> Vec<String> {
-        self.env.engine.names().iter().flat_map(|n| self.env.engine.sent(n)).collect()
+        self.env.engine.names().iter().filter(|n| !n.starts_with(advice::PREFIX)).flat_map(|n| self.env.engine.sent(n)).collect()
+    }
+
+    fn advice_workers(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.env.engine.names().into_iter().filter(|n| n.starts_with(advice::PREFIX)).collect();
+        names.sort();
+        names
+    }
+
+    async fn advice_worker(&self, n: usize) -> String {
+        for _ in 0..400 {
+            if let Some(name) = self.advice_workers().get(n - 1) {
+                return name.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("Haiku was not asked {n} times: {:?}", self.advice_workers());
+    }
+
+    fn haiku_says(&self, worker: &str, text: &str) {
+        self.env.engine.push(worker, EngineEventKind::AssistantText { text: text.into(), message_id: Some("h1".into()), stop_reason: Some("end_turn".into()) });
+        self.env.engine.push(worker, EngineEventKind::TurnEnd);
+    }
+
+    async fn stored_advice(&self, mid: &str) -> Option<String> {
+        for _ in 0..400 {
+            if let Some(a) = nier::db::laposte::message(&self.env.state.pool, mid).await.unwrap().and_then(|m| m.advice) {
+                return Some(a);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        None
     }
 
     async fn worker_text(&self, needle: &str) -> String {
@@ -492,6 +525,95 @@ async fn haiku_suggests_a_topic_by_its_conversation_and_the_helper_declines_the_
     let (s, people) = lp.env.call("GET", "/api/laposte/people", None).await;
     assert_eq!(s, 200);
     assert_eq!(people[0], json!({"address": "mathieu", "name": "Mathieu", "machines": ["laptop"], "you": false}));
+}
+
+#[tokio::test]
+async fn haiku_suggests_a_topic_and_thread_once_per_message_and_send_there_delivers_into_that_thread() {
+    let lp = lp_env(|_| {}).await;
+    let vertige = lp.topic("vertige").await;
+    let invoices = nier::db::topics::insert_thread(&lp.env.state.pool, vertige, None, "invoice export", 0, nier::db::now_ms()).await.unwrap().id;
+    lp.env.engine.set_silent(true);
+    lp.live().await;
+    lp.daemon.arrive("s1", "Mathieu", "the invoice export of vertige fails", None);
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "s1").await;
+    assert!(card["laposte"]["advice"].is_null(), "the card does not wait for Haiku: {card}");
+    let worker = lp.advice_worker(1).await;
+    let spec = lp.env.engine.spec(&worker).unwrap();
+    assert_eq!((spec.model.as_str(), spec.ephemeral, spec.resume.is_none()), ("haiku", true, true));
+    assert!(spec.env.contains(&("LAPOSTE_NO_MOD".to_string(), "1".to_string())));
+    let prompt = spec.bootstrap.unwrap();
+    assert!(prompt.contains("From: Mathieu (laptop)\nType: question\n") && prompt.contains("the invoice export of vertige fails"), "{prompt}");
+    assert!(prompt.contains(&format!("- topic {vertige} \"vertige\" (task)")) && prompt.contains(&format!("  - thread {invoices} \"invoice export\"")), "{prompt}");
+    assert!(!prompt.contains("\"Chat\""), "Chat is no destination: {prompt}");
+    lp.haiku_says(&worker, &json!({"topic_id": vertige, "thread_id": invoices, "new_topic_name": null, "reason": "the vertige invoice export"}).to_string());
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "s1" && !i["laposte"]["advice"].is_null()).await;
+    assert_eq!(
+        card["laposte"]["advice"],
+        json!({"topic_id": vertige, "topic": "vertige", "thread_id": invoices, "thread": "invoice export", "new_topic": null, "reason": "the vertige invoice export"})
+    );
+    assert!(lp.worker_texts().is_empty(), "no topic worker got anything");
+    lp.env.engine.set_silent(false);
+
+    let (s, v) = lp.answer(&card, json!({"choice": "later"})).await;
+    assert_eq!(s, 200, "{v}");
+    lp.daemon.arrive("s1", "Mathieu", "the invoice export of vertige fails", None);
+    let again = lp.item_where(|i| i["laposte"]["mid"] == "s1" && i["state"] == "open").await;
+    assert_eq!(again["laposte"]["advice"]["thread_id"], invoices, "the kept suggestion is on the new card at once");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(lp.advice_workers().len(), 1, "one Haiku call per message");
+
+    let (s, v) = lp.answer(&again, json!({"choice": "send", "topic_id": vertige, "thread_id": invoices})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["result"]["topic_id"].as_i64(), v["result"]["thread_id"].as_i64()), (Some(vertige), Some(invoices)));
+    lp.worker_text("body of s1").await;
+    let landed = |events: &[Value]| events.iter().any(|e| e["kind"] == "user_text" && e["body"]["text"].as_str().is_some_and(|t| t.contains("body of s1")));
+    for _ in 0..200 {
+        if landed(&lp.env.events(invoices).await) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(landed(&lp.env.events(invoices).await), "delivered into the suggested thread: {:?}", lp.env.events(invoices).await);
+}
+
+#[tokio::test]
+async fn an_unusable_haiku_answer_leaves_the_card_as_it_was_and_is_not_asked_again() {
+    let lp = lp_env(|_| {}).await;
+    let ops = lp.topic("ops").await;
+    lp.env.engine.set_silent(true);
+    lp.live().await;
+    lp.daemon.arrive("u1", "Yohan", "is ops on fire?", None);
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "u1").await;
+    lp.haiku_says(&lp.advice_worker(1).await, &json!({"topic_id": 999, "thread_id": null, "new_topic_name": null, "reason": "made up"}).to_string());
+    assert_eq!(lp.stored_advice("u1").await.as_deref(), Some("null"));
+    let card = lp.item_where(|i| i["id"] == card["id"]).await;
+    assert!(card["laposte"]["advice"].is_null(), "{card}");
+    lp.env.engine.set_silent(false);
+    let (s, v) = lp.answer(&card, json!({"choice": "later"})).await;
+    assert_eq!(s, 200, "{v}");
+    lp.daemon.arrive("u1", "Yohan", "is ops on fire?", None);
+    let again = lp.item_where(|i| i["laposte"]["mid"] == "u1" && i["state"] == "open").await;
+    let (s, v) = lp.answer(&again, json!({"choice": "send", "topic_id": ops})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(lp.advice_workers().len(), 1, "a failed call is not repeated");
+}
+
+#[tokio::test]
+async fn a_reply_routed_to_a_topic_makes_no_chat_card_and_asks_no_model() {
+    let lp = lp_env(|_| {}).await;
+    let ops = lp.topic("ops").await;
+    lp.live().await;
+    let (s, _) = lp.env.call("POST", &format!("/api/topics/{ops}/laposte"), Some(json!({"to": "mathieu", "type": "question", "body": "backup?"}))).await;
+    assert_eq!(s, 200);
+    let conv = lp.daemon.calls("send")[0].conv.clone().unwrap();
+    lp.daemon.deliver(&conv, "r1", &delivery("r1", "Mathieu", "backup is fine"));
+    let item = lp.item_where(|i| i["laposte"]["mid"] == "r1").await;
+    assert_eq!((item["topic_id"].as_i64(), item["laposte"]["stage"].as_str()), (Some(ops), Some("topic")));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (chat, _) = nier::services::topics::chat(&lp.env.state).await.unwrap();
+    assert!(lp.items().await.iter().all(|i| i["topic_id"] != chat.id), "no Chat card for a reply");
+    assert!(lp.advice_workers().is_empty(), "no model call for a reply");
+    assert!(nier::db::laposte::message(&lp.env.state.pool, "r1").await.unwrap().unwrap().advice.is_none());
 }
 
 fn titles(calls: &[Call]) -> Vec<String> {

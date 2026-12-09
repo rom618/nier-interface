@@ -333,7 +333,11 @@ async function openWait(t: WaitTarget) {
     if (i >= 0) setForm(t.topic, goTo(formOf(t.topic), list.length, i));
   }
   await opened;
-  requestAnimationFrame(() => (document.querySelector(`[data-laposte="${t.item}"]`) ?? document.getElementById("prompt"))?.scrollIntoView({ block: "nearest" }));
+  requestAnimationFrame(() => {
+    const card = document.querySelector<HTMLElement>(`[data-laposte="${t.item}"]`);
+    (card ?? document.getElementById("prompt"))?.scrollIntoView({ block: "nearest" });
+    card?.focus({ preventScroll: true });
+  });
 }
 
 /** Opens the thread an item waits in, with its form selected. */

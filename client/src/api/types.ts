@@ -395,7 +395,18 @@ export interface LaposteView {
   transfer: boolean;
   useful_until?: number | null;
   suggested?: SimilarTopic | null;
+  advice?: LaposteAdvice | null;
   replies: string[];
+}
+
+/** Haiku's suggested destination for a new La Poste message: a topic (and maybe a thread of it), or a new topic. */
+export interface LaposteAdvice {
+  topic_id?: number | null;
+  topic?: string | null;
+  thread_id?: number | null;
+  thread?: string | null;
+  new_topic?: string | null;
+  reason: string;
 }
 
 export type LaposteState = "off" | "connecting" | "live" | "popup" | "down" | "incompatible";
@@ -467,6 +478,7 @@ export interface ItemAnswerIn {
   note?: string;
   answers?: Record<string, string>;
   topic_id?: number;
+  thread_id?: number;
   text?: string;
 }
 

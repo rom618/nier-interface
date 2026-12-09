@@ -19,12 +19,14 @@ pub struct MessageRow {
     pub send_topic_id: Option<i64>,
     pub forwarded_event_id: Option<i64>,
     pub processed: bool,
+    pub advice: Option<String>,
+    pub send_thread_id: Option<i64>,
     pub created: i64,
     pub updated: i64,
 }
 
 const CONV: &str = "SELECT topic_id, thread_id, session_id, conv, created FROM laposte_convs";
-const MESSAGE: &str = "SELECT mid, card_id, topic_item_id, decided, send_topic_id, forwarded_event_id, processed, created, updated FROM laposte_messages";
+const MESSAGE: &str = "SELECT mid, card_id, topic_item_id, decided, send_topic_id, forwarded_event_id, processed, advice, send_thread_id, created, updated FROM laposte_messages";
 
 pub async fn conv_of_topic(pool: &Pool, topic_id: i64) -> Result<Option<ConvRow>, DbError> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("{CONV} WHERE topic_id = ?"))).bind(topic_id).fetch_optional(pool).await
@@ -62,7 +64,12 @@ pub async fn open_cards(pool: &Pool) -> Result<Vec<MessageRow>, DbError> {
 }
 
 pub async fn set_card(pool: &Pool, mid: &str, card_id: i64, now: i64) -> Result<(), DbError> {
-    sqlx::query("UPDATE laposte_messages SET card_id = ?, decided = NULL, send_topic_id = NULL, updated = ? WHERE mid = ?").bind(card_id).bind(now).bind(mid).execute(pool).await?;
+    sqlx::query("UPDATE laposte_messages SET card_id = ?, decided = NULL, send_topic_id = NULL, send_thread_id = NULL, updated = ? WHERE mid = ?")
+        .bind(card_id)
+        .bind(now)
+        .bind(mid)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -71,8 +78,20 @@ pub async fn set_topic_item(pool: &Pool, mid: &str, item_id: i64, now: i64) -> R
     Ok(())
 }
 
-pub async fn decide(pool: &Pool, mid: &str, decided: Option<&str>, send_topic_id: Option<i64>, now: i64) -> Result<(), DbError> {
-    sqlx::query("UPDATE laposte_messages SET decided = ?, send_topic_id = ?, updated = ? WHERE mid = ?").bind(decided).bind(send_topic_id).bind(now).bind(mid).execute(pool).await?;
+pub async fn decide(pool: &Pool, mid: &str, decided: Option<&str>, send_topic_id: Option<i64>, send_thread_id: Option<i64>, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE laposte_messages SET decided = ?, send_topic_id = ?, send_thread_id = ?, updated = ? WHERE mid = ?")
+        .bind(decided)
+        .bind(send_topic_id)
+        .bind(send_thread_id)
+        .bind(now)
+        .bind(mid)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_advice(pool: &Pool, mid: &str, advice: &str, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE laposte_messages SET advice = ?, updated = ? WHERE mid = ?").bind(advice).bind(now).bind(mid).execute(pool).await?;
     Ok(())
 }
 

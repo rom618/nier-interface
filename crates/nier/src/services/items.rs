@@ -96,6 +96,8 @@ pub struct ItemAnswer {
     #[serde(default)]
     pub topic_id: Option<i64>,
     #[serde(default)]
+    pub thread_id: Option<i64>,
+    #[serde(default)]
     pub text: Option<String>,
 }
 

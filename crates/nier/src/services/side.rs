@@ -56,23 +56,28 @@ pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceRes
     };
     let prompt = side_prompt(&nonce(), question);
     let name = format!("{SIDE_PREFIX}{thread_id}-{}", now_ms());
-    let settings_dir = state.config.workers_dir.join(&name);
     let spec = WorkerSpec {
-        name: name.clone(),
+        settings_dir: state.config.workers_dir.join(&name),
+        name,
         cwd: PathBuf::from(&topic.folder),
         model: topic.model.clone().unwrap_or_else(|| state.config.default_model.clone()),
         effort: None,
         perm_mode: crate::services::topic_ops::worker_mode(state, &topic).0.to_string(),
         env: Vec::new(),
-        settings_dir: settings_dir.clone(),
         bootstrap: Some(prompt.clone()),
         extra_dirs: Vec::new(),
         allow_rules: Vec::new(),
         resume: Some(Resume { session, fork: true }),
         ephemeral: true,
     };
+    one_turn(state, spec, &prompt, &topic, thread_id, Duration::from_millis(state.config.side_timeout_ms)).await
+}
+
+/// Runs a throwaway worker for one answer to `prompt` (its bootstrap), then stops it and removes its settings; its session is Nier's own, tied to `thread_id`.
+pub async fn one_turn(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q::TopicRow, thread_id: i64, timeout: Duration) -> ServiceResult<String> {
+    let (name, settings_dir) = (spec.name.clone(), spec.settings_dir.clone());
     state.workers.hold_side(&name);
-    let answer = run(state, spec, &prompt, &topic, thread_id).await;
+    let answer = run(state, spec, prompt, topic, thread_id, timeout).await;
     state.workers.release_side(&name);
     if let Err(e) = std::fs::remove_dir_all(&settings_dir)
         && e.kind() != std::io::ErrorKind::NotFound
@@ -82,9 +87,8 @@ pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceRes
     answer
 }
 
-async fn run(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q::TopicRow, thread_id: i64) -> ServiceResult<String> {
+async fn run(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q::TopicRow, thread_id: i64, timeout: Duration) -> ServiceResult<String> {
     let handle = state.engine.start(spec).await.map_err(|e| ServiceError::Internal(format!("side question failed: {e}")))?;
-    let timeout = Duration::from_millis(state.config.side_timeout_ms);
     let answer = tokio::time::timeout(timeout, answer_of(state, &handle, prompt, topic, thread_id)).await;
     if let Err(e) = state.engine.stop(&handle).await {
         tracing::warn!(error = %e, "side question worker not stopped");

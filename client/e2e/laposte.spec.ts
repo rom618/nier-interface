@@ -87,6 +87,29 @@ test.describe("La Poste", () => {
     await expect(page.locator("#toastT")).toHaveText("Sent to rabbit");
   });
 
+  test("UC-laposte-8: Haiku's suggestion names the topic and thread; Send there and Enter on the card deliver into that thread", async ({ page }) => {
+    await start(page);
+    await chat(page);
+    await post(page, "/dev/laposte-card", { from: "Mathieu", body: "deploy user lacks sudo", suggested: "camera", advice: { topic: "rabbit", thread: "sudoers entry for the deploy user", reason: "the deploy user's sudo rights" } });
+    const card = page.locator("#lpcards .lpcard");
+    await expect(card.locator(".lpadvice")).toHaveText("Suggestion: rabbit › sudoers entry for the deploy user — the deploy user's sudo rights");
+    await expect(card.locator('[data-act="lp-there"]')).toHaveText("Send there");
+    await expect(card.locator('[data-act="lp-send"]')).toHaveCount(0);
+    await expect(card.locator('[data-act="lp-other"]')).toHaveText("Other topic…");
+    for (const act of ["lp-new", "lp-later", "lp-reply"]) await expect(card.locator(`[data-act="${act}"]`)).toBeVisible();
+    await card.locator('[data-act="lp-there"]').click();
+    await expect(page.locator("#toastT")).toHaveText("Sent to rabbit");
+    expect((await events(page, 2)).filter((e) => e.body.text === "deploy user lacks sudo")).toHaveLength(1);
+    expect((await events(page, 1)).filter((e) => e.body.text === "deploy user lacks sudo")).toHaveLength(0);
+
+    await post(page, "/dev/laposte-card", { from: "Yohan", body: "printers on floor 2", advice: { new_topic: "printers", reason: "no topic is about printers" } });
+    await expect(card.locator(".lpadvice")).toHaveText("Suggestion: new topic printers — no topic is about printers");
+    await card.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#toastT")).toHaveText("Sent to printers");
+    await expect(page.locator("#lpcards")).toHaveCount(0);
+  });
+
   test("UC-laposte-3: a reply delivered to a topic waits as a card there until Send to the agent", async ({ page }) => {
     await start(page);
     await post(page, "/dev/laposte-card", { stage: "topic", topic: "rabbit", from: "Mathieu", body: "backup is fine" });
