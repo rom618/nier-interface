@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { type Block, type ToolLine } from "../logic/events";
 import { editFailed, resumeFullContext, retrySend } from "../store/actions";
 import { useCaps } from "../store/selectors";
@@ -138,7 +138,7 @@ function SendingStamp() {
   return late ? <div className="stamp sending">sending</div> : null;
 }
 
-export function Blocks({
+export const Blocks = memo(function Blocks({
   blocks,
   detail,
   waiting,
@@ -284,4 +284,4 @@ export function Blocks({
       })}
     </>
   );
-}
+});
