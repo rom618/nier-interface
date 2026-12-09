@@ -11,12 +11,11 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use transcript::{PiParser, session_dir, session_file};
 
-pub const CAPABILITIES: &[&str] = &["session_id"];
+pub const CAPABILITIES: &[&str] = &["session_id", "models", "effort"];
 
 #[derive(Clone, Debug)]
 pub struct PiConfig {
     pub pi_bin: String,
-    pub model: Option<String>,
     pub sessions_root: PathBuf,
     pub nier_exe: PathBuf,
     pub socket: PathBuf,
@@ -33,7 +32,6 @@ impl PiConfig {
     pub fn new(pi_bin: String, sessions_root: PathBuf, nier_exe: PathBuf, socket: PathBuf) -> Self {
         Self {
             pi_bin,
-            model: None,
             sessions_root,
             nier_exe,
             socket,
@@ -76,11 +74,15 @@ pub fn mcp_config(existing: Option<&str>, nier_exe: &Path) -> Result<String, Str
     serde_json::to_string_pretty(&root).map_err(|e| e.to_string())
 }
 
-pub fn pi_command(cfg: &PiConfig, session_id: &str) -> Vec<String> {
+pub fn pi_command(cfg: &PiConfig, session_id: &str, model: &str, effort: Option<&str>) -> Vec<String> {
     let mut cmd = vec![cfg.pi_bin.clone(), "--session-id".into(), session_id.into(), "--approve".into()];
-    if let Some(m) = &cfg.model {
+    if !model.is_empty() {
         cmd.push("--model".into());
-        cmd.push(m.clone());
+        cmd.push(model.into());
+    }
+    if let Some(e) = effort {
+        cmd.push("--thinking".into());
+        cmd.push(e.into());
     }
     cmd
 }
@@ -190,7 +192,7 @@ impl Engine for PiEngine {
         let mut env = spec.env.clone();
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
         env.extend(self.cfg.extra_env.iter().cloned());
-        let created = self.run(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &env, &pi_command(&self.cfg, &session_id)), None).await?;
+        let created = self.run(tmux::new_session(&spec.name, &spec.cwd.to_string_lossy(), &env, &pi_command(&self.cfg, &session_id, &spec.model, spec.effort.as_deref())), None).await?;
         if !created.success {
             return Err(EngineError::Failed("tmux new-session failed".into()));
         }
@@ -321,10 +323,9 @@ mod tests {
 
     #[test]
     fn command_has_session_id_approve_and_optional_model() {
-        let mut cfg = PiConfig::new("pi".into(), "/s".into(), "/n".into(), "/sock".into());
-        assert_eq!(pi_command(&cfg, "nier1"), ["pi", "--session-id", "nier1", "--approve"]);
-        cfg.model = Some("qwen/x".into());
-        assert_eq!(pi_command(&cfg, "nier1").last().unwrap(), "qwen/x");
+        let cfg = PiConfig::new("pi".into(), "/s".into(), "/n".into(), "/sock".into());
+        assert_eq!(pi_command(&cfg, "nier1", "", None), ["pi", "--session-id", "nier1", "--approve"]);
+        assert_eq!(pi_command(&cfg, "nier1", "ccflare-codex/astra", Some("high")), ["pi", "--session-id", "nier1", "--approve", "--model", "ccflare-codex/astra", "--thinking", "high"]);
         assert_eq!(new_session_id().len(), 20);
     }
 }

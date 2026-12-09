@@ -1250,7 +1250,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     ];
     return json(res, 200, [
       { name: "claude-code", label: "Claude Code", capabilities: claude, models, efforts: ["low", "medium", "high", "xhigh", "max"], default_model: "opus", default_effort: "medium", models_error: null },
-      { name: "pi", label: "pi", capabilities: ["session_id"], models: [], efforts: [], default_model: null, default_effort: null, models_error: null },
+      { name: "pi", label: "pi", capabilities: ["session_id", "models", "effort"], models: [{ id: "ccflare-codex/astra", label: "GPT Astra (gpt-6.2-astra)", group: "main", provider: "ccflare-codex" }, { id: "ccflare-codex/gpt-6.2-astra", label: "gpt-6.2-astra", group: "older", provider: "ccflare-codex" }], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], default_model: null, default_effort: null, models_error: null },
     ]);
   }
   if (path === "/api/health" && m === "GET") return json(res, 200, { ok: true, workers: 1, db: true, build: "fake", api: 1 });

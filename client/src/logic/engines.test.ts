@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CommandView, EngineView } from "../api/types";
 import { adaptEvent } from "../api/adapt";
-import { allowedCommands, canResume, capsOf, commandAllowed, enginesMap, lastSwapKey, metaShown, resumeLabel, swapLine } from "./engines";
+import { allowedCommands, canResume, capsOf, commandAllowed, enginesMap, lastSwapKey, metaShown, providerOf, resumeLabel, swapLine } from "./engines";
 import { groupEvents } from "./events";
 
 const CLAUDE = ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"];
@@ -15,6 +15,14 @@ describe("engine capabilities", () => {
     expect(list.pi.models[0].provider).toBe("ccflare-codex");
     expect(list.pi.efforts).toEqual(["low", "high"]);
     expect(capsOf(list, "pi").has("models")).toBe(true);
+  });
+
+  it("finds the provider of a thread's model in its engine's list", () => {
+    const list = enginesMap([{ ...view("pi", ["models"]), models: [{ id: "ccflare-codex/astra", label: "GPT Astra", group: "main", provider: "ccflare-codex" }] }]);
+    expect(providerOf(list, "pi", "ccflare-codex/astra")).toBe("ccflare-codex");
+    expect(providerOf(list, "pi", "qwen/x")).toBeNull();
+    expect(providerOf(list, "pi", null)).toBeNull();
+    expect(providerOf(list, undefined, "ccflare-codex/astra")).toBeNull();
   });
 
   it("come from GET /api/engines; an unknown engine has none", () => {

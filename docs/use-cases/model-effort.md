@@ -17,12 +17,13 @@ Nier, so that I never type /model into a hidden dialog.
   Claude Code's `/context`.
 - Scenario: the percentage turns amber at 80%; the menu has Compact and Clear; "applies after this
   turn" shows when busy. Bypass only in /permissions and this menu (decision D6).
-- UC-model-4 (unit) A pi conversation (no `models`, `effort` or `statusline` in `GET /api/engines`) shows no
-  chip; the menu shows only the parts the engine has (cache line with `warming`).
+- UC-model-4 (unit) An engine without `statusline` shows no chip; the menu shows only the parts the engine
+  has (cache line with `warming`). A pi conversation takes a model and an effort (`pi --model`, `--thinking`);
+  the usage gauge follows the family of the model's provider.
 - UC-model-5 (unit) Model and effort belong to a conversation (`POST /api/threads/{id}/model`): two
   conversations of one topic keep their own, and each engine offers its own lists (`GET /api/engines`:
   Claude Code a fixed list, pi and Codex the list of `concierge models`, cached until `?refresh=true`).
 - Failure: an effort or model outside the lists of the conversation's engine (Claude Code: low, medium,
   high, xhigh, max and an alias or `claude-...` id) is 400; a model or effort on an engine without the
-  capability (pi for now) is 409; a `concierge models` failure is 500 on the route and `models_error`
+  capability is 409; a `concierge models` failure is 500 on the route and `models_error`
   on the engine.

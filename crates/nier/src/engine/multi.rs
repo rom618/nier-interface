@@ -104,8 +104,8 @@ mod tests {
     fn capabilities_are_per_engine() {
         let multi = MultiEngine::new(Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()));
         assert!(multi.has("claude-code", "fork") && multi.has("claude-code", "permission_modes") && multi.has("claude-code", "session_id"));
-        assert!(multi.has("pi", "session_id"));
-        for cap in ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "tool_search"] {
+        assert!(multi.has("pi", "session_id") && multi.has("pi", "models") && multi.has("pi", "effort"));
+        for cap in ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "tool_search"] {
             assert!(!multi.has("pi", cap), "{cap}");
         }
         assert!(multi.capabilities("codex").is_empty());

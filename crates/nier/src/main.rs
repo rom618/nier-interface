@@ -49,7 +49,6 @@ async fn build_state() -> anyhow::Result<AppState> {
         std::env::current_exe()?,
         config.socket_path.clone(),
     );
-    pi_cfg.model = config.pi_model.clone();
     pi_cfg.extra_env = laposte_env;
     let pi = Arc::new(PiEngine::new(Arc::new(RealTmux), pi_cfg));
     let engine = Arc::new(MultiEngine::new(claude, pi));

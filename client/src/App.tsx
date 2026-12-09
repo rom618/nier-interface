@@ -27,7 +27,7 @@ import { mirrorLine } from "./logic/readonly";
 import { init, loadTheme, markCurrentRead, setRail, stopStream } from "./store/actions";
 import { installNotifications } from "./store/notify";
 import { installUpdates, relaunchNow } from "./store/update";
-import { currentThread } from "./store/selectors";
+import { currentThread, useCurrentProvider } from "./store/selectors";
 import { set, useStore } from "./store/store";
 
 export function App() {
@@ -35,6 +35,7 @@ export function App() {
   const modal = useStore((s) => s.modal);
   const usage = useStore((s) => s.usage);
   const engine = useStore((s) => currentThread(s)?.thread.engine ?? null);
+  const provider = useCurrentProvider();
   const toast = useStore((s) => s.toast);
   const live = useStore((s) => s.live);
   const alt = useStore((s) => s.alt);
@@ -68,7 +69,7 @@ export function App() {
 
   return (
     <div className="app">
-      <UsageStrip usage={usage} engine={engine} />
+      <UsageStrip usage={usage} engine={engine} provider={provider} />
       <Header />
       {!live && (
         <div className="sysline" role="status" id="offline">

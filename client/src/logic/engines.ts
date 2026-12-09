@@ -10,6 +10,11 @@ export function enginesMap(list: EngineView[]): Record<string, EngineView> {
   return Object.fromEntries(list.map((e) => [e.name, e]));
 }
 
+export function providerOf(engines: Record<string, EngineView>, engine: string | undefined, model: string | null | undefined): string | null {
+  if (engine === undefined || !model) return null;
+  return engines[engine]?.models.find((m) => m.id === model)?.provider ?? null;
+}
+
 export function capsOf(engines: Record<string, EngineView>, engine: string | undefined): Caps {
   const view = engine === undefined ? undefined : engines[engine];
   return view ? new Set(view.capabilities) : NO_CAPS;
