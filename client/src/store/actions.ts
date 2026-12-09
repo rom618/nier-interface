@@ -57,6 +57,7 @@ import {
 import { firstFree, moveToFree, normalize, normalizePinned, place, reopenIndex, slotOf, swap, unpin } from "../logic/slots";
 import { defaultThread, findThread, workerTurnUpdate } from "../logic/threads";
 import { isChatTopic, listedTopics } from "../logic/topics";
+import { withSideView } from "../logic/sideView";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
 import { blockersOf, currentCaps, currentThread, currentTopicId } from "./selectors";
 import { type Me, meChanged } from "../logic/readonly";
@@ -788,17 +789,9 @@ export function toggleMeta() {
   set((s) => ({ modal: s.modal === "meta" ? null : "meta" }));
 }
 
-export function toggleTasks() {
-  const s = getState();
-  if (!currentCaps(s).has("tasks")) return;
-  const mobile = window.matchMedia("(max-width:767px)").matches;
-  const shown = (mobile ? s.agPhone : s.agMode === "open") && s.sideTab === "agents" && s.agSel === null;
-  if (shown && s.prefs.tasksOpen) {
-    setPref("tasksOpen", false);
-    return;
-  }
-  setPref("tasksOpen", true);
-  set(mobile ? { sideTab: "agents", agPhone: true, agSel: null } : { sideTab: "agents", agMode: "open", agSel: null });
+export function showTasks() {
+  if (!currentCaps(getState()).has("tasks")) return;
+  showSide("agents");
 }
 
 export function cycleMode() {
@@ -990,18 +983,15 @@ export function openAgents(key?: string) {
     set({ agSel: key, agPhone: false });
     return;
   }
-  set({ agMode: "open", agPhone: true, sideTab: "agents" });
+  showSide("agents");
 }
 
 export function showSide(tab: SideTab) {
   const s = getState();
   const mobile = window.matchMedia("(max-width:767px)").matches;
-  const open = mobile ? s.agPhone : s.agMode === "open" || (s.agMode === "auto" && (s.current === null ? 0 : (s.subagents[s.current] ?? []).length) > 0);
-  if (open && s.sideTab === tab && s.agSel === null) {
-    set(mobile ? { agPhone: false } : { agMode: "closed" });
-    return;
-  }
-  set(mobile ? { sideTab: tab, agPhone: true, agSel: null } : { sideTab: tab, agMode: "open", agSel: null });
+  const sideViews = s.current === null ? s.sideViews : withSideView(s.sideViews, s.current, tab);
+  set(mobile ? { sideViews, agPhone: true, agSel: null } : { sideViews, agSel: null });
+  saveLocal("nier-side-view", JSON.stringify(sideViews));
 }
 
 export function openTopicInfo() {

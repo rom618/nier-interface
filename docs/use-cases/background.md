@@ -14,5 +14,11 @@ that the agent goes on while it runs.
   request, Output total, Cache read total, Cache write total, New input total (sums over every
   request). Fed by `tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` and
   `input_tokens` of `GET /api/threads/{id}/subagents` (0 for background shells, which show none).
+- UC-bg-5 (e2e) The left column is always shown on the desktop ("the menu on the left has no reason
+  to open and close anymore. we should be able to click on \"background\" or \"files\" to show them in
+  the same background", rom 2026-12-09). The header chips "background" and "files" (and Alt+T for
+  Tasks & background) switch what it shows, in the same place; Tasks & background is the default and
+  each thread keeps the view last chosen, also after a reload. On the phone the chips open it full
+  screen and Collapse goes back.
 - Failure: no worker is running (409); a pi worker has no background commands (409 with that
   reason); the server message shows in a toast, never swallowed.

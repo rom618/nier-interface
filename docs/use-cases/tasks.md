@@ -7,9 +7,9 @@ ago, and i have no idea where that task is at", rom 2026-12-08).
 - UC-tasks-1 (e2e, live) The worker's task tool calls (TaskCreate, TaskUpdate, TodoWrite) become the
   thread's task list in the left column, above Background (open tasks first, finished ones under
   "Done (n)"), never inside the conversation ("je ne veux pas voir cette list ici", then "met la a
-  gauche", "ouverte par défaut, et a mettre au dessus des sous-agents", rom 2026-12-08). It is open
-  by default; its header, Alt+T or the header chip "tasks N" (N open tasks) fold or show it, and the
-  choice is kept (`prefs.tasksOpen`). The chip and Alt+T open the left column when it is folded.
+  gauche", "ouverte par défaut, et a mettre au dessus des sous-agents", rom 2026-12-08). The left
+  column is always shown (UC-bg-5), so the list is too; Alt+T or the header chip "tasks N" (N open
+  tasks) switch the column to Tasks & background when it shows Files.
 - UC-tasks-2 (backend, e2e phone) `GET /api/threads/{id}/tasks` lists the tasks of the thread's
   current engine session: a worker restarted with a resume of the same session keeps them, a new
   session (swap, cold start) starts empty; an unknown thread is 404; no tasks gives an empty list. On

@@ -384,8 +384,9 @@ test.describe("keyboard", () => {
     await expect(page.locator(".marker").last()).toHaveText("Rewound to an earlier message");
   });
 
-  test("UC-tasks-1: the thread's tasks sit in the left column above Background, open by default, never in the conversation; Alt+T folds them and the choice is kept", async ({ page }) => {
-    await start(page);
+  test("UC-tasks-1: the thread's tasks sit in the left column above Background, always shown, never in the conversation; Alt+T shows them from another view", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("nier-prefs", JSON.stringify({ tasksOpen: false })));
+    await start(page, { clearStorage: false });
     await post(page, "/dev/tasks", {
       thread_id: 6,
       tasks: [
@@ -397,7 +398,6 @@ test.describe("keyboard", () => {
     await page.keyboard.press("Alt+3");
     await expect(page.locator("#tasksN")).toHaveText("2");
     await expect(page.locator("#thread #tasklist, #thread #tasks")).toHaveCount(0);
-    await page.locator("#tasksChip").click();
     const list = page.locator("#agcol #tasklist");
     await expect(list.locator("li")).toHaveCount(2);
     await expect(page.locator("#agbody > :first-child")).toHaveId("tasks");
@@ -408,17 +408,16 @@ test.describe("keyboard", () => {
     await expect(page.locator("#agcol .tkdone summary")).toHaveText("Done (1)");
     await page.locator("#agcol .tkdone summary").click();
     await expect(page.locator("#agcol .tkdone li.done .tkp i.on")).toHaveCount(5);
+    await page.locator("#filesChip").click();
+    await expect(list).toHaveCount(0);
     await page.locator("#msgbox").click();
     await page.keyboard.press("Alt+t");
-    await expect(list).toHaveCount(0);
-    await expect(page.locator("#tasksHead")).toHaveAttribute("aria-expanded", "false");
-    await page.reload();
-    await page.waitForSelector(".slot");
-    await page.keyboard.press("Alt+3");
-    await page.locator("#agChip").click();
-    await expect(page.locator("#tasksHead")).toHaveAttribute("aria-expanded", "false");
+    await expect(list.locator("li")).toHaveCount(2);
+    await expect(page.locator("#tabAgents")).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Alt+t");
-    await expect(page.locator("#agcol #tasklist li")).toHaveCount(2);
+    await expect(list.locator("li")).toHaveCount(2);
+    await page.locator("#tasksChip").click();
+    await expect(list.locator("li")).toHaveCount(2);
     await expect(page.locator("[id=help], .mbox")).toHaveCount(0);
   });
 

@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { setRail } from "../store/actions";
 import { useCurrent } from "../store/selectors";
 import { useStore } from "../store/store";
-import { AgentColumn, AgentView, MarginAgents, useAgentsOpen } from "./AgentColumn";
+import { AgentColumn, AgentView, useAgentsOpen } from "./AgentColumn";
 import { ChatHead } from "./ChatHead";
 import { Composer } from "./Composer";
 import { FindBar } from "./FindBar";
@@ -28,7 +28,7 @@ export function ChatScreen() {
   }, [othersCount, rail]);
 
   return (
-    <section className="view" id="v-chat" data-rail={rail ? "open" : "closed"} data-ag={agOpen ? "open" : "strip"}>
+    <section className="view" id="v-chat" data-rail={rail ? "open" : "closed"} data-ag={agOpen ? "open" : "closed"}>
       <AgentColumn />
       <section className={`convo${agSel ? " viewing" : ""}`} aria-label="Conversation">
         <ChatHead />
@@ -46,7 +46,6 @@ export function ChatScreen() {
         <Composer />
       </section>
       <Rail />
-      <MarginAgents />
       <MarginLater />
       <div className="scrim" id="scrim" onClick={() => setRail(false)} />
     </section>

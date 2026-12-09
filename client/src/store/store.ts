@@ -29,12 +29,12 @@ import type { Slots } from "../logic/slots";
 import { emptySlots, normalizePinned } from "../logic/slots";
 import { syncPicks } from "../logic/outbox";
 import { deriveStates } from "../logic/threads";
+import { type SideTab, parseSideViews } from "../logic/sideView";
 import type { TriageState } from "../logic/triage";
 
 export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename";
 export type ThemeChoice = "light" | "auto" | "dark";
-export type SideTab = "agents" | "files";
-export type AgMode = "auto" | "open" | "closed";
+export type { SideTab } from "../logic/sideView";
 
 export interface ToastAction {
   label: string;
@@ -128,9 +128,8 @@ export interface State {
   switcherNeeds: boolean;
   assignSlot: number | null;
   rail: boolean;
-  agMode: AgMode;
   agPhone: boolean;
-  sideTab: SideTab;
+  sideViews: Record<number, SideTab>;
   history: Record<number, HistoryEntry[]>;
   agSel: string | null;
   detail: boolean;
@@ -199,9 +198,8 @@ const initial: State = {
   switcherNeeds: false,
   assignSlot: null,
   rail: false,
-  agMode: "closed",
   agPhone: false,
-  sideTab: "agents",
+  sideViews: parseSideViews(loadLocal("nier-side-view")),
   history: {},
   agSel: null,
   detail: false,

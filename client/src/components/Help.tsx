@@ -42,7 +42,7 @@ const CC: [string, string][] = [
   ["Alt Up Down", "Outside the box: jump to your previous or next message"],
   ["?", "In an empty box: this help"],
   ["Ctrl ]", "pi only: then a character moves the caret to its next occurrence"],
-  ["Alt T", "Show or hide the thread's tasks in the left column, also from the box"],
+  ["Alt T", "Show Tasks & background in the left column, also from the box. The background and files chips switch the column too"],
   ["Ctrl B", "Send the running command to the background"],
 ];
 

@@ -4,9 +4,10 @@ import type { SubAgent, SubAgentStep } from "../api/types";
 import { agentTokensTitle, fmtS, tok } from "../logic/format";
 import { useCurrentAgents } from "../store/selectors";
 import { set, useStore } from "../store/store";
-import { useCurrent } from "../store/selectors";
+import { useCurrent, useSideView } from "../store/selectors";
+import { showSide } from "../store/actions";
 import { FilesPanel } from "./FilesPanel";
-import { IconAgent, IconLeft } from "./Icon";
+import { IconLeft } from "./Icon";
 import { IconBtn, Ind, useMobile, useNow } from "./Primitives";
 import { TaskSection } from "./TaskList";
 
@@ -14,10 +15,8 @@ export const useThreadAgents = useCurrentAgents;
 
 export function useAgentsOpen(): boolean {
   const mobile = useMobile();
-  const agMode = useStore((s) => s.agMode);
   const agPhone = useStore((s) => s.agPhone);
-  const agents = useThreadAgents();
-  return mobile ? agPhone : agMode === "open" || (agMode === "auto" && agents.length > 0);
+  return !mobile || agPhone;
 }
 
 export function elapsedOf(a: SubAgent, now: number): number {
@@ -93,28 +92,26 @@ export function AgentColumn() {
   const open = useAgentsOpen();
   const mobile = useMobile();
   const now = useNow(1000);
-  const tab = useStore((s) => s.sideTab);
+  const tab = useSideView();
   const cur = useCurrent();
   return (
     <aside className="agcol" id="agcol" aria-label="Tasks and background">
-      <button className="agstrip" id="agStrip" aria-label="Open tasks and background" onClick={() => set({ agMode: "open" })}>
-        <IconAgent />
-        <span className="en">{agents.filter((a) => a.state === "running").length}</span>
-      </button>
       <div className="agin" hidden={!open}>
         <div className="agtop2">
           <div className="seg stabs" role="group" aria-label="Side column">
-            <button id="tabAgents" aria-pressed={tab === "agents"} onClick={() => set({ sideTab: "agents" })}>
+            <button id="tabAgents" aria-pressed={tab === "agents"} onClick={() => showSide("agents")}>
               Tasks &amp; background
             </button>
-            <button id="tabFiles" aria-pressed={tab === "files"} onClick={() => set({ sideTab: "files" })}>
+            <button id="tabFiles" aria-pressed={tab === "files"} onClick={() => showSide("files")}>
               Files
             </button>
           </div>
           <span className="sp" />
-          <IconBtn id="agClose" aria-label="Collapse" onClick={() => set(mobile ? { agPhone: false, agSel: null } : { agMode: "closed", agSel: null })}>
-            <IconLeft />
-          </IconBtn>
+          {mobile && (
+            <IconBtn id="agClose" aria-label="Collapse" onClick={() => set({ agPhone: false, agSel: null })}>
+              <IconLeft />
+            </IconBtn>
+          )}
         </div>
         <div id="agbody">
           {tab === "files" ? (
@@ -128,18 +125,6 @@ export function AgentColumn() {
         </div>
       </div>
     </aside>
-  );
-}
-
-export function MarginAgents() {
-  const agents = useThreadAgents();
-  const now = useNow(1000);
-  const cur = useCurrent();
-  return (
-    <div className="mgL" id="mgL">
-      {cur && <TaskSection thread={cur.thread.id} margin />}
-      {agents.length > 0 && <AgentList agents={agents} now={now} />}
-    </div>
   );
 }
 
