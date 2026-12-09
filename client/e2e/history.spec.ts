@@ -16,7 +16,7 @@ test.describe("earlier sessions", () => {
     await start(page);
     await page.locator("#history summary").click();
     const row = page.locator('.hs[data-transcript="101"]');
-    await expect(row).toContainText("claude-code");
+    await expect(row).toContainText("Claude Code");
     await expect(row).toContainText("Backup timer first look");
     await expect(row).toContainText("3 messages");
     await expect(page.locator('.hs[data-transcript="102"]')).toContainText("Session ff00ee11");

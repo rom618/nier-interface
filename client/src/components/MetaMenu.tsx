@@ -51,7 +51,7 @@ export function MetaMenu() {
         <div className="metam">
           {caps.has("models") && (
           <>
-          <h3>Model</h3>
+          <h3>Model ({engine?.label ?? thread.engine})</h3>
           {engine?.models_error && (
             <div className="mnote" title={engine.models_error}>
               Model list unavailable

@@ -1,5 +1,5 @@
 import { type Page, expect, test } from "@playwright/test";
-import { openTopic, start } from "./helpers";
+import { openTopic, post, start } from "./helpers";
 
 test.describe("sort, engine and usage", () => {
   test("Sort lists proposals by action with the reason; accept, edit, refuse, accept all", async ({ page }) => {
@@ -36,15 +36,53 @@ test.describe("sort, engine and usage", () => {
     await start(page);
     await openTopic(page, "kiosk");
     await expect(page.locator("#engineNote")).toBeVisible();
-    await expect(page.locator("#engineNote")).toHaveText("pi, no permission prompts");
+    await expect(page.locator(".chead .tag.eng")).toHaveText("pi");
+    await expect(page.locator(".chead .tag.eng")).toHaveAttribute("title", /^pi/);
+    await expect(page.locator("#engineNote")).toHaveText("pi \u00b7 Auto, no permission check");
     await page.locator("#more").click();
-    await expect(page.locator('[data-engine="pi"]')).toHaveAttribute("aria-checked", "true");
-    await page.locator('[data-engine="claude-code"]').click();
+    await expect(page.locator('button[data-engine="pi"]')).toHaveAttribute("aria-checked", "true");
+    await page.locator('button[data-engine="claude-code"]').click();
     await expect(page.locator("#engineNote")).toBeHidden();
+    await expect(page.locator(".chead .tag.eng")).toHaveCount(0);
     await expect(page.locator('.marker[data-kind="engine"]').last()).toContainText("Engine changed: pi \u2192 Claude Code");
     await expect(page.locator('[data-act="resume-full"]')).toHaveCount(0);
     const topics = await (await page.request.get("/api/topics")).json();
     expect(topics.find((t: { name: string }) => t.name === "kiosk").threads[0].engine).toBe("claude-code");
+  });
+
+  test("the engine menu lists the three engines with the Auto warning and choosing Codex shows its badge and note", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    await expect(page.locator(".chead .tag.eng")).toHaveCount(0);
+    await page.locator("#more").click();
+    await expect(page.locator("button[role=menuitemradio][data-engine]")).toHaveText(["Claude Code", "piAuto", "CodexAuto"]);
+    await expect(page.locator('button[data-engine="codex"]')).toHaveAttribute("title", /Switching writes a summary, stops this agent and resumes on Codex\. Codex runs in Auto/);
+    await expect(page.locator('button[data-engine="claude-code"]')).not.toHaveAttribute("title", /Auto/);
+    await page.locator('button[data-engine="codex"]').click();
+    await expect(page.locator(".chead .tag.eng")).toHaveText("Codex");
+    await expect(page.locator("#engineNote")).toHaveText("Codex \u00b7 Auto, no permission check");
+    await expect(page.locator("#engineNote")).toHaveAttribute("title", /Codex runs in Auto/);
+    await expect(page.locator('.marker[data-kind="engine"]').last()).toContainText("Engine changed: Claude Code \u2192 Codex");
+  });
+
+  test("the model menu of a pi thread lists the pi models and efforts", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "kiosk");
+    await page.locator("#metaChip").click();
+    await expect(page.locator("#meta h3").first()).toHaveText("Model (pi)");
+    await expect(page.locator("#meta [data-model]")).toContainText(["Default", "GPT Astra (gpt-6.2-astra)", "gpt-6.2-astra"]);
+    await expect(page.locator("#meta [data-effort]")).toHaveText(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+  });
+
+  test("a refused engine change while the agent works shows the reason in a toast", async ({ page }) => {
+    await start(page);
+    await post(page, "/dev/start-turn", {});
+    await openTopic(page, "nier");
+    await expect(page.locator("#act .av")).toBeVisible();
+    await page.locator("#more").click();
+    await page.locator('button[data-engine="pi"]').click();
+    await expect(page.locator("#toastT")).toContainText("Not changed: the agent is working; change the engine when it is idle");
+    await expect(page.locator(".chead .tag.eng")).toHaveCount(0);
   });
 
   test("usage bars show 5h and 7d per account, month in the tooltip", async ({ page, isMobile }) => {

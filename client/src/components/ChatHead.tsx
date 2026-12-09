@@ -2,6 +2,7 @@ import { flat } from "../logic/threads";
 import { changeEngine, createThreadNamed, openThread, openWaitOthers, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks, toggleThreadArchive } from "../store/actions";
 import { useState } from "react";
 import type { Thread, Topic, WorkerState } from "../api/types";
+import { autoNotice, engineBadge, isAuto } from "../logic/engines";
 import { canAddThread, isChatTopic } from "../logic/topics";
 import { useCaps, useCurrent, useCurrentAgents, useSideView } from "../store/selectors";
 import { openTasks } from "../logic/tasks";
@@ -11,11 +12,6 @@ import { IconAgent, IconBook, IconCheck, IconChevDown, IconFiles, IconLeft, Icon
 import { LaterChip } from "./LaterList";
 import { Chip, IconBtn, Ind, MenuWrap, useMobile } from "./Primitives";
 import { useAgentsOpen } from "./AgentColumn";
-
-const ENGINES = [
-  { id: "claude-code", label: "Claude Code" },
-  { id: "pi", label: "pi" },
-];
 
 export function ChatHead() {
   const cur = useCurrent();
@@ -30,6 +26,7 @@ export function ChatHead() {
   const laposte = useStore((s) => s.laposte);
   const mobile = useMobile();
   const caps = useCaps();
+  const engines = useStore((s) => s.engines);
   const tasks = useStore((s) => (s.current === null ? undefined : s.tasks[s.current]));
   if (!cur) return <div className="chead" />;
   const { thread, topic } = cur;
@@ -82,6 +79,7 @@ export function ChatHead() {
                 <h1>{thread.title}</h1>
               </>
             )}
+            <EngineTag thread={thread} />
             {paused && (
               <span className="ps" id="cPaused">
                 paused
@@ -226,15 +224,19 @@ export function ChatHead() {
               </>
             )}
             <span className="mh">Engine</span>
-            {ENGINES.map((e) => (
+            {Object.values(engines).map((e) => (
               <button
-                key={e.id}
+                key={e.name}
                 role="menuitemradio"
-                aria-checked={thread.engine === e.id}
-                data-engine={e.id}
-                onClick={() => void changeEngine(topic.id, thread.id, e.id)}
+                aria-checked={thread.engine === e.name}
+                data-engine={e.name}
+                title={`Switching writes a summary, stops this agent and resumes on ${e.label}${isAuto(engines, e.name) ? `. ${autoNotice(e.label)}` : ""}`}
+                onClick={() => void changeEngine(topic.id, thread.id, e.name)}
               >
-                {e.label}
+                <span className="mr">
+                  {e.label}
+                  {isAuto(engines, e.name) && <span className="tag">Auto</span>}
+                </span>
                 <IconCheck className="ck" />
               </button>
             ))}
@@ -242,6 +244,17 @@ export function ChatHead() {
         )}
       </MenuWrap>
     </div>
+  );
+}
+
+function EngineTag({ thread }: { thread: Thread }) {
+  const engines = useStore((s) => s.engines);
+  const badge = engineBadge(engines, thread);
+  if (!badge) return null;
+  return (
+    <span className="tag eng" data-engine={thread.engine} title={badge.title}>
+      {badge.label}
+    </span>
   );
 }
 
@@ -303,6 +316,7 @@ function ThreadPicker({ topic, thread, workers }: { topic: Topic; thread: Thread
           {x.thread.title}
           {workers[x.thread.id] === "working" && <small>working</small>}
         </span>
+        <EngineTag thread={x.thread} />
       </span>
       <IconCheck className="ck" />
     </button>

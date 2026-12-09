@@ -1,6 +1,7 @@
 import { useState } from "react";
 import * as api from "../api/client";
 import type { ConversationEvent, HistoryEntry } from "../api/types";
+import { engineLabel } from "../logic/engines";
 import { groupEvents } from "../logic/events";
 import { HISTORY_PAGE, entryTitle, importNotice, lastId, mergePage, msgCount, rangeLabel } from "../logic/history";
 import { useStore } from "../store/store";
@@ -16,6 +17,7 @@ function Session({ entry }: { entry: HistoryEntry }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const detail = useStore((s) => s.detail);
+  const engines = useStore((s) => s.engines);
   const notice = importNotice(entry, Date.now());
 
   const loadPage = async (after: number | undefined, have: ConversationEvent[]) => {
@@ -40,7 +42,7 @@ function Session({ entry }: { entry: HistoryEntry }) {
   return (
     <li className="hs" data-transcript={entry.transcript_id}>
       <button className="hrow" aria-expanded={open} onClick={toggle}>
-        <span className="tag">{entry.engine}</span>
+        <span className="tag">{engineLabel(engines, entry.engine)}</span>
         <span className="hd">{rangeLabel(entry)}</span>
         <span className="ht">{entryTitle(entry)}</span>
         <span className="hm">{msgCount(entry.user_msgs)}</span>

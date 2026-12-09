@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CommandView, EngineView } from "../api/types";
 import { adaptEvent } from "../api/adapt";
-import { allowedCommands, canResume, capsOf, commandAllowed, enginesMap, lastSwapKey, metaShown, providerOf, resumeLabel, swapLine } from "./engines";
+import { allowedCommands, autoNotice, canResume, engineBadge, engineLabel, engineTags, isAuto, capsOf, commandAllowed, enginesMap, lastSwapKey, metaShown, providerOf, resumeLabel, swapLine } from "./engines";
 import { groupEvents } from "./events";
 
 const CLAUDE = ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"];
@@ -67,5 +67,26 @@ describe("swap marker", () => {
     expect(lastSwapKey(after)).toBeNull();
     const compact = groupEvents([raw(4, { kind: "compact", text: "x", session_id: "s" })], 0).find((b) => b.type === "marker");
     expect(compact).toMatchObject({ sessionId: null, tokens: null });
+  });
+});
+
+describe("engine badge", () => {
+  const list = enginesMap([{ ...view("claude-code", CLAUDE), label: "Claude Code" }, { ...view("pi", ["session_id", "models"]), label: "pi" }, { ...view("codex", ["session_id", "resume"]), label: "Codex" }]);
+  it("UC-model-5: shows nothing on Claude Code, the label and the effective model on the others", () => {
+    expect(engineBadge(list, { engine: "claude-code", model_effective: "opus", effort_effective: "medium" })).toBeNull();
+    expect(engineBadge(list, { engine: "codex", model_effective: "astra", effort_effective: "high" })).toEqual({ label: "Codex", title: "Codex \u00b7 astra \u00b7 high" });
+    expect(engineBadge(list, { engine: "pi", model_effective: null, effort_effective: null })).toEqual({ label: "pi", title: "pi" });
+  });
+  it("UC-model-5: warns for the engines without a permission check only", () => {
+    expect(isAuto(list, "claude-code")).toBe(false);
+    expect(isAuto(list, "pi")).toBe(true);
+    expect(isAuto(list, "unknown")).toBe(false);
+    expect(autoNotice("Codex")).toContain("Codex runs in Auto");
+    expect(engineLabel(list, "codex")).toBe("Codex");
+    expect(engineLabel(list, "x")).toBe("x");
+  });
+  it("UC-model-5: a topic lists each non-Claude engine of its threads once", () => {
+    expect(engineTags({ threads: [{ engine: "claude-code" }, { engine: "pi" }, { engine: "pi" }, { engine: "codex" }] }, list).map((e) => e.label)).toEqual(["pi", "Codex"]);
+    expect(engineTags({ threads: [{ engine: "claude-code" }] }, list)).toEqual([]);
   });
 });

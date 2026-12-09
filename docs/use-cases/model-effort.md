@@ -23,6 +23,10 @@ Nier, so that I never type /model into a hidden dialog.
 - UC-model-5 (unit) Model and effort belong to a conversation (`POST /api/threads/{id}/model`): two
   conversations of one topic keep their own, and each engine offers its own lists (`GET /api/engines`:
   Claude Code a fixed list, pi and Codex the list of `concierge models`, cached until `?refresh=true`).
+- UC-model-5 (e2e) A conversation that is not on Claude Code shows an engine badge (title: engine, model, effort) in the
+  header, the thread list and the topic switcher; the Engine menu lists the engines of `GET /api/engines`
+  with an Auto warning for pi and Codex; the model menu is titled with the engine and lists its models and efforts;
+  a switch refused while the agent works shows the server's reason in a toast.
 - Failure: an effort or model outside the lists of the conversation's engine (Claude Code: low, medium,
   high, xhigh, max and an alias or `claude-...` id) is 400; a model or effort on an engine without the
   capability is 409; a `concierge models` failure is 500 on the route and `models_error`

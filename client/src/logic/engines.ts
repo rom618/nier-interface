@@ -15,6 +15,32 @@ export function providerOf(engines: Record<string, EngineView>, engine: string |
   return engines[engine]?.models.find((m) => m.id === model)?.provider ?? null;
 }
 
+export const DEFAULT_ENGINE = "claude-code";
+
+export function engineLabel(engines: Record<string, EngineView>, engine: string): string {
+  return engines[engine]?.label ?? engine;
+}
+
+export function isAuto(engines: Record<string, EngineView>, engine: string): boolean {
+  const view = engines[engine];
+  return !!view && !view.capabilities.includes("permission_hold");
+}
+
+export function autoNotice(label: string): string {
+  return `${label} runs in Auto: nothing checks its commands, neither Nier nor the permission judge.`;
+}
+
+export function engineBadge(engines: Record<string, EngineView>, thread: { engine: string; model_effective?: string | null; effort_effective?: string | null }): { label: string; title: string } | null {
+  if (thread.engine === DEFAULT_ENGINE) return null;
+  const label = engineLabel(engines, thread.engine);
+  return { label, title: [label, thread.model_effective, thread.effort_effective].filter((x) => !!x).join(" \u00b7 ") };
+}
+
+export function engineTags(topic: { threads: { engine: string }[] }, engines: Record<string, EngineView>): { name: string; label: string }[] {
+  const names = [...new Set(topic.threads.map((x) => x.engine))].filter((n) => n !== DEFAULT_ENGINE);
+  return names.map((name) => ({ name, label: engineLabel(engines, name) }));
+}
+
 export function capsOf(engines: Record<string, EngineView>, engine: string | undefined): Caps {
   const view = engine === undefined ? undefined : engines[engine];
   return view ? new Set(view.capabilities) : NO_CAPS;

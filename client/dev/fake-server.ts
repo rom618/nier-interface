@@ -1943,7 +1943,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const to = String(b.engine);
     if (f.thread.engine === to) return json(res, 200, { engine: to, applies: "next_start", auto: to !== "claude-code" });
     if (workingThreadId(f.thread.id) || (f.thread.id === WORKING_THREAD && db.turn.running)) return json(res, 409, { error: "the agent is working; change the engine when it is idle" });
-    const label = (e: string) => (e === "claude-code" ? "Claude Code" : e);
+    const label = (e: string) => ({ "claude-code": "Claude Code", codex: "Codex" })[e] ?? e;
     addEvent(f.thread.id, "marker", { kind: "engine", text: `Engine changed: ${label(f.thread.engine)} \u2192 ${label(to)}, resumed from a summary`, from: f.thread.engine, to, session_id: null }, "system");
     f.thread.engine = to;
     return json(res, 200, { engine: to, applies: "next_start", auto: to !== "claude-code" });

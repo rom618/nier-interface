@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Topic } from "../api/types";
+import { engineTags } from "../logic/engines";
 import { fuzzy } from "../logic/keys";
 import { firstFree, slotOf } from "../logic/slots";
 import { type Group, byWaiting, groupOf, markOf, topicState } from "../logic/threads";
@@ -29,6 +30,7 @@ export function Switcher() {
   const allTopics = useStore((s) => s.topics);
   const topics = useMemo(() => listedTopics(allTopics), [allTopics]);
   const items = useStore((s) => s.items);
+  const engines = useStore((s) => s.engines);
   const events = useStore((s) => s.events);
   const slots = useStore((s) => s.slots);
   const readOnly = useStore((s) => s.readOnly);
@@ -168,6 +170,11 @@ export function Switcher() {
                       <Ind mark={markOf(topicState(t, items))} />
                       <span>{t.name}</span>
                       {label && <span className="tag">{label}</span>}
+                      {engineTags(t, engines).map((e) => (
+                        <span key={e.name} className="tag eng" data-engine={e.name} title={e.label}>
+                          {e.label}
+                        </span>
+                      ))}
                       {count > 0 && (
                         <span className={`swc${topicState(t, items).needs ? " amb" : ""}`} title={`${count} open item${count === 1 ? "" : "s"}`} aria-label={`${count} open item${count === 1 ? "" : "s"}`}>
                           {count}
