@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { PoolFamily } from "../api/types";
 import { accountTipRows } from "../components/UsageMeter";
-import { capsLine, familyFor, forecastText, inAccounts, poolLine, poolTipRows } from "./pool";
+import { capsLine, familyFor, forecastText, last7Pct, pct1, poolLine, poolTipRows } from "./pool";
 
 const family = (over: Partial<PoolFamily> = {}): PoolFamily => ({
   name: "claude",
   today_pct: 38.4,
   today_eur: 4.1,
-  week_pct: 210,
-  week_eur: 23.8,
-  days: [],
+  week_pct: 27.9,
+  week_eur: 3.1,
+  days: [13.6, 5.8, 4.6, 0, 0, 13.1, 14.8].map((account_pct, i) => ({ ts: Date.UTC(2026, 11, 2 + i), account_pct, eur: account_pct / 10 })),
   serving: 5,
   total: 7,
   on_credits: 0,
@@ -31,15 +31,17 @@ describe("pool usage", () => {
     expect(familyFor([], "codex")).toBeUndefined();
   });
 
-  it("says the week in accounts", () => {
-    expect(inAccounts(210)).toBe("2.1");
-    expect(inAccounts(4)).toBe("0.0");
+  it("says the week in percent of an account and sums the last 7 days apart", () => {
+    expect(pct1(27.9)).toBe("27.9%");
+    expect(pct1(4)).toBe("4.0%");
+    expect(last7Pct(family())).toBeCloseTo(51.9);
   });
 
   it("words the tooltip in plain lines", () => {
     expect(poolTipRows(family()).map((r) => `${r.b}: ${r.em}`)).toEqual([
       "Today: 38% of an account · 4.10 € HT",
-      "This week: 2.1 accounts · 23.80 € HT",
+      "This week (since Monday): 27.9% of an account · 3.10 € HT",
+      "Last 7 days: 51.9%",
       "Pool: 5 of 7 accounts serving · lasts until reset",
       "Your caps: none",
     ]);

@@ -121,19 +121,19 @@ function poolSeed(now: number): PoolStats {
   day0.setHours(0, 0, 0, 0);
   const days = (pcts: number[], rate: number) => pcts.map((p, i) => ({ ts: day0.getTime() - (pcts.length - 1 - i) * 86_400_000, account_pct: p, eur: p * rate }));
   const claude: PoolFamily = {
-    name: "claude", today_pct: 38, today_eur: 4.1, week_pct: 210, week_eur: 23.8, days: days([24, 41, 30, 0, 0, 77, 38], 0.1133),
+    name: "claude", today_pct: 38, today_eur: 4.1, week_pct: 115, week_eur: 13.03, days: days([24, 41, 30, 0, 0, 77, 38], 0.1133),
     serving: 5, total: 7, on_credits: 0, banked: 2, caps: [],
     forecast: { left_accounts: 3.9, dry_at: null, shortfall_pct: 0, holds_with_banked: false, next_week_needed: 7.6, next_week_have: 5.5 },
     status: "green", why: null,
   };
   const codex: PoolFamily = {
-    name: "codex", today_pct: 0, today_eur: 0, week_pct: 34.6, week_eur: 15.25, days: days([34.6, 0, 0, 0, 0, 0, 0], 0.44),
+    name: "codex", today_pct: 0, today_eur: 0, week_pct: 34.6, week_eur: 15.25, days: days([0, 0, 0, 0, 0, 34.6, 0], 0.44),
     serving: 1, total: 2, on_credits: 1, banked: 1, caps: [],
     forecast: { left_accounts: 0, dry_at: now + 9 * 3_600_000, shortfall_pct: 73.7, holds_with_banked: false, next_week_needed: 1.4, next_week_have: 1.1 },
     status: "amber", why: "the pool runs dry before the weekly reset",
   };
   return {
-    families: [claude, codex], week_start_ms: claude.days[0].ts, week_eur: 39.05, outside_eur: 26.15, conversations: 14,
+    families: [claude, codex], week_start_ms: claude.days[5].ts, week_eur: 28.28, outside_eur: 15.38, conversations: 14,
     topics: [
       { name: "roberta", account_pct: 9.8, eur: 4.07, warm_eur: 0.38 },
       { name: "nier", account_pct: 8.6, eur: 3.57, warm_eur: 0.58 },

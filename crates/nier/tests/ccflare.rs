@@ -39,8 +39,7 @@ impl JsonApi for FakeCcflare {
             }}));
         }
         if path == "/api/me/usage" {
-            let now = nier::db::now_ms();
-            let days: Vec<Value> = (0..7).map(|i| json!({"ts": now - (6 - i) * 86_400_000, "accountPct": i as f64, "costEur": i as f64 * 0.5})).collect();
+            let days: Vec<Value> = (0..7).map(|i| json!({"ts": 1_796_169_600_000_i64 + i * 86_400_000, "accountPct": i as f64, "costEur": i as f64 * 0.5})).collect();
             return Ok(json!({"families": {
                 "claude": {"days": days, "pool": {"live": 1, "total": 2, "banked": 6, "onCredits": 0}, "forecast": {"leftAccounts": 3.9, "dryAt": null, "shortfallPct": 0, "holdsWithBanked": false, "nextWeek": {"needed": 7.6, "have": 5.5}}, "caps": []},
                 "codex": {"days": days, "pool": {"live": 1, "total": 2, "banked": 1, "onCredits": 1}, "forecast": {"leftAccounts": 0, "dryAt": 1_796_644_800_000_i64, "shortfallPct": 73.7, "holdsWithBanked": false, "nextWeek": null}, "caps": []}
@@ -84,7 +83,7 @@ async fn the_header_gauge_shows_the_pool_by_family_without_account_names() {
     let names: Vec<_> = v["families"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["claude", "codex"]);
     let claude = &v["families"][0];
-    assert_eq!((claude["today_pct"].as_f64(), claude["today_eur"].as_f64(), claude["week_pct"].as_f64(), claude["week_eur"].as_f64()), (Some(7.7), Some(3.0), Some(21.0), Some(10.5)));
+    assert_eq!((claude["today_pct"].as_f64(), claude["today_eur"].as_f64(), claude["week_pct"].as_f64(), claude["week_eur"].as_f64()), (Some(7.7), Some(3.0), Some(11.0), Some(5.5)));
     assert_eq!((claude["serving"].as_i64(), claude["total"].as_i64(), claude["status"].as_str()), (Some(1), Some(2), Some("green")));
     assert_eq!((v["families"][1]["status"].as_str(), v["families"][1]["why"].as_str()), (Some("amber"), Some("the pool runs dry before the weekly reset")));
     assert!(!v.to_string().contains("used7d") && !v.to_string().contains("blocking"), "no per-account data leaves Nier: {v}");
@@ -109,13 +108,14 @@ async fn stats_price_each_topic_from_its_sessions_conversations_in_one_batched_c
     assert_eq!((row["name"].as_str(), row["account_pct"].as_f64(), row["eur"].as_f64()), (Some("job"), Some(2.5), Some(1.2)));
     let warm = row["warm_eur"].as_f64().unwrap();
     assert!(warm > 0.0 && warm < 1.2, "{warm}");
-    assert_eq!(pool["week_eur"].as_f64(), Some(21.0));
-    assert!((pool["outside_eur"].as_f64().unwrap() - 19.8).abs() < 1e-9);
+    assert_eq!(pool["week_eur"].as_f64(), Some(11.0));
+    assert!((pool["outside_eur"].as_f64().unwrap() - 9.8).abs() < 1e-9);
     let calls = fake.calls.lock().unwrap().clone();
     let lists: Vec<&String> = calls.iter().filter(|c| c.starts_with("/api/conversations/list")).collect();
     assert_eq!(lists.len(), 1, "{calls:?}");
     assert!(lists[0].contains("&to=") && lists[0].contains("from=") && lists[0].ends_with("ids=session-nier-1"), "{}", lists[0]);
     let week_start = pool["week_start_ms"].as_i64().unwrap();
+    assert_eq!(week_start, 1_796_601_600_000_i64);
     assert!(lists[0].starts_with(&format!("/api/conversations/list?from={week_start}&")));
 }
 
