@@ -3101,6 +3101,9 @@ components:
           - 'null'
         reason:
           type: string
+        resume:
+          type: boolean
+          description: 'La Poste could not resume the old conversation: this is the topic that took its place, not Haiku''s guess.'
         thread:
           type:
           - string

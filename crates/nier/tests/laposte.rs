@@ -27,6 +27,7 @@ struct Fake {
     deliver_fails: bool,
     refusal_ends: Option<String>,
     tracks: HashMap<String, (String, Option<String>)>,
+    closed: HashMap<String, String>,
 }
 
 struct Conn {
@@ -146,7 +147,7 @@ impl Daemon {
                 let Some(mid) = r.strip_prefix("LP-") else { return Err((1003, format!("La Poste: aucun message LP-{} ici", r.to_uppercase()))) };
                 let thread = s.threads.get(mid).cloned().unwrap_or_else(|| format!("LP-{mid}"));
                 let (stage, fin) = s.tracks.get(mid).cloned().unwrap_or(("arrived".into(), None));
-                Ok(json!({"header": format!("✉ La Poste · message de Mathieu (laptop de Mathieu) · signature vérifiée\nquestion · fil {thread} · utile jusqu'à 18:00"), "track": {"stage": stage, "final": fin}}))
+                Ok(json!({"header": format!("✉ La Poste · message de Mathieu (laptop de Mathieu) · signature vérifiée\nquestion · fil {thread} · utile jusqu'à 18:00"), "track": {"stage": stage, "final": fin, "events": s.closed.get(mid).map(|d| json!([{"code": "conv_closed", "detail": d}])).unwrap_or(json!([]))}}))
             }
             "popup.decide" => {
                 if s.refuse_first_decide {
@@ -227,6 +228,10 @@ impl Daemon {
         for c in s.conns.values().filter(|c| c.role.as_deref() == Some("popup")) {
             let _ = c.tx.send(line(json!({"jsonrpc": "2.0", "method": "popup.changed", "params": {"count": s.queue.len()}})));
         }
+    }
+
+    fn handed_back(&self, mid: &str, detail: &str) {
+        self.s.lock().unwrap().closed.insert(mid.into(), detail.into());
     }
 
     fn arrive(&self, mid: &str, from: &str, body: &str, haiku_conv: Option<&str>) {
@@ -589,7 +594,7 @@ async fn haiku_suggests_a_topic_and_thread_once_per_message_and_send_there_deliv
     let card = lp.item_where(|i| i["laposte"]["mid"] == "s1" && !i["laposte"]["advice"].is_null()).await;
     assert_eq!(
         card["laposte"]["advice"],
-        json!({"topic_id": vertige, "topic": "vertige", "thread_id": invoices, "thread": "invoice export", "new_topic": null, "reason": "the vertige invoice export"})
+        json!({"topic_id": vertige, "topic": "vertige", "thread_id": invoices, "thread": "invoice export", "new_topic": null, "reason": "the vertige invoice export", "resume": false})
     );
     assert!(lp.worker_texts().is_empty(), "no topic worker got anything");
     lp.env.engine.set_silent(false);
@@ -962,4 +967,42 @@ async fn later_takes_a_time_and_refuses_a_bad_one() {
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["closed"]["line"], "back in 4 h");
     assert_eq!(lp.daemon.calls("popup.decide")[0].params["later_until"].as_i64(), Some(now + 4 * 3600));
+}
+
+#[tokio::test]
+async fn a_dead_resume_suggests_the_topic_that_took_the_old_folder_and_send_there_delivers_without_asking_haiku() {
+    let lp = lp_env(|_| {}).await;
+    let pool = &lp.env.state.pool;
+    let radis = lp.topic("radis").await;
+    let cicd = lp.topic("radis_cicd").await;
+    let cicd_thread = nier::db::topics::insert_thread(pool, radis, None, "cicd", 0, nier::db::now_ms()).await.unwrap().id;
+    nier::db::topics::insert_folder(pool, radis, "/home/dev/issues/radis", "legacy", Some(1)).await.unwrap();
+    nier::db::topics::insert_folder(pool, cicd, "/home/dev/issues/radis_cicd", "legacy", Some(1)).await.unwrap();
+    nier::db::topics::set_moved_to(pool, cicd, Some(cicd_thread)).await.unwrap();
+    sqlx::query("UPDATE topics SET state = 'archived' WHERE id = ?").bind(cicd).execute(pool).await.unwrap();
+    lp.env.engine.set_silent(true);
+    lp.live().await;
+
+    lp.daemon.handed_back("d1", "conversation fermée, reprise impossible : dossier /home/dev/issues/radis_cicd introuvable");
+    lp.daemon.arrive("d1", "Mathieu", "did the pipeline pass?", None);
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "d1").await;
+    let advice = &card["laposte"]["advice"];
+    assert_eq!((advice["topic_id"].as_i64(), advice["thread_id"].as_i64(), advice["resume"].as_bool()), (Some(radis), Some(cicd_thread), Some(true)), "{card}");
+    assert_eq!(advice["thread"], "cicd");
+
+    lp.daemon.handed_back("d2", "conversation fermée, reprise impossible : Workspace not trusted. Run `claude` in /home/dev/.local/share/nier/topics/1/work/x once and accept");
+    lp.daemon.arrive("d2", "Mathieu", "and this one?", None);
+    lp.daemon.handed_back("d3", "conversation fermée, reprise impossible : dossier de la conversation inconnu");
+    lp.daemon.arrive("d3", "Mathieu", "no folder at all", None);
+    lp.daemon.handed_back("d4", "terminal introuvable");
+    lp.daemon.arrive("d4", "Mathieu", "another reason /home/dev/issues/radis", None);
+    lp.item_where(|i| i["laposte"]["mid"] == "d4").await;
+    lp.advice_worker(3).await;
+    assert_eq!(lp.advice_workers().len(), 3, "only the unmapped ones ask Haiku: {:?}", lp.advice_workers());
+
+    lp.env.engine.set_silent(false);
+    let (s, v) = lp.answer(&card, json!({"choice": "send", "topic_id": radis, "thread_id": cicd_thread})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["result"]["topic_id"].as_i64(), v["result"]["thread_id"].as_i64()), (Some(radis), Some(cicd_thread)));
+    lp.worker_text("body of d1").await;
 }

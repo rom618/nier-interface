@@ -63,6 +63,9 @@ describe("La Poste cards", () => {
     expect(answer.there(there)).toEqual({ choice: "send", topic_id: 3, thread_id: 31 });
     expect(adviceLine({ topic_id: 4, topic: "printers", reason: "printers" })).toBe("Suggestion: printers — printers");
     expect(answer.there({ topic_id: 4, topic: "printers", thread_id: null, reason: "printers" })).toEqual({ choice: "send", topic_id: 4 });
+    const resume = { topic_id: 46, topic: "radis", thread_id: 47, thread: "cicd", reason: "old conversation cannot be resumed", resume: true };
+    expect(adviceLine(resume)).toBe("Continue in radis › cicd — old conversation cannot be resumed");
+    expect(answer.there(resume)).toEqual({ choice: "send", topic_id: 46, thread_id: 47 });
     expect(adviceLine({ new_topic: "lunch", reason: "nothing fits" })).toBe("Suggestion: new topic lunch — nothing fits");
     expect(answer.there({ new_topic: "lunch", reason: "nothing fits" })).toEqual({ choice: "new", text: "lunch" });
   });

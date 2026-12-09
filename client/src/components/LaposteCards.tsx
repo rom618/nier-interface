@@ -47,7 +47,7 @@ function Card({ item, view }: { item: Item; view: LaposteView }) {
       {view.expired && <div className="rcsim lpexpired">Expired — Send there still delivers it</div>}
       {view.summary && <div className="rctext">{view.summary}</div>}
       {advice && (
-        <div className="rcsim lpadvice" title="Haiku's suggestion. Enter on the card sends it there.">
+        <div className="rcsim lpadvice" title={advice.resume ? "La Poste could not resume the old conversation; this topic took its place. Enter on the card sends it there." : "Haiku's suggestion. Enter on the card sends it there."}>
           {adviceLine(advice)}
         </div>
       )}
