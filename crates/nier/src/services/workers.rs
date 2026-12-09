@@ -73,6 +73,8 @@ pub struct Status {
     pub turn_open: bool,
     pub meta: Option<crate::services::live::WorkerMeta>,
     pub last_model: Option<String>,
+    pub last_usage: i64,
+    pub estimate_cache: (Option<i64>, Option<i64>),
     pub expect_bg: HashSet<String>,
     pub expect_stop: HashSet<String>,
 }
@@ -121,6 +123,8 @@ impl Running {
                 turn_open: false,
                 meta: None,
                 last_model: None,
+                last_usage: 0,
+                estimate_cache: (None, None),
                 expect_bg: HashSet::new(),
                 expect_stop: HashSet::new(),
             }),
@@ -555,7 +559,11 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
 async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     let now = now_ms();
     let observed = observe(running, &event.kind, now);
-    let estimate = matches!(event.kind, EngineEventKind::Usage { .. }) && running.status.lock().unwrap().meta.is_none();
+    let estimate = matches!(event.kind, EngineEventKind::Usage { .. }) && {
+        let mut s = running.status.lock().unwrap();
+        s.last_usage = s.last_usage.max(event.ts.unwrap_or(now));
+        s.meta.is_none()
+    };
     let thread_id = running.thread_id;
     let uuid = event.uuid.clone();
     let appended = match &event.kind {
@@ -1085,18 +1093,29 @@ pub fn set_meta(state: &AppState, thread_id: i64, worker_id: i64, meta: crate::s
     }
 }
 
-pub fn refresh_cache_view(state: &AppState, running: &Running, guards: bool) {
+pub async fn refresh_cache_view(state: &AppState, running: &Running, guards: bool) {
     let changed = {
         let mut s = running.status.lock().unwrap();
-        let Some(mut meta) = s.meta.clone() else { return };
-        crate::services::warming::apply_cache_view(&s, &mut meta, guards);
-        let changed = s.meta.as_ref() != Some(&meta);
-        s.meta = Some(meta.clone());
-        changed.then_some(meta)
+        match s.meta.clone() {
+            Some(mut meta) => {
+                crate::services::warming::apply_cache_view(&s, &mut meta, guards);
+                let changed = s.meta.as_ref() != Some(&meta);
+                s.meta = Some(meta.clone());
+                changed.then_some(Some(meta))
+            }
+            None => {
+                let mut probe = crate::services::live::estimate_meta(&running.engine, "", "", 0);
+                crate::services::warming::apply_estimate_cache(&s, &mut probe, guards);
+                (s.estimate_cache != (probe.cache_until, probe.warm_until)).then_some(None)
+            }
+        }
     };
-    if let Some(meta) = changed {
-        state.bus.send(StreamMsg::WorkerMeta { thread_id: running.thread_id, meta });
-    }
+    let meta = match changed {
+        None => return,
+        Some(Some(meta)) => meta,
+        Some(None) => crate::services::live::meta_of(state, running).await,
+    };
+    state.bus.send(StreamMsg::WorkerMeta { thread_id: running.thread_id, meta });
 }
 
 pub fn on_turn_end(state: &AppState, running: &Running) {
