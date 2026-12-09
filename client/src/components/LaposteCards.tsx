@@ -44,6 +44,7 @@ function Card({ item, view }: { item: Item; view: LaposteView }) {
         <span>{cardTitle(view)}</span>
         {view.type && <span className="tag">{view.type}</span>}
       </div>
+      {view.expired && <div className="rcsim lpexpired">Expired — Send there still delivers it</div>}
       {view.summary && <div className="rctext">{view.summary}</div>}
       {advice && (
         <div className="rcsim lpadvice" title="Haiku's suggestion. Enter on the card sends it there.">

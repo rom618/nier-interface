@@ -4261,6 +4261,8 @@ components:
             $ref: '#/components/schemas/Attachment'
         body:
           type: string
+        expired:
+          type: boolean
         from:
           oneOf:
           - $ref: '#/components/schemas/Sender'

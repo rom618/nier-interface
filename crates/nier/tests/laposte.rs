@@ -23,6 +23,9 @@ struct Fake {
     holder: bool,
     refuse_first_decide: bool,
     threads: HashMap<String, String>,
+    expiring: Vec<String>,
+    deliver_fails: bool,
+    tracks: HashMap<String, (String, Option<String>)>,
 }
 
 struct Conn {
@@ -103,6 +106,9 @@ impl Daemon {
             if method == "popup.decide" {
                 self.after_decide(&params);
             }
+            if method == "deliver" && !self.s.lock().unwrap().deliver_fails {
+                self.after_deliver(&params);
+            }
         }
         let mut s = self.s.lock().unwrap();
         if s.conns.remove(&id).is_some_and(|c| c.role.as_deref() == Some("popup")) {
@@ -138,7 +144,8 @@ impl Daemon {
                 let r = p["ref"].as_str().unwrap();
                 let Some(mid) = r.strip_prefix("LP-") else { return Err((1003, format!("La Poste: aucun message LP-{} ici", r.to_uppercase()))) };
                 let thread = s.threads.get(mid).cloned().unwrap_or_else(|| format!("LP-{mid}"));
-                Ok(json!({"header": format!("✉ La Poste · message de Mathieu (laptop de Mathieu) · signature vérifiée\nquestion · fil {thread} · utile jusqu'à 18:00")}))
+                let (stage, fin) = s.tracks.get(mid).cloned().unwrap_or(("arrived".into(), None));
+                Ok(json!({"header": format!("✉ La Poste · message de Mathieu (laptop de Mathieu) · signature vérifiée\nquestion · fil {thread} · utile jusqu'à 18:00"), "track": {"stage": stage, "final": fin}}))
             }
             "popup.decide" => {
                 if s.refuse_first_decide {
@@ -151,6 +158,12 @@ impl Daemon {
                 }
                 s.queue.retain(|i| i["mid"] != mid);
                 Ok(json!({"mid": mid}))
+            }
+            "deliver" => {
+                if s.deliver_fails {
+                    return Err((1003, "aucune conversation ouverte de ce nom sur cette machine".into()));
+                }
+                Ok(json!({"mid": p["ref"], "short": format!("LP-{}", p["ref"].as_str().unwrap()), "conv": p["conv"], "conv_title": null, "sender": "Mathieu", "expired": true}))
             }
             "driver.register" => {
                 let conv = format!("c{}", p["sessionId"].as_str().unwrap().rsplit(':').next().unwrap());
@@ -173,8 +186,20 @@ impl Daemon {
         }
         let mid = p["mid"].as_str().unwrap().to_string();
         let conv = p["conv"].as_str().unwrap().to_string();
-        self.deliver(&conv, &mid, &delivery(&mid, "Mathieu", &format!("body of {mid}")));
+        if self.s.lock().unwrap().expiring.contains(&mid) {
+            self.s.lock().unwrap().tracks.insert(mid, ("arrived".into(), Some("expired".into())));
+        } else {
+            self.s.lock().unwrap().tracks.insert(mid.clone(), ("delivered".into(), None));
+            self.deliver(&conv, &mid, &delivery(&mid, "Mathieu", &format!("body of {mid}")));
+        }
         self.changed();
+    }
+
+    fn after_deliver(&self, p: &Value) {
+        let mid = p["ref"].as_str().unwrap().to_string();
+        let conv = p["conv"].as_str().unwrap().to_string();
+        self.s.lock().unwrap().tracks.insert(mid.clone(), ("delivered".into(), None));
+        self.deliver(&conv, &mid, &delivery(&mid, "Mathieu", &format!("body of {mid}")));
     }
 
     fn deliver(&self, conv: &str, mid: &str, text: &str) {
@@ -816,4 +841,73 @@ async fn migration_30_makes_open_chat_cards_blocking_and_leaves_topic_cards_and_
     full.run(&pool).await.unwrap();
     let blocking: Vec<(i64, bool)> = sqlx::query_as("SELECT id, blocking FROM items ORDER BY id").fetch_all(&pool).await.unwrap();
     assert_eq!(blocking, vec![(1, true), (2, false), (3, false), (4, false)]);
+}
+
+#[tokio::test]
+async fn a_message_that_expired_while_sorted_is_delivered_with_deliver_conv_and_only_then_closed() {
+    let lp = lp_env(|f| f.expiring = vec!["x1".into()]).await;
+    let billing = lp.topic("billing-export").await;
+    lp.live().await;
+    lp.daemon.arrive("x1", "Mathieu", "the invoice export fails", None);
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "x1").await;
+    let (s, done) = lp.answer(&card, json!({"choice": "send", "topic_id": billing})).await;
+    assert_eq!(s, 200, "{done}");
+    assert_eq!(done["closed"]["line"], "sent to billing-export");
+    let thread = nier::db::topics::threads_of_topic(&lp.env.state.pool, billing).await.unwrap()[0].id;
+    let del = lp.daemon.calls("deliver");
+    assert_eq!(del.len(), 1);
+    assert_eq!(del[0].role.as_deref(), Some("cli"));
+    assert_eq!(del[0].params, json!({"ref": "x1", "conv": format!("c{thread}"), "here": false, "env": {}}));
+    lp.worker_text("body of x1").await;
+}
+
+#[tokio::test]
+async fn a_delivered_message_needs_no_deliver_conv() {
+    let lp = lp_env(|_| {}).await;
+    let billing = lp.topic("billing-export").await;
+    lp.live().await;
+    lp.daemon.arrive("d1", "Mathieu", "the invoice export fails", None);
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "d1").await;
+    let (s, done) = lp.answer(&card, json!({"choice": "send", "topic_id": billing})).await;
+    assert_eq!(s, 200, "{done}");
+    assert_eq!(done["closed"]["line"], "sent to billing-export");
+    assert!(lp.daemon.calls("deliver").is_empty());
+}
+
+#[tokio::test]
+async fn when_deliver_conv_fails_too_the_card_stays_open_with_the_error() {
+    let lp = lp_env(|f| {
+        f.expiring = vec!["f1".into()];
+        f.deliver_fails = true;
+    })
+    .await;
+    let billing = lp.topic("billing-export").await;
+    lp.live().await;
+    lp.daemon.arrive("f1", "Mathieu", "the invoice export fails", None);
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "f1").await;
+    let (s, v) = lp.answer(&card, json!({"choice": "send", "topic_id": billing})).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v.to_string().contains("aucune conversation ouverte"), "{v}");
+    let again = lp.item_where(|i| i["laposte"]["mid"] == "f1").await;
+    assert_eq!(again["state"], "open", "{again}");
+    assert_eq!(lp.daemon.calls("deliver").len(), 1);
+    let (s, _) = lp.answer(&again, json!({"choice": "send", "topic_id": billing})).await;
+    assert_eq!(s, 409);
+    assert_eq!(lp.daemon.calls("popup.decide").len(), 1, "a retry goes straight to deliver --conv once La Poste says expired");
+    assert_eq!(lp.daemon.calls("deliver").len(), 2);
+}
+
+#[tokio::test]
+async fn a_card_past_its_useful_until_says_so() {
+    let lp = lp_env(|_| {}).await;
+    lp.live().await;
+    lp.daemon.arrive("e1", "Mathieu", "late question", None);
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "e1").await;
+    assert_eq!(card["laposte"]["expired"], false);
+    lp.daemon.s.lock().unwrap().queue.clear();
+    lp.daemon.arrive("e2", "Mathieu", "very late question", None);
+    lp.daemon.s.lock().unwrap().queue.last_mut().unwrap()["useful_until"] = json!(5);
+    lp.daemon.changed();
+    let card = lp.item_where(|i| i["laposte"]["mid"] == "e2").await;
+    assert_eq!(card["laposte"]["expired"], true, "{card}");
 }

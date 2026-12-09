@@ -72,6 +72,8 @@ pub struct LaposteView {
     pub replies: Vec<String>,
     #[serde(default, skip_serializing)]
     pub full: Option<String>,
+    #[serde(default)]
+    pub expired: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -409,6 +411,7 @@ async fn card_for(state: &AppState, rpc: &Rpc, item: &wire::QueueItem) -> Servic
         advice,
         replies: Vec::new(),
         full: None,
+        expired: false,
     };
     let who = sender(&item.from);
     let short = items::short_of(item.summary.as_deref().unwrap_or(&item.body));
@@ -774,6 +777,7 @@ async fn on_deliver(state: &AppState, topic_id: i64, helper: &Helper, d: wire::D
         advice: None,
         replies: Vec::new(),
         full: Some(d.text.clone()),
+        expired: false,
     };
     let n = NewItem {
         kind: KIND.into(),
@@ -896,8 +900,7 @@ async fn send_card(state: &AppState, item: &ItemRow, view: &LaposteView, to: i64
     }
     let helper = ensure_helper(state, topic.id).await?;
     q::decide(&state.pool, &view.mid, Some("send"), Some(topic.id), thread, now_ms()).await?;
-    let params = json!({"mid": view.mid, "action": "deliver", "conv": helper.conv, "follow_hours": FOLLOW_HOURS, "tell_conv": false});
-    if let Err(e) = decide(state, params).await {
+    if let Err(e) = deliver_to(state, view, &helper.conv).await {
         q::decide(&state.pool, &view.mid, None, None, None, now_ms()).await?;
         if e.code == code::NO_MESSAGE {
             close_item(state, item.id, "sorted elsewhere", None).await?;
@@ -911,6 +914,53 @@ async fn send_card(state: &AppState, item: &ItemRow, view: &LaposteView, to: i64
         return close_item(state, item.id, &summary, Some(&result)).await;
     }
     items::view(state, items_q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?).await
+}
+
+const OUTCOME_WAIT: Duration = Duration::from_secs(5);
+const OUTCOME_POLL: Duration = Duration::from_millis(50);
+
+enum Outcome {
+    Delivered,
+    Expired,
+}
+
+async fn track(state: &AppState, mid: &str) -> Result<wire::Track, RpcError> {
+    let rpc = state.laposte.main().ok_or_else(|| RpcError { code: code::CLOSED, message: "Nier is not sorting La Poste messages right now".into() })?;
+    Ok(rpc.call_as::<wire::Shown>("show", json!({"ref": mid})).await?.track)
+}
+
+/// La Poste answers `popup.decide` before it delivers: the verdict (delivered, expired, refused) is in the message's track a moment later.
+async fn outcome(state: &AppState, mid: &str) -> Result<Outcome, RpcError> {
+    let deadline = tokio::time::Instant::now() + OUTCOME_WAIT;
+    loop {
+        let t = track(state, mid).await?;
+        match (t.final_.as_deref(), t.stage.as_str()) {
+            (Some("expired"), _) => return Ok(Outcome::Expired),
+            (Some(f @ ("refused" | "kept")), _) => return Err(RpcError { code: code::BAD_TRANSITION, message: format!("La Poste did not deliver it: {f}") }),
+            (_, "delivered" | "processed") => return Ok(Outcome::Delivered),
+            _ if tokio::time::Instant::now() >= deadline => return Ok(Outcome::Delivered),
+            _ => tokio::time::sleep(OUTCOME_POLL).await,
+        }
+    }
+}
+
+/// Delivers the message into `conv`; a message that expired (before or while being sorted) is delivered anyway by `laposte deliver --conv`.
+async fn deliver_to(state: &AppState, view: &LaposteView, conv: &str) -> Result<(), RpcError> {
+    let expired = if track(state, &view.mid).await?.final_.as_deref() == Some("expired") {
+        true
+    } else {
+        decide(state, json!({"mid": view.mid, "action": "deliver", "conv": conv, "follow_hours": FOLLOW_HOURS, "tell_conv": false})).await?;
+        matches!(outcome(state, &view.mid).await?, Outcome::Expired)
+    };
+    if !expired {
+        return Ok(());
+    }
+    let rpc = cli(state).await.map_err(|e| RpcError { code: code::CLOSED, message: e.to_string() })?;
+    rpc.call_as::<wire::Delivered>("deliver", json!({"ref": view.mid, "conv": conv, "here": false, "env": {}})).await?;
+    match outcome(state, &view.mid).await? {
+        Outcome::Delivered => Ok(()),
+        Outcome::Expired => Err(RpcError { code: code::BAD_TRANSITION, message: "La Poste still reports it expired".into() }),
+    }
 }
 
 async fn later(state: &AppState, item: &ItemRow, view: &LaposteView) -> ServiceResult<ItemView> {
@@ -1021,7 +1071,7 @@ mod tests {
 
     #[test]
     fn the_stored_view_keeps_the_delivery_but_never_shows_it() {
-        let v = LaposteView { mid: "m".into(), short: "LP-1".into(), stage: "topic".into(), from: None, header: Some("h".into()), kind: None, body: "b".into(), summary: None, attachments: vec![], transfer: false, useful_until: None, suggested: None, advice: None, replies: vec![], full: Some("full block".into()) };
+        let v = LaposteView { mid: "m".into(), short: "LP-1".into(), stage: "topic".into(), from: None, header: Some("h".into()), kind: None, body: "b".into(), summary: None, attachments: vec![], transfer: false, useful_until: None, suggested: None, advice: None, replies: vec![], full: Some("full block".into()), expired: false };
         let back = parse_view(&stored(&v)).unwrap();
         assert_eq!(back, v);
         assert!(!serde_json::to_string(&back).unwrap().contains("full block"));
