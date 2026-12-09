@@ -98,8 +98,8 @@ export function isUltrathink(text: string): boolean {
   return /\bultrathink\b/i.test(text);
 }
 
-export function slotIndexFromCode(code: string | undefined, shift: boolean): number | null {
-  const m = /^Digit(\d)$/.exec(code ?? "");
+export function slotIndexFromCode(code: string | undefined, shift: boolean, key?: string): number | null {
+  const m = /^(?:Digit|Numpad)(\d)$/.exec(code ?? "") ?? (code ? null : /^(\d)$/.exec(key ?? ""));
   if (!m) return null;
   const d = Number(m[1]);
   return (d === 0 ? 10 : d) - 1 + (shift ? 10 : 0);
@@ -107,7 +107,7 @@ export function slotIndexFromCode(code: string | undefined, shift: boolean): num
 
 export function globalKeyAction(e: KeyLike, ctx: KeyContext): GlobalAction | null {
   if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-    const at = slotIndexFromCode(e.code, !!e.shiftKey);
+    const at = slotIndexFromCode(e.code, !!e.shiftKey, e.key);
     if (at !== null) return ctx.modalOpen || !ctx.chatView ? null : { type: "placeSlot", index: at };
     const k = e.key.toLowerCase();
     if (k === "k") return ctx.inComposer ? { type: "killLine" } : { type: "switcher" };
@@ -125,7 +125,7 @@ export function globalKeyAction(e: KeyLike, ctx: KeyContext): GlobalAction | nul
     if (e.code === "KeyP" && !e.shiftKey && ctx.chatView) return { type: "meta" };
     if (e.code === "KeyC" && !e.shiftKey && !ctx.modalOpen) return { type: "chat" };
     if (e.code === "KeyT" && !e.shiftKey && !ctx.modalOpen) return { type: "tasks" };
-    const at = slotIndexFromCode(e.code, !!e.shiftKey);
+    const at = slotIndexFromCode(e.code, !!e.shiftKey, e.key);
     return at === null ? null : { type: "slot", index: at };
   }
   if (ctx.modalOpen || ctx.typing) return null;

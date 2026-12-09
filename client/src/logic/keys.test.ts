@@ -32,6 +32,13 @@ describe("slot keys", () => {
     expect(globalKeyAction({ key: "3", code: "Digit3" }, idle)).toBeNull();
     expect(globalKeyAction({ key: "!", code: "Digit1", shiftKey: true }, idle)).toBeNull();
     expect(globalKeyAction({ key: "3", code: "Digit3", altKey: true }, idle)).toEqual({ type: "slot", index: 2 });
+    for (const key of ["2", "é", "@", "\u00e9", "Dead", "\u2122"])
+      expect(globalKeyAction({ key, code: "Digit2", altKey: true }, idle)).toEqual({ type: "slot", index: 1 });
+    for (const key of ["2", "É", "@", "Dead"])
+      expect(globalKeyAction({ key, code: "Digit2", altKey: true, shiftKey: true }, idle)).toEqual({ type: "slot", index: 11 });
+    expect(globalKeyAction({ key: "5", code: "Numpad5", altKey: true }, idle)).toEqual({ type: "slot", index: 4 });
+    expect(globalKeyAction({ key: "2", code: "", altKey: true }, idle)).toEqual({ type: "slot", index: 1 });
+    expect(globalKeyAction({ key: "é", code: "KeyE", altKey: true }, idle)).toBeNull();
   });
 });
 
