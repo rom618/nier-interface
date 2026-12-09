@@ -14,6 +14,7 @@ import {
   openTriage,
   promptCursor,
   promptFreeConfirm,
+  promptTypeOther,
   promptLeaveField,
   promptPick,
   promptGo,
@@ -96,6 +97,7 @@ export function promptKey(e: KeyboardEvent): boolean {
   }
   if (field) {
     if (k === "ArrowUp") return take(() => promptLeaveField(true));
+    if (k === "ArrowDown" && !target?.classList.contains("pcom")) return take(() => promptLeaveField(false, true));
     if (k === "Enter") return take(() => (target?.classList.contains("pcom") ? promptGo(1) : promptFreeConfirm()));
     return false;
   }
@@ -103,6 +105,7 @@ export function promptKey(e: KeyboardEvent): boolean {
   if (/^[1-9]$/.test(k) && Number(k) <= choicesOf(item).length) return take(() => promptPick(Number(k) - 1));
   if (k === "Enter") return take(promptConfirm);
   if (k === " ") return take(() => promptSelect(cursorOf(form, item)));
+  if (k.length === 1 && cursorOf(form, item) < choicesOf(item).length && (item.form || item.kind === "question")) return take(() => promptTypeOther(k));
   return false;
 }
 

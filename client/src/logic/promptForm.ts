@@ -134,6 +134,19 @@ export function wantsFree(item: Item, form: FormState): boolean {
   return a?.sel !== undefined && !!cs[a.sel]?.free;
 }
 
+export function showsFree(item: Item, form: FormState): boolean {
+  return wantsFree(item, form) || !!choicesOf(item)[cursorOf(form, item)]?.free;
+}
+
+export function typeOther(form: FormState, items: Item[], ch: string): FormState {
+  const item = items[form.idx];
+  if (!item || !(item.form || item.kind === "question")) return form;
+  const other = choicesOf(item).findIndex((c) => c.free);
+  if (other < 0) return form;
+  const picked = isPicked(item, form, other) ? form : select(form, items, other);
+  return setFree(setCursor(picked, item, other), item.id, (form.answers[item.id]?.free ?? "") + ch);
+}
+
 export interface FormSend {
   parent: number;
   ids: number[];
@@ -159,6 +172,14 @@ export function formSends(items: Item[], form: FormState): FormSend[] {
 export function setFree(form: FormState, itemId: number, text: string): FormState {
   const prev = form.answers[itemId] ?? {};
   return { ...form, answers: { ...form.answers, [itemId]: { ...prev, free: text } } };
+}
+
+export function typeFree(form: FormState, items: Item[], itemId: number, text: string): FormState {
+  const next = setFree(form, itemId, text);
+  const item = items[form.idx];
+  if (!item || item.id !== itemId || !text.trim()) return next;
+  const other = choicesOf(item).findIndex((c) => c.free);
+  return other < 0 || isPicked(item, next, other) ? next : select(next, items, other);
 }
 
 export function moveCursor(form: FormState, items: Item[], dir: 1 | -1): FormState {

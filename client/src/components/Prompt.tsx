@@ -15,7 +15,7 @@ import {
   isPicked,
   readyAnswers,
   takesComment,
-  wantsFree,
+  showsFree,
 } from "../logic/promptForm";
 import {
   promptChat,
@@ -46,6 +46,18 @@ const TABN: Record<string, string> = {
   proposal: "Proposal",
 };
 
+const DROP_AT = 6;
+const WORDS = 4;
+
+function tabLabelsOf(items: Item[]): string[] {
+  const names = items.map((t) => (t.form ? t.form.header : TABN[t.kind]));
+  return items.map((t, i) => {
+    if (!t.form || new Set(names).size === names.length) return names[i];
+    const w = t.form.question.trim().split(/\s+/);
+    return `${w.slice(0, WORDS).join(" ")}${w.length > WORDS ? "\u2026" : ""}`;
+  });
+}
+
 export function usePrompt(): { items: Item[]; form: FormState; topic: number | null } {
   const topic = useStore(currentTopicId);
   const all = useStore((s) => s.items);
@@ -62,6 +74,7 @@ export function Prompt() {
   const itemNote = useStore((s) => s.itemNote);
   const inputRef = useRef<HTMLInputElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
   const n = items.length;
   const idx = Math.min(form.idx, n);
 
@@ -69,10 +82,16 @@ export function Prompt() {
     promptClamp();
   }, [n]);
 
-  const wantsInput = idx < n && wantsFree(items[idx], form);
+  const wantsInput = idx < n && showsFree(items[idx], form);
   useEffect(() => {
     if (wantsInput) inputRef.current?.focus();
   }, [wantsInput, idx, form.msg]);
+
+  useEffect(() => {
+    const box = tabsRef.current;
+    const on = box?.querySelector<HTMLElement>(".ptab.on");
+    if (box && on) box.scrollLeft = Math.max(0, on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2);
+  }, [idx, n]);
 
   useEffect(() => {
     const a = document.activeElement;
@@ -84,6 +103,8 @@ export function Prompt() {
   const cnt = ready.length + formSends(items, form).length;
   const item = idx < n ? items[idx] : null;
   const preview = previewOf(item, form);
+  const tabLabels = tabLabelsOf(items);
+  const tabNums = new Set(items.map((t) => (t.form ? t.form.header : TABN[t.kind]))).size < n;
 
   return (
     <div
@@ -97,23 +118,50 @@ export function Prompt() {
       }}
     >
       <div className="prh">
-        <div className="ptabs" role="tablist">
-          {items.map((t, i) => (
-            <button key={t.id} className={`ptab${i === idx ? " on" : ""}`} role="tab" aria-selected={i === idx} onClick={() => promptTab(i)}>
-              {t.form ? t.form.header : TABN[t.kind]}
-              {isAnswered(t, form) && (
-                <>
-                  {" "}
-                  <span className="okc">{"\u2713"}</span>
-                </>
-              )}
-            </button>
-          ))}
-          <button className={`ptab${idx === n ? " on" : ""}`} role="tab" aria-selected={idx === n} onClick={() => promptTab(n)}>
-            Review
-          </button>
-        </div>
+        {n > DROP_AT ? (
+          <div className="ptabs pdropw">
+            <span className="ptab on pdrop" aria-hidden="true">
+              {idx < n ? `${idx + 1}/${n} ${tabLabels[idx]}` : "Review"} {"\u25BE"}
+            </span>
+            <select
+              className="pdsel"
+              aria-label="Question"
+              value={idx}
+              onChange={(e) => {
+                promptTab(Number(e.target.value));
+                e.target.blur();
+              }}
+            >
+              {items.map((t, i) => (
+                <option key={t.id} value={i}>
+                  {`${i + 1}. ${tabLabels[i]}${isAnswered(t, form) ? " \u2713" : ""}`}
+                </option>
+              ))}
+              <option value={n}>Review</option>
+            </select>
+          </div>
+        ) : (
+          <div className="ptabs" role="tablist" ref={tabsRef}>
+            {items.map((t, i) => (
+              <button key={t.id} className={`ptab${i === idx ? " on" : ""}`} role="tab" aria-selected={i === idx} title={t.form?.question ?? t.text} onClick={() => promptTab(i)}>
+                {tabNums ? `${i + 1} ` : ""}
+                {tabLabels[i]}
+                {isAnswered(t, form) && (
+                  <>
+                    {" "}
+                    <span className="okc">{"\u2713"}</span>
+                  </>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="prnav2">
+          {n <= DROP_AT && (
+            <button className={`ptab${idx === n ? " on" : ""}`} role="tab" aria-selected={idx === n} onClick={() => promptTab(n)}>
+              Review
+            </button>
+          )}
           {item && <span className="prw">waiting {ageStr(minutesSince(item.created, now))}</span>}
           <Btn small variant="ghost" disabled={idx === 0} onClick={() => promptGo(-1)}>
             Previous
