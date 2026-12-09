@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "../api/types";
-import { answerText, choicesOf, cursorOf, expandForms, firstGap, formSends, go, initialForm, isAnswered, moveCursor, moveReview, readyAnswers, select, sendsAlone, setFree, wantsFree } from "./promptForm";
+import { answerText, choicesOf, cursorOf, expandForms, firstGap, formSends, go, initialForm, isAnswered, moveCursor, moveReview, readyAnswers, select, sendsAlone, setFree, showsFree, typeFree, typeOther, wantsFree } from "./promptForm";
 
 const ask: Item = {
   id: 7,
@@ -90,5 +90,33 @@ describe("AskUserQuestion forms", () => {
     f = moveReview(f, 3, -1);
     expect(f.rcur).toBe(2);
     expect(go(f, 3, -1).rcur).toBe(undefined);
+  });
+});
+
+describe("typing into Other", () => {
+  const q = { question: "Which?", header: "Db", options: [{ label: "A" }, { label: "B" }] };
+  const list = () => expandForms([{ id: 7, kind: "question", questions: [q] } as never]);
+
+  it("typeOther moves to Other, selects it and starts the text", () => {
+    const l = list();
+    const f = typeOther(initialForm(), l, "x");
+    expect(cursorOf(f, l[0])).toBe(2);
+    expect(wantsFree(l[0], f)).toBe(true);
+    expect(f.answers[l[0].id]?.free).toBe("x");
+    expect(isAnswered(l[0], f)).toBe(true);
+  });
+
+  it("cursor on Other shows the field without selecting it", () => {
+    const l = list();
+    expect(showsFree(l[0], initialForm())).toBe(false);
+    const g = moveCursor(moveCursor(initialForm(), l, 1), l, 1);
+    expect(showsFree(l[0], g)).toBe(true);
+    expect(wantsFree(l[0], g)).toBe(false);
+  });
+
+  it("typeFree selects Other once there is text", () => {
+    const l = list();
+    expect(typeFree(initialForm(), l, l[0].id, "  ").answers[l[0].id]?.sel).toBeUndefined();
+    expect(typeFree(initialForm(), l, l[0].id, "hi").answers[l[0].id]?.sel).toBe(2);
   });
 });

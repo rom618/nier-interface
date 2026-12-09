@@ -59,8 +59,9 @@ import {
   select,
   sendsAlone,
   setCursor,
-  setFree,
   wantsFree,
+  typeFree,
+  typeOther,
 } from "../logic/promptForm";
 import { firstFree, moveToFree, normalize, normalizePinned, place, reopenIndex, slotOf, swap, unpin } from "../logic/slots";
 import { type WaitTarget, defaultThread, findThread, nextWait, touchThread, waitTargets, workerTurnUpdate } from "../logic/threads";
@@ -1492,8 +1493,13 @@ export function promptCursor(dir: 1 | -1) {
 }
 
 export function promptFree(itemId: number, text: string) {
-  const t = currentTopicId(getState());
-  if (t !== null) setForm(t, setFree(formOf(t), itemId, text));
+  const c = promptCtx();
+  if (c) setForm(c.t, typeFree(c.form, c.list, itemId, text));
+}
+
+export function promptTypeOther(ch: string) {
+  const c = promptCtx();
+  if (c) setForm(c.t, typeOther(c.form, c.list, ch));
 }
 
 export function promptFreeConfirm() {
@@ -1506,12 +1512,13 @@ export function promptFreeConfirm() {
   advanceForm(c.t, c.list, c.form);
 }
 
-export function promptLeaveField(up: boolean) {
+export function promptLeaveField(up: boolean, down = false) {
   const c = promptCtx();
   document.getElementById("prompt")?.focus();
-  if (!c?.item || !up) return;
+  if (!c?.item || !(up || down)) return;
   const other = choicesOf(c.item).findIndex((x) => x.free);
-  if (other > 0) setForm(c.t, setCursor(c.form, c.item, other - 1));
+  if (up && other > 0) setForm(c.t, setCursor(c.form, c.item, other - 1));
+  if (down && other >= 0) setForm(c.t, moveCursor(c.form, c.list, 1));
 }
 
 export function promptReviewMove(dir: 1 | -1) {
