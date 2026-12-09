@@ -45,8 +45,8 @@ fn status_source() -> String {
     "status".into()
 }
 
-pub fn estimate_meta(engine: &str, model: &str, effort: &str, ctx_used: i64) -> WorkerMeta {
-    let ctx_size = crate::engine::context_window(engine, model);
+pub fn estimate_meta(engine: &str, model: &str, effort: &str, ctx_used: i64, ctx_window: Option<i64>) -> WorkerMeta {
+    let ctx_size = ctx_window.unwrap_or_else(|| crate::engine::context_window(engine, model));
     WorkerMeta {
         model_id: model.to_string(),
         model_name: model.to_string(),
@@ -71,9 +71,9 @@ pub struct WorkerSnapshot {
 }
 
 pub async fn meta_of(state: &AppState, running: &crate::services::workers::Running) -> WorkerMeta {
-    let (known, last_model, ctx) = {
+    let (known, last_model, ctx, ctx_window) = {
         let s = running.status.lock().unwrap();
-        (s.meta.clone(), s.last_model.clone(), s.context_tokens)
+        (s.meta.clone(), s.last_model.clone(), s.context_tokens, s.ctx_window)
     };
     if let Some(m) = known {
         return m;
@@ -88,7 +88,7 @@ pub async fn meta_of(state: &AppState, running: &crate::services::workers::Runni
         Some(id) => id,
         None => model,
     };
-    let mut meta = estimate_meta(&running.engine, &model, &effort, ctx);
+    let mut meta = estimate_meta(&running.engine, &model, &effort, ctx, ctx_window);
     let guards = crate::services::warming::guards_ok(state, crate::db::now_ms());
     let mut s = running.status.lock().unwrap();
     crate::services::warming::apply_estimate_cache(&s, &mut meta, guards);

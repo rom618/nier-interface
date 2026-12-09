@@ -113,6 +113,8 @@ pub enum EngineEventKind {
     Usage { model: String, input: i64, cache_write: i64, cache_read: i64, output: i64, message_id: String },
     Compacted,
     TurnEnd,
+    Notice { text: String },
+    ContextWindow { tokens: i64 },
     Skills { list: Vec<(String, String)> },
     Unknown { kind: String },
     Unreadable { message: String },

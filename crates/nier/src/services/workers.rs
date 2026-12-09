@@ -61,6 +61,7 @@ pub struct Status {
     pub session_saved: bool,
     pub session_id: Option<String>,
     pub context_tokens: i64,
+    pub ctx_window: Option<i64>,
     pub last_warm: i64,
     pub warm_ok_at: i64,
     pub warm_failed: bool,
@@ -111,6 +112,7 @@ impl Running {
                 session_saved,
                 session_id: None,
                 context_tokens: 0,
+                ctx_window: None,
                 last_warm: 0,
                 warm_ok_at: 0,
                 warm_failed: false,
@@ -560,6 +562,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
             s.context_tokens = input + cache_write + cache_read;
             s.turn.tokens += output;
         }
+        EngineEventKind::ContextWindow { tokens } => s.ctx_window = Some(*tokens),
         _ => {}
     }
     Observed { internal, working_changed: (s.working != before).then_some(s.working), tasks_changed, shells_changed, drift }
@@ -568,10 +571,14 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
 async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     let now = now_ms();
     let observed = observe(running, &event.kind, now);
-    let estimate = matches!(event.kind, EngineEventKind::Usage { .. }) && {
-        let mut s = running.status.lock().unwrap();
-        s.last_usage = s.last_usage.max(event.ts.unwrap_or(now));
-        s.meta.is_none()
+    let estimate = match event.kind {
+        EngineEventKind::Usage { .. } => {
+            let mut s = running.status.lock().unwrap();
+            s.last_usage = s.last_usage.max(event.ts.unwrap_or(now));
+            s.meta.is_none()
+        }
+        EngineEventKind::ContextWindow { .. } => running.status.lock().unwrap().meta.is_none(),
+        _ => false,
     };
     let thread_id = running.thread_id;
     let uuid = event.uuid.clone();
@@ -584,7 +591,8 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
             bugs::report(state, BugKind::TranscriptUnreadable, None, message).await;
             None
         }
-        EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd => None,
+        EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } => None,
+        EngineEventKind::Notice { text } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::Compacted => Some(Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "compact", "text": "Conversation compacted"}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::HarnessText { text } => Some(Append { thread_id, kind: "harness", role: "system", body: json!({"text": text}), internal: true, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
@@ -1124,7 +1132,7 @@ pub async fn refresh_cache_view(state: &AppState, running: &Running, guards: boo
                 changed.then_some(Some(meta))
             }
             None => {
-                let mut probe = crate::services::live::estimate_meta(&running.engine, "", "", 0);
+                let mut probe = crate::services::live::estimate_meta(&running.engine, "", "", 0, None);
                 crate::services::warming::apply_estimate_cache(&s, &mut probe, guards);
                 (s.estimate_cache != (probe.cache_until, probe.warm_until)).then_some(None)
             }

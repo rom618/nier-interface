@@ -479,6 +479,26 @@ async fn the_estimate_uses_the_window_claude_code_gives_the_model() {
     assert_eq!((meta.model_id.as_str(), meta.ctx_size, meta.ctx_pct), ("claude-opus-4-6[1m]", 1_000_000, 30.0));
 }
 
+#[tokio::test]
+async fn a_context_window_from_the_engine_replaces_the_table_and_a_notice_is_a_visible_event() {
+    let env = common::env().await;
+    let mut rx = env.state.bus.subscribe();
+    let (_, thread) = warm_topic(&env).await;
+    env.engine.push("nier-1", EngineEventKind::Notice { text: "Codex: usage limit".into() });
+    env.engine.push("nier-1", EngineEventKind::Usage { model: "gpt-6-astra".into(), input: 1000, cache_write: 0, cache_read: 0, output: 5, message_id: "m-c".into() });
+    env.engine.push("nier-1", EngineEventKind::ContextWindow { tokens: 272_000 });
+    let meta = loop {
+        let m = meta_of_model(&mut rx, thread, "gpt-6").await;
+        if m.ctx_size == 272_000 {
+            break m;
+        }
+    };
+    assert_eq!((meta.ctx_used, meta.ctx_pct), (1000, 0.0));
+    let (_, events) = env.call("GET", &format!("/api/threads/{thread}/events"), None).await;
+    let notice = events.as_array().unwrap().iter().find(|e| e["kind"] == "notice" && e["body"]["text"] == "Codex: usage limit").expect("notice event");
+    assert_eq!(notice["role"], "system");
+}
+
 async fn allowed_always(env: &common::Env, thread: i64, command: &str) {
     let worker_id: i64 = sqlx::query_scalar("SELECT id FROM workers WHERE thread_id = ? ORDER BY id DESC LIMIT 1").bind(thread).fetch_one(&env.state.pool).await.unwrap();
     let state = env.state.clone();
