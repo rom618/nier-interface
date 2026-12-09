@@ -14,42 +14,57 @@ import { LaposteCards } from "./LaposteCards";
 import { Btn } from "./Primitives";
 import { IconArrowDown } from "./Icon";
 
+export function ActivitySlot({ activity, now }: { activity: Activity | null; now: number }) {
+  return <div className="actslot">{activity?.running && <ActivityBlock activity={activity} now={now} />}</div>;
+}
+
 export function ActivityBlock({ activity, now }: { activity: Activity; now: number }) {
   const detail = useStore((s) => s.detail);
   const [exp, setExp] = useState<Record<string, boolean>>({});
+  const [list, setList] = useState(false);
   const elapsed = (now - activity.started) / 1000;
   const shown = visibleTools(activity.tools, detail);
   const hidden = activity.tools.length - shown.length;
+  const cur = [...activity.tools].reverse().find((t) => t.running) ?? activity.tools[activity.tools.length - 1];
+  const open = list || detail;
   return (
     <div className="act" id="act">
-      <div className="ah">
-        <i className="spin" />
-        <span className="av">{activity.verb}...</span>
-        <span className="am">
-          {fmt(elapsed)}
-          {activity.tokens > 0 && `, ${tok(activity.tokens)} tokens`}
-        </span>
-        <Btn small variant="ghost" data-act="interrupt" title="Esc" onClick={() => interrupt()}>
-          Interrupt
-        </Btn>
-      </div>
-      <ul className="tcl">
-        {hidden > 0 && <li className="tmore">{hidden} earlier step{hidden === 1 ? "" : "s"}</li>}
-        {shown.map((t) => {
-          const open = detail || exp[t.id];
-          return (
-            <li key={t.id} className={open ? "open" : ""}>
-              <button className="trl" onClick={() => setExp((e) => ({ ...e, [t.id]: !e[t.id] }))}>
-                <span className="tg">{t.running ? <i className="spin" /> : <span className="okc">{"\u2713"}</span>}</span>
-                <span className="tnm">{t.name}</span>
-                <span className="targ">{t.arg}</span>
-                <span className="tres">{t.background ? "in background" : t.res}</span>
-              </button>
-              {open && t.out.length > 0 && <pre className="tout">{t.out.join("\n")}</pre>}
-            </li>
-          );
-        })}
-      </ul>
+      <i className="spin" />
+      <span className="av">{activity.verb}...</span>
+      <span className="am">
+        {fmt(elapsed)}
+        {activity.tokens > 0 && `, ${tok(activity.tokens)} tokens`}
+      </span>
+      {cur ? (
+        <button className="acur" id="actCur" title={`${cur.name} ${cur.arg}`} aria-expanded={open} onClick={() => setList((v) => !v)}>
+          <span className="tnm">{cur.name}</span>
+          <span className="targ">{cur.arg}</span>
+        </button>
+      ) : (
+        <span className="acur" />
+      )}
+      <Btn small variant="ghost" data-act="interrupt" title="Esc" onClick={() => interrupt()}>
+        Interrupt
+      </Btn>
+      {open && (
+        <ul className="tcl">
+          {hidden > 0 && <li className="tmore">{hidden} earlier step{hidden === 1 ? "" : "s"}</li>}
+          {shown.map((t) => {
+            const o = detail || exp[t.id];
+            return (
+              <li key={t.id} className={o ? "open" : ""}>
+                <button className="trl" onClick={() => setExp((e) => ({ ...e, [t.id]: !e[t.id] }))}>
+                  <span className="tg">{t.running ? <i className="spin" /> : <span className="okc">{"\u2713"}</span>}</span>
+                  <span className="tnm">{t.name}</span>
+                  <span className="targ">{t.arg}</span>
+                  <span className="tres">{t.background ? "in background" : t.res}</span>
+                </button>
+                {o && t.out.length > 0 && <pre className="tout">{t.out.join("\n")}</pre>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
@@ -116,7 +131,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
       <div className={`inner${detail ? " detail" : ""}`} id="inner">
         <History thread={thread} />
         <Blocks blocks={blocks} detail={detail} waiting={waiting} threadId={thread} />
-        {activity?.running && <ActivityBlock activity={activity} now={now} />}
+        <ActivitySlot activity={activity} now={now} />
         <HeldList thread={thread} />
         <RouteCards topic={topicId} />
         <LaposteCards topic={topicId} />

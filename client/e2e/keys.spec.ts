@@ -289,7 +289,7 @@ test.describe("keyboard", () => {
     await post(page, "/dev/start-turn", {});
     await page.keyboard.press("Alt+3");
     await expect(page.locator("#act .av")).toBeVisible();
-    await expect(page.locator(".tcl li").first()).toBeVisible();
+    await expect(page.locator("#actCur")).toBeVisible();
     await page.keyboard.press("Control+o");
     await expect(page.locator("#detailTag")).toBeVisible();
     await page.keyboard.press("Control+o");
