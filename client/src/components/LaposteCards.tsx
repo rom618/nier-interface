@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import * as api from "../api/client";
 import type { Item, LapostePerson, LaposteType, LaposteView } from "../api/types";
-import { adviceLine, answer, cardTitle, laposteItems, sizeLabel, statusLine, topicNameFor } from "../logic/laposte";
+import { adviceLine, answer, cardTitle, laposteItems, laterChoices, sizeLabel, statusLine, topicNameFor } from "../logic/laposte";
 import { isChatTopic } from "../logic/topics";
 import { answerLaposte, dismissLaposte, setModal, startLapostePick, toast } from "../store/actions";
 import { useCurrent } from "../store/selectors";
 import { useStore } from "../store/store";
 import { Btn, LinkBtn, Modal } from "./Primitives";
 
-type Box = null | "reply" | "new";
+type Box = null | "reply" | "new" | "refuse" | "later";
 
 function Card({ item, view }: { item: Item; view: LaposteView }) {
   const [busy, setBusy] = useState(false);
@@ -73,17 +73,48 @@ function Card({ item, view }: { item: Item; view: LaposteView }) {
       )}
       {box && (
         <div className="lpbox">
-          {box === "reply" ? (
+          {box === "later" ? (
+            <div className="rcacts" role="group" aria-label="Come back">
+              {laterChoices(new Date()).map((c) => (
+                <Btn key={c.label} small data-act="lp-later-at" loading={busy} onClick={() => void run(answer.later(c.until, c.label))}>
+                  {c.label}
+                </Btn>
+              ))}
+              <LinkBtn onClick={() => setBox(null)}>Cancel</LinkBtn>
+            </div>
+          ) : box === "refuse" ? (
+            <input
+              className="rcedit lpname"
+              aria-label="Reason for refusing"
+              placeholder="Reason the sender sees (optional)"
+              value={text}
+              autoFocus
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || busy) return;
+                e.preventDefault();
+                void run(answer.refuse(text));
+              }}
+            />
+          ) : box === "reply" ? (
             <textarea className="rcedit" aria-label="Reply" placeholder="Your reply to the sender" value={text} autoFocus onChange={(e) => setText(e.target.value)} />
           ) : (
             <input className="rcedit lpname" aria-label="New topic name" value={text} autoFocus onChange={(e) => setText(e.target.value)} />
           )}
+          {box !== "later" && (
           <div className="rcacts">
+            {box === "refuse" ? (
+              <Btn variant="primary" small data-act="lp-refuse-send" loading={busy} onClick={() => void run(answer.refuse(text))}>
+                Refuse
+              </Btn>
+            ) : (
             <Btn variant="primary" small data-act={box === "reply" ? "lp-reply-send" : "lp-new-send"} disabled={!text.trim()} loading={busy} onClick={() => void run(box === "reply" ? answer.reply(text) : answer.newTopic(text))}>
               {box === "reply" ? "Send reply" : "Create and send"}
             </Btn>
+            )}
             <LinkBtn onClick={() => setBox(null)}>Cancel</LinkBtn>
           </div>
+          )}
         </div>
       )}
       {!box && (
@@ -109,8 +140,13 @@ function Card({ item, view }: { item: Item; view: LaposteView }) {
             </LinkBtn>
           )}
           {triage && (
-            <LinkBtn data-act="lp-later" disabled={busy} title="It comes back in 1 hour" onClick={() => void run(answer.later())}>
+            <LinkBtn data-act="lp-later" disabled={busy} title="Pick when it comes back" onClick={() => open("later")}>
               Later
+            </LinkBtn>
+          )}
+          {triage && !view.transfer && (
+            <LinkBtn data-act="lp-refuse" disabled={busy} title="The sender sees your reason" onClick={() => open("refuse")}>
+              Refuse…
             </LinkBtn>
           )}
           {!triage && (

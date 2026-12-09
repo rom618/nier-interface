@@ -53,6 +53,7 @@ test.describe("La Poste", () => {
     await expect(page.locator("#crumb .area").first()).toHaveText("Chat");
     await expect(page.locator(`[data-laposte="${id}"]`)).toBeInViewport();
     await page.locator(`[data-laposte="${id}"] [data-act="lp-later"]`).click();
+    await page.locator(`[data-laposte="${id}"] [data-act="lp-later-at"]`).first().click();
     await expect(page.locator("#chatBtn .dot")).toHaveCount(0);
   });
 
@@ -69,7 +70,9 @@ test.describe("La Poste", () => {
     await expect(card.locator(".lpreply")).toHaveText("You replied: yes, at noon");
     await expect(card).toHaveCount(1);
     await card.locator('[data-act="lp-later"]').click();
-    await expect(page.locator("#toastT")).toHaveText("Back in 1 h");
+    await expect(card.locator('[data-act="lp-later-at"]')).toHaveText(["in 1 h", "in 4 h", "tomorrow 9:00"]);
+    await card.locator('[data-act="lp-later-at"]').nth(1).click();
+    await expect(page.locator("#toastT")).toHaveText("Back in 4 h");
     await expect(page.locator("#lpcards")).toHaveCount(0);
 
     await post(page, "/dev/laposte-card", { from: "Yohan", body: "printers on floor 2 are down" });
@@ -85,6 +88,24 @@ test.describe("La Poste", () => {
     await expect(page.locator(".modal")).toContainText("Send this La Poste message to which topic?");
     await page.locator('.swopen[data-open="rabbit"]').click();
     await expect(page.locator("#toastT")).toHaveText("Sent to rabbit");
+  });
+
+  test("UC-laposte-9: Refuse… asks for a reason on one line, Enter refuses with it, empty sends the default", async ({ page }) => {
+    await start(page);
+    await chat(page);
+    await post(page, "/dev/laposte-card", { from: "Yohan", body: "buy a pony" });
+    const card = page.locator("#lpcards .lpcard");
+    await card.locator('[data-act="lp-refuse"]').click();
+    const reason = card.locator('input[aria-label="Reason for refusing"]');
+    await reason.fill("not my job");
+    await reason.press("Enter");
+    await expect(page.locator("#lpcards")).toHaveCount(0);
+    await post(page, "/dev/laposte-card", { from: "Yohan", body: "another" });
+    await card.locator('[data-act="lp-refuse"]').click();
+    await card.locator('[data-act="lp-refuse-send"]').click();
+    await expect(page.locator("#lpcards")).toHaveCount(0);
+    const log = (await (await page.request.get("/dev/laposte-log")).json()) as { refused: { reason: string }[] };
+    expect(log.refused.map((r) => r.reason)).toEqual(["not my job", "refusé"]);
   });
 
   test("UC-laposte-8: Haiku's suggestion names the topic and thread; Send there and Enter on the card deliver into that thread", async ({ page }) => {

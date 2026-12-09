@@ -99,6 +99,8 @@ pub struct ItemAnswer {
     pub thread_id: Option<i64>,
     #[serde(default)]
     pub text: Option<String>,
+    #[serde(default)]
+    pub until: Option<i64>,
 }
 
 pub fn short_of(text: &str) -> String {

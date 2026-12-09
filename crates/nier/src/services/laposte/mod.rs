@@ -27,6 +27,8 @@ pub const KIND: &str = "later";
 pub const LANE_SOON: &str = "soon";
 pub const FOLLOW_HOURS: u32 = 168;
 pub const LATER_SECS: i64 = 3600;
+const LATER_MAX_SECS: i64 = 30 * 86400;
+const DEFAULT_REFUSAL: &str = "refusé";
 pub const HARNESS: &str = "claude-code";
 const NOTIFY_WAIT: Duration = Duration::from_secs(10);
 const REBIND_MAX: Duration = Duration::from_secs(60);
@@ -868,7 +870,8 @@ pub async fn answer(state: &AppState, item: ItemRow, a: &ItemAnswer) -> ServiceR
             let topic = topics::create(state, name, TopicKind::Task, None).await?.topic;
             send_card(state, &item, &view, topic.id, None, true).await
         }
-        ("triage", Some("later")) => later(state, &item, &view).await,
+        ("triage", Some("later")) => later(state, &item, &view, a.until, a.text.as_deref()).await,
+        ("triage", Some("refuse")) => refuse(state, &item, &view, a.text.as_deref()).await,
         (_, Some("reply")) => reply(state, &item, view, a.text.as_deref()).await,
         ("topic", Some("agent")) => {
             let full = view.full.clone().unwrap_or_else(|| view.body.clone());
@@ -876,7 +879,7 @@ pub async fn answer(state: &AppState, item: ItemRow, a: &ItemAnswer) -> ServiceR
             items::view(state, items_q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?).await
         }
         ("topic", Some("dismiss")) => dismiss(state, item).await,
-        ("triage", _) => Err(ServiceError::BadRequest("choice must be send, new, later or reply".into())),
+        ("triage", _) => Err(ServiceError::BadRequest("choice must be send, new, later, refuse or reply".into())),
         _ => Err(ServiceError::BadRequest("choice must be agent, reply or dismiss".into())),
     }
 }
@@ -963,14 +966,50 @@ async fn deliver_to(state: &AppState, view: &LaposteView, conv: &str) -> Result<
     }
 }
 
-async fn later(state: &AppState, item: &ItemRow, view: &LaposteView) -> ServiceResult<ItemView> {
-    let until = now_ms() / 1000 + LATER_SECS;
+async fn later(state: &AppState, item: &ItemRow, view: &LaposteView, until: Option<i64>, label: Option<&str>) -> ServiceResult<ItemView> {
+    let now = now_ms() / 1000;
+    let (until, line) = match until {
+        None => (now + LATER_SECS, "back in 1 h".to_string()),
+        Some(u) if u > now && u <= now + LATER_MAX_SECS => {
+            let label = label.map(str::trim).filter(|l| !l.is_empty()).ok_or_else(|| ServiceError::BadRequest("Later needs a label".into()))?;
+            (u, format!("back {label}"))
+        }
+        Some(_) => return Err(ServiceError::BadRequest("Later must be in the future, within 30 days".into())),
+    };
     q::decide(&state.pool, &view.mid, Some("later"), None, None, now_ms()).await?;
     if let Err(e) = decide(state, json!({"mid": view.mid, "action": "later", "later_until": until})).await {
         q::decide(&state.pool, &view.mid, None, None, None, now_ms()).await?;
         return Err(unavailable(e));
     }
-    close_item(state, item.id, "back in 1 h", None).await
+    close_item(state, item.id, &line, None).await
+}
+
+/// La Poste sends `reason` to the sender; the track must then end "refused".
+async fn refuse(state: &AppState, item: &ItemRow, view: &LaposteView, reason: Option<&str>) -> ServiceResult<ItemView> {
+    let reason = reason.map(str::trim).filter(|r| !r.is_empty()).unwrap_or(DEFAULT_REFUSAL);
+    let sent = async {
+        decide(state, json!({"mid": view.mid, "action": "refuse", "reason": reason})).await?;
+        refusal_outcome(state, &view.short).await
+    };
+    if let Err(e) = sent.await {
+        if e.code == code::NO_MESSAGE {
+            close_item(state, item.id, "sorted elsewhere", None).await?;
+        }
+        return Err(unavailable(e));
+    }
+    close_item(state, item.id, &format!("refused: {reason}"), None).await
+}
+
+async fn refusal_outcome(state: &AppState, short: &str) -> Result<(), RpcError> {
+    let deadline = tokio::time::Instant::now() + OUTCOME_WAIT;
+    loop {
+        match track(state, short).await?.final_.as_deref() {
+            Some("refused") => return Ok(()),
+            Some(f) => return Err(RpcError { code: code::BAD_TRANSITION, message: format!("La Poste did not refuse it: {f}") }),
+            None if tokio::time::Instant::now() >= deadline => return Ok(()),
+            None => tokio::time::sleep(OUTCOME_POLL).await,
+        }
+    }
 }
 
 const REPLIED: &str = "replied";
