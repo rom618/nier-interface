@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "../api/types";
-import { answerText, choicesOf, expandForms, formSends, initialForm, isAnswered, readyAnswers, select, setFree, wantsFree } from "./promptForm";
+import { answerText, choicesOf, cursorOf, expandForms, firstGap, formSends, go, initialForm, isAnswered, moveCursor, moveReview, readyAnswers, select, sendsAlone, setFree, wantsFree } from "./promptForm";
 
 const ask: Item = {
   id: 7,
@@ -52,5 +52,43 @@ describe("AskUserQuestion forms", () => {
     f = select({ ...f, idx: 1 }, list, 1);
     expect(formSends(list, f)).toEqual([{ parent: 7, ids: [list[0].id, list[1].id], answers: { "Pick a color?": "Blue", "Fruits?": "Pear" } }]);
     expect(readyAnswers(list, f)).toEqual([]);
+  });
+
+  it("the cursor starts on option 1 and stops on Chat about this last, on single-select only", () => {
+    const list = expandForms([ask]);
+    expect(cursorOf(initialForm(), list[0])).toBe(0);
+    let f = moveCursor(initialForm(), list, -1);
+    expect(cursorOf(f, list[0])).toBe(3);
+    f = moveCursor(f, list, 1);
+    expect(cursorOf(f, list[0])).toBe(0);
+    const g = moveCursor({ ...initialForm(), idx: 1 }, list, -1);
+    expect(cursorOf(g, list[1])).toBe(3);
+  });
+
+  it("only a form of one single-select question sends without the review", () => {
+    const [one] = expandForms([{ ...ask, questions: [ask.questions![0]] }]);
+    const [multi] = expandForms([{ ...ask, questions: [ask.questions![1]] }]);
+    expect(sendsAlone(one)).toBe(true);
+    expect(sendsAlone(multi)).toBe(false);
+    expect(expandForms([ask]).some(sendsAlone)).toBe(false);
+    expect(sendsAlone(plain)).toBe(false);
+  });
+
+  it("the first gap is the unanswered question of a started form, else nothing when something can go", () => {
+    const list = expandForms([ask, plain]);
+    expect(firstGap(list, initialForm())).toBe(0);
+    let f = select(initialForm(), list, 0);
+    expect(firstGap(list, f)).toBe(1);
+    f = select({ ...initialForm(), idx: 2 }, list, 0);
+    expect(firstGap(list, f)).toBe(null);
+  });
+
+  it("the review cursor wraps over the rows and resets when leaving the review", () => {
+    let f = { ...initialForm(), idx: 3 };
+    f = moveReview(f, 3, 1);
+    expect(f.rcur).toBe(0);
+    f = moveReview(f, 3, -1);
+    expect(f.rcur).toBe(2);
+    expect(go(f, 3, -1).rcur).toBe(undefined);
   });
 });
