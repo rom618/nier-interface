@@ -378,7 +378,7 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
     match notice {
         crate::services::topic_ops::Notice::None => {}
         crate::services::topic_ops::Notice::AutoOff => notice_once(state, thread.id, crate::services::topic_ops::AUTO_OFF_NOTICE).await?,
-        crate::services::topic_ops::Notice::Unchecked => notice_once(state, thread.id, &crate::services::topic_ops::unchecked_notice(&thread.engine)).await?,
+        crate::services::topic_ops::Notice::Unchecked => notice_once(state, thread.id, &crate::services::topic_ops::unchecked_notice(crate::services::topic_ops::engine_label(&thread.engine))).await?,
     }
     let spec = WorkerSpec {
         name: name.clone(),
@@ -1153,6 +1153,10 @@ pub fn on_turn_end(state: &AppState, running: &Running) {
 }
 
 pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {
+    swap_to(state, running, None).await
+}
+
+pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&str>) -> bool {
     if background_agents_run(state, running).await {
         return false;
     }
@@ -1182,6 +1186,15 @@ pub async fn swap(state: &AppState, running: &Arc<Running>) -> bool {
     };
     if let Err(why) = written {
         bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} kept its worker: no handoff file ({why})", running.thread_id)).await;
+        running.status.lock().unwrap().stopping = false;
+        let _ = q::set_state(&state.pool, running.worker_id, "warm").await;
+        broadcast_state(state, running.thread_id, "warm");
+        return false;
+    }
+    if let Some(engine) = engine
+        && let Err(e) = topics_q::set_thread_engine(&state.pool, running.thread_id, engine, now_ms()).await
+    {
+        bugs::report(state, BugKind::DbWriteFailed, None, &format!("engine write failed during swap of thread {}: {e}", running.thread_id)).await;
         running.status.lock().unwrap().stopping = false;
         let _ = q::set_state(&state.pool, running.worker_id, "warm").await;
         broadcast_state(state, running.thread_id, "warm");

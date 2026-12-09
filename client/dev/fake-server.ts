@@ -1932,8 +1932,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const f = findThread(Number(r[1]));
     const b = await body(req);
     if (!f) return json(res, 404, { error: "no such thread" });
-    f.thread.engine = String(b.engine);
-    return json(res, 200, { engine: b.engine, applies: "next_start", auto: b.engine !== "claude-code" });
+    const to = String(b.engine);
+    if (f.thread.engine === to) return json(res, 200, { engine: to, applies: "next_start", auto: to !== "claude-code" });
+    if (workingThreadId(f.thread.id) || (f.thread.id === WORKING_THREAD && db.turn.running)) return json(res, 409, { error: "the agent is working; change the engine when it is idle" });
+    const label = (e: string) => (e === "claude-code" ? "Claude Code" : e);
+    addEvent(f.thread.id, "marker", { kind: "engine", text: `Engine changed: ${label(f.thread.engine)} \u2192 ${label(to)}, resumed from a summary`, from: f.thread.engine, to, session_id: null }, "system");
+    f.thread.engine = to;
+    return json(res, 200, { engine: to, applies: "next_start", auto: to !== "claude-code" });
   }
   return json(res, 404, { error: "not found" });
 }

@@ -23,6 +23,12 @@ with full information.
   whatever the topic's mode, with one notice "pi runs in Auto: nothing checks its commands, neither
   Nier nor the permission judge."; the topic's mode is never changed by an engine, and
   `POST /api/threads/{id}/mode` answers `effective: "auto"` for it.
+- UC-judge-4 (unit) `POST /api/threads/{id}/engine` on a conversation with a live idle worker
+  restarts it at once from a summary (`applies: "now"`), writes a marker "Engine changed: A -> B,
+  resumed from a summary" and the next message starts the new engine; with no worker it answers
+  `next_start` and still writes the marker. It answers 409 "the agent is working; change the engine
+  when it is idle" while the agent works or waits for an answer, and 409 "the agent did not write its
+  summary; the engine is not changed" when the summary fails; the engine stays unchanged.
 - UC-judge-1 (unit) With `NIER_PERMISSION_JUDGE=external` a worker's `PermissionRequest` hook matches
   only `AskUserQuestion`: the external judge (the company garde-fou) answers every tool permission,
   Nier still shows question forms. Default `nier` keeps the hook on every tool.

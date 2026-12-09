@@ -41,6 +41,8 @@ test.describe("sort, engine and usage", () => {
     await expect(page.locator('[data-engine="pi"]')).toHaveAttribute("aria-checked", "true");
     await page.locator('[data-engine="claude-code"]').click();
     await expect(page.locator("#engineNote")).toBeHidden();
+    await expect(page.locator('.marker[data-kind="engine"]').last()).toContainText("Engine changed: pi \u2192 Claude Code");
+    await expect(page.locator('[data-act="resume-full"]')).toHaveCount(0);
     const topics = await (await page.request.get("/api/topics")).json();
     expect(topics.find((t: { name: string }) => t.name === "kiosk").threads[0].engine).toBe("claude-code");
   });

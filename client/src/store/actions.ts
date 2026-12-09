@@ -1751,3 +1751,12 @@ export async function triRun() {
   if (item) void runScript(item);
   set((st) => ({ triage: st.triage ? advance(st.triage) : null }));
 }
+
+export async function changeEngine(topicId: number, threadId: number, engine: string) {
+  try {
+    const r = await api.setEngine(threadId, engine);
+    set((s) => ({ topics: s.topics.map((t) => (t.id === topicId ? { ...t, threads: t.threads.map((x) => (x.id === threadId ? { ...x, engine: r.engine } : x)) } : t)) }));
+  } catch (e) {
+    toast(`Not changed: ${fail(e)}`);
+  }
+}

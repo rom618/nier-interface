@@ -98,7 +98,7 @@ pub async fn mode(State(state): State<AppState>, Path(id): Path<i64>, Json(body)
     Ok(Json(json!({"mode": mode, "effective": effective})))
 }
 
-#[utoipa::path(post, path = "/api/threads/{id}/engine", params(("id" = i64, Path)), request_body = EngineIn, responses((status = 200, body = EngineOut, description = "applies is now, after_turn or next_start; auto is true when this engine runs without any check of its commands"), (status = 400, description = "unknown engine"), (status = 404)))]
+#[utoipa::path(post, path = "/api/threads/{id}/engine", params(("id" = i64, Path)), request_body = EngineIn, responses((status = 200, body = EngineOut, description = "applies is now (live worker restarted from a summary) or next_start; a marker of kind engine is added to the conversation; auto is true when this engine runs without any check of its commands"), (status = 400, description = "unknown engine"), (status = 404), (status = 409, description = "the thread is done, the agent is working or waits for an answer, or it did not write its summary; the engine is not changed")))]
 pub async fn engine(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<EngineIn>) -> ServiceResult<Json<EngineOut>> {
     Ok(Json(topic_ops::set_engine(&state, id, &body.engine).await?))
 }

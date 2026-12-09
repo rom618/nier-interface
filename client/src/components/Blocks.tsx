@@ -58,12 +58,12 @@ function ShellOut({ output }: { output: ShellOutputBody }) {
   );
 }
 
-function SwapMarker({ block, thread }: { block: Extract<Block, { type: "marker" }>; thread: number | null }) {
+function SwapMarker({ block, thread, engine }: { block: Extract<Block, { type: "marker" }>; thread: number | null; engine: string | undefined }) {
   const caps = useCaps();
   return (
     <div className="marker" data-kind="swap">
       <span>{swapLine(block.ts)}</span>
-      {thread !== null && canResume(caps, block.sessionId) && (
+      {thread !== null && canResume(caps, block.sessionId, block.engine, engine) && (
         <LinkBtn data-act="resume-full" onClick={() => void resumeFullContext(thread)}>
           {resumeLabel(block.tokens)}
         </LinkBtn>
@@ -158,6 +158,7 @@ export const Blocks = memo(function Blocks({
   }
   const menus = threadId !== undefined;
   const lastSwap = lastSwapKey(blocks);
+  const threadEngine = useStore((s) => (s.current === null ? undefined : findThread(s.topics, s.current)?.thread.engine));
   const splitAt = (event: number | null) => (event !== null && topic !== null && threadId !== undefined ? { topic, thread: threadId, event } : null);
   const topic = useStore((s) => (s.current === null ? null : (findThread(s.topics, s.current)?.topic.id ?? null)));
   const folder = useStore((s) => (s.current === null ? null : (findThread(s.topics, s.current)?.topic.folder ?? null)));
@@ -272,7 +273,7 @@ export const Blocks = memo(function Blocks({
               </div>
             );
           case "marker":
-            if (b.kind === "swap") return <SwapMarker key={b.key} block={b} thread={threadId !== undefined && b.key === lastSwap ? threadId : null} />;
+            if (b.kind === "swap") return <SwapMarker key={b.key} block={b} thread={threadId !== undefined && b.key === lastSwap ? threadId : null} engine={threadEngine} />;
             return (
               <div className="marker" data-kind={b.kind} key={b.key}>
                 <span>{b.text}</span>

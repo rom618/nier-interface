@@ -46,11 +46,15 @@ export function resumeLabel(tokens: number | null): string {
   return tokens === null ? "Resume full context" : `Resume full context (~${tok(tokens)} tokens)`;
 }
 
-export function canResume(caps: Caps, sessionId: string | null): boolean {
-  return caps.has("resume") && !!sessionId;
+export function canResume(caps: Caps, sessionId: string | null, markerEngine: string | null | undefined, threadEngine: string | undefined): boolean {
+  return caps.has("resume") && !!sessionId && (markerEngine == null || markerEngine === threadEngine);
 }
 
 export function lastSwapKey(blocks: { type: string; key: string; kind?: string }[]): string | null {
-  for (let i = blocks.length - 1; i >= 0; i--) if (blocks[i].type === "marker" && blocks[i].kind === "swap") return blocks[i].key;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (blocks[i].type !== "marker") continue;
+    if (blocks[i].kind === "engine") return null;
+    if (blocks[i].kind === "swap") return blocks[i].key;
+  }
   return null;
 }

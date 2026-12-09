@@ -144,21 +144,48 @@ pub struct EngineOut {
     pub auto: bool,
 }
 
+pub fn engine_label(name: &str) -> &'static str {
+    match name {
+        "claude-code" => "Claude Code",
+        "pi" => "pi",
+        "codex" => "Codex",
+        _ => "unknown engine",
+    }
+}
+
 pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> ServiceResult<EngineOut> {
     if !ENGINES.contains(&engine) {
         return Err(ServiceError::BadRequest(format!("engine must be one of {}", ENGINES.join(", "))));
     }
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    if thread.state == "done" {
+        return Err(ServiceError::Conflict("thread is done".into()));
+    }
     let auto = !state.engine.has(engine, "permission_modes");
     if thread.engine == engine {
         return Ok(EngineOut { engine: engine.to_string(), applies: "next_start".into(), auto });
     }
-    q::set_thread_engine(&state.pool, thread_id, engine, now_ms()).await?;
-    let applies = match workers::restart_resume(state, thread_id).await? {
-        workers::Restart::NoWorker => "next_start",
-        workers::Restart::Now => "now",
-        workers::Restart::AfterTurn => "after_turn",
+    let mut session = None;
+    let applies = match state.workers.get(thread_id) {
+        Some(running) => {
+            let working = state.lanes.busy(thread_id) || workers::busy(state, &running).await || crate::db::pending::count_open_for_thread(&state.pool, thread_id).await? > 0;
+            if working {
+                return Err(ServiceError::Conflict("the agent is working; change the engine when it is idle".into()));
+            }
+            session = running.status.lock().unwrap().session_id.clone();
+            if !workers::swap_to(state, &running, Some(engine)).await {
+                return Err(ServiceError::Conflict("the agent did not write its summary; the engine is not changed".into()));
+            }
+            "now"
+        }
+        None => {
+            q::set_thread_engine(&state.pool, thread_id, engine, now_ms()).await?;
+            "next_start"
+        }
     };
+    let text = format!("Engine changed: {} \u{2192} {}, resumed from a summary", engine_label(&thread.engine), engine_label(engine));
+    let body = serde_json::json!({"kind": "engine", "text": text, "from": thread.engine, "to": engine, "session_id": session});
+    crate::services::conversation::append(state, crate::services::conversation::Append { thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await?;
     Ok(EngineOut { engine: engine.to_string(), applies: applies.into(), auto })
 }
 

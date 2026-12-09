@@ -42,9 +42,13 @@ describe("swap marker", () => {
   it("offers resume only on the latest swap, with a session and an engine that resumes", () => {
     const blocks = groupEvents([raw(1, { kind: "swap", text: "", session_id: "a" }), raw(2, { kind: "compact", text: "Compacted" }), raw(3, { kind: "swap", text: "", session_id: null })], 0);
     expect(lastSwapKey(blocks)).toBe("e3");
-    expect(canResume(capsOf(engines, "claude-code"), "a")).toBe(true);
-    expect(canResume(capsOf(engines, "claude-code"), null)).toBe(false);
-    expect(canResume(capsOf(engines, "pi"), "a")).toBe(false);
+    expect(canResume(capsOf(engines, "claude-code"), "a", null, "claude-code")).toBe(true);
+    expect(canResume(capsOf(engines, "claude-code"), null, null, "claude-code")).toBe(false);
+    expect(canResume(capsOf(engines, "pi"), "a", null, "pi")).toBe(false);
+    expect(canResume(capsOf(engines, "claude-code"), "a", "pi", "claude-code")).toBe(false);
+    expect(canResume(capsOf(engines, "claude-code"), "a", "claude-code", "claude-code")).toBe(true);
+    const after = groupEvents([raw(1, { kind: "swap", text: "", session_id: "a" }), raw(2, { kind: "engine", text: "Engine changed", from: "claude-code", to: "pi" })], 0);
+    expect(lastSwapKey(after)).toBeNull();
     const compact = groupEvents([raw(4, { kind: "compact", text: "x", session_id: "s" })], 0).find((b) => b.type === "marker");
     expect(compact).toMatchObject({ sessionId: null, tokens: null });
   });

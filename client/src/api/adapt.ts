@@ -124,7 +124,7 @@ export function adaptEvent(raw: RawEvent): ConversationEvent | null {
     case "notice":
       return { ...base, kind: "system", role: "system", body: { text: str(b.text) } };
     case "marker": {
-      const swap = b.kind === "swap" ? { session_id: typeof b.session_id === "string" ? b.session_id : null, context_tokens: typeof b.context_tokens === "number" ? b.context_tokens : null } : {};
+      const swap = b.kind === "swap" ? { session_id: typeof b.session_id === "string" ? b.session_id : null, context_tokens: typeof b.context_tokens === "number" ? b.context_tokens : null, engine: typeof b.engine === "string" ? b.engine : null } : {};
       return { ...base, kind: "marker", role: "system", body: { kind: str(b.kind), text: str(b.text), ...swap } };
     }
     case "results":

@@ -1838,7 +1838,7 @@ paths:
         required: true
       responses:
         '200':
-          description: applies is now, after_turn or next_start; auto is true when this engine runs without any check of its commands
+          description: applies is now (live worker restarted from a summary) or next_start; a marker of kind engine is added to the conversation; auto is true when this engine runs without any check of its commands
           content:
             application/json:
               schema:
@@ -1846,6 +1846,8 @@ paths:
         '400':
           description: unknown engine
         '404': {}
+        '409':
+          description: the thread is done, the agent is working or waits for an answer, or it did not write its summary; the engine is not changed
   /api/threads/{id}/events:
     get:
       tags:
