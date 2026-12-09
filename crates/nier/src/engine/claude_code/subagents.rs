@@ -17,6 +17,10 @@ pub struct SubAgentInfo {
     pub started: i64,
     pub ended: Option<i64>,
     pub tokens: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
     pub background: bool,
     pub now: String,
 }
@@ -91,6 +95,10 @@ fn describe_active(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, i64)> 
         started: 0,
         ended: None,
         tokens: 0,
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
         background: meta.get("requestNonInteractive").and_then(Value::as_bool).unwrap_or(false),
         now: String::new(),
     };
@@ -115,7 +123,11 @@ fn describe_active(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, i64)> 
                     last_active = last_ts;
                 }
                 EngineEventKind::Usage { model, input, cache_write, cache_read, output, .. } => {
-                    info.tokens += input + cache_write + cache_read + output;
+                    info.tokens = input + cache_write + cache_read;
+                    info.input_tokens += input;
+                    info.output_tokens += output;
+                    info.cache_read_tokens += cache_read;
+                    info.cache_write_tokens += cache_write;
                     if info.model.is_empty() {
                         info.model = model;
                     }
@@ -226,6 +238,7 @@ mod tests {
             json!({"type": "user", "uuid": "u1", "timestamp": "2026-11-30T10:00:00.000Z", "message": {"content": "find the bug"}}),
             json!({"type": "assistant", "uuid": "a1", "timestamp": "2026-11-30T10:00:05.000Z", "message": {"id": "m1", "model": "haiku", "content": [{"type": "text", "text": "looking"}, {"type": "tool_use", "id": "t1", "name": "Grep", "input": {"pattern": "bug"}}], "usage": {"input_tokens": 10, "cache_read_input_tokens": 100, "output_tokens": 5}}}),
             json!({"type": "user", "uuid": "u2", "timestamp": "2026-11-30T10:00:08.000Z", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "a.rs:1\nb.rs:2"}]}}),
+            json!({"type": "assistant", "uuid": "a2", "timestamp": "2026-11-30T10:00:08.000Z", "message": {"id": "m2", "model": "haiku", "content": [], "usage": {"input_tokens": 2, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 120, "output_tokens": 7}}}),
         ];
         std::fs::write(sub.join("agent-abc123.jsonl"), lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n") + "\n").unwrap();
         std::fs::write(sub.join("agent-abc123.meta.json"), json!({"agentType": "Explore", "description": "Find the bug", "model": "haiku", "finished": false}).to_string()).unwrap();
@@ -239,7 +252,7 @@ mod tests {
         let info = describe("abc123", &sub.join("agent-abc123.jsonl")).unwrap();
         assert_eq!((info.kind.as_str(), info.desc.as_str(), info.model.as_str(), info.state.as_str()), ("Explore", "Find the bug", "haiku", "running"));
         assert_eq!(info.prompt, "find the bug");
-        assert_eq!(info.tokens, 115);
+        assert_eq!((info.tokens, info.input_tokens, info.output_tokens, info.cache_read_tokens, info.cache_write_tokens), (152, 12, 12, 220, 30));
         assert_eq!(info.now, "Grep bug");
         assert!(info.started > 0 && info.ended.is_none());
         std::fs::write(sub.join("agent-abc123.meta.json"), json!({"agentType": "Explore", "finished": true}).to_string()).unwrap();

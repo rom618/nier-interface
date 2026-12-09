@@ -24,7 +24,11 @@ async fn subagents_are_listed_and_browsable_read_only() {
     assert_eq!(list[0]["type"], "Explore");
     assert_eq!(list[0]["kind"], "agent");
     assert_eq!(list[0]["state"], "running");
-    assert_eq!(list[0]["tokens"], 3);
+    assert_eq!(list[0]["tokens"], 1);
+    assert_eq!(list[0]["output_tokens"], 2);
+    assert_eq!(list[0]["input_tokens"], 1);
+    assert_eq!(list[0]["cache_read_tokens"], 0);
+    assert_eq!(list[0]["cache_write_tokens"], 0);
     assert_eq!(list[0]["now"], "Bash ls");
     let (s, steps) = env.call("GET", &format!("/api/subagents/{t}-zz9/transcript"), None).await;
     assert_eq!(s, 200);

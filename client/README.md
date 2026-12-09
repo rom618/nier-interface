@@ -98,6 +98,7 @@ The look follows mockup a8 (kept outside this repo): tokens in
   non-clickable rows (command, running or done, elapsed). No line above the box repeats them. `/btw <question>` calls `POST /api/threads/{id}/btw` and shows
   `SideAnswer` (spinner, answer or error; Esc, Space or Enter close, c copies); nothing enters the
   conversation. Fake server: `/dev/shell`, `/dev/btw {ms}`.
+- Sub-agent tokens: the number on a row and in the open view is `tokens`, the context size at the agent's last request; its `title` (`agentTokensTitle`) lists context, output, cache read, cache write and new input totals.
 - Model, effort, context (WP10): `MetaChip` in the composer meta line shows `opus medium 34%` from
   `store.meta` (`GET /api/workers` `meta` and the `worker_meta` stream message; before the first status
   it falls back to the topic's `model_effective` and `effort_effective`); the percentage turns `--attn` at
