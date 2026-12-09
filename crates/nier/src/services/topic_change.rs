@@ -25,6 +25,7 @@ pub enum Change {
     MergeInto(i64),
     MoveThread { thread_id: i64, to_topic: i64 },
     RenameThread { thread_id: i64, title: String },
+    ArchiveThread { thread_id: i64, archived: bool },
 }
 
 impl Change {
@@ -38,6 +39,8 @@ impl Change {
             Change::MergeInto(_) => "merge_into",
             Change::MoveThread { .. } => "move_thread",
             Change::RenameThread { .. } => "rename_thread",
+            Change::ArchiveThread { archived: true, .. } => "archive_thread",
+            Change::ArchiveThread { archived: false, .. } => "unarchive_thread",
         }
     }
 }
@@ -284,6 +287,7 @@ pub async fn apply(state: &AppState, topic_id: i64, change: Change, actor: &str,
         Change::Rename(name) => rename(state, &topic, &change, &name, actor, proposal_id, dry_run).await,
         Change::Kind(kind) => set_kind(state, &topic, &change, &kind, actor, proposal_id, dry_run).await,
         Change::RenameThread { thread_id, title } => rename_thread(state, &topic, &change, thread_id, &title, actor, proposal_id, dry_run).await,
+        Change::ArchiveThread { thread_id, archived } => archive_thread(state, &topic, &change, thread_id, archived, actor, proposal_id, dry_run).await,
         Change::Archive => archive(state, &topic, &change, true, actor, proposal_id, dry_run).await,
         Change::Unarchive => archive(state, &topic, &change, false, actor, proposal_id, dry_run).await,
         Change::ThreadOf { area, thread_name } => thread_of(state, &topic, &change, area, thread_name.as_deref(), actor, proposal_id, dry_run).await,
@@ -436,6 +440,39 @@ async fn rename_thread(state: &AppState, topic: &TopicRow, change: &Change, thre
     let before = Before { threads: snap, thread_title: Some(thread.title.clone()), ..base_before(topic) };
     let after = After { summary: summary.clone(), touched: vec![topic.id], name: Some(new.clone()), kind: None };
     let id = record(state, topic, change, Some(&new), &before, &after, actor, proposal_id).await?;
+    Ok(out(topic, change, false, Some(id), true, summary, plan))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn archive_thread(state: &AppState, topic: &TopicRow, change: &Change, thread_id: i64, archived: bool, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
+    let thread = tq::get_thread(&state.pool, thread_id).await?.filter(|t| t.topic_id == topic.id).ok_or(ServiceError::NotFound)?;
+    if thread.archived == archived {
+        let word = if archived { "archived" } else { "not archived" };
+        return Ok(out(topic, change, dry_run, None, false, format!("the thread {} is already {word}", thread.title), vec![]));
+    }
+    if archived && busy(state, thread.id) {
+        return Err(ServiceError::Conflict(format!("the thread {} has a running session; try again when it is idle", thread.title)));
+    }
+    let summary = format!("thread {} {}", thread.title, if archived { "archived" } else { "unarchived" });
+    let plan = if archived {
+        vec![format!("archive the thread {} of {}: hidden from the thread list, kept under archived threads", thread.title, topic.name), "stop its idle worker".to_string()]
+    } else {
+        vec![format!("bring the thread {} of {} back to the thread list", thread.title, topic.name)]
+    };
+    if dry_run {
+        return Ok(out(topic, change, true, None, true, summary, plan));
+    }
+    if archived {
+        workers::retire_thread(state, thread.id).await;
+        if state.workers.get(thread.id).is_some() {
+            return Err(ServiceError::Conflict("the worker of that thread could not be stopped".into()));
+        }
+    }
+    tq::set_thread_archived(&state.pool, thread.id, archived).await?;
+    let snap = sq::thread_snaps(&state.pool, topic.id).await?.into_iter().filter(|t| t.id == thread.id).collect::<Vec<_>>();
+    let before = Before { threads: snap, ..base_before(topic) };
+    let after = After { summary: summary.clone(), touched: vec![topic.id], name: Some(thread.title.clone()), kind: None };
+    let id = record(state, topic, change, Some(&thread.title), &before, &after, actor, proposal_id).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
 
@@ -684,6 +721,26 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
                 tq::set_thread_title(&state.pool, thread.id, old).await?;
             }
         }
+        "archive_thread" | "unarchive_thread" => {
+            let archived = row.action == "archive_thread";
+            let Some(snap) = before.threads.first() else {
+                return Err(ServiceError::Internal("thread archive record has no thread".into()));
+            };
+            let thread = tq::get_thread(&state.pool, snap.id).await?.ok_or(ServiceError::NotFound)?;
+            if thread.archived != archived {
+                return Err(ServiceError::Conflict(format!("the thread {} was {} since; undo refused", thread.title, if archived { "unarchived" } else { "archived again" })));
+            }
+            if !archived && busy(state, thread.id) {
+                return Err(ServiceError::Conflict(format!("the thread {} has a running session; try again when it is idle", thread.title)));
+            }
+            changes.push(format!("{} the thread {}", if archived { "unarchive" } else { "archive" }, thread.title));
+            if !dry_run {
+                if !archived {
+                    workers::retire_thread(state, thread.id).await;
+                }
+                tq::set_thread_archived(&state.pool, thread.id, !archived).await?;
+            }
+        }
         other => return Err(ServiceError::Internal(format!("unknown applied action {other}"))),
     }
     if !dry_run {
@@ -791,6 +848,8 @@ mod tests {
         assert_eq!(Change::MergeInto(1).action(), "merge_into");
         assert_eq!(Change::ThreadOf { area: 1, thread_name: None }.action(), "thread_of");
         assert_eq!(Change::RenameThread { thread_id: 1, title: "x".into() }.action(), "rename_thread");
+        assert_eq!(Change::ArchiveThread { thread_id: 1, archived: true }.action(), "archive_thread");
+        assert_eq!(Change::ArchiveThread { thread_id: 1, archived: false }.action(), "unarchive_thread");
     }
 
     fn areas(root: &Path, name: &str) -> topic_files::Areas {

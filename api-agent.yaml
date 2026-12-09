@@ -441,6 +441,31 @@ routes:
     workflows: []
   errors:
     '401': no key, or a wrong key
+- id: threads.archive
+  method: POST
+  path: /api/agent/threads/{id}/archive
+  does: 'archive one thread: it leaves the topic''s thread list for its archived threads, its idle worker stops, nothing is deleted; refused while the thread has a running session; recorded for undo'
+  when: a thread of an area has had no activity for weeks and no open item
+  params:
+    id: row id
+  body:
+    dry_run: default true; false applies
+  destructive: true
+  answer:
+    id: null
+    dry_run: true
+    changed: true
+    action: archive_thread
+    topic_id: 12
+    summary: thread kitty-themes archived
+    plan:
+    - 'archive the thread kitty-themes of dotfiles: hidden from the thread list, kept under archived threads'
+    - stop its idle worker
+    hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
 - id: threads.events
   method: GET
   path: /api/agent/threads/{id}/events
@@ -516,6 +541,29 @@ routes:
     '401': no key, or a wrong key
     '404': topic, row or file not found
     '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: threads.unarchive
+  method: POST
+  path: /api/agent/threads/{id}/unarchive
+  does: bring an archived thread back to its topic's thread list; recorded for undo
+  when: work starts again in an archived thread
+  params:
+    id: row id
+  body:
+    dry_run: default true; false applies
+  destructive: true
+  answer:
+    id: null
+    dry_run: true
+    changed: true
+    action: unarchive_thread
+    topic_id: 12
+    summary: thread kitty-themes unarchived
+    plan:
+    - bring the thread kitty-themes of dotfiles back to the thread list
+    hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
 - id: todo.import
   method: POST
   path: /api/agent/todo/import
@@ -585,6 +633,8 @@ routes:
       - id: 12
         title: dotfiles
         state: active
+        archived: false
+        last_activity: 1764592000000
   errors:
     '400': bad input
     '401': no key, or a wrong key
@@ -650,6 +700,8 @@ routes:
       - id: 12
         title: dotfiles
         state: active
+        archived: false
+        last_activity: 1764592000000
   errors:
     '400': bad input
     '401': no key, or a wrong key
@@ -676,6 +728,8 @@ routes:
     - id: 12
       title: dotfiles
       state: active
+      archived: false
+      last_activity: 1764592000000
   errors:
     '401': no key, or a wrong key
 - id: topics.merge
@@ -779,6 +833,8 @@ routes:
     - id: 12
       title: dotfiles
       state: active
+      archived: false
+      last_activity: 1764592000000
   errors:
     '401': no key, or a wrong key
     '404': topic, row or file not found

@@ -157,6 +157,25 @@ pub async fn rename_thread(State(state): State<AppState>, WriteKey(key): WriteKe
     .await
 }
 
+#[utoipa::path(post, path = "/api/agent/threads/{id}/archive", tag = "agent", operation_id = "agent_threads_archive", params(("id" = i64, Path)), request_body = DryRunIn, responses((status = 200, body = ChangeOut), (status = 404), (status = 409, description = "the thread has a running session")))]
+pub async fn archive_thread(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<DryRunIn>) -> Result<Json<Value>, AgentError> {
+    thread_archive(&state, &key, "POST /api/agent/threads/{id}/archive", id, true, body.dry_run).await
+}
+
+#[utoipa::path(post, path = "/api/agent/threads/{id}/unarchive", tag = "agent", operation_id = "agent_threads_unarchive", params(("id" = i64, Path)), request_body = DryRunIn, responses((status = 200, body = ChangeOut), (status = 404)))]
+pub async fn unarchive_thread(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<DryRunIn>) -> Result<Json<Value>, AgentError> {
+    thread_archive(&state, &key, "POST /api/agent/threads/{id}/unarchive", id, false, body.dry_run).await
+}
+
+async fn thread_archive(state: &AppState, key: &crate::services::agent_keys::AgentKey, route: &str, id: i64, archived: bool, dry_run: bool) -> Result<Json<Value>, AgentError> {
+    write(state, key, route, dry_run, async {
+        let out: ChangeOut = crate::services::topic_ops::archive_thread(state, id, archived, &actor(key), dry_run).await?;
+        let summary = format!("{} {id}: {}", out.action, out.summary);
+        done(&out, summary, out.id)
+    })
+    .await
+}
+
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InfoIn {

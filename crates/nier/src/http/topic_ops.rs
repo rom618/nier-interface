@@ -60,6 +60,22 @@ pub async fn rename_thread(State(state): State<AppState>, Path(id): Path<i64>, J
 }
 
 #[derive(Deserialize, ToSchema)]
+pub struct ArchiveThreadIn {
+    #[serde(default = "yes")]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/archive", params(("id" = i64, Path)), request_body = ArchiveThreadIn, responses((status = 200, body = ChangeOut, description = "dry_run defaults to true; the thread leaves the thread list for its archived threads; undo through POST /api/sort/applied/{id}/undo"), (status = 404), (status = 409, description = "the thread has a running session")))]
+pub async fn archive_thread(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<ArchiveThreadIn>) -> ServiceResult<Json<ChangeOut>> {
+    Ok(Json(topic_ops::archive_thread(&state, id, true, "rom", body.dry_run).await?))
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/unarchive", params(("id" = i64, Path)), request_body = ArchiveThreadIn, responses((status = 200, body = ChangeOut, description = "dry_run defaults to true; the thread goes back to the thread list"), (status = 404)))]
+pub async fn unarchive_thread(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<ArchiveThreadIn>) -> ServiceResult<Json<ChangeOut>> {
+    Ok(Json(topic_ops::archive_thread(&state, id, false, "rom", body.dry_run).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
 pub struct SplitIn {
     pub parts: Vec<SplitPart>,
     #[serde(default = "yes")]

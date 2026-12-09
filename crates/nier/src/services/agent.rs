@@ -24,6 +24,8 @@ pub struct AgentThread {
     pub id: i64,
     pub title: String,
     pub state: String,
+    pub archived: bool,
+    pub last_activity: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -121,7 +123,7 @@ fn agent_topic(v: TopicView, with_detail: bool) -> AgentTopic {
         goal: t.goal,
         doc_page: t.doc_page,
         notes: if with_detail { t.notes.map(|n| clip_notes(&n)) } else { None },
-        threads: v.threads.into_iter().map(|th| AgentThread { id: th.thread.id, title: th.thread.title, state: th.thread.state }).collect(),
+        threads: v.threads.into_iter().map(|th| AgentThread { id: th.thread.id, title: th.thread.title, state: th.thread.state, archived: th.thread.archived, last_activity: th.last_activity }).collect(),
         last_line: if with_detail { v.last_line.map(|l| l.chars().take(300).collect()) } else { None },
         moved_to: v.moved_to,
     }

@@ -282,6 +282,9 @@ export const moveThread = (thread: number, topic_id: number, dry_run: boolean) =
 export const renameThread = (thread: number, title: string, dry_run: boolean) =>
   request<ChangeOut>("POST", `/api/threads/${thread}/rename`, { title, dry_run });
 
+export const archiveThread = (thread: number, archived: boolean, dry_run: boolean) =>
+  request<ChangeOut>("POST", `/api/threads/${thread}/${archived ? "archive" : "unarchive"}`, { dry_run });
+
 export const undoItem = (id: number) => request<Item>("POST", `/api/items/${id}/undo`);
 
 export const sendTopicItems = (topic: number) => request<{ sent: number }>("POST", `/api/topics/${topic}/items/send`);

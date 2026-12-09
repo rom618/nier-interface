@@ -17,6 +17,13 @@ As rom, I want accepting a proposal to do it, so that a split or a new thread is
   name, and the toast's Undo opens Sort on the Applied tab.
 - UC-rename-thread-2 (e2e, cargo) A title another thread of the topic already has, an empty one or
   one with a slash is refused; the sheet stays open with the error.
+- UC-thread-archive-1 (e2e, cargo) More > Archive thread (`POST /api/threads/{id}/archive {dry_run:
+  false}`) hides the thread from the thread list and opens the most recent other thread; the list ends
+  with "Archived threads (N)", which shows them; More > Unarchive thread brings one back. A thread
+  with a running session is refused with a toast. The toast's Undo opens Sort on the Applied tab.
+- UC-thread-order-1 (e2e) The thread list puts the most recently active thread first (last visible
+  message, a thread without one by its creation), moves a thread to the top when a message arrives in
+  it, and scrolls when long; it, the left column and the rail scroll without a visible bar.
 - UC-split-4 (cargo) Split topic... with whole threads: a dry run shows what moves and changes
   nothing; Split moves the threads with their items into the new task topic, recorded as `split` with
   Undo, which brings them back and archives the new topic.

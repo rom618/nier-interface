@@ -147,6 +147,11 @@ The look follows mockup a8 (kept outside this repo): tokens in
   /api/threads/{id}/rename {title, dry_run: false}`, reloads and toasts "Thread renamed to <title>" with
   Undo (Sort, Applied); an error stays in the sheet. Topics have no rename screen: their names change
   through Sort proposals.
+- Thread list: `adaptTopic` orders a topic's threads by `last_activity` (`logic/threads.ts`
+  `byActivity`), `applyEvent` moves a thread up live on a visible message (`touchThread`), so every
+  view lists threads in the same order. The ChatHead picker (`ThreadPicker`) scrolls past 70% of the
+  screen, ends with "Archived threads (N)", and More has "Archive thread" / "Unarchive thread"
+  (`toggleThreadArchive`, `POST /api/threads/{id}/archive|unarchive {dry_run: false}`).
 - Split: ChatHead More "Split topic..." (not for Chat) and the message menu "Split from here..." (`MsgMenu` `split`, the event id of a user block or of an agent block's first event, `eventIdOfKey`) call `startSplit`, which opens `SplitSheet` (name, goal, the range checkbox "From <first line> to the end of <thread>", the other threads as checkboxes; `logic/split.ts` builds one part). Preview runs `POST /api/topics/{id}/split` with `dry_run` true and shows summary and plan; Split repeats it, reloads, opens the new topic's thread and toasts "Split into <name>" with Undo (Sort, Applied). Fake server: a one-part split of whole threads.
 - Chat (WP12): `kind: "chat"` is a normal topic the backend makes when `nier serve` starts (`GET /api/chat` returns
   `{topic_id, thread_id}`, or 404 while it does not exist yet: no toast, `chatThread` just returns, and

@@ -51,6 +51,7 @@ interface FThread {
   state: "active" | "paused" | "done";
   last_line: string;
   depth: number;
+  archived?: boolean;
 }
 
 interface FTopic {
@@ -196,7 +197,7 @@ const topicView = (t: FTopic): TopicView => {
   started: t.started,
   last_activity: t.last_activity,
   last_line: t.threads.length ? t.threads[0].last_line : "",
-  threads: t.threads.map((x): ThreadRow => ({ id: x.id, topic_id: x.topic_id, parent_thread_id: x.parent, title: x.title, state: x.state, depth: x.depth, created: 0 })),
+  threads: t.threads.map((x): ThreadRow => ({ id: x.id, topic_id: x.topic_id, parent_thread_id: x.parent, title: x.title, state: x.state, depth: x.depth, created: 0, archived: !!x.archived, last_activity: lastActivity(x.id) })),
   };
 };
 
@@ -560,6 +561,11 @@ const FILES: Record<number, string[]> = {
   1: ["backup.timer", "backup.service", "README.md", "pending/enable-linger.sh"],
   5: ["src/workers.rs", "src/hook.rs", "src/transcript.rs", "Cargo.toml", "README.md"],
 };
+
+function lastActivity(thread: number): number | null {
+  const ts = (db.events[thread] ?? []).filter((e) => ["user_text", "assistant_text", "button"].includes(e.kind)).map((e) => e.ts);
+  return ts.length ? Math.max(...ts) : null;
+}
 
 function findThread(id: number): { thread: FThread; topic: FTopic } | null {
   for (const t of db.topics) {
@@ -1089,6 +1095,19 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       emit("button", { type: "button", thread_id: t, verb: String(b.verb), text: String(b.text) });
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/threads") {
+      const t = db.topics.find((x) => x.name === String(b.topic))!;
+      const base = db.topics.flatMap((x) => x.threads).reduce((n, x) => Math.max(n, x.id), 0) + 1;
+      const n = Number(b.n);
+      for (let i = 0; i < n; i++) {
+        const th = thread(base + i, t.id, `side thread ${i + 1}`, "active", "");
+        t.threads.push(th);
+        const list = (db.events[th.id] ??= []);
+        list.push({ id: db.eventId++, thread_id: th.id, seq: 1, ts: Date.now() - (n - i) * 86400000, kind: "user_text", role: "user", body: { text: `work ${i + 1}` } });
+      }
+      emit("topics", { type: "topics" });
+      return json(res, 200, { first: base });
+    }
     if (path === "/dev/assistant") {
       addEvent(Number(b.thread_id), "assistant_text", { text: String(b.text) }, "assistant");
       return json(res, 200, { ok: true });
@@ -1392,6 +1411,25 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       thr.title = old;
     });
     return json(res, 200, { id, dry_run: false, changed: true, action: "rename_thread", topic_id: f.topic.id, summary, plan: [summary] });
+  }
+  if ((r = /^\/api\/threads\/(\d+)\/(archive|unarchive)$/.exec(path)) && m === "POST") {
+    const f = findThread(Number(r[1]));
+    if (!f) return json(res, 404, { error: "no thread" });
+    const b = await body(req);
+    const archived = r[2] === "archive";
+    const action = `${r[2]}_thread`;
+    if (!!f.thread.archived === archived) return json(res, 200, { id: null, dry_run: b.dry_run !== false, changed: false, action, topic_id: f.topic.id, summary: `the thread ${f.thread.title} is already ${archived ? "archived" : "not archived"}`, plan: [] });
+    if (archived && db.workers[f.thread.id]?.state === "working") return json(res, 409, { error: `the thread ${f.thread.title} has a running session; try again when it is idle` });
+    const summary = `thread ${f.thread.title} ${archived ? "archived" : "unarchived"}`;
+    if (b.dry_run !== false) return json(res, 200, { id: null, dry_run: true, changed: true, action, topic_id: f.topic.id, summary, plan: [summary] });
+    f.thread.archived = archived;
+    const id = db.applied.reduce((n, a) => Math.max(n, a.id), 0) + 1;
+    db.applied.push({ id, action, actor: "rom", applied: Date.now(), summary, target: f.thread.title, topic: f.topic.name, topic_id: f.topic.id });
+    const thr = f.thread;
+    undoers.set(id, () => {
+      thr.archived = !archived;
+    });
+    return json(res, 200, { id, dry_run: false, changed: true, action, topic_id: f.topic.id, summary, plan: [summary] });
   }
   if ((r = /^\/api\/threads\/(\d+)\/move$/.exec(path)) && m === "POST") {
     const f = findThread(Number(r[1]));

@@ -53,6 +53,7 @@ pub struct ThreadRow {
     pub state: String,
     pub depth: i64,
     pub created: i64,
+    pub archived: bool,
 }
 
 macro_rules! topic_select {
@@ -63,7 +64,7 @@ macro_rules! topic_select {
 
 macro_rules! thread_select {
     ($tail:literal) => {
-        concat!("SELECT id, topic_id, parent_thread_id, title, state, depth, created FROM threads ", $tail)
+        concat!("SELECT id, topic_id, parent_thread_id, title, state, depth, created, archived FROM threads ", $tail)
     };
 }
 
@@ -167,6 +168,15 @@ pub async fn last_visible_activity(pool: &Pool, topic_id: i64) -> Result<Option<
     )
     .bind(topic_id)
     .fetch_one(pool)
+    .await
+}
+
+pub async fn thread_activity(pool: &Pool, topic_id: i64) -> Result<Vec<(i64, i64)>, DbError> {
+    sqlx::query_as(
+        "SELECT e.thread_id, MAX(e.ts) FROM events e JOIN threads t ON t.id = e.thread_id WHERE t.topic_id = ? AND e.internal = 0 AND e.kind IN ('user_text', 'assistant_text', 'button') GROUP BY e.thread_id",
+    )
+    .bind(topic_id)
+    .fetch_all(pool)
     .await
 }
 
@@ -288,6 +298,11 @@ pub async fn move_thread(pool: &Pool, thread_id: i64, to_topic: i64) -> Result<(
     sqlx::query("UPDATE items SET topic_id = ? WHERE thread_id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
     sqlx::query("UPDATE transcripts SET topic_id = ? WHERE thread_id = ?").bind(to_topic).bind(thread_id).execute(&mut *tx).await?;
     tx.commit().await
+}
+
+pub async fn set_thread_archived(pool: &Pool, thread_id: i64, archived: bool) -> Result<(), DbError> {
+    sqlx::query("UPDATE threads SET archived = ? WHERE id = ?").bind(archived).bind(thread_id).execute(pool).await?;
+    Ok(())
 }
 
 pub async fn set_thread_title(pool: &Pool, thread_id: i64, title: &str) -> Result<(), DbError> {

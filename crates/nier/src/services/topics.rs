@@ -30,6 +30,7 @@ pub struct ThreadView {
     #[serde(flatten)]
     pub thread: q::ThreadRow,
     pub live: String,
+    pub last_activity: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -69,11 +70,12 @@ pub const STALE_ITEM_MS: i64 = 3 * 24 * 3600 * 1000;
 pub const BLOCK_ITEMS: i64 = 10;
 pub const BLOCK_NOTES_BYTES: usize = 1500;
 
-pub async fn thread_views(state: &AppState, rows: Vec<q::ThreadRow>) -> ServiceResult<Vec<ThreadView>> {
+pub async fn thread_views(state: &AppState, rows: Vec<q::ThreadRow>, activity: &[(i64, i64)]) -> ServiceResult<Vec<ThreadView>> {
     let mut out = Vec::new();
     for thread in rows {
         let live = crate::services::live::thread_live(state, &thread).await?.to_string();
-        out.push(ThreadView { thread, live });
+        let last_activity = activity.iter().find(|(id, _)| *id == thread.id).map(|(_, ts)| *ts);
+        out.push(ThreadView { thread, live, last_activity });
     }
     Ok(out)
 }
@@ -133,8 +135,9 @@ pub fn needs_you(blocking: i64, stale: i64) -> bool {
 
 pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicView> {
     let last_line = q::last_line(&state.pool, topic.id).await?;
-    let threads = thread_views(state, q::threads_of_topic(&state.pool, topic.id).await?).await?;
-    let last_activity = q::last_visible_activity(&state.pool, topic.id).await?;
+    let activity = q::thread_activity(&state.pool, topic.id).await?;
+    let threads = thread_views(state, q::threads_of_topic(&state.pool, topic.id).await?, &activity).await?;
+    let last_activity = activity.iter().map(|(_, ts)| *ts).max();
     let counts = q::item_counts(&state.pool, topic.id, now_ms() - STALE_ITEM_MS, last_activity).await?;
     let model_effective = topic.model.clone().unwrap_or_else(|| state.config.default_model.clone());
     let effort_effective = topic.effort.clone().or_else(|| Some(state.config.default_effort.clone()).filter(|e| !e.is_empty()));

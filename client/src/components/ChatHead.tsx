@@ -1,6 +1,8 @@
 import { setEngine } from "../api/client";
 import { flat } from "../logic/threads";
-import { openThread, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, toggleTasks } from "../store/actions";
+import { useState } from "react";
+import type { Thread, Topic, WorkerState } from "../api/types";
+import { openThread, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, toggleTasks, toggleThreadArchive } from "../store/actions";
 import { isChatTopic } from "../logic/topics";
 import { useCaps, useCurrent, useCurrentAgents } from "../store/selectors";
 import { openTasks } from "../logic/tasks";
@@ -34,7 +36,6 @@ export function ChatHead() {
   if (!cur) return <div className="chead" />;
   const { thread, topic } = cur;
   const archived = topic.state === "archived";
-  const list = flat(topic);
   const ag = agSel ? agents.find((a) => a.id === agSel) : null;
   const others = items.filter((t) => t.topic_id !== topic.id && !t.closed);
   const bn = others.filter((t) => t.blocking && !picks[t.id]).length;
@@ -81,40 +82,8 @@ export function ChatHead() {
         ) : (
           <>
             <span className="area">{topic.name}</span>
-            {list.length > 1 ? (
-              <MenuWrap
-                menuClass="left"
-                trigger={({ open, toggle }) => (
-                  <button className="tpick" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
-                    {thread.title}
-                    <IconChevDown />
-                  </button>
-                )}
-              >
-                {(close) =>
-                  list.map((x) => (
-                    <button
-                      key={x.thread.id}
-                      data-thread={x.thread.id}
-                      className={x.thread.id === thread.id ? "cur" : ""}
-                      style={{ paddingLeft: 12 + x.depth * 20 }}
-                      onClick={() => {
-                        close();
-                        void openThread(x.thread.id);
-                      }}
-                    >
-                      <span className="mr">
-                        <Ind mark={x.thread.state === "needs-you" ? "needs" : workers[x.thread.id] === "working" ? "working" : "none"} />
-                        <span className="mi">
-                          {x.thread.title}
-                          {workers[x.thread.id] === "working" && <small>working</small>}
-                        </span>
-                      </span>
-                      <IconCheck className="ck" />
-                    </button>
-                  ))
-                }
-              </MenuWrap>
+            {topic.threads.length > 1 ? (
+              <ThreadPicker topic={topic} thread={thread} workers={workers} />
             ) : (
               <>
                 <h1>{thread.title}</h1>
@@ -123,6 +92,11 @@ export function ChatHead() {
             {paused && (
               <span className="ps" id="cPaused">
                 paused
+              </span>
+            )}
+            {thread.archived && (
+              <span className="ps" id="cArchived">
+                archived
               </span>
             )}
           </>
@@ -182,6 +156,16 @@ export function ChatHead() {
                   }}
                 >
                   Rename thread
+                </button>
+                <button
+                  id="archiveThread"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    void toggleThreadArchive();
+                  }}
+                >
+                  {thread.archived ? "Unarchive thread" : "Archive thread"}
                 </button>
                 <button
                   id="moveThread"
@@ -254,5 +238,56 @@ export function ChatHead() {
         )}
       </MenuWrap>
     </div>
+  );
+}
+
+function ThreadPicker({ topic, thread, workers }: { topic: Topic; thread: Thread; workers: Record<number, WorkerState> }) {
+  const [showArchived, setShowArchived] = useState(false);
+  const list = flat(topic);
+  const archived = flat(topic, true);
+  const row = (close: () => void) => (x: { thread: Thread; depth: number }) => (
+    <button
+      key={x.thread.id}
+      data-thread={x.thread.id}
+      className={x.thread.id === thread.id ? "cur" : ""}
+      style={{ paddingLeft: 12 + x.depth * 20 }}
+      onClick={() => {
+        close();
+        void openThread(x.thread.id);
+      }}
+    >
+      <span className="mr">
+        <Ind mark={x.thread.state === "needs-you" ? "needs" : workers[x.thread.id] === "working" ? "working" : "none"} />
+        <span className="mi">
+          {x.thread.title}
+          {workers[x.thread.id] === "working" && <small>working</small>}
+        </span>
+      </span>
+      <IconCheck className="ck" />
+    </button>
+  );
+  return (
+    <MenuWrap
+      menuClass="left tlist noscrollbar"
+      onOpen={() => setShowArchived(thread.archived)}
+      trigger={({ open, toggle }) => (
+        <button className="tpick" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
+          {thread.title}
+          <IconChevDown />
+        </button>
+      )}
+    >
+      {(close) => (
+        <>
+          {list.map(row(close))}
+          {archived.length > 0 && (
+            <button id="archivedThreads" className="tarch" aria-expanded={showArchived} onClick={() => setShowArchived(!showArchived)}>
+              <span className="mi">Archived threads ({archived.length})</span>
+            </button>
+          )}
+          {showArchived && archived.map(row(close))}
+        </>
+      )}
+    </MenuWrap>
   );
 }

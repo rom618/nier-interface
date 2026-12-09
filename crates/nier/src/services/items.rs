@@ -582,7 +582,7 @@ async fn thread_for(state: &AppState, topic_id: i64, rows: &[ItemRow]) -> Servic
         return Ok(t);
     }
     let threads = topics_q::threads_of_topic(&state.pool, topic_id).await?;
-    threads.iter().find(|t| t.state == "active").or(threads.first()).map(|t| t.id).ok_or(ServiceError::NotFound)
+    threads.iter().find(|t| t.state == "active" && !t.archived).or(threads.first()).map(|t| t.id).ok_or(ServiceError::NotFound)
 }
 
 pub async fn deliver_now(state: &AppState, topic_id: i64, rows: Vec<ItemRow>) -> ServiceResult<usize> {

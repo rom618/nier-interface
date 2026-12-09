@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Topic } from "../api/types";
 import { fuzzy } from "../logic/keys";
 import { firstFree, slotOf } from "../logic/slots";
-import { type Group, byWaiting, flat, groupOf, markOf, topicState } from "../logic/threads";
+import { type Group, byWaiting, groupOf, markOf, topicState } from "../logic/threads";
 import { listedTopics, openCount, sortTopics, topicLabel } from "../logic/topics";
 import { cancelPick, chooseMoveTarget, moveTopic, openTopic, pinTopic, placeTopic, setModal, showSort, closeSlot } from "../store/actions";
 import { useStore } from "../store/store";
@@ -20,7 +20,7 @@ const LABELS: Record<Group, string> = {
 
 function score(q: string, t: Topic): number | null {
   const a = fuzzy(q, t.name);
-  const b = fuzzy(q, `${t.name} ${flat(t).map((x) => x.thread.title).join(" ")}`);
+  const b = fuzzy(q, `${t.name} ${t.threads.map((x) => x.title).join(" ")}`);
   if (a === null && b === null) return null;
   return a === null ? b! + 20 : a;
 }
