@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Thread, Topic } from "../api/types";
 import { eventIdOfKey, movableThreads, rangeLabel, splitParts, splitReady } from "./split";
 
-const th = (id: number): Thread => ({ id, topic_id: 1, parent_thread_id: null, title: `t${id}`, base: "active", state: "idle", last_line: "", depth: 0 });
+const th = (id: number): Thread => ({ id, topic_id: 1, parent_thread_id: null, title: `t${id}`, base: "active", state: "idle", last_line: "", depth: 0, archived: false, last_activity: 0 });
 const topic = (kind: Topic["kind"]): Topic => ({ id: 1, name: "big", kind, state: "active", folder: "", engine: "claude-code", perm_mode: "auto", goal: "", doc_page: "", notes: "", open_items: 0, needs_you: false, started: true, last_activity: 0, threads: [th(1), th(2)] });
 
 describe("split sheet", () => {

@@ -20,6 +20,8 @@ export interface ThreadRow {
   state: string;
   depth: number;
   created: Ms;
+  archived?: boolean;
+  last_activity?: Ms | null;
 }
 
 export interface MovedTo {
@@ -63,6 +65,8 @@ export interface Thread {
   state: ThreadState;
   last_line: string;
   depth: number;
+  archived: boolean;
+  last_activity: Ms;
 }
 
 export interface Topic {

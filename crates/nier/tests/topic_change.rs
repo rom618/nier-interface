@@ -427,3 +427,79 @@ async fn a_thread_rename_refuses_a_title_taken_in_the_topic_and_its_undo_refuses
     assert_eq!(undo(&env, first.id.unwrap()).await.0, 200);
     assert_eq!(titles(&topic_row(&env, area.id).await)[0], "dotfiles");
 }
+
+async fn second_thread(env: &common::Env, area: &T, title: &str) -> i64 {
+    nier::services::topics::create(&env.state, title, nier::services::topics::TopicKind::Area, Some(area.id)).await.unwrap();
+    topic_row(env, area.id).await["threads"].as_array().unwrap().iter().find(|t| t["title"] == title).unwrap()["id"].as_i64().unwrap()
+}
+
+fn thread_of(view: &Value, id: i64) -> Value {
+    view["threads"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap().clone()
+}
+
+#[tokio::test]
+async fn the_person_archives_a_thread_dry_run_first_unarchives_and_undoes() {
+    let env = common::env().await;
+    let area = topic(&env, "vertige", "area").await;
+    let old = second_thread(&env, &area, "old").await;
+    let path = format!("/api/threads/{old}/archive");
+    let (s, v) = env.call("POST", &path, Some(json!({}))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["dry_run"].as_bool(), v["changed"].as_bool(), v["action"].as_str()), (Some(true), Some(true), Some("archive_thread")));
+    assert_eq!(thread_of(&topic_row(&env, area.id).await, old)["archived"], false);
+    let (s, v) = env.call("POST", &path, Some(json!({"dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    let applied = v["id"].as_i64().unwrap();
+    let view = topic_row(&env, area.id).await;
+    assert_eq!((thread_of(&view, old)["archived"].as_bool(), thread_of(&view, area.thread)["archived"].as_bool()), (Some(true), Some(false)));
+    let rows = agent_q::list_applied(&env.state.pool, 10).await.unwrap();
+    assert_eq!((rows[0].actor.as_str(), rows[0].action.as_str(), rows[0].target.as_deref()), ("rom", "archive_thread", Some("old")));
+    let (s, v) = env.call("POST", &path, Some(json!({"dry_run": false}))).await;
+    assert_eq!((s.as_u16(), v["changed"].as_bool()), (200, Some(false)));
+    let (s, v) = undo(&env, applied).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(thread_of(&topic_row(&env, area.id).await, old)["archived"], false);
+    apply(&env, area.id, Change::ArchiveThread { thread_id: old, archived: true }).await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{old}/unarchive"), Some(json!({"dry_run": false}))).await;
+    assert_eq!((s.as_u16(), v["action"].as_str()), (200, Some("unarchive_thread")), "{v}");
+    assert_eq!(thread_of(&topic_row(&env, area.id).await, old)["archived"], false);
+    let (s, v) = undo(&env, v["id"].as_i64().unwrap()).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(thread_of(&topic_row(&env, area.id).await, old)["archived"], true);
+    assert_eq!(env.call("POST", "/api/threads/999/archive", Some(json!({"dry_run": false}))).await.0, 404);
+}
+
+#[tokio::test]
+async fn a_thread_with_a_running_session_is_not_archived_and_an_idle_worker_stops_on_archive() {
+    let env = common::env().await;
+    let area = topic(&env, "vertige", "area").await;
+    let thread = second_thread(&env, &area, "live").await;
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    env.state.workers.get(thread).unwrap().status.lock().unwrap().working = true;
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/archive"), Some(json!({"dry_run": false}))).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v.to_string().contains("running session"), "{v}");
+    assert_eq!(thread_of(&topic_row(&env, area.id).await, thread)["archived"], false);
+    env.state.workers.get(thread).unwrap().status.lock().unwrap().working = false;
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/archive"), Some(json!({"dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(env.state.workers.get(thread).is_none());
+    assert_eq!(thread_of(&topic_row(&env, area.id).await, thread)["archived"], true);
+}
+
+#[tokio::test]
+async fn each_thread_carries_its_last_visible_activity_and_the_topic_the_latest() {
+    let env = common::env().await;
+    let area = topic(&env, "vertige", "area").await;
+    let other = second_thread(&env, &area, "other").await;
+    let quiet = second_thread(&env, &area, "quiet").await;
+    say(&env, area.thread, "a", 1_000).await;
+    say(&env, other, "b", 5_000).await;
+    say(&env, area.thread, "c", 3_000).await;
+    let view = topic_row(&env, area.id).await;
+    assert_eq!(thread_of(&view, area.thread)["last_activity"], 3_000);
+    assert_eq!(thread_of(&view, other)["last_activity"], 5_000);
+    assert_eq!(thread_of(&view, quiet)["last_activity"], Value::Null);
+    assert_eq!(view["last_activity"], 5_000);
+}

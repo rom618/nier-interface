@@ -126,6 +126,8 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api/agent/threads/{id}/events", get(topics::thread_events))
         .route("/api/agent/threads/{id}/move", post(topics::move_thread))
         .route("/api/agent/threads/{id}/rename", post(topics::rename_thread))
+        .route("/api/agent/threads/{id}/archive", post(topics::archive_thread))
+        .route("/api/agent/threads/{id}/unarchive", post(topics::unarchive_thread))
         .route("/api/agent/transcripts", get(transcripts::list))
         .route("/api/agent/transcripts/scan", post(transcripts::scan))
         .route("/api/agent/transcripts/groups/attach", post(transcripts::groups_attach))

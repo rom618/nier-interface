@@ -495,3 +495,33 @@ async fn an_agent_renames_a_thread_and_moves_a_topic_under_an_area_with_a_thread
     assert_eq!(s, 409, "a later move into the same area stands: {v}");
     assert_eq!(call(&env, &w, "POST", "/api/agent/threads/999/rename", Some(json!({"title": "x", "dry_run": false}))).await.0, 404);
 }
+
+#[tokio::test]
+async fn an_agent_archives_and_unarchives_a_thread_with_dry_run_log_and_undo() {
+    let env = common::env().await;
+    let (w, r) = keys(&env).await;
+    let area = topic(&env, "vertige", "area").await;
+    nier::services::topics::create(&env.state, "old", nier::services::topics::TopicKind::Area, Some(area)).await.unwrap();
+    let threads = |v: &Value| v["threads"].as_array().unwrap().iter().map(|t| (t["title"].as_str().unwrap().to_string(), t["archived"].as_bool().unwrap())).collect::<Vec<_>>();
+    let (_, v) = call(&env, &w, "GET", "/api/agent/topics/vertige", None).await;
+    let old = v["threads"].as_array().unwrap().iter().find(|t| t["title"] == "old").unwrap()["id"].as_i64().unwrap();
+    let path = format!("/api/agent/threads/{old}/archive");
+    let (s, v) = call(&env, &w, "POST", &path, Some(json!({}))).await;
+    assert_eq!((s, v["dry_run"].as_bool(), v["changed"].as_bool()), (200, Some(true), Some(true)), "{v}");
+    assert!(writes(&env).await.is_empty());
+    assert_eq!(call(&env, &r, "POST", &path, Some(json!({"dry_run": false}))).await.0, 403);
+    let (s, v) = call(&env, &w, "POST", &path, Some(json!({"dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    let applied = v["id"].as_i64().unwrap();
+    let log = writes(&env).await;
+    assert_eq!((log[0]["route"].as_str(), log[0]["applied_id"].as_i64()), (Some("POST /api/agent/threads/{id}/archive"), Some(applied)));
+    let (_, v) = call(&env, &w, "GET", "/api/agent/topics/vertige", None).await;
+    assert_eq!(threads(&v), [("vertige".to_string(), false), ("old".to_string(), true)]);
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/threads/{old}/unarchive"), Some(json!({"dry_run": false}))).await;
+    assert_eq!((s, v["action"].as_str()), (200, Some("unarchive_thread")), "{v}");
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/undo/{}", v["id"].as_i64().unwrap()), Some(json!({"dry_run": false}))).await;
+    assert_eq!(s, 200, "{v}");
+    let (_, v) = call(&env, &w, "GET", "/api/agent/topics/vertige", None).await;
+    assert_eq!(threads(&v), [("vertige".to_string(), false), ("old".to_string(), true)]);
+    assert_eq!(call(&env, &w, "POST", "/api/agent/threads/999/archive", Some(json!({"dry_run": false}))).await.0, 404);
+}

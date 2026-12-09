@@ -63,7 +63,7 @@ import {
   wantsFree,
 } from "../logic/promptForm";
 import { firstFree, moveToFree, normalize, normalizePinned, place, reopenIndex, slotOf, swap, unpin } from "../logic/slots";
-import { defaultThread, findThread, workerTurnUpdate } from "../logic/threads";
+import { defaultThread, findThread, touchThread, workerTurnUpdate } from "../logic/threads";
 import { isChatTopic, listedTopics } from "../logic/topics";
 import { withSideView } from "../logic/sideView";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
@@ -388,6 +388,7 @@ function applyEvent(ev: ConversationEvent) {
     const prev = cur.filter((e) => !(ev.kind === "flow" && e.kind === "flow" && e.id < 0 && e.body.item_id === ev.body.item_id));
     return { events: { ...s.events, [ev.thread_id]: mergeEvent(prev, ev) } };
   });
+  set((s) => ({ topics: touchThread(s.topics, ev) }));
   if (ev.kind === "assistant_text") setLastLine(ev.thread_id, ev.body.text);
 }
 
@@ -1247,6 +1248,22 @@ export async function applyMove(): Promise<boolean> {
   await openThread(mv.thread);
   toast(`Moved to ${mv.topicName}`, { label: "Undo", run: showApplied });
   return true;
+}
+
+export async function toggleThreadArchive() {
+  const cur = currentThread(getState());
+  if (!cur) return;
+  const archiving = !cur.thread.archived;
+  try {
+    const out = await api.archiveThread(cur.thread.id, archiving, false);
+    if (!out.changed) return;
+    await refresh();
+    const next = archiving ? getState().topics.find((t) => t.id === cur.topic.id)?.threads.find((t) => !t.archived) : undefined;
+    if (next) await openThread(next.id);
+    toast(`Thread ${cur.thread.title} ${archiving ? "archived" : "unarchived"}`, { label: "Undo", run: showApplied });
+  } catch (e) {
+    toast(`Could not ${archiving ? "archive" : "unarchive"} the thread: ${fail(e)}`);
+  }
 }
 
 export async function renameThread(thread: number, title: string): Promise<string | null> {

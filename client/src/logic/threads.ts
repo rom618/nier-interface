@@ -5,10 +5,26 @@ export interface FlatThread {
   depth: number;
 }
 
-export function flat(topic: Topic): FlatThread[] {
+export function byActivity(threads: Thread[]): Thread[] {
+  return threads.slice().sort((a, b) => b.last_activity - a.last_activity || a.id - b.id);
+}
+
+export const VISIBLE_KINDS: ConversationEvent["kind"][] = ["user_text", "assistant_text", "chip"];
+
+export function touchThread(topics: Topic[], ev: ConversationEvent): Topic[] {
+  if (ev.id <= 0 || !VISIBLE_KINDS.includes(ev.kind)) return topics;
+  const topic = topics.find((t) => t.threads.some((x) => x.id === ev.thread_id && x.last_activity < ev.ts));
+  if (!topic) return topics;
+  const threads = byActivity(topic.threads.map((x) => (x.id === ev.thread_id ? { ...x, last_activity: ev.ts } : x)));
+  return topics.map((t) => (t === topic ? { ...t, threads } : t));
+}
+
+export function flat(topic: Topic, archived = false): FlatThread[] {
+  const shown = topic.threads.filter((t) => t.archived === archived);
+  const ids = new Set(shown.map((t) => t.id));
   const out: FlatThread[] = [];
   const walk = (parent: number | null, depth: number) => {
-    for (const th of topic.threads.filter((t) => t.parent_thread_id === parent)) {
+    for (const th of shown.filter((t) => (parent === null ? t.parent_thread_id === null || !ids.has(t.parent_thread_id) : t.parent_thread_id === parent))) {
       out.push({ thread: th, depth });
       walk(th.id, depth + 1);
     }
@@ -63,7 +79,7 @@ export function defaultThread(topic: Topic, last: number | undefined): number | 
   if (last !== undefined && topic.threads.some((t) => t.id === last)) return last;
   const f = flat(topic);
   const nd = f.find((x) => x.thread.state === "needs-you") ?? f[0];
-  return nd ? nd.thread.id : null;
+  return nd ? nd.thread.id : (topic.threads[0]?.id ?? null);
 }
 
 function lastReplyTs(list: ConversationEvent[] | undefined): number | null {

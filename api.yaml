@@ -326,6 +326,33 @@ paths:
           description: no unsorted sessions
         '409':
           description: a run is still running
+  /api/agent/threads/{id}/archive:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_archive
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DryRunIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '404': {}
+        '409':
+          description: the thread has a running session
   /api/agent/threads/{id}/events:
     get:
       tags:
@@ -415,6 +442,31 @@ paths:
         '404': {}
         '409':
           description: another thread of the topic has that title
+  /api/agent/threads/{id}/unarchive:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_unarchive
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DryRunIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '404': {}
   /api/agent/todo/import:
     post:
       tags:
@@ -1618,6 +1670,34 @@ paths:
                 - $ref: '#/components/schemas/ActivityView'
                 - type: 'null'
         '404': {}
+  /api/threads/{id}/archive:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: archive_thread
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArchiveThreadIn'
+        required: true
+      responses:
+        '200':
+          description: dry_run defaults to true; the thread leaves the thread list for its archived threads; undo through POST /api/sort/applied/{id}/undo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '404': {}
+        '409':
+          description: the thread has a running session
   /api/threads/{id}/background:
     post:
       tags:
@@ -2185,6 +2265,32 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/TaskLine'
+        '404': {}
+  /api/threads/{id}/unarchive:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: unarchive_thread
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArchiveThreadIn'
+        required: true
+      responses:
+        '200':
+          description: dry_run defaults to true; the thread goes back to the thread list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
         '404': {}
   /api/threads/{id}/warmups:
     get:
@@ -3025,9 +3131,17 @@ components:
       - id
       - title
       - state
+      - archived
       properties:
+        archived:
+          type: boolean
         id:
           type: integer
+          format: int64
+        last_activity:
+          type:
+          - integer
+          - 'null'
           format: int64
         state:
           type: string
@@ -3239,6 +3353,11 @@ components:
           - integer
           - 'null'
           format: int64
+    ArchiveThreadIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
     AttachIn:
       type: object
       required:
@@ -5714,7 +5833,10 @@ components:
       - state
       - depth
       - created
+      - archived
       properties:
+        archived:
+          type: boolean
         created:
           type: integer
           format: int64
@@ -5743,6 +5865,11 @@ components:
         required:
         - live
         properties:
+          last_activity:
+            type:
+            - integer
+            - 'null'
+            format: int64
           live:
             type: string
     TodoImportIn:

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationEvent, Item, Thread, Topic } from "../api/types";
-import { byWaiting, deriveStates, groupOf, topicSubtitle, waitingSince, workerTurnUpdate } from "./threads";
+import { byActivity, byWaiting, defaultThread, deriveStates, flat, groupOf, topicSubtitle, touchThread, waitingSince, workerTurnUpdate } from "./threads";
 
-const th = (id: number, base: Thread["base"] = "active"): Thread => ({ id, topic_id: 1, parent_thread_id: null, title: "t", base, state: "idle", last_line: "", depth: 0 });
+const th = (id: number, base: Thread["base"] = "active"): Thread => ({ id, topic_id: 1, parent_thread_id: null, title: "t", base, state: "idle", last_line: "", depth: 0, archived: false, last_activity: 0 });
 const topic = (threads: Thread[], state: Topic["state"] = "active"): Topic => ({ id: 1, name: "a", kind: "area", state, folder: "", engine: "Claude Code", perm_mode: "auto", goal: "", doc_page: "", notes: "", open_items: 0, needs_you: false, started: true, last_activity: 0, threads });
 const blocking: Item = { id: 1, kind: "permission", text: "", short: "", topic_id: 1, thread_id: 1, blocking: true, created: 0 };
 
@@ -69,5 +69,31 @@ describe("your turn order", () => {
     expect(byWaiting(list, [], {}).map((t) => t.name)).toEqual(["old", "mid", "new"]);
     const reply: ConversationEvent = { id: 5, thread_id: 10, seq: 1, ts: 50, kind: "assistant_text", role: "assistant", body: { text: "x" } };
     expect(byWaiting(list, [], { 10: [reply] }).map((t) => t.name)).toEqual(["new", "old", "mid"]);
+  });
+});
+
+describe("thread order and archive", () => {
+  const at = (id: number, last_activity: number, archived = false): Thread => ({ ...th(id), title: `t${id}`, last_activity, archived });
+  it("puts the most recently active thread first, ties by id", () => {
+    expect(byActivity([at(1, 10), at(2, 30), at(3, 20), at(4, 20)]).map((t) => t.id)).toEqual([2, 3, 4, 1]);
+  });
+  it("lists archived threads apart and keeps a child under its shown parent", () => {
+    const child = { ...at(3, 40), parent_thread_id: 1 };
+    const t = topic([at(2, 50), at(1, 10), child, at(4, 60, true)]);
+    expect(flat(t).map((x) => [x.thread.id, x.depth])).toEqual([[2, 0], [1, 0], [3, 1]]);
+    expect(flat(t, true).map((x) => x.thread.id)).toEqual([4]);
+    expect(flat({ ...t, threads: [{ ...at(1, 10), archived: true }, child] }).map((x) => [x.thread.id, x.depth])).toEqual([[3, 0]]);
+  });
+  it("opens the most recent thread by default, an archived one only when nothing else is left", () => {
+    expect(defaultThread(topic(byActivity([at(1, 10), at(2, 30)])), undefined)).toBe(2);
+    expect(defaultThread(topic([at(1, 10, true)]), undefined)).toBe(1);
+  });
+  it("a new visible message moves its thread to the top; other events and older ones do not", () => {
+    const topics = [topic([at(2, 50), at(1, 10)])];
+    const ev = (kind: ConversationEvent["kind"], ts: number, id = 9): ConversationEvent => ({ id, thread_id: 1, seq: 1, ts, kind, role: "assistant", body: { text: "x" } }) as ConversationEvent;
+    expect(touchThread(topics, ev("assistant_text", 60))[0].threads.map((t) => t.id)).toEqual([1, 2]);
+    expect(touchThread(topics, ev("tool_call", 60))).toBe(topics);
+    expect(touchThread(topics, ev("assistant_text", 5))).toBe(topics);
+    expect(touchThread(topics, ev("user_text", 60, -1))).toBe(topics);
   });
 });

@@ -10,6 +10,7 @@ import type {
   TopicState,
   TopicView,
 } from "./types";
+import { byActivity } from "../logic/threads";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 
@@ -24,6 +25,8 @@ export function adaptThread(row: ThreadRow, lastLine = ""): Thread {
     state: base === "active" ? "idle" : base,
     last_line: lastLine,
     depth: row.depth,
+    archived: row.archived === true,
+    last_activity: row.last_activity ?? row.created ?? 0,
   };
 }
 
@@ -49,7 +52,7 @@ export function adaptTopic(v: TopicView): Topic {
     needs_you: v.needs_you ?? false,
     started: v.started ?? true,
     last_activity: v.last_activity ?? v.updated ?? 0,
-    threads: v.threads.map((t) => adaptThread(t, v.last_line ?? "")),
+    threads: byActivity(v.threads.map((t) => adaptThread(t, v.last_line ?? ""))),
     moved_to: v.moved_to ?? null,
   };
 }

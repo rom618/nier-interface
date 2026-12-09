@@ -72,6 +72,11 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   `POST /api/agent/topics/{ref}/move` takes an optional `thread_name`: the moved topic's first
   thread gets that title in the same change (409 when the area already has a thread of that
   name), and Undo of the move gives it its old title back.
+- UC-thread-archive-2 (cargo) `POST /api/agent/threads/{id}/archive {dry_run=true}` and
+  `.../unarchive` archive one thread or bring it back, recorded as `archive_thread` or
+  `unarchive_thread` with Undo; archiving stops the thread's idle worker and answers 409 while the
+  thread has a running session. Topic views give each thread `archived` and `last_activity` (its
+  last visible message), the topic's `last_activity` is the latest of them.
 
 Alternative and failure scenarios: a busy worker of either topic answers 409 (also on a dry run);
 a target that is not an area for a move answers 400; an item reopen that would duplicate an open
