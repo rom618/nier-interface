@@ -30,7 +30,10 @@ sessions, or undo an earlier agent change in Nier.
 4. Stop on a 409 or anything unclear, and ask the user.
 5. Never answer a permission or a question of a session, and never run scripts through Nier.
    There is no route for that and there must be none; if the task seems to need one, say so.
-6. After bulk changes, leave the user a summary item (kind later, in General) saying what changed.
+6. After bulk changes, leave the user a summary item (kind later, owner person, in General) saying
+   what changed. Every item names its owner: `person` only for what the user must do or check
+   himself; work left for a topic's session (yours or another's) is `owner: agent`, never the
+   user's Later list.
 7. Every applied change returns an id; to revert it, use the undo route with that id (the spec
    describes it). Keep the ids in the report.
 
@@ -43,4 +46,4 @@ sessions, or undo an earlier agent change in Nier.
   empty: say so and ask the user; never copy one from another device.
 - Never read Nier's client token, the user's key file from inside a worker, or Nier's data
   folders; the agent key and the routes are the only way in.
-- A missing ability becomes a route in Nier first (a Nier item in the nier topic); no SQL, no `docker exec`.
+- A missing ability becomes a route in Nier first (a Nier item in the nier topic, owner agent); no SQL, no `docker exec`.

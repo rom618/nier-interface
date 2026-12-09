@@ -6,7 +6,7 @@ pub fn tools() -> Value {
     json!([
         {
             "name": "signal",
-            "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user. To ask the user questions with options, use AskUserQuestion as usual: Nier shows it as the same form. What the user must do, check or answer lives as an item (todo-for-you, check-this, question): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created (it cannot close imported TODO lines or items of another topic). propose-split data: {parts: [{name, goal?, threads?: [ids of this topic's threads that move whole], range?: {thread_id, from_event, to_event?}}]}, a range moves the messages of one thread from that event id to to_event or to the end into a new thread of the part. propose-kind data: {kind: area or task, topic?: id or exact name of another topic (topic_list), default this topic}; the card names the target topic and nothing changes before the user accepts.",
+            "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user. To ask the user questions with options, use AskUserQuestion as usual: Nier shows it as the same form. What the user must do, check or answer lives as an item (todo-for-you, check-this, question): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created (it cannot close imported TODO lines or items of another topic). todo-for-you and check-this are only for what the user does himself: your own next steps (to test, to finish, to propose) go in your task list when you have one, or with todo-for-me when they must outlive this session, shown with the topic's tasks and not in the user's Later list. propose-split data: {parts: [{name, goal?, threads?: [ids of this topic's threads that move whole], range?: {thread_id, from_event, to_event?}}]}, a range moves the messages of one thread from that event id to to_event or to the end into a new thread of the part. propose-kind data: {kind: area or task, topic?: id or exact name of another topic (topic_list), default this topic}; the card names the target topic and nothing changes before the user accepts.",
             "inputSchema": {"type": "object", "properties": {"verb": {"type": "string"}, "text": {"type": "string"}, "data": {"type": "object"}}, "required": ["verb", "text"]}
         },
         {
@@ -21,7 +21,7 @@ pub fn tools() -> Value {
         },
         {
             "name": "topic_items",
-            "description": "List the open later and check items of this topic (id, kind, text). Close one, whichever thread or session created it, once finished, with signal verb item-done, data {\"id\": <id>}. Do not restate them in your replies: at most one line \"N open items\".",
+            "description": "List the open later and check items of this topic (id, kind, text; \"yours\" marks your own to-dos, the others are the user's). Close one, whichever thread or session created it, once finished, with signal verb item-done, data {\"id\": <id>}. Do not restate them in your replies: at most one line \"N open items\".",
             "inputSchema": {"type": "object", "properties": {}}
         },
         {
@@ -76,7 +76,7 @@ pub async fn call_tool(name: &str, args: &Value, caller: &dyn InternalCaller) ->
         }
         "topic_items" => match caller.call("GET", "/internal/items", None).await {
             Ok((200, v)) => {
-                let lines: Vec<String> = v["items"].as_array().map(|items| items.iter().map(|i| format!("#{} [{}] {}", i["id"], i["kind"].as_str().unwrap_or(""), i["text"].as_str().unwrap_or(""))).collect()).unwrap_or_default();
+                let lines: Vec<String> = v["items"].as_array().map(|items| items.iter().map(|i| format!("#{} [{}{}] {}", i["id"], i["kind"].as_str().unwrap_or(""), if i["owner"] == "agent" { ", yours" } else { "" }, i["text"].as_str().unwrap_or(""))).collect()).unwrap_or_default();
                 text_result(if lines.is_empty() { "no open items".into() } else { lines.join("\n") }, false)
             }
             Ok((status, _)) => text_result(format!("listing failed ({status})"), true),
@@ -141,6 +141,7 @@ mod tests {
         assert!(desc(0).contains("another thread or an earlier session created") && desc(0).contains("cannot close imported TODO lines"));
         assert!(desc(0).contains("threads?: [ids") && desc(0).contains("range?: {thread_id, from_event, to_event?}"));
         assert!(desc(3).contains("at most one line"));
+        assert!(desc(0).contains("todo-for-me") && desc(0).contains("not in the user's Later list") && desc(3).contains("\"yours\" marks your own to-dos"));
         assert!(desc(0).contains("propose-kind data: {kind: area or task, topic?: id or exact name of another topic"));
     }
 }

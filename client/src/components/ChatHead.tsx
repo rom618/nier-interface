@@ -1,5 +1,6 @@
 import { setEngine } from "../api/client";
 import { flat } from "../logic/threads";
+import { forPerson } from "../logic/closed";
 import { createThreadNamed, openThread, openWaitOthers, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks, toggleThreadArchive } from "../store/actions";
 import { useState } from "react";
 import type { Thread, Topic, WorkerState } from "../api/types";
@@ -36,7 +37,7 @@ export function ChatHead() {
   const { thread, topic } = cur;
   const archived = topic.state === "archived";
   const ag = agSel ? agents.find((a) => a.id === agSel) : null;
-  const others = items.filter((t) => t.topic_id !== topic.id && !t.closed);
+  const others = items.filter((t) => t.topic_id !== topic.id && !t.closed && forPerson(t));
   const bn = others.filter((t) => t.blocking && !picks[t.id]).length;
   const ln = others.length - others.filter((t) => t.blocking).length;
   const chat = isChatTopic(topic);

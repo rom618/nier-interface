@@ -219,19 +219,19 @@ async fn items_create_close_and_reopen_for_later_and_check_only() {
     let env = common::env().await;
     let (w, _) = keys(&env).await;
     let t = topic(&env, "alpha", "task").await;
-    let (s, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "check the backup"}))).await;
+    let (s, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "check the backup", "owner": "person"}))).await;
     assert_eq!((s, v["changed"].as_bool()), (200, Some(true)), "{v}");
     let id = v["item"]["id"].as_i64().unwrap();
-    let (_, again) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": " check the backup "}))).await;
+    let (_, again) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": " check the backup ", "owner": "person"}))).await;
     assert_eq!((again["changed"].as_bool(), again["item"]["id"].as_i64()), (Some(false), Some(id)));
-    let (_, folded) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "Check  the\nbackup"}))).await;
+    let (_, folded) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "Check  the\nbackup", "owner": "person"}))).await;
     assert_eq!((folded["changed"].as_bool(), folded["item"]["id"].as_i64()), (Some(false), Some(id)), "case and spaces do not make a new item");
-    let (_, check) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": t.to_string(), "kind": "check", "text": "check the backup"}))).await;
+    let (_, check) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": t.to_string(), "kind": "check", "text": "check the backup", "owner": "person"}))).await;
     assert_eq!(check["changed"], true);
-    for bad in [json!({"topic": "alpha", "kind": "question", "text": "x"}), json!({"topic": "alpha", "kind": "later", "text": " "}), json!({"topic": "alpha", "kind": "later", "text": "x".repeat(2001)})] {
+    for bad in [json!({"topic": "alpha", "kind": "question", "text": "x", "owner": "person"}), json!({"topic": "alpha", "kind": "later", "text": " ", "owner": "person"}), json!({"topic": "alpha", "kind": "later", "text": "x".repeat(2001), "owner": "person"})] {
         assert_eq!(call(&env, &w, "POST", "/api/agent/items", Some(bad)).await.0, 400);
     }
-    assert_eq!(call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "nope", "kind": "later", "text": "x"}))).await.0, 404);
+    assert_eq!(call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "nope", "kind": "later", "text": "x", "owner": "person"}))).await.0, 404);
     let (_, listed) = call(&env, &w, "GET", &format!("/api/agent/items?topic=alpha&kind=later"), None).await;
     assert_eq!(listed.as_array().unwrap().len(), 1);
     let (_, global) = call(&env, &w, "GET", "/api/agent/items", None).await;
@@ -414,12 +414,12 @@ async fn non_destructive_writes_accept_dry_run_and_change_nothing_when_true() {
     let env = common::env().await;
     let (w, _) = keys(&env).await;
     topic(&env, "alpha", "task").await;
-    let (_, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "x", "dry_run": true}))).await;
+    let (_, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "x", "dry_run": true, "owner": "person"}))).await;
     assert_eq!((v["changed"].as_bool(), v["dry_run"].as_bool()), (Some(false), Some(true)), "{v}");
     assert!(v["plan"].as_array().is_some_and(|p| p.len() == 1));
     let (_, v) = call(&env, &w, "GET", "/api/agent/items", None).await;
     assert!(v.as_array().unwrap().is_empty());
-    let (_, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "x", "dry_run": false}))).await;
+    let (_, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "x", "dry_run": false, "owner": "person"}))).await;
     let id = v["item"]["id"].as_i64().unwrap();
     let (s, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({"dry_run": true}))).await;
     assert_eq!((s, v["changed"].as_bool()), (200, Some(false)));

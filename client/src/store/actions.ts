@@ -23,6 +23,7 @@ import type {
 import { routeFor } from "../logic/commands";
 import { routeAnswer } from "../logic/route";
 import { answer as laposteAnswer } from "../logic/laposte";
+import { forPerson } from "../logic/closed";
 import { capsOf, commandAllowed, enginesMap } from "../logic/engines";
 import { drafts } from "../logic/drafts";
 import { appliesNote } from "../logic/meta";
@@ -443,7 +444,7 @@ export function applyItem(item: Item) {
   const items = known ? s.items.map((i) => (i.id === item.id ? item : i)) : [item].concat(s.items);
   set({ items });
   if (item.closed) addLocalFlow(item);
-  if (!known && !item.closed && !isCurrent) announceNew(item);
+  if (!known && !item.closed && !isCurrent && forPerson(item)) announceNew(item);
   if (item.closed && !item.closed.fail) {
     setTimeout(() => set((st) => ({ items: st.items.filter((i) => i.id !== item.id || !i.closed) })), 10000);
   }

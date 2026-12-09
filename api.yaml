@@ -1012,6 +1012,30 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ItemView'
+  /api/items/closed:
+    get:
+      tags:
+      - http::items
+      operationId: closed
+      parameters:
+      - name: topic
+        in: path
+        description: One topic; every topic when absent.
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      responses:
+        '200':
+          description: items closed or dismissed in the last 30 days, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ClosedItem'
   /api/items/{id}/answer:
     post:
       tags:
@@ -3129,6 +3153,7 @@ components:
       - state
       - blocking
       - created
+      - owner
       properties:
         blocking:
           type: boolean
@@ -3143,6 +3168,8 @@ components:
           type: integer
           format: int64
         kind:
+          type: string
+        owner:
           type: string
         short:
           type: string
@@ -3517,6 +3544,51 @@ components:
           - string
           - 'null'
       additionalProperties: false
+    ClosedItem:
+      type: object
+      required:
+      - id
+      - kind
+      - short
+      - text
+      - topic_id
+      - state
+      - line
+      - fail
+      - owner
+      - at
+      properties:
+        at:
+          type: integer
+          format: int64
+          description: When it was closed (ms).
+        by:
+          type:
+          - string
+          - 'null'
+          description: '`person`, `agent` or `nier`; null when no closer was recorded.'
+        fail:
+          type: boolean
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        line:
+          type: string
+          description: 'What closing it did ("applied: ...", "sent to fun", "replied"); `dismissed` for an item dismissed without one.'
+        owner:
+          type: string
+        short:
+          type: string
+        state:
+          type: string
+          description: '`closed` or `dismissed`.'
+        text:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
     ClosedView:
       type: object
       required:
@@ -3614,11 +3686,15 @@ components:
       - topic
       - kind
       - text
+      - owner
       properties:
         dry_run:
           type: boolean
         kind:
           type: string
+        owner:
+          $ref: '#/components/schemas/Owner'
+          description: '`person`: the user must do or check it (their Later list); `agent`: a to-do for the topic''s sessions, shown with its tasks.'
         text:
           type: string
         topic:
@@ -4152,6 +4228,7 @@ components:
       - allow_other
       - sudo
       - topic_closed
+      - owner
       properties:
         allow_other:
           type: boolean
@@ -4194,6 +4271,9 @@ components:
           type:
           - string
           - 'null'
+        owner:
+          type: string
+          description: '`person`: the person''s to-do (Later, needs you); `agent`: a session''s own to-do, shown with the topic''s tasks.'
         questions: {}
         result:
           oneOf:
@@ -4509,6 +4589,12 @@ components:
           type: boolean
         name:
           type: string
+    Owner:
+      type: string
+      description: 'Who an item is for: the person (Later, needs you) or the agent sessions of its topic (their own to-do).'
+      enum:
+      - person
+      - agent
     PageView:
       type: object
       required:

@@ -367,6 +367,23 @@ export interface Item {
   similar?: SimilarTopic | null;
   lane?: string | null;
   laposte?: LaposteView | null;
+  owner?: ItemOwner;
+}
+
+export type ItemOwner = "person" | "agent";
+
+export interface ClosedItem {
+  id: number;
+  kind: ItemKind;
+  short: string;
+  text: string;
+  topic_id: number;
+  state: "closed" | "dismissed";
+  line: string;
+  fail: boolean;
+  by: "person" | "agent" | "nier" | null;
+  owner: ItemOwner;
+  at: Ms;
 }
 
 export interface LaposteSender {

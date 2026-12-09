@@ -4,7 +4,7 @@ pub mod wire;
 
 use crate::AppState;
 use crate::config::LaposteConfig;
-use crate::db::items::{self as items_q, ItemRow, NewItem};
+use crate::db::items::{self as items_q, By, ItemRow, NewItem};
 use crate::db::laposte as q;
 use crate::db::{now_ms, topics as tq};
 use crate::error::{ServiceError, ServiceResult};
@@ -351,7 +351,7 @@ async fn sync_queue(state: &AppState, cfg: &LaposteConfig, rpc: &Rpc, shown: &mu
     if let Ok(open) = q::open_cards(&state.pool).await {
         for row in open.into_iter().filter(|r| !mids.contains(&r.mid)) {
             if let Some(card) = row.card_id {
-                let _ = close_item(state, card, "sorted elsewhere", None).await;
+                let _ = close_item(state, card, "sorted elsewhere", None, By::Nier).await;
             }
         }
     }
@@ -511,18 +511,18 @@ async fn close_open_cards(state: &AppState, line: &str) {
     if let Ok(open) = q::open_cards(&state.pool).await {
         for row in open {
             if let Some(card) = row.card_id {
-                let _ = close_item(state, card, line, None).await;
+                let _ = close_item(state, card, line, None, By::Nier).await;
             }
         }
     }
 }
 
-async fn close_item(state: &AppState, id: i64, line: &str, result: Option<&ItemResult>) -> ServiceResult<ItemView> {
+async fn close_item(state: &AppState, id: i64, line: &str, result: Option<&ItemResult>, by: By) -> ServiceResult<ItemView> {
     let json = match result {
         Some(r) => serde_json::to_string(r).map_err(|e| ServiceError::Internal(e.to_string()))?,
         None => "null".into(),
     };
-    items_q::close_with_result(&state.pool, id, line, &json, now_ms()).await?;
+    items_q::close_with_result(&state.pool, id, line, &json, by, now_ms()).await?;
     items::publish(state, items_q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?).await
 }
 
@@ -829,7 +829,7 @@ async fn forward(state: &AppState, topic_id: i64, mid: &str, text: &str) -> Serv
     if let Some(row) = q::message(&state.pool, mid).await? {
         for id in [row.card_id, row.topic_item_id].into_iter().flatten() {
             if items_q::get(&state.pool, id).await?.is_some_and(|i| i.state == "open") {
-                close_item(state, id, "sent to the agent", None).await?;
+                close_item(state, id, "sent to the agent", None, By::Nier).await?;
             }
         }
     }
@@ -906,7 +906,7 @@ async fn send_card(state: &AppState, item: &ItemRow, view: &LaposteView, to: i64
     if let Err(e) = deliver_to(state, view, &helper.conv).await {
         q::decide(&state.pool, &view.mid, None, None, None, now_ms()).await?;
         if e.code == code::NO_MESSAGE {
-            close_item(state, item.id, "sorted elsewhere", None).await?;
+            close_item(state, item.id, "sorted elsewhere", None, By::Nier).await?;
         }
         return Err(unavailable(e));
     }
@@ -914,7 +914,7 @@ async fn send_card(state: &AppState, item: &ItemRow, view: &LaposteView, to: i64
     let summary = format!("sent to {}", topic.name);
     let result = ItemResult { summary: summary.clone(), name: Some(topic.name.clone()), topic_id: Some(topic.id), thread_id: Some(thread), created };
     if items_q::get(&state.pool, item.id).await?.is_some_and(|i| i.state == "open") {
-        return close_item(state, item.id, &summary, Some(&result)).await;
+        return close_item(state, item.id, &summary, Some(&result), By::Person).await;
     }
     items::view(state, items_q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?).await
 }
@@ -981,7 +981,7 @@ async fn later(state: &AppState, item: &ItemRow, view: &LaposteView, until: Opti
         q::decide(&state.pool, &view.mid, None, None, None, now_ms()).await?;
         return Err(unavailable(e));
     }
-    close_item(state, item.id, &line, None).await
+    close_item(state, item.id, &line, None, By::Person).await
 }
 
 /// La Poste sends `reason` to the sender; the track must then end "refused".
@@ -995,11 +995,11 @@ async fn refuse(state: &AppState, item: &ItemRow, view: &LaposteView, reason: Op
     if let Err(e) = sent.await {
         q::decide(&state.pool, &view.mid, None, None, None, now_ms()).await?;
         if e.code == code::NO_MESSAGE {
-            close_item(state, item.id, "sorted elsewhere", None).await?;
+            close_item(state, item.id, "sorted elsewhere", None, By::Nier).await?;
         }
         return Err(unavailable(e));
     }
-    close_item(state, item.id, &format!("refused: {reason}"), None).await
+    close_item(state, item.id, &format!("refused: {reason}"), None, By::Person).await
 }
 
 async fn refusal_outcome(state: &AppState, short: &str) -> Result<(), RpcError> {
@@ -1032,7 +1032,7 @@ async fn reply(state: &AppState, item: &ItemRow, mut view: LaposteView, text: Op
     view.replies.push(text.to_string());
     items_q::set_body(&state.pool, item.id, &stored(&view), now_ms()).await?;
     if view.stage == "triage" {
-        return close_item(state, item.id, REPLIED, None).await;
+        return close_item(state, item.id, REPLIED, None, By::Person).await;
     }
     items::publish(state, items_q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?).await
 }
@@ -1048,7 +1048,7 @@ pub async fn dismiss(state: &AppState, item: ItemRow) -> ServiceResult<ItemView>
     let topic_id = item.topic_id.unwrap_or(0);
     ack(state, topic_id, &view.mid, "processed").await?;
     q::set_processed(&state.pool, &view.mid, now_ms()).await?;
-    close_item(state, item.id, "dismissed", None).await
+    close_item(state, item.id, "dismissed", None, By::Person).await
 }
 
 async fn note(state: &AppState, topic_id: i64, text: &str) -> ServiceResult<()> {

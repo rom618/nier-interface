@@ -1,0 +1,74 @@
+import { useEffect, useState } from "react";
+import * as api from "../api/client";
+import type { ClosedItem } from "../api/types";
+import { CLOSED_DAYS, closedMatches, closerLabel } from "../logic/closed";
+import { ageStr, minutesSince } from "../logic/format";
+import { useStore } from "../store/store";
+import { Empty, LinkBtn, useNow } from "./Primitives";
+
+export function ClosedList({ topic, onBack }: { topic?: number; onBack: () => void }) {
+  const [rows, setRows] = useState<ClosedItem[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const topics = useStore((s) => s.topics);
+  const now = useNow(30000);
+  useEffect(() => {
+    let live = true;
+    setRows(null);
+    setError(null);
+    api.closedItems(topic).then(
+      (r) => live && setRows(r),
+      (e: Error) => live && setError(e.message),
+    );
+    return () => {
+      live = false;
+    };
+  }, [topic]);
+  const global = topic === undefined;
+  const nameOf = (id: number) => topics.find((t) => t.id === id)?.name ?? "";
+  const shown = (rows ?? []).filter((r) => closedMatches(r, q, global ? nameOf(r.topic_id) : ""));
+  return (
+    <div className="cls" id={global ? "closedAll" : "closedTopic"}>
+      <div className="clh">
+        <span>Closed, last {CLOSED_DAYS} days</span>
+        <LinkBtn data-act="closed-back" onClick={onBack}>
+          Back
+        </LinkBtn>
+      </div>
+      <input className="clq" type="search" placeholder="Search closed items" aria-label="Search closed items" value={q} onChange={(e) => setQ(e.target.value)} />
+      {error ? (
+        <Empty>{error}</Empty>
+      ) : rows === null ? (
+        <Empty>Loading…</Empty>
+      ) : !shown.length ? (
+        <Empty>{rows.length ? "Nothing matches" : `Nothing closed in the last ${CLOSED_DAYS} days`}</Empty>
+      ) : (
+        <ul className="rl">
+          {shown.map((r) => (
+            <li key={r.id} className={`ri closed clr${r.fail ? " blk" : ""}`} data-id={r.id} data-by={r.by ?? ""} title={r.text}>
+              <div className="rr">
+                <span className="ki">{r.fail ? <span className="bad">{"✕"}</span> : r.state === "dismissed" ? "–" : <span className="okc">{"✓"}</span>}</span>
+                <span className="rtx">{r.short}</span>
+                <span className="age" title={new Date(r.at).toLocaleString()}>
+                  {ageStr(minutesSince(r.at, now))}
+                </span>
+              </div>
+              <div className="cll">
+                {r.line} &middot; {closerLabel(r.by)}
+                {global && nameOf(r.topic_id) ? ` · ${nameOf(r.topic_id)}` : ""}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function ClosedLink({ onClick, id }: { onClick: () => void; id: string }) {
+  return (
+    <LinkBtn className="cllink" id={id} data-act="closed-open" title={`Items closed or dismissed in the last ${CLOSED_DAYS} days, with what closing them did`} onClick={onClick}>
+      Closed
+    </LinkBtn>
+  );
+}

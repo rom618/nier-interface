@@ -339,6 +339,13 @@ details.task p{margin:0 0 var(--space-1)}
 .bad{color:var(--danger-text)}
 .ri.closed{color:var(--text-muted)}
 .ri.closed .logd{font-size:var(--text-s)}
+.cls{display:flex;flex-direction:column;gap:var(--space-1)}
+.clh{display:flex;align-items:center;justify-content:space-between;font-size:var(--text-s);font-weight:600;padding:0 var(--space-2)}
+.clq{min-height:var(--tap);border:1px solid var(--border);background:var(--bg);border-radius:999px;padding:0 var(--space-4);font-size:var(--text-s);margin:0 var(--space-2)}
+.cll{margin-left:28px;font-size:var(--text-s);color:var(--text-muted);overflow-wrap:anywhere}
+.cllink{display:block;margin:var(--space-2) var(--space-2) var(--space-1)}
+.tkkh{margin-top:var(--space-2)}
+.tkkl{padding:0 var(--space-2) 0 var(--space-1)}
 .fst{color:var(--text-muted);font-size:var(--text-s)}
 .dnote{margin:var(--space-1) 0 var(--space-1) 28px;width:calc(100% - 28px);min-height:36px;font-size:var(--text-m)}
 .goall{margin:var(--space-4) var(--space-2) 0}

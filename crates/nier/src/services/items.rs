@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::db::items::{self as q, ItemRow, NewItem};
+use crate::db::items::{self as q, By, ItemRow, NewItem};
 use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::conversation::Append;
@@ -79,6 +79,8 @@ pub struct ItemView {
     /// `soon` for a La Poste message La Poste delivered to a topic: the lanes migration puts it in Soon; null for every other item.
     pub lane: Option<String>,
     pub laposte: Option<crate::services::laposte::LaposteView>,
+    /// `person`: the person's to-do (Later, needs you); `agent`: a session's own to-do, shown with the topic's tasks.
+    pub owner: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -124,6 +126,7 @@ pub async fn find_open_same(state: &AppState, n: &NewItem, verb: &str) -> Servic
     let body = n.body.as_deref().map(normalized_text);
     Ok(q::open_of_kind(&state.pool, topic_id, &n.kind).await?.into_iter().find(|r| {
         normalized_text(&r.text) == want
+            && r.owner == n.owner.as_str()
             && (n.kind != "proposal" || (proposal_verb(r).as_deref() == Some(verb) && r.target_topic_id == n.target_topic_id))
             && (n.kind != "route" || (r.target_topic_id == n.target_topic_id && r.name == n.name && r.body.as_deref().map(normalized_text) == body))
     }))
@@ -238,6 +241,7 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         similar,
         lane: r.lane,
         laposte,
+        owner: r.owner,
     })
 }
 
@@ -267,12 +271,54 @@ pub async fn list(state: &AppState, topic_id: Option<i64>, blocking: Option<bool
     Ok(out)
 }
 
+pub const CLOSED_WINDOW_MS: i64 = 30 * 24 * 3600 * 1000;
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct ClosedItem {
+    pub id: i64,
+    pub kind: String,
+    pub short: String,
+    pub text: String,
+    pub topic_id: i64,
+    /// `closed` or `dismissed`.
+    pub state: String,
+    /// What closing it did ("applied: ...", "sent to fun", "replied"); `dismissed` for an item dismissed without one.
+    pub line: String,
+    pub fail: bool,
+    /// `person`, `agent` or `nier`; null when no closer was recorded.
+    pub by: Option<String>,
+    pub owner: String,
+    /// When it was closed (ms).
+    pub at: i64,
+}
+
+pub async fn closed_recent(state: &AppState, topic_id: Option<i64>) -> ServiceResult<Vec<ClosedItem>> {
+    let rows = q::ended_since(&state.pool, topic_id, now_ms() - CLOSED_WINDOW_MS).await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| ClosedItem {
+            line: r.closed_line.unwrap_or_else(|| "dismissed".into()),
+            id: r.id,
+            kind: r.kind,
+            short: r.short,
+            text: r.text,
+            topic_id: r.topic_id.unwrap_or(0),
+            state: r.state,
+            fail: r.closed_fail,
+            by: r.closed_by,
+            owner: r.owner,
+            at: r.updated,
+        })
+        .collect())
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct TodoItemView {
     pub id: i64,
     pub kind: String,
     pub short: String,
     pub text: String,
+    pub owner: String,
 }
 
 pub async fn open_todo(state: &AppState, topic_id: i64) -> ServiceResult<Vec<TodoItemView>> {
@@ -280,7 +326,7 @@ pub async fn open_todo(state: &AppState, topic_id: i64) -> ServiceResult<Vec<Tod
         .await?
         .into_iter()
         .filter(|r| r.state == "open" && (r.kind == "later" || r.kind == "check") && r.laposte_mid.is_none())
-        .map(|r| TodoItemView { id: r.id, kind: r.kind, short: r.short, text: r.text })
+        .map(|r| TodoItemView { id: r.id, kind: r.kind, short: r.short, text: r.text, owner: r.owner })
         .collect())
 }
 
@@ -301,7 +347,7 @@ pub async fn close_by_agent(state: &AppState, topic_id: i64, item_id: i64, text:
     if item.state != "open" {
         return Err(ServiceError::Conflict("item is not open".into()));
     }
-    q::close(&state.pool, item_id, &format!("done by the agent: {text}"), false, now_ms()).await?;
+    q::close(&state.pool, item_id, &format!("done by the agent: {text}"), false, By::Agent, now_ms()).await?;
     publish(state, q::get(&state.pool, item_id).await?.ok_or(ServiceError::NotFound)?).await
 }
 
@@ -341,9 +387,9 @@ pub async fn mirror_pending(state: &AppState, thread_id: i64, pending_id: i64, k
     Ok(())
 }
 
-pub async fn close_for_pending(state: &AppState, pending_id: i64, line: &str) -> ServiceResult<()> {
+pub async fn close_for_pending(state: &AppState, pending_id: i64, line: &str, by: By) -> ServiceResult<()> {
     if let Some(item) = q::by_pending(&state.pool, pending_id).await? {
-        q::close(&state.pool, item.id, line, false, now_ms()).await?;
+        q::close(&state.pool, item.id, line, false, by, now_ms()).await?;
         if let Some(row) = q::get(&state.pool, item.id).await? {
             publish(state, row).await?;
         }
@@ -415,7 +461,7 @@ async fn accept_proposal(state: &AppState, item: ItemRow) -> ServiceResult<ItemV
     }
     let result = ItemResult { summary: out.summary.clone(), name: out.name.clone(), topic_id: out.topic_id, thread_id: out.thread_id, created: out.created };
     let json = serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?;
-    if !q::close_with_result(&state.pool, item.id, &format!("applied: {}", out.summary), &json, now_ms()).await? {
+    if !q::close_with_result(&state.pool, item.id, &format!("applied: {}", out.summary), &json, By::Person, now_ms()).await? {
         return Err(ServiceError::Conflict("item is not open".into()));
     }
     publish(state, q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?).await
@@ -424,7 +470,7 @@ async fn accept_proposal(state: &AppState, item: ItemRow) -> ServiceResult<ItemV
 async fn answer_route(state: &AppState, item: ItemRow, a: &ItemAnswer) -> ServiceResult<ItemView> {
     match a.choice.as_deref() {
         Some("dismiss") => {
-            if !q::close_with_result(&state.pool, item.id, "not sent", "null", now_ms()).await? {
+            if !q::close_with_result(&state.pool, item.id, "not sent", "null", By::Person, now_ms()).await? {
                 return Err(ServiceError::Conflict("item is not open".into()));
             }
         }
@@ -432,7 +478,7 @@ async fn answer_route(state: &AppState, item: ItemRow, a: &ItemAnswer) -> Servic
             let out = routing::send(state, &item, a.topic_id, a.text.as_deref()).await?;
             let result = ItemResult { summary: format!("sent to {}", out.name), name: Some(out.name.clone()), topic_id: Some(out.topic_id), thread_id: Some(out.thread_id), created: out.created };
             let json = serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?;
-            q::close_with_result(&state.pool, item.id, &result.summary, &json, now_ms()).await?;
+            q::close_with_result(&state.pool, item.id, &result.summary, &json, By::Person, now_ms()).await?;
         }
         _ => return Err(ServiceError::BadRequest("choice must be send or dismiss".into())),
     }
@@ -473,7 +519,7 @@ pub async fn dismiss(state: &AppState, id: i64) -> ServiceResult<ItemView> {
     if item.laposte_mid.is_some() {
         return crate::services::laposte::dismiss(state, item).await;
     }
-    if !q::dismiss(&state.pool, id, now_ms()).await? {
+    if !q::dismiss(&state.pool, id, By::Person, now_ms()).await? {
         return Err(ServiceError::Conflict("item is already closed".into()));
     }
     publish(state, q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?).await
@@ -493,7 +539,7 @@ async fn dismiss_script(state: &AppState, item: ItemRow) -> ServiceResult<ItemVi
         None => false,
     };
     if !delivered {
-        q::dismiss(&state.pool, item.id, now_ms()).await?;
+        q::dismiss(&state.pool, item.id, By::Person, now_ms()).await?;
         tracing::warn!(item_id = item.id, "script dismissal could not be delivered to the agent");
     }
     publish(state, q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?).await
@@ -576,7 +622,7 @@ pub fn results_event(thread_id: i64, block: &str, rows: &[ItemRow], sent_text: O
 pub async fn finalize_sent(state: &AppState, rows: &[ItemRow]) -> ServiceResult<()> {
     for r in rows {
         let line = result_line(r);
-        q::close(&state.pool, r.id, &line, r.kind == "script" && r.choice.as_deref() == Some("failed"), now_ms()).await?;
+        q::close(&state.pool, r.id, &line, r.kind == "script" && r.choice.as_deref() == Some("failed"), By::Person, now_ms()).await?;
         if let Some(row) = q::get(&state.pool, r.id).await? {
             publish(state, row).await?;
         }

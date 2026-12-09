@@ -24,7 +24,7 @@ fn change_example() -> Value {
 }
 
 fn item_example() -> Value {
-    json!({"changed": true, "item": {"id": 40, "kind": "later", "short": "check the backup", "text": "check the backup", "topic_id": 12, "state": "open", "blocking": false, "created": 1764592000000i64, "closed_line": null}})
+    json!({"changed": true, "item": {"id": 40, "kind": "later", "short": "check the backup", "text": "check the backup", "topic_id": 12, "state": "open", "blocking": false, "created": 1764592000000i64, "closed_line": null, "owner": "person"}})
 }
 
 pub const NOTES: &[Note] = &[
@@ -51,7 +51,7 @@ pub const NOTES: &[Note] = &[
     Note { id: "sessions.attach-group", method: "post", path: "/api/agent/transcripts/groups/attach", what: "attach every unsorted session whose start cwd or sort group key equals group to a topic, as one undoable change", when: "a whole folder's sessions belong to one topic", destructive: true, example: || json!({"id": null, "dry_run": true, "changed": true, "transcript_ids": [3, 4], "action": "attach_session", "summary": "attached 2 session(s) to dotfiles", "plan": [], "hint": "nothing changed yet; send dry_run false to apply"}) },
     Note { id: "todo.import", method: "post", path: "/api/agent/todo/import", what: "import open and check lines of the docs repos (topics, machines, hand-written TODO) as Nier items; map overrides a line's target ('<file>:<line>': topic id, name, new:<name>, general or skip); idempotent", when: "once, to move TODO lines into Nier, or to re-run after docs changed", destructive: true, example: || json!({"dry_run": true, "lines": [], "created_topics": 1, "added": 12, "adopted": 3, "skipped_other_owner": 2}) },
     Note { id: "items.list", method: "get", path: "/api/agent/items", what: "list items (open by default); global when no topic is given", when: "to see what is open for rom or for a topic", destructive: false, example: || json!([item_example()["item"].clone()]) },
-    Note { id: "items.add", method: "post", path: "/api/agent/items", what: "add a later or check item to a topic; the same open text answers changed false", when: "something is left for rom to do or to check", destructive: false, example: item_example },
+    Note { id: "items.add", method: "post", path: "/api/agent/items", what: "add a later or check item to a topic with owner person (rom must do or check it: his Later list) or agent (a to-do for that topic's sessions, shown with its tasks, never in rom's list); the same open text answers changed false", when: "something is left for rom to do or to check (owner person), or work handed to a topic's session (owner agent)", destructive: false, example: item_example },
     Note { id: "items.close", method: "post", path: "/api/agent/items/{id}/close", what: "close a later or check item with a note", when: "the item is done", destructive: false, example: item_example },
     Note { id: "items.reopen", method: "post", path: "/api/agent/items/{id}/reopen", what: "reopen a closed later or check item", when: "an item was closed by mistake", destructive: false, example: item_example },
     Note { id: "sort.runs", method: "get", path: "/api/agent/sort/runs", what: "recent sort runs", when: "to wait for a run to finish", destructive: false, example: || json!([{"id": 3, "topic_id": 70, "state": "running", "folders": 70, "created": 1764592000000i64, "finished": null, "kind": "full"}]) },
@@ -133,7 +133,8 @@ const MEANINGS: &[(&str, &str)] = &[
     ("goal", "one line goal, 300 chars; empty string clears"),
     ("notes", "markdown notes, 20 KB; empty string clears"),
     ("doc_page", "docs page <repo>/topics/...md; empty string clears"),
-    ("text", "what rom has to do or to check"),
+    ("text", "what has to be done or checked"),
+    ("owner", "person: rom must do or check it (his Later list); agent: a to-do for the topic's sessions, never in rom's list"),
     ("note", "closing note"),
     ("reason", "why"),
     ("into", "topic id or exact name to merge into"),

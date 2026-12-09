@@ -62,6 +62,7 @@ pub struct AgentItem {
     pub blocking: bool,
     pub created: i64,
     pub closed_line: Option<String>,
+    pub owner: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -226,7 +227,7 @@ pub async fn thread_events(state: &AppState, thread_id: i64, after: Option<i64>,
 }
 
 pub fn item_view(r: iq::ItemRow) -> AgentItem {
-    AgentItem { id: r.id, kind: r.kind, short: r.short, text: r.text, topic_id: r.topic_id, state: r.state, blocking: r.blocking, created: r.created, closed_line: r.closed_line }
+    AgentItem { id: r.id, kind: r.kind, short: r.short, text: r.text, topic_id: r.topic_id, state: r.state, blocking: r.blocking, created: r.created, closed_line: r.closed_line, owner: r.owner }
 }
 
 pub async fn item_list(state: &AppState, topic: Option<&str>, state_filter: Option<&str>, kind: Option<&str>, limit: Option<usize>) -> ServiceResult<Vec<AgentItem>> {
@@ -253,7 +254,7 @@ pub async fn item_list(state: &AppState, topic: Option<&str>, state_filter: Opti
         .collect())
 }
 
-pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str) -> ServiceResult<ItemOut> {
+pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, owner: iq::Owner) -> ServiceResult<ItemOut> {
     if !AGENT_ITEM_KINDS.contains(&kind) {
         return Err(ServiceError::BadRequest("kind must be later or check".into()));
     }
@@ -262,7 +263,7 @@ pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str) 
         return Err(ServiceError::BadRequest(format!("text must be 1 to {ITEM_TEXT_MAX} characters")));
     }
     let topic = resolve_topic(state, topic).await?;
-    let n = NewItem { kind: kind.into(), short: items::short_of(text), text: text.into(), topic_id: Some(topic.id), allow_other: true, choices_json: Some(r#"[{"id":"done","label":"Done"}]"#.into()), ..Default::default() };
+    let n = NewItem { kind: kind.into(), short: items::short_of(text), text: text.into(), topic_id: Some(topic.id), allow_other: true, choices_json: Some(r#"[{"id":"done","label":"Done"}]"#.into()), owner, ..Default::default() };
     if let Some(existing) = items::find_open_same(state, &n, kind).await? {
         return Ok(ItemOut { changed: false, item: item_view(existing) });
     }
@@ -289,7 +290,7 @@ pub async fn item_close(state: &AppState, id: i64, note: Option<&str>) -> Servic
     }
     let note = note.map(str::trim).filter(|n| !n.is_empty()).map(|n| n.chars().take(ITEM_TEXT_MAX).collect::<String>());
     let line = format!("closed by the agent: {}", note.unwrap_or_else(|| row.short.clone()));
-    iq::close(&state.pool, id, &line, false, now_ms()).await?;
+    iq::close(&state.pool, id, &line, false, iq::By::Agent, now_ms()).await?;
     let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     items::publish(state, row.clone()).await?;
     Ok(ItemOut { changed: true, item: item_view(row) })

@@ -1,4 +1,5 @@
 import type { Item, Topic } from "../api/types";
+import { forPerson } from "./closed";
 import { topicState } from "./threads";
 
 export function isChatTopic(topic: Topic): boolean {
@@ -20,7 +21,7 @@ export function isRunTopic(topic: Topic): boolean {
 }
 
 export function openCount(topic: Topic, items: Item[]): number {
-  return items.filter((i) => i.topic_id === topic.id && !i.closed).length;
+  return items.filter((i) => i.topic_id === topic.id && !i.closed && forPerson(i)).length;
 }
 
 export function needsYou(topic: Topic, items: Item[]): boolean {

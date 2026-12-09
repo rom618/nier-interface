@@ -118,7 +118,7 @@ export function AgentColumn() {
             cur && <FilesPanel topic={cur.topic.id} />
           ) : (
             <>
-              {cur && <TaskSection thread={cur.thread.id} />}
+              {cur && <TaskSection thread={cur.thread.id} topic={cur.topic.id} />}
               {agents.length ? <AgentList agents={agents} now={now} /> : <div className="swg">Nothing in the background</div>}
             </>
           )}

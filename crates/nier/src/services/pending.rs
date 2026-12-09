@@ -159,7 +159,7 @@ pub async fn expire(state: &AppState, row: PendingRow, why: &str) -> ServiceResu
     state.pending_waiters.take(row.id);
     let (id, thread_id, kind) = (row.id, row.thread_id, row.kind.clone());
     state.bus.send(StreamMsg::Pending { pending_id: id, thread_id, kind, open: false });
-    crate::services::items::close_for_pending(state, id, "expired").await?;
+    crate::services::items::close_for_pending(state, id, "expired", crate::db::items::By::Nier).await?;
     let summary = PendingView::from(row).summary;
     let notice = crate::services::conversation::Append { thread_id, kind: "notice", role: "system", body: json!({"text": expired_notice(&summary, why)}), internal: false, source_uuid: None, ts: None };
     crate::services::conversation::append(state, notice).await?;
@@ -365,7 +365,7 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
         _ if is_form => form_answers_text(&a),
         _ => a.choice.clone().or(a.text.clone()).unwrap_or_default(),
     };
-    crate::services::items::close_for_pending(state, id, &line).await?;
+    crate::services::items::close_for_pending(state, id, &line, crate::db::items::By::Person).await?;
     Ok(AnswerOut { answered: true, delivered })
 }
 

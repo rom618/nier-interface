@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::db::items::NewItem;
+use crate::db::items::{NewItem, Owner};
 use crate::db::topics as topics_q;
 use crate::db::workers::WorkerRow;
 use crate::error::{ServiceError, ServiceResult};
@@ -39,6 +39,7 @@ pub const REGISTRY: &[Verb] = &[
     Verb { name: "run-script", blocking: false, item: Some("script"), required: &["cmd"], choices: &[] },
     Verb { name: "check-this", blocking: false, item: Some("check"), required: NONE, choices: &[] },
     Verb { name: "todo-for-you", blocking: false, item: Some("later"), required: NONE, choices: &[] },
+    Verb { name: "todo-for-me", blocking: false, item: Some("later"), required: NONE, choices: &[] },
     Verb { name: "review", blocking: false, item: Some("check"), required: NONE, choices: &[] },
     Verb { name: "status", blocking: false, item: None, required: NONE, choices: &[] },
     Verb { name: "blocked", blocking: true, item: Some("decision"), required: NONE, choices: &[] },
@@ -210,6 +211,7 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
             what: str_of("what").or_else(|| (kind == "script").then(|| text.to_string())),
             sudo: d.and_then(|d| d.get("sudo")).and_then(Value::as_bool).unwrap_or(false),
             body: if kind == "proposal" { Some(json!({"verb": verb, "data": d}).to_string()) } else if kind == "route" { str_of("text") } else { None },
+            owner: if verb == "todo-for-me" { Owner::Agent } else { Owner::Person },
             ..Default::default()
         };
         if let Some(existing) = items::find_open_same(state, &n, verb).await? {
@@ -262,10 +264,10 @@ mod tests {
 
     #[test]
     fn registry_covers_the_plan_list() {
-        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-move", "propose-route", "propose-sort", "propose-session-sort", "item-done", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
+        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-move", "propose-route", "propose-sort", "propose-session-sort", "item-done", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "todo-for-me", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
             assert!(lookup(v).is_some(), "{v}");
         }
-        assert_eq!(REGISTRY.len(), 24);
+        assert_eq!(REGISTRY.len(), 25);
     }
 
     #[test]
