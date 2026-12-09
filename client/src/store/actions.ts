@@ -206,6 +206,7 @@ async function runRefresh() {
     set({ topics });
     set({ items: await loadItems() });
     await loadWorkers();
+    await loadSlots();
     const cur = getState().current;
     if (cur !== null) await loadThread(cur, true);
   } catch {
@@ -464,6 +465,9 @@ export function handleStream(m: StreamMessage) {
       break;
     case "slots":
       applySlots(m.data);
+      break;
+    case "lagged":
+      void refresh();
       break;
     case "topics":
       void loadTopics();

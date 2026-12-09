@@ -168,6 +168,10 @@ impl Registry {
         self.running.lock().unwrap().insert(r.thread_id, r);
     }
 
+    fn is_current(&self, r: &Running) -> bool {
+        self.running.lock().unwrap().get(&r.thread_id).is_some_and(|x| x.worker_id == r.worker_id)
+    }
+
     fn remove(&self, r: &Running) {
         let mut map = self.running.lock().unwrap();
         if map.get(&r.thread_id).is_some_and(|x| x.worker_id == r.worker_id) {
@@ -541,7 +545,10 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         }
         EngineEventKind::Skills { list } => s.skills = list.clone(),
         EngineEventKind::Compacted => s.compacting_since = None,
-        EngineEventKind::TurnEnd => s.awaiting_bootstrap = false,
+        EngineEventKind::TurnEnd => {
+            s.awaiting_bootstrap = false;
+            s.working = false;
+        }
         EngineEventKind::Usage { model, input, cache_write, cache_read, output, .. } => {
             s.last_model = Some(model.clone());
             s.context_tokens = input + cache_write + cache_read;
@@ -618,7 +625,9 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     if let Err(e) = q::touch(&state.pool, running.worker_id, now).await {
         tracing::error!(error = %e, "worker activity write failed");
     }
-    if let Some(working) = observed.working_changed {
+    if let Some(working) = observed.working_changed
+        && state.workers.is_current(running)
+    {
         broadcast_state(state, thread_id, if working { "working" } else { "warm" });
     }
     if let Some((what, message)) = &observed.drift {

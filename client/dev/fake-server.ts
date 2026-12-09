@@ -1100,6 +1100,23 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       setWorker(t, "warm");
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/worker-quiet") {
+      db.workers[Number(b.thread_id)].state = b.state as WorkerState;
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/slots-quiet") {
+      db.slots = b.slots as (number | null)[];
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/lagged") {
+      emit("lagged", Number(b.skipped ?? 1));
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/drop-stream") {
+      for (const c of clients) c.end();
+      clients.clear();
+      return json(res, 200, { ok: true });
+    }
     if (path === "/dev/start-turn") {
       startTurn();
       return json(res, 200, { ok: true });
