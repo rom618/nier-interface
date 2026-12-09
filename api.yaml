@@ -4097,6 +4097,11 @@ components:
           - integer
           - 'null'
           format: int64
+        until:
+          type:
+          - integer
+          - 'null'
+          format: int64
     ItemOut:
       type: object
       required:
