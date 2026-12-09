@@ -46,6 +46,10 @@ pub async fn insert(pool: &Pool, thread_id: i64, engine: &str, token_hash: &str,
     }
 }
 
+pub async fn engine_of_session(pool: &Pool, session: &str) -> Result<Option<String>, DbError> {
+    sqlx::query_scalar("SELECT engine FROM workers WHERE session_id = ? ORDER BY id DESC LIMIT 1").bind(session).fetch_optional(pool).await
+}
+
 pub async fn get(pool: &Pool, id: i64) -> Result<Option<WorkerRow>, DbError> {
     sqlx::query_as(worker_select!("WHERE id = ?")).bind(id).fetch_optional(pool).await
 }

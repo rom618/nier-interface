@@ -193,6 +193,7 @@ export interface MarkerBody {
   text: string;
   session_id?: string | null;
   context_tokens?: number | null;
+  engine?: string | null;
 }
 
 export interface EngineView {

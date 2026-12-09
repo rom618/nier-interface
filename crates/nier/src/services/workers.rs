@@ -1069,6 +1069,7 @@ pub enum Restart {
 
 pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<Restart> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
     let Some(running) = state.workers.get(thread_id) else { return Ok(Restart::NoWorker) };
     let waiting = pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0;
     if busy(state, &running).await || waiting {
@@ -1078,7 +1079,7 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
     running.status.lock().unwrap().restart_pending = false;
     let session = running.status.lock().unwrap().session_id.clone();
     match session {
-        Some(session) if can(state, &running, "resume") => {
+        Some(session) if running.engine == topic.engine && can(state, &running, "resume") => {
             let _guard = state.workers.start_lock.lock().await;
             if state.workers.get(thread_id).is_none_or(|r| r.worker_id != running.worker_id) {
                 return Ok(Restart::Now);
@@ -1198,7 +1199,7 @@ async fn mark_swap(state: &AppState, running: &Running) {
         let s = running.status.lock().unwrap();
         (s.session_id.clone(), (s.context_tokens > 0).then_some(s.context_tokens))
     };
-    let body = json!({"kind": "swap", "text": SWAP_TEXT, "session_id": session, "context_tokens": tokens});
+    let body = json!({"kind": "swap", "text": SWAP_TEXT, "session_id": session, "context_tokens": tokens, "engine": running.engine});
     if let Err(e) = conversation::append(state, Append { thread_id: running.thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await {
         bugs::report(state, BugKind::DbWriteFailed, None, &format!("swap marker write failed: {e}")).await;
     }
@@ -1217,6 +1218,11 @@ pub async fn resume_full(state: &AppState, thread_id: i64) -> ServiceResult<()> 
     }
     let (seq, session) = events_q::latest_swap(&state.pool, thread_id).await?.ok_or_else(|| ServiceError::Conflict("there is no swapped session to resume".into()))?;
     let session = session.ok_or_else(|| ServiceError::Conflict("the swap kept no session id".into()))?;
+    if let Some(engine) = q::engine_of_session(&state.pool, &session).await?
+        && engine != topic.engine
+    {
+        return Err(ServiceError::Conflict(format!("the swapped session ran on {engine}, this thread now runs on {}", topic.engine)));
+    }
     if events_q::last_reset(&state.pool, thread_id).await?.is_some_and(|(reset, _, _)| reset > seq) {
         return Err(ServiceError::Conflict("the conversation was cleared or rewound after the swap".into()));
     }
