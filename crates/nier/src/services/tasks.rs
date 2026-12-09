@@ -22,6 +22,48 @@ pub struct TaskLine {
     pub id: String,
     pub text: String,
     pub state: TaskState,
+    pub progress: Option<u8>,
+    pub note: Option<String>,
+}
+
+pub const PROGRESS_STEPS: u8 = 5;
+const NOTE_MAX: usize = 300;
+
+fn steps_from(n: f64) -> Option<u8> {
+    match n {
+        n if !n.is_finite() || n < 0.0 => None,
+        n if n <= f64::from(PROGRESS_STEPS) => Some(n.round() as u8),
+        n if n <= 100.0 => Some((n / 20.0).round() as u8),
+        _ => None,
+    }
+}
+
+pub fn progress_of(v: &Value) -> Option<u8> {
+    match v {
+        Value::Number(n) => steps_from(n.as_f64()?),
+        Value::String(s) => {
+            let s = s.trim();
+            if let Some(p) = s.strip_suffix('%') {
+                let p: f64 = p.trim().parse().ok()?;
+                return (0.0..=100.0).contains(&p).then(|| (p / 20.0).round() as u8);
+            }
+            if let Some((a, b)) = s.split_once('/') {
+                let (a, b): (f64, f64) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+                return (b > 0.0 && (0.0..=b).contains(&a)).then(|| (a / b * f64::from(PROGRESS_STEPS)).round() as u8);
+            }
+            steps_from(s.parse().ok()?)
+        }
+        _ => None,
+    }
+}
+
+fn note_of(input: &Value) -> Option<Option<String>> {
+    let d = input.get("description")?.as_str()?.trim();
+    Some((!d.is_empty()).then(|| d.chars().take(NOTE_MAX).collect()))
+}
+
+fn progress_in(input: &Value) -> Option<Option<u8>> {
+    input.get("metadata")?.get("progress").map(progress_of)
 }
 
 #[derive(Clone, Debug)]
@@ -69,7 +111,7 @@ pub fn derive(steps: &[TaskStep]) -> Vec<TaskLine> {
             "TaskCreate" => {
                 if let (Some(id), Some(subject)) = (created_id(result), str_of(&step.input, "subject")) {
                     list.retain(|t| t.id != id);
-                    list.push(TaskLine { id, text: subject.to_string(), state: TaskState::Todo });
+                    list.push(TaskLine { id, text: subject.to_string(), state: TaskState::Todo, progress: progress_in(&step.input).flatten(), note: note_of(&step.input).flatten() });
                 }
             }
             "TaskUpdate" => {
@@ -86,6 +128,12 @@ pub fn derive(steps: &[TaskStep]) -> Vec<TaskLine> {
                     if let Some(subject) = str_of(&step.input, "subject") {
                         t.text = subject.to_string();
                     }
+                    if let Some(progress) = progress_in(&step.input) {
+                        t.progress = progress;
+                    }
+                    if let Some(note) = note_of(&step.input) {
+                        t.note = note;
+                    }
                 }
             }
             "TodoWrite" => {
@@ -96,7 +144,7 @@ pub fn derive(steps: &[TaskStep]) -> Vec<TaskLine> {
                     .filter_map(|(i, t)| {
                         let text = str_of(t, "content").or_else(|| str_of(t, "subject"))?;
                         let state = str_of(t, "status").and_then(state_of).unwrap_or(TaskState::Todo);
-                        Some(TaskLine { id: (i + 1).to_string(), text: text.to_string(), state })
+                        Some(TaskLine { id: (i + 1).to_string(), text: text.to_string(), state, progress: None, note: None })
                     })
                     .collect();
             }
@@ -137,13 +185,13 @@ pub async fn for_thread(state: &AppState, thread_id: i64) -> ServiceResult<Vec<T
     if !state.engine.has(&topic.engine, "tasks") {
         return Ok(Vec::new());
     }
-    let Some(since) = workers_q::latest_start(&state.pool, thread_id).await? else { return Ok(Vec::new()) };
+    let Some(since) = workers_q::session_start(&state.pool, thread_id).await? else { return Ok(Vec::new()) };
     let rows = events_q::tool_events_since(&state.pool, thread_id, since).await?;
     Ok(derive(&steps_of(&rows)))
 }
 
 async fn report_drift(state: &AppState, thread_id: i64) -> ServiceResult<()> {
-    let Some(since) = workers_q::latest_start(&state.pool, thread_id).await? else { return Ok(()) };
+    let Some(since) = workers_q::session_start(&state.pool, thread_id).await? else { return Ok(()) };
     let rows = events_q::tool_events_since(&state.pool, thread_id, since).await?;
     if let Some(message) = drift(&steps_of(&rows)) {
         crate::services::bugs::report(state, crate::services::bugs::BugKind::EngineWordingDrift, Some("task-create"), &message).await;
@@ -181,7 +229,7 @@ mod tests {
         assert_eq!(list.iter().map(|t| t.state).collect::<Vec<_>>(), [TaskState::Run, TaskState::Todo]);
         steps.push(update("1", "completed"));
         let list = derive(&steps);
-        assert_eq!(list[0], TaskLine { id: "1".into(), text: "a".into(), state: TaskState::Done });
+        assert_eq!(list[0], TaskLine { id: "1".into(), text: "a".into(), state: TaskState::Done, progress: None, note: None });
         assert_eq!(list[1].state, TaskState::Todo);
     }
 
@@ -215,5 +263,28 @@ mod tests {
     fn a_call_without_a_result_changes_nothing() {
         let steps = vec![create("1", "a"), TaskStep { name: "TaskUpdate".into(), input: json!({"taskId": "1", "status": "completed"}), result: None }];
         assert_eq!(derive(&steps)[0].state, TaskState::Todo);
+    }
+
+    #[test]
+    fn progress_is_five_steps_from_steps_percents_or_fractions() {
+        for (v, want) in [(json!(0), Some(0)), (json!(3), Some(3)), (json!(5), Some(5)), (json!(2.6), Some(3)), (json!(60), Some(3)), (json!(100), Some(5)), (json!("40%"), Some(2)), (json!(" 3/4 "), Some(4)), (json!("2"), Some(2)), (json!(-1), None), (json!(101), None), (json!("5/4"), None), (json!("x"), None), (json!(true), None), (json!(null), None)] {
+            assert_eq!(progress_of(&v), want, "{v}");
+        }
+    }
+
+    #[test]
+    fn metadata_progress_and_description_follow_the_task() {
+        let mut steps = vec![TaskStep { name: "TaskCreate".into(), input: json!({"subject": "fix image pasting", "description": "asked by the user", "metadata": {"progress": 0}}), result: Some("Task #1 created successfully: fix image pasting".into()) }];
+        assert_eq!((derive(&steps)[0].progress, derive(&steps)[0].note.as_deref()), (Some(0), Some("asked by the user")));
+        steps.push(TaskStep { name: "TaskUpdate".into(), input: json!({"taskId": "1", "status": "in_progress", "description": "branch fix/paste-image, waiting for review", "metadata": {"progress": 3}}), result: Some("Updated task #1".into()) });
+        let t = &derive(&steps)[0];
+        assert_eq!((t.state, t.progress, t.note.as_deref()), (TaskState::Run, Some(3), Some("branch fix/paste-image, waiting for review")));
+        steps.push(update("1", "in_progress"));
+        assert_eq!(derive(&steps)[0].progress, Some(3), "an update without metadata keeps the progress");
+        steps.push(TaskStep { name: "TaskUpdate".into(), input: json!({"taskId": "1", "metadata": {"progress": null}}), result: Some("Updated task #1".into()) });
+        assert_eq!(derive(&steps)[0].progress, None, "a null key clears it");
+        let long = "x".repeat(500);
+        steps.push(TaskStep { name: "TaskUpdate".into(), input: json!({"taskId": "1", "description": long}), result: Some("Updated task #1".into()) });
+        assert_eq!(derive(&steps)[0].note.as_ref().unwrap().chars().count(), 300);
     }
 }

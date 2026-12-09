@@ -290,6 +290,11 @@ pub async fn move_thread(pool: &Pool, thread_id: i64, to_topic: i64) -> Result<(
     tx.commit().await
 }
 
+pub async fn set_thread_title(pool: &Pool, thread_id: i64, title: &str) -> Result<(), DbError> {
+    sqlx::query("UPDATE threads SET title = ? WHERE id = ?").bind(title).bind(thread_id).execute(pool).await?;
+    Ok(())
+}
+
 pub async fn set_model_value(pool: &Pool, id: i64, model: Option<&str>, now: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE topics SET model = ?, updated = ? WHERE id = ?").bind(model).bind(now).bind(id).execute(pool).await?;
     Ok(())

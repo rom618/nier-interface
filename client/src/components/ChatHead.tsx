@@ -1,8 +1,9 @@
 import { setEngine } from "../api/client";
 import { flat } from "../logic/threads";
-import { openThread, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone } from "../store/actions";
+import { openThread, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, toggleTasks } from "../store/actions";
 import { isChatTopic } from "../logic/topics";
-import { useCurrent, useCurrentAgents } from "../store/selectors";
+import { useCaps, useCurrent, useCurrentAgents } from "../store/selectors";
+import { openTasks } from "../logic/tasks";
 import { openDocPage } from "../store/reader";
 import { set, useStore } from "../store/store";
 import { IconAgent, IconBook, IconCheck, IconChevDown, IconFiles, IconLeft, IconMore, IconTodo } from "./Icon";
@@ -27,6 +28,9 @@ export function ChatHead() {
   const sideTab = useStore((s) => s.sideTab);
   const laposte = useStore((s) => s.laposte);
   const mobile = useMobile();
+  const caps = useCaps();
+  const tasks = useStore((s) => (s.current === null ? undefined : s.tasks[s.current]));
+  const tasksOpen = useStore((s) => s.prefs.tasksOpen);
   if (!cur) return <div className="chead" />;
   const { thread, topic } = cur;
   const archived = topic.state === "archived";
@@ -57,9 +61,16 @@ export function ChatHead() {
         }
       >
         {running ? <i className="spin" /> : <IconAgent />}
-        <span className="cl">agents</span>
+        <span className="cl">background</span>
         <span>{agents.filter((a) => a.state === "running").length}</span>
       </Chip>
+      {caps.has("tasks") && tasks && tasks.length > 0 && (
+        <Chip id="tasksChip" className="cnt" pressed={agOpen && sideTab === "agents" && tasksOpen} title="Tasks of this thread (Alt T)" aria-label={`${openTasks(tasks).length} open tasks`} onClick={toggleTasks}>
+          <IconCheck />
+          <span className="cl">tasks</span>
+          <span id="tasksN">{openTasks(tasks).length}</span>
+        </Chip>
+      )}
       <div className="crumb" id="crumb">
         {ag ? (
           <>
@@ -161,6 +172,16 @@ export function ChatHead() {
                   }}
                 >
                   Topic info
+                </button>
+                <button
+                  id="renameThread"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    setModal("rename");
+                  }}
+                >
+                  Rename thread
                 </button>
                 <button
                   id="moveThread"

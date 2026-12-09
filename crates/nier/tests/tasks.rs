@@ -92,3 +92,41 @@ async fn a_finished_task_tool_call_is_published_on_the_stream() {
     }
     assert_eq!(last.unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn a_resumed_worker_keeps_the_tasks_of_its_session() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(t, 2).await;
+    feed(&env.engine, "nier-1", fixture_kinds());
+    wait_tasks(&env, t, 3).await;
+    env.engine.push("nier-1", EngineEventKind::TurnEnd);
+    env.settle(t).await;
+    let mut answer = (axum::http::StatusCode::CONFLICT, json!(null));
+    for _ in 0..200 {
+        answer = env.call("POST", &format!("/api/threads/{t}/mode"), Some(json!({"mode": "plan"}))).await;
+        if answer.0 == 200 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(answer.0, 200, "the worker never went idle: {}", answer.1);
+    for _ in 0..200 {
+        if env.engine.spec("nier-2").is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(env.engine.spec("nier-2").unwrap().resume.is_some());
+    let mut sessions = Vec::new();
+    for _ in 0..200 {
+        sessions = nier::db::workers::sessions_for_thread(&env.state.pool, t).await.unwrap();
+        if sessions.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(sessions.len() == 2 && sessions[0] == sessions[1], "the restart resumed the same session: {sessions:?}");
+    assert_eq!(tasks(&env, t).await.len(), 3);
+}

@@ -243,7 +243,7 @@ pub async fn apply(state: &AppState, topic: &TopicRow, action: &str, target: Opt
         "area" | "task" => Change::Kind(action.into()),
         "archive" => Change::Archive,
         "rename" => Change::Rename(target.unwrap_or("").into()),
-        "thread_of" => Change::ThreadOf(resolve_target(state, target).await?.id),
+        "thread_of" => Change::ThreadOf { area: resolve_target(state, target).await?.id, thread_name: None },
         "merge_into" => Change::MergeInto(resolve_target(state, target).await?.id),
         other => return Err(ServiceError::BadRequest(format!("unknown action {other}"))),
     };

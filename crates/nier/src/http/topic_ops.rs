@@ -48,6 +48,18 @@ pub async fn move_thread(State(state): State<AppState>, Path(id): Path<i64>, Jso
 }
 
 #[derive(Deserialize, ToSchema)]
+pub struct RenameThreadIn {
+    pub title: String,
+    #[serde(default = "yes")]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/api/threads/{id}/rename", params(("id" = i64, Path)), request_body = RenameThreadIn, responses((status = 200, body = ChangeOut, description = "dry_run defaults to true; apply with dry_run false, undo through POST /api/sort/applied/{id}/undo"), (status = 400, description = "title empty, over 100 characters, or with a slash or newline"), (status = 404), (status = 409, description = "another thread of the topic has that title")))]
+pub async fn rename_thread(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<RenameThreadIn>) -> ServiceResult<Json<ChangeOut>> {
+    Ok(Json(topic_ops::rename_thread(&state, id, &body.title, "rom", body.dry_run).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
 pub struct SplitIn {
     pub parts: Vec<SplitPart>,
     #[serde(default = "yes")]

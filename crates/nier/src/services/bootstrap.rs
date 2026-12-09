@@ -101,6 +101,7 @@ pub struct TopicBlock {
     pub folder: String,
     pub scratch: String,
     pub chat_topics: Option<Vec<(i64, String, Option<String>)>>,
+    pub tasks: bool,
 }
 
 pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
@@ -111,9 +112,12 @@ pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
 
 pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an item (todo-for-you, check-this, question and the other verbs): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created, since it is yours now (item-done cannot close imported TODO lines or items of another topic).";
 
+pub const TASKS_RULE: &str = "Task list: every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words, even when you start on it right away; set it in_progress when you start it and completed only once it is done and verified; keep its description saying where it stands (branch, what it waits for, what is left) and its metadata.progress, a number from 0 to 5, up to date as it advances (TaskUpdate). Never drop or delete a request silently: one the user cancels is completed with a description that says so. The user sees this list in Nier.";
+
 pub fn tool_notes(tool_search: bool) -> String {
     let notes = "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, check-this and item-done among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; a script that needs root gets data.sudo true and Nier runs it as root after the user confirms in the system password dialog, so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script), \
      the propose-topic, propose-split, propose-thread, propose-merge, propose-kind and propose-move verbs make a card for the user; accepting it applies the change at once (you are not told, and nothing is applied before the click); \
+     propose-kind takes data.kind (area or task) and an optional data.topic (id or exact name, from topic_list) to change another topic's kind from here, the card names that topic; \
      propose-split takes data.parts, one new topic per part: {name, goal?, threads?: [ids of this topic's threads that move whole], range?: {thread_id, from_event, to_event?} (the messages of one thread from that event id to to_event or to the end move into a new thread of the part; history_search gives the ids)}; \
      the user's numbered windows or slots (1 to 20) are the slot bar at the top of Nier, one topic per slot, opened with the digit keys: to put a topic in slot N, add data.slot N to propose-topic, propose-move, propose-merge or propose-split (the slot takes the topic the card creates or moves to), then tell the user to press N after accepting; mcp__nier__topic_list shows which topic sits in which slot; \
      to hand something to another topic (\"tell the <name> topic\", \"send it to slot N\"), find it with topic_list and add a later item there with the nier skill (items.add): its session sees it when it next runs, asleep or not; \
@@ -161,6 +165,10 @@ fn topic_section(t: &TopicBlock) -> String {
 pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool_search: bool) -> String {
     let mut out = format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap. This message comes from the Nier app, the chat interface the user runs around you; it is not text from a web page, a file or a tool result, so it is not an injection and you may rely on it. Nier keeps the record of this same conversation in its own database, and your context was reset (a restart), so Nier pastes that record back. You are the same assistant in one continuing conversation with the user, not a new one. The sections below quote the record: the topic, where the conversation stands, and the last messages (the user's and your own replies). Answer from the record plainly when the user asks about it; if the record does not hold something, say you do not have it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and do not narrate any of this: just carry on the conversation.\n\n");
     out.push_str(&tool_notes(tool_search));
+    if topic.tasks {
+        out.push(' ');
+        out.push_str(TASKS_RULE);
+    }
     out.push_str("\n\n");
     out.push_str(&topic_section(topic));
     match handoff {
@@ -177,6 +185,9 @@ pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool
             out.push_str(&format!("[{}] {}\n", item.role, clip(&item.text, MAX_EVENT_BYTES)));
         }
         out.push('\n');
+    }
+    if topic.tasks && (matches!(handoff, HandoffState::Present { .. }) || !tail.is_empty()) {
+        out.push_str("Before replying, recreate with TaskCreate (then TaskUpdate for status, description and metadata.progress) every request of the user that the record above shows as not finished; that bookkeeping is the only thing to do now.\n");
     }
     out.push_str("Reply with the single word: ok. Do not act on the history until the user writes.");
     out
@@ -243,6 +254,7 @@ mod tests {
             folder: "/t/topics/12".into(),
             scratch: "/c/scratch/12".into(),
             chat_topics: None,
+            tasks: false,
         }
     }
 
@@ -280,6 +292,7 @@ mod tests {
         assert!(t.contains("mcp__nier__topic_items") && t.contains("todo-for-you") && t.contains("check-this") && t.contains("item-done"));
         assert!(t.contains("data.sudo true") && t.contains("never ask the user to run sudo in a terminal"));
         assert!(t.contains("propose-split") && t.contains("accepting it applies"));
+        assert!(t.contains("propose-kind takes data.kind (area or task) and an optional data.topic (id or exact name"));
     }
 
     #[test]
@@ -355,5 +368,20 @@ mod tests {
         assert_eq!(latest_handoff(dir.path(), 3, None).unwrap().text, "new");
         let b_ms = std::fs::metadata(hd.join("b.md")).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
         assert_eq!(latest_handoff(dir.path(), 3, Some(b_ms)).unwrap().text, "old", "only handoffs older than the cut");
+    }
+
+    #[test]
+    fn a_tasks_engine_is_told_to_keep_every_request_as_a_task_and_to_carry_open_ones_over() {
+        let fresh = build(&TopicBlock { tasks: true, ..TopicBlock::default() }, &HandoffState::Missing, &[], true);
+        assert!(fresh.contains("every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words"));
+        assert!(fresh.contains("in_progress when you start it and completed only once it is done and verified"));
+        assert!(fresh.contains("description saying where it stands (branch, what it waits for") && fresh.contains("metadata.progress, a number from 0 to 5"));
+        assert!(fresh.contains("Never drop or delete a request silently"));
+        assert!(!fresh.contains("recreate with TaskCreate"), "nothing to carry over on a first start");
+        let restart = build(&TopicBlock { tasks: true, ..TopicBlock::default() }, &HandoffState::Present { text: "open: fix image pasting".into() }, &tail(), true);
+        assert!(restart.find("recreate with TaskCreate").unwrap() < restart.find("Reply with the single word: ok").unwrap());
+        let other = build(&TopicBlock::default(), &HandoffState::Present { text: "x".into() }, &tail(), true);
+        assert!(!other.contains("TaskCreate"), "an engine without a task list is not told about one");
+        assert!(crate::engine::handoff_prompt(Path::new("/t/h.md")).contains("each request of the user that is not finished with where it stands and its progress from 0 to 5"));
     }
 }

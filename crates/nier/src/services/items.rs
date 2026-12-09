@@ -120,7 +120,7 @@ pub async fn find_open_same(state: &AppState, n: &NewItem, verb: &str) -> Servic
     let body = n.body.as_deref().map(normalized_text);
     Ok(q::open_of_kind(&state.pool, topic_id, &n.kind).await?.into_iter().find(|r| {
         normalized_text(&r.text) == want
-            && (n.kind != "proposal" || proposal_verb(r).as_deref() == Some(verb))
+            && (n.kind != "proposal" || (proposal_verb(r).as_deref() == Some(verb) && r.target_topic_id == n.target_topic_id))
             && (n.kind != "route" || (r.target_topic_id == n.target_topic_id && r.name == n.name && r.body.as_deref().map(normalized_text) == body))
     }))
 }

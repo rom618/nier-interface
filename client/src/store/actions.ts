@@ -789,8 +789,16 @@ export function toggleMeta() {
 }
 
 export function toggleTasks() {
-  if (!currentCaps(getState()).has("tasks")) return;
-  set((s) => ({ showTasks: !s.showTasks }));
+  const s = getState();
+  if (!currentCaps(s).has("tasks")) return;
+  const mobile = window.matchMedia("(max-width:767px)").matches;
+  const shown = (mobile ? s.agPhone : s.agMode === "open") && s.sideTab === "agents" && s.agSel === null;
+  if (shown && s.prefs.tasksOpen) {
+    setPref("tasksOpen", false);
+    return;
+  }
+  setPref("tasksOpen", true);
+  set(mobile ? { sideTab: "agents", agPhone: true, agSel: null } : { sideTab: "agents", agMode: "open", agSel: null });
 }
 
 export function cycleMode() {
@@ -1220,6 +1228,19 @@ export async function applyMove(): Promise<boolean> {
   await openThread(mv.thread);
   toast(`Moved to ${mv.topicName}`, { label: "Undo", run: showApplied });
   return true;
+}
+
+export async function renameThread(thread: number, title: string): Promise<string | null> {
+  try {
+    const out = await api.renameThread(thread, title, false);
+    set({ modal: null });
+    if (!out.changed) return null;
+    await refresh();
+    toast(`Thread renamed to ${title.trim()}`, { label: "Undo", run: showApplied });
+    return null;
+  } catch (e) {
+    return fail(e);
+  }
 }
 
 export function startSplit(topic: number, range: SplitSheet["range"] = null) {

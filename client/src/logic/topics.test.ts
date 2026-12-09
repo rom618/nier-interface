@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, Topic } from "../api/types";
-import { chatMissing, filterNeeds, isChatTopic, isRunTopic, listedTopics, openCount, scriptLabel, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
+import { chatMissing, filterNeeds, isChatTopic, isRunTopic, kindTarget, listedTopics, openCount, scriptLabel, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
 
 const t = (id: number, last: number, started = true): Topic => ({
   id,
@@ -85,5 +85,15 @@ describe("chat topic", () => {
     expect(chatMissing([t(1, 1)], true)).toBe(true);
     expect(chatMissing([t(1, 1), chat], true)).toBe(false);
     expect(chatMissing([], false)).toBe(false);
+  });
+});
+
+describe("kind proposal target", () => {
+  it("a propose-kind card names the topic whose kind it changes", () => {
+    const card = { ...item(5, 2, false), kind: "proposal" as const, name: "radis", body: JSON.stringify({ verb: "propose-kind", data: { kind: "area", topic: "radis" } }) };
+    expect(kindTarget(card)).toEqual({ name: "radis", kind: "area" });
+    expect(kindTarget({ ...card, body: JSON.stringify({ verb: "propose-topic", data: { name: "radis" } }) })).toBeNull();
+    expect(kindTarget({ ...card, name: null })).toBeNull();
+    expect(kindTarget({ ...card, kind: "later" })).toBeNull();
   });
 });

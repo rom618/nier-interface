@@ -7,6 +7,16 @@ As rom, I want accepting a proposal to do it, so that a split or a new thread is
 - UC-thread-1 (live) An accepted thread proposal adds the thread and opening it starts a worker.
 - UC-move-1 (live) Move to topic moves the thread after a dry run and Undo brings it back.
 - UC-move-2 (live) A moved conversation keeps its history and its worker still remembers what was said, also after Undo.
+- UC-kind-1 (cargo, unit) A session proposes a kind for another topic (`propose-kind` with
+  `data.topic`, id or exact name): the card stays in the proposing topic, names the target
+  (`radis → area`), its preview says "sets the kind of radis to area", nothing changes before
+  Accept, and Accept changes the target only. Without `data.topic` the card targets its own topic;
+  an unknown topic is refused when the button is pressed.
+- UC-rename-thread-1 (e2e) More > Rename thread opens a small sheet with the thread's title; Enter
+  or Rename renames it (`POST /api/threads/{id}/rename {title, dry_run: false}`), the topic keeps its
+  name, and the toast's Undo opens Sort on the Applied tab.
+- UC-rename-thread-2 (e2e, cargo) A title another thread of the topic already has, an empty one or
+  one with a slash is refused; the sheet stays open with the error.
 - UC-split-4 (cargo) Split topic... with whole threads: a dry run shows what moves and changes
   nothing; Split moves the threads with their items into the new task topic, recorded as `split` with
   Undo, which brings them back and archives the new topic.

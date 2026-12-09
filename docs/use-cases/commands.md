@@ -15,7 +15,7 @@ nothing opens a dialog I cannot see.
   topic's engine can do: `/btw` needs `fork`, `/tasks` and the checklist `tasks`, `/compact` and the
   Compact button `compact`, `/model` `models`, `/effort` `effort`, `/context` any of models, effort or
   statusline, `/permissions` and the mode tag `permission_modes` (or `permission_hold` for the
-  panel), Ctrl+B `background`, Ctrl+T `tasks`. A gated command typed anyway adds the line "/x is not
+  panel), Ctrl+B `background`, Alt+T `tasks`. A gated command typed anyway adds the line "/x is not
   available with <engine>"; the "<engine>, no permission prompts" note shows for an engine without
   `permission_hold`. An engine the list does not name has no capability; a failed list says
   "Engine features unknown".

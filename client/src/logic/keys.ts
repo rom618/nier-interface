@@ -114,7 +114,6 @@ export function globalKeyAction(e: KeyLike, ctx: KeyContext): GlobalAction | nul
     if (k === "o") return { type: "detail" };
     if (k === "r") return { type: "history" };
     if (k === "f") return { type: "find" };
-    if (k === "t") return { type: "tasks" };
     if (k === "b") return { type: "background" };
     if (k === "z" && !e.shiftKey && !ctx.typing) return { type: "reopenSlot" };
     return null;
@@ -125,6 +124,7 @@ export function globalKeyAction(e: KeyLike, ctx: KeyContext): GlobalAction | nul
       return { type: "jump", dir: e.key === "ArrowUp" ? -1 : 1 };
     if (e.code === "KeyP" && !e.shiftKey && ctx.chatView) return { type: "meta" };
     if (e.code === "KeyC" && !e.shiftKey && !ctx.modalOpen) return { type: "chat" };
+    if (e.code === "KeyT" && !e.shiftKey && !ctx.modalOpen) return { type: "tasks" };
     const at = slotIndexFromCode(e.code, !!e.shiftKey);
     return at === null ? null : { type: "slot", index: at };
   }

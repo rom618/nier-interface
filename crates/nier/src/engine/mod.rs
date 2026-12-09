@@ -133,6 +133,7 @@ impl EngineEvent {
 pub fn handoff_prompt(path: &Path) -> String {
     format!(
         "{APP_LABEL}\n{INTERNAL_MARKER} handoff. Write a handoff of this conversation to {} now: what was asked, what is done, \
+         each request of the user that is not finished with where it stands and its progress from 0 to 5, \
          the next exact step, open questions and decisions, under 3 KB. Then reply with the single word: saved.",
         path.display()
     )

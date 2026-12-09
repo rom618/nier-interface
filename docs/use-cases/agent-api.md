@@ -66,6 +66,12 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   then writes events, threads, items, `moved_to`, the slot hand-over, the archived state and its
   `sort_applied` undo record in one transaction (`db::sort::merge_topic`); when that transaction
   fails (the undo record included) the files move back and nothing changed.
+- UC-rename-thread-3 (cargo) `POST /api/agent/threads/{id}/rename {title, dry_run=true}` renames
+  one thread (1 to 100 characters, no slash or newline, unique in its topic, else 400 or 409),
+  recorded as `rename_thread` with Undo, which is refused once the thread was renamed again.
+  `POST /api/agent/topics/{ref}/move` takes an optional `thread_name`: the moved topic's first
+  thread gets that title in the same change (409 when the area already has a thread of that
+  name), and Undo of the move gives it its old title back.
 
 Alternative and failure scenarios: a busy worker of either topic answers 409 (also on a dry run);
 a target that is not an area for a move answers 400; an item reopen that would duplicate an open

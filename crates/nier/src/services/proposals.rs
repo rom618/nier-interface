@@ -143,9 +143,13 @@ pub async fn apply(state: &AppState, item: &ItemRow, dry_run: bool) -> ServiceRe
         }
         "propose-kind" => {
             let kind = text(&data, "kind").unwrap_or("").to_string();
-            let out = topic_change::apply(state, source.id, Change::Kind(kind.clone()), ACTOR, None, dry_run).await?;
-            let summary = if dry_run { format!("sets the kind of {} to {kind}", source.name) } else { format!("set the kind of {} to {kind}", source.name) };
-            Ok(ApplyOut { summary, name: Some(source.name.clone()), topic_id: Some(source.id), applied_id: out.id, ..Default::default() })
+            let target = match item.target_topic_id {
+                Some(id) => tq::get_topic(&state.pool, id).await?.ok_or(ServiceError::NotFound)?,
+                None => source,
+            };
+            let out = topic_change::apply(state, target.id, Change::Kind(kind.clone()), ACTOR, None, dry_run).await?;
+            let summary = if dry_run { format!("sets the kind of {} to {kind}", target.name) } else { format!("set the kind of {} to {kind}", target.name) };
+            Ok(ApplyOut { summary, name: Some(target.name.clone()), topic_id: Some(target.id), applied_id: out.id, ..Default::default() })
         }
         "propose-move" => {
             let thread_id = item.thread_id.ok_or_else(|| ServiceError::BadRequest("the proposal has no thread to move".into()))?;
