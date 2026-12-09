@@ -246,6 +246,19 @@ export const Blocks = memo(function Blocks({
                 <ShellOut output={b.output} />
               </div>
             );
+          case "answer":
+            return (
+              <div className="answers" key={b.key}>
+                {b.answers.map((a) => (
+                  <div className="chip answer" key={a.id} title={a.question ?? undefined}>
+                    <span className="okc">{"\u2713"}</span>
+                    {a.question && <span className="q">{a.question}</span>}
+                    <b>{a.answer}</b>
+                    <span className="age">sent</span>
+                  </div>
+                ))}
+              </div>
+            );
           case "chip":
             return (
               <div className="chip" key={b.key}>

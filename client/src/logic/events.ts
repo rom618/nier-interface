@@ -5,6 +5,26 @@ export interface ToolLine {
   result: ToolResultBody | null;
 }
 
+export interface AnswerLine {
+  id: number;
+  question: string | null;
+  answer: string;
+}
+
+const ANSWER_LINE = /^Answers? to question #(\d+): (.+)$/;
+const QUESTION_MAX = 70;
+
+export function answerLines(text: string, sent: string | undefined): AnswerLine[] | null {
+  const lines = text.split("\n").filter((l) => l.trim());
+  const found = lines.map((l) => ANSWER_LINE.exec(l));
+  if (!lines.length || found.some((m) => !m)) return null;
+  return found.map((m) => {
+    const id = Number(m![1]);
+    const q = new RegExp(`Question #${id} was(?: a form)?:\\s*\\n?(.*)`).exec(sent ?? "")?.[1]?.trim().replace(/^"|"\.?$/g, "");
+    return { id, question: q ? (q.length > QUESTION_MAX ? `${q.slice(0, QUESTION_MAX - 1)}\u2026` : q) : null, answer: m![2] };
+  });
+}
+
 export type AgentPart = { kind: "text"; text: string } | { kind: "tools"; tools: ToolLine[] };
 
 export type Block =
@@ -21,6 +41,7 @@ export type Block =
       error?: string;
       output?: ShellOutputBody;
     }
+  | { type: "answer"; key: string; answers: AnswerLine[] }
   | { type: "shell"; key: string; output: ShellOutputBody }
   | { type: "agent"; key: string; parts: AgentPart[] }
   | { type: "chip"; key: string; text: string; link?: string }
@@ -107,8 +128,13 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
       out.push({ type: "day", label: dayLabel(e.ts, now), key: `d${day}` });
     }
     switch (e.kind) {
-      case "user_text":
+      case "user_text": {
         closeAgent();
+        const answers = e.body.shell || e.body.delivery === "failed" ? null : answerLines(e.body.text, e.body.sent_text);
+        if (answers) {
+          out.push({ type: "answer", key: `e${e.id}`, answers });
+          break;
+        }
         out.push({
           type: "user",
           key: `e${e.id}`,
@@ -121,6 +147,7 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
           error: e.body.error,
         });
         break;
+      }
       case "assistant_text":
         if (!agent) {
           agent = { type: "agent", key: `e${e.id}`, parts: [] };
@@ -180,7 +207,8 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
         break;
     }
   }
-  return out;
+  const answered = new Set(out.flatMap((b) => (b.type === "answer" ? b.answers.map((a) => a.answer) : [])));
+  return out.filter((b) => !(b.type === "flow" && !b.fail && answered.has(b.line)));
 }
 
 export function userMessages(events: ConversationEvent[]): string[] {
