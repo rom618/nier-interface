@@ -1121,9 +1121,13 @@ export function toggleDetail() {
   set((s) => ({ detail: !s.detail }));
 }
 
+export function refreshStats() {
+  api.getStats().then((stats) => set({ stats })).catch(() => undefined);
+}
+
 export function showStats(on: boolean) {
   set({ view: on ? "stats" : "chat" });
-  if (on) api.getStats().then((stats) => set({ stats })).catch(() => undefined);
+  if (on) refreshStats();
 }
 
 let beforeChat: number | null = null;

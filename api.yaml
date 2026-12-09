@@ -4653,6 +4653,28 @@ components:
         ts:
           type: integer
           format: int64
+    PoolDayTopic:
+      type: object
+      required:
+      - family
+      - ts
+      - name
+      - account_pct
+      - eur
+      properties:
+        account_pct:
+          type: number
+          format: double
+        eur:
+          type: number
+          format: double
+        family:
+          type: string
+        name:
+          type: string
+        ts:
+          type: integer
+          format: int64
     PoolFamily:
       type: object
       required:
@@ -4744,33 +4766,44 @@ components:
           - number
           - 'null'
           format: double
+    PoolModelCost:
+      type: object
+      required:
+      - model
+      - account_pct
+      - eur
+      properties:
+        account_pct:
+          type: number
+          format: double
+        eur:
+          type: number
+          format: double
+        model:
+          type: string
     PoolStats:
       type: object
       required:
       - families
       - week_start_ms
-      - week_eur
-      - outside_eur
-      - conversations
+      - pending
       - topics
+      - day_topics
       properties:
-        conversations:
-          type: integer
-          format: int64
+        day_topics:
+          type: array
+          items:
+            $ref: '#/components/schemas/PoolDayTopic'
         families:
           type: array
           items:
             $ref: '#/components/schemas/PoolFamily'
-        outside_eur:
-          type: number
-          format: double
+        pending:
+          type: boolean
         topics:
           type: array
           items:
             $ref: '#/components/schemas/PoolTopicRow'
-        week_eur:
-          type: number
-          format: double
         week_start_ms:
           type: integer
           format: int64
@@ -4783,17 +4816,30 @@ components:
     PoolTopicRow:
       type: object
       required:
+      - family
       - name
       - account_pct
       - eur
       - warm_eur
+      - conversations
       properties:
         account_pct:
           type: number
           format: double
+        conversations:
+          type: integer
+          format: int64
         eur:
           type: number
           format: double
+        family:
+          type: string
+        models:
+          type:
+          - array
+          - 'null'
+          items:
+            $ref: '#/components/schemas/PoolModelCost'
         name:
           type: string
         warm_eur:

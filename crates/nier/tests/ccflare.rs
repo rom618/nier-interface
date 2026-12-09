@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const MIN: i64 = 60_000;
+const DAY: i64 = 86_400_000;
+const DAY0: i64 = 1_796_169_600_000;
 
 struct FakeCcflare {
     calls: Mutex<Vec<String>>,
@@ -39,7 +41,7 @@ impl JsonApi for FakeCcflare {
             }}));
         }
         if path == "/api/me/usage" {
-            let days: Vec<Value> = (0..7).map(|i| json!({"ts": 1_796_169_600_000_i64 + i * 86_400_000, "accountPct": i as f64, "costEur": i as f64 * 0.5})).collect();
+            let days: Vec<Value> = (0..7).map(|i| json!({"ts": DAY0 + i * DAY, "accountPct": i as f64, "costEur": i as f64 * 0.5})).collect();
             return Ok(json!({"families": {
                 "claude": {"days": days, "pool": {"live": 1, "total": 2, "banked": 6, "onCredits": 0}, "forecast": {"leftAccounts": 3.9, "dryAt": null, "shortfallPct": 0, "holdsWithBanked": false, "nextWeek": {"needed": 7.6, "have": 5.5}}, "caps": []},
                 "codex": {"days": days, "pool": {"live": 1, "total": 2, "banked": 1, "onCredits": 1}, "forecast": {"leftAccounts": 0, "dryAt": 1_796_644_800_000_i64, "shortfallPct": 73.7, "holdsWithBanked": false, "nextWeek": null}, "caps": []}
@@ -47,8 +49,14 @@ impl JsonApi for FakeCcflare {
         }
         if path.starts_with("/api/conversations/list?") {
             let ids = path.split("ids=").nth(1).unwrap_or("");
-            let items: Vec<Value> = ids.split(',').filter(|id| *id == "session-nier-1").map(|id| json!({"id": id, "turns": 3, "accountPct": 2.5, "costEur": 1.2, "models": ["claude-opus-5-5"]})).collect();
+            let from: i64 = path.split("from=").nth(1).and_then(|x| x.split('&').next()).and_then(|x| x.parse().ok()).unwrap_or(0);
+            let quiet_day = (0..6).any(|i| from == DAY0 + i * DAY);
+            let items: Vec<Value> = ids.split(',').filter(|id| *id == "session-nier-1" && !quiet_day).map(|id| json!({"id": id, "turns": 3, "accountPct": 2.5, "costEur": 1.2, "models": ["claude-haiku-5-5", "claude-opus-5-5"]})).collect();
             return Ok(json!({"items": items, "nextCursor": null, "total": items.len()}));
+        }
+        if path.starts_with("/api/requests/list?conversationId=session-nier-1&") {
+            let totals = if path.contains("models=claude-opus-5-5&") { json!({"accountPct": 2.0, "costEur": 1.0}) } else { json!({"accountPct": 0.5, "costEur": 0.2}) };
+            return Ok(json!({"items": [], "total": 1, "totals": totals}));
         }
         Err(format!("not served: {path}"))
     }
@@ -89,34 +97,64 @@ async fn the_header_gauge_shows_the_pool_by_family_without_account_names() {
     assert!(!v.to_string().contains("used7d") && !v.to_string().contains("blocking"), "no per-account data leaves Nier: {v}");
     let (_, threads) = env.call("GET", "/api/accounts/threads", None).await;
     assert_eq!(threads, json!([]));
-    assert_eq!(fake.calls.lock().unwrap().len(), 2);
+    env.call("GET", "/api/usage", None).await;
+    assert!(env.state.usage.limits(nier::db::now_ms()).await.is_ok());
+    assert_eq!(fake.calls.lock().unwrap().len(), 2, "the header, the warm-up guard and Stats share one cached read of /api/me/bar and /api/me/usage");
+}
+
+fn calls_since(fake: &FakeCcflare, from: usize) -> Vec<String> {
+    fake.calls.lock().unwrap()[from..].to_vec()
 }
 
 #[tokio::test]
-async fn stats_price_each_topic_from_its_sessions_conversations_in_one_batched_call() {
-    let (env, fake) = ccflare_env().await;
+async fn stats_price_each_topic_by_family_and_day_then_fill_in_the_model_split_from_a_cache() {
+    let (mut env, fake) = ccflare_env().await;
     let thread = worked_topic(&env, "job").await;
     let topic: i64 = sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(thread).fetch_one(&env.state.pool).await.unwrap();
     sqlx::query("INSERT INTO warmups (thread_id, topic_id, session_id, ts, ok, cache_read, input, output) VALUES (?, ?, 'session-nier-1', 1, 1, 120000, 5, 4)").bind(thread).bind(topic).execute(&env.state.pool).await.unwrap();
-    env.new_thread("quiet").await;
+    let quiet = env.new_thread("quiet").await;
+    sqlx::query("INSERT INTO workers (thread_id, engine, session_id, tmux_name, token_hash, state, started, last_activity) VALUES (?, 'fake', 'session-last-month', 'x', 'h', 'dead', 1, 1)").bind(quiet).execute(&env.state.pool).await.unwrap();
+
     let (s, v) = env.call("GET", "/api/stats", None).await;
     assert_eq!((s.as_u16(), v["model"].as_str()), (200, Some("pool")), "{v}");
     let pool = &v["pool"];
-    assert_eq!(pool["conversations"].as_i64(), Some(1));
+    assert_eq!(pool["week_start_ms"].as_i64(), Some(DAY0 + 5 * DAY));
     assert_eq!(pool["topics"].as_array().unwrap().len(), 1, "a topic with no conversation is left out: {pool}");
     let row = &pool["topics"][0];
-    assert_eq!((row["name"].as_str(), row["account_pct"].as_f64(), row["eur"].as_f64()), (Some("job"), Some(2.5), Some(1.2)));
+    assert_eq!((row["family"].as_str(), row["name"].as_str(), row["account_pct"].as_f64(), row["eur"].as_f64(), row["conversations"].as_i64()), (Some("claude"), Some("job"), Some(2.5), Some(1.2), Some(1)));
     let warm = row["warm_eur"].as_f64().unwrap();
     assert!(warm > 0.0 && warm < 1.2, "{warm}");
-    assert_eq!(pool["week_eur"].as_f64(), Some(11.0));
-    assert!((pool["outside_eur"].as_f64().unwrap() - 9.8).abs() < 1e-9);
-    let calls = fake.calls.lock().unwrap().clone();
-    let lists: Vec<&String> = calls.iter().filter(|c| c.starts_with("/api/conversations/list")).collect();
-    assert_eq!(lists.len(), 1, "{calls:?}");
-    assert!(lists[0].contains("&to=") && lists[0].contains("from=") && lists[0].ends_with("ids=session-nier-1"), "{}", lists[0]);
-    let week_start = pool["week_start_ms"].as_i64().unwrap();
-    assert_eq!(week_start, 1_796_601_600_000_i64);
-    assert!(lists[0].starts_with(&format!("/api/conversations/list?from={week_start}&")));
+    assert_eq!((row["models"].clone(), pool["pending"].as_bool()), (Value::Null, Some(true)), "two models: plain bar until the split is read");
+    assert_eq!(pool["day_topics"], json!([{"family": "claude", "ts": DAY0 + 6 * DAY, "name": "job", "account_pct": 2.5, "eur": 1.2}]));
+    let cold = calls_since(&fake, 0);
+    let lists: Vec<&String> = cold.iter().filter(|c| c.starts_with("/api/conversations/list")).collect();
+    assert_eq!(lists.len(), 7, "one list call per day: {cold:?}");
+    for (i, l) in lists.iter().enumerate() {
+        assert!(l.starts_with(&format!("/api/conversations/list?from={}&", DAY0 + i as i64 * DAY)) && l.ends_with("ids=session-nier-1"), "{l}");
+    }
+    assert!(!cold.iter().any(|c| c.contains("session-last-month")), "a session idle since before the window is not sent");
+
+    for _ in 0..200 {
+        if calls_since(&fake, 0).iter().filter(|c| c.starts_with("/api/requests/list")).count() == 2 && sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ccflare_costs WHERE kind = 'model'").fetch_one(&env.state.pool).await.unwrap() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let models: Vec<String> = calls_since(&fake, 0).into_iter().filter(|c| c.starts_with("/api/requests/list")).collect();
+    assert_eq!(models.len(), 2, "one call per model of the conversation: {models:?}");
+    assert!(models.iter().all(|c| c.contains(&format!("&from={}&", DAY0 + 5 * DAY)) && c.ends_with("&limit=1")), "{models:?}");
+
+    let before = fake.calls.lock().unwrap().len();
+    let (_, v) = env.call("GET", "/api/stats", None).await;
+    assert_eq!(v["pool"]["pending"].as_bool(), Some(false));
+    assert_eq!(v["pool"]["topics"][0]["models"], json!([{"model": "opus", "account_pct": 2.0, "eur": 1.0}, {"model": "haiku", "account_pct": 0.5, "eur": 0.2}]));
+    assert_eq!(calls_since(&fake, before), Vec::<String>::new(), "warm: past days, the model split and the pool are all cached");
+
+    env.state.usage = Arc::new(Ccflare::new(fake.clone()));
+    let before = fake.calls.lock().unwrap().len();
+    let (_, v) = env.call("GET", "/api/stats", None).await;
+    assert_eq!(v["pool"]["topics"][0]["models"][0]["model"].as_str(), Some("opus"));
+    assert_eq!(calls_since(&fake, before), ["/api/me/bar", "/api/me/usage"], "after a restart the days and the split come from the database");
 }
 
 #[tokio::test]

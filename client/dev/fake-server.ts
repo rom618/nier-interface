@@ -133,17 +133,36 @@ function poolSeed(now: number): PoolStats {
     forecast: { left_accounts: 0, dry_at: now + 9 * 3_600_000, shortfall_pct: 73.7, holds_with_banked: false, next_week_needed: 1.4, next_week_have: 1.1 },
     status: "amber", why: "the pool runs dry before the weekly reset",
   };
-  return {
-    families: [claude, codex], week_start_ms: claude.days[5].ts, week_eur: 28.28, outside_eur: 15.38, conversations: 14,
-    topics: [
-      { name: "roberta", account_pct: 9.8, eur: 4.07, warm_eur: 0.38 },
-      { name: "nier", account_pct: 8.6, eur: 3.57, warm_eur: 0.58 },
-      { name: "ciel", account_pct: 6.4, eur: 2.66, warm_eur: 0.21 },
-      { name: "kuro", account_pct: 2.6, eur: 1.08, warm_eur: 0.08 },
-      { name: "jetson", account_pct: 1.2, eur: 0.52, warm_eur: 0 },
-    ],
-  };
+  const split = (pct: number, eur: number, models: [string, number][]) => models.map(([model, share]) => ({ model, account_pct: pct * share, eur: eur * share }));
+  const row = (family: string, name: string, account_pct: number, eur: number, warm_eur: number, conversations: number, models: [string, number][]) => ({ family, name, account_pct, eur, warm_eur, conversations, models: split(account_pct, eur, models) });
+  const claudeMix: [string, number][] = [["opus", 0.7], ["sonnet", 0.26], ["haiku", 0.04]];
+  const topics = [
+    row("claude", "roberta", 9.8, 4.07, 0.38, 3, claudeMix),
+    row("claude", "nier", 8.6, 3.57, 0.58, 4, [["opus", 0.85], ["sonnet", 0.1], ["haiku", 0.05]]),
+    row("claude", "ciel", 6.4, 2.66, 0.21, 2, [["opus", 0.4], ["sonnet", 0.55], ["haiku", 0.05]]),
+    row("claude", "kuro", 2.6, 1.08, 0.08, 1, [["sonnet", 0.8], ["haiku", 0.2]]),
+    row("claude", "jetson", 1.2, 0.52, 0, 1, [["sonnet", 1]]),
+    row("codex", "nier", 20.1, 8.84, 0, 2, [["gpt-6.2-sol", 0.9], ["gpt-6.2-astra", 0.1]]),
+    row("codex", "kuro", 6.5, 2.86, 0, 1, [["gpt-6.2-sol", 1]]),
+  ];
+  const weights: Record<string, number> = { roberta: 0.3, nier: 0.25, ciel: 0.15, kuro: 0.08, jetson: 0.04 };
+  const day_topics = [claude, codex].flatMap((f) =>
+    f.days.flatMap((d) =>
+      topics
+        .filter((t) => t.family === f.name && d.account_pct > 0)
+        .map((t) => ({ family: f.name, ts: d.ts, name: t.name, account_pct: d.account_pct * (f.name === "codex" ? t.account_pct / 34.6 : weights[t.name]), eur: d.eur * (f.name === "codex" ? t.eur / 15.25 : weights[t.name]) })),
+    ),
+  );
+  return { families: [claude, codex], week_start_ms: claude.days[5].ts, pending: false, topics, day_topics };
 }
+
+function poolView(): PoolStats {
+  if (poolPending <= 0) return db.pool;
+  poolPending -= 1;
+  return { ...db.pool, pending: true, topics: db.pool.topics.map((t) => ({ ...t, models: null })) };
+}
+
+let poolPending = 0;
 let held: { id: number; text: string; created: number }[] = [];
 let heldId = 1;
 let routeTarget = 0;
@@ -1010,6 +1029,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       timers.clear();
       undoers.clear();
       db = seed();
+      poolPending = 0;
       hooks.delay = 0;
       hooks.failDelivery = false;
       hooks.hold = false;
@@ -1025,6 +1045,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (path === "/dev/usage") {
       db.usageModel = b.model === "pool" ? "pool" : "accounts";
       if (b.claude) Object.assign(db.pool.families[0], b.claude);
+      poolPending = typeof b.pending === "number" ? b.pending : 0;
       return json(res, 200, { model: db.usageModel });
     }
     if (path === "/dev/me") {
@@ -1732,7 +1753,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (path === "/api/usage") return json(res, 200, db.usageModel === "pool" ? { model: "pool", families: db.pool.families } : { model: "accounts", accounts: db.usage });
   if (path === "/api/accounts/threads") return json(res, 200, []);
-  if (path === "/api/stats") return json(res, 200, db.usageModel === "pool" ? { model: "pool", pool: db.pool } : { model: "accounts", accounts: db.stats });
+  if (path === "/api/stats") return json(res, 200, db.usageModel === "pool" ? { model: "pool", pool: poolView() } : { model: "accounts", accounts: db.stats });
   if (path === "/api/search") {
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const hits = Object.values(db.events).flat().filter((e) => e.kind === "user_text" && String((e.body as { text: string }).text).toLowerCase().includes(q)).map((e) => ({ thread_id: e.thread_id, seq: e.seq, snippet: (e.body as { text: string }).text }));
