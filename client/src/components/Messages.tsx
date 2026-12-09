@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Activity, ConversationEvent } from "../api/types";
 import { groupEvents, visibleTools, waitingKeys } from "../logic/events";
 import { fmt, tok } from "../logic/format";
+import { snapAfterWheel } from "../logic/scrollSnap";
 import { interrupt } from "../store/actions";
 import { currentTopicId } from "../store/selectors";
 import { useStore } from "../store/store";
@@ -102,9 +103,11 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
     };
     el.addEventListener("scroll", on);
     el.addEventListener("wheel", up, { passive: true });
+    const unsnap = snapAfterWheel(el);
     return () => {
       el.removeEventListener("scroll", on);
       el.removeEventListener("wheel", up);
+      unsnap();
     };
   }, []);
 
