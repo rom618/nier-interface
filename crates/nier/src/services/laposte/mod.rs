@@ -440,7 +440,7 @@ fn receipt_names(output: &str, thread: &str) -> bool {
 
 /// The topic whose agent started this message's thread with `laposte send` in its own shell. La Poste counts that send as coming from a terminal, so the answer has no conversation to go back to and comes to sorting.
 async fn sender_topic(state: &AppState, rpc: &Rpc, item: &wire::QueueItem) -> ServiceResult<Option<i64>> {
-    let shown: wire::Shown = rpc.call_as("show", json!({"ref": item.mid})).await.map_err(unavailable)?;
+    let shown: wire::Shown = rpc.call_as("show", json!({"ref": item.short})).await.map_err(unavailable)?;
     let Some(thread) = thread_short(&shown.header).filter(|t| *t != item.short && t.len() >= SHORT_MIN) else { return Ok(None) };
     let Some((topic_id, _)) = q::receipts(&state.pool, &thread[..SHORT_MIN]).await?.into_iter().find(|(_, out)| receipt_names(out, thread)) else { return Ok(None) };
     Ok(tq::get_topic(&state.pool, topic_id).await?.filter(holds_address).map(|t| t.id))

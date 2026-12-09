@@ -135,7 +135,8 @@ impl Daemon {
             "popup.queue" => Ok(json!({"items": s.queue, "new_harnesses": [], "recent_dirs": [], "open_defaults": {}, "terminal_ok": true})),
             "popup.shown" => Ok(json!({})),
             "show" => {
-                let mid = p["ref"].as_str().unwrap();
+                let r = p["ref"].as_str().unwrap();
+                let Some(mid) = r.strip_prefix("LP-") else { return Err((1003, format!("La Poste: aucun message LP-{} ici", r.to_uppercase()))) };
                 let thread = s.threads.get(mid).cloned().unwrap_or_else(|| format!("LP-{mid}"));
                 Ok(json!({"header": format!("✉ La Poste · message de Mathieu (laptop de Mathieu) · signature vérifiée\nquestion · fil {thread} · utile jusqu'à 18:00")}))
             }
