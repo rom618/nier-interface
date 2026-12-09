@@ -342,8 +342,17 @@ details.task p{margin:0 0 var(--space-1)}
 .cmeta .sp{flex:1}
 .cbw{position:relative;max-width:760px;margin:0 auto}
 .cbw .cbox{max-width:none}
-.cbox.shell{outline:1.5px solid var(--text-muted)}
+.cbox.shell{outline:2px solid var(--warn)}
 .cbox.shell textarea{font-family:var(--font-mono);font-size:var(--text-s)}
+.shmark{align-self:center;flex:none;font-family:var(--font-mono);font-weight:700;color:var(--warn);padding-left:var(--space-3)}
+#shellTag{color:var(--warn);font-weight:600}
+.shout{margin-top:var(--space-1);font-family:var(--font-mono);font-size:var(--text-s);text-align:left}
+.shcwd{color:var(--text-muted);overflow-wrap:anywhere}
+.shbody{border-left:2px solid var(--border);padding-left:var(--space-3)}
+.shbody.fold{max-height:calc(20 * 1.45em);overflow:hidden}
+.shbody pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.45}
+.shse{color:var(--danger-text)}
+.shnone{color:var(--text-muted)}
 .ac{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:40;background:var(--surface);box-shadow:var(--shadow-2);border-radius:var(--radius-m);padding:var(--space-2);max-height:260px;overflow:auto}
 .aci{display:flex;gap:var(--space-4);align-items:baseline;width:100%;border:0;background:none;text-align:left;min-height:36px;padding:0 var(--space-3);border-radius:var(--radius-s)}
 .aci.sel,.aci:hover{background:var(--surface-2)}

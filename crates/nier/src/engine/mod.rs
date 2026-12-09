@@ -109,6 +109,7 @@ pub enum EngineEventKind {
     AssistantText { text: String, message_id: Option<String>, stop_reason: Option<String> },
     ToolCall { id: String, name: String, input: Value },
     ToolResult { tool_use_id: String, content: String, is_error: bool },
+    ShellOutput { stdout: String, stderr: String, cwd: Option<String> },
     Usage { model: String, input: i64, cache_write: i64, cache_read: i64, output: i64, message_id: String },
     Compacted,
     TurnEnd,

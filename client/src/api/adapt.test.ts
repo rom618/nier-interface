@@ -22,6 +22,12 @@ describe("wire adapters", () => {
     expect(adaptEvent(raw("tool_result", { tool_use_id: "t1", content: "boom", is_error: true }))).toMatchObject({ body: { ok: false } });
     expect(adaptEvent(raw("button", { verb: "status", text: "Importing" }))).toMatchObject({ kind: "chip", body: { text: "Importing" } });
   });
+  it("reads a ! message as a shell command and keeps its output with the folder it ran in", () => {
+    expect(adaptEvent(raw("user_text", { text: "!git status", delivery: "delivered" }))).toMatchObject({ kind: "user_text", body: { text: "git status", shell: true } });
+    expect(adaptEvent(raw("user_text", { text: "why!" }))).toMatchObject({ body: { text: "why!", shell: false } });
+    expect(adaptEvent(raw("shell_output", { stdout: "", stderr: "fatal\n", cwd: "/t/75" }))).toMatchObject({ kind: "shell_output", body: { stdout: "", stderr: "fatal\n", cwd: "/t/75" } });
+    expect(adaptEvent(raw("shell_output", { stdout: "a", stderr: "", cwd: null }))).toMatchObject({ body: { cwd: null } });
+  });
   it("hides usage and unknown kinds", () => {
     expect(adaptEvent(raw("usage", { model: "x" }))).toBeNull();
     expect(adaptEvent(raw("whatever", {}))).toBeNull();

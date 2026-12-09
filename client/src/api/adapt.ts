@@ -91,8 +91,13 @@ export function adaptEvent(raw: RawEvent): ConversationEvent | null {
   const base = { id: raw.id, thread_id: raw.thread_id, seq: raw.seq, ts: raw.ts };
   const role = (raw.role === "user" || raw.role === "assistant" ? raw.role : "system") as ConversationEvent["role"];
   switch (raw.kind) {
-    case "user_text":
-      return { ...base, kind: "user_text", role, body: { text: str(b.text), shell: b.shell === true, queued: b.queued === true, ...deliveryOf(b) } };
+    case "user_text": {
+      const text = str(b.text);
+      const bang = text.startsWith("!");
+      return { ...base, kind: "user_text", role, body: { text: bang ? text.slice(1) : text, shell: bang || b.shell === true, queued: b.queued === true, ...deliveryOf(b) } };
+    }
+    case "shell_output":
+      return { ...base, kind: "shell_output", role: "system", body: { stdout: str(b.stdout), stderr: str(b.stderr), cwd: typeof b.cwd === "string" ? b.cwd : null } };
     case "assistant_text":
       return { ...base, kind: "assistant_text", role, body: { text: str(b.text) } };
     case "tool_call":

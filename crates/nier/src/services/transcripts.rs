@@ -821,6 +821,7 @@ pub fn imported_event(e: &EngineEvent, row: &TranscriptRow, line_offset: u64, id
         EngineEventKind::AssistantText { text, message_id, .. } => ("assistant_text", "assistant", json!({"text": text, "message_id": message_id})),
         EngineEventKind::ToolCall { id, name, input } => ("tool_call", "assistant", json!({"id": id, "name": name, "input": input})),
         EngineEventKind::ToolResult { tool_use_id, content, is_error } => ("tool_result", "tool", json!({"tool_use_id": tool_use_id, "content": content, "is_error": is_error})),
+        EngineEventKind::ShellOutput { stdout, stderr, cwd } => ("shell_output", "tool", json!({"stdout": clip_bytes(stdout, CLIP_TOOL_BYTES), "stderr": clip_bytes(stderr, CLIP_TOOL_BYTES), "cwd": cwd})),
         _ => return None,
     };
     let (mut body, redacted) = redact::redact_body(kind, &body, paths);

@@ -51,8 +51,8 @@ export function escAction(c: EscContext): EscAction {
   if (c.modalOpen) return "closeModal";
   if (c.agentView) return "back";
   if (c.promptShown) return "denyPrompt";
+  if (c.shell) return "exitShell";
   if (c.working) return "interrupt";
-  if (c.shell && c.boxEmpty) return "exitShell";
   if (c.doubleEsc) return c.boxEmpty ? "rewind" : "clearDraft";
   return "blur";
 }

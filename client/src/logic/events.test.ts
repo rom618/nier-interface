@@ -33,6 +33,15 @@ describe("conversation grouping", () => {
     const b = mergeEvent(mergeEvent(a, events[0]), events[1]);
     expect(b.map((e) => e.seq)).toEqual([1, 2]);
   });
+  it("puts a shell command and its output in one block", () => {
+    const out = { stdout: "", stderr: "fatal\n", cwd: "/t/75" };
+    const blocks = groupEvents([ev(1, "user_text", { text: "git status", shell: true }), ev(2, "shell_output", out), ev(3, "user_text", { text: "next" })], T);
+    expect(blocks.map((b) => b.type)).toEqual(["day", "user", "user"]);
+    expect(blocks[1]).toMatchObject({ shell: true, text: "git status", output: out });
+    expect(blocks[2]).not.toHaveProperty("output");
+    const alone = groupEvents([ev(1, "user_text", { text: "hi" }), ev(2, "shell_output", out)], T);
+    expect(alone.map((b) => b.type)).toEqual(["day", "user", "shell"]);
+  });
   it("lists user messages for recall, shell ones with a bang", () => {
     expect(userMessages([ev(1, "user_text", { text: "ls", shell: true }), events[0]])).toEqual(["!ls", "why?"]);
   });

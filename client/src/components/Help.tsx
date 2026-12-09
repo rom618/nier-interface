@@ -25,7 +25,7 @@ const CC: [string, string][] = [
   ["Enter", "Send. Shift+Enter adds a line"],
   ["Ctrl Z, Ctrl Shift Z", "In the box: undo and redo, pastes and cleared text included (Ctrl Y redoes too)"],
   ["Ctrl Enter", "Send now, into the running turn. In an empty box: send the queued messages now"],
-  ["Esc", "Closes a menu or window, leaves an agent view, denies a permission or clears a question's pick, interrupts while working (your text stays), leaves shell mode, else leaves the composer"],
+  ["Esc", "Closes a menu or window, leaves an agent view, denies a permission or clears a question's pick, leaves shell mode (keeps your text, never interrupts), interrupts while working (your text stays), else leaves the composer"],
   ["Esc Esc", "Idle with text: clear the box. Idle and empty: rewind the conversation to before an earlier message"],
   ["Up", "In an empty box: take back the last queued message, then recall previous messages"],
   ["Shift Tab", "Cycle permission mode. The default is auto and nothing is shown for it; any other mode shows a small label by the composer"],

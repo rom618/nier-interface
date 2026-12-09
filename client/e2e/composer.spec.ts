@@ -529,6 +529,85 @@ test.describe("composer", () => {
     await expect(page.locator("#act .av")).toBeVisible();
   };
 
+  test("UC-shell-1: a ! command runs once, the box goes back to normal and the next message goes to the agent", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.pressSequentially("!git status");
+    await expect(page.locator("#shellTag")).toBeVisible();
+    await expect(page.locator("#cbox .shmark")).toHaveText("!");
+    await box.press("Enter");
+    await expect(page.locator("#shellTag")).toBeHidden();
+    await expect(page.locator("#cbox .shmark")).toHaveCount(0);
+    const cmd = page.locator(".msg.user").filter({ has: page.locator(".bubble.sh") }).last();
+    await expect(cmd.locator(".bubble")).toHaveText("! git status");
+    await expect(cmd.locator(".shcwd")).toHaveText(/^in \/home\/dev\/\.local\/share\/nier\/topics\/\d+$/);
+    await expect(cmd.locator(".shse")).toHaveText("fatal: not a git repository (or any of the parent directories): .git");
+    await expect(page.locator(".bubble.sh")).toHaveCount(1);
+    await expect(page.locator("#thread")).not.toContainText("<bash-");
+    const sent = page.waitForRequest((r) => r.method() === "POST" && /\/messages$/.test(r.url()));
+    await box.pressSequentially("also review this");
+    await box.press("Enter");
+    expect((await sent).postDataJSON().text).toBe("also review this");
+    await expect(page.locator(".msg.user .bubble").last()).toHaveText("also review this");
+    await expect(page.locator(".msg.agent").last()).toContainText("Echo: also review this");
+  });
+
+  test("UC-shell-2: a command with no output says so, a long one folds", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    await sendMessage(page, "!true");
+    await expect(page.locator(".msg.user .shout").last().locator(".shnone")).toHaveText("(no output)");
+    await sendMessage(page, "!seq 40");
+    const out = page.locator(".msg.user .shout").last();
+    await expect(out.locator(".shmore")).toHaveText("Show all 40 lines");
+    await expect(out.locator(".shbody")).toHaveClass(/fold/);
+    await out.locator(".shmore").click();
+    await expect(out.locator(".shbody")).not.toHaveClass(/fold/);
+  });
+
+  test("UC-shell-3: Esc in shell mode leaves it and keeps the text, without interrupting a running turn", async ({ page, isMobile }) => {
+    test.skip(isMobile, "keys are for the desktop client");
+    await holdTurn(page);
+    let interrupted = false;
+    page.on("request", (r) => {
+      if (/\/interrupt$/.test(r.url())) interrupted = true;
+    });
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.pressSequentially("!ls -la");
+    await expect(page.locator("#shellTag")).toBeVisible();
+    await box.press("Escape");
+    await expect(page.locator("#shellTag")).toBeHidden();
+    await expect(box).toHaveValue("ls -la");
+    await page.waitForTimeout(300);
+    expect(interrupted).toBe(false);
+    await expect(page.locator("#act .av")).toBeVisible();
+  });
+
+  test("UC-shell-4: an image pasted in shell mode is attached and the box leaves shell mode", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.pressSequentially("!");
+    await expect(page.locator("#shellTag")).toBeVisible();
+    const put = page.waitForRequest((r) => r.method() === "PUT" && /\/folder\/in\/pasted-\d{8}-\d{6}\.png/.test(r.url()));
+    await box.evaluate((el) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], "image.png", { type: "image/png" }));
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await put;
+    await expect(page.locator("#shellTag")).toBeHidden();
+    await expect(box).toHaveValue("[Image #1] ");
+    const sent = page.waitForRequest((r) => r.method() === "POST" && /\/messages$/.test(r.url()));
+    await box.pressSequentially("this is what shows");
+    await box.press("Enter");
+    expect((await sent).postDataJSON().text).toMatch(/^@in\/pasted-\d{8}-\d{6}\.png this is what shows$/);
+  });
+
   test("UC-queue-8: Up in an empty box takes back the queued message", async ({ page, isMobile }) => {
     test.skip(isMobile, "keys are for the desktop client");
     await holdTurn(page);

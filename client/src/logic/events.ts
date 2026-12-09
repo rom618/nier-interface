@@ -1,4 +1,4 @@
-import type { ConversationEvent, Delivery, ToolCallBody, ToolResultBody } from "../api/types";
+import type { ConversationEvent, Delivery, ShellOutputBody, ToolCallBody, ToolResultBody } from "../api/types";
 
 export interface ToolLine {
   call: ToolCallBody;
@@ -19,7 +19,9 @@ export type Block =
       queued: boolean;
       delivery?: Delivery;
       error?: string;
+      output?: ShellOutputBody;
     }
+  | { type: "shell"; key: string; output: ShellOutputBody }
   | { type: "agent"; key: string; parts: AgentPart[] }
   | { type: "chip"; key: string; text: string; link?: string }
   | { type: "results"; key: string; lines: string[] }
@@ -141,6 +143,13 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
       }
       case "tool_result":
         break;
+      case "shell_output": {
+        closeAgent();
+        const cmd = out.findLast((b) => b.type === "user");
+        if (cmd?.type === "user" && cmd.shell && !cmd.output) cmd.output = e.body;
+        else out.push({ type: "shell", key: `e${e.id}`, output: e.body });
+        break;
+      }
       case "chip":
         closeAgent();
         out.push({ type: "chip", key: `e${e.id}`, text: e.body.text, link: e.body.link });
