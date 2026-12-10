@@ -879,6 +879,7 @@ async fn resume_full_is_refused_for_an_engine_without_resume() {
     env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": "pi"}))).await;
     say(&env, t, "hi").await;
     env.wait_events(t, 2).await;
+    env.idle(t).await;
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
     let (s, v) = env.call("POST", &format!("/api/threads/{t}/resume-full"), None).await;
     assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi cannot resume a session")));
