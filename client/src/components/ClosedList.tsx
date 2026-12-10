@@ -1,17 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as api from "../api/client";
 import type { ClosedItem } from "../api/types";
 import { CLOSED_DAYS, closedMatches, closerLabel } from "../logic/closed";
 import { ageStr, minutesSince } from "../logic/format";
+import { setModal } from "../store/actions";
 import { useStore } from "../store/store";
-import { Empty, LinkBtn, useNow } from "./Primitives";
+import { Empty, LinkBtn, Modal, useNow } from "./Primitives";
 
-export function ClosedList({ topic, onBack }: { topic?: number; onBack: () => void }) {
+export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: () => void; focus?: number }) {
   const [rows, setRows] = useState<ClosedItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const topics = useStore((s) => s.topics);
   const now = useNow(30000);
+  const list = useRef<HTMLUListElement>(null);
+  const newId = useStore((s) => s.newItemId);
   useEffect(() => {
     let live = true;
     setRows(null);
@@ -24,6 +27,9 @@ export function ClosedList({ topic, onBack }: { topic?: number; onBack: () => vo
       live = false;
     };
   }, [topic]);
+  useEffect(() => {
+    if (focus !== undefined && rows) list.current?.querySelector(`[data-id="${focus}"]`)?.scrollIntoView({ block: "center" });
+  }, [focus, rows]);
   const global = topic === undefined;
   const nameOf = (id: number) => topics.find((t) => t.id === id)?.name ?? "";
   const shown = (rows ?? []).filter((r) => closedMatches(r, q, global ? nameOf(r.topic_id) : ""));
@@ -43,9 +49,9 @@ export function ClosedList({ topic, onBack }: { topic?: number; onBack: () => vo
       ) : !shown.length ? (
         <Empty>{rows.length ? "Nothing matches" : `Nothing closed in the last ${CLOSED_DAYS} days`}</Empty>
       ) : (
-        <ul className="rl">
+        <ul className="rl" ref={list}>
           {shown.map((r) => (
-            <li key={r.id} className={`ri closed clr${r.fail ? " blk" : ""}`} data-id={r.id} data-by={r.by ?? ""} title={r.text}>
+            <li key={r.id} className={`ri closed clr${r.fail ? " blk" : ""}${r.id === focus && r.id === newId ? " new" : ""}`} data-id={r.id} data-by={r.by ?? ""} title={r.text}>
               <div className="rr">
                 <span className="ki">{r.fail ? <span className="bad">{"✕"}</span> : r.state === "dismissed" ? "–" : <span className="okc">{"✓"}</span>}</span>
                 <span className="rtx">{r.short}</span>
@@ -70,5 +76,17 @@ export function ClosedLink({ onClick, id }: { onClick: () => void; id: string })
     <LinkBtn className="cllink" id={id} data-act="closed-open" title={`Items closed or dismissed in the last ${CLOSED_DAYS} days, with what closing them did`} onClick={onClick}>
       Closed
     </LinkBtn>
+  );
+}
+
+export function ClosedModal() {
+  const focus = useStore((s) => s.closedFocus);
+  const close = () => setModal(null);
+  return (
+    <Modal id="closedModal" onClose={close}>
+      <div className="mbox">
+        <ClosedList onBack={close} focus={focus ?? undefined} />
+      </div>
+    </Modal>
   );
 }

@@ -25,6 +25,7 @@ import { routeFor } from "../logic/commands";
 import { routeAnswer } from "../logic/route";
 import { answer as laposteAnswer } from "../logic/laposte";
 import { forPerson } from "../logic/closed";
+import { routeItem } from "../logic/itemRef";
 import { capsOf, commandAllowed, enginesMap } from "../logic/engines";
 import { drafts } from "../logic/drafts";
 import { appliesNote } from "../logic/meta";
@@ -1806,6 +1807,60 @@ export async function runScript(item: Item) {
 export function dismissItem(id: number) {
   set((s) => ({ items: s.items.filter((i) => i.id !== id) }));
   void api.dismissItem(id).catch(() => undefined);
+}
+
+function flashItem(id: number) {
+  set({ newItemId: id });
+  setTimeout(() => {
+    if (getState().newItemId === id) set({ newItemId: null });
+  }, 7000);
+}
+
+function revealRow(id: number) {
+  requestAnimationFrame(() => document.querySelector(`.ri[data-id="${id}"]`)?.scrollIntoView({ block: "center" }));
+}
+
+function showClosedItem(id: number) {
+  set({ closedFocus: id, modal: "closed", switcherNeeds: false, assignSlot: null, rewindPick: null });
+  flashItem(id);
+}
+
+function showOpenItem(item: Item) {
+  const route = routeItem(item, currentTopicId(getState()));
+  if (route === "closed") return showClosedItem(item.id);
+  if (route === "wait") return openWaitItem(item);
+  if (route === "agent") {
+    if (item.topic_id !== currentTopicId(getState())) void openThread(item.thread_id);
+    showSide("agents");
+    toast(`Item #${item.id} is a to-do the agent keeps, under Tasks`);
+    return;
+  }
+  if (route === "later") {
+    const wrap = document.getElementById("laterWrap");
+    const chip = document.getElementById("laterChip");
+    if (wrap && wrap.offsetParent !== null && chip?.getAttribute("aria-expanded") !== "true") chip?.click();
+  }
+  set({ view: "chat", modal: null, openItemId: item.id, railCur: item.id, ...(route === "rail" && { rail: true }) });
+  flashItem(item.id);
+  revealRow(item.id);
+}
+
+/** Opens the item a message names: its row in the right column when open, the Closed list when closed. */
+export async function openItemRef(id: number) {
+  const known = getState().items.find((i) => i.id === id);
+  if (known) return showOpenItem(known);
+  try {
+    const open = (await api.listItems()).find((i) => i.id === id);
+    if (open) {
+      set((s) => ({ items: [open].concat(s.items) }));
+      return showOpenItem(open);
+    }
+    if ((await api.closedItems()).some((c) => c.id === id)) return showClosedItem(id);
+  } catch (e) {
+    toast(`Could not look up item #${id}: ${fail(e)}`);
+    return;
+  }
+  toast(`Item #${id} not found`);
 }
 
 export function toggleOpenItem(id: number) {

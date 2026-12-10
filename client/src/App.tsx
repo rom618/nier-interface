@@ -9,6 +9,7 @@ import { MetaMenu } from "./components/MetaMenu";
 import { MoveSheet } from "./components/MoveSheet";
 import { SplitSheet } from "./components/SplitSheet";
 import { Settings } from "./components/Settings";
+import { ClosedModal } from "./components/ClosedList";
 import { Lightbox } from "./components/Images";
 import { Reader } from "./components/Reader";
 import { PermPanel } from "./components/PermPanel";
@@ -107,6 +108,7 @@ export function App() {
       {modal === "side" && <SideAnswer />}
       {modal === "laposte" && <LaposteSend />}
       {modal === "rename" && <RenameThread />}
+      {modal === "closed" && <ClosedModal />}
       <div className={`toast${toast ? " show" : ""}`} id="toast" role="status">
         <span id="toastT">{toast?.text}</span>
         <button
