@@ -1,0 +1,10 @@
+[Unit]
+Description=tmux server of the Nier workers (outside nier.service, so stopping Nier keeps them)
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/tmux -L nier new-session -d -s keep
+RemainAfterExit=yes
+
+[Install]
+WantedBy=default.target
