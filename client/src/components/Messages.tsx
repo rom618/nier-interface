@@ -11,14 +11,15 @@ import { History } from "./History";
 import { HeldList } from "./HeldList";
 import { RouteCards } from "./RouteCards";
 import { LaposteCards } from "./LaposteCards";
-import { Btn } from "./Primitives";
+import { Btn, useNow } from "./Primitives";
 import { IconArrowDown } from "./Icon";
 
-export function ActivitySlot({ activity, now }: { activity: Activity | null; now: number }) {
-  return <div className="actslot">{activity?.running && <ActivityBlock activity={activity} now={now} />}</div>;
+export function ActivitySlot({ activity }: { activity: Activity | null }) {
+  return <div className="actslot">{activity?.running && <ActivityBlock activity={activity} />}</div>;
 }
 
-export function ActivityBlock({ activity, now }: { activity: Activity; now: number }) {
+export function ActivityBlock({ activity }: { activity: Activity }) {
+  const now = useNow(500);
   const detail = useStore((s) => s.detail);
   const [exp, setExp] = useState<Record<string, boolean>>({});
   const [list, setList] = useState(false);
@@ -71,7 +72,7 @@ export function ActivityBlock({ activity, now }: { activity: Activity; now: numb
 
 const savedScroll = new Map<number, number>();
 
-export function Messages({ thread, events, activity, now }: { thread: number; events: ConversationEvent[]; activity: Activity | null; now: number }) {
+export function Messages({ thread, events, activity }: { thread: number; events: ConversationEvent[]; activity: Activity | null }) {
   const blocks = useMemo(() => groupEvents(events, Date.now()), [events]);
   const waiting = useMemo(() => waitingKeys(blocks, activity?.running ? activity.queued : 0), [blocks, activity?.running, activity?.queued]);
   const detail = useStore((s) => s.detail);
@@ -158,7 +159,7 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
           </div>
         )}
         <Blocks blocks={blocks} detail={detail} waiting={waiting} threadId={thread} />
-        <ActivitySlot activity={activity} now={now} />
+        <ActivitySlot activity={activity} />
         <HeldList thread={thread} />
         <RouteCards topic={topicId} />
         <LaposteCards topic={topicId} />
