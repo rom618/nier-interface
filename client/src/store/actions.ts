@@ -252,6 +252,22 @@ export function stopStream() {
   stream = null;
 }
 
+export const PAGE = 200;
+
+export async function loadOlder(id: number): Promise<number> {
+  const first = getState().events[id]?.[0]?.seq;
+  if (first === undefined) return 0;
+  try {
+    const page = await api.listEvents(id, first, PAGE);
+    const older = page.slice().sort((a, b) => a.seq - b.seq);
+    if (older.length) set((st) => ({ events: { ...st.events, [id]: older.concat((st.events[id] ?? []).filter((e) => e.seq >= first)) } }));
+    return older.length;
+  } catch (e) {
+    toast(`Could not load earlier messages: ${fail(e)}`);
+    return -1;
+  }
+}
+
 export async function loadThread(id: number, force = false) {
   const s = getState();
   if (force || !s.events[id]) {

@@ -214,3 +214,18 @@ test.describe("reply rendering", () => {
     await expect(page.locator(".msg.agent").last()).not.toContainText(":heart:");
   });
 });
+
+test.describe("long threads", () => {
+  test("UC-older-1: a thread past one page shows Earlier messages, which loads the older ones above without moving the view", async ({ page }) => {
+    await start(page);
+    for (let n = 0; n < 220; n++) await page.request.post("/dev/assistant", { data: { thread_id: 1, text: `old reply ${n}` } });
+    await page.reload();
+    await expect(page.locator(".msg.agent").last()).toContainText("old reply 219");
+    await expect(page.locator("#thread").getByText("old reply 0", { exact: true })).toHaveCount(0);
+    const btn = page.locator('[data-act="older"]');
+    await expect(btn).toHaveText("Earlier messages");
+    await btn.click();
+    await expect(page.locator("#thread").getByText("old reply 0", { exact: true })).toHaveCount(1);
+    await expect(btn).toHaveCount(0);
+  });
+});

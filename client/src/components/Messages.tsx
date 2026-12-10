@@ -3,7 +3,7 @@ import type { Activity, ConversationEvent } from "../api/types";
 import { groupEvents, visibleTools, waitingKeys } from "../logic/events";
 import { fmt, tok } from "../logic/format";
 import { snapAfterWheel } from "../logic/scrollSnap";
-import { interrupt } from "../store/actions";
+import { PAGE, interrupt, loadOlder } from "../store/actions";
 import { currentTopicId } from "../store/selectors";
 import { useStore } from "../store/store";
 import { Blocks } from "./Blocks";
@@ -81,6 +81,26 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
   const lastTop = useRef(0);
   const lastThread = useRef<number | null>(null);
   const [away, setAway] = useState(false);
+  const [olderState, setOlderState] = useState<Record<number, "loading" | "all">>({});
+  const older = olderState[thread];
+  const more = events.length >= PAGE && older !== "all";
+  const earlier = async () => {
+    const el = ref.current;
+    if (!el || older === "loading") return;
+    setOlderState((s) => ({ ...s, [thread]: "loading" }));
+    const before = el.scrollHeight - el.scrollTop;
+    const n = await loadOlder(thread);
+    requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight - before;
+      lastTop.current = el.scrollTop;
+    });
+    setOlderState((s) => {
+      const next = { ...s };
+      if (n >= 0 && n < PAGE) next[thread] = "all";
+      else delete next[thread];
+      return next;
+    });
+  };
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -130,6 +150,13 @@ export function Messages({ thread, events, activity, now }: { thread: number; ev
     <div className="thread" id="thread" ref={ref}>
       <div className={`inner${detail ? " detail" : ""}`} id="inner">
         <History thread={thread} />
+        {more && (
+          <div className="older">
+            <Btn small variant="ghost" data-act="older" disabled={older === "loading"} onClick={() => void earlier()}>
+              {older === "loading" ? "Loading earlier messages" : "Earlier messages"}
+            </Btn>
+          </div>
+        )}
         <Blocks blocks={blocks} detail={detail} waiting={waiting} threadId={thread} />
         <ActivitySlot activity={activity} now={now} />
         <HeldList thread={thread} />
