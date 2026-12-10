@@ -108,6 +108,23 @@ impl Env {
         panic!("messages of thread {thread} stayed queued");
     }
 
+    pub async fn idle(&self, thread: i64) {
+        for _ in 0..400 {
+            let busy = self.state.lanes.busy(thread)
+                // a pi or codex worker reads as idle between its bootstrap reply and the echo of the first message
+                || !nier::db::events::delivered_unechoed(&self.state.pool, thread, i64::MAX).await.unwrap().is_empty()
+                || match self.state.workers.get(thread) {
+                    Some(r) => nier::services::workers::turn_active(&r) || nier::services::workers::busy(&self.state, &r).await,
+                    None => false,
+                };
+            if !busy {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the worker of thread {thread} never went idle");
+    }
+
     pub async fn wait_delivery(&self, thread: i64, event_id: i64, state: &str) -> serde_json::Value {
         for _ in 0..400 {
             if let Some(e) = self.events(thread).await.into_iter().find(|e| e["id"] == event_id) {

@@ -176,6 +176,7 @@ async fn a_pi_thread_starts_a_pi_named_worker() {
     assert_eq!((s.as_u16(), v["engine"].as_str()), (200, Some("pi")));
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 3).await;
+    env.idle(thread).await;
     assert_eq!(env.engine.names(), vec!["nier-pi-1".to_string()]);
 }
 
@@ -188,6 +189,7 @@ async fn a_codex_thread_starts_a_codex_named_worker() {
     assert_eq!((s.as_u16(), v["engine"].as_str()), (200, Some("codex")));
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 3).await;
+    env.idle(thread).await;
     assert_eq!(env.engine.names(), vec!["nier-codex-1".to_string()]);
     let spec = env.engine.spec("nier-codex-1").unwrap();
     assert_eq!(spec.perm_mode, "auto");
@@ -203,7 +205,7 @@ async fn codex_compact_is_sent_as_a_command() {
     set_thread_engine(&env, thread, "codex").await;
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 3).await;
-    idle(&env, thread).await;
+    env.idle(thread).await;
     let (s, _) = env.call("POST", &format!("/api/threads/{thread}/command"), Some(json!({"name": "compact", "arg": "the middle"}))).await;
     assert_eq!(s, 200);
     assert!(env.wait_sent("nier-codex-1", 2).await.iter().any(|m| m == "/compact the middle"));
@@ -330,16 +332,6 @@ async fn model_is_per_thread() {
     assert_eq!((by_id(first)["model_effective"].as_str(), by_id(second)["model_effective"].as_str(), by_id(second)["model"].as_str()), (Some("haiku"), Some("opus"), None));
 }
 
-async fn idle(env: &common::Env, thread: i64) {
-    for _ in 0..400 {
-        match env.state.workers.get(thread) {
-            Some(r) if nier::services::workers::busy(&env.state, &r).await => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
-            _ => return,
-        }
-    }
-    panic!("the worker of thread {thread} never went idle");
-}
-
 fn notices(events: Vec<serde_json::Value>, text: &str) -> usize {
     events.iter().filter(|e| e["kind"] == "notice" && e["body"]["text"] == text).count()
 }
@@ -358,10 +350,10 @@ async fn a_pi_thread_runs_in_auto_whatever_the_topic_mode() {
     assert_eq!(list[0]["perm_mode"], "plan");
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 3).await;
+    env.idle(thread).await;
     assert_eq!(env.engine.spec("nier-pi-1").unwrap().perm_mode, "auto");
     let text = nier::services::topic_ops::unchecked_notice("pi");
     assert_eq!(notices(env.events(thread).await, &text), 1);
-    idle(&env, thread).await;
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/mode"), Some(json!({"mode": "default"}))).await;
     assert_eq!((s.as_u16(), v["effective"].as_str()), (200, Some("auto")));
     let (_, list) = env.call("GET", "/api/topics", None).await;
@@ -381,7 +373,7 @@ async fn a_pi_model_and_effort_reach_the_worker_and_restart_it() {
     assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("next_start")), "{v}");
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 3).await;
-    idle(&env, thread).await;
+    env.idle(thread).await;
     let spec = env.engine.spec("nier-pi-1").unwrap();
     assert_eq!((spec.model.as_str(), spec.effort.as_deref()), ("ccflare-codex/astra", Some("high")));
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"effort": "low"}))).await;
@@ -434,6 +426,7 @@ async fn compact_is_refused_on_an_engine_without_it() {
     env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 3).await;
+    env.idle(thread).await;
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/command"), Some(json!({"name": "compact"}))).await;
     assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi cannot compact a conversation")));
     let boot = &env.engine.sent("nier-pi-1")[0];
@@ -630,6 +623,7 @@ async fn with_the_external_judge_a_pi_thread_leaves_the_topic_mode_alone_and_get
     assert_eq!(list[0]["perm_mode"], "default");
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 3).await;
+    env.idle(thread).await;
     assert_eq!(env.engine.spec("nier-pi-1").unwrap().perm_mode, "auto");
     assert_eq!(notices(env.events(thread).await, &nier::services::topic_ops::unchecked_notice("pi")), 1);
     assert_eq!(notices(env.events(thread).await, nier::services::topic_ops::AUTO_OFF_NOTICE), 0);
@@ -647,8 +641,8 @@ async fn the_nier_judge_keeps_new_topics_in_auto_with_no_notice() {
 }
 
 async fn set_thread_engine(env: &common::Env, thread: i64, engine: &str) {
-    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": engine}))).await;
-    assert_eq!(s, 200);
+    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": engine}))).await;
+    assert_eq!(s, 200, "{v}");
 }
 
 async fn restart_across_engines(from: &str, to: &str, first: &str, second: &str) {
@@ -659,7 +653,7 @@ async fn restart_across_engines(from: &str, to: &str, first: &str, second: &str)
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 2).await;
     wait_worker(&env, first).await;
-    idle(&env, thread).await;
+    env.idle(thread).await;
     set_thread_engine(&env, thread, to).await;
     nier::services::workers::restart_resume(&env.state, thread).await.unwrap();
     assert!(env.engine.sent(first).iter().any(|t| t.contains("handoff")));
@@ -688,7 +682,7 @@ async fn resume_full_refuses_a_session_of_another_engine() {
     set_thread_engine(&env, thread, "pi").await;
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 3).await;
-    idle(&env, thread).await;
+    env.idle(thread).await;
     assert_eq!(nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
     let events = env.events(thread).await;
     let marker = events.iter().find(|e| e["body"]["kind"] == "swap").unwrap();
