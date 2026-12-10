@@ -80,7 +80,7 @@ export function promptKey(e: KeyboardEvent): boolean {
   };
   if (k === "Enter" && (e.ctrlKey || e.metaKey)) return take(promptSubmit);
   if (e.ctrlKey || e.metaKey || e.altKey) return false;
-  if (k === "Escape") return take(() => (field ? promptLeaveField(false) : denyPrompt()));
+  if (k === "Escape") return take(() => (field && (target as HTMLInputElement).value.trim() ? promptLeaveField(false) : denyPrompt()));
   if (k === "Tab") return take(() => promptGo(e.shiftKey ? -1 : 1));
   if (!field && (k === "ArrowRight" || k === "ArrowLeft")) return take(() => promptGo(k === "ArrowRight" ? 1 : -1));
   if (form.idx >= n) {

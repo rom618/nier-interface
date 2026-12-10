@@ -844,10 +844,19 @@ export function denyPrompt() {
   if (item.kind === "script") return;
   if (item.kind === "permission") {
     const i = choicesOf(item).findIndex((c) => c.ans === "deny");
-    if (i >= 0) setForm(t, select(form, list, i));
+    if (i < 0) return;
+    const next = select(form, list, i);
+    const r = readyAnswers([item], next)[0];
+    if (!r) {
+      setForm(t, next);
+      return;
+    }
+    setForm(t, afterSend(next, [item.id]));
+    void commitAnswer(r.item, { ans: r.choice.ans ?? "", label: r.choice.label, note: r.comment }, payloadFor(r.item, r));
     return;
   }
   setForm(t, clearAnswer(form, item.id));
+  dismissItem(item.id);
 }
 
 async function declineForm(t: number, parentId: number) {

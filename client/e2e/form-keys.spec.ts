@@ -271,14 +271,12 @@ test.describe("form keys", () => {
     await expect(page.locator("#msgbox")).toHaveValue("draft");
   });
 
-  test("D4: a permission shares the tabs and the review; Esc on it denies without declining the form", async ({ page }) => {
+  test("D4: a permission shares the tabs; Esc on it sends Deny at once, like Claude Code, without declining the form", async ({ page }) => {
     await openForm(page, [DB, EXTRAS], [{ text: "Run ls", short: "run ls", cmd: "ls -la" }]);
     await expect(page.locator("#prompt .ptab")).toHaveText(["Permission", "Database", "Extras", "Review"]);
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("radio", { name: "Deny" })).toHaveAttribute("aria-checked", "true");
-    expect(await answersOf(page)).toHaveLength(0);
-    await page.getByRole("tab", { name: "Review" }).click();
-    await expect(page.locator(".rvr")).toHaveCount(3);
-    await expect(page.locator(".rvr").first()).toContainText("Deny");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    expect((await answersOf(page))[0]).toMatchObject({ choice: "deny" });
+    await expect(page.locator("#prompt .ptab")).toHaveText(["Database", "Extras", "Review"]);
   });
 });

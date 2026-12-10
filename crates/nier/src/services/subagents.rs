@@ -34,6 +34,13 @@ fn view(thread_id: i64, s: sa::SubAgentInfo) -> SubAgentView {
     SubAgentView { id: format!("{thread_id}-{}", s.agent_id), thread_id, agent_type: s.kind, kind: "agent".into(), desc: s.desc, prompt: s.prompt, model: s.model, state: s.state, started: s.started, ended: s.ended, tokens: s.tokens, input_tokens: s.input_tokens, output_tokens: s.output_tokens, cache_read_tokens: s.cache_read_tokens, cache_write_tokens: s.cache_write_tokens, background: s.background, now: s.now }
 }
 
+fn orphaned(mut v: SubAgentView, session_gone: bool) -> SubAgentView {
+    if session_gone && v.state == "running" {
+        v.state = "failed".into();
+    }
+    v
+}
+
 async fn thread_cwd(state: &AppState, thread_id: i64) -> ServiceResult<(PathBuf, bool)> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
@@ -52,12 +59,14 @@ pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgen
     let (cwd, background) = thread_cwd(state, thread_id).await?;
     let mut out = Vec::new();
     let sessions = if background { workers_q::sessions_for_thread(&state.pool, thread_id).await? } else { Vec::new() };
+    let live = state.workers.get(thread_id).and_then(|r| r.status.lock().unwrap().session_id.clone());
     for session in sessions {
         let found = match known_dir(state, &session).await {
             Some(dir) => sa::list_in(&dir),
             None => sa::list(&state.config.claude_projects_dir, &cwd, &session),
         };
-        out.extend(found.into_iter().map(|s| view(thread_id, s)));
+        let gone = live.as_deref() != Some(session.as_str());
+        out.extend(found.into_iter().map(|s| orphaned(view(thread_id, s), gone)));
     }
     if let Some(running) = state.workers.get(thread_id) {
         let shells = running.status.lock().unwrap().bg_shells.clone();
@@ -128,4 +137,20 @@ pub fn spawn_watcher(state: AppState) -> tokio::task::JoinHandle<()> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent(state: &str) -> SubAgentView {
+        SubAgentView { id: "1-a".into(), thread_id: 1, agent_type: "general-purpose".into(), kind: "agent".into(), desc: "Fix A".into(), prompt: String::new(), model: "sonnet".into(), state: state.into(), started: 0, ended: None, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: String::new() }
+    }
+
+    #[test]
+    fn a_running_agent_of_a_session_that_is_no_longer_live_is_failed() {
+        assert_eq!(orphaned(agent("running"), true).state, "failed");
+        assert_eq!(orphaned(agent("running"), false).state, "running");
+        assert_eq!(orphaned(agent("done"), true).state, "done");
+    }
 }

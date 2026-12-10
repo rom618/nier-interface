@@ -356,20 +356,19 @@ test.describe("keyboard", () => {
     await expect(page.locator("#rw")).toHaveCount(0);
   });
 
-  test("UC-esc-4: Esc on a permission selects Deny and on a question clears the pick, sending nothing", async ({ page }) => {
+  test("UC-esc-4: Esc refuses like Claude Code: a permission is denied and a question is dismissed", async ({ page }) => {
     await start(page);
+    const tabs = page.locator("#prompt .ptab");
+    const before = await tabs.count();
     await page.getByRole("tab", { name: "Permission" }).click();
     await page.locator("body").click({ position: { x: 5, y: 450 } });
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("radio", { name: "Deny" })).toBeChecked();
-    await expect(page.locator("#prompt")).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Permission" })).toHaveCount(0);
+    await expect(tabs).toHaveCount(before - 1);
     await page.getByRole("tab", { name: /question|backup/i }).first().click();
-    await page.keyboard.press("1");
-    await page.getByRole("tab", { name: /question|backup/i }).first().click();
-    await expect(page.locator("#prompt [aria-checked='true']")).toHaveCount(1);
     await page.locator("body").click({ position: { x: 5, y: 450 } });
     await page.keyboard.press("Escape");
-    await expect(page.locator("#prompt [aria-checked='true']")).toHaveCount(0);
+    await expect(tabs).toHaveCount(before - 2);
   });
 
   test("UC-rewind-1: Rewind asks first, Restore removes the later messages and puts the text in the box", async ({ page }) => {
