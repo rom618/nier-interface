@@ -77,8 +77,9 @@ body.alt .slot{min-height:34px}
 .dot.hollow{background:none;border:1.6px solid var(--text-muted);width:9px;height:9px}
 .dot.new{background:var(--new)}
 .idl{width:6px;height:6px;border-radius:50%;background:var(--track);display:inline-block}
-.spin{width:10px;height:10px;border-radius:50%;border:1.6px solid var(--track);border-top-color:var(--text-muted);animation:spin 1s linear infinite;display:block;flex:none}
+.spin{width:10px;height:10px;border-radius:50%;border:1.6px solid var(--track);border-top-color:var(--text-muted);animation:spin 1s steps(8) infinite;display:block;flex:none;will-change:transform}
 @keyframes spin{to{transform:rotate(360deg)}}
+:root[data-away] .spin{animation-play-state:paused}
 .ind{width:10px;height:10px;display:grid;place-items:center;flex:none}
 
 .umeter{display:flex;gap:var(--space-2);align-items:center}
