@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openTopic, post, start } from "./helpers";
+import { isPhone, openTopic, post, sideView, start } from "./helpers";
 
 test.describe("live agent", () => {
   test("a working agent shows live activity and sub-agents, their transcript opens", async ({ page }) => {
@@ -9,8 +9,8 @@ test.describe("live agent", () => {
     await expect(page.locator("#act .av")).toBeVisible();
     await expect(page.locator("#act .am")).toContainText("tokens");
     await expect(page.locator("#act .btn", { hasText: "Interrupt" })).toBeVisible();
-    await expect(page.locator("#agChip")).toBeVisible({ timeout: 8000 });
-    await page.locator("#agChip").click();
+    if (isPhone(page)) await expect(page.locator("#agChip")).toBeVisible({ timeout: 8000 });
+    await sideView(page, "agents");
     const row = page.locator("#agbody .agr").first();
     await expect(row).toBeVisible({ timeout: 8000 });
     await row.click();
@@ -26,8 +26,8 @@ test.describe("live agent", () => {
     await post(page, "/dev/start-turn", {});
     await openTopic(page, "nier");
     await post(page, "/dev/shell", { command: "sleep 600" });
-    await expect(page.locator("#agChip")).toContainText("background");
-    await page.locator("#agChip").click();
+    await expect(page.locator(isPhone(page) ? "#agChip" : "#tabAgents")).toContainText("background");
+    await sideView(page, "agents");
     await expect(page.locator("#agbody > .agr").first()).toBeVisible({ timeout: 8000 });
     await expect(page.locator("#agbody .bgh")).toHaveText("Background");
     await expect(page.locator("#tabAgents")).toHaveText("Tasks & background");
@@ -38,7 +38,7 @@ test.describe("live agent", () => {
           const rows = [...document.querySelectorAll("#agbody > .agr")];
           const kinds = rows.map((r) => (r.classList.contains("shell") ? "s" : "a")).join("");
           const chip = [...document.querySelectorAll("#agChip span")].pop()?.textContent ?? "";
-          return /^s*a*$/.test(kinds) && kinds.includes("s") && String(rows.length) === chip;
+          return /^s*a*$/.test(kinds) && kinds.includes("s") && (!document.querySelector("#agChip:not([hidden])") || String(rows.length) === chip);
         }),
       )
       .toBe(true);

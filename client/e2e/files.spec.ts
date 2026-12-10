@@ -1,8 +1,8 @@
 import { type Page, expect, test } from "@playwright/test";
-import { start } from "./helpers";
+import { sideView, start } from "./helpers";
 
 async function openFiles(page: Page) {
-  await page.locator("#filesChip").click();
+  await sideView(page, "files");
   await expect(page.locator("#filesPanel")).toBeVisible();
 }
 

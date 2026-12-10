@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { post, start } from "./helpers";
+import { post, sideView, start } from "./helpers";
 
 const themes = ["light", "dark"] as const;
 
@@ -75,14 +75,14 @@ for (const theme of themes) {
 
     test("files panel", async ({ page }) => {
       await start(page);
-      await page.locator("#filesChip").click();
+      await sideView(page, "files");
       await expect(page.locator('#filesPanel [data-path="out/report.html"]')).toBeVisible();
       await shot(page, "files");
     });
 
     test("files preview", async ({ page }) => {
       await start(page);
-      await page.locator("#filesChip").click();
+      await sideView(page, "files");
       await page.locator('#filesPanel [data-path="out/notes.md"] .frn').click();
       await expect(page.locator("#filePreview h2")).toBeVisible();
       await shot(page, "files-preview");

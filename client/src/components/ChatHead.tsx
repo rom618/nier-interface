@@ -49,14 +49,14 @@ export function ChatHead() {
       <Chip
         id="agChip"
         pressed={agOpen && sideTab === "agents"}
-        hidden={mobile && !agents.length && !agOpen}
+        hidden={!mobile || (!agents.length && !agOpen)}
         onClick={() => showSide("agents")}
       >
         {running ? <i className="spin" /> : <IconAgent />}
         <span className="cl">background</span>
         <span>{agents.filter((a) => a.state === "running").length}</span>
       </Chip>
-      {caps.has("tasks") && tasks && tasks.length > 0 && (
+      {mobile && caps.has("tasks") && tasks && tasks.length > 0 && (
         <Chip id="tasksChip" className="cnt" pressed={agOpen && sideTab === "agents"} title="Tasks of this thread (Alt T)" aria-label={`${openTasks(tasks).length} open tasks`} onClick={showTasks}>
           <IconCheck />
           <span className="cl">tasks</span>
@@ -100,7 +100,7 @@ export function ChatHead() {
           <span className="cl">docs</span>
         </Chip>
       )}
-      <Chip id="filesChip" pressed={agOpen && sideTab === "files"} onClick={() => showSide("files")}>
+      <Chip id="filesChip" hidden={!mobile} pressed={agOpen && sideTab === "files"} onClick={() => showSide("files")}>
         <IconFiles />
         <span className="cl">files</span>
       </Chip>
