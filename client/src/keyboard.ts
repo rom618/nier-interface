@@ -2,7 +2,7 @@ import { getState, set } from "./store/store";
 import { drafts } from "./logic/drafts";
 import { escAction, globalKeyAction, isTypingTarget, jumpIndex, letterKeys, typesIntoComposer } from "./logic/keys";
 import { rowChoices } from "./logic/outbox";
-import { choicesOf, cursorOf, initialForm } from "./logic/promptForm";
+import { choicesOf, cursorOf, initialForm, loneFree } from "./logic/promptForm";
 import {
   backgroundIt,
   denyPrompt,
@@ -102,9 +102,9 @@ export function promptKey(e: KeyboardEvent): boolean {
     return false;
   }
   if (k === "ArrowDown" || k === "ArrowUp") return take(() => promptCursor(k === "ArrowDown" ? 1 : -1));
-  if (/^[1-9]$/.test(k) && Number(k) <= choicesOf(item).length) return take(() => promptPick(Number(k) - 1));
+  if (!loneFree(item) && /^[1-9]$/.test(k) && Number(k) <= choicesOf(item).length) return take(() => promptPick(Number(k) - 1));
   if (k === "Enter") return take(promptConfirm);
-  if (k === " ") return take(() => promptSelect(cursorOf(form, item)));
+  if (k === " " && !loneFree(item)) return take(() => promptSelect(cursorOf(form, item)));
   if (k.length === 1 && cursorOf(form, item) < choicesOf(item).length && (item.form || item.kind === "question")) return take(() => promptTypeOther(k));
   return false;
 }

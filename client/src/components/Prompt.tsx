@@ -12,6 +12,7 @@ import {
   formSends,
   initialForm,
   isAnswered,
+  loneFree,
   isPicked,
   readyAnswers,
   takesComment,
@@ -225,6 +226,7 @@ export function Prompt() {
             <>
               {item.form?.multi && <div className="prhint">Select all that apply</div>}
               <div className={`optwrap${preview !== undefined ? " withpv" : ""}`}>
+                {!loneFree(item) && (
                 <div className="opts" role={item.form?.multi ? "group" : "radiogroup"}>
                   {choicesOf(item).map((c, i) => {
                     const on = isPicked(item, form, i);
@@ -249,6 +251,7 @@ export function Prompt() {
                     );
                   })}
                 </div>
+                )}
                 {preview !== undefined && <pre className="optpv">{preview || " "}</pre>}
               </div>
               {wantsInput && (

@@ -2,17 +2,20 @@ import { describe, expect, it } from "vitest";
 import type { Item } from "../api/types";
 import {
   afterSend,
+  answerText,
   chatOffered,
   expandForms,
   choicesOf,
   go,
   initialForm,
   isAnswered,
+  loneFree,
   moveCursor,
   payloadFor,
   readyAnswers,
   select,
   setFree,
+  typeFree,
 } from "./promptForm";
 
 const q: Item = {
@@ -104,5 +107,41 @@ describe("prompt form", () => {
     expect(chatOffered(one)).toBe(true);
     expect(chatOffered(two)).toBe(false);
     expect(chatOffered(perm)).toBe(false);
+  });
+});
+
+describe("a question with no options", () => {
+  const bare: Item = { ...q, id: 9, choices: [], allow_other: true };
+  const check: Item = { ...bare, id: 10, kind: "check" };
+
+  it("offers one free choice labelled Answer, and Other only next to real choices", () => {
+    expect(choicesOf(bare)).toEqual([{ label: "Answer", free: true }]);
+    expect(choicesOf(q).map((c) => c.label)).toEqual(["04:30", "02:00", "Other"]);
+    expect(choicesOf(check).map((c) => c.label).slice(-1)).toEqual(["Comment"]);
+  });
+
+  it("is a lone free choice, selected as soon as text is typed", () => {
+    expect(loneFree(bare)).toBe(true);
+    expect(loneFree(q)).toBe(false);
+    expect(loneFree(perm)).toBe(false);
+    expect(isAnswered(bare, initialForm())).toBe(false);
+    const typed = typeFree(initialForm(), [bare], bare.id, "yes it works");
+    expect(isAnswered(bare, typed)).toBe(true);
+    expect(answerText(bare, typed)).toBe("yes it works");
+    expect(isAnswered(bare, setFree(initialForm(), bare.id, "  "))).toBe(false);
+  });
+
+  it("answers as a note", () => {
+    const f = setFree(initialForm(), bare.id, "ok");
+    const ready = readyAnswers([bare], f);
+    expect(ready).toHaveLength(1);
+    expect(payloadFor(bare, ready[0])).toEqual({ note: "ok" });
+  });
+
+  it("a form question with no options is the same", () => {
+    const form: Item = { ...q, id: 11, questions: [{ question: "Why?", header: "Why", options: [] }] };
+    const [part] = expandForms([form]);
+    expect(choicesOf(part).map((c) => c.label)).toEqual(["Answer"]);
+    expect(isAnswered(part, setFree(initialForm(), part.id, "because"))).toBe(true);
   });
 });
