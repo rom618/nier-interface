@@ -46,7 +46,7 @@ export function topicState(topic: Topic, items: Item[]): TopicState {
   return {
     needs,
     working: topic.threads.some((t) => t.state === "working"),
-    turn: topic.threads.some((t) => t.state === "your-turn"),
+    turn: turnThread(topic) !== null,
   };
 }
 
@@ -82,6 +82,11 @@ export function defaultThread(topic: Topic, last: number | undefined): number | 
   return nd ? nd.thread.id : (topic.threads[0]?.id ?? null);
 }
 
+export function turnThread(topic: Topic): number | null {
+  const mine = topic.threads.filter((t) => t.state === "your-turn" && !t.archived).sort((a, b) => a.last_activity - b.last_activity || a.id - b.id);
+  return mine[0]?.id ?? null;
+}
+
 function lastReplyTs(list: ConversationEvent[] | undefined): number | null {
   if (!list) return null;
   for (let i = list.length - 1; i >= 0; i--) if (list[i].id > 0 && list[i].role === "assistant") return list[i].ts;
@@ -95,7 +100,7 @@ export function waitingSince(topic: Topic, items: Item[], events: Record<number,
     return created.length ? Math.min(...created) : null;
   }
   if (s.working || !s.turn) return null;
-  const times = topic.threads.filter((t) => t.state === "your-turn").map((t) => lastReplyTs(events[t.id]) ?? topic.last_activity).filter((t) => t > 0);
+  const times = topic.threads.filter((t) => t.state === "your-turn" && !t.archived).map((t) => lastReplyTs(events[t.id]) ?? topic.last_activity).filter((t) => t > 0);
   return times.length ? Math.min(...times) : null;
 }
 

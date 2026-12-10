@@ -312,7 +312,7 @@ function ThreadPicker({ topic, thread, workers }: { topic: Topic; thread: Thread
       }}
     >
       <span className="mr">
-        <Ind mark={x.thread.state === "needs-you" ? "needs" : workers[x.thread.id] === "working" ? "working" : "none"} />
+        <Ind mark={x.thread.state === "needs-you" ? "needs" : workers[x.thread.id] === "working" ? "working" : x.thread.state === "your-turn" ? "turn" : "none"} />
         <span className="mi">
           {x.thread.title}
           {workers[x.thread.id] === "working" && <small>working</small>}

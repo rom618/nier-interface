@@ -67,7 +67,7 @@ import {
   typeOther,
 } from "../logic/promptForm";
 import { firstFree, moveToFree, normalize, normalizePinned, place, reopenIndex, slotOf, swap, unpin } from "../logic/slots";
-import { type WaitTarget, defaultThread, findThread, nextWait, touchThread, waitTargets, workerTurnUpdate } from "../logic/threads";
+import { type WaitTarget, defaultThread, findThread, nextWait, touchThread, turnThread, waitTargets, workerTurnUpdate } from "../logic/threads";
 import { isChatTopic, listedTopics } from "../logic/topics";
 import { withSideView } from "../logic/sideView";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
@@ -413,7 +413,7 @@ export function openTopic(topicId: number) {
     void openWait(wait);
     return;
   }
-  const id = defaultThread(topic, s.lastThread[topicId]) ?? topic.moved_to?.thread_id ?? null;
+  const id = turnThread(topic) ?? defaultThread(topic, s.lastThread[topicId]) ?? topic.moved_to?.thread_id ?? null;
   if (id !== null) void openThread(id);
 }
 
