@@ -131,10 +131,7 @@ pub async fn quiesce(state: &AppState, topic_id: i64) -> ServiceResult<Vec<i64>>
     ensure_idle(state, topic_id).await?;
     let threads = tq::threads_of_topic(&state.pool, topic_id).await?;
     for t in &threads {
-        workers::retire_thread(state, t.id).await;
-        if state.workers.get(t.id).is_some() {
-            return Err(ServiceError::Conflict("a worker of that topic could not be stopped".into()));
-        }
+        workers::stop_thread(state, t.id).await.map_err(|e| workers::not_stopped("a worker of that topic", e))?;
     }
     Ok(threads.iter().map(|t| t.id).collect())
 }
@@ -463,10 +460,7 @@ async fn archive_thread(state: &AppState, topic: &TopicRow, change: &Change, thr
         return Ok(out(topic, change, true, None, true, summary, plan));
     }
     if archived {
-        workers::retire_thread(state, thread.id).await;
-        if state.workers.get(thread.id).is_some() {
-            return Err(ServiceError::Conflict("the worker of that thread could not be stopped".into()));
-        }
+        workers::stop_thread(state, thread.id).await.map_err(|e| workers::not_stopped("the worker of that thread", e))?;
     }
     tq::set_thread_archived(&state.pool, thread.id, archived).await?;
     let snap = sq::thread_snaps(&state.pool, topic.id).await?.into_iter().filter(|t| t.id == thread.id).collect::<Vec<_>>();
@@ -574,10 +568,7 @@ async fn move_thread(state: &AppState, topic: &TopicRow, change: &Change, thread
         return Ok(out(topic, change, true, None, true, summary, plan));
     }
     let snap = sq::thread_snaps(&state.pool, topic.id).await?.into_iter().filter(|t| t.id == thread.id).collect::<Vec<_>>();
-    workers::retire_thread(state, thread.id).await;
-    if state.workers.get(thread.id).is_some() {
-        return Err(ServiceError::Conflict("the worker of that thread could not be stopped".into()));
-    }
+    workers::stop_thread(state, thread.id).await.map_err(|e| workers::not_stopped("the worker of that thread", e))?;
     carry_handoff(Path::new(&topic.folder), Path::new(&to.folder), thread.id);
     tq::move_thread(&state.pool, thread.id, to.id).await?;
     let before = Before { threads: snap, items, into_topic: Some(to.id), ..base_before(topic) };

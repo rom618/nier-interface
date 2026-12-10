@@ -110,6 +110,7 @@ fn assistant(m: &Value, id: Option<&str>) -> Vec<EngineEvent> {
     } else if calls.is_empty() && matches!(reason.as_deref(), Some("end_turn" | "error" | "aborted" | "length")) {
         out.push(EngineEvent::new(id.map(str::to_string), EngineEventKind::AssistantText { text: format!("(the model stopped: {})", reason.clone().unwrap_or_default()), message_id: id.map(str::to_string), stop_reason: reason.clone() }));
     }
+    let ends_turn = calls.is_empty() && reason.as_deref().is_some_and(|r| r != "tool_use");
     out.extend(calls);
     if let (Some(id), Some(u)) = (id, m.get("usage")) {
         let n = |k: &str| u.get(k).and_then(Value::as_i64).unwrap_or(0);
@@ -117,6 +118,9 @@ fn assistant(m: &Value, id: Option<&str>) -> Vec<EngineEvent> {
             format!("usage:{id}"),
             EngineEventKind::Usage { model: m.get("model").and_then(Value::as_str).unwrap_or("").to_string(), input: n("input"), cache_write: n("cacheWrite"), cache_read: n("cacheRead"), output: n("output"), message_id: id.to_string() },
         ));
+    }
+    if ends_turn {
+        out.push(EngineEvent::new(None, EngineEventKind::TurnEnd));
     }
     out
 }
@@ -151,6 +155,7 @@ mod tests {
         assert_eq!(e[2].kind, EngineEventKind::Usage { model: "qwen".into(), input: 10, cache_write: 20, cache_read: 100, output: 5, message_id: "a1".into() });
         let end = parse(json!({"type": "message", "id": "a2", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "done"}], "usage": {"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0}}}));
         assert!(matches!(&end[0].kind, EngineEventKind::AssistantText { stop_reason: Some(r), .. } if r == "end_turn"));
+        assert_eq!(end.last().unwrap().kind, EngineEventKind::TurnEnd);
     }
 
     #[test]
@@ -159,6 +164,7 @@ mod tests {
         assert_eq!(e[0].kind, EngineEventKind::ToolResult { tool_use_id: "c1".into(), content: "a\nb".into(), is_error: true });
         let empty = parse(json!({"type": "message", "id": "a3", "message": {"role": "assistant", "stopReason": "aborted", "content": []}}));
         assert!(matches!(&empty[0].kind, EngineEventKind::AssistantText { text, stop_reason: Some(r), .. } if text == "(the model stopped: aborted)" && r == "aborted"));
+        assert_eq!(empty[1].kind, EngineEventKind::TurnEnd);
     }
 
     #[test]
