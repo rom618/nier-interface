@@ -8,7 +8,6 @@ import {
   choicesOf,
   chatOffered,
   cursorOf,
-  expandForms,
   formSends,
   initialForm,
   isAnswered,
@@ -31,7 +30,7 @@ import {
 } from "../store/actions";
 import { promptKey } from "../keyboard";
 import { scriptLabel } from "../logic/topics";
-import { blockersOf, currentTopicId } from "../store/selectors";
+import { blockerList, blockersOf, currentTopicId } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
 import { Btn, useNow } from "./Primitives";
 import { DiffView } from "./DiffView";
@@ -62,8 +61,9 @@ function tabLabelsOf(items: Item[]): string[] {
 export function usePrompt(): { items: Item[]; form: FormState; topic: number | null } {
   const topic = useStore(currentTopicId);
   const all = useStore((s) => s.items);
+  const sending = useStore((s) => s.sending);
   const forms = useStore((s) => s.forms);
-  const items = expandForms(all.filter((t) => !t.closed && t.blocking && !t.laposte && t.topic_id === topic).sort((a, b) => a.created - b.created));
+  const items = blockerList(all, sending, topic);
   const form = (topic !== null && forms[topic]) || initialForm();
   return { items, form, topic };
 }
