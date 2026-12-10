@@ -17,8 +17,9 @@ connects to La Poste and nothing below exists. Protocol: La Poste's local socket
   item, so Chat turns amber (a dot on the Chat button), the card counts with what blocks rom and
   sits under Blocked on you in Other topics, Nier's own "Chat needs you" notification fires, and a
   click on any of them opens Chat with the card in view. Sorting, Later or Reply clears it. Agents
-  still never see it. Migration 0030 made the cards already open blocking; cards in a topic
-  (UC-laposte-3) stay non-blocking.
+  still never see it. Migration 0030 made the cards already open blocking. A card delivered to a topic
+  (UC-laposte-3) is blocking too: the slot of its topic, the topic lists and `nier topics --needs-you`
+  show it until Send to the agent or Dismiss closes it (migration 0037 for the cards already open).
 - UC-laposte-8 (unit, integration, e2e) Each new message (a Chat card, never a reply La Poste
   delivers straight to a topic, UC-laposte-3, and never a conversation transfer) is shown to Haiku
   once: Nier sends it the sender, the type, the text (first 2000 characters) and the list of active
