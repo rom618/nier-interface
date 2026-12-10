@@ -25,10 +25,24 @@ export function ProgressBars({ line }: { line: TaskLine }) {
   );
 }
 
-function TaskRow({ line }: { line: TaskLine }) {
+function TaskRow({ line, active = false }: { line: TaskLine; active?: boolean }) {
+  const mark =
+    line.state === "run" ? (
+      active ? (
+        <Ind mark="working" />
+      ) : (
+        <span className="ind tkidle" title="In progress, nothing is running on it right now">
+          {String.fromCharCode(0x25d0)}
+        </span>
+      )
+    ) : line.state === "done" ? (
+      <Ind mark="ok" />
+    ) : (
+      <span className="ind">{String.fromCharCode(0x25cb)}</span>
+    );
   return (
-    <li className={`tkr ${line.state}`} data-state={line.state} title={progressTitle(line)}>
-      {line.state === "run" ? <Ind mark="working" /> : line.state === "done" ? <Ind mark="ok" /> : <span className="ind">{"\u25cb"}</span>}
+    <li className={`tkr ${line.state}`} data-state={line.state} data-active={line.state === "run" ? String(active) : undefined} title={progressTitle(line)}>
+      {mark}
       <span className="tkt">{line.text}</span>
       <ProgressBars line={line} />
     </li>
@@ -42,6 +56,7 @@ export function TaskSection({ thread, topic }: { thread: number; topic: number }
   const now = useNow(30000);
   const kept = agentTodos(items, topic);
   const [open, setOpen] = useState(() => loadLocal(OPEN_KEY) !== "0");
+  const active = useStore((s) => s.workers[thread] === "working" || (s.subagents[thread] ?? []).some((a) => a.state === "running"));
   if (!lines.length && !kept.length) return null;
   const todo = openTasks(lines);
   const done = lines.filter((x) => x.state === "done");
@@ -66,7 +81,7 @@ export function TaskSection({ thread, topic }: { thread: number; topic: number }
       {open && todo.length > 0 && (
         <ul className="tkl" id="tasklist" aria-label="Tasks of this thread">
           {todo.map((x) => (
-            <TaskRow key={x.id} line={x} />
+            <TaskRow key={x.id} line={x} active={active} />
           ))}
         </ul>
       )}

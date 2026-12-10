@@ -166,3 +166,19 @@ test.describe("task review", () => {
     await expect(page.locator(".msg.user").last()).toContainText("Needs me");
   });
 });
+
+test.describe("task activity", () => {
+  test("UC-tasks-4: an in-progress task spins only while the conversation's agent works, else it shows a still mark", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the left column is a desktop surface");
+    await start(page);
+    await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "fix image pasting", state: "run", progress: 2 }] });
+    await openTopic(page, "nier");
+    const row = page.locator("#agcol #tasklist li.run");
+    await expect(row).toHaveAttribute("data-active", "false");
+    await expect(row.locator(".tkidle")).toBeVisible();
+    await expect(row.locator(".spin")).toHaveCount(0);
+    await post(page, "/dev/start-turn", {});
+    await expect(row).toHaveAttribute("data-active", "true");
+    await expect(row.locator(".spin")).toBeVisible();
+  });
+});

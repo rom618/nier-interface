@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+built="$repo/client/src-tauri/target/release/nier-client"
+lib="$HOME/.local/lib/nier"
+dest="$lib/nier-client"
+link="$HOME/.local/bin/nier-client"
+
+[ -x "$built" ] || { echo "no build at $built: run npm run tauri build -- --no-bundle in client/ first" >&2; exit 1; }
+mkdir -p "$lib" "$(dirname "$link")"
+cp "$built" "$dest.tmp"
+chmod 755 "$dest.tmp"
+mv -f "$dest.tmp" "$dest"
+echo "installed $dest"
+if [ "$(readlink -f "$link" 2>/dev/null || true)" != "$dest" ]; then
+  ln -sfn "$dest" "$link"
+  echo "launcher $link now points to $dest"
+fi
