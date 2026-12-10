@@ -234,6 +234,10 @@ pub async fn open_of_thread(pool: &Pool, thread_id: i64) -> Result<Vec<ItemRow>,
     sqlx::query_as(item_select!("WHERE thread_id = ? AND state IN ('open', 'selected') ORDER BY id")).bind(thread_id).fetch_all(pool).await
 }
 
+pub async fn open_of_topic_for_person(pool: &Pool, topic_id: i64) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE topic_id = ? AND owner = 'person' AND state IN ('open', 'selected') ORDER BY id")).bind(topic_id).fetch_all(pool).await
+}
+
 pub async fn auto_items_on(pool: &Pool, topic_id: i64) -> Result<bool, DbError> {
     Ok(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM topic_auto_items_off WHERE topic_id = ?").bind(topic_id).fetch_one(pool).await? == 0)
 }

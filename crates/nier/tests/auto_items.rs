@@ -139,6 +139,28 @@ async fn what_an_open_item_already_covers_is_not_made_twice() {
 }
 
 #[tokio::test]
+async fn an_open_item_of_another_thread_of_the_topic_covers_it_too() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    let topic_id = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
+    let other = nier::db::topics::insert_thread(&env.state.pool, topic_id, None, "other", 0, nier::db::now_ms()).await.unwrap();
+    nier::db::items::insert(
+        &env.state.pool,
+        &nier::db::items::NewItem { kind: "later".into(), text: "Prévenir  Mathieu".into(), short: "Prévenir Mathieu".into(), topic_id: Some(topic_id), thread_id: Some(other.id), ..Default::default() },
+        nier::db::now_ms(),
+    )
+    .await
+    .unwrap();
+    end_turn(&env, &worker, REPLY);
+    let name = classifier(&env, 1).await;
+    assert!(env.engine.spec(&name).unwrap().bootstrap.unwrap().contains("- [later] Prévenir Mathieu\n"), "the topic's open items are listed for Haiku");
+    haiku_says(&env, &name, json!({"items": [{"kind": "todo", "text": "prévenir mathieu", "quote": "Il te reste à prévenir Mathieu."}]}));
+    classifier_done(&env, &name).await;
+    assert_eq!(items(&env, t).await.len(), 0, "nothing new in this thread");
+    assert_eq!(items(&env, other.id).await.len(), 1);
+}
+
+#[tokio::test]
 async fn small_talk_a_pressed_button_chat_and_a_topic_turned_off_make_nothing() {
     let env = auto_env().await;
     let (t, worker) = busy(&env, "job").await;
