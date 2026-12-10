@@ -154,3 +154,15 @@ test.describe("live agent", () => {
     await expect(page.locator("#v-chat")).toBeVisible();
   });
 });
+
+test.describe("task review", () => {
+  test("UC-tasks-3: Review sends the premade review prompt to the agent of the thread", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the left column is a desktop surface");
+    await start(page);
+    await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "fix image pasting", state: "run", progress: 2 }] });
+    await openTopic(page, "nier");
+    await page.locator('#agcol [data-act="review-tasks"]').click();
+    await expect(page.locator(".msg.user").last()).toContainText("Review your task list.");
+    await expect(page.locator(".msg.user").last()).toContainText("Needs me");
+  });
+});

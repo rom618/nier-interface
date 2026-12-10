@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { TaskLine } from "../api/types";
+import { sendComposer } from "../store/actions";
 import { loadLocal, saveLocal } from "../store/store";
 import { agentTodos } from "../logic/closed";
 import { PROGRESS_STEPS, openTasks, progressSteps, progressTitle } from "../logic/tasks";
@@ -9,6 +10,9 @@ import { ItemRow } from "./ItemRow";
 import { Ind, useNow } from "./Primitives";
 
 const OPEN_KEY = "nier-tasks-open";
+
+export const REVIEW_PROMPT =
+  "Review your task list. For each task, check its real state now (the code, the branch, running jobs, open items), not from memory, and update it: completed only when done and verified, in_progress when you are working on it, pending when not started; its description says where it stands and what it waits for. A task that no longer applies is completed with a description saying why; drop nothing silently. Then reply with one short line per task, grouped as: Done (closed now), Being worked on, Not being worked on, Stuck (on what), Needs me (exactly what I must do or decide; make each one an item too).";
 
 export function ProgressBars({ line }: { line: TaskLine }) {
   const filled = progressSteps(line);
@@ -47,11 +51,18 @@ export function TaskSection({ thread, topic }: { thread: number; topic: number }
   };
   return (
     <section className="tks" id="tasks" aria-label="Tasks">
-      <button className="tkh" id="tasksHead" aria-expanded={open} title="The requests you gave this thread (Alt T)" onClick={toggle}>
-        <span className="tkch" aria-hidden="true">{open ? "▾" : "▸"}</span>
-        <span>Tasks</span>
-        <span className="tkc">{todo.length}</span>
-      </button>
+      <div className="tkhr">
+        <button className="tkh" id="tasksHead" aria-expanded={open} title="The requests you gave this thread (Alt T)" onClick={toggle}>
+          <span className="tkch" aria-hidden="true">{String.fromCharCode(open ? 0x25be : 0x25b8)}</span>
+          <span>Tasks</span>
+          <span className="tkc">{todo.length}</span>
+        </button>
+        {lines.length > 0 && (
+          <button className="tkrev" data-act="review-tasks" title="Ask the agent to check every task and say what is done, stuck or needs you" onClick={() => sendComposer(REVIEW_PROMPT, false)}>
+            Review
+          </button>
+        )}
+      </div>
       {open && todo.length > 0 && (
         <ul className="tkl" id="tasklist" aria-label="Tasks of this thread">
           {todo.map((x) => (
