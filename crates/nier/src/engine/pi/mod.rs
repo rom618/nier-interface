@@ -25,6 +25,7 @@ pub struct PiConfig {
     pub settle: Duration,
     pub stop_grace: Duration,
     pub handoff_wait: Duration,
+    pub retry_wait: Duration,
     pub extra_env: Vec<(String, String)>,
 }
 
@@ -41,6 +42,7 @@ impl PiConfig {
             settle: Duration::from_secs(4),
             stop_grace: Duration::from_secs(8),
             handoff_wait: Duration::from_secs(180),
+            retry_wait: Duration::from_secs(10),
             extra_env: Vec::new(),
         }
     }
@@ -122,7 +124,7 @@ impl PiEngine {
     fn spawn_tail(&self, rt: &Arc<Rt>, dir: PathBuf) {
         let (tx, rx) = mpsc::channel(1024);
         *rt.rx.lock().unwrap() = Some(rx);
-        let (poll, id) = (self.cfg.poll, rt.session_id.clone());
+        let (poll, retry_wait, id) = (self.cfg.poll, self.cfg.retry_wait, rt.session_id.clone());
         let task = tokio::spawn(async move {
             let path = loop {
                 if let Some(p) = session_file(&dir, &id) {
@@ -135,10 +137,16 @@ impl PiEngine {
             };
             let mut tailer = Tailer::with_parser(path, PiParser::new());
             let mut failing = false;
+            let mut quiet_since = std::time::Instant::now();
             loop {
                 match tailer.poll() {
-                    Ok(events) => {
+                    Ok(mut events) => {
                         failing = false;
+                        if !events.is_empty() {
+                            quiet_since = std::time::Instant::now();
+                        } else if quiet_since.elapsed() >= retry_wait {
+                            events = tailer.settle();
+                        }
                         for e in events {
                             if tx.send(e).await.is_err() {
                                 return;

@@ -1932,7 +1932,7 @@ paths:
           description: unknown engine
         '404': {}
         '409':
-          description: the thread is done, the agent is working or waits for an answer, or it did not write its summary; the engine is not changed
+          description: the thread is done, the agent is working, waits for an answer, still runs a background command or agent, or did not write its summary; the error names the reason and the engine is not changed
   /api/threads/{id}/events:
     get:
       tags:
@@ -2836,7 +2836,7 @@ paths:
           format: int64
       responses:
         '200':
-          description: applies is now (idle or no worker) or after_turn; a running worker restarts to forget the rule
+          description: applies is now (idle or no worker), after_turn, or next_start when a worker could not write its summary and keeps running; a running worker restarts to forget the rule
           content:
             application/json:
               schema:

@@ -111,8 +111,6 @@ impl Env {
     pub async fn idle(&self, thread: i64) {
         for _ in 0..400 {
             let busy = self.state.lanes.busy(thread)
-                // a pi or codex worker reads as idle between its bootstrap reply and the echo of the first message
-                || !nier::db::events::delivered_unechoed(&self.state.pool, thread, i64::MAX).await.unwrap().is_empty()
                 || match self.state.workers.get(thread) {
                     Some(r) => nier::services::workers::turn_active(&r) || nier::services::workers::busy(&self.state, &r).await,
                     None => false,

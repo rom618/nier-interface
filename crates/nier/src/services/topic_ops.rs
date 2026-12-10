@@ -151,7 +151,7 @@ pub async fn set_model_effort(state: &AppState, thread_id: i64, model: Option<Op
         match workers::restart_resume(state, thread_id).await? {
             workers::Restart::AfterTurn => applies = "after_turn",
             workers::Restart::Now => applies = "now",
-            workers::Restart::NoWorker => {}
+            workers::Restart::NoWorker | workers::Restart::NextStart => {}
         }
     }
     Ok(ModelOut { model: new_model, effort: new_effort, applies: applies.into() })
@@ -193,9 +193,10 @@ pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> Servi
                 return Err(ServiceError::Conflict("the agent is working; change the engine when it is idle".into()));
             }
             session = running.status.lock().unwrap().session_id.clone();
-            if !workers::swap_to(state, &running, Some(engine)).await {
-                return Err(ServiceError::Conflict("the agent did not write its summary; the engine is not changed".into()));
-            }
+            workers::swap_to(state, &running, Some(engine)).await.map_err(|e| match e {
+                workers::SwapError::Failed(e) => e,
+                refused => ServiceError::Conflict(format!("{refused}; the engine is not changed")),
+            })?;
             "now"
         }
         None => {

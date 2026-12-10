@@ -350,7 +350,37 @@ mod pi {
         c.settle = Duration::from_millis(10);
         c.stop_grace = Duration::from_millis(50);
         c.handoff_wait = Duration::from_millis(300);
+        c.retry_wait = Duration::from_millis(100);
         c
+    }
+
+    #[tokio::test]
+    async fn a_final_pi_error_ends_the_turn_once_the_session_file_is_quiet() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let cfg = pcfg(dir.path());
+        let engine = PiEngine::new(tmux.clone(), cfg.clone());
+        let sp = spec(dir.path(), None);
+        std::fs::create_dir_all(&sp.cwd).unwrap();
+        let sdir = nier::engine::pi::transcript::session_dir(&cfg.sessions_root, &sp.cwd);
+        let s2 = sdir.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            std::fs::create_dir_all(&s2).unwrap();
+        });
+        let handle = engine.start(sp).await.unwrap();
+        let id = engine.session_id(&handle).await.unwrap();
+        let file = sdir.join(format!("2026-11-30T22-00-00-000Z_{id}.jsonl"));
+        let error = json!({"type": "message", "id": "a1", "message": {"role": "assistant", "stopReason": "error", "content": [{"type": "text", "text": "overloaded"}]}});
+        std::fs::write(&file, format!("{}\n", error)).unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap().kind;
+        assert!(matches!(first, EngineEventKind::AssistantText { .. }));
+        let began = std::time::Instant::now();
+        let end = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap().kind;
+        assert_eq!(end, EngineEventKind::TurnEnd);
+        assert!(began.elapsed() >= Duration::from_millis(50), "{:?}", began.elapsed());
+        engine.stop(&handle).await.unwrap();
     }
 
     #[tokio::test]

@@ -537,16 +537,15 @@ async fn ctrl_b_is_refused_on_pi() {
 async fn message_route_answers_before_the_worker_has_started() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
-    env.engine.set_start_delay(std::time::Duration::from_secs(2));
-    let began = std::time::Instant::now();
+    env.engine.set_hold_start(true);
     let (s, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hello"}))).await;
     assert_eq!(s, 200);
-    assert!(began.elapsed() < std::time::Duration::from_millis(200), "{:?}", began.elapsed());
     assert!(env.engine.names().is_empty());
     let events = env.events(t).await;
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["id"], v["event_id"]);
     assert_eq!(events[0]["body"]["delivery"], "queued");
+    env.engine.set_hold_start(false);
     let done = env.wait_delivery(t, v["event_id"].as_i64().unwrap(), "delivered").await;
     assert_eq!(done["body"]["text"], "hello");
     env.wait_events(t, 2).await;
@@ -698,20 +697,64 @@ async fn ctrl_b_on_an_old_command_presses_again_once_before_giving_up() {
     assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::CtrlB, nier::engine::Key::CtrlB]);
 }
 
-#[tokio::test]
-async fn a_message_to_a_fresh_worker_waits_for_the_bootstrap_turn_to_end() {
-    let env = common::env_with(|c| c.bootstrap_wait_ms = 5000).await;
+async fn first_message_waits_for_the_bootstrap_turn(engine: &str, worker: &str) {
+    first_message_waits_for_the_end_of_the_bootstrap_turn(engine, worker, EngineEventKind::TurnEnd).await;
+}
+
+async fn first_message_waits_for_the_end_of_the_bootstrap_turn(engine: &str, worker: &str, end: EngineEventKind) {
+    let env = common::env_with(|c| c.bootstrap_wait_ms = 60_000).await;
     let t = env.new_thread("job").await;
+    if engine != "claude-code" {
+        env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": engine}))).await;
+    }
     env.engine.set_hold_turn_end(true);
     let (_, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "first words"}))).await;
     let id = v["event_id"].as_i64().unwrap();
+    env.wait_sent(worker, 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(env.engine.sent(worker).len(), 1);
+    assert_eq!(env.wait_delivery(t, id, "queued").await["body"]["delivery"], "queued");
+    env.engine.push(worker, end);
+    env.wait_delivery(t, id, "delivered").await;
+    assert_eq!(env.engine.sent(worker)[1], "first words");
+}
+
+#[tokio::test]
+async fn an_interrupted_bootstrap_turn_releases_the_first_message() {
+    let interrupted = || EngineEventKind::UserText { text: nier::engine::codex::wire::INTERRUPTED.into() };
+    first_message_waits_for_the_end_of_the_bootstrap_turn("codex", "nier-codex-1", interrupted()).await;
+    first_message_waits_for_the_end_of_the_bootstrap_turn("claude-code", "nier-1", interrupted()).await;
+}
+
+#[tokio::test]
+async fn results_sent_to_a_fresh_worker_wait_for_the_bootstrap_turn() {
+    let env = common::env_with(|c| c.bootstrap_wait_ms = 5000).await;
+    let t = env.new_thread("job").await;
+    env.engine.set_hold_turn_end(true);
+    let event = nier::services::conversation::Append { thread_id: t, kind: "user_text", role: "user", body: json!({"text": "results"}), internal: false, source_uuid: None, ts: None };
+    let state = env.state.clone();
+    let send = tokio::spawn(async move { workers::send_raw(&state, t, "results", event).await.map(|_| ()) });
     env.wait_sent("nier-1", 1).await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(env.engine.sent("nier-1").len(), 1);
-    assert_eq!(env.events(t).await[0]["body"]["delivery"], "queued");
     env.engine.push("nier-1", EngineEventKind::TurnEnd);
-    env.wait_delivery(t, id, "delivered").await;
-    assert_eq!(env.engine.sent("nier-1")[1], "first words");
+    send.await.unwrap().unwrap();
+    assert_eq!(env.engine.sent("nier-1")[1], "results");
+}
+
+#[tokio::test]
+async fn a_message_to_a_fresh_worker_waits_for_the_bootstrap_turn_to_end() {
+    first_message_waits_for_the_bootstrap_turn("claude-code", "nier-1").await;
+}
+
+#[tokio::test]
+async fn a_message_to_a_fresh_pi_worker_waits_for_the_bootstrap_turn_to_end() {
+    first_message_waits_for_the_bootstrap_turn("pi", "nier-pi-1").await;
+}
+
+#[tokio::test]
+async fn a_message_to_a_fresh_codex_worker_waits_for_the_bootstrap_turn_to_end() {
+    first_message_waits_for_the_bootstrap_turn("codex", "nier-codex-1").await;
 }
 
 #[tokio::test]
