@@ -34,7 +34,7 @@ import { type SideTab, parseSideViews } from "../logic/sideView";
 import type { TriageState } from "../logic/triage";
 import type { Jump } from "../logic/searchAll";
 
-export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename";
+export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename" | "closed";
 export type ThemeChoice = "light" | "auto" | "dark";
 export type { SideTab } from "../logic/sideView";
 
@@ -146,6 +146,7 @@ export interface State {
   newItemId: number | null;
   railCur: number | null;
   openItemId: number | null;
+  closedFocus: number | null;
   noteOpenId: number | null;
   viewScriptId: number | null;
   toast: { text: string; key: number; action?: ToastAction } | null;
@@ -221,6 +222,7 @@ const initial: State = {
   newItemId: null,
   railCur: null,
   openItemId: null,
+  closedFocus: null,
   noteOpenId: null,
   viewScriptId: null,
   toast: null,

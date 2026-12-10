@@ -348,6 +348,8 @@ details.task p{margin:0 0 var(--space-1)}
 .ri.closed{color:var(--text-muted)}
 .ri.closed .logd{font-size:var(--text-s)}
 .cls{display:flex;flex-direction:column;gap:var(--space-1)}
+.mbox .cls{overflow:auto;padding:var(--space-3) var(--space-2)}
+.mbox .cls .clq{min-height:var(--tap);border:1px solid var(--border);background:var(--bg);padding:0 var(--space-4);font-size:var(--text-s)}
 .clh{display:flex;align-items:center;justify-content:space-between;font-size:var(--text-s);font-weight:600;padding:0 var(--space-2)}
 .clq{min-height:var(--tap);border:1px solid var(--border);background:var(--bg);border-radius:999px;padding:0 var(--space-4);font-size:var(--text-s);margin:0 var(--space-2)}
 .cll{margin-left:28px;font-size:var(--text-s);color:var(--text-muted);overflow-wrap:anywhere}
