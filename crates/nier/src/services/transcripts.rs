@@ -259,6 +259,9 @@ fn discover_pi(root: &Path, out: &mut Vec<Found>) {
         for file in sorted_entries(&dir).into_iter().filter(|p| p.is_file() && is_jsonl(p)) {
             let head = read_head(&file);
             let first = head.iter().find(|v| v.get("type").and_then(Value::as_str) == Some("session"));
+            if first.is_some_and(|v| v.get("keepersReprise").is_some()) {
+                continue;
+            }
             let id = first.and_then(|v| v.get("id").and_then(Value::as_str)).map(str::to_string).unwrap_or_else(|| stem(&file).rsplit('_').next().unwrap_or("").to_string());
             let cwd = first.and_then(|v| v.get("cwd").and_then(Value::as_str)).map(str::to_string);
             let started = first.and_then(|v| v.get("timestamp").and_then(Value::as_str)).and_then(parse_timestamp_ms);
@@ -286,13 +289,15 @@ fn discover_codex(root: &Path, out: &mut Vec<Found>) {
                             return None;
                         }
                         if let Some(m) = codex::session_meta(&line) {
-                            return Some(m);
+                            let copy = serde_json::from_str::<Value>(&line).is_ok_and(|v| v.pointer("/payload/keepersReprise").is_some());
+                            return Some((m, copy));
                         }
                     }
                     None
                 });
                 let (id, cwd, started) = match meta {
-                    Some(m) => (m.id, m.cwd, m.timestamp),
+                    Some((_, true)) => continue,
+                    Some((m, false)) => (m.id, m.cwd, m.timestamp),
                     None => (stem(&entry), None, None),
                 };
                 out.extend(found_of("codex", id, String::new(), entry, cwd, started));
@@ -1186,6 +1191,21 @@ mod tests {
         let main = found.iter().find(|f| f.session_id == "sess1" && f.agent_id.is_empty()).unwrap();
         assert_eq!(main.started, 1_796_032_800_000);
         assert!(main.size > 0 && main.mtime > 0);
+    }
+
+    #[test]
+    fn discover_skips_codex_and_pi_copies_written_by_the_resume_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = crate::config::Config::for_dir(dir.path());
+        cfg.codex_sessions_dirs = vec![dir.path().join("cx")];
+        let origin = json!({"outil": "claude-code", "id": "c1", "generation": 0});
+        write(&cfg.codex_sessions_dirs[0], "rollout-copy.jsonl", &[json!({"type": "session_meta", "payload": {"id": "cxcopy", "cwd": "/w/b", "originator": "keepers-reprise", "keepersReprise": origin}})]);
+        write(&cfg.codex_sessions_dirs[0], "rollout-real.jsonl", &[json!({"type": "session_meta", "payload": {"id": "cxreal", "cwd": "/w/b", "originator": "codex_cli_rs"}})]);
+        write(&cfg.pi_sessions_dir.join("--w-b--"), "2026-11-30T10-00-00-000Z_picopy.jsonl", &[json!({"type": "session", "id": "picopy", "cwd": "/w/b", "keepersReprise": origin})]);
+        write(&cfg.pi_sessions_dir.join("--w-b--"), "2026-11-30T10-00-00-000Z_pireal.jsonl", &[json!({"type": "session", "id": "pireal", "cwd": "/w/b"})]);
+        let mut ids: Vec<_> = discover(&cfg).iter().map(|f| (f.engine, f.session_id.clone())).collect();
+        ids.sort();
+        assert_eq!(ids, vec![("codex", "cxreal".to_string()), ("pi", "pireal".to_string())]);
     }
 
     #[test]
