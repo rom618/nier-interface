@@ -340,7 +340,8 @@ pub async fn close_by_agent(state: &AppState, topic_id: i64, item_id: i64, text:
     let Some(item) = item else {
         return Err(ServiceError::BadRequest("no such item in this topic".into()));
     };
-    if item.kind != "later" && item.kind != "check" {
+    let question = item.kind == "question";
+    if item.kind != "later" && item.kind != "check" && !(question && item.thread_id.is_some()) {
         return Err(ServiceError::BadRequest(format!("a {} item is closed by the user, not the agent", item.kind)));
     }
     if item.laposte_mid.is_some() {
@@ -350,9 +351,16 @@ pub async fn close_by_agent(state: &AppState, topic_id: i64, item_id: i64, text:
         return Err(ServiceError::Forbidden(format!("item {item_id} is a TODO line imported from {file}; only the user closes it: tell them it looks done")));
     }
     if item.state != "open" {
+        if question {
+            return view(state, item).await;
+        }
         return Err(ServiceError::Conflict("item is not open".into()));
     }
-    q::close(&state.pool, item_id, &format!("done by the agent: {text}"), false, By::Agent, now_ms()).await?;
+    if let (true, Some(pending_id)) = (question, item.pending_id) {
+        pending::withdraw(state, pending_id, text).await?;
+    }
+    let verb = if question { "withdrawn" } else { "done" };
+    q::close(&state.pool, item_id, &format!("{verb} by the agent: {text}"), false, By::Agent, now_ms()).await?;
     publish(state, q::get(&state.pool, item_id).await?.ok_or(ServiceError::NotFound)?).await
 }
 
