@@ -158,15 +158,14 @@ test.describe("permission prompts", () => {
     await addPermission(page, { text: "Run ls", short: "run ls", cmd: "ls -la" });
     await page.getByRole("radio", { name: "Deny" }).click();
     await page.getByLabel("Comment").fill("use rg instead");
-    await page.getByRole("tab", { name: "Review" }).click();
-    await page.getByRole("button", { name: /Send answers/ }).click();
+    await expect(page.getByRole("tab", { name: "Review" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(async () => (await answersOf(page)).length).toBe(1);
     expect((await answersOf(page))[0]).toMatchObject({ choice: "deny", note: "use rg instead" });
     await post(page, "/dev/item", { topic_id: 5, item: { text: "Run pwd", short: "run pwd", cmd: "pwd" } });
     await page.getByRole("radio", { name: "Allow", exact: true }).click();
     await page.getByLabel("Comment").fill("fine, but only here");
-    await page.getByRole("tab", { name: "Review" }).click();
-    await page.getByRole("button", { name: /Send answers/ }).click();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(async () => (await answersOf(page)).length).toBe(2);
     expect((await answersOf(page))[1]).toMatchObject({ choice: "allow", note: "fine, but only here" });
   });

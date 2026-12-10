@@ -99,6 +99,7 @@ export function Prompt() {
   });
 
   if (!n) return null;
+  const lone = n === 1 && !items[0].form?.multi;
   const ready = readyAnswers(items, form);
   const cnt = ready.length + formSends(items, form).length;
   const item = idx < n ? items[idx] : null;
@@ -157,16 +158,22 @@ export function Prompt() {
           </div>
         )}
         <div className="prnav2">
-          {n <= DROP_AT && (
+          {!lone && n <= DROP_AT && (
             <button className={`ptab${idx === n ? " on" : ""}`} role="tab" aria-selected={idx === n} onClick={() => promptTab(n)}>
               Review
             </button>
           )}
           {item && <span className="prw">waiting {ageStr(minutesSince(item.created, now))}</span>}
-          <Btn small variant="ghost" disabled={idx === 0} onClick={() => promptGo(-1)}>
-            Previous
-          </Btn>
-          {idx < n ? (
+          {!lone && (
+            <Btn small variant="ghost" disabled={idx === 0} onClick={() => promptGo(-1)}>
+              Previous
+            </Btn>
+          )}
+          {lone ? (
+            <Btn small variant="primary" disabled={!cnt} data-pr="send" onClick={() => void sendAnswers()}>
+              Send
+            </Btn>
+          ) : idx < n ? (
             <Btn small onClick={() => promptGo(1)}>
               {idx === n - 1 ? "Review" : "Next"}
             </Btn>

@@ -171,6 +171,18 @@ async function loadWorkers() {
 
 export async function init() {
   await loadMe();
+  const pollUsage = () => {
+    api.getUsage().then((usage) => set({ usage })).catch(() => undefined);
+    api.getThreadAccounts().then((rows) => set({ threadAccounts: accountsFromRows(rows), threadRoutes: routesFromRows(rows) })).catch(() => undefined);
+  };
+  void pollUsage();
+  clearInterval(usageTimer);
+  clearInterval(meTimer);
+  clearInterval(laposteTimer);
+  usageTimer = setInterval(pollUsage, 60000);
+  meTimer = setInterval(() => void pollMe(), 60000);
+  void loadLaposte();
+  laposteTimer = setInterval(() => void loadLaposte(), 60000);
   try {
     const topics = await api.listTopics();
     set({ topics });
@@ -179,15 +191,6 @@ export async function init() {
     await loadEngines();
     await loadWorkers();
     await loadSlots();
-    const pollUsage = () => {
-      api.getUsage().then((usage) => set({ usage })).catch(() => undefined);
-      api.getThreadAccounts().then((rows) => set({ threadAccounts: accountsFromRows(rows), threadRoutes: routesFromRows(rows) })).catch(() => undefined);
-    };
-    void pollUsage();
-    usageTimer = setInterval(pollUsage, 60000);
-    meTimer = setInterval(() => void pollMe(), 60000);
-    void loadLaposte();
-    laposteTimer = setInterval(() => void loadLaposte(), 60000);
     api.getStats().then((stats) => set({ stats })).catch(() => undefined);
     const first = pickStart(topics, getState().slots);
     set({ loaded: true, loadError: null, rail: false });
@@ -1458,6 +1461,11 @@ function advanceForm(t: number, list: Item[], next: FormState) {
   if (item?.form && sendsAlone(item)) {
     setForm(t, next);
     void sendForm(t, item.form.parent);
+    return;
+  }
+  if (list.length === 1 && item && item.kind !== "permission" && !item.form?.multi && isAnswered(item, next)) {
+    setForm(t, next);
+    void sendAnswers();
     return;
   }
   setForm(t, go(next, list.length, 1));
