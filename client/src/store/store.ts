@@ -121,6 +121,7 @@ export interface State {
   lastThread: Record<number, number>;
   picks: Picks;
   forms: Record<number, FormState>;
+  sending: Record<number, true>;
   triage: TriageState | null;
   view: "chat" | "stats" | "sort" | "reader" | "settings";
   reader: ReaderState;
@@ -195,6 +196,7 @@ const initial: State = {
   lastThread: loadLastThreads(),
   picks: {},
   forms: {},
+  sending: {},
   triage: null,
   view: "chat",
   reader: initialReader,

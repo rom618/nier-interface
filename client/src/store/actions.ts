@@ -480,6 +480,10 @@ function applyEvent(ev: ConversationEvent) {
 
 export function applyItem(item: Item) {
   const s = getState();
+  if (item.state === "dismissed") {
+    set({ items: s.items.filter((i) => i.id !== item.id) });
+    return;
+  }
   const isCurrent = currentTopicId(s) === item.topic_id;
   const known = s.items.some((i) => i.id === item.id);
   if (item.closed && !known) return;
@@ -1620,9 +1624,15 @@ export async function sendAnswers() {
   const forms = formSends(list, form);
   if (!ready.length && !forms.length) return;
   setForm(t, afterSend(form, [...ready.map((r) => r.item.id), ...forms.flatMap((f) => f.ids)]));
-  for (const f of forms) await commitForm(f);
-  for (const r of ready) {
-    await commitAnswer(r.item, { ans: r.choice.ans ?? "", label: r.choice.label, note: r.choice.free ? r.text : r.comment }, payloadFor(r.item, r));
+  const ids = [...forms.map((f) => f.parent), ...ready.map((r) => r.item.id)];
+  setSending(ids, true);
+  try {
+    for (const f of forms) await commitForm(f);
+    for (const r of ready) {
+      await commitAnswer(r.item, { ans: r.choice.ans ?? "", label: r.choice.label, note: r.choice.free ? r.text : r.comment }, payloadFor(r.item, r));
+    }
+  } finally {
+    setSending(ids, false);
   }
 }
 
@@ -1685,13 +1695,40 @@ export async function askSide(thread: number, question: string) {
   }
 }
 
+function setSending(ids: number[], on: boolean) {
+  set((s) => {
+    const sending = { ...s.sending };
+    for (const id of ids) {
+      if (on) sending[id] = true;
+      else delete sending[id];
+    }
+    return { sending };
+  });
+}
+
+async function endedItemState(item: Item): Promise<string | undefined> {
+  const ended = await api.closedItems(item.topic_id).catch(() => []);
+  return ended.find((c) => c.id === item.id)?.state;
+}
+
 async function commitAnswer(item: Item, pick: Pick, payload?: ItemAnswerIn) {
   const body: ItemAnswerIn = payload ?? (pick.ans ? { choice: pick.ans, note: pick.note || undefined } : { note: pick.note });
+  setSending([item.id], true);
   try {
     applyItem(await api.answerItem(item.id, body));
   } catch (e) {
-    toast(`Answer not sent: ${fail(e)}`);
+    if (e instanceof api.ApiError && e.status === 409) {
+      const what = item.kind === "question" ? "question" : "request";
+      const state = await endedItemState(item);
+      set((st) => ({ items: st.items.filter((i) => i.id !== item.id) }));
+      const why = state === "dismissed" ? "was already dismissed" : state === "closed" ? "was already answered" : "is no longer open";
+      toast(`This ${what} ${why}`);
+    } else {
+      toast(`Answer not sent: ${fail(e)}`);
+    }
     return;
+  } finally {
+    setSending([item.id], false);
   }
   const after = getState().items.find((i) => i.id === item.id);
   if (!after || (after.closed && !after.closed.fail)) {
