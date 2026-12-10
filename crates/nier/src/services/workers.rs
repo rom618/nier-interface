@@ -1386,6 +1386,8 @@ pub fn spawn_sweeper(state: AppState) -> tokio::task::JoinHandle<()> {
 }
 
 pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
+    let mut pumps = Vec::new();
+    let mut rxs = Vec::new();
     for row in q::all_live(&state.pool).await? {
         let handle = WorkerHandle { name: row.tmux_name.clone() };
         let thread = topics_q::get_thread(&state.pool, row.thread_id).await?;
@@ -1398,7 +1400,9 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
             let mid_turn = matches!(events_q::last_event_kind(&state.pool, row.thread_id).await?.as_deref(), Some("user_text" | "tool_call" | "tool_result"));
             let cause = if alive { "its topic no longer exists" } else { "its tmux session was gone when nier restarted" };
             let context = if mid_turn { Some(died_context(state, row.id, cause).await) } else { None };
-            set_dead(state, row.id).await?;
+            if let Err(e) = set_dead(state, row.id).await {
+                tracing::warn!(worker = row.id, error = %e, "gone worker not marked dead");
+            }
             if let Some(context) = context {
                 bugs::report_with(state, BugKind::WorkerDied, None, &format!("worker {} was mid-turn when nier restarted and is gone", row.id), context).await;
             }
@@ -1410,9 +1414,15 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
         let running = Running::new(row.id, row.thread_id, &row.engine, handle, now_ms(), row.session_id.is_some());
         running.status.lock().unwrap().session_id = row.session_id.clone();
         state.workers.insert(running.clone());
-        q::set_state(&state.pool, row.id, "warm").await?;
-        spawn_pump(state.clone(), running, rx);
+        if let Err(e) = q::set_state(&state.pool, row.id, "warm").await {
+            tracing::warn!(worker = row.id, error = %e, "re-attached worker state not saved");
+        }
+        pumps.push(running);
+        rxs.push(rx);
         broadcast_state(state, row.thread_id, "warm");
+    }
+    for (running, rx) in pumps.into_iter().zip(rxs) {
+        spawn_pump(state.clone(), running, rx);
     }
     Ok(())
 }

@@ -335,7 +335,7 @@ impl Config {
             extra_http_addr: std::env::var("NIER_HTTP_EXTRA").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
             mirror_config_path: env_path("NIER_MIRROR_CONFIG", || home.join(".config/nier/mirror.json")),
             mirror_state_path: env_path("NIER_MIRROR_STATE", || home.join(".local/state/nier/mirror-state")),
-            mirror_tmp_dir: env_path("NIER_MIRROR_TMP", || home.join(".cache/nier/mirror")),
+            mirror_tmp_dir: env_path("NIER_MIRROR_TMP", || std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()).map(|r| PathBuf::from(r).join("nier-mirror")).unwrap_or_else(|| home.join(".cache/nier/mirror"))),
             mirror_host_label: env_opt("NIER_MIRROR_HOST_LABEL"),
             permission_judge: parse_permission_judge(std::env::var("NIER_PERMISSION_JUDGE").ok().as_deref(), std::env::var("KEEPERS_GARDE_FOU_QUESTIONS").ok().as_deref()).unwrap_or_else(|e| panic!("NIER_PERMISSION_JUDGE: {e}")),
             laposte: parse_laposte(std::env::var("NIER_LAPOSTE").ok().as_deref(), std::env::var("LAPOSTE_BIN").ok().as_deref(), &home).unwrap_or_else(|e| panic!("NIER_LAPOSTE: {e}")),

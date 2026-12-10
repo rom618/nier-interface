@@ -1,0 +1,6 @@
+[Unit]
+Description=Check that the Nier backend answers its health route
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/curl -fsS -m 10 --retry 4 --retry-delay 10 --retry-all-errors -o /dev/null http://127.0.0.1:7340/api/health

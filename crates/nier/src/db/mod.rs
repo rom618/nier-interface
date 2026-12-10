@@ -32,7 +32,7 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true)
-        .busy_timeout(std::time::Duration::from_secs(5));
+        .busy_timeout(std::time::Duration::from_secs(30));
     let pool = SqlitePoolOptions::new().max_connections(8).connect_with(options).await?;
     backup_before_migrations(&pool, path).await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
@@ -126,7 +126,7 @@ fn mirror_scrub() -> Vec<String> {
 }
 
 pub async fn scrub_for_mirror(snapshot: &Path, mark: &str) -> Result<(), sqlx::Error> {
-    let options = SqliteConnectOptions::new().filename(snapshot).journal_mode(SqliteJournalMode::Delete).foreign_keys(false);
+    let options = SqliteConnectOptions::new().filename(snapshot).journal_mode(SqliteJournalMode::Off).synchronous(sqlx::sqlite::SqliteSynchronous::Off).foreign_keys(false);
     let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await?;
     let result = async {
         let mut tx = begin_write(&pool).await?;

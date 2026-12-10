@@ -8,3 +8,5 @@ ExecStart=%h/.local/bin/nier mirror push
 EnvironmentFile=-%h/.config/nier/nier.env
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
 Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=10min
