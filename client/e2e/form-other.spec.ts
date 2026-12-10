@@ -67,3 +67,19 @@ test.describe("Other field", () => {
     });
   });
 });
+
+test.describe("a question with no options", () => {
+  test("shows only the answer field, and typing counts as answered", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "nier");
+    await post(page, "/dev/item", { topic_id: 5, item: { kind: "question", text: "Which name should it have?", short: "name", choices: [], allow_other: true } });
+    const tab = page.locator("#prompt .ptab", { hasText: "Question" });
+    await expect(tab).toBeVisible();
+    await tab.click();
+    await expect(page.locator("#prompt .opt", { hasText: "Other" })).toHaveCount(0);
+    await expect(page.locator("#prompt [role=radio]")).toHaveCount(0);
+    await expect(field(page)).toBeVisible();
+    await field(page).fill("Nina");
+    await expect(tab).toContainText("\u2713");
+  });
+});

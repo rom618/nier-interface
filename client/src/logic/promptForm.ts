@@ -56,18 +56,24 @@ export function expandForms(items: Item[]): Item[] {
 export function choicesOf(item: Item): Choice[] {
   if (item.kind === "script") return [];
   if (item.form) {
-    return item.form.options
-      .map((o): Choice => ({ label: o.label, ans: o.label, desc: o.description, preview: o.preview }))
-      .concat([{ label: "Other", free: true }]);
+    const opts = item.form.options.map((o): Choice => ({ label: o.label, ans: o.label, desc: o.description, preview: o.preview }));
+    return opts.concat([{ label: opts.length ? "Other" : "Answer", free: true }]);
   }
   const base: Choice[] = rowChoices(item).map((c) => ({ label: c.label, ans: c.ans }));
   if (item.kind === "permission" || item.allow_other === false) return base;
-  return base.concat([{ label: item.kind === "question" ? "Other" : "Comment", free: true }]);
+  if (item.kind !== "question") return base.concat([{ label: "Comment", free: true }]);
+  return base.concat([{ label: base.length ? "Other" : "Answer", free: true }]);
+}
+
+export function loneFree(item: Item): boolean {
+  const cs = choicesOf(item);
+  return cs.length === 1 && !!cs[0].free && item.kind !== "permission";
 }
 
 export function isAnswered(item: Item, form: FormState): boolean {
   if (item.kind === "script") return false;
   const a = form.answers[item.id];
+  if (loneFree(item)) return !!(a?.free ?? "").trim();
   if (item.form?.multi) {
     const cs = choicesOf(item);
     const picked = (a?.multi ?? []).filter((i) => cs[i]);
@@ -81,6 +87,7 @@ export function isAnswered(item: Item, form: FormState): boolean {
 
 export function answerText(item: Item, form: FormState): string {
   const a = form.answers[item.id];
+  if (loneFree(item)) return (a?.free ?? "").trim();
   if (item.form?.multi) {
     const cs = choicesOf(item);
     return (a?.multi ?? [])
@@ -130,6 +137,7 @@ export function isPicked(item: Item, form: FormState, i: number): boolean {
 export function wantsFree(item: Item, form: FormState): boolean {
   const a = form.answers[item.id];
   const cs = choicesOf(item);
+  if (loneFree(item)) return true;
   if (item.form?.multi) return (a?.multi ?? []).some((i) => cs[i]?.free);
   return a?.sel !== undefined && !!cs[a.sel]?.free;
 }
@@ -230,7 +238,7 @@ export function readyAnswers(items: Item[], form: FormState): ReadyAnswer[] {
     .map((item) => ({
       item,
       text: answerText(item, form),
-      choice: choicesOf(item)[form.answers[item.id]!.sel!],
+      choice: choicesOf(item)[loneFree(item) ? 0 : form.answers[item.id]!.sel!],
       comment: takesComment(item) ? (form.answers[item.id]?.free ?? "").trim() : "",
     }));
 }
