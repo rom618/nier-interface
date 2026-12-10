@@ -171,3 +171,32 @@ async fn the_owner_migration_gives_agent_api_later_items_to_the_agent_and_names_
     assert_eq!(got.iter().map(|(i, o, b)| (*i, o.as_str(), b.as_deref())).collect::<Vec<_>>(), want);
     assert!(sqlx::query("UPDATE items SET owner = 'robot' WHERE id = 1").execute(&pool).await.is_err());
 }
+
+#[tokio::test]
+async fn an_agent_withdraws_its_own_question_but_not_the_users_nor_an_answered_one() {
+    let (env, c, thread) = worker_rig().await;
+    let topic = env.call("GET", "/api/topics", None).await.1[0]["id"].as_i64().unwrap();
+    let pending_id = nier::services::pending::open(&env.state, thread, Some(77), "question", &json!({"text": "Deploy now?"})).await.unwrap();
+    nier::services::items::mirror_pending(&env.state, thread, pending_id, "question", &json!({"text": "Deploy now?"})).await.unwrap();
+    let id: i64 = sqlx::query_scalar("SELECT id FROM items WHERE pending_id = ?").bind(pending_id).fetch_one(&env.state.pool).await.unwrap();
+    let (st, r) = c.call("POST", "/internal/button", Some(json!({"verb": "item-done", "text": "no longer relevant", "data": {"id": id}}))).await.unwrap();
+    assert_eq!(st, 200, "{r}");
+    let (_, closed) = env.call("GET", "/api/items/closed", None).await;
+    let line = closed.as_array().unwrap().iter().find(|i| i["id"] == id).unwrap();
+    assert_eq!((line["line"].as_str(), line["by"].as_str()), (Some("withdrawn by the agent: no longer relevant"), Some("agent")));
+    let answered_at: Option<i64> = sqlx::query_scalar("SELECT answered FROM pending WHERE id = ?").bind(pending_id).fetch_one(&env.state.pool).await.unwrap();
+    assert!(answered_at.is_some());
+
+    let mk = |text: &str, thread_id: Option<i64>| nier::db::items::NewItem { kind: "question".into(), short: text.into(), text: text.into(), topic_id: Some(topic), thread_id, blocking: true, allow_other: true, ..Default::default() };
+    let theirs = nier::services::items::create(&env.state, mk("Which color?", None)).await.unwrap().id;
+    let (st, r) = c.call("POST", "/internal/button", Some(json!({"verb": "item-done", "text": "x", "data": {"id": theirs}}))).await.unwrap();
+    assert_eq!(st, 400, "{r}");
+
+    let answered = nier::services::items::create(&env.state, mk("Ship it?", Some(thread))).await.unwrap().id;
+    nier::db::items::close(&env.state.pool, answered, "yes", false, nier::db::items::By::Person, nier::db::now_ms()).await.unwrap();
+    let before: (String, Option<String>) = sqlx::query_as("SELECT state, closed_line FROM items WHERE id = ?").bind(answered).fetch_one(&env.state.pool).await.unwrap();
+    let (st, r) = c.call("POST", "/internal/button", Some(json!({"verb": "item-done", "text": "obsolete", "data": {"id": answered}}))).await.unwrap();
+    assert_eq!(st, 200, "{r}");
+    let after: (String, Option<String>) = sqlx::query_as("SELECT state, closed_line FROM items WHERE id = ?").bind(answered).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(before, after);
+}
