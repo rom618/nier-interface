@@ -467,6 +467,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
     s.last_growth = now;
     match kind {
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
+            s.awaiting_bootstrap = false;
             s.working = false;
             s.open_tools.clear();
             s.fg_bash.clear();
@@ -717,6 +718,7 @@ fn mark_working(running: &Running) -> bool {
 pub async fn send_raw(state: &AppState, thread_id: i64, text: &str, event: Append) -> ServiceResult<EventView> {
     let running = ensure(state, thread_id).await?;
     let event = conversation::append(state, event).await?.ok_or_else(|| ServiceError::Internal("event was not stored".into()))?;
+    wait_bootstrap_turn(state, &running).await;
     mark_working(&running);
     broadcast_state(state, thread_id, "working");
     state.engine.send(&running.handle, text).await.map_err(|e| ServiceError::Internal(format!("message not sent: {e}")))?;

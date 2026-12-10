@@ -698,7 +698,11 @@ async fn ctrl_b_on_an_old_command_presses_again_once_before_giving_up() {
 }
 
 async fn first_message_waits_for_the_bootstrap_turn(engine: &str, worker: &str) {
-    let env = common::env_with(|c| c.bootstrap_wait_ms = 5000).await;
+    first_message_waits_for_the_end_of_the_bootstrap_turn(engine, worker, EngineEventKind::TurnEnd).await;
+}
+
+async fn first_message_waits_for_the_end_of_the_bootstrap_turn(engine: &str, worker: &str, end: EngineEventKind) {
+    let env = common::env_with(|c| c.bootstrap_wait_ms = 60_000).await;
     let t = env.new_thread("job").await;
     if engine != "claude-code" {
         env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": engine}))).await;
@@ -710,9 +714,32 @@ async fn first_message_waits_for_the_bootstrap_turn(engine: &str, worker: &str) 
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(env.engine.sent(worker).len(), 1);
     assert_eq!(env.wait_delivery(t, id, "queued").await["body"]["delivery"], "queued");
-    env.engine.push(worker, EngineEventKind::TurnEnd);
+    env.engine.push(worker, end);
     env.wait_delivery(t, id, "delivered").await;
     assert_eq!(env.engine.sent(worker)[1], "first words");
+}
+
+#[tokio::test]
+async fn an_interrupted_bootstrap_turn_releases_the_first_message() {
+    let interrupted = || EngineEventKind::UserText { text: nier::engine::codex::wire::INTERRUPTED.into() };
+    first_message_waits_for_the_end_of_the_bootstrap_turn("codex", "nier-codex-1", interrupted()).await;
+    first_message_waits_for_the_end_of_the_bootstrap_turn("claude-code", "nier-1", interrupted()).await;
+}
+
+#[tokio::test]
+async fn results_sent_to_a_fresh_worker_wait_for_the_bootstrap_turn() {
+    let env = common::env_with(|c| c.bootstrap_wait_ms = 5000).await;
+    let t = env.new_thread("job").await;
+    env.engine.set_hold_turn_end(true);
+    let event = nier::services::conversation::Append { thread_id: t, kind: "user_text", role: "user", body: json!({"text": "results"}), internal: false, source_uuid: None, ts: None };
+    let state = env.state.clone();
+    let send = tokio::spawn(async move { workers::send_raw(&state, t, "results", event).await.map(|_| ()) });
+    env.wait_sent("nier-1", 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(env.engine.sent("nier-1").len(), 1);
+    env.engine.push("nier-1", EngineEventKind::TurnEnd);
+    send.await.unwrap().unwrap();
+    assert_eq!(env.engine.sent("nier-1")[1], "results");
 }
 
 #[tokio::test]

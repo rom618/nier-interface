@@ -319,6 +319,10 @@ impl Parser {
 
 pub trait LineParser {
     fn parse_line(&mut self, line: &str) -> Vec<EngineEvent>;
+
+    fn settle(&mut self) -> Vec<EngineEvent> {
+        Vec::new()
+    }
 }
 
 impl LineParser for Parser {
@@ -361,6 +365,10 @@ impl<P: LineParser> Tailer<P> {
 
     pub fn poll(&mut self) -> std::io::Result<Vec<EngineEvent>> {
         self.read_to(u64::MAX)
+    }
+
+    pub fn settle(&mut self) -> Vec<EngineEvent> {
+        self.parser.settle()
     }
 
     fn read_to(&mut self, limit: u64) -> std::io::Result<Vec<EngineEvent>> {

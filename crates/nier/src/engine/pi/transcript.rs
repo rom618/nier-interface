@@ -37,12 +37,20 @@ fn stop_reason(raw: &str) -> String {
 }
 
 #[derive(Default)]
-pub struct PiParser;
+pub struct PiParser {
+    retry_watch: Option<String>,
+}
 
 impl PiParser {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
+}
+
+enum Ending {
+    Continues,
+    Final,
+    UnlessRetried,
 }
 
 impl LineParser for PiParser {
@@ -55,6 +63,32 @@ impl LineParser for PiParser {
             return vec![EngineEvent::new(None, EngineEventKind::Unreadable { message: "line is not JSON".into() })];
         };
         let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+        let mut ended = false;
+        if let Some(target) = &self.retry_watch {
+            if kind == "context_edit" && v.get("targetId").and_then(Value::as_str) == Some(target.as_str()) && v.get("replacement").is_some_and(Value::is_null) {
+                self.retry_watch = None;
+            } else if !NOISE.contains(&kind) {
+                self.retry_watch = None;
+                ended = true;
+            }
+        }
+        let mut out = self.entry(&v, kind);
+        if ended {
+            out.insert(0, EngineEvent::new(None, EngineEventKind::TurnEnd));
+        }
+        out
+    }
+
+    fn settle(&mut self) -> Vec<EngineEvent> {
+        match self.retry_watch.take() {
+            Some(_) => vec![EngineEvent::new(None, EngineEventKind::TurnEnd)],
+            None => Vec::new(),
+        }
+    }
+}
+
+impl PiParser {
+    fn entry(&mut self, v: &Value, kind: &str) -> Vec<EngineEvent> {
         if NOISE.contains(&kind) {
             return Vec::new();
         }
@@ -69,7 +103,15 @@ impl LineParser for PiParser {
                 let text = text_of(m.get("content").unwrap_or(&Value::Null));
                 if text.trim().is_empty() { Vec::new() } else { vec![EngineEvent::new(id, EngineEventKind::UserText { text: text.trim().to_string() })] }
             }
-            Some("assistant") => assistant(m, id.as_deref()),
+            Some("assistant") => {
+                let (events, ending) = assistant(m, id.as_deref());
+                match (ending, id) {
+                    (Ending::UnlessRetried, Some(id)) => self.retry_watch = Some(id),
+                    (Ending::Continues, _) => {}
+                    _ => return stamped(events, ts, true),
+                }
+                events
+            }
             Some("toolResult") => {
                 let call = m.get("toolCallId").and_then(Value::as_str).unwrap_or("").to_string();
                 vec![EngineEvent::new(id.as_ref().map(|i| format!("{i}:result")), EngineEventKind::ToolResult { tool_use_id: call, content: text_of(m.get("content").unwrap_or(&Value::Null)), is_error: m.get("isError").and_then(Value::as_bool).unwrap_or(false) })]
@@ -84,7 +126,29 @@ impl LineParser for PiParser {
     }
 }
 
-fn assistant(m: &Value, id: Option<&str>) -> Vec<EngineEvent> {
+fn stamped(mut events: Vec<EngineEvent>, ts: Option<i64>, turn_end: bool) -> Vec<EngineEvent> {
+    for e in &mut events {
+        e.ts = ts;
+    }
+    if turn_end {
+        events.push(EngineEvent::new(None, EngineEventKind::TurnEnd));
+    }
+    events
+}
+
+fn ending(reason: Option<&str>, has_calls: bool) -> Ending {
+    match reason {
+        None | Some("tool_use") => Ending::Continues,
+        Some("aborted") => Ending::Final,
+        Some("error") => Ending::UnlessRetried,
+        Some("length") if has_calls => Ending::Continues,
+        Some("length") => Ending::UnlessRetried,
+        Some(_) if has_calls => Ending::Continues,
+        Some(_) => Ending::Final,
+    }
+}
+
+fn assistant(m: &Value, id: Option<&str>) -> (Vec<EngineEvent>, Ending) {
     let reason = m.get("stopReason").and_then(Value::as_str).map(stop_reason);
     let mut texts = Vec::new();
     let mut calls = Vec::new();
@@ -104,14 +168,30 @@ fn assistant(m: &Value, id: Option<&str>) -> Vec<EngineEvent> {
             }
         }
     }
+    let unrun = matches!(reason.as_deref(), Some("error" | "aborted"));
+    let ending = ending(reason.as_deref(), !calls.is_empty());
     let mut out = Vec::new();
     if !texts.is_empty() {
         out.push(EngineEvent::new(id.map(str::to_string), EngineEventKind::AssistantText { text: texts.join("\n\n"), message_id: id.map(str::to_string), stop_reason: reason.clone() }));
-    } else if calls.is_empty() && matches!(reason.as_deref(), Some("end_turn" | "error" | "aborted" | "length")) {
+    } else if (calls.is_empty() || unrun) && matches!(reason.as_deref(), Some("end_turn" | "error" | "aborted" | "length")) {
         out.push(EngineEvent::new(id.map(str::to_string), EngineEventKind::AssistantText { text: format!("(the model stopped: {})", reason.clone().unwrap_or_default()), message_id: id.map(str::to_string), stop_reason: reason.clone() }));
     }
-    let ends_turn = calls.is_empty() && reason.as_deref().is_some_and(|r| r != "tool_use");
+    let closed: Vec<EngineEvent> = if unrun {
+        calls
+            .iter()
+            .filter_map(|c| match &c.kind {
+                EngineEventKind::ToolCall { id: call_id, .. } => Some(EngineEvent::new(
+                    c.uuid.as_ref().map(|u| format!("{u}:unrun")),
+                    EngineEventKind::ToolResult { tool_use_id: call_id.clone(), content: format!("pi stopped ({}) before running this tool", reason.clone().unwrap_or_default()), is_error: true },
+                )),
+                _ => None,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     out.extend(calls);
+    out.extend(closed);
     if let (Some(id), Some(u)) = (id, m.get("usage")) {
         let n = |k: &str| u.get(k).and_then(Value::as_i64).unwrap_or(0);
         out.push(EngineEvent::new(
@@ -119,10 +199,7 @@ fn assistant(m: &Value, id: Option<&str>) -> Vec<EngineEvent> {
             EngineEventKind::Usage { model: m.get("model").and_then(Value::as_str).unwrap_or("").to_string(), input: n("input"), cache_write: n("cacheWrite"), cache_read: n("cacheRead"), output: n("output"), message_id: id.to_string() },
         ));
     }
-    if ends_turn {
-        out.push(EngineEvent::new(None, EngineEventKind::TurnEnd));
-    }
-    out
+    (out, ending)
 }
 
 #[cfg(test)]
@@ -165,6 +242,58 @@ mod tests {
         let empty = parse(json!({"type": "message", "id": "a3", "message": {"role": "assistant", "stopReason": "aborted", "content": []}}));
         assert!(matches!(&empty[0].kind, EngineEventKind::AssistantText { text, stop_reason: Some(r), .. } if text == "(the model stopped: aborted)" && r == "aborted"));
         assert_eq!(empty[1].kind, EngineEventKind::TurnEnd);
+    }
+
+    fn kinds_of(p: &mut PiParser, v: Value) -> Vec<EngineEventKind> {
+        p.parse_line(&v.to_string()).into_iter().map(|e| e.kind).collect()
+    }
+
+    fn reply(id: &str, reason: &str, call: bool) -> Value {
+        let mut content = vec![json!({"type": "text", "text": "x"})];
+        if call {
+            content.push(json!({"type": "toolCall", "id": "c1", "name": "bash", "arguments": {}}));
+        }
+        json!({"type": "message", "id": id, "message": {"role": "assistant", "stopReason": reason, "content": content}})
+    }
+
+    #[test]
+    fn an_error_pi_retries_does_not_end_the_turn() {
+        let mut p = PiParser::new();
+        assert!(!kinds_of(&mut p, reply("a1", "error", false)).contains(&EngineEventKind::TurnEnd));
+        assert!(kinds_of(&mut p, json!({"type": "custom", "id": "x1"})).is_empty());
+        assert!(kinds_of(&mut p, json!({"type": "context_edit", "id": "e1", "targetId": "a1", "replacement": null})).is_empty());
+        assert!(p.settle().is_empty());
+        assert_eq!(kinds_of(&mut p, reply("a2", "stop", false)).last(), Some(&EngineEventKind::TurnEnd));
+    }
+
+    #[test]
+    fn an_error_or_a_length_stop_pi_does_not_retry_ends_the_turn_at_the_next_line_or_when_quiet() {
+        let mut p = PiParser::new();
+        kinds_of(&mut p, reply("a1", "error", false));
+        assert!(kinds_of(&mut p, json!({"type": "context_edit", "id": "e1", "targetId": "other", "replacement": null})).is_empty());
+        let next = kinds_of(&mut p, json!({"type": "message", "id": "u1", "message": {"role": "user", "content": "go on"}}));
+        assert_eq!(next[0], EngineEventKind::TurnEnd);
+        assert!(matches!(next[1], EngineEventKind::UserText { .. }));
+        kinds_of(&mut p, reply("a2", "length", false));
+        assert_eq!(p.settle(), vec![EngineEvent::new(None, EngineEventKind::TurnEnd)]);
+        assert!(p.settle().is_empty());
+        assert!(!kinds_of(&mut p, reply("a3", "length", true)).contains(&EngineEventKind::TurnEnd));
+        assert!(p.settle().is_empty());
+    }
+
+    #[test]
+    fn a_tool_call_pi_never_runs_is_closed() {
+        let mut p = PiParser::new();
+        let aborted = kinds_of(&mut p, reply("a1", "aborted", true));
+        assert!(matches!(&aborted[1], EngineEventKind::ToolCall { id, .. } if id == "c1"));
+        assert!(matches!(&aborted[2], EngineEventKind::ToolResult { tool_use_id, is_error: true, .. } if tool_use_id == "c1"));
+        assert_eq!(aborted.last(), Some(&EngineEventKind::TurnEnd));
+        let failed = kinds_of(&mut p, reply("a2", "error", true));
+        assert!(matches!(&failed[2], EngineEventKind::ToolResult { tool_use_id, is_error: true, .. } if tool_use_id == "c1"));
+        assert!(!failed.contains(&EngineEventKind::TurnEnd));
+        assert_eq!(p.settle().len(), 1);
+        let running = kinds_of(&mut p, reply("a3", "toolUse", true));
+        assert_eq!(running.len(), 2);
     }
 
     #[test]
