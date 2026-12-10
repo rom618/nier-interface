@@ -95,8 +95,15 @@ test.describe("topic list as the macro TODO list", () => {
     const later = { kind: "later", short: "U1: to test", choices: [{ id: "done", label: "Done" }], allow_other: false, blocking: false, owner: "agent" };
     const mine = (await (await post(page, "/dev/item", { topic_id: 1, item: { ...later, text: "La Poste U1: to test with a real message" } })).json()) as { id: number };
     const other = (await (await post(page, "/dev/item", { topic_id: 9, item: { ...later, text: "Rotate the agent's scratch key", thread_id: 11 } })).json()) as { id: number };
+    const kept = page.locator("#tasks .tkkept");
+    await expect(kept.locator("summary")).toHaveText("Kept by the agent (1)");
+    await expect(kept).not.toHaveAttribute("open", "");
+    await kept.locator("summary").click();
     await expect(page.locator(`#agentTodos .ri[data-id="${mine.id}"]`)).toContainText("La Poste U1: to test with a real message");
-    await expect(page.locator("#tasksHead .tkc")).toHaveText("1");
+    await page.locator("#tasksHead").click();
+    await expect(page.locator("#tasksHead")).toHaveAttribute("aria-expanded", "false");
+    await expect(kept).toHaveCount(0);
+    await page.locator("#tasksHead").click();
     await expect(page.locator(`#agentTodos .ri[data-id="${other.id}"]`)).toHaveCount(0);
     await expect(page.locator("#laterN")).toHaveText("5");
     await page.locator("#laterChip").click();

@@ -1,10 +1,14 @@
+import { useState } from "react";
 import type { TaskLine } from "../api/types";
+import { loadLocal, saveLocal } from "../store/store";
 import { agentTodos } from "../logic/closed";
 import { PROGRESS_STEPS, openTasks, progressSteps, progressTitle } from "../logic/tasks";
 import { useCaps } from "../store/selectors";
 import { useStore } from "../store/store";
 import { ItemRow } from "./ItemRow";
 import { Ind, useNow } from "./Primitives";
+
+const OPEN_KEY = "nier-tasks-open";
 
 export function ProgressBars({ line }: { line: TaskLine }) {
   const filled = progressSteps(line);
@@ -33,35 +37,40 @@ export function TaskSection({ thread, topic }: { thread: number; topic: number }
   const items = useStore((s) => s.items);
   const now = useNow(30000);
   const kept = agentTodos(items, topic);
+  const [open, setOpen] = useState(() => loadLocal(OPEN_KEY) !== "0");
   if (!lines.length && !kept.length) return null;
   const todo = openTasks(lines);
   const done = lines.filter((x) => x.state === "done");
+  const toggle = () => {
+    saveLocal(OPEN_KEY, open ? "0" : "1");
+    setOpen(!open);
+  };
   return (
     <section className="tks" id="tasks" aria-label="Tasks">
-      <div className="tkh" id="tasksHead" title="The requests you gave this thread (Alt T)">
+      <button className="tkh" id="tasksHead" aria-expanded={open} title="The requests you gave this thread (Alt T)" onClick={toggle}>
+        <span className="tkch" aria-hidden="true">{open ? "▾" : "▸"}</span>
         <span>Tasks</span>
-        <span className="tkc">{todo.length + kept.length}</span>
-      </div>
-      {lines.length > 0 && (
+        <span className="tkc">{todo.length}</span>
+      </button>
+      {open && todo.length > 0 && (
         <ul className="tkl" id="tasklist" aria-label="Tasks of this thread">
           {todo.map((x) => (
             <TaskRow key={x.id} line={x} />
           ))}
         </ul>
       )}
-      {kept.length > 0 && (
-        <>
-          <div className="mgh tkkh" title="What a session of this topic noted to do itself; it outlives the session and is not on your Later list">
-            Kept by the agent
-          </div>
+      {open && !todo.length && <p className="tkn">No open request in this conversation.</p>}
+      {open && kept.length > 0 && (
+        <details className="agdone tkkept">
+          <summary title="What a session of this topic noted to do itself; it outlives the session and is not on your Later list">Kept by the agent ({kept.length})</summary>
           <ul className="rl tkkl" id="agentTodos" aria-label="The agent's own to-dos">
             {kept.map((t) => (
               <ItemRow key={t.id} item={t} now={now} />
             ))}
           </ul>
-        </>
+        </details>
       )}
-      {done.length > 0 && (
+      {open && done.length > 0 && (
         <details className="agdone tkdone">
           <summary>Done ({done.length})</summary>
           <ul className="tkl">

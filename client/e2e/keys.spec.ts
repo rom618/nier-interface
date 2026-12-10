@@ -363,10 +363,14 @@ test.describe("keyboard", () => {
     await page.getByRole("tab", { name: "Permission" }).click();
     await page.locator("body").click({ position: { x: 5, y: 450 } });
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("radio", { name: "Deny" })).toBeChecked();
+    await expect(tabs).toHaveCount(before);
+    await page.locator("#prompt").focus();
+    await page.keyboard.press("Escape");
     await expect(page.getByRole("tab", { name: "Permission" })).toHaveCount(0);
     await expect(tabs).toHaveCount(before - 1);
     await page.getByRole("tab", { name: /question|backup/i }).first().click();
-    await page.locator("body").click({ position: { x: 5, y: 450 } });
+    await page.locator("#prompt").focus();
     await page.keyboard.press("Escape");
     await expect(tabs).toHaveCount(before - 2);
   });

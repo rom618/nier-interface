@@ -825,7 +825,7 @@ export async function rewindTo(eventId: number, dryRun: boolean): Promise<Rewind
   }
 }
 
-export function denyPrompt() {
+export function denyPrompt(refuse = false) {
   const s = getState();
   const t = currentTopicId(s);
   if (t === null) return;
@@ -847,7 +847,7 @@ export function denyPrompt() {
     if (i < 0) return;
     const next = select(form, list, i);
     const r = readyAnswers([item], next)[0];
-    if (!r) {
+    if (!refuse || !r) {
       setForm(t, next);
       return;
     }
@@ -856,7 +856,7 @@ export function denyPrompt() {
     return;
   }
   setForm(t, clearAnswer(form, item.id));
-  dismissItem(item.id);
+  if (refuse) dismissItem(item.id);
 }
 
 async function declineForm(t: number, parentId: number) {
