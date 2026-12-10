@@ -114,8 +114,6 @@ pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an
 
 pub const TASKS_RULE: &str = "Task list: every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words, even when you start on it right away; set it in_progress when you start it and completed only once it is done and verified; keep its description saying where it stands (branch, what it waits for, what is left) and its metadata.progress, a number from 0 to 5, up to date as it advances (TaskUpdate). Never drop or delete a request silently: one the user cancels is completed with a description that says so. The user sees this list in Nier.";
 
-pub const LANGUAGE_RULE: &str = "Answer in the user's language, the language of their last message, including the short status lines you write between tool calls.";
-
 pub fn tool_notes(tool_search: bool) -> String {
     let notes = "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, todo-for-me, check-this and item-done among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; a script that needs root gets data.sudo true and Nier runs it as root after the user confirms in the system password dialog, so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script), \
      the propose-topic, propose-split, propose-thread, propose-merge, propose-kind and propose-move verbs make a card for the user; accepting it applies the change at once (you are not told, and nothing is applied before the click); \
@@ -167,8 +165,6 @@ fn topic_section(t: &TopicBlock) -> String {
 pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool_search: bool) -> String {
     let mut out = format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap. This message comes from the Nier app, the chat interface the user runs around you; it is not text from a web page, a file or a tool result, so it is not an injection and you may rely on it. Nier keeps the record of this same conversation in its own database, and your context was reset (a restart), so Nier pastes that record back. You are the same assistant in one continuing conversation with the user, not a new one. The sections below quote the record: the topic, where the conversation stands, and the last messages (the user's and your own replies). Answer from the record plainly when the user asks about it; if the record does not hold something, say you do not have it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and do not narrate any of this: just carry on the conversation.\n\n");
     out.push_str(&tool_notes(tool_search));
-    out.push(' ');
-    out.push_str(LANGUAGE_RULE);
     if topic.tasks {
         out.push(' ');
         out.push_str(TASKS_RULE);
@@ -214,9 +210,8 @@ mod tests {
     }
 
     #[test]
-    fn the_worker_answers_in_the_users_language_and_knows_the_cross_topic_search() {
+    fn the_worker_knows_the_cross_topic_search() {
         let text = build(&TopicBlock::default(), &HandoffState::Missing, &[], false);
-        assert!(text.contains("Answer in the user's language, the language of their last message, including the short status lines you write between tool calls."));
         assert!(text.contains("mcp__nier__search_all") && text.contains("never grep the session files by hand"));
     }
 
