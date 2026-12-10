@@ -87,19 +87,22 @@ fn installed_bin() -> Result<PathBuf, String> {
     Ok(PathBuf::from(home).join(".local/bin/nier-client"))
 }
 
-fn installed_newer(running: &Path, running_mtime: SystemTime, installed: &Path, now: SystemTime) -> Result<bool, String> {
+fn installed_newer(running: &Path, running_file: (u64, u64), installed: &Path, now: SystemTime) -> Result<bool, String> {
+    use std::os::unix::fs::MetadataExt;
     let canon = installed.canonicalize().map_err(|e| format!("cannot read {}: {e}", installed.display()))?;
     if canon != running {
         return Ok(false);
     }
-    let mtime = std::fs::metadata(&canon).and_then(|m| m.modified()).map_err(|e| format!("cannot stat {}: {e}", canon.display()))?;
-    Ok(mtime > running_mtime && now.duration_since(mtime).is_ok_and(|age| age >= SETTLE))
+    let meta = std::fs::metadata(&canon).map_err(|e| format!("cannot stat {}: {e}", canon.display()))?;
+    let mtime = meta.modified().map_err(|e| format!("cannot stat {}: {e}", canon.display()))?;
+    Ok((meta.dev(), meta.ino()) != running_file && now.duration_since(mtime).is_ok_and(|age| age >= SETTLE))
 }
 
 #[tauri::command]
 fn client_update() -> Result<bool, String> {
-    let running_mtime = std::fs::metadata("/proc/self/exe").and_then(|m| m.modified()).map_err(|e| format!("/proc/self/exe: {e}"))?;
-    installed_newer(&running_exe()?, running_mtime, &installed_bin()?, SystemTime::now())
+    use std::os::unix::fs::MetadataExt;
+    let running = std::fs::metadata("/proc/self/exe").map_err(|e| format!("/proc/self/exe: {e}"))?;
+    installed_newer(&running_exe()?, (running.dev(), running.ino()), &installed_bin()?, SystemTime::now())
 }
 
 #[tauri::command]
@@ -170,22 +173,30 @@ mod tests {
     }
 
     #[test]
-    fn installed_client_is_newer_only_for_the_same_path_and_a_settled_later_mtime() {
+    fn installed_client_is_newer_when_another_file_sits_at_the_running_path_and_has_settled() {
+        use std::os::unix::fs::MetadataExt;
         let dir = std::env::temp_dir().join(format!("nier-update-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let bin = dir.canonicalize().unwrap().join("nier-client");
         std::fs::write(&bin, "x").unwrap();
-        let mtime = std::fs::metadata(&bin).unwrap().modified().unwrap();
+        let meta = std::fs::metadata(&bin).unwrap();
+        let running = (meta.dev(), meta.ino());
+        let mtime = meta.modified().unwrap();
         let later = mtime + Duration::from_secs(60);
-        assert!(!installed_newer(&bin, mtime, &bin, later).unwrap(), "same mtime");
-        assert!(!installed_newer(&bin, mtime + Duration::from_secs(1), &bin, later).unwrap(), "installed is older");
-        assert!(installed_newer(&bin, mtime - Duration::from_secs(10), &bin, later).unwrap(), "installed is newer");
-        assert!(!installed_newer(&bin, mtime - Duration::from_secs(10), &bin, mtime + Duration::from_secs(1)).unwrap(), "still being written");
-        assert!(!installed_newer(&dir.join("other"), mtime - Duration::from_secs(10), &bin, later).unwrap(), "running from another path");
-        assert!(installed_newer(&bin, mtime, &dir.join("missing"), SystemTime::now()).is_err());
+        assert!(!installed_newer(&bin, running, &bin, later).unwrap(), "same file, even with a newer mtime later");
+        std::fs::write(&bin, "touched in place").unwrap();
+        assert!(!installed_newer(&bin, running, &bin, later).unwrap(), "the running file rewritten in place is still the same file");
+        let tmp = dir.join("nier-client.tmp");
+        std::fs::write(&tmp, "y").unwrap();
+        std::fs::rename(&tmp, &bin).unwrap();
+        let fresh = std::fs::metadata(&bin).unwrap().modified().unwrap();
+        assert!(installed_newer(&bin, running, &bin, fresh + Duration::from_secs(60)).unwrap(), "a new file replaced it");
+        assert!(!installed_newer(&bin, running, &bin, fresh + Duration::from_secs(1)).unwrap(), "still being written");
+        assert!(!installed_newer(&dir.join("other"), running, &bin, fresh + Duration::from_secs(60)).unwrap(), "running from another path");
+        assert!(installed_newer(&bin, running, &dir.join("missing"), SystemTime::now()).is_err());
         let link = dir.join("link");
         std::os::unix::fs::symlink(&bin, &link).unwrap();
-        assert!(installed_newer(&bin, mtime - Duration::from_secs(10), &link, later).unwrap(), "a link resolves to the running path");
+        assert!(installed_newer(&bin, running, &link, fresh + Duration::from_secs(60)).unwrap(), "a link resolves to the running path");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
