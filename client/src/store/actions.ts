@@ -29,7 +29,7 @@ import { capsOf, commandAllowed, enginesMap } from "../logic/engines";
 import { drafts } from "../logic/drafts";
 import { appliesNote } from "../logic/meta";
 import { takeBackTarget, withHeld, withoutHeld } from "../logic/queue";
-import { matchLocalSend, mergeEvent, replaceLocal, setDelivery } from "../logic/events";
+import { matchLocalSend, mergeEvent, mergeLoaded, replaceLocal, setDelivery } from "../logic/events";
 import {
   type Pick,
   clearPick,
@@ -218,6 +218,7 @@ function pickStart(topics: Topic[], slots: (number | null)[]): number | null {
 async function runRefresh() {
   const buf: StreamMessage[] = [];
   refreshBuf = buf;
+  set({ fetched: {} });
   try {
     const topics = await api.listTopics();
     set({ topics });
@@ -270,10 +271,10 @@ export async function loadOlder(id: number): Promise<number> {
 
 export async function loadThread(id: number, force = false) {
   const s = getState();
-  if (force || !s.events[id]) {
+  if (force || !s.fetched[id]) {
     try {
       const events = await api.listEvents(id);
-      set((st) => ({ events: { ...st.events, [id]: events.slice().sort((a, b) => a.seq - b.seq) } }));
+      set((st) => ({ events: { ...st.events, [id]: mergeLoaded(events, st.events[id] ?? []) }, fetched: { ...st.fetched, [id]: true } }));
     } catch (e) {
       toast(`Could not load the conversation: ${fail(e)}`);
     }

@@ -103,6 +103,7 @@ export interface State {
   threadRoutes: ThreadRoutes;
   stats: StatsView | null;
   events: Record<number, ConversationEvent[]>;
+  fetched: Record<number, boolean>;
   workers: Record<number, WorkerState>;
   turn: Record<number, boolean>;
   activity: Record<number, Activity | null>;
@@ -176,6 +177,7 @@ const initial: State = {
   threadRoutes: {},
   stats: null,
   events: {},
+  fetched: {},
   workers: {},
   turn: {},
   activity: {},

@@ -71,6 +71,14 @@ export function mergeEvent(list: ConversationEvent[], ev: ConversationEvent): Co
   return next;
 }
 
+export function mergeLoaded(fetched: ConversationEvent[], current: ConversationEvent[]): ConversationEvent[] {
+  const next = fetched.slice().sort((a, b) => a.seq - b.seq);
+  const last = next.length ? next[next.length - 1].seq : -Infinity;
+  const have = new Set(next.map((e) => e.id));
+  const extra = current.filter((e) => !have.has(e.id) && (e.id < 0 || e.seq > last));
+  return extra.length ? next.concat(extra).sort((a, b) => a.seq - b.seq) : next;
+}
+
 export function replaceLocal(list: ConversationEvent[], localId: number, ev: ConversationEvent): ConversationEvent[] {
   const li = list.findIndex((e) => e.id === localId);
   const known = list.some((e) => e.id === ev.id);
