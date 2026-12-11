@@ -260,6 +260,12 @@ fn env_path(name: &str, default: impl FnOnce() -> PathBuf) -> PathBuf {
     std::env::var_os(name).map(PathBuf::from).unwrap_or_else(default)
 }
 
+pub fn resolve_web_dir(env: Option<PathBuf>, exe: Option<&std::path::Path>, compiled: &std::path::Path) -> Option<PathBuf> {
+    env.filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| exe.and_then(|e| e.parent()).map(|d| d.join("web")).filter(|p| p.join("index.html").is_file()))
+        .or_else(|| Some(compiled.to_path_buf()).filter(|p| p.join("index.html").is_file()))
+}
+
 pub fn gate_secret(env: Option<String>, file: &std::path::Path) -> Option<String> {
     env.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).or_else(|| read_secret(file))
 }
@@ -339,7 +345,7 @@ impl Config {
             mirror_host_label: env_opt("NIER_MIRROR_HOST_LABEL"),
             permission_judge: parse_permission_judge(std::env::var("NIER_PERMISSION_JUDGE").ok().as_deref(), std::env::var("KEEPERS_GARDE_FOU_QUESTIONS").ok().as_deref()).unwrap_or_else(|e| panic!("NIER_PERMISSION_JUDGE: {e}")),
             laposte: parse_laposte(std::env::var("NIER_LAPOSTE").ok().as_deref(), std::env::var("LAPOSTE_BIN").ok().as_deref(), &home).unwrap_or_else(|e| panic!("NIER_LAPOSTE: {e}")),
-            web_dir: std::env::var_os("NIER_WEB_DIR").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()).or_else(|| Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))).filter(|p| p.join("index.html").is_file())),
+            web_dir: resolve_web_dir(std::env::var_os("NIER_WEB_DIR").map(PathBuf::from), std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).as_deref(), &PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))),
             mirror: std::env::args().nth(1).as_deref() == Some("serve") && std::env::args().any(|a| a == "--mirror"),
             sort_weekly: std::env::var("NIER_SORT_WEEKLY").is_ok_and(|v| v == "1"),
             sort_model: std::env::var("NIER_SORT_MODEL").unwrap_or_else(|_| "opus".into()),
@@ -400,6 +406,25 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_dir_prefers_the_environment_then_the_folder_beside_the_binary_then_the_compiled_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("rel");
+        let beside = bin.join("web");
+        let compiled = dir.path().join("dist");
+        std::fs::create_dir_all(&beside).unwrap();
+        std::fs::create_dir_all(&compiled).unwrap();
+        let exe = bin.join("nier");
+        assert_eq!(resolve_web_dir(None, Some(&exe), &compiled), None);
+        std::fs::write(compiled.join("index.html"), "x").unwrap();
+        assert_eq!(resolve_web_dir(None, Some(&exe), &compiled), Some(compiled.clone()));
+        std::fs::write(beside.join("index.html"), "x").unwrap();
+        assert_eq!(resolve_web_dir(None, Some(&exe), &compiled), Some(beside.clone()));
+        assert_eq!(resolve_web_dir(Some("/env".into()), Some(&exe), &compiled), Some("/env".into()));
+        assert_eq!(resolve_web_dir(Some("".into()), Some(&exe), &compiled), Some(beside));
+        assert_eq!(resolve_web_dir(None, None, &compiled), Some(compiled));
+    }
 
     #[test]
     fn gate_secret_prefers_the_environment_then_the_file_and_ignores_blanks() {
