@@ -12,6 +12,7 @@ import {
   placeCurrent,
   reopenClosedSlot,
   openTriage,
+  promptCommentEnter,
   promptCursor,
   promptFreeConfirm,
   promptTypeOther,
@@ -98,7 +99,7 @@ export function promptKey(e: KeyboardEvent): boolean {
   if (field) {
     if (k === "ArrowUp") return take(() => promptLeaveField(true));
     if (k === "ArrowDown" && !target?.classList.contains("pcom")) return take(() => promptLeaveField(false, true));
-    if (k === "Enter") return take(() => (target?.classList.contains("pcom") ? promptGo(1) : promptFreeConfirm()));
+    if (k === "Enter") return take(() => (target?.classList.contains("pcom") ? promptCommentEnter() : promptFreeConfirm()));
     return false;
   }
   if (k === "ArrowDown" || k === "ArrowUp") return take(() => promptCursor(k === "ArrowDown" ? 1 : -1));

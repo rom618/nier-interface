@@ -198,11 +198,17 @@ async fn uc_agent_4_no_route_answers_pending_items_or_runs_scripts() {
             let (s, _) = call(&env, &w, method, &path, Some(json!({"choice": "allow"}))).await;
             assert!(s == 404 || s == 405, "{kind} {method} {path} answered {s}");
         }
-        let (s, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({}))).await;
-        assert_eq!(s, 403, "{kind}");
-        assert!(v["hint"].as_str().unwrap().contains("consent"));
-        let (s, _) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/reopen"), Some(json!({}))).await;
-        assert_eq!(s, 403, "{kind}");
+    }
+    for (kind, id) in &ids {
+        let (s, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({"note": "handled elsewhere"}))).await;
+        assert_eq!((s, v["changed"].as_bool(), v["item"]["state"].as_str()), (200, Some(true), Some("closed")), "{kind}");
+        assert_eq!(v["item"]["closed_line"], "closed by the agent: handled elsewhere", "{kind}");
+        let row = nier::db::items::get(&env.state.pool, *id).await.unwrap().unwrap();
+        assert!(row.run_state.is_none() && row.choice.is_none() && row.exit_code.is_none(), "{kind} must only be closed");
+    }
+    for (kind, id) in &ids {
+        let (s, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/reopen"), Some(json!({}))).await;
+        assert_eq!((s, v["item"]["state"].as_str()), (200, Some("open")), "{kind}");
     }
     for path in ["/api/agent/pending", "/api/agent/pending/1/answer", "/api/agent/retention", "/api/agent/migrate"] {
         for method in ["GET", "POST"] {
@@ -250,6 +256,54 @@ async fn items_create_close_and_reopen_for_later_and_check_only() {
     assert_eq!(v["changed"], false);
     assert_eq!(call(&env, &w, "POST", "/api/agent/items/999/close", Some(json!({}))).await.0, 404);
     assert_eq!(writes(&env).await.len(), 13);
+}
+
+#[tokio::test]
+async fn items_close_refuses_laposte_and_imported_todo_lines() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let t = topic(&env, "alpha", "task").await;
+    let mail = nier::db::items::NewItem { kind: "later".into(), short: "mail".into(), text: "mail".into(), topic_id: Some(t), laposte_mid: Some("m1".into()), ..Default::default() };
+    let todo = nier::db::items::NewItem { kind: "later".into(), short: "todo".into(), text: "todo".into(), topic_id: Some(t), source_file: Some("topics/x.md".into()), source_line: Some(3), source_text: Some("todo".into()), ..Default::default() };
+    for n in [mail, todo] {
+        let id = nier::services::items::create(&env.state, n).await.unwrap().id;
+        for (path, body) in [("close", json!({})), ("reopen", json!({})), ("update", json!({"text": "new"}))] {
+            let (s, _) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/{path}"), Some(body)).await;
+            assert_eq!(s, 403, "{path} {id}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn items_update_changes_text_and_topic_of_open_items_only() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let a = topic(&env, "alpha", "task").await;
+    let b = topic(&env, "beta", "task").await;
+    let (_, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "old words", "owner": "person"}))).await;
+    let id = v["item"]["id"].as_i64().unwrap();
+    let url = format!("/api/agent/items/{id}/update");
+    let (s, v) = call(&env, &w, "POST", &url, Some(json!({"text": "new words\nsecond line"}))).await;
+    assert_eq!((s, v["changed"].as_bool(), v["item"]["text"].as_str(), v["item"]["short"].as_str(), v["item"]["topic_id"].as_i64()), (200, Some(true), Some("new words\nsecond line"), Some("new words"), Some(a)), "{v}");
+    let (s, v) = call(&env, &w, "POST", &url, Some(json!({"topic": "beta"}))).await;
+    assert_eq!((s, v["item"]["topic_id"].as_i64(), v["item"]["short"].as_str()), (200, Some(b), Some("new words")));
+    let (_, v) = call(&env, &w, "POST", &url, Some(json!({"topic": a.to_string(), "text": "third"}))).await;
+    assert_eq!((v["item"]["topic_id"].as_i64(), v["item"]["text"].as_str()), (Some(a), Some("third")));
+    let (_, v) = call(&env, &w, "POST", &url, Some(json!({"text": "third"}))).await;
+    assert_eq!(v["changed"], false);
+    let (s, _) = call(&env, &w, "POST", &url, Some(json!({"text": "x", "dry_run": true}))).await;
+    assert_eq!(s, 200);
+    let (_, v) = call(&env, &w, "GET", "/api/agent/items?topic=alpha", None).await;
+    assert_eq!(v[0]["text"], "third");
+    assert_eq!(call(&env, &w, "POST", &url, Some(json!({}))).await.0, 400);
+    assert_eq!(call(&env, &w, "POST", &url, Some(json!({"text": " "}))).await.0, 400);
+    assert_eq!(call(&env, &w, "POST", &url, Some(json!({"topic": "nope"}))).await.0, 404);
+    assert_eq!(call(&env, &w, "POST", "/api/agent/items/999/update", Some(json!({"text": "x"}))).await.0, 404);
+    call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({}))).await;
+    let (s, _) = call(&env, &w, "POST", &url, Some(json!({"text": "after close"}))).await;
+    assert_eq!(s, 409);
+    let (_, v) = call(&env, &w, "GET", "/api/agent/items?state=closed", None).await;
+    assert_eq!(v[0]["text"], "third");
 }
 
 #[tokio::test]

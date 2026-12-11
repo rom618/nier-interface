@@ -53,8 +53,9 @@ pub const NOTES: &[Note] = &[
     Note { id: "todo.import", method: "post", path: "/api/agent/todo/import", what: "import open and check lines of the docs repos (topics, machines, hand-written TODO) as Nier items; map overrides a line's target ('<file>:<line>': topic id, name, new:<name>, general or skip); idempotent", when: "once, to move TODO lines into Nier, or to re-run after docs changed", destructive: true, example: || json!({"dry_run": true, "lines": [], "created_topics": 1, "added": 12, "adopted": 3, "skipped_other_owner": 2}) },
     Note { id: "items.list", method: "get", path: "/api/agent/items", what: "list items (open by default); global when no topic is given", when: "to see what is open for rom or for a topic", destructive: false, example: || json!([item_example()["item"].clone()]) },
     Note { id: "items.add", method: "post", path: "/api/agent/items", what: "add a later or check item to a topic with owner person (rom must do or check it: his Later list) or agent (a to-do for that topic's sessions, shown with its tasks, never in rom's list); the same open text answers changed false", when: "something is left for rom to do or to check (owner person), or work handed to a topic's session (owner agent)", destructive: false, example: item_example },
-    Note { id: "items.close", method: "post", path: "/api/agent/items/{id}/close", what: "close a later or check item with a note", when: "the item is done", destructive: false, example: item_example },
-    Note { id: "items.reopen", method: "post", path: "/api/agent/items/{id}/reopen", what: "reopen a closed later or check item", when: "an item was closed by mistake", destructive: false, example: item_example },
+    Note { id: "items.close", method: "post", path: "/api/agent/items/{id}/close", what: "close an item of any kind with a note; it only marks the item closed, a script is not run, a question not answered, a permission not approved; refused for La Poste messages and imported TODO lines", when: "the item is done", destructive: false, example: item_example },
+    Note { id: "items.reopen", method: "post", path: "/api/agent/items/{id}/reopen", what: "reopen a closed item of any kind; refused for La Poste messages and imported TODO lines", when: "an item was closed by mistake", destructive: false, example: item_example },
+    Note { id: "items.update", method: "post", path: "/api/agent/items/{id}/update", what: "change the text of an open item (its short line follows) and or move it to another topic (topic id or name); any kind, refused for La Poste messages and imported TODO lines, 409 when the item is not open", when: "an item is worded badly or sits in the wrong topic", destructive: false, example: item_example },
     Note { id: "sort.runs", method: "get", path: "/api/agent/sort/runs", what: "recent sort runs", when: "to wait for a run to finish", destructive: false, example: || json!([{"id": 3, "topic_id": 70, "state": "running", "folders": 70, "created": 1764592000000i64, "finished": null, "kind": "full"}]) },
     Note { id: "sort.proposals", method: "get", path: "/api/agent/sort/proposals", what: "sort proposals, filter by state (pending, accepted, refused) or run", when: "to review what a sort run proposed", destructive: false, example: || json!([{"id": 9, "run_id": 3, "topic_id": 5, "action": "thread_of", "target": "dotfiles", "reason": "belongs to dotfiles", "state": "pending", "created": 1764592000000i64, "topic": "kitty"}]) },
     Note { id: "sort.propose", method: "post", path: "/api/agent/sort/propose", what: "start a sort run over all topics (one model worker); the dry run answers the input count", when: "topics are unsorted and rom wants a sort", destructive: true, example: || json!({"dry_run": true, "inputs": 70, "hint": "nothing started; send dry_run false to start a sort run over these topics"}) },
@@ -96,7 +97,7 @@ pub fn workflows() -> Value {
     ])
 }
 
-const ABOUT: &str = "Nier is rom's workbench for Claude work: topics (areas and tasks) holding conversations, items (later and check) and files, plus terminal sessions waiting to be sorted. An agent may read topics, items, sessions and sort proposals, create and rename topics, merge, move and archive them, attach or cull sessions, import TODO lines, run sort runs and accept or refuse proposals, and undo its own changes. No route answers pending questions or permissions or runs scripts; agents close or reopen only later and check items.";
+const ABOUT: &str = "Nier is rom's workbench for Claude work: topics (areas and tasks) holding conversations, items (later and check) and files, plus terminal sessions waiting to be sorted. An agent may read topics, items, sessions and sort proposals, create and rename topics, merge, move and archive them, attach or cull sessions, import TODO lines, run sort runs and accept or refuse proposals, and undo its own changes. No route answers pending questions or permissions or runs scripts; agents may close, reopen and update items of any kind, which only marks or edits them.";
 
 const AUTH: &str = "Authorization: Bearer <key>; read keys may only GET";
 
@@ -155,6 +156,9 @@ const MEANINGS: &[(&str, &str)] = &[
     ("/api/agent/threads/{id}/events id", "thread id"),
     ("/api/agent/items/{id}/close id", "item id"),
     ("/api/agent/items/{id}/reopen id", "item id"),
+    ("/api/agent/items/{id}/update id", "item id"),
+    ("/api/agent/items/{id}/update text", "new text, 1 to 2000 characters"),
+    ("/api/agent/items/{id}/update topic", "topic id or name to move the item to"),
     ("/api/agent/sort/proposals/{id}/accept id", "proposal id"),
     ("/api/agent/sort/proposals/{id}/refuse id", "proposal id"),
     ("/api/agent/transcripts/{id}/attach id", "transcript id"),
@@ -167,7 +171,7 @@ const MEANINGS: &[(&str, &str)] = &[
 const ERRORS: &[(&str, &str)] = &[
     ("400", "bad input"),
     ("401", "no key, or a wrong key"),
-    ("403", "a read key on a write, or an item kind agents may not change"),
+    ("403", "a read key on a write, or an item agents may not change (La Poste message, imported TODO line)"),
     ("404", "topic, row or file not found"),
     ("409", "conflict: partial name with candidates, a later change stands, or the state does not allow it"),
     ("413", "file too large"),
@@ -176,8 +180,10 @@ const ERRORS: &[(&str, &str)] = &[
 const ERROR_OVERRIDES: &[(&str, &str, &str)] = &[
     ("/api/agent/undo/{id}", "409", "a later change on the same topic stands: undo that one first"),
     ("/api/agent/topics/{reference}", "409", "partial name: the answer lists candidates"),
-    ("/api/agent/items/{id}/close", "403", "the item is not a later or check item"),
-    ("/api/agent/items/{id}/reopen", "403", "the item is not a later or check item"),
+    ("/api/agent/items/{id}/close", "403", "the item is a La Poste message or an imported TODO line"),
+    ("/api/agent/items/{id}/reopen", "403", "the item is a La Poste message or an imported TODO line"),
+    ("/api/agent/items/{id}/update", "403", "the item is a La Poste message or an imported TODO line"),
+    ("/api/agent/items/{id}/update", "409", "the item is not open, or a partial topic name is ambiguous"),
     ("/api/agent/sort/proposals/{id}/accept", "409", "the proposal is not pending, or a later change stands"),
     ("/api/agent/sort/proposals/{id}/refuse", "409", "the proposal is not pending"),
     ("/api/agent/sort/propose", "409", "a sort run is already running"),

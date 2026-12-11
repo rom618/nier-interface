@@ -1494,17 +1494,34 @@ function advanceForm(t: number, list: Item[], next: FormState) {
     void sendForm(t, item.form.parent);
     return;
   }
-  if (list.length === 1 && item && item.kind !== "permission" && !item.form?.multi && isAnswered(item, next)) {
+  if (isLone(list) && item && isAnswered(item, next)) {
     setForm(t, next);
     void sendAnswers();
+    return;
+  }
+  if (isLone(list)) {
+    setForm(t, next);
     return;
   }
   setForm(t, go(next, list.length, 1));
 }
 
+const isLone = (list: Item[]): boolean => list.length === 1 && !list[0].form?.multi;
+
 export function promptGo(delta: number) {
   const c = promptCtx();
-  if (c) setForm(c.t, go(c.form, c.list.length, delta));
+  if (c && !isLone(c.list)) setForm(c.t, go(c.form, c.list.length, delta));
+}
+
+export function promptCommentEnter() {
+  const c = promptCtx();
+  if (!c) return;
+  if (!isLone(c.list)) {
+    promptGo(1);
+    return;
+  }
+  if (c.item && isAnswered(c.item, c.form)) void sendAnswers();
+  else setForm(c.t, c.form, "Pick an option first");
 }
 
 export function promptTab(idx: number) {
@@ -1611,7 +1628,7 @@ export function promptSubmit() {
 export function promptClamp() {
   const c = promptCtx();
   if (!c) return;
-  const f = clampIdx(c.form, c.list.length);
+  const f = clampIdx(c.form, isLone(c.list) ? 0 : c.list.length);
   if (f !== c.form) setForm(c.t, f);
 }
 

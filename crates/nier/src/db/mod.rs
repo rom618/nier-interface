@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod bugs;
+pub mod bundle;
 pub mod ccflare;
 pub mod events;
 pub mod held;

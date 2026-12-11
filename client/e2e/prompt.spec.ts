@@ -170,6 +170,22 @@ test.describe("permission prompts", () => {
     expect((await answersOf(page))[1]).toMatchObject({ choice: "allow", note: "fine, but only here" });
   });
 
+  test("UC-perm-2: a lone permission sends from the keyboard, never through a review", async ({ page }) => {
+    await start(page);
+    await addPermission(page, { text: "Run ls", short: "run ls", cmd: "ls -la" });
+    await page.locator("#prompt").focus();
+    await page.keyboard.press("1");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    expect((await answersOf(page))[0]).toMatchObject({ choice: "allow" });
+    await post(page, "/dev/item", { topic_id: 5, item: { text: "Run pwd", short: "run pwd", cmd: "pwd" } });
+    await page.getByRole("radio", { name: "Allow", exact: true }).click();
+    await page.getByLabel("Comment").fill("only here");
+    await page.getByLabel("Comment").press("Enter");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(2);
+    expect((await answersOf(page))[1]).toMatchObject({ choice: "allow", note: "only here" });
+    await expect(page.locator("#prompt .rvl")).toHaveCount(0);
+  });
+
   test("UC-perm-1: Allow always saves a rule that /permissions lists and removes", async ({ page }) => {
     await start(page);
     await addPermission(page, { text: "Run make", short: "run make", cmd: "make test" });
