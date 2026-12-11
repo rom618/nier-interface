@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
 import type { Item } from "../api/types";
 import { diffOf } from "../logic/diff";
 import { ageStr, minutesSince } from "../logic/format";
@@ -27,6 +27,8 @@ import {
   dismissItem,
   runScript,
   sendAnswers,
+  toast,
+  uploadAttachments,
 } from "../store/actions";
 import { promptKey } from "../keyboard";
 import { scriptLabel } from "../logic/topics";
@@ -34,6 +36,8 @@ import { blockerList, blockersOf, currentTopicId } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
 import { Btn, useNow } from "./Primitives";
 import { DiffView } from "./DiffView";
+import { IconAttach } from "./Icon";
+import { clipboardImages, insertAt, mentionText } from "../logic/attach";
 import { ScriptText } from "./ScriptText";
 
 const TABN: Record<string, string> = {
@@ -265,16 +269,7 @@ export function Prompt() {
                 )}
                 {preview !== undefined && <pre className="optpv">{preview || " "}</pre>}
               </div>
-              {wantsInput && (
-                <input
-                  ref={inputRef}
-                  className="pfin"
-                  placeholder="Your answer"
-                  aria-label="Your answer"
-                  value={form.answers[item.id]?.free ?? ""}
-                  onChange={(e) => promptFree(item.id, e.target.value)}
-                />
-              )}
+              {wantsInput && <FormField item={item} inputRef={inputRef} className="pfin" label="Your answer" placeholder="Your answer" value={form.answers[item.id]?.free ?? ""} />}
               {form.msg && (
                 <div className="prmsg" role="status">
                   {form.msg}
@@ -288,15 +283,7 @@ export function Prompt() {
                   </span>
                 </button>
               )}
-              {takesComment(item) && (
-                <input
-                  className="pfin pcom"
-                  placeholder="Add a comment (optional)"
-                  aria-label="Comment"
-                  value={form.answers[item.id]?.free ?? ""}
-                  onChange={(e) => promptFree(item.id, e.target.value)}
-                />
-              )}
+              {takesComment(item) && <FormField item={item} className="pfin pcom" label="Comment" placeholder="Add a comment (optional)" value={form.answers[item.id]?.free ?? ""} />}
             </>
           )}
         </>
@@ -313,6 +300,75 @@ export function Prompt() {
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+function FormField({ item, value, className, label, placeholder, inputRef }: { item: Item; value: string; className: string; label: string; placeholder: string; inputRef?: RefObject<HTMLInputElement | null> }) {
+  const own = useRef<HTMLInputElement>(null);
+  const box = inputRef ?? own;
+  const fileIn = useRef<HTMLInputElement>(null);
+  const attach = async (files: File[]) => {
+    const topic = currentTopicId(getState());
+    if (topic === null || !files.length) return;
+    const pos = box.current?.selectionStart ?? value.length;
+    const saved = await uploadAttachments(topic, files);
+    if (!saved.length) return;
+    const now = box.current?.value ?? value;
+    const next = insertAt(now, Math.min(pos, now.length), mentionText(saved));
+    promptFree(item.id, next.value);
+    setTimeout(() => {
+      box.current?.focus();
+      box.current?.setSelectionRange(next.caret, next.caret);
+    }, 0);
+  };
+  return (
+    <div className="pfrow">
+      <input
+        ref={box}
+        className={className}
+        placeholder={placeholder}
+        aria-label={label}
+        value={value}
+        onChange={(e) => promptFree(item.id, e.target.value)}
+        onPaste={(e) => {
+          const files = Array.from(e.clipboardData.files);
+          if (files.length) {
+            e.preventDefault();
+            void attach(files);
+            return;
+          }
+          if (e.clipboardData.types.includes("text/plain")) return;
+          e.preventDefault();
+          navigator.clipboard
+            .read()
+            .then(clipboardImages)
+            .then(attach, (err: unknown) => toast(`Paste: ${err instanceof Error ? err.message : "clipboard not readable"}`));
+        }}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          const files = Array.from(e.dataTransfer.files);
+          if (!files.length) return;
+          e.preventDefault();
+          void attach(files);
+        }}
+      />
+      <button type="button" className="attachb pfat" aria-label="Attach files to the form" title="Add files (or paste, or drop them on the box)" onClick={() => fileIn.current?.click()}>
+        <IconAttach />
+      </button>
+      <input
+        ref={fileIn}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          void attach(files);
+        }}
+      />
     </div>
   );
 }

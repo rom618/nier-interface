@@ -170,6 +170,19 @@ test.describe("permission prompts", () => {
     expect((await answersOf(page))[1]).toMatchObject({ choice: "allow", note: "fine, but only here" });
   });
 
+  test("UC-ask-5: a file added to a form answer is uploaded and goes with the answer", async ({ page }) => {
+    await start(page);
+    await addPermission(page, { text: "Run ls", short: "run ls", cmd: "ls -la" });
+    await page.getByRole("radio", { name: "Deny" }).click();
+    const put = page.waitForRequest((r) => r.method() === "PUT" && /\/folder\/in\/shot\.png/.test(r.url()));
+    await page.locator("#prompt .pfrow input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("png") });
+    await put;
+    await expect(page.getByLabel("Comment")).toHaveValue("@in/shot.png ");
+    await page.getByLabel("Comment").press("Enter");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    expect((await answersOf(page))[0]).toMatchObject({ choice: "deny", note: "@in/shot.png" });
+  });
+
   test("UC-perm-2: a lone permission sends from the keyboard, never through a review", async ({ page }) => {
     await start(page);
     await addPermission(page, { text: "Run ls", short: "run ls", cmd: "ls -la" });

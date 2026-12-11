@@ -74,6 +74,7 @@ import { blockersOf, currentCaps, currentThread, currentTopicId } from "./select
 import { type Jump, jumpOf } from "../logic/searchAll";
 import { type Me, meChanged } from "../logic/readonly";
 import { checkUpdate } from "./update";
+import { attachmentName } from "../logic/attach";
 import { type Modal, type SideTab, type SplitSheet, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "./store";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
@@ -88,6 +89,31 @@ let laposteTimer: ReturnType<typeof setInterval> | undefined;
 
 function fail(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+export async function uploadAttachments(topic: number, files: File[]): Promise<string[]> {
+  const saved: string[] = [];
+  for (const f of files) {
+    const data = await f.arrayBuffer();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const name = attachmentName(f, new Date(), attempt);
+      if (!name) {
+        toast(`${f.name}: name not allowed`);
+        break;
+      }
+      try {
+        await api.uploadFile(topic, name, data, false);
+        saved.push(name);
+        break;
+      } catch (e) {
+        if (!(e instanceof api.ApiError && e.status === 409)) {
+          toast(`${name}: ${e instanceof Error ? e.message : "upload failed"}`);
+          break;
+        }
+      }
+    }
+  }
+  return saved;
 }
 
 export function toast(text: string, action?: ToastAction) {

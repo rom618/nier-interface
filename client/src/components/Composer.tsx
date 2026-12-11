@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ApiError, listFiles, uploadFile } from "../api/client";
+import { listFiles } from "../api/client";
 import type { Held } from "../api/types";
-import { type ImageLabels, attachmentName, clipboardImages, expandLabels, insertAt, mentionWithLabels } from "../logic/attach";
+import { type ImageLabels, clipboardImages, expandLabels, insertAt, mentionWithLabels } from "../logic/attach";
 import { fitHeight } from "../logic/autosize";
 import { drafts, recallList } from "../logic/drafts";
 import { replaceEmoji } from "../logic/emoji";
@@ -9,7 +9,7 @@ import { ctrlCAction, isUltrathink, nextOccurrence, slashToken } from "../logic/
 import { menuFor } from "../logic/commands";
 import { takeBackTarget } from "../logic/queue";
 import { userMessages } from "../logic/events";
-import { cycleMode, interrupt, openAgents, reopenClosedSlot, sendComposer, sendHeldNow, setModal, takeBackHeld, toast } from "../store/actions";
+import { cycleMode, interrupt, openAgents, reopenClosedSlot, sendComposer, sendHeldNow, setModal, takeBackHeld, toast, uploadAttachments } from "../store/actions";
 import { useCaps, useCurrent, useCurrentAgents } from "../store/selectors";
 import { allowedCommands, autoNotice, engineLabel } from "../logic/engines";
 import { getState, set, useStore } from "../store/store";
@@ -205,28 +205,7 @@ export function Composer() {
     if (topic === undefined || !files.length) return;
     const box = ta.current;
     const pos = box?.selectionStart ?? value.length;
-    const saved: string[] = [];
-    for (const f of files) {
-      const data = await f.arrayBuffer();
-      let done = false;
-      for (let attempt = 0; attempt < 5 && !done; attempt++) {
-        const name = attachmentName(f, new Date(), attempt);
-        if (!name) {
-          toast(`${f.name}: name not allowed`);
-          break;
-        }
-        try {
-          await uploadFile(topic, name, data, false);
-          saved.push(name);
-          done = true;
-        } catch (e) {
-          if (!(e instanceof ApiError && e.status === 409)) {
-            toast(`${name}: ${e instanceof Error ? e.message : "upload failed"}`);
-            break;
-          }
-        }
-      }
-    }
+    const saved = await uploadAttachments(topic, files);
     if (!saved.length) return;
     if (getState().shell) set({ shell: false });
     const cur0 = box?.value ?? value;
