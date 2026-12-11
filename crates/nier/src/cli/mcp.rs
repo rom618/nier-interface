@@ -7,32 +7,38 @@ pub fn tools() -> Value {
         {
             "name": "signal",
             "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user. To ask the user questions with options, use AskUserQuestion as usual: Nier shows it as the same form. What the user must do, check or answer lives as an item (todo-for-you, check-this, question): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created (it cannot close imported TODO lines, La Poste messages, items of another topic or a question the user created); use item-done with the reason for a question or check of yours that became obsolete: it is withdrawn, and nothing changes if the user already answered. todo-for-you and check-this are only for what the user does himself: your own next steps (to test, to finish, to propose) go in your task list when you have one, or with todo-for-me when they must outlive this session, shown with the topic's tasks and not in the user's Later list. propose-split data: {parts: [{name, goal?, threads?: [ids of this topic's threads that move whole], range?: {thread_id, from_event, to_event?}}]}, a range moves the messages of one thread from that event id to to_event or to the end into a new thread of the part. propose-kind data: {kind: area or task, topic?: id or exact name of another topic (topic_list), default this topic}; the card names the target topic and nothing changes before the user accepts.",
-            "inputSchema": {"type": "object", "properties": {"verb": {"type": "string"}, "text": {"type": "string"}, "data": {"type": "object"}}, "required": ["verb", "text"]}
+            "inputSchema": {"type": "object", "properties": {"verb": {"type": "string"}, "text": {"type": "string"}, "data": {"type": "object"}}, "required": ["verb", "text"]},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}
         },
         {
             "name": "history_search",
             "description": "Search the earlier conversation of this topic. Returns the matching messages in time order, each as #<event id> (seq <seq>, <UTC time>, <kind>) followed by its full text (clipped at 2000 characters and ending in ... when longer). Quote from it directly. Use history_event with the event id to read one message in full (up to 8000 characters).",
-            "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["query"]}
+            "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["query"]},
+            "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },
         {
             "name": "history_event",
             "description": "Read one message of this topic's conversation in full (up to 8000 characters) by the event id that history_search printed after the #.",
-            "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}
+            "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]},
+            "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },
         {
             "name": "topic_items",
             "description": "List the open later and check items of this topic (id, kind, text; \"yours\" marks your own to-dos, the others are the user's). Close one, whichever thread or session created it, once finished, with signal verb item-done, data {\"id\": <id>}. Do not restate them in your replies: at most one line \"N open items\".",
-            "inputSchema": {"type": "object", "properties": {}}
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },
         {
             "name": "topic_list",
             "description": "List the user's active topics (id, name, slot, kind, goal) so you can find the one a request names, by name or by its slot number. Used in the Chat conversation with signal verb propose-route; from a topic, hand something to another topic as a later item there (nier skill, items.add).",
-            "inputSchema": {"type": "object", "properties": {}}
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },
         {
             "name": "search_all",
             "description": "Search every topic's conversations at once (private topics excepted) when you do not know which topic holds something: \"where is the conversation about X\". Each word matches as a word prefix. Returns topics whose name and goal hold every word, then sessions whose title or first messages hold them, then matching messages by relevance then date, one per line: topic › thread, UTC date, [archived] when archived, the snippet with matched words in brackets, and #<event id>. Answer with the topic and thread names; history_event only reads messages of this topic.",
-            "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["query"]}
+            "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["query"]},
+            "annotations": {"readOnlyHint": true, "openWorldHint": false}
         }
     ])
 }
@@ -178,5 +184,47 @@ mod tests {
         assert!(desc(3).contains("at most one line"));
         assert!(desc(0).contains("todo-for-me") && desc(0).contains("not in the user's Later list") && desc(3).contains("\"yours\" marks your own to-dos"));
         assert!(desc(0).contains("propose-kind data: {kind: area or task, topic?: id or exact name of another topic"));
+    }
+
+    #[test]
+    fn every_tool_declares_its_annotations() {
+        for tool in tools().as_array().unwrap() {
+            let a = &tool["annotations"];
+            assert!(a.is_object(), "{}", tool["name"]);
+            if tool["name"] == "signal" {
+                assert!(
+                    a["readOnlyHint"] == false
+                        && a["destructiveHint"] == false
+                        && a["openWorldHint"] == false
+                );
+            } else {
+                assert!(a["readOnlyHint"] == true, "{}", tool["name"]);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn without_the_worker_env_the_tools_list_still_answers() {
+        let caller = super::super::uclient::MissingEnv("NIER_WORKER_TOKEN is not set".into());
+        let list = handle(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+            &caller,
+        )
+        .await
+        .unwrap();
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6);
+        let call = handle(
+            &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "topic_items", "arguments": {}}}),
+            &caller,
+        )
+        .await
+        .unwrap();
+        assert_eq!(call["result"]["isError"], true);
+        assert!(
+            call["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("NIER_WORKER_TOKEN is not set")
+        );
     }
 }

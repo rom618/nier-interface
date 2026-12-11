@@ -52,6 +52,20 @@ pub fn parse_response(raw: &[u8]) -> std::io::Result<(u16, Value)> {
     Ok((status, serde_json::from_slice(&body).unwrap_or(Value::Null)))
 }
 
+pub struct MissingEnv(pub String);
+
+#[async_trait]
+impl InternalCaller for MissingEnv {
+    async fn call(
+        &self,
+        _method: &str,
+        _path: &str,
+        _body: Option<Value>,
+    ) -> std::io::Result<(u16, Value)> {
+        Err(std::io::Error::other(self.0.clone()))
+    }
+}
+
 #[async_trait]
 impl InternalCaller for SocketCaller {
     async fn call(&self, method: &str, path: &str, body: Option<Value>) -> std::io::Result<(u16, Value)> {

@@ -124,9 +124,15 @@ async fn laposte_relay() -> anyhow::Result<()> {
 }
 
 async fn mcp() -> anyhow::Result<()> {
-    let caller = nier::cli::uclient::SocketCaller::from_env()?;
+    let caller: Box<dyn nier::cli::uclient::InternalCaller> =
+        match nier::cli::uclient::SocketCaller::from_env() {
+            Ok(c) => Box::new(c),
+            Err(e) => Box::new(nier::cli::uclient::MissingEnv(format!(
+                "{e}: the nier tools only work inside a Nier conversation"
+            ))),
+        };
     let stdin = tokio::io::BufReader::new(tokio::io::stdin());
-    nier::cli::mcp::serve(stdin, tokio::io::stdout(), &caller).await?;
+    nier::cli::mcp::serve(stdin, tokio::io::stdout(), caller.as_ref()).await?;
     Ok(())
 }
 
