@@ -109,7 +109,10 @@ impl Env {
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        panic!("{name} never got {n} key presses: {:?}", self.engine.pressed(name));
+        panic!(
+            "{name} never got {n} key presses: {:?}",
+            self.engine.pressed(name)
+        );
     }
 
     pub async fn settle(&self, thread: i64) {

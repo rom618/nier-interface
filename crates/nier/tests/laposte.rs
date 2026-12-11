@@ -330,6 +330,18 @@ impl Lp {
         panic!("no such La Poste item: {:?}", self.items().await);
     }
 
+    async fn card(&self, mid: &str) -> Value {
+        for _ in 0..400 {
+            if let Some(i) = self.items().await.into_iter().find(|i| i["laposte"]["mid"] == mid && i["state"] == "open")
+                && nier::db::laposte::message(&self.env.state.pool, mid).await.unwrap().is_some_and(|m| m.card_id == i["id"].as_i64())
+            {
+                return i;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("no open card linked to {mid}: {:?}", self.items().await);
+    }
+
     fn worker_texts(&self) -> Vec<String> {
         self.env.engine.names().iter().filter(|n| !n.starts_with(advice::PREFIX)).flat_map(|n| self.env.engine.sent(n)).collect()
     }
@@ -514,18 +526,19 @@ async fn later_new_topic_other_topic_and_reply_from_a_card() {
     let ops = lp.topic("ops").await;
     lp.live().await;
     lp.daemon.arrive("a", "Yohan", "lunch at noon?", None);
-    let card = lp.item_where(|i| i["laposte"]["mid"] == "a").await;
+    let card = lp.card("a").await;
     assert!(card["similar"].is_null());
     lp.daemon.arrive("d", "Yohan", "ping", None);
-    let dcard = lp.item_where(|i| i["laposte"]["mid"] == "d").await;
+    let dcard = lp.card("d").await;
     let (s, v) = lp.answer(&dcard, json!({"choice": "reply", "text": "yes"})).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!((v["state"].as_str(), v["closed"]["line"].as_str()), (Some("closed"), Some("replied")));
     assert_eq!(v["laposte"]["replies"], json!(["yes"]));
     let reply = lp.daemon.calls("reply");
     assert_eq!((reply[0].role.as_deref(), reply[0].params["ref"].as_str()), (Some("cli"), Some("LP-d")));
+    let polled = lp.daemon.calls("popup.queue").len();
     lp.daemon.changed();
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    lp.daemon.wait_call("popup.queue", polled + 2).await;
     assert!(lp.items().await.iter().all(|i| !(i["laposte"]["mid"] == "d" && i["state"] == "open")), "a replied message gets no second card");
     let (s, v) = lp.answer(&card, json!({"choice": "later"})).await;
     assert_eq!(s, 200, "{v}");
@@ -537,14 +550,14 @@ async fn later_new_topic_other_topic_and_reply_from_a_card() {
     assert!((now + 3590..=now + 3610).contains(&until), "{until}");
 
     lp.daemon.arrive("a", "Yohan", "lunch at noon?", None);
-    let again = lp.item_where(|i| i["laposte"]["mid"] == "a" && i["state"] == "open").await;
+    let again = lp.card("a").await;
     assert_ne!(again["id"], card["id"], "back from later: a new card");
     let (s, v) = lp.answer(&again, json!({"choice": "send", "topic_id": ops})).await;
     assert_eq!(s, 200, "{v}");
     lp.worker_text("body of a").await;
 
     lp.daemon.arrive("b", "Yohan", "new project: printers", Some("unknown"));
-    let card = lp.item_where(|i| i["laposte"]["mid"] == "b").await;
+    let card = lp.card("b").await;
     let (s, v) = lp.answer(&card, json!({"choice": "new", "text": "printers"})).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!((v["result"]["name"].as_str(), v["result"]["created"].as_bool()), (Some("printers"), Some(true)));
@@ -870,7 +883,7 @@ async fn a_message_that_expired_while_sorted_is_delivered_with_deliver_conv_and_
     let billing = lp.topic("billing-export").await;
     lp.live().await;
     lp.daemon.arrive("x1", "Mathieu", "the invoice export fails", None);
-    let card = lp.item_where(|i| i["laposte"]["mid"] == "x1").await;
+    let card = lp.card("x1").await;
     let (s, done) = lp.answer(&card, json!({"choice": "send", "topic_id": billing})).await;
     assert_eq!(s, 200, "{done}");
     assert_eq!(done["closed"]["line"], "sent to billing-export");
