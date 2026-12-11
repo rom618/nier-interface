@@ -41,7 +41,7 @@ pub fn stopped_id(content: &str) -> Option<String> {
 
 pub fn notification_drift(text: &str) -> bool {
     let t = text.trim();
-    t.starts_with("<task-notification>") && t.contains("</task-notification>") && !(t.contains("<task-id>") && t.contains("<status>"))
+    t.starts_with("<task-notification>") && t.contains("</task-notification>") && !(t.contains("<task-id>") && (t.contains("<status>") || t.contains("<event>")))
 }
 
 pub fn notification_done(text: &str) -> Option<String> {
@@ -225,6 +225,17 @@ pub async fn publish(state: &AppState, running: &Running) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn monitor_events_are_not_drift() {
+        let ev = "<task-notification>\n<task-id>b5</task-id>\n<summary>Monitor event</summary>\n<event>ok</event>\n</task-notification>";
+        assert!(!notification_drift(ev));
+        assert_eq!(notification_done(ev), None);
+        let done = "<task-notification><task-id>b6</task-id><status>completed</status></task-notification>";
+        assert!(!notification_drift(done));
+        assert!(notification_drift("<task-notification><summary>x</summary><event>y</event></task-notification>"));
+        assert!(notification_drift("<task-notification><task-id>b7</task-id><summary>x</summary></task-notification>"));
+    }
 
     #[test]
     fn stopped_tasks_are_recognised() {
