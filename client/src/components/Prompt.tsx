@@ -231,6 +231,17 @@ export function Prompt() {
                   {choicesOf(item).map((c, i) => {
                     const on = isPicked(item, form, i);
                     const kb = cursorOf(form, item) === i;
+                    if (c.next)
+                      return (
+                        <button key="next" className={`opt${kb ? " cur" : ""}`} data-act="next" onClick={() => promptSelect(i)}>
+                          <span className="optt">
+                            <span className="optl">
+                              <span className="optn">{i + 1}.</span>
+                              {c.label}
+                            </span>
+                          </span>
+                        </button>
+                      );
                     return (
                       <button
                         key={c.label}
