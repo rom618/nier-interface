@@ -217,6 +217,11 @@ pub async fn set_topic(pool: &Pool, id: i64, topic_id: i64) -> Result<(), DbErro
     Ok(())
 }
 
+pub async fn set_text_topic(pool: &Pool, id: i64, text: &str, short: &str, topic_id: i64, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET text = ?, short = ?, topic_id = ?, updated = ? WHERE id = ?").bind(text).bind(short).bind(topic_id).bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}
+
 pub async fn set_run(pool: &Pool, id: i64, state: &str, exit_code: Option<i64>, log_path: Option<&str>, now: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE items SET run_state = ?, exit_code = COALESCE(?, exit_code), log_path = COALESCE(?, log_path), updated = ? WHERE id = ?").bind(state).bind(exit_code).bind(log_path).bind(now).bind(id).execute(pool).await?;
     Ok(())

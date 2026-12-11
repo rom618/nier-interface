@@ -132,7 +132,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ItemOut'
         '403':
-          description: not a later or check item
+          description: a La Poste message or an imported TODO line
         '404': {}
   /api/agent/items/{id}/reopen:
     post:
@@ -159,9 +159,39 @@ paths:
               schema:
                 $ref: '#/components/schemas/ItemOut'
         '403':
-          description: not a later or check item
+          description: a La Poste message or an imported TODO line
         '404': {}
         '409': {}
+  /api/agent/items/{id}/update:
+    post:
+      tags:
+      - agent
+      operationId: agent_items_update
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateItemIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemOut'
+        '400': {}
+        '403':
+          description: a La Poste message or an imported TODO line
+        '404': {}
+        '409':
+          description: the item is not open, or a partial topic name is ambiguous
   /api/agent/search:
     get:
       tags:
@@ -6472,6 +6502,21 @@ components:
           - 'null'
         undone:
           type: boolean
+    UpdateItemIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        text:
+          type:
+          - string
+          - 'null'
+        topic:
+          type:
+          - string
+          - 'null'
+          description: topic id or name to move the item to.
+      additionalProperties: false
     UsageAccount:
       type: object
       required:

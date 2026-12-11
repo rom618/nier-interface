@@ -274,11 +274,11 @@ pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, 
 
 async fn own_item(state: &AppState, id: i64) -> ServiceResult<iq::ItemRow> {
     let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
-    if !AGENT_ITEM_KINDS.contains(&row.kind.as_str()) {
-        return Err(ServiceError::Forbidden(format!("an agent may only handle later and check items, not {}", row.kind)));
-    }
     if row.laposte_mid.is_some() {
         return Err(ServiceError::Forbidden("a La Poste message is the person's to handle".into()));
+    }
+    if let Some(file) = &row.source_file {
+        return Err(ServiceError::Forbidden(format!("item {id} is a TODO line imported from {file}; only the user changes it")));
     }
     Ok(row)
 }
@@ -304,6 +304,38 @@ pub async fn item_reopen(state: &AppState, id: i64) -> ServiceResult<ItemOut> {
     if !iq::reopen(&state.pool, id, now_ms()).await? {
         return Err(ServiceError::Conflict("an open item with the same source exists".into()));
     }
+    let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    items::publish(state, row.clone()).await?;
+    Ok(ItemOut { changed: true, item: item_view(row) })
+}
+
+pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: Option<&str>) -> ServiceResult<ItemOut> {
+    if text.is_none() && topic.is_none() {
+        return Err(ServiceError::BadRequest("give text, topic or both".into()));
+    }
+    let row = own_item(state, id).await?;
+    if !matches!(row.state.as_str(), "open" | "selected") {
+        return Err(ServiceError::Conflict("only an open item can be updated".into()));
+    }
+    let new_text = match text.map(str::trim) {
+        Some(t) if t.is_empty() || t.chars().count() > ITEM_TEXT_MAX => {
+            return Err(ServiceError::BadRequest(format!("text must be 1 to {ITEM_TEXT_MAX} characters")));
+        }
+        Some(t) => t.to_string(),
+        None => row.text.clone(),
+    };
+    let new_topic = match topic {
+        Some(t) => Some(resolve_topic(state, t).await?.id),
+        None => row.topic_id,
+    };
+    let Some(new_topic) = new_topic else {
+        return Err(ServiceError::BadRequest("the item has no topic: give topic".into()));
+    };
+    if new_text == row.text && Some(new_topic) == row.topic_id {
+        return Ok(ItemOut { changed: false, item: item_view(row) });
+    }
+    let short = if new_text == row.text { row.short.clone() } else { items::short_of(&new_text) };
+    iq::set_text_topic(&state.pool, id, &new_text, &short, new_topic, now_ms()).await?;
     let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     items::publish(state, row.clone()).await?;
     Ok(ItemOut { changed: true, item: item_view(row) })

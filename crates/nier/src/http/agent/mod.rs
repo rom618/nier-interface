@@ -138,6 +138,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api/agent/items", get(items::list).post(items::create))
         .route("/api/agent/items/{id}/close", post(items::close))
         .route("/api/agent/items/{id}/reopen", post(items::reopen))
+        .route("/api/agent/items/{id}/update", post(items::update))
         .route("/api/agent/sort/runs", get(sort::runs))
         .route("/api/agent/sort/proposals", get(sort::proposals))
         .route("/api/agent/sort/propose", post(sort::propose))

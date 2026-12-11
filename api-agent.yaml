@@ -1,5 +1,5 @@
 app: nier
-about: 'Nier is rom''s workbench for Claude work: topics (areas and tasks) holding conversations, items (later and check) and files, plus terminal sessions waiting to be sorted. An agent may read topics, items, sessions and sort proposals, create and rename topics, merge, move and archive them, attach or cull sessions, import TODO lines, run sort runs and accept or refuse proposals, and undo its own changes. No route answers pending questions or permissions or runs scripts; agents close or reopen only later and check items.'
+about: 'Nier is rom''s workbench for Claude work: topics (areas and tasks) holding conversations, items (later and check) and files, plus terminal sessions waiting to be sorted. An agent may read topics, items, sessions and sort proposals, create and rename topics, merge, move and archive them, attach or cull sessions, import TODO lines, run sort runs and accept or refuse proposals, and undo its own changes. No route answers pending questions or permissions or runs scripts; agents may close, reopen and update items of any kind, which only marks or edits them.'
 auth: 'Authorization: Bearer <key>; read keys may only GET'
 rules:
 - 'destructive routes default to dry_run true: read the plan, then send dry_run false to apply'
@@ -42,7 +42,7 @@ routes:
 - id: items.close
   method: POST
   path: /api/agent/items/{id}/close
-  does: close a later or check item with a note
+  does: close an item of any kind with a note; it only marks the item closed, a script is not run, a question not answered, a permission not approved; refused for La Poste messages and imported TODO lines
   when: the item is done
   params:
     id: item id
@@ -65,7 +65,7 @@ routes:
       owner: person
   errors:
     '401': no key, or a wrong key
-    '403': the item is not a later or check item
+    '403': the item is a La Poste message or an imported TODO line
     '404': topic, row or file not found
 - id: items.list
   method: GET
@@ -97,7 +97,7 @@ routes:
 - id: items.reopen
   method: POST
   path: /api/agent/items/{id}/reopen
-  does: reopen a closed later or check item
+  does: reopen a closed item of any kind; refused for La Poste messages and imported TODO lines
   when: an item was closed by mistake
   params:
     id: item id
@@ -119,9 +119,40 @@ routes:
       owner: person
   errors:
     '401': no key, or a wrong key
-    '403': the item is not a later or check item
+    '403': the item is a La Poste message or an imported TODO line
     '404': topic, row or file not found
     '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: items.update
+  method: POST
+  path: /api/agent/items/{id}/update
+  does: change the text of an open item (its short line follows) and or move it to another topic (topic id or name); any kind, refused for La Poste messages and imported TODO lines, 409 when the item is not open
+  when: an item is worded badly or sits in the wrong topic
+  params:
+    id: item id
+  body:
+    dry_run: true answers the plan and writes nothing; default false
+    text: new text, 1 to 2000 characters
+    topic: topic id or name to move the item to
+  destructive: false
+  answer:
+    changed: true
+    item:
+      id: 40
+      kind: later
+      short: check the backup
+      text: check the backup
+      topic_id: 12
+      state: open
+      blocking: false
+      created: 1764592000000
+      closed_line: null
+      owner: person
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '403': the item is a La Poste message or an imported TODO line
+    '404': topic, row or file not found
+    '409': the item is not open, or a partial topic name is ambiguous
 - id: search.all
   method: GET
   path: /api/agent/search
@@ -667,7 +698,7 @@ routes:
   errors:
     '400': bad input
     '401': no key, or a wrong key
-    '403': a read key on a write, or an item kind agents may not change
+    '403': a read key on a write, or an item agents may not change (La Poste message, imported TODO line)
 - id: topics.file
   method: GET
   path: /api/agent/topics/{reference}/folder/raw

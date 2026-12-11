@@ -30,6 +30,10 @@ sessions, or undo an earlier agent change in Nier.
 4. Stop on a 409 or anything unclear, and ask the user.
 5. Never answer a permission or a question of a session, and never run scripts through Nier.
    There is no route for that and there must be none; if the task seems to need one, say so.
+   Closing any kind of item (`items/{id}/close`, `reopen`) only marks it closed with a note; it
+   answers, approves and runs nothing, so close a script, question or permission item only when the
+   user asked or its work is done elsewhere. `items/{id}/update {text, topic}` rewords or moves an
+   open item. La Poste messages and imported TODO lines are refused (403): tell the user.
 6. After bulk changes, leave the user a summary item (kind later, owner person, in General) saying
    what changed. Every item names its owner: `person` only for what the user must do or check
    himself; work left for a topic's session (yours or another's) is `owner: agent`, never the
