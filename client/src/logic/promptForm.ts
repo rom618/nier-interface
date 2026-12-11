@@ -5,6 +5,7 @@ export interface Choice {
   label: string;
   ans?: string;
   free?: boolean;
+  next?: boolean;
   desc?: string;
   preview?: string;
 }
@@ -57,7 +58,8 @@ export function choicesOf(item: Item): Choice[] {
   if (item.kind === "script") return [];
   if (item.form) {
     const opts = item.form.options.map((o): Choice => ({ label: o.label, ans: o.label, desc: o.description, preview: o.preview }));
-    return opts.concat([{ label: opts.length ? "Other" : "Answer", free: true }]);
+    const other: Choice = { label: opts.length ? "Other" : "Answer", free: true };
+    return item.form.multi && opts.length ? [...opts, other, { label: "Next", next: true }] : [...opts, other];
   }
   const base: Choice[] = rowChoices(item).map((c) => ({ label: c.label, ans: c.ans }));
   if (item.kind === "permission" || item.allow_other === false) return base;
@@ -113,6 +115,7 @@ export function goTo(form: FormState, count: number, idx: number): FormState {
 export function select(form: FormState, items: Item[], i: number): FormState {
   const item = items[form.idx];
   if (!item || item.kind === "script") return form;
+  if (choicesOf(item)[i]?.next) return form;
   const prev = form.answers[item.id] ?? {};
   if (item.form?.multi) {
     const cur = prev.multi ?? [];

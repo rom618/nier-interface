@@ -54,7 +54,6 @@ import {
   goTo,
   initialForm,
   isAnswered,
-  isPicked,
   moveCursor,
   moveReview,
   payloadFor,
@@ -1532,6 +1531,10 @@ export function promptTab(idx: number) {
 export function promptSelect(i: number) {
   const c = promptCtx();
   if (!c?.item || i >= choicesOf(c.item).length) return;
+  if (choicesOf(c.item)[i].next) {
+    advanceForm(c.t, c.list, c.form);
+    return;
+  }
   setForm(c.t, select(c.form, c.list, i));
 }
 
@@ -1547,13 +1550,8 @@ export function promptConfirm() {
   }
   const text = !!(form.answers[item.id]?.free ?? "").trim();
   if (item.form?.multi) {
-    if (!isPicked(item, form, i)) {
-      const next = select(form, list, i);
-      if (cs[i].free) setForm(t, next);
-      else advanceForm(t, list, next);
-      return;
-    }
-    advanceForm(t, list, form);
+    if (cs[i].next) advanceForm(t, list, form);
+    else setForm(t, select(form, list, i));
     return;
   }
   const next = select(form, list, i);
@@ -1565,6 +1563,10 @@ export function promptPick(i: number) {
   const c = promptCtx();
   if (!c?.item || c.item.kind === "script") return;
   const { t, list, form, item } = c;
+  if (choicesOf(item)[i]?.next) {
+    advanceForm(t, list, form);
+    return;
+  }
   const next = select(form, list, i);
   if (choicesOf(item)[i]?.free || item.form?.multi) setForm(t, next);
   else advanceForm(t, list, next);

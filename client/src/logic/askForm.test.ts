@@ -62,7 +62,7 @@ describe("AskUserQuestion forms", () => {
     f = moveCursor(f, list, 1);
     expect(cursorOf(f, list[0])).toBe(0);
     const g = moveCursor({ ...initialForm(), idx: 1 }, list, -1);
-    expect(cursorOf(g, list[1])).toBe(3);
+    expect(cursorOf(g, list[1])).toBe(4);
   });
 
   it("only a form of one single-select question sends without the review", () => {
