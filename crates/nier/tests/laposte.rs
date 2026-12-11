@@ -1043,3 +1043,32 @@ async fn a_dead_resume_suggests_the_topic_that_took_the_old_folder_and_send_ther
     assert_eq!((v["result"]["topic_id"].as_i64(), v["result"]["thread_id"].as_i64()), (Some(radis), Some(cicd_thread)));
     lp.worker_text("body of d1").await;
 }
+
+#[tokio::test]
+async fn linking_a_card_to_its_message_keeps_a_choice_made_on_it_meanwhile() {
+    let lp = lp_env(|_| {}).await;
+    let ops = lp.topic("ops").await;
+    lp.live().await;
+    lp.daemon.arrive("k1", "Yohan", "ping", None);
+    let card = lp.card("k1").await;
+    let pool = &lp.env.state.pool;
+    nier::db::laposte::decide(pool, "k1", Some("send"), Some(ops), None, nier::db::now_ms()).await.unwrap();
+    nier::db::laposte::set_card(pool, "k1", card["id"].as_i64().unwrap(), nier::db::now_ms()).await.unwrap();
+    let row = nier::db::laposte::message(pool, "k1").await.unwrap().unwrap();
+    assert_eq!((row.decided.as_deref(), row.send_topic_id), (Some("send"), Some(ops)), "linking a card does not undo a choice made on it");
+}
+
+#[tokio::test]
+async fn a_card_back_from_later_starts_with_no_choice() {
+    let lp = lp_env(|_| {}).await;
+    lp.live().await;
+    lp.daemon.arrive("k2", "Yohan", "ping", None);
+    let card = lp.card("k2").await;
+    let (s, v) = lp.answer(&card, json!({"choice": "later"})).await;
+    assert_eq!(s, 200, "{v}");
+    lp.daemon.arrive("k2", "Yohan", "ping", None);
+    let again = lp.card("k2").await;
+    assert_ne!(again["id"], card["id"]);
+    let row = nier::db::laposte::message(&lp.env.state.pool, "k2").await.unwrap().unwrap();
+    assert_eq!(row.decided, None, "a card shown again starts with no choice");
+}

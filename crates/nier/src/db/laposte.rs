@@ -72,12 +72,7 @@ pub async fn open_cards(pool: &Pool) -> Result<Vec<MessageRow>, DbError> {
 }
 
 pub async fn set_card(pool: &Pool, mid: &str, card_id: i64, now: i64) -> Result<(), DbError> {
-    sqlx::query("UPDATE laposte_messages SET card_id = ?, decided = NULL, send_topic_id = NULL, send_thread_id = NULL, updated = ? WHERE mid = ?")
-        .bind(card_id)
-        .bind(now)
-        .bind(mid)
-        .execute(pool)
-        .await?;
+    sqlx::query("UPDATE laposte_messages SET card_id = ?, updated = ? WHERE mid = ?").bind(card_id).bind(now).bind(mid).execute(pool).await?;
     Ok(())
 }
 

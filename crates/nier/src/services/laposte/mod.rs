@@ -424,6 +424,7 @@ async fn card_for(state: &AppState, rpc: &Rpc, item: &wire::QueueItem) -> Servic
     let who = sender(&item.from);
     let short = items::short_of(item.summary.as_deref().unwrap_or(&item.body));
     let n = NewItem { kind: KIND.into(), text: format!("La Poste · {who}"), short: short.clone(), topic_id: Some(chat.id), thread_id: Some(thread), blocking: true, body: Some(stored(&view)), laposte_mid: Some(item.mid.clone()), ..Default::default() };
+    q::decide(&state.pool, &item.mid, None, None, None, now).await?;
     let created = items::create(state, n).await?;
     q::set_card(&state.pool, &item.mid, created.id, now).await?;
     if row.advice.is_none() && resumed.is_none() && !transfer {
