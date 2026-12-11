@@ -11,6 +11,10 @@ pub async fn daily(state: &AppState) {
     if let Err(e) = crate::services::culled_cleanup::run(state, false, now).await {
         tracing::warn!(error = %e, "culled cleanup failed");
     }
+    match crate::services::snapshot::write(&state.config.db_path).await {
+        Ok(path) => tracing::info!(snapshot = %path.display(), "daily database snapshot written"),
+        Err(e) => tracing::warn!(error = %e, "daily database snapshot failed"),
+    }
     if let Err(e) = remove_old_handoffs(state).await {
         tracing::warn!(error = %e, "old handoff cleanup failed");
     }
