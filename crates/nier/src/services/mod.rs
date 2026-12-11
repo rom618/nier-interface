@@ -43,6 +43,7 @@ pub mod scripts;
 pub mod side;
 pub mod slots;
 pub mod snapshot;
+pub mod stable_exe;
 pub mod subagents;
 pub mod tasks;
 pub mod sort;

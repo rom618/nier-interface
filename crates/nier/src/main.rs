@@ -72,7 +72,8 @@ async fn build_state() -> anyhow::Result<AppState> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let config = Arc::new(Config::from_env());
     let pool = db::connect(&config.db_path).await?;
-    let mut adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), std::env::current_exe()?, config.socket_path.clone());
+    let worker_exe = nier::services::stable_exe::for_workers(&std::env::current_exe()?, &config.client_token_path.parent().unwrap_or(std::path::Path::new(".")).join("bin"));
+    let mut adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), worker_exe.clone(), config.socket_path.clone());
     let secrets = [config.client_token_path.clone(), nier::cli::agent_key::default_key_file(), config.gate_secret_file.clone()];
     adapter.deny_rules = nier::engine::claude_code::adapter::secret_deny_rules(&secrets, std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref());
     adapter.disabled_plugins = config.worker_disabled_plugins.clone();
@@ -88,12 +89,12 @@ async fn build_state() -> anyhow::Result<AppState> {
     let mut pi_cfg = PiConfig::new(
         std::env::var("NIER_PI_BIN").unwrap_or_else(|_| home.join(".pi/agent/bin/pi").to_string_lossy().into_owned()),
         config.pi_sessions_dir.clone(),
-        std::env::current_exe()?,
+        worker_exe.clone(),
         config.socket_path.clone(),
     );
     pi_cfg.extra_env = laposte_env.clone();
     let pi = Arc::new(PiEngine::new(Arc::new(RealTmux), pi_cfg));
-    let mut codex_cfg = CodexConfig::new(config.codex_bin.clone(), config.workers_dir.clone(), std::env::current_exe()?, config.socket_path.clone());
+    let mut codex_cfg = CodexConfig::new(config.codex_bin.clone(), config.workers_dir.clone(), worker_exe, config.socket_path.clone());
     codex_cfg.extra_env = laposte_env;
     let codex = Arc::new(CodexEngine::new(Arc::new(RealTmux), codex_cfg));
     let engine = Arc::new(MultiEngine::new(claude, pi, codex));
