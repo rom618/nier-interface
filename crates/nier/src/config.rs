@@ -67,6 +67,7 @@ pub struct Config {
     pub laposte: Option<LaposteConfig>,
     pub update_url: Option<String>,
     pub update_dir: PathBuf,
+    pub systemctl_bin: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -348,6 +349,7 @@ impl Config {
             permission_judge: parse_permission_judge(std::env::var("NIER_PERMISSION_JUDGE").ok().as_deref(), std::env::var("KEEPERS_GARDE_FOU_QUESTIONS").ok().as_deref()).unwrap_or_else(|e| panic!("NIER_PERMISSION_JUDGE: {e}")),
             laposte: parse_laposte(std::env::var("NIER_LAPOSTE").ok().as_deref(), std::env::var("LAPOSTE_BIN").ok().as_deref(), &home).unwrap_or_else(|e| panic!("NIER_LAPOSTE: {e}")),
             update_url: env_opt("NIER_UPDATE_URL").map(|v| v.trim_end_matches('/').to_string()),
+            systemctl_bin: "systemctl".into(),
             update_dir: env_path("NIER_UPDATE_DIR", || home.join(".local/lib/nier")),
             web_dir: resolve_web_dir(std::env::var_os("NIER_WEB_DIR").map(PathBuf::from), std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).as_deref(), &PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))),
             mirror: std::env::args().nth(1).as_deref() == Some("serve") && std::env::args().any(|a| a == "--mirror"),
@@ -395,6 +397,7 @@ impl Config {
         c.mirror = false;
         c.web_dir = None;
         c.update_url = None;
+        c.systemctl_bin = "false".into();
         c.update_dir = dir.join("update");
         c.mirror_config_path = dir.join("mirror.json");
         c.mirror_state_path = dir.join("mirror-state");

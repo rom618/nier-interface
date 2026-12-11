@@ -1,7 +1,10 @@
 use crate::config::Config;
+use crate::error::{ServiceError, ServiceResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use utoipa::ToSchema;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
@@ -17,7 +20,7 @@ pub struct Latest {
     pub sha256: String,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     Running,
@@ -26,7 +29,7 @@ pub enum Phase {
     RolledBack,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, ToSchema)]
 pub struct UpdateState {
     pub state: Phase,
     pub build: String,
@@ -54,7 +57,7 @@ impl Options {
             url,
             dir: config.update_dir.clone(),
             current_build: crate::BUILD_ID.to_string(),
-            systemctl: "systemctl".into(),
+            systemctl: config.systemctl_bin.clone(),
             health_url: format!("http://{}/api/health", config.http_addr),
             health_wait: Duration::from_secs(60),
             health_every: Duration::from_secs(1),
@@ -218,6 +221,9 @@ fn prune(dir: &Path, protect: &[PathBuf]) {
 pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
     let latest = fetch_latest(&o.url).await?;
     if !is_newer(&o.current_build, &latest.build) {
+        if read_state(&o.dir).is_some_and(|s| s.state == Phase::Running) {
+            write_state(&o.dir, Phase::Done, &o.current_build, "current", None);
+        }
         log(&format!("already on {}", o.current_build));
         return Ok(Outcome::Unchanged);
     }
@@ -288,9 +294,115 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
     Ok(Outcome::Updated { build })
 }
 
+pub const CACHE_SECS: u64 = 600;
+pub const STALE_RUNNING_SECS: i64 = 900;
+
+#[derive(Default)]
+pub struct Cache {
+    latest: Mutex<Option<(std::time::Instant, Latest)>>,
+}
+
+impl Cache {
+    fn fresh(&self) -> Option<Latest> {
+        let g = self.latest.lock().unwrap();
+        g.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(CACHE_SECS)).map(|(_, l)| l.clone())
+    }
+
+    fn stale(&self) -> Option<Latest> {
+        self.latest.lock().unwrap().as_ref().map(|(_, l)| l.clone())
+    }
+
+    fn put(&self, latest: Latest) {
+        *self.latest.lock().unwrap() = Some((std::time::Instant::now(), latest));
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct StatusView {
+    pub enabled: bool,
+    pub current: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest: Option<String>,
+    pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<UpdateState>,
+}
+
+fn running(state: &UpdateState, at: i64) -> bool {
+    state.state == Phase::Running && at - state.at < STALE_RUNNING_SECS
+}
+
+pub async fn status(config: &Config, cache: &Cache) -> StatusView {
+    let current = crate::BUILD_ID.to_string();
+    let Some(url) = config.update_url.as_deref() else {
+        return StatusView { enabled: false, current, latest: None, available: false, state: None };
+    };
+    let latest = match cache.fresh() {
+        Some(l) => Some(l),
+        None => match fetch_latest(url).await {
+            Ok(l) => {
+                cache.put(l.clone());
+                Some(l)
+            }
+            Err(_) => cache.stale(),
+        },
+    };
+    let available = latest.as_ref().is_some_and(|l| is_newer(&current, &l.build));
+    let mut state = read_state(&config.update_dir);
+    if let Some(s) = state.as_mut() {
+        if s.state == Phase::Running && !running(s, now()) {
+            s.state = Phase::Failed;
+            s.error = Some("the update stopped without finishing".into());
+        }
+    }
+    StatusView { enabled: true, current, latest: latest.map(|l| l.build), available, state }
+}
+
+pub async fn start(config: &Config) -> ServiceResult<()> {
+    if config.update_url.is_none() {
+        return Err(ServiceError::NotFound);
+    }
+    if read_state(&config.update_dir).is_some_and(|s| running(&s, now())) {
+        return Err(ServiceError::Conflict("an update is already running".into()));
+    }
+    write_state(&config.update_dir, Phase::Running, "", "queued", None);
+    let status = tokio::process::Command::new(&config.systemctl_bin).args(["--user", "start", "--no-block", "nier-update.service"]).status().await;
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        other => {
+            let why = match other {
+                Ok(s) => format!("systemctl start nier-update.service failed: {s}"),
+                Err(e) => format!("systemctl start nier-update.service failed: {e}"),
+            };
+            write_state(&config.update_dir, Phase::Failed, "", "queued", Some(why.clone()));
+            Err(ServiceError::Internal(why))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_running_state_older_than_the_limit_no_longer_counts_as_running() {
+        let s = UpdateState { state: Phase::Running, build: "a".into(), step: "x".into(), error: None, at: 1000 };
+        assert!(running(&s, 1000 + STALE_RUNNING_SECS - 1));
+        assert!(!running(&s, 1000 + STALE_RUNNING_SECS));
+        assert!(!running(&UpdateState { state: Phase::Done, ..s }, 1000));
+    }
+
+    #[test]
+    fn the_cache_serves_a_fresh_answer_and_keeps_an_old_one_as_fallback() {
+        let c = Cache::default();
+        assert_eq!(c.fresh(), None);
+        let l = Latest { build: "b".into(), commit: "c".into(), subject: "s".into(), sha256: "h".into() };
+        c.put(l.clone());
+        assert_eq!(c.fresh(), Some(l.clone()));
+        *c.latest.lock().unwrap() = Some((std::time::Instant::now() - Duration::from_secs(CACHE_SECS + 1), l.clone()));
+        assert_eq!(c.fresh(), None);
+        assert_eq!(c.stale(), Some(l));
+    }
 
     #[test]
     fn a_build_is_newer_when_it_differs_and_is_not_empty() {
