@@ -23,6 +23,7 @@ import type {
   FileEntry,
   FolderDir,
   HealthOut,
+  UpdateStatus,
   HistoryEntry,
   InfoPatch,
   RunRow,
@@ -168,6 +169,10 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 }
 
 export const health = () => request<HealthOut>("GET", "/api/health");
+
+export const getUpdate = () => request<UpdateStatus>("GET", "/api/update");
+
+export const startUpdate = () => request<{ started: boolean }>("POST", "/api/update");
 
 export const getMe = async (): Promise<Me> => {
   try {

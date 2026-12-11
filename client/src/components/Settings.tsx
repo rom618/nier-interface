@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { health, isDesktop } from "../api/client";
+import { getUpdate, health, isDesktop, startUpdate } from "../api/client";
+import type { UpdateStatus } from "../api/types";
 import { type Glass, NOTIFY_AFTER, type TextSize } from "../logic/prefs";
 import { setModal, setPref, setTheme, showSort } from "../store/actions";
 import { useStore } from "../store/store";
@@ -25,6 +26,54 @@ function Row({ title, hint, children }: { title: string; hint?: string; children
       </div>
       <div className="setc">{children}</div>
     </div>
+  );
+}
+
+export function updateLine(st: UpdateStatus): string | null {
+  const s = st.state;
+  if (!s || (s.state !== "failed" && s.state !== "rolled_back")) return null;
+  return `${s.state === "rolled_back" ? "Update rolled back" : "Update failed"}: ${s.error ?? s.step}`;
+}
+
+function UpdateRow() {
+  const [st, setSt] = useState<UpdateStatus | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const running = starting || st?.state?.state === "running";
+  const load = () =>
+    getUpdate()
+      .then(setSt)
+      .catch(() => {});
+  useEffect(() => {
+    load();
+  }, []);
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, [running]);
+  if (!st?.enabled) return null;
+  const go = async () => {
+    setStarting(true);
+    setErr(null);
+    try {
+      await startUpdate();
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "could not start the update");
+    } finally {
+      setStarting(false);
+    }
+  };
+  const line = err ?? updateLine(st);
+  return (
+    <Row title={`Version ${st.current}`} hint={line ?? undefined}>
+      {(st.available || running) && (
+        <button className="btn" id="updateBtn" disabled={running} onClick={go}>
+          {running ? "Updating..." : `Update to ${st.latest}`}
+        </button>
+      )}
+    </Row>
   );
 }
 
@@ -159,6 +208,7 @@ export function Settings() {
             Server {server}
           </span>
         </Row>
+        {!readOnly && <UpdateRow />}
       </div>
     </section>
   );

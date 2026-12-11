@@ -27,4 +27,26 @@ test.describe("settings", () => {
     await page.locator("#gear").click();
     await expect(page.locator("#v-settings")).toHaveCount(0);
   });
+
+  test("UC-update-5: no update row when the machine does not update itself", async ({ page }) => {
+    await start(page);
+    await page.locator("#gear").click();
+    await expect(page.locator("#setServer")).toContainText("Server running");
+    await expect(page.locator("#updateBtn")).toHaveCount(0);
+    await expect(page.locator("#v-settings")).not.toContainText("Version");
+  });
+
+  test("UC-update-6: the button shows when a newer build exists, a click posts and shows Updating", async ({ page }) => {
+    await start(page);
+    await page.request.post("/dev/update", { data: { enabled: true, current: "aaaa", latest: "bbbb", available: true } });
+    await page.locator("#gear").click();
+    await expect(page.locator("#v-settings")).toContainText("Version aaaa");
+    await expect(page.locator("#updateBtn")).toHaveText("Update to bbbb");
+    await page.locator("#updateBtn").click();
+    await expect(page.locator("#updateBtn")).toHaveText("Updating...");
+    await expect(page.locator("#updateBtn")).toBeDisabled();
+    await page.request.post("/dev/update", { data: { state: { state: "rolled_back", build: "bbbb", step: "health", error: "health: late", at: 1 } } });
+    await expect(page.locator("#v-settings")).toContainText("Update rolled back: health: late", { timeout: 8000 });
+    await expect(page.locator("#updateBtn")).toHaveText("Update to bbbb");
+  });
 });

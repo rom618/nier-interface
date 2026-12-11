@@ -117,6 +117,7 @@ const undoers = new Map<number, () => void>();
 let db: Db = seed();
 const hooks = { delay: 0, failDelivery: false, hold: false };
 const laposte = { state: "off", detail: null as string | null, sent: [] as { topic: number; to: string; type: string; body: string }[], replies: [] as { mid: string; text: string }[], refused: [] as { mid: string; reason: string }[] };
+const update = { enabled: false, current: "fake", latest: null as string | null, available: false, state: null as null | { state: string; build: string; step: string; error?: string; at: number } };
 const me = { read_only: false, mirror: false, as_of: null as number | null, host_label: null as string | null };
 
 function poolSeed(now: number): PoolStats {
@@ -1041,6 +1042,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       hooks.failDelivery = false;
       hooks.hold = false;
       Object.assign(laposte, { state: "off", detail: null, sent: [], replies: [], refused: [] });
+      Object.assign(update, { enabled: false, current: "fake", latest: null, available: false, state: null });
       Object.assign(me, { read_only: false, mirror: false, as_of: null, host_label: null });
       held = [];
       heldId = 1;
@@ -1060,6 +1062,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       if (b.snapshot === true && me.as_of !== null) emit("snapshot", { as_of: me.as_of });
       delete (me as Record<string, unknown>).snapshot;
       return json(res, 200, me);
+    }
+    if (path === "/dev/update") {
+      Object.assign(update, b);
+      return json(res, 200, update);
     }
     if (path === "/dev/delay") {
       hooks.delay = Number(b.ms ?? 0);
@@ -1234,6 +1240,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (!path.startsWith("/api/")) return serveStatic(req, res);
 
   if (path === "/api/me" && m === "GET") return json(res, 200, me);
+  if (path === "/api/update" && m === "GET") return json(res, 200, update);
+  if (path === "/api/update" && m === "POST") {
+    if (!update.enabled) return json(res, 404, { error: "not found" });
+    update.state = { state: "running", build: update.latest ?? "", step: "download", at: Date.now() };
+    return json(res, 202, { started: true });
+  }
   if (path === "/api/laposte" && m === "GET") return json(res, 200, { state: laposte.state, detail: laposte.detail });
   if (path === "/api/laposte/people" && m === "GET") {
     if (laposte.state === "off") return json(res, 409, { error: "La Poste is off on this Nier (NIER_LAPOSTE)" });

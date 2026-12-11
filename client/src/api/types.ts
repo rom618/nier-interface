@@ -8,6 +8,24 @@ export interface HealthOut {
   api: number;
 }
 
+export type UpdatePhase = "running" | "done" | "failed" | "rolled_back";
+
+export interface UpdateState {
+  state: UpdatePhase;
+  build: string;
+  step: string;
+  error?: string | null;
+  at: number;
+}
+
+export interface UpdateStatus {
+  enabled: boolean;
+  current: string;
+  latest?: string | null;
+  available: boolean;
+  state?: UpdateState | null;
+}
+
 export type TopicKind = "area" | "task" | "general" | "chat";
 export type TopicState = "active" | "paused" | "done" | "archived";
 export type ThreadState = "idle" | "working" | "needs-you" | "your-turn" | "paused" | "done";
