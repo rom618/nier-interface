@@ -1236,6 +1236,7 @@ dependencies = [
  "hex",
  "http-body-util",
  "reqwest",
+ "rustix",
  "rustls",
  "sentry",
  "serde",

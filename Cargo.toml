@@ -17,6 +17,7 @@ getrandom = "0.4.3"
 hex = "0.4.3"
 http-body-util = "0.1.5"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "json"] }
+rustix = { version = "1.1.6", features = ["fs"] }
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }
 sentry = { version = "=0.49.5", default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls", "tracing"] }
 serde = { version = "1.0.229", features = ["derive"] }

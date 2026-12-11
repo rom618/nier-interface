@@ -3957,6 +3957,24 @@ components:
         topic_id:
           type: integer
           format: int64
+    DiskView:
+      type: object
+      required:
+      - full
+      - low
+      - free_bytes
+      - path
+      properties:
+        free_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        full:
+          type: boolean
+        low:
+          type: boolean
+        path:
+          type: string
     DryRunIn:
       type: object
       properties:
@@ -6126,8 +6144,31 @@ components:
             - topics
       - type: object
         required:
+        - full
+        - low
+        - free_bytes
+        - path
+        - type
+        properties:
+          free_bytes:
+            type: integer
+            format: int64
+            minimum: 0
+          full:
+            type: boolean
+          low:
+            type: boolean
+          path:
+            type: string
+          type:
+            type: string
+            enum:
+            - disk
+      - type: object
+        required:
         - build
         - api
+        - disk
         - type
         properties:
           api:
@@ -6136,6 +6177,8 @@ components:
             minimum: 0
           build:
             type: string
+          disk:
+            $ref: '#/components/schemas/DiskView'
           type:
             type: string
             enum:

@@ -1,0 +1,160 @@
+use crate::AppState;
+use crate::db::now_ms;
+use crate::services::stream::StreamMsg;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use utoipa::ToSchema;
+
+pub const FULL_BELOW: u64 = 256 << 20;
+pub const LOW_BELOW: u64 = 5 << 30;
+pub const DISK_POLL: Duration = Duration::from_secs(5);
+
+pub trait DiskProbe: Send + Sync {
+    fn free_bytes(&self, path: &Path) -> std::io::Result<(u64, u64)>;
+}
+
+pub struct StatvfsProbe;
+
+impl DiskProbe for StatvfsProbe {
+    fn free_bytes(&self, path: &Path) -> std::io::Result<(u64, u64)> {
+        let s = rustix::fs::statvfs(path)?;
+        Ok((s.f_fsid, s.f_bavail.saturating_mul(s.f_frsize)))
+    }
+}
+
+pub struct FakeDiskProbe {
+    free: Mutex<u64>,
+    paths: Mutex<HashMap<PathBuf, (u64, u64)>>,
+}
+
+impl FakeDiskProbe {
+    pub fn new(free: u64) -> Self {
+        Self { free: Mutex::new(free), paths: Mutex::new(HashMap::new()) }
+    }
+
+    pub fn set_free(&self, free: u64) {
+        *self.free.lock().unwrap() = free;
+    }
+
+    pub fn set_path(&self, path: &Path, fsid: u64, free: u64) {
+        self.paths.lock().unwrap().insert(path.to_path_buf(), (fsid, free));
+    }
+}
+
+impl DiskProbe for FakeDiskProbe {
+    fn free_bytes(&self, path: &Path) -> std::io::Result<(u64, u64)> {
+        if let Some(v) = self.paths.lock().unwrap().get(path) {
+            return Ok(*v);
+        }
+        Ok((0, *self.free.lock().unwrap()))
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, ToSchema)]
+pub struct DiskView {
+    pub full: bool,
+    pub low: bool,
+    pub free_bytes: u64,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DiskStatus {
+    pub full: bool,
+    pub low: bool,
+    pub free_bytes: u64,
+    pub path: String,
+    pub since: Option<i64>,
+}
+
+impl DiskStatus {
+    pub fn view(&self) -> DiskView {
+        DiskView { full: self.full, low: self.low, free_bytes: self.free_bytes, path: self.path.clone() }
+    }
+}
+
+pub struct Watch {
+    probe: Arc<dyn DiskProbe>,
+    status: Mutex<DiskStatus>,
+}
+
+impl Watch {
+    pub fn new(probe: Arc<dyn DiskProbe>) -> Self {
+        Self { probe, status: Mutex::new(DiskStatus::default()) }
+    }
+
+    pub fn status(&self) -> DiskStatus {
+        self.status.lock().unwrap().clone()
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.status.lock().unwrap().full
+    }
+}
+
+fn watched_paths(state: &AppState) -> Vec<PathBuf> {
+    let c = &state.config;
+    let mut all: Vec<PathBuf> = c.db_path.parent().map(Path::to_path_buf).into_iter().collect();
+    all.extend([c.topics_dir.clone(), c.scratch_dir.clone(), c.claude_projects_dir.clone(), c.pi_sessions_dir.clone()]);
+    all.extend(c.codex_sessions_dirs.iter().cloned());
+    all.into_iter().filter(|p| p.exists()).collect()
+}
+
+/// Probes every watched filesystem once and publishes a `disk` message when the full or low flag changes.
+pub async fn check_once(state: &AppState) {
+    let mut seen = Vec::new();
+    let mut worst: Option<(u64, String)> = None;
+    for path in watched_paths(state) {
+        match state.disk.probe.free_bytes(&path) {
+            Ok((fsid, free)) => {
+                if seen.contains(&fsid) {
+                    continue;
+                }
+                seen.push(fsid);
+                if worst.as_ref().is_none_or(|(w, _)| free < *w) {
+                    worst = Some((free, path.display().to_string()));
+                }
+            }
+            Err(e) => tracing::warn!(path = %path.display(), "disk probe failed: {e}"),
+        }
+    }
+    let Some((free, path)) = worst else { return };
+    let (full, low) = (free < FULL_BELOW, free < LOW_BELOW);
+    let (changed, was_full) = {
+        let mut s = state.disk.status.lock().unwrap();
+        let changed = s.full != full || s.low != low;
+        let was_full = s.full;
+        if full && !was_full {
+            s.since = Some(now_ms());
+        } else if !full {
+            s.since = None;
+        }
+        s.full = full;
+        s.low = low;
+        s.free_bytes = free;
+        s.path = path.clone();
+        (changed, was_full)
+    };
+    if !changed {
+        return;
+    }
+    if full && !was_full {
+        tracing::error!(free_bytes = free, path = %path, "disk full: agent replies cannot be saved");
+    } else if was_full && !full {
+        tracing::info!(free_bytes = free, path = %path, "disk space is back");
+    }
+    state.bus.send(StreamMsg::Disk { full, low, free_bytes: free, path });
+}
+
+pub fn spawn_disk_watch(state: AppState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(DISK_POLL);
+        loop {
+            tick.tick().await;
+            check_once(&state).await;
+        }
+    })
+}
