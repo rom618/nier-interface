@@ -55,8 +55,11 @@ pub fn notification_done(text: &str) -> Option<String> {
         let end = t[start..].find(&format!("</{name}>"))? + start;
         Some(t[start..end].trim().to_string())
     };
-    let status = tag("status")?;
-    (status != "running").then(|| tag("task-id")).flatten()
+    if let Some(status) = tag("status") {
+        return (status != "running").then(|| tag("task-id")).flatten();
+    }
+    let event = tag("event")?;
+    event.starts_with("[Monitor expired").then(|| tag("task-id")).flatten()
 }
 
 #[derive(Clone, Debug, Default)]
@@ -231,6 +234,8 @@ mod tests {
         let ev = "<task-notification>\n<task-id>b5</task-id>\n<summary>Monitor event</summary>\n<event>ok</event>\n</task-notification>";
         assert!(!notification_drift(ev));
         assert_eq!(notification_done(ev), None);
+        let expired = "<task-notification>\n<task-id>b8</task-id>\n<summary>Monitor event: \"x\"</summary>\n<event>[Monitor expired after 30m with 2 events delivered. Re-arm it if you still need the watch.]</event>\n</task-notification>";
+        assert_eq!(notification_done(expired).as_deref(), Some("b8"));
         let done = "<task-notification><task-id>b6</task-id><status>completed</status></task-notification>";
         assert!(!notification_drift(done));
         assert!(notification_drift("<task-notification><summary>x</summary><event>y</event></task-notification>"));
