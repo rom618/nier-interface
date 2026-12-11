@@ -49,7 +49,7 @@ pub fn map_rel(rel: &str, sort: bool, handoff_mtime: Option<i64>) -> Dest {
         });
     }
     if rel == README {
-        return Dest::scratch("tmp/README.md");
+        return Dest::topic(README);
     }
     Dest::scratch(format!("work/{rel}"))
 }
@@ -231,7 +231,7 @@ mod tests {
         assert_eq!(map_rel("plan.md", false, None), scratch("work/plan.md"));
         assert_eq!(map_rel(".venv/bin", false, None), scratch("work/.venv/bin"));
         assert_eq!(map_rel(".claude/settings.local.json", false, None), topic(".claude/settings.local.json"));
-        assert_eq!(map_rel("README.md", false, None), scratch("tmp/README.md"));
+        assert_eq!(map_rel("README.md", false, None), topic("README.md"));
         assert_eq!(map_rel("HANDOFF.md", false, Some(42)), topic("handoffs/handoff-42.md"));
         assert_eq!(map_rel("HANDOFF.md", false, None), topic("handoffs"));
         assert_eq!(map_rel("README.md", true, None), scratch("tmp/README.md"));

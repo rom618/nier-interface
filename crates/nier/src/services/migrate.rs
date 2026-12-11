@@ -696,7 +696,7 @@ mod tests {
         let by: HashMap<&str, &Step> = plan.steps.iter().map(|s| (s.from.as_str(), s)).collect();
         assert!(by["in"].merge && by["out"].merge && !by["in"].scratch);
         assert!(by["HANDOFF.md"].to.starts_with("handoffs/7/handoff-") && !by["HANDOFF.md"].scratch);
-        assert_eq!((by["README.md"].to.as_str(), by["README.md"].scratch), ("tmp/README.md", true));
+        assert_eq!((by["README.md"].to.as_str(), by["README.md"].scratch), ("README.md", false));
         assert!(by["README.md"].note_readme);
         assert_eq!((by[".claude"].to.as_str(), by[".claude"].scratch), (".claude", false));
         assert_eq!((by["data"].to.as_str(), by["data"].scratch), ("work/data", true));
