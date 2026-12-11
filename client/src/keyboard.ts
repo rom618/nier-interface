@@ -97,9 +97,12 @@ export function promptKey(e: KeyboardEvent): boolean {
     return false;
   }
   if (field) {
-    if (k === "ArrowUp") return take(() => promptLeaveField(true));
-    if (k === "ArrowDown" && !target?.classList.contains("pcom")) return take(() => promptLeaveField(false, true));
-    if (k === "Enter") return take(() => (target?.classList.contains("pcom") ? promptCommentEnter() : promptFreeConfirm()));
+    const fld = target as HTMLTextAreaElement;
+    const atStart = fld.selectionStart === 0 && fld.selectionEnd === 0;
+    const atEnd = fld.selectionStart === fld.value.length && fld.selectionEnd === fld.value.length;
+    if (k === "ArrowUp" && atStart) return take(() => promptLeaveField(true));
+    if (k === "ArrowDown" && atEnd && !target?.classList.contains("pcom")) return take(() => promptLeaveField(false, true));
+    if (k === "Enter" && !e.shiftKey) return take(() => (target?.classList.contains("pcom") ? promptCommentEnter() : promptFreeConfirm()));
     return false;
   }
   if (k === "ArrowDown" || k === "ArrowUp") return take(() => promptCursor(k === "ArrowDown" ? 1 : -1));

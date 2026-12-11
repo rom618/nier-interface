@@ -78,6 +78,39 @@ test.describe("composer", () => {
     expect(await box.evaluate((el) => el.clientHeight)).toBeGreaterThan(60);
   });
 
+  test("UC-nier-14: long pasted text folds into a label that shows and hides, and goes in full", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    const box = page.locator("#msgbox");
+    await box.click();
+    await box.pressSequentially("read ");
+    const text = "line 1\nline 2\nline 3\nline 4\nline 5";
+    await box.evaluate((el, t) => {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", t);
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, text);
+    await expect(box).toHaveValue("read [Pasted text #1 +5 lines] ");
+    const chip = page.locator("#pastes .pastec");
+    await expect(chip).toHaveText("Pasted text #1 +5 lines · Show");
+    await chip.click();
+    await expect(box).toHaveValue(`read ${text} `);
+    await expect(chip).toHaveText("Pasted text #1 +5 lines · Hide");
+    await chip.click();
+    await expect(box).toHaveValue("read [Pasted text #1 +5 lines] ");
+    await box.evaluate((el: HTMLTextAreaElement) => {
+      el.focus();
+      el.setSelectionRange(10, 10);
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await expect(box).toHaveValue(`read ${text} `);
+    await page.locator("#pastes .pastec").click();
+    const sent = page.waitForRequest((r) => r.method() === "POST" && /\/messages$/.test(r.url()));
+    await box.press("End");
+    await page.keyboard.press("Enter");
+    expect((await sent).postDataJSON().text).toBe(`read ${text}`);
+  });
+
   test("UC-nier-13: pasting an image attaches it to the topic and mentions it in the message", async ({ page }) => {
     await start(page);
     await openTopic(page, "camera");

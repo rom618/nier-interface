@@ -254,6 +254,22 @@ test.describe("ask forms", () => {
     await page.locator("#prompt").screenshot({ path: "test-results/prompt-long.png" });
   });
 
+  test("UC-ask-6: a long answer wraps onto more lines and the arrows move inside it", async ({ page }) => {
+    await start(page);
+    await addPermission(page, FORM);
+    await page.locator("#prompt .opt", { hasText: "Other" }).click();
+    const input = page.getByRole("textbox", { name: "Your answer" });
+    const h1 = (await input.boundingBox())?.height ?? 0;
+    await input.fill("word ".repeat(80).trim());
+    await expect.poll(async () => (await input.boundingBox())?.height ?? 0).toBeGreaterThan(h1 * 2);
+    await input.press("End");
+    await input.press("ArrowUp");
+    await expect(input).toBeFocused();
+    await input.press("Shift+Enter");
+    await expect(input).toBeFocused();
+    expect(await input.inputValue()).toContain("\n");
+  });
+
   test("UC-ask-2: Other puts the answer box right under the options, as wide as they are", async ({ page }) => {
     await start(page);
     await addPermission(page, FORM);

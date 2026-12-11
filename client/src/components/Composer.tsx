@@ -3,6 +3,7 @@ import { listFiles } from "../api/client";
 import type { Held } from "../api/types";
 import { type ImageLabels, clipboardImages, expandLabels, insertAt, mentionWithLabels } from "../logic/attach";
 import { fitHeight } from "../logic/autosize";
+import { type Pastes, addPaste, collapses, expandPastes, hidePaste, labelAt, pasteLabel, pasteStates, showPaste } from "../logic/paste";
 import { drafts, recallList } from "../logic/drafts";
 import { replaceEmoji } from "../logic/emoji";
 import { ctrlCAction, isUltrathink, nextOccurrence, slashToken } from "../logic/keys";
@@ -20,6 +21,23 @@ import { Prompt, usePrompt } from "./Prompt";
 import { type UndoStack, newStack, record, redo, undo } from "../logic/undo";
 
 const LABELS_KEY = "nier-image-labels";
+const PASTES_KEY = "nier-pasted-texts";
+function loadPastes(id: number | null): Pastes {
+  try {
+    return (JSON.parse(localStorage.getItem(PASTES_KEY) ?? "{}") as Record<string, Pastes>)[String(id)] ?? {};
+  } catch {
+    return {};
+  }
+}
+function savePastes(id: number | null, pastes: Pastes) {
+  try {
+    const all = JSON.parse(localStorage.getItem(PASTES_KEY) ?? "{}") as Record<string, Pastes>;
+    all[String(id)] = pastes;
+    localStorage.setItem(PASTES_KEY, JSON.stringify(all));
+  } catch {
+    return;
+  }
+}
 function loadLabels(id: number | null): ImageLabels {
   try {
     return (JSON.parse(localStorage.getItem(LABELS_KEY) ?? "{}") as Record<string, ImageLabels>)[String(id)] ?? {};
@@ -220,7 +238,7 @@ export function Composer() {
   };
 
   const submit = (text: string, now = false) => {
-    const t = expandLabels(text.trim(), loadLabels(threadId));
+    const t = expandPastes(expandLabels(text.trim(), loadLabels(threadId)), loadPastes(threadId));
     if (!t) return;
     setAc(null);
     if (!sendComposer(t, shell, now)) return;
@@ -482,6 +500,7 @@ export function Composer() {
             ))}
           </div>
         )}
+        {!shell && <PastedChips value={value} pastes={loadPastes(threadId)} onChange={(v) => setValue(v, true)} />}
         <div className={`cbox${shell ? " shell" : ""}`} id="cbox">
           {shell && (
             <span className="shmark" aria-hidden="true">
@@ -525,6 +544,13 @@ export function Composer() {
               updateAc(v, e.target.selectionStart);
             }}
             onKeyDown={onKeyDown}
+            onClick={(e) => {
+              const box = e.currentTarget;
+              if (box.selectionStart !== box.selectionEnd) return;
+              const pastes = loadPastes(threadId);
+              const label = labelAt(box.value, box.selectionStart, pastes);
+              if (label) setValue(showPaste(box.value, label, pastes), true);
+            }}
             onPaste={(e) => {
               const files = Array.from(e.clipboardData.files);
               if (files.length) {
@@ -532,7 +558,21 @@ export function Composer() {
                 void attach(files);
                 return;
               }
-              if (e.clipboardData.types.includes("text/plain")) return;
+              if (e.clipboardData.types.includes("text/plain")) {
+                const text = e.clipboardData.getData("text/plain");
+                if (shell || !collapses(text)) return;
+                e.preventDefault();
+                const box = e.currentTarget;
+                const pastes = loadPastes(threadId);
+                const label = pasteLabel(text, box.value, pastes);
+                savePastes(threadId, addPaste(pastes, label, text));
+                const start = box.selectionStart;
+                const rest = box.value.slice(0, start) + box.value.slice(box.selectionEnd);
+                const next = insertAt(rest, start, label);
+                setValue(next.value, true);
+                setTimeout(() => ta.current?.setSelectionRange(next.caret, next.caret), 0);
+                return;
+              }
               e.preventDefault();
               navigator.clipboard
                 .read()
@@ -554,6 +594,27 @@ export function Composer() {
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function PastedChips({ value, pastes, onChange }: { value: string; pastes: Pastes; onChange: (v: string) => void }) {
+  const list = pasteStates(value, pastes);
+  if (!list.length) return null;
+  return (
+    <div className="pastes" id="pastes">
+      {list.map((p) => (
+        <button
+          key={p.label}
+          type="button"
+          className={`pastec${p.shown ? " on" : ""}`}
+          title={p.shown ? "Fold it back into its label" : "Show the text in the box"}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => onChange(p.shown ? hidePaste(value, p.label, pastes) : showPaste(value, p.label, pastes))}
+        >
+          {p.label.replace(/^\[|\]$/g, "")} {"\u00b7"} {p.shown ? "Hide" : "Show"}
+        </button>
+      ))}
     </div>
   );
 }

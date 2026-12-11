@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import type { Item } from "../api/types";
 import { diffOf } from "../logic/diff";
 import { ageStr, minutesSince } from "../logic/format";
@@ -37,6 +37,7 @@ import { getState, set, useStore } from "../store/store";
 import { Btn, useNow } from "./Primitives";
 import { DiffView } from "./DiffView";
 import { IconAttach } from "./Icon";
+import { fitHeight } from "../logic/autosize";
 import { clipboardImages, insertAt, mentionText } from "../logic/attach";
 import { ScriptText } from "./ScriptText";
 
@@ -77,7 +78,7 @@ export function Prompt() {
   const now = useNow(30000);
   const viewScript = useStore((s) => s.viewScriptId);
   const itemNote = useStore((s) => s.itemNote);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   const n = items.length;
@@ -304,8 +305,8 @@ export function Prompt() {
   );
 }
 
-function FormField({ item, value, className, label, placeholder, inputRef }: { item: Item; value: string; className: string; label: string; placeholder: string; inputRef?: RefObject<HTMLInputElement | null> }) {
-  const own = useRef<HTMLInputElement>(null);
+function FormField({ item, value, className, label, placeholder, inputRef }: { item: Item; value: string; className: string; label: string; placeholder: string; inputRef?: RefObject<HTMLTextAreaElement | null> }) {
+  const own = useRef<HTMLTextAreaElement>(null);
   const box = inputRef ?? own;
   const fileIn = useRef<HTMLInputElement>(null);
   const attach = async (files: File[]) => {
@@ -322,10 +323,14 @@ function FormField({ item, value, className, label, placeholder, inputRef }: { i
       box.current?.setSelectionRange(next.caret, next.caret);
     }, 0);
   };
+  useLayoutEffect(() => {
+    if (box.current) fitHeight(box.current, value, 200);
+  }, [value, box]);
   return (
     <div className="pfrow">
-      <input
+      <textarea
         ref={box}
+        rows={1}
         className={className}
         placeholder={placeholder}
         aria-label={label}
