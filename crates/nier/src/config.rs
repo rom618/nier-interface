@@ -65,6 +65,8 @@ pub struct Config {
     pub mirror_host_label: Option<String>,
     pub permission_judge: PermissionJudge,
     pub laposte: Option<LaposteConfig>,
+    pub update_url: Option<String>,
+    pub update_dir: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -345,6 +347,8 @@ impl Config {
             mirror_host_label: env_opt("NIER_MIRROR_HOST_LABEL"),
             permission_judge: parse_permission_judge(std::env::var("NIER_PERMISSION_JUDGE").ok().as_deref(), std::env::var("KEEPERS_GARDE_FOU_QUESTIONS").ok().as_deref()).unwrap_or_else(|e| panic!("NIER_PERMISSION_JUDGE: {e}")),
             laposte: parse_laposte(std::env::var("NIER_LAPOSTE").ok().as_deref(), std::env::var("LAPOSTE_BIN").ok().as_deref(), &home).unwrap_or_else(|e| panic!("NIER_LAPOSTE: {e}")),
+            update_url: env_opt("NIER_UPDATE_URL").map(|v| v.trim_end_matches('/').to_string()),
+            update_dir: env_path("NIER_UPDATE_DIR", || home.join(".local/lib/nier")),
             web_dir: resolve_web_dir(std::env::var_os("NIER_WEB_DIR").map(PathBuf::from), std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).as_deref(), &PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))),
             mirror: std::env::args().nth(1).as_deref() == Some("serve") && std::env::args().any(|a| a == "--mirror"),
             sort_weekly: std::env::var("NIER_SORT_WEEKLY").is_ok_and(|v| v == "1"),
@@ -390,6 +394,8 @@ impl Config {
         c.extra_http_addr = None;
         c.mirror = false;
         c.web_dir = None;
+        c.update_url = None;
+        c.update_dir = dir.join("update");
         c.mirror_config_path = dir.join("mirror.json");
         c.mirror_state_path = dir.join("mirror-state");
         c.mirror_tmp_dir = dir.join("mirror-tmp");

@@ -55,6 +55,7 @@ pub mod topic_files;
 pub mod large_files;
 pub mod culled_cleanup;
 pub mod upkeep;
+pub mod update;
 pub mod usage;
 pub mod todo_import;
 pub mod transcripts;

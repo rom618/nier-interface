@@ -20,6 +20,7 @@ async fn main() -> anyhow::Result<()> {
         "migrate" => migrate().await,
         "open" | "topics" => open_cmd(&command).await,
         "mirror" => mirror_cmd().await,
+        "update" => update_cmd().await,
         "export" => export_cmd().await,
         "import" => import_cmd().await,
         "laposte-relay" => laposte_relay().await,
@@ -34,7 +35,7 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-const USAGE: &str = "usage: nier serve | mcp | hook permission | agent-key | open | topics | migrate | mirror push | export | import
+const USAGE: &str = "usage: nier serve | mcp | hook permission | agent-key | open | topics | migrate | mirror push | export | import | update check | update apply
   nier export --topic <id> [--topic <id>...] --out <bundle.tar> [--with-scratch] [--force]
       writes the topics, threads, events, items, transcripts, folders and Claude Code transcript files into one tar
   nier import <bundle.tar> [--dry-run]
@@ -268,6 +269,19 @@ async fn open_cmd(command: &str) -> anyhow::Result<()> {
         }
     };
     std::process::exit(nier::cli::open::run(&Config::from_env(), cmd).await?);
+}
+
+async fn update_cmd() -> anyhow::Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let cmd = match nier::cli::update::parse(&args) {
+        Ok(c) => c,
+        Err(usage) => {
+            eprintln!("{usage}");
+            std::process::exit(2);
+        }
+    };
+    std::process::exit(nier::cli::update::run(&Config::from_env(), cmd).await);
 }
 
 async fn mirror_cmd() -> anyhow::Result<()> {

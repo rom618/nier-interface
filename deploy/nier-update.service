@@ -1,0 +1,9 @@
+[Unit]
+Description=Nier self-update from the latest release
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/nier update apply
+EnvironmentFile=-%h/.config/nier/nier.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+Environment=NIER_HTTP=127.0.0.1:7340
