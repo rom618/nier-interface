@@ -492,7 +492,7 @@ async fn ctrl_b_needs_a_foreground_bash() {
     env.engine.push("nier-1", bash("b1", false));
     env.wait_events(t, 4).await;
     let confirm = async {
-        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        env.wait_pressed("nier-1", 1).await;
         env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "b1".into(), content: "Command was manually backgrounded by user with ID: abc".into(), is_error: false });
     };
     let ((s, v), _) = tokio::join!(env.call("POST", &path, None), confirm);

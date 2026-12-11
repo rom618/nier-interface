@@ -101,6 +101,17 @@ impl Env {
         panic!("{name} never got {n} pastes: {:?}", self.engine.sent(name));
     }
 
+    pub async fn wait_pressed(&self, name: &str, n: usize) -> Vec<nier::engine::Key> {
+        for _ in 0..400 {
+            let pressed = self.engine.pressed(name);
+            if pressed.len() >= n {
+                return pressed;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("{name} never got {n} key presses: {:?}", self.engine.pressed(name));
+    }
+
     pub async fn settle(&self, thread: i64) {
         for _ in 0..400 {
             let queued = self.events(thread).await.iter().any(|e| e["kind"] == "user_text" && e["body"]["delivery"] == "queued");
