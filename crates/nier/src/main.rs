@@ -72,7 +72,7 @@ async fn build_state() -> anyhow::Result<AppState> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let config = Arc::new(Config::from_env());
     let pool = db::connect(&config.db_path).await?;
-    let worker_exe = nier::services::stable_exe::for_workers(&std::env::current_exe()?, &config.client_token_path.parent().unwrap_or(std::path::Path::new(".")).join("bin"));
+    let worker_exe = nier::services::stable_exe::for_workers(&std::env::current_exe()?, &config.scratch_dir.parent().unwrap_or(std::path::Path::new(".")).join("bin"));
     let mut adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), worker_exe.clone(), config.socket_path.clone());
     let secrets = [config.client_token_path.clone(), nier::cli::agent_key::default_key_file(), config.gate_secret_file.clone()];
     adapter.deny_rules = nier::engine::claude_code::adapter::secret_deny_rules(&secrets, std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref());
