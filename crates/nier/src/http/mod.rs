@@ -11,6 +11,7 @@ pub mod topic_files;
 pub mod history;
 pub mod topic_ops;
 pub mod topics;
+pub mod update;
 pub mod upkeep;
 pub mod dev;
 pub mod items;

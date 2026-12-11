@@ -1,0 +1,31 @@
+# Release update
+
+A machine that does not build Nier itself downloads the build GitHub made on the last push to
+`main` and switches to it from its own Settings. The machine opts in by setting `NIER_UPDATE_URL`;
+a machine that builds from source never sets it and sees no update row.
+
+## Stories
+
+- As the user, I want an Update button in Settings, so that this machine gets the newest build
+  without a shell and without a compiler.
+- As the user, I want a failed update to put the old build back, so that a bad release never
+  leaves Nier down.
+- As the user, I want a download whose checksum differs to change nothing, so that a broken or
+  tampered file is never run.
+
+## Use cases
+
+- UC-update-1 Apply: actor the user or `nier update apply`; the tarball is downloaded, its
+  sha256 checked, unpacked to `releases/<build>`, `current` switched to it, `nier-client`
+  installed, the service restarted, `/api/health` reports `ok` and the new build; the three newest
+  releases stay, older ones are deleted; the state file ends `done`.
+- UC-update-2 Bad checksum: the download does not match `latest.json`; nothing is unpacked,
+  `current` is untouched, the service is not restarted, the state file ends `failed` with the reason.
+- UC-update-3 Health never reaches the new build within the wait: `current` is switched back, the
+  service is restarted again, the state file ends `rolled_back`, exit code 1.
+- UC-update-4 Same build: `latest.json` names the running build; nothing is downloaded or changed.
+- UC-update-5 Not enabled: `NIER_UPDATE_URL` is unset; `GET /api/update` says `enabled: false`,
+  `POST /api/update` answers 404, Settings shows no update row.
+- UC-update-6 Button: Settings shows the version, and an "Update to <build>" button when a newer
+  build exists; a click posts, the button reads "Updating..." while the state is `running`; a
+  `failed` or `rolled_back` state shows its error line.

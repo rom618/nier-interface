@@ -2978,6 +2978,31 @@ paths:
                 items:
                   $ref: '#/components/schemas/EventView'
         '404': {}
+  /api/update:
+    get:
+      tags:
+      - http::update
+      operationId: get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusView'
+    post:
+      tags:
+      - http::update
+      operationId: start
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartedOut'
+        '404':
+          description: this machine does not update itself
+        '409':
+          description: an update is already running
   /api/upkeep/culled:
     post:
       tags:
@@ -4902,6 +4927,13 @@ components:
           type: string
         you:
           type: boolean
+    Phase:
+      type: string
+      enum:
+      - running
+      - done
+      - failed
+      - rolled_back
     PinIn:
       type: object
       required:
@@ -5703,6 +5735,13 @@ components:
         topic_id:
           type: integer
           format: int64
+    StartedOut:
+      type: object
+      required:
+      - started
+      properties:
+        started:
+          type: boolean
     StatsAccount:
       type: object
       required:
@@ -6517,6 +6556,27 @@ components:
           - 'null'
           description: topic id or name to move the item to.
       additionalProperties: false
+    UpdateState:
+      type: object
+      required:
+      - state
+      - build
+      - step
+      - at
+      properties:
+        at:
+          type: integer
+          format: int64
+        build:
+          type: string
+        error:
+          type:
+          - string
+          - 'null'
+        state:
+          $ref: '#/components/schemas/Phase'
+        step:
+          type: string
     UsageAccount:
       type: object
       required:

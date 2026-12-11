@@ -20,6 +20,7 @@ async fn main() -> anyhow::Result<()> {
         "migrate" => migrate().await,
         "open" | "topics" => open_cmd(&command).await,
         "mirror" => mirror_cmd().await,
+        "update" => update_cmd().await,
         "export" => export_cmd().await,
         "import" => import_cmd().await,
         "laposte-relay" => laposte_relay().await,
@@ -34,7 +35,7 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-const USAGE: &str = "usage: nier serve | mcp | hook permission | agent-key | open | topics | migrate | mirror push | export | import
+const USAGE: &str = "usage: nier serve | mcp | hook permission | agent-key | open | topics | migrate | mirror push | export | import | update check | update apply
   nier export --topic <id> [--topic <id>...] --out <bundle.tar> [--with-scratch] [--force]
       writes the topics, threads, events, items, transcripts, folders and Claude Code transcript files into one tar
   nier import <bundle.tar> [--dry-run]
@@ -72,7 +73,8 @@ async fn build_state() -> anyhow::Result<AppState> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let config = Arc::new(Config::from_env());
     let pool = db::connect(&config.db_path).await?;
-    let mut adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), std::env::current_exe()?, config.socket_path.clone());
+    let worker_exe = nier::services::stable_exe::for_workers(&std::env::current_exe()?, &config.scratch_dir.parent().unwrap_or(std::path::Path::new(".")).join("bin"));
+    let mut adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), worker_exe.clone(), config.socket_path.clone());
     let secrets = [config.client_token_path.clone(), nier::cli::agent_key::default_key_file(), config.gate_secret_file.clone()];
     adapter.deny_rules = nier::engine::claude_code::adapter::secret_deny_rules(&secrets, std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref());
     adapter.disabled_plugins = config.worker_disabled_plugins.clone();
@@ -88,12 +90,12 @@ async fn build_state() -> anyhow::Result<AppState> {
     let mut pi_cfg = PiConfig::new(
         std::env::var("NIER_PI_BIN").unwrap_or_else(|_| home.join(".pi/agent/bin/pi").to_string_lossy().into_owned()),
         config.pi_sessions_dir.clone(),
-        std::env::current_exe()?,
+        worker_exe.clone(),
         config.socket_path.clone(),
     );
     pi_cfg.extra_env = laposte_env.clone();
     let pi = Arc::new(PiEngine::new(Arc::new(RealTmux), pi_cfg));
-    let mut codex_cfg = CodexConfig::new(config.codex_bin.clone(), config.workers_dir.clone(), std::env::current_exe()?, config.socket_path.clone());
+    let mut codex_cfg = CodexConfig::new(config.codex_bin.clone(), config.workers_dir.clone(), worker_exe, config.socket_path.clone());
     codex_cfg.extra_env = laposte_env;
     let codex = Arc::new(CodexEngine::new(Arc::new(RealTmux), codex_cfg));
     let engine = Arc::new(MultiEngine::new(claude, pi, codex));
@@ -273,6 +275,19 @@ async fn open_cmd(command: &str) -> anyhow::Result<()> {
         }
     };
     std::process::exit(nier::cli::open::run(&Config::from_env(), cmd).await?);
+}
+
+async fn update_cmd() -> anyhow::Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let cmd = match nier::cli::update::parse(&args) {
+        Ok(c) => c,
+        Err(usage) => {
+            eprintln!("{usage}");
+            std::process::exit(2);
+        }
+    };
+    std::process::exit(nier::cli::update::run(&Config::from_env(), cmd).await);
 }
 
 async fn mirror_cmd() -> anyhow::Result<()> {

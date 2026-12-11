@@ -6,3 +6,4 @@ pub mod mirror;
 pub mod migrate;
 pub mod open;
 pub mod uclient;
+pub mod update;
