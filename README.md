@@ -34,6 +34,8 @@ Machine-specific settings (no default; the feature is off when unset; put them i
 | `NIER_USAGE` | where the usage meter, Stats, `/cost` and the warming guard read usage: `aether` or `ccflare` (`NIER_AETHER_URL`, `NIER_CCFLARE_URL` and their keys, below) | no usage at all: `/api/usage` and `/api/stats` answer `{"model":"none"}`, nothing is warmed |
 | `NIER_HTTP_EXTRA` | second listener for the mirror host's proxy (`host:port`) | no second listener |
 | `NIER_MIRROR_HOST_LABEL` | the name of this computer in the mirror banner ("Copy from 09:05, <label> is offline"), sent by `GET /api/me` | "the main computer" |
+| `NIER_UPDATE_URL` | base URL of the release assets (`https://github.com/<owner>/<repo>/releases/download/latest`); turns on `nier update` and the Settings update row | the machine does not self-update: `nier update` stops, `GET /api/update` says `enabled: false`, Settings shows no row |
+| `NIER_UPDATE_DIR` | where releases are unpacked (`~/.local/lib/nier`) | `~/.local/lib/nier` |
 | `NIER_LEGACY_ISSUES` | the old issue folders `nier migrate` moves; the transcript scan also files sessions started right in it under General | `nier migrate` (and `migrate docs`) stops with "NIER_LEGACY_ISSUES is not set" |
 | `NIER_DOCS_OTHER_HOSTS` | comma list of other machine names (`work` also catches "work:", "(work)"...) whose lines `nier migrate docs` leaves as `MANUAL` | no line is held back for naming a machine; `machines/<other>.md` pages still are |
 | `NIER_MIRROR_SERVER`, `NIER_MIRROR_URL`, `NIER_MIRROR_STACK` | `bin/deploy-mirror` (ssh host, public URL, compose file on the host) | the script stops |
@@ -72,6 +74,18 @@ Machine-specific settings (no default; the feature is off when unset; put them i
 - Status `GET /api/laposte` (`off`, `connecting`, `live`, `popup`, `down`, `incompatible`); Chat shows a line for `popup`, `down` and `incompatible`. A protocol other than 1, or an answer Nier cannot read, ends the integration until restart and La Poste's popup sorts again.
 - When Nier stops, La Poste closes the topics' addresses a few seconds later (their relay process is gone); a message sent to one meanwhile is kept in La Poste's box, never opened in a terminal (no folder), and stays there when Nier reopens the same addresses at its next start (`laposte deliver <n°> --conv <id>` hands it over).
 - Without La Poste's change U1 (`feat/laposte-hote-nier`) La Poste keeps launching its popup about 3 times a minute while Nier holds the role; each exits before drawing ("une popup est déjà ouverte") and `laposte doctor` reports "Popup : plantages répétés". With U1 it does not, and it takes the role back if Nier shows no `popup.shown` for a message within 60 s.
+
+### Releases and self-update
+
+`.github/workflows/release.yml` builds Nier on every push to `main` (and by hand) on `ubuntu-24.04`, so the binary runs on any distribution with glibc 2.39 or newer, and publishes the rolling prerelease `latest` with three assets: `nier-linux-x86_64.tar.gz` (`nier`, `nier-client`, `web/`, `deploy/`, `BUILD`), its `.sha256`, and `latest.json` (`{build, commit, subject, sha256}`). The build id is the first 12 characters of the commit. There is no test job.
+
+A machine that does not build Nier itself keeps this layout under `NIER_UPDATE_DIR` (default `~/.local/lib/nier`): `releases/<build>/` (an unpacked tarball), `current` (a link to the active release), `nier-client` (copied from the release, renamed into place). `~/.local/bin/nier` is a link to `~/.local/lib/nier/current/nier`; `nier serve` then serves `web/` from the folder next to the real binary (order: `NIER_WEB_DIR`, `web/` next to the binary, the compiled `client/dist`).
+
+- `nier update check` prints `{current, latest, available}` from `<NIER_UPDATE_URL>/latest.json`.
+- `nier update apply` downloads the tarball, verifies its sha256, unpacks it to `releases/<build>`, switches `current`, installs `nier-client`, runs `systemctl --user restart nier` and polls `/api/health` for up to 60 s until it reports the new build; on failure it switches `current` back, restarts again and exits 1. The three newest releases are kept. Progress and the final state (`running`, `done`, `failed`, `rolled_back`) go to `<NIER_UPDATE_DIR>/update-state.json`. The same build is a no-op.
+- `deploy/nier-update.service` is a oneshot running `nier update apply` outside `nier.service`, so the restart does not stop it. Settings, About runs it through `POST /api/update` (`systemctl --user start --no-block nier-update.service`); `GET /api/update` is `{enabled, current, latest?, available, state?}`, the latest build cached for 10 minutes; a `running` state older than 15 minutes counts as stopped.
+- Switching a machine from a source checkout to releases: download the three assets from the release page into a temp folder, check the sha256, unpack the tarball into `~/.local/lib/nier/releases/<build>`, link `~/.local/lib/nier/current` to it, point `~/.local/bin/nier` at `~/.local/lib/nier/current/nier`, copy `nier-client` to `~/.local/lib/nier/nier-client` (the `~/.local/bin/nier-client` launcher link points there, as `bin/install-client` sets it), put `NIER_UPDATE_URL=...` in `~/.config/nier/nier.env`, `systemctl --user link` the `deploy/nier-update.service` of the release, then `systemctl --user restart nier` and check `/api/health`. A machine that builds from source never sets `NIER_UPDATE_URL`.
+- Use cases: `docs/use-cases/update.md`.
 
 ## Architecture
 
