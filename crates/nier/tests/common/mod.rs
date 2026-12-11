@@ -179,4 +179,20 @@ impl Env {
         }
         panic!("the echo of {text:?} in thread {thread} was never claimed: {:?}", self.events(thread).await);
     }
+
+    pub async fn drain(&self, name: &str, thread: i64) {
+        let mark = format!("drained {}", self.events(thread).await.len());
+        self.engine.push(name, nier::engine::EngineEventKind::AssistantText { text: mark.clone(), message_id: None, stop_reason: None });
+        wait_for(&format!("{name} handling {mark:?}"), async || self.events(thread).await.iter().any(|e| e["body"]["text"] == mark.as_str())).await;
+    }
+}
+
+pub async fn wait_for(what: &str, mut ready: impl AsyncFnMut() -> bool) {
+    for _ in 0..400 {
+        if ready().await {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("{what} never happened");
 }

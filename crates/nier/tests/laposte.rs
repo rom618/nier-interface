@@ -260,6 +260,18 @@ impl Daemon {
         }
         panic!("La Poste never got {n} {method}: {:?}", self.calls(method));
     }
+
+    async fn full_pass(&self) {
+        let polled = self.calls("popup.queue").len();
+        self.changed();
+        self.wait_call("popup.queue", polled + 2).await;
+    }
+
+    async fn drained(&self, conv: &str) {
+        let answered = self.calls("driver.haiku_result").len();
+        self.notify_conv(conv, "driver.haiku", json!({"req": format!("drain-{answered}")}));
+        self.wait_call("driver.haiku_result", answered + 1).await;
+    }
 }
 
 struct Lp {
@@ -402,6 +414,16 @@ fn acks(d: &Daemon, mid: &str) -> Vec<String> {
     d.calls("driver.ack").into_iter().filter(|c| c.params["mid"] == mid).map(|c| c.params["stage"].as_str().unwrap().to_string()).collect()
 }
 
+async fn wait_acks(d: &Daemon, mid: &str, want: &[&str]) {
+    for _ in 0..400 {
+        if acks(d, mid) == want {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("La Poste never got the acks {want:?} for {mid}: {:?}", acks(d, mid));
+}
+
 #[tokio::test]
 async fn a_new_message_is_a_chat_card_and_only_the_click_hands_it_to_the_topic_worker() {
     let lp = lp_env(|_| {}).await;
@@ -409,7 +431,7 @@ async fn a_new_message_is_a_chat_card_and_only_the_click_hands_it_to_the_topic_w
     lp.env.call("PATCH", &format!("/api/topics/{billing}"), Some(json!({"goal": "invoice export of the billing service"}))).await;
     lp.live().await;
     lp.daemon.arrive("m1", "Mathieu", "the invoice export of the billing service fails for march", None);
-    let card = lp.item_where(|i| i["laposte"]["mid"] == "m1").await;
+    let card = lp.card("m1").await;
     let (chat, _) = nier::services::topics::chat(&lp.env.state).await.unwrap();
     assert_eq!(card["topic_id"], chat.id);
     assert_eq!((card["kind"].as_str(), card["blocking"].as_bool(), card["lane"].as_str()), (Some("later"), Some(true), None), "a card to sort needs the person now: {card}");
@@ -460,7 +482,7 @@ async fn a_new_message_is_a_chat_card_and_only_the_click_hands_it_to_the_topic_w
     }
     assert_eq!(acks(&lp.daemon, "m1"), ["delivered", "processed"]);
     lp.daemon.deliver(&conv, "m1", &delivery("m1", "Mathieu", "body of m1"));
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    wait_acks(&lp.daemon, "m1", &["delivered", "processed", "delivered", "processed"]).await;
     assert_eq!(lp.worker_texts().iter().filter(|t| t.contains("body of m1")).count(), 1, "a re-sent delivery is not passed twice");
 }
 
@@ -491,7 +513,7 @@ async fn a_message_delivered_to_a_topic_waits_as_a_soon_item_until_the_person_cl
     assert_eq!(ops_needs().await, (Some(true), Some(1)), "the topic needs the person while the card waits");
     assert_eq!(item["laposte"]["body"], "backup is fine");
     assert_eq!(item["text"], "La Poste · message de Mathieu (laptop de Mathieu) · signature vérifiée");
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    lp.daemon.drained(&conv).await;
     assert_eq!(acks(&lp.daemon, "r1"), ["delivered"]);
     assert!(lp.worker_texts().is_empty(), "nothing reaches the worker before the click");
     let agent_view = nier::services::agent::item_list(&lp.env.state, None, None, None, None).await.unwrap();
@@ -536,9 +558,7 @@ async fn later_new_topic_other_topic_and_reply_from_a_card() {
     assert_eq!(v["laposte"]["replies"], json!(["yes"]));
     let reply = lp.daemon.calls("reply");
     assert_eq!((reply[0].role.as_deref(), reply[0].params["ref"].as_str()), (Some("cli"), Some("LP-d")));
-    let polled = lp.daemon.calls("popup.queue").len();
-    lp.daemon.changed();
-    lp.daemon.wait_call("popup.queue", polled + 2).await;
+    lp.daemon.full_pass().await;
     assert!(lp.items().await.iter().all(|i| !(i["laposte"]["mid"] == "d" && i["state"] == "open")), "a replied message gets no second card");
     let (s, v) = lp.answer(&card, json!({"choice": "later"})).await;
     assert_eq!(s, 200, "{v}");
@@ -601,7 +621,7 @@ async fn haiku_suggests_a_topic_and_thread_once_per_message_and_send_there_deliv
     lp.env.engine.set_silent(true);
     lp.live().await;
     lp.daemon.arrive("s1", "Mathieu", "the invoice export of vertige fails", None);
-    let card = lp.item_where(|i| i["laposte"]["mid"] == "s1").await;
+    let card = lp.card("s1").await;
     assert!(card["laposte"]["advice"].is_null(), "the card does not wait for Haiku: {card}");
     let worker = lp.advice_worker(1).await;
     let spec = lp.env.engine.spec(&worker).unwrap();
@@ -622,10 +642,11 @@ async fn haiku_suggests_a_topic_and_thread_once_per_message_and_send_there_deliv
 
     let (s, v) = lp.answer(&card, json!({"choice": "later"})).await;
     assert_eq!(s, 200, "{v}");
+    let shown = lp.daemon.calls("popup.shown").len();
     lp.daemon.arrive("s1", "Mathieu", "the invoice export of vertige fails", None);
-    let again = lp.item_where(|i| i["laposte"]["mid"] == "s1" && i["state"] == "open").await;
+    let again = lp.card("s1").await;
     assert_eq!(again["laposte"]["advice"]["thread_id"], invoices, "the kept suggestion is on the new card at once");
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    lp.daemon.wait_call("popup.shown", shown + 1).await;
     assert_eq!(lp.advice_workers().len(), 1, "one Haiku call per message");
 
     let (s, v) = lp.answer(&again, json!({"choice": "send", "topic_id": vertige, "thread_id": invoices})).await;
@@ -649,7 +670,7 @@ async fn an_unusable_haiku_answer_leaves_the_card_as_it_was_and_is_not_asked_aga
     lp.env.engine.set_silent(true);
     lp.live().await;
     lp.daemon.arrive("u1", "Yohan", "is ops on fire?", None);
-    let card = lp.item_where(|i| i["laposte"]["mid"] == "u1").await;
+    let card = lp.card("u1").await;
     lp.haiku_says(&lp.advice_worker(1).await, &json!({"topic_id": 999, "thread_id": null, "new_topic_name": null, "reason": "made up"}).to_string());
     assert_eq!(lp.stored_advice("u1").await.as_deref(), Some("null"));
     let card = lp.item_where(|i| i["id"] == card["id"]).await;
@@ -658,7 +679,7 @@ async fn an_unusable_haiku_answer_leaves_the_card_as_it_was_and_is_not_asked_aga
     let (s, v) = lp.answer(&card, json!({"choice": "later"})).await;
     assert_eq!(s, 200, "{v}");
     lp.daemon.arrive("u1", "Yohan", "is ops on fire?", None);
-    let again = lp.item_where(|i| i["laposte"]["mid"] == "u1" && i["state"] == "open").await;
+    let again = lp.card("u1").await;
     let (s, v) = lp.answer(&again, json!({"choice": "send", "topic_id": ops})).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(lp.advice_workers().len(), 1, "a failed call is not repeated");
@@ -675,7 +696,8 @@ async fn a_reply_routed_to_a_topic_makes_no_chat_card_and_asks_no_model() {
     lp.daemon.deliver(&conv, "r1", &delivery("r1", "Mathieu", "backup is fine"));
     let item = lp.item_where(|i| i["laposte"]["mid"] == "r1").await;
     assert_eq!((item["topic_id"].as_i64(), item["laposte"]["stage"].as_str()), (Some(ops), Some("topic")));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    lp.daemon.drained(&conv).await;
+    lp.daemon.full_pass().await;
     let (chat, _) = nier::services::topics::chat(&lp.env.state).await.unwrap();
     assert!(lp.items().await.iter().all(|i| i["topic_id"] != chat.id), "no Chat card for a reply");
     assert!(lp.advice_workers().is_empty(), "no model call for a reply");
@@ -707,7 +729,8 @@ async fn an_answer_to_what_a_topic_agent_sent_from_its_shell_goes_back_to_that_t
     assert_eq!((item["topic_id"].as_i64(), item["laposte"]["stage"].as_str(), item["lane"].as_str()), (Some(ops), Some("topic"), Some("soon")), "{item}");
     let decide = lp.daemon.calls("popup.decide");
     assert_eq!(decide[0].params, json!({"mid": "r9", "action": "deliver", "conv": format!("c{thread}"), "follow_hours": 168, "tell_conv": false}));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    lp.daemon.drained(&format!("c{thread}")).await;
+    lp.daemon.full_pass().await;
     let (chat, _) = nier::services::topics::chat(&lp.env.state).await.unwrap();
     assert!(lp.items().await.iter().all(|i| i["topic_id"] != chat.id), "no Chat card for the answer");
     assert!(lp.advice_workers().is_empty(), "no model call for the answer");
@@ -748,9 +771,7 @@ async fn every_topic_but_chat_and_archived_ones_holds_its_address_from_the_start
     let old = lp.topic("old").await;
     assert_eq!(lp.env.call("POST", &format!("/api/topics/{old}/archive"), None).await.0, 200);
     lp.live().await;
-    lp.daemon.wait_call("driver.register", 2).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let reg = lp.daemon.calls("driver.register");
+    let reg = lp.daemon.wait_call("driver.register", 2).await;
     assert_eq!(titles(&reg), ["Nier · billing", "Nier · ops"], "registered at start, before anything was sent; not Chat, not the archived topic");
     let thread = nier::db::topics::threads_of_topic(&lp.env.state.pool, ops).await.unwrap()[0].id;
     let row = nier::db::laposte::conv_of_topic(&lp.env.state.pool, ops).await.unwrap().unwrap();
@@ -765,12 +786,7 @@ async fn every_topic_but_chat_and_archived_ones_holds_its_address_from_the_start
 
     let conv = format!("c{thread}");
     assert_eq!(lp.env.call("POST", &format!("/api/topics/{ops}/archive"), None).await.0, 200);
-    for _ in 0..400 {
-        if !bound(&lp.daemon, &conv) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    common::wait_for("ops letting go of its address", async || !bound(&lp.daemon, &conv)).await;
     assert!(!bound(&lp.daemon, &conv), "an archived topic lets go of its address");
     helpers(&lp.env.state, 3).await;
     assert_eq!(lp.env.call("POST", &format!("/api/topics/{ops}/unarchive"), None).await.0, 200);
@@ -825,7 +841,7 @@ async fn off_by_default() {
     assert_eq!(code, 409);
     env.new_thread("ops").await;
     nier::services::laposte::spawn(&env.state);
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(env.call("GET", "/api/laposte", None).await.1["state"], "off");
     assert_eq!(env.state.laposte.helper_count(), 0);
 }
 
@@ -901,7 +917,7 @@ async fn a_delivered_message_needs_no_deliver_conv() {
     let billing = lp.topic("billing-export").await;
     lp.live().await;
     lp.daemon.arrive("d1", "Mathieu", "the invoice export fails", None);
-    let card = lp.item_where(|i| i["laposte"]["mid"] == "d1").await;
+    let card = lp.card("d1").await;
     let (s, done) = lp.answer(&card, json!({"choice": "send", "topic_id": billing})).await;
     assert_eq!(s, 200, "{done}");
     assert_eq!(done["closed"]["line"], "sent to billing-export");
@@ -918,11 +934,11 @@ async fn when_deliver_conv_fails_too_the_card_stays_open_with_the_error() {
     let billing = lp.topic("billing-export").await;
     lp.live().await;
     lp.daemon.arrive("f1", "Mathieu", "the invoice export fails", None);
-    let card = lp.item_where(|i| i["laposte"]["mid"] == "f1").await;
+    let card = lp.card("f1").await;
     let (s, v) = lp.answer(&card, json!({"choice": "send", "topic_id": billing})).await;
     assert_eq!(s, 409, "{v}");
     assert!(v.to_string().contains("aucune conversation ouverte"), "{v}");
-    let again = lp.item_where(|i| i["laposte"]["mid"] == "f1").await;
+    let again = lp.card("f1").await;
     assert_eq!(again["state"], "open", "{again}");
     assert_eq!(lp.daemon.calls("deliver").len(), 1);
     let (s, _) = lp.answer(&again, json!({"choice": "send", "topic_id": billing})).await;
@@ -951,7 +967,7 @@ async fn refusing_sends_the_reason_and_closes_the_card_and_a_failure_keeps_it() 
     let lp = lp_env(|_| {}).await;
     lp.live().await;
     lp.daemon.arrive("f1", "Yohan", "buy me a pony", None);
-    let card = lp.item_where(|i| i["laposte"]["mid"] == "f1").await;
+    let card = lp.card("f1").await;
     let (s, v) = lp.answer(&card, json!({"choice": "refuse", "text": "  not my job "})).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!((v["state"].as_str(), v["closed"]["line"].as_str()), (Some("closed"), Some("refused: not my job")));
@@ -959,7 +975,7 @@ async fn refusing_sends_the_reason_and_closes_the_card_and_a_failure_keeps_it() 
     assert_eq!(d[0].params, json!({"mid": "f1", "action": "refuse", "reason": "not my job"}));
 
     lp.daemon.arrive("f2", "Yohan", "again", None);
-    let card = lp.item_where(|i| i["laposte"]["mid"] == "f2").await;
+    let card = lp.card("f2").await;
     let (s, v) = lp.answer(&card, json!({"choice": "refuse", "text": " "})).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["closed"]["line"], "refused: refusé");
@@ -967,7 +983,7 @@ async fn refusing_sends_the_reason_and_closes_the_card_and_a_failure_keeps_it() 
 
     lp.daemon.s.lock().unwrap().refusal_ends = Some("kept".into());
     lp.daemon.arrive("f3", "Yohan", "third", None);
-    let card = lp.item_where(|i| i["laposte"]["mid"] == "f3").await;
+    let card = lp.card("f3").await;
     let (s, v) = lp.answer(&card, json!({"choice": "refuse", "text": "no"})).await;
     assert_ne!(s, 200, "{v}");
     assert!(v.to_string().contains("did not refuse it: kept"), "{v}");
@@ -980,7 +996,7 @@ async fn later_takes_a_time_and_refuses_a_bad_one() {
     let lp = lp_env(|_| {}).await;
     lp.live().await;
     lp.daemon.arrive("t1", "Yohan", "later please", None);
-    let card = lp.item_where(|i| i["laposte"]["mid"] == "t1").await;
+    let card = lp.card("t1").await;
     let now = nier::db::now_ms() / 1000;
     let (s, v) = lp.answer(&card, json!({"choice": "later", "until": now - 5, "text": "in 4 h"})).await;
     assert_eq!(s, 400, "{v}");

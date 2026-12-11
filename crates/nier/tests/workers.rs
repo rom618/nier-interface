@@ -218,7 +218,7 @@ async fn a_worker_waiting_for_the_user_is_not_stuck() {
     env.wait_events(t, 2).await;
     env.engine.set_silent(true);
     say(&env, t, "work on it").await;
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    env.wait_echoed(t, "work on it").await;
     let pid = nier::services::pending::open(&env.state, t, None, "permission", &serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "ls"}})).await.unwrap();
     let report = workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await;
     assert_eq!(report.stuck, 0);
@@ -244,13 +244,7 @@ async fn startup_rebuild_reattaches_live_worker_and_marks_gone_ones_dead() {
     assert!(fresh.workers.get(t).is_some());
     assert_eq!(env.sink.count_of(BugKind::WorkerDied), 0);
     workers::send_message(&fresh, t, "after restart").await.unwrap();
-    for _ in 0..200 {
-        let (_, page) = env.call("GET", &format!("/api/threads/{t}/events?limit=200"), None).await;
-        if page.as_array().unwrap().len() >= 4 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
+    env.wait_events(t, 4).await;
     assert_eq!(env.engine.names().len(), 2);
     let row_state: String = sqlx::query_scalar("SELECT state FROM workers WHERE id = 2").fetch_one(&env.state.pool).await.unwrap();
     assert_eq!(row_state, "dead");
@@ -281,12 +275,10 @@ async fn unknown_transcript_type_and_unreadable_report_bugs_once_per_kind() {
         env.engine.push("nier-1", EngineEventKind::Unknown { kind: "weird".into() });
     }
     env.engine.push("nier-1", EngineEventKind::Unreadable { message: "boom".into() });
-    for _ in 0..200 {
-        if env.sink.count_of(BugKind::TranscriptUnreadable) == 1 && env.sink.count_of(BugKind::TranscriptUnknownType) >= 1 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
+    common::wait_for("both transcript bugs reported", async || {
+        env.sink.count_of(BugKind::TranscriptUnreadable) == 1 && env.sink.count_of(BugKind::TranscriptUnknownType) >= 1
+    })
+    .await;
     assert!(env.sink.count_of(BugKind::TranscriptUnknownType) >= 1);
     assert_eq!(env.events(t).await.len(), 2);
 }
@@ -371,9 +363,6 @@ async fn a_long_multi_line_message_written_with_a_pasted_content_wrapper_is_clai
     say(&env, t, &long).await;
     let events = env.wait_events(t, 2).await;
     assert_eq!(events.iter().map(|e| e["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["user_text", "assistant_text"]);
-    for _ in 0..40 {
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
     assert_eq!(env.events(t).await.len(), 2);
     let unclaimed: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND kind = 'user_text' AND internal = 0 AND source_uuid IS NULL").bind(t).fetch_one(&env.state.pool).await.unwrap();
     assert_eq!(unclaimed, 0);
@@ -809,12 +798,7 @@ async fn a_message_pasted_into_a_worker_that_died_is_handed_over_to_the_cold_wor
     say(&env, t, "next").await;
     env.wait_delivery(t, lost, "handed_over").await;
     assert!(env.engine.spec("nier-2").unwrap().bootstrap.unwrap().contains("lost in the crash"));
-    for _ in 0..400 {
-        if env.events(t).await.iter().any(|e| e["body"]["text"] == "echo: next") {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    common::wait_for("the reply to next", async || env.events(t).await.iter().any(|e| e["body"]["text"] == "echo: next")).await;
     workers::sweep_once(&env.state, nier::db::now_ms() + 10_000).await;
     assert_eq!(env.sink.count_of(BugKind::MessageNotDelivered), 0);
 }
@@ -941,18 +925,13 @@ async fn claude_code_wording_that_no_longer_matches_is_reported_as_drift() {
     env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "tc1".into(), content: "Created task 1".into(), is_error: false });
     env.engine.push("nier-1", EngineEventKind::HarnessText { text: "<task-notification>\n<id>9</id>\n<state>done</state>\n</task-notification>".into() });
     env.wait_events(t, 6).await;
-    for _ in 0..200 {
-        if drift(":task-notification") == 1 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    common::wait_for("the task-notification drift report", async || drift(":task-notification") == 1).await;
     assert_eq!((drift(":background-start"), drift(":task-create"), drift(":task-notification")), (1, 1, 1));
     env.engine.push("nier-1", bash("bg2", true));
     env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "bg2".into(), content: "Command running in background with ID: ok2".into(), is_error: false });
     env.engine.push("nier-1", EngineEventKind::HarnessText { text: "<task-notification>\n<task-id>ok2</task-id>\n<status>completed</status>\n</task-notification>".into() });
     env.wait_events(t, 8).await;
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    env.drain("nier-1", t).await;
     assert_eq!(env.sink.count_of(BugKind::EngineWordingDrift), 3, "the known wording is not drift");
 }
 
@@ -975,22 +954,19 @@ async fn a_turn_that_ends_without_a_closing_reply_leaves_the_worker_warm() {
     env.engine.push("nier-1", K::ToolResult { tool_use_id: "t1".into(), content: "a".into(), is_error: false });
     env.engine.push("nier-1", K::TurnEnd);
     env.wait_events(t, 5).await;
-    for _ in 0..100 {
-        if worker_state(&env, t).await == "warm" {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    assert_eq!(worker_state(&env, t).await, "warm");
     let mut last = None;
-    while let Ok(m) = rx.try_recv() {
-        if let nier::services::stream::StreamMsg::Worker { thread_id, state } = m
-            && thread_id == t
-        {
-            last = Some(state);
+    common::wait_for("a warm state for the thread on the bus", async || {
+        while let Ok(m) = rx.try_recv() {
+            if let nier::services::stream::StreamMsg::Worker { thread_id, state } = m
+                && thread_id == t
+            {
+                last = Some(state);
+            }
         }
-    }
-    assert_eq!(last.as_deref(), Some("warm"));
+        last.as_deref() == Some("warm")
+    })
+    .await;
+    assert_eq!(worker_state(&env, t).await, "warm");
 }
 
 #[tokio::test]
@@ -1006,7 +982,7 @@ async fn a_worker_marked_dead_sends_no_working_state_for_its_thread_afterwards()
     env.engine.push("nier-1", K::UserText { text: "late line".into() });
     env.engine.push("nier-1", K::ToolCall { id: "t1".into(), name: "Bash".into(), input: json!({"command": "ls"}) });
     env.wait_events(t, 4).await;
-    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    env.drain("nier-1", t).await;
     assert_eq!(worker_state(&env, t).await, "none");
     while let Ok(m) = rx.try_recv() {
         if let nier::services::stream::StreamMsg::Worker { thread_id, state } = m {
