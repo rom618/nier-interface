@@ -20,12 +20,52 @@ async fn main() -> anyhow::Result<()> {
         "migrate" => migrate().await,
         "open" | "topics" => open_cmd(&command).await,
         "mirror" => mirror_cmd().await,
+        "export" => export_cmd().await,
+        "import" => import_cmd().await,
         "laposte-relay" => laposte_relay().await,
+        "--help" | "-h" | "help" => {
+            println!("{USAGE}");
+            Ok(())
+        }
         _ => {
-            eprintln!("usage: nier serve | mcp | hook permission | agent-key | open | topics | migrate | mirror push");
+            eprintln!("{USAGE}");
             std::process::exit(2);
         }
     }
+}
+
+const USAGE: &str = "usage: nier serve | mcp | hook permission | agent-key | open | topics | migrate | mirror push | export | import
+  nier export --topic <id> [--topic <id>...] --out <bundle.tar> [--with-scratch] [--force]
+      writes the topics, threads, events, items, transcripts, folders and Claude Code transcript files into one tar
+  nier import <bundle.tar> [--dry-run]
+      adds the bundle's topics with new ids to this machine's database; the service must be stopped";
+
+fn home_dir() -> std::path::PathBuf {
+    std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default()
+}
+
+async fn export_cmd() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let opts = match nier::cli::bundle::parse_export(&args, home_dir()) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}\n{}", nier::cli::bundle::EXPORT_USAGE);
+            std::process::exit(2);
+        }
+    };
+    std::process::exit(nier::cli::bundle::run_export(&Config::from_env(), opts).await);
+}
+
+async fn import_cmd() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let opts = match nier::cli::bundle::parse_import(&args, home_dir()) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}\n{}", nier::cli::bundle::IMPORT_USAGE);
+            std::process::exit(2);
+        }
+    };
+    std::process::exit(nier::cli::bundle::run_import(&Config::from_env(), opts).await);
 }
 
 async fn build_state() -> anyhow::Result<AppState> {

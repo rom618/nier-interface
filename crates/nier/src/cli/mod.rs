@@ -1,4 +1,5 @@
 pub mod agent_key;
+pub mod bundle;
 pub mod hook;
 pub mod mcp;
 pub mod mirror;
