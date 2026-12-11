@@ -1,0 +1,72 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Build id
+        run: echo "NIER_BUILD_ID=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            client/src-tauri -> target
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf build-essential
+      - name: Build backend
+        run: cargo build --release -p nier
+      - name: Build web client
+        working-directory: client
+        run: npm ci && npm run build
+      - name: Build desktop client
+        working-directory: client
+        run: npm run tauri build -- --no-bundle
+      - name: Package
+        run: |
+          set -euo pipefail
+          out=dist-release
+          rm -rf "$out"
+          mkdir -p "$out/pkg"
+          cp target/release/nier "$out/pkg/nier"
+          cp client/src-tauri/target/release/nier-client "$out/pkg/nier-client"
+          cp -r client/dist "$out/pkg/web"
+          cp -r deploy "$out/pkg/deploy"
+          printf '%s\n' "$NIER_BUILD_ID" > "$out/pkg/BUILD"
+          tar -C "$out/pkg" -czf "$out/nier-linux-x86_64.tar.gz" .
+          (cd "$out" && sha256sum nier-linux-x86_64.tar.gz > nier-linux-x86_64.tar.gz.sha256)
+          sum="$(cut -d' ' -f1 "$out/nier-linux-x86_64.tar.gz.sha256")"
+          subject="$(git log -1 --format=%s)"
+          jq -n --arg build "$NIER_BUILD_ID" --arg commit "$GITHUB_SHA" --arg subject "$subject" --arg sha256 "$sum" '{build: $build, commit: $commit, subject: $subject, sha256: $sha256}' > "$out/latest.json"
+          printf '%s\n\n%s\n' "$NIER_BUILD_ID" "$subject" > "$out/notes.txt"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist-release
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest --prerelease --target "$GITHUB_SHA" --title "latest" --notes-file notes.txt nier-linux-x86_64.tar.gz nier-linux-x86_64.tar.gz.sha256 latest.json
