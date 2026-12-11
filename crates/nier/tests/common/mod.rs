@@ -149,4 +149,20 @@ impl Env {
         }
         panic!("expected {n} events, have {:?}", self.events(thread).await);
     }
+
+    pub async fn wait_echoed(&self, thread: i64, text: &str) {
+        for _ in 0..400 {
+            let claimed: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND kind = 'user_text' AND json_extract(body_json, '$.text') = ? AND source_uuid IS NOT NULL")
+                .bind(thread)
+                .bind(text)
+                .fetch_one(&self.state.pool)
+                .await
+                .unwrap();
+            if claimed > 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the echo of {text:?} in thread {thread} was never claimed: {:?}", self.events(thread).await);
+    }
 }

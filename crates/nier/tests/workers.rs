@@ -171,7 +171,7 @@ async fn undelivered_and_stuck_are_reported() {
     env.wait_events(t, 2).await;
     env.engine.set_silent(true);
     say(&env, t, "no reply to this").await;
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    env.wait_echoed(t, "no reply to this").await;
     sqlx::query("UPDATE events SET source_uuid = NULL WHERE json_extract(body_json, '$.text') = 'no reply to this'").execute(&env.state.pool).await.unwrap();
     let report = workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await;
     assert_eq!(report.stuck, 1);
@@ -193,7 +193,7 @@ async fn a_message_pasted_during_a_running_tool_is_not_reported_until_the_tool_e
     env.wait_events(t, 2).await;
     env.engine.set_silent(true);
     say(&env, t, "pasted while a tool runs").await;
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    env.wait_echoed(t, "pasted while a tool runs").await;
     sqlx::query("UPDATE events SET source_uuid = NULL WHERE json_extract(body_json, '$.text') = 'pasted while a tool runs'").execute(&env.state.pool).await.unwrap();
     let running = env.state.workers.get(t).unwrap();
     running.status.lock().unwrap().open_tools.insert("tool-1".into());
