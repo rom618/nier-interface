@@ -165,6 +165,19 @@ test.describe("task review", () => {
     await expect(page.locator(".msg.user").last()).toContainText("Review your task list.");
     await expect(page.locator(".msg.user").last()).toContainText("Needs me");
   });
+
+  test("UC-tasks-5: Do kept sends the premade prompt to work through the agent's own to-dos", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the left column is a desktop surface");
+    await start(page);
+    await expect(page.locator('#agcol [data-act="do-kept"]')).toHaveCount(0);
+    const later = { kind: "later", short: "U1: to test", choices: [{ id: "done", label: "Done" }], allow_other: false, blocking: false, owner: "agent" };
+    await post(page, "/dev/item", { topic_id: 1, item: { ...later, text: "La Poste U1: to test with a real message" } });
+    const btn = page.locator('#agcol [data-act="do-kept"]');
+    await expect(btn).toHaveText("Do kept (1)");
+    await btn.click();
+    await expect(page.locator(".msg.user").last()).toContainText("Do the to-dos you kept for yourself");
+    await expect(page.locator(".msg.user").last()).toContainText("item-done");
+  });
 });
 
 test.describe("task activity", () => {

@@ -7,6 +7,9 @@ import { PROGRESS_STEPS, openTasks, progressSteps, progressTitle } from "../logi
 import { useCaps } from "../store/selectors";
 import { useStore } from "../store/store";
 import { ItemRow } from "./ItemRow";
+
+export const DO_KEPT_PROMPT =
+  "Do the to-dos you kept for yourself in this topic (the open items marked your own to-do; list them with topic_items). For each, first check its real state now (the code, the branch, Ciel, running jobs), not from memory: one already done or no longer relevant is closed at once with item-done and the reason. Make each remaining one a task and work through them one at a time, most important first, under the usual rules (plan first for a big change, commit, push, deploy and verify live). Close each item with item-done as soon as it is done and verified. Skip one that is blocked on me or on something outside, and ask me only what only I can decide, as a question item. Then reply with one short line per item, grouped as: Done, Closed as obsolete, Left (why).";
 import { Ind, useNow } from "./Primitives";
 
 const OPEN_KEY = "nier-tasks-open";
@@ -75,6 +78,11 @@ export function TaskSection({ thread, topic }: { thread: number; topic: number }
         {lines.length > 0 && (
           <button className="tkrev" data-act="review-tasks" title="Ask the agent to check every task and say what is done, stuck or needs you" onClick={() => sendComposer(REVIEW_PROMPT, false)}>
             Review
+          </button>
+        )}
+        {kept.length > 0 && (
+          <button className="tkrev" data-act="do-kept" title="Ask the agent to do the to-dos it kept for itself, closing each one when done" onClick={() => sendComposer(DO_KEPT_PROMPT, false)}>
+            Do kept ({kept.length})
           </button>
         )}
       </div>
