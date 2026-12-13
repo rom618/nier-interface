@@ -80,11 +80,6 @@ export function TaskSection({ thread, topic }: { thread: number; topic: number }
             Review
           </button>
         )}
-        {kept.length > 0 && (
-          <button className="tkrev" data-act="do-kept" title="Ask the agent to do the to-dos it kept for itself, closing each one when done" onClick={() => sendComposer(DO_KEPT_PROMPT, false)}>
-            Do kept ({kept.length})
-          </button>
-        )}
       </div>
       {open && todo.length > 0 && (
         <ul className="tkl" id="tasklist" aria-label="Tasks of this thread">
@@ -96,7 +91,20 @@ export function TaskSection({ thread, topic }: { thread: number; topic: number }
       {open && !todo.length && <p className="tkn">No open request in this conversation.</p>}
       {open && kept.length > 0 && (
         <details className="agdone tkkept">
-          <summary title="What a session of this topic noted to do itself; it outlives the session and is not on your Later list">Kept by the agent ({kept.length})</summary>
+          <summary title="What a session of this topic noted to do itself; it outlives the session and is not on your Later list">Kept by the agent ({kept.length})
+            <button
+              className="tkrev tkdo"
+              data-act="do-kept"
+              title="Ask the agent to do the to-dos it kept for itself, closing each one when done"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                sendComposer(DO_KEPT_PROMPT, false);
+              }}
+            >
+              Do them
+            </button>
+          </summary>
           <ul className="rl tkkl" id="agentTodos" aria-label="The agent's own to-dos">
             {kept.map((t) => (
               <ItemRow key={t.id} item={t} now={now} />

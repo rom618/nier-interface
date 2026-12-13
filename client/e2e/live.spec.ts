@@ -173,8 +173,10 @@ test.describe("task review", () => {
     const later = { kind: "later", short: "U1: to test", choices: [{ id: "done", label: "Done" }], allow_other: false, blocking: false, owner: "agent" };
     await post(page, "/dev/item", { topic_id: 1, item: { ...later, text: "La Poste U1: to test with a real message" } });
     const btn = page.locator('#agcol [data-act="do-kept"]');
-    await expect(btn).toHaveText("Do kept (1)");
+    await expect(btn).toHaveText("Do them");
+    await expect(page.locator("#agcol .tkkept summary")).toContainText("Kept by the agent (1)");
     await btn.click();
+    await expect(page.locator("#agcol .tkkept")).not.toHaveAttribute("open", "");
     await expect(page.locator(".msg.user").last()).toContainText("Do the to-dos you kept for yourself");
     await expect(page.locator(".msg.user").last()).toContainText("item-done");
   });
