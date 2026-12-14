@@ -60,11 +60,12 @@ pub struct TurnReply {
     pub text: String,
     pub event_id: Option<i64>,
     pub asked: bool,
+    pub started: i64,
 }
 
 impl TurnReply {
-    pub fn start(&mut self) {
-        *self = Self::default();
+    pub fn start(&mut self, now: i64) {
+        *self = Self { started: now, ..Self::default() };
     }
 
     pub fn user_text(&mut self) {
@@ -139,11 +140,11 @@ fn folded(text: &str) -> String {
     normalized_text(&text.replace(['*', '`'], ""))
 }
 
-pub fn prompt(reply: &str, open: &[(String, String)], topic: &str) -> String {
+pub fn prompt(reply: &str, open: &[(i64, String, String)], topic: &str) -> String {
     let reply: String = reply.trim().chars().take(REPLY_CHARS).collect();
     let mut list = String::new();
-    for (kind, short) in open {
-        list.push_str(&format!("- [{kind}] {short}\n"));
+    for (id, kind, text) in open {
+        list.push_str(&format!("- #{id} [{kind}] {text}\n"));
     }
     if list.is_empty() {
         list.push_str("(none)\n");
@@ -205,6 +206,21 @@ pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>,
     Ok(out)
 }
 
+fn named_items(quote: &str) -> Vec<i64> {
+    let lower = quote.to_lowercase();
+    lower
+        .match_indices("item #")
+        .filter_map(|(i, m)| {
+            let digits: String = lower[i + m.len()..].chars().take_while(char::is_ascii_digit).collect();
+            digits.parse().ok()
+        })
+        .collect()
+}
+
+pub fn without_named_open_items(found: Vec<Found>, open_ids: &[i64]) -> Vec<Found> {
+    found.into_iter().filter(|f| !named_items(&f.quote).iter().any(|n| open_ids.contains(n))).collect()
+}
+
 /// An open item of the thread already covers it: same text, or made from the same sentence.
 pub fn already_open(f: &Found, open: &[ItemRow]) -> bool {
     let (text, quote) = (normalized_text(&f.text), folded(&f.quote));
@@ -219,25 +235,32 @@ pub fn after_turn(state: &AppState, thread_id: i64, reply: TurnReply) {
     let Some(event_id) = reply.event_id else { return };
     let state = state.clone();
     tokio::spawn(async move {
-        if let Err(e) = run(&state, thread_id, &reply.text, event_id).await {
+        if let Err(e) = run(&state, thread_id, &reply.text, event_id, reply.started).await {
             tracing::warn!(thread_id, error = %e, "items from the reply not made");
         }
     });
 }
 
-pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64) -> ServiceResult<Vec<i64>> {
+pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64, turn_started: i64) -> ServiceResult<Vec<i64>> {
     let Some(thread) = topics_q::get_thread(&state.pool, thread_id).await? else { return Ok(Vec::new()) };
     let Some(topic) = topics_q::get_topic(&state.pool, thread.topic_id).await? else { return Ok(Vec::new()) };
     if topic.kind == TopicKind::Chat.as_str() || crate::services::sort::is_run_topic(state, topic.id).await || !items_q::auto_items_on(&state.pool, topic.id).await? {
         return Ok(Vec::new());
     }
+    if !items_q::made_for_person_since(&state.pool, topic.id, thread_id, turn_started).await?.is_empty() {
+        return Ok(Vec::new());
+    }
     let open = items_q::open_of_topic_for_person(&state.pool, topic.id).await?;
-    let listed: Vec<(String, String)> = open.iter().map(|r| (r.kind.clone(), r.short.clone())).collect();
+    let listed: Vec<(i64, String, String)> = open.iter().map(|r| (r.id, r.kind.clone(), r.text.clone())).collect();
     let started = Instant::now();
     let answer = crate::services::side::throwaway(state, format!("{PREFIX}{thread_id}-{}", now_ms()), MODEL, crate::services::laposte::worker_env(), &prompt(reply, &listed, &topic.name), WAIT).await?;
     let found = validate(thread_id, &answer, reply).map_err(|e| crate::error::ServiceError::Internal(format!("the classifier's answer was not usable: {e}")))?;
+    let found = without_named_open_items(found, &open.iter().map(|r| r.id).collect::<Vec<_>>());
     tracing::info!(thread_id, ms = started.elapsed().as_millis() as u64, found = found.len(), "reply classified for items");
     if found.is_empty() || events_q::last_text_kind(&state.pool, thread_id).await?.as_deref() == Some("user_text") {
+        return Ok(Vec::new());
+    }
+    if !items_q::made_for_person_since(&state.pool, topic.id, thread_id, turn_started).await?.is_empty() {
         return Ok(Vec::new());
     }
     let open = items_q::open_of_topic_for_person(&state.pool, topic.id).await?;
@@ -295,10 +318,10 @@ mod tests {
 
     #[test]
     fn the_prompt_quotes_the_reply_and_the_open_items() {
-        let p = prompt(&format!("{REPLY}\n{}", "x".repeat(5000)), &[("later".into(), "Renouveler le certificat".into())], "nier-interface");
+        let p = prompt(&format!("{REPLY}\n{}", "x".repeat(5000)), &[(93, "later".into(), "Renouveler le certificat".into())], "nier-interface");
         assert!(p.contains("Reply:\n<<<\nJ'ai corrigé le bug d'export.\n"), "{p}");
         assert!(!p.contains(&"x".repeat(REPLY_CHARS)), "the reply is cut");
-        assert!(p.contains("Open items of this conversation:\n- [later] Renouveler le certificat\n"), "{p}");
+        assert!(p.contains("Open items of this conversation:\n- #93 [later] Renouveler le certificat\n"), "{p}");
         assert!(p.contains("\"kind\": \"question\" | \"todo\" | \"check\"") && p.contains("\"quote\"") && p.contains("\"choices\"") && p.contains("At most 3 items"));
         assert!(prompt("hi", &[], "t").contains("Open items of this conversation:\n(none)\n"));
     }
@@ -452,6 +475,16 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_names_an_open_item_is_dropped_and_one_naming_a_closed_item_stays() {
+        let quote = "**À toi (item #93) :** fusionne la PR du tableau de bord.";
+        let answer = json!({"items": [{"kind": "todo", "text": "Fusionner la PR", "quote": quote}]}).to_string();
+        let found = validate(1, &answer, quote).unwrap();
+        assert!(without_named_open_items(found.clone(), &[93, 94]).is_empty());
+        assert_eq!(without_named_open_items(found.clone(), &[12]).len(), 1);
+        assert_eq!(without_named_open_items(found, &[9]).len(), 1, "#9 is not #93");
+    }
+
+    #[test]
     fn an_open_item_with_the_same_text_or_sentence_covers_it() {
         let f = Found { need: Need::Todo, text: "Prévenir Mathieu".into(), quote: "Il te reste à prévenir Mathieu.".into(), choices: vec![] };
         let row = |text: &str, body: Option<&str>| ItemRow {
@@ -521,7 +554,7 @@ mod tests {
         assert!(r.asked);
         r.user_text();
         assert!(r.asked, "a message during the turn keeps what the turn already did");
-        r.start();
-        assert_eq!(r, TurnReply::default());
+        r.start(7);
+        assert_eq!(r, TurnReply { started: 7, ..TurnReply::default() });
     }
 }

@@ -76,7 +76,8 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   asks the person something or leaves them an action or a check ("Tu veux que je … ?", "Il te reste
   à …") while the turn pressed no item button (signal with an item verb, AskUserQuestion,
   ExitPlanMode). Main: Nier gives the final text of the reply and the thread's open items to Haiku
-  (a throwaway Claude Code worker, no tools, 20 s at most) with the topic's name and makes at most 3
+  (a throwaway Claude Code worker, no tools, 20 s at most; each open item listed with its id and
+  full text) with the topic's name and makes at most 3
   items: a question (blocking, with an answer type: yes/no with two buttons, options with 2 to 6
   buttons, or open with none; "other" stays under the buttons; a question whose type does not
   fit its choices is dropped and logged, the other items stay), a `later` (todo-for-you) or a `check` (check-this). A reply that lists numbered questions
@@ -87,7 +88,9 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   normal item answer: the question's answer goes to the session at once, the others with the next
   message. Alternatives: Haiku finds nothing (small talk, a report) and nothing is made; an item
   whose quote is not in the reply is dropped; an open item of the thread with the same text or made
-  from the same sentence, or one Haiku judges the same intent, is not made again; a sentence that sends the person to an item or question of
+  from the same sentence, or one Haiku judges the same intent, is not made again, nor one whose quote
+  names an open item ("item #93"); an item made for the person during the turn some other way
+  (agent API from Bash or a sub-agent) stops the classification; a sentence that sends the person to an item or question of
   another topic, or advises about it, makes nothing here; neither do announcements of what the assistant
   will show or ask later, work in progress or already done or authorised, the assistant's or a
   sub-agent's own next steps and waits, its internal plans, reviews and findings, and a line that

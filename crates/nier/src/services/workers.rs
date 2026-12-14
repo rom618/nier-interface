@@ -479,7 +479,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         EngineEventKind::UserText { .. } => {
             if !before {
                 s.turn.start(now);
-                s.reply.start();
+                s.reply.start(now);
             }
             s.reply.user_text();
             s.working = true;
@@ -717,7 +717,7 @@ fn mark_working(running: &Running) -> bool {
     let was = s.working;
     if !s.working {
         s.turn.start(now);
-        s.reply.start();
+        s.reply.start(now);
     }
     s.working = true;
     s.turn_open = true;

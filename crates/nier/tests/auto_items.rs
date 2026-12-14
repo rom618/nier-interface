@@ -161,16 +161,16 @@ async fn what_an_open_item_already_covers_is_not_made_twice() {
     let env = auto_env().await;
     let (t, worker) = busy(&env, "job").await;
     let topic_id = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
-    nier::db::items::insert(
+    let open = nier::db::items::insert(
         &env.state.pool,
         &nier::db::items::NewItem { kind: "later".into(), text: "Prévenir  Mathieu".into(), short: "Prévenir Mathieu".into(), topic_id: Some(topic_id), thread_id: Some(t), ..Default::default() },
-        nier::db::now_ms(),
+        1,
     )
     .await
     .unwrap();
     end_turn(&env, &worker, REPLY);
     let name = classifier(&env, 1).await;
-    assert!(env.engine.spec(&name).unwrap().bootstrap.unwrap().contains("- [later] Prévenir Mathieu\n"), "the open items are listed for Haiku");
+    assert!(env.engine.spec(&name).unwrap().bootstrap.unwrap().contains(&format!("- #{} [later] Prévenir  Mathieu\n", open.id)), "the open items are listed for Haiku");
     haiku_says(&env, &name, json!({"items": [{"kind": "todo", "text": "prévenir mathieu", "quote": "Il te reste à prévenir Mathieu."}]}));
     classifier_done(&env, &name).await;
     assert_eq!(items(&env, t).await.len(), 1, "no second item");
@@ -182,7 +182,7 @@ async fn an_open_item_of_another_thread_of_the_topic_covers_it_too() {
     let (t, worker) = busy(&env, "job").await;
     let topic_id = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
     let other = nier::db::topics::insert_thread(&env.state.pool, topic_id, None, "other", 0, nier::db::now_ms()).await.unwrap();
-    nier::db::items::insert(
+    let open = nier::db::items::insert(
         &env.state.pool,
         &nier::db::items::NewItem { kind: "later".into(), text: "Prévenir  Mathieu".into(), short: "Prévenir Mathieu".into(), topic_id: Some(topic_id), thread_id: Some(other.id), ..Default::default() },
         nier::db::now_ms(),
@@ -191,7 +191,7 @@ async fn an_open_item_of_another_thread_of_the_topic_covers_it_too() {
     .unwrap();
     end_turn(&env, &worker, REPLY);
     let name = classifier(&env, 1).await;
-    assert!(env.engine.spec(&name).unwrap().bootstrap.unwrap().contains("- [later] Prévenir Mathieu\n"), "the topic's open items are listed for Haiku");
+    assert!(env.engine.spec(&name).unwrap().bootstrap.unwrap().contains(&format!("- #{} [later] Prévenir  Mathieu\n", open.id)), "the topic's open items are listed for Haiku");
     haiku_says(&env, &name, json!({"items": [{"kind": "todo", "text": "prévenir mathieu", "quote": "Il te reste à prévenir Mathieu."}]}));
     classifier_done(&env, &name).await;
     assert_eq!(items(&env, t).await.len(), 0, "nothing new in this thread");
@@ -253,4 +253,20 @@ async fn an_announcement_the_classifier_finds_nothing_in_leaves_the_thread_on_yo
     let (_, topics) = env.call("GET", "/api/topics", None).await;
     let thread = topics.as_array().unwrap().iter().flat_map(|x| x["threads"].as_array().unwrap().clone()).find(|x| x["id"] == t).unwrap();
     assert_eq!(thread["live"], "your_turn", "{thread}");
+}
+
+#[tokio::test]
+async fn an_item_made_through_the_agent_api_during_the_turn_stops_the_classifier() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    let topic = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
+    let topic_name = nier::db::topics::get_topic(&env.state.pool, topic).await.unwrap().unwrap().name;
+    let key = nier::services::agent_keys::create(&env.state.pool, "writer", "write").await.unwrap();
+    let auth = format!("Bearer {key}");
+    let body = json!({"topic": topic_name, "kind": "later", "text": "Prévenir Mathieu", "owner": "person"});
+    let (s, v) = env.call_with("POST", "/api/agent/items", Some(body), &[("authorization", auth.as_str())]).await;
+    assert_eq!(s, 200, "{v}");
+    end_turn(&env, &worker, REPLY);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(classifiers(&env).is_empty(), "no classifier for a turn that already made an item");
 }
