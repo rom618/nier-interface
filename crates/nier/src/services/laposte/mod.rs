@@ -835,7 +835,8 @@ async fn forward(state: &AppState, topic_id: i64, mid: &str, text: &str) -> Serv
         tracing::warn!(error = %e, "La Poste processed ack failed");
     }
     if let Some(row) = q::message(&state.pool, mid).await? {
-        for id in [row.card_id, row.topic_item_id].into_iter().flatten() {
+        let card = row.card_id.filter(|_| row.decided.as_deref() != Some("send"));
+        for id in [card, row.topic_item_id].into_iter().flatten() {
             if items_q::get(&state.pool, id).await?.is_some_and(|i| i.state == "open") {
                 close_item(state, id, "sent to the agent", None, By::Nier).await?;
             }

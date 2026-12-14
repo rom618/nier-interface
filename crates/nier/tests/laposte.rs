@@ -28,6 +28,7 @@ struct Fake {
     refusal_ends: Option<String>,
     tracks: HashMap<String, (String, Option<String>)>,
     closed: HashMap<String, String>,
+    hold_decide: Option<String>,
 }
 
 struct Conn {
@@ -51,6 +52,7 @@ struct Call {
 struct Daemon {
     path: PathBuf,
     s: Arc<Mutex<Fake>>,
+    release: Arc<tokio::sync::Notify>,
 }
 
 fn line(v: Value) -> String {
@@ -65,7 +67,7 @@ impl Daemon {
     async fn start(dir: &Path) -> Daemon {
         let path = dir.join("laposte.sock");
         let listener = UnixListener::bind(&path).unwrap();
-        let d = Daemon { path, s: Arc::default() };
+        let d = Daemon { path, s: Arc::default(), release: Arc::default() };
         let me = d.clone();
         tokio::spawn(async move {
             loop {
@@ -100,12 +102,17 @@ impl Daemon {
             let msg: Value = serde_json::from_str(&l).unwrap();
             let (rid, method, params) = (msg["id"].clone(), msg["method"].as_str().unwrap().to_string(), msg["params"].clone());
             let outcome = self.handle(id, &method, &params);
+            let held = method == "popup.decide" && outcome.is_ok() && self.s.lock().unwrap().hold_decide.as_deref() == params["mid"].as_str();
+            if held {
+                self.after_decide(&params);
+                self.release.notified().await;
+            }
             let answer = match outcome {
                 Ok(result) => json!({"jsonrpc": "2.0", "id": rid, "result": result}),
                 Err((code, message)) => json!({"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}}),
             };
             let _ = tx.send(line(answer));
-            if method == "popup.decide" {
+            if method == "popup.decide" && !held {
                 self.after_decide(&params);
             }
             if method == "deliver" && !self.s.lock().unwrap().deliver_fails {
@@ -1071,4 +1078,24 @@ async fn a_card_back_from_later_starts_with_no_choice() {
     assert_ne!(again["id"], card["id"]);
     let row = nier::db::laposte::message(&lp.env.state.pool, "k2").await.unwrap().unwrap();
     assert_eq!(row.decided, None, "a card shown again starts with no choice");
+}
+
+#[tokio::test]
+async fn a_card_sent_to_a_topic_keeps_the_persons_choice_when_the_delivery_comes_first() {
+    let lp = lp_env(|f| f.hold_decide = Some("h1".into())).await;
+    let billing = lp.topic("billing-export").await;
+    lp.live().await;
+    lp.daemon.arrive("h1", "Mathieu", "the invoice export fails", None);
+    let card = lp.card("h1").await;
+    let thread = nier::db::topics::threads_of_topic(&lp.env.state.pool, billing).await.unwrap()[0].id;
+    let delivered_first = async {
+        wait_acks(&lp.daemon, "h1", &["delivered", "processed"]).await;
+        lp.daemon.drained(&format!("c{thread}")).await;
+        lp.daemon.release.notify_one();
+    };
+    let ((s, done), _) = tokio::join!(lp.answer(&card, json!({"choice": "send", "topic_id": billing})), delivered_first);
+    assert_eq!(s, 200, "{done}");
+    assert_eq!((done["closed"]["line"].as_str(), done["result"]["topic_id"].as_i64()), (Some("sent to billing-export"), Some(billing)), "{done}");
+    lp.worker_text("body of h1").await;
+    assert_eq!(acks(&lp.daemon, "h1"), ["delivered", "processed"]);
 }
