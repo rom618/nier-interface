@@ -86,6 +86,7 @@ pub async fn context_tokens(state: &AppState, running: &crate::services::workers
 pub async fn with_main_context(state: &AppState, running: &crate::services::workers::Running, mut meta: WorkerMeta) -> WorkerMeta {
     if let Some(read) = main_context(state, running).await
         && meta.ctx_size > 0
+        && read.tokens > 0
     {
         meta.ctx_used = read.tokens;
         meta.ctx_pct = (read.tokens as f64 * 100.0 / meta.ctx_size as f64).round();
@@ -103,7 +104,7 @@ pub async fn meta_of(state: &AppState, running: &crate::services::workers::Runni
     }
     let read = main_context(state, running).await;
     let (last_model, ctx) = match read {
-        Some(r) => (Some(r.model), r.tokens),
+        Some(r) => (Some(r.model).filter(|m| !m.is_empty()).or(last_model), r.tokens),
         None => (last_model, ctx),
     };
     let (mut model, mut effort) = (state.config.default_model.clone(), state.config.default_effort.clone());

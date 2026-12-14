@@ -32,6 +32,8 @@ pub fn project_dir_name(cwd: &Path) -> String {
     cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect()
 }
 
+const MAX_CONTEXT_READ: u64 = 16 << 20;
+
 pub fn last_main_context(path: &Path) -> Option<ContextRead> {
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
@@ -48,6 +50,9 @@ pub fn last_main_context(path: &Path) -> Option<ContextRead> {
         }
         let found = lines.rev().find_map(|line| {
             let v: Value = serde_json::from_str(line).ok()?;
+            if v["type"] == "system" && v["subtype"] == "compact_boundary" {
+                return Some(ContextRead { model: String::new(), tokens: 0 });
+            }
             if v["type"] != "assistant" || v["isSidechain"] == true {
                 return None;
             }
@@ -59,7 +64,10 @@ pub fn last_main_context(path: &Path) -> Option<ContextRead> {
         if found.is_some() || start == 0 {
             return found;
         }
-        window *= 4;
+        if window >= MAX_CONTEXT_READ {
+            return None;
+        }
+        window = (window * 4).min(MAX_CONTEXT_READ);
     }
 }
 
@@ -535,6 +543,25 @@ mod tests {
         ];
         std::fs::write(&path, body.join("\n") + "\n").unwrap();
         assert_eq!(last_main_context(&path), Some(ContextRead { model: "claude-opus-5-5".into(), tokens: 408_102 }));
+        let boundary = json!({"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted"}).to_string();
+        std::fs::write(&path, [body.join("\n"), boundary.clone()].join("\n") + "\n").unwrap();
+        assert_eq!(last_main_context(&path), Some(ContextRead { model: String::new(), tokens: 0 }));
+        std::fs::write(&path, [body.join("\n"), boundary, line(false, "claude-opus-5-5", 30_000)].join("\n") + "\n").unwrap();
+        assert_eq!(last_main_context(&path), Some(ContextRead { model: "claude-opus-5-5".into(), tokens: 30_102 }));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_turn_further_back_than_the_read_cap_is_not_read() {
+        let dir = std::env::temp_dir().join(format!("nier-ctx-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let turn = json!({"type": "assistant", "message": {"model": "m", "usage": {"input_tokens": 1}}}).to_string();
+        let filler = json!({"type": "user", "message": {"content": "x".repeat(1 << 20)}}).to_string();
+        let mut body = vec![turn];
+        body.extend((0..17).map(|_| filler.clone()));
+        std::fs::write(&path, body.join("\n") + "\n").unwrap();
+        assert_eq!(last_main_context(&path), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

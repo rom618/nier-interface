@@ -290,6 +290,23 @@ async fn the_gauge_reads_the_main_sessions_last_turn_and_survives_a_restart() {
 }
 
 #[tokio::test]
+async fn a_status_line_figure_is_kept_when_the_transcript_says_it_was_just_compacted() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    let running = env.state.workers.get(t).unwrap();
+    let status = nier::services::live::estimate_meta("claude-code", "claude-opus-5-5", "medium", 30_000, Some(1_000_000));
+    workers::set_meta(&env.state, t, running.worker_id, status, 30_000);
+    env.engine.set_context("nier-1", "", 0);
+    let meta = nier::services::live::meta_of(&env.state, &running).await;
+    assert_eq!((meta.ctx_used, meta.ctx_pct), (30_000, 3.0));
+    env.engine.set_context("nier-1", "claude-opus-5-5", 41_000);
+    let meta = nier::services::live::meta_of(&env.state, &running).await;
+    assert_eq!((meta.ctx_used, meta.ctx_pct), (41_000, 4.0));
+}
+
+#[tokio::test]
 async fn rebuild_reports_died_only_when_mid_turn() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
