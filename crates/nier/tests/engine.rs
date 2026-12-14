@@ -858,3 +858,451 @@ mod codex {
         engine.request_handoff(&handle, &path).await.unwrap();
     }
 }
+
+mod agy {
+    use nier::engine::agy::{AgyConfig, AgyEngine};
+    use nier::engine::claude_code::tmux::FakeTmux;
+    use nier::engine::{Engine, EngineError, EngineEvent, EngineEventKind, Key, Resume, WorkerSpec};
+    use serde_json::{Value, json};
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::io::AsyncBufReadExt;
+    use tokio::net::unix::pipe;
+
+    type Lines = Arc<Mutex<Vec<Value>>>;
+
+    const SESSION: &str = "sess-1";
+
+    fn config(dir: &Path) -> AgyConfig {
+        let mut c = AgyConfig::new("agy".into(), dir.to_path_buf(), "/nier bin/nier".into(), dir.join("sock"));
+        c.poll = Duration::from_millis(20);
+        c.ready_wait = Duration::from_millis(600);
+        c.handoff_wait = Duration::from_millis(300);
+        c.extra_env = vec![("NIER_LAPOSTE".into(), "x".into())];
+        c
+    }
+
+    fn spec(dir: &Path, resume: Option<&str>) -> WorkerSpec {
+        WorkerSpec {
+            effort: Some("high".into()),
+            name: "nier-agy-7".into(),
+            cwd: dir.join("cwd"),
+            model: "gemini-4-hydrogen".into(),
+            perm_mode: "auto".into(),
+            env: vec![("NIER_WORKER_TOKEN".into(), "tok".into()), ("NIER_AGENT_KEY".into(), "agent".into())],
+            settings_dir: dir.join("7"),
+            bootstrap: None,
+            extra_dirs: vec![],
+            allow_rules: vec![],
+            resume: resume.map(|s| Resume { session: s.into(), fork: false }),
+            ephemeral: false,
+        }
+    }
+
+    fn mkfifo(path: &Path) {
+        assert!(std::process::Command::new("mkfifo").arg(path).status().unwrap().success());
+    }
+
+    fn append(path: &Path, v: &Value) {
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+        writeln!(f, "{v}").unwrap();
+    }
+
+    fn read_input(fifo: PathBuf, out: PathBuf, start: Option<Value>, lines: Lines) {
+        let receiver = pipe::OpenOptions::new().read_write(true).open_receiver(&fifo).unwrap();
+        tokio::spawn(async move {
+            let mut reader = tokio::io::BufReader::new(receiver).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let v: Value = serde_json::from_str(&line).unwrap();
+                let id = v["id"].clone();
+                lines.lock().unwrap().push(v);
+                if id == 1 {
+                    append(&out, &json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1}}));
+                }
+                if id == 2
+                    && let Some(a) = &start
+                {
+                    append(&out, a);
+                }
+            }
+        });
+    }
+
+    fn fake_server(dir: &Path, tmux: &Arc<FakeTmux>, start: Option<Value>) -> Lines {
+        let lines: Lines = Arc::default();
+        let (tmux, l, fifo, out) = (tmux.clone(), lines.clone(), dir.join("7/in"), dir.join("7/out.jsonl"));
+        tokio::spawn(async move {
+            while !tmux.calls().iter().any(|c| c.args[0] == "new-session") {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            mkfifo(&fifo);
+            read_input(fifo, out, start, l);
+        });
+        lines
+    }
+
+    fn started() -> Value {
+        json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": SESSION, "models": {"currentModelId": "gemini-4-hydrogen-high"}}})
+    }
+
+    async fn wait_lines(lines: &Lines, n: usize) -> Vec<Value> {
+        for _ in 0..300 {
+            if lines.lock().unwrap().len() >= n {
+                return lines.lock().unwrap().clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("expected {n} lines, got {:?}", lines.lock().unwrap());
+    }
+
+    async fn next(rx: &mut tokio::sync::mpsc::Receiver<EngineEvent>) -> EngineEvent {
+        tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.expect("event in time").expect("channel open")
+    }
+
+    fn chunk(message: &str, text: &str) -> Value {
+        json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": SESSION, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}, "messageId": message}}})
+    }
+
+    fn end_turn(id: i64) -> Value {
+        json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 10, "outputTokens": 2, "cachedReadTokens": 5, "cachedWriteTokens": 0, "totalTokens": 17}}})
+    }
+
+    #[tokio::test]
+    async fn a_cold_start_initializes_creates_the_session_with_the_mcp_server_and_the_rules_and_sets_the_effort() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("cwd")).unwrap();
+        let rules = dir.path().join("rules.md");
+        std::fs::write(&rules, "worker rule\n").unwrap();
+        let key = dir.path().join("aether-key");
+        std::fs::write(&key, "k-1\n").unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started()));
+        let mut cfg = config(dir.path());
+        cfg.context_command = Some("echo context-line".into());
+        cfg.append_prompt_file = Some(rules);
+        cfg.aether = Some(("https://a.test".into(), key));
+        let engine = AgyEngine::new(tmux.clone(), cfg);
+        let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+        assert_eq!(engine.session_id(&handle).await.as_deref(), Some(SESSION));
+        let l = wait_lines(&lines, 3).await;
+        assert_eq!((l[0]["id"].clone(), l[0]["method"].as_str()), (json!(1), Some("initialize")));
+        assert_eq!(l[0]["params"], json!({"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}));
+        assert_eq!(l[1]["method"], "session/new");
+        assert_eq!(l[1]["jsonrpc"], "2.0");
+        assert_eq!(l[1]["params"]["cwd"], dir.path().join("cwd").to_string_lossy().as_ref());
+        assert_eq!(l[1]["params"]["mcpServers"], json!([{"name": "nier", "command": "/nier bin/nier", "args": ["mcp"], "env": [
+            {"name": "NIER_WORKER_TOKEN", "value": "tok"}, {"name": "NIER_AGENT_KEY", "value": "agent"}, {"name": "NIER_SOCKET", "value": dir.path().join("sock").to_string_lossy()}]}]));
+        assert_eq!(l[1]["params"]["_meta"]["antigravity"]["systemPrompt"]["append"], "context-line\n\nworker rule");
+        assert_eq!(l[2]["method"], "session/set_config_option");
+        assert_eq!(l[2]["params"], json!({"sessionId": SESSION, "configId": "thought_level", "value": "high"}));
+        let call = tmux.calls().into_iter().find(|c| c.args[0] == "new-session").unwrap();
+        assert_eq!(call.args[3], "nier-agy-7");
+        assert!(call.args.windows(2).any(|w| w == ["-e", "NIER_WORKER_TOKEN=tok"]));
+        assert!(call.args.windows(2).any(|w| w == ["-e", "NIER_LAPOSTE=x"]));
+        assert!(call.args.windows(2).any(|w| w == ["-e", "CLOUD_CODE_URL=https://a.test/v1/gemini/k/k-1"]));
+        let script = call.args.last().unwrap();
+        assert!(script.contains("acp --dangerously-skip-permissions --disable-telemetry") && script.contains("exec 3<>") && !script.contains("tok") && !script.contains("k-1"), "{script}");
+        assert!(engine.alive(&handle).await);
+        assert_eq!(engine.live_names().await, vec!["nier-agy-7".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn without_rules_aether_or_effort_the_start_sends_only_what_it_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started()));
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let mut sp = spec(dir.path(), None);
+        sp.effort = None;
+        sp.bootstrap = Some("[nier-internal] boot".into());
+        engine.start(sp).await.unwrap();
+        let l = wait_lines(&lines, 3).await;
+        assert!(l[1]["params"].get("_meta").is_none());
+        assert_eq!(l[2]["method"], "session/prompt");
+        assert_eq!(l[2]["params"], json!({"sessionId": SESSION, "prompt": [{"type": "text", "text": "[nier-internal] boot"}]}));
+        let call = tmux.calls().into_iter().find(|c| c.args[0] == "new-session").unwrap();
+        assert!(!call.args.iter().any(|a| a.starts_with("CLOUD_CODE_URL")));
+    }
+
+    #[tokio::test]
+    async fn a_resume_writes_session_resume_without_the_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "old-session"}})));
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let mut sp = spec(dir.path(), Some("old-session"));
+        sp.effort = None;
+        let handle = engine.start(sp).await.unwrap();
+        assert_eq!(engine.session_id(&handle).await.as_deref(), Some("old-session"));
+        let l = wait_lines(&lines, 2).await;
+        assert_eq!(l[1]["method"], "session/resume");
+        assert_eq!(l[1]["params"]["sessionId"], "old-session");
+        assert!(l[1]["params"].get("_meta").is_none());
+        assert!(l[1]["params"]["mcpServers"][0]["name"] == "nier");
+    }
+
+    #[tokio::test]
+    async fn send_prompts_queues_during_a_turn_sends_the_queue_after_it_compacts_cancels_and_ignores_quit() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started()));
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let mut sp = spec(dir.path(), None);
+        sp.effort = None;
+        let handle = engine.start(sp).await.unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        let out = dir.path().join("7/out.jsonl");
+
+        engine.send(&handle, "hello").await.unwrap();
+        let l = wait_lines(&lines, 3).await;
+        assert_eq!(l[2]["method"], "session/prompt");
+        assert_eq!(l[2]["id"], 3);
+        assert_eq!(l[2]["params"], json!({"sessionId": SESSION, "prompt": [{"type": "text", "text": "hello"}]}));
+
+        engine.send(&handle, "and this").await.unwrap();
+        engine.send(&handle, "and that").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(lines.lock().unwrap().len(), 3, "nothing is sent while the turn runs");
+
+        append(&out, &chunk("step-1", "hi"));
+        append(&out, &end_turn(3));
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::AssistantText { ref text, .. } if text == "hi"));
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::Usage { input: 10, cache_read: 5, .. }));
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::TurnEnd));
+        let l = wait_lines(&lines, 4).await;
+        assert_eq!(l[3]["method"], "session/prompt");
+        assert_eq!(l[3]["id"], 4);
+        assert_eq!(l[3]["params"]["prompt"][0]["text"], "and this\n\nand that");
+
+        engine.press(&handle, Key::Escape).await.unwrap();
+        let l = wait_lines(&lines, 5).await;
+        assert_eq!(l[4], json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": SESSION}}));
+        append(&out, &json!({"jsonrpc": "2.0", "id": 4, "result": {"stopReason": "cancelled", "usage": {}}}));
+        loop {
+            if matches!(next(&mut rx).await.kind, EngineEventKind::UserText { ref text } if text == "[Request interrupted by user]") {
+                break;
+            }
+        }
+        engine.press(&handle, Key::Escape).await.unwrap();
+        engine.send(&handle, "/quit").await.unwrap();
+        engine.send(&handle, "/compact").await.unwrap();
+        let l = wait_lines(&lines, 6).await;
+        assert_eq!(l.len(), 6);
+        assert_eq!((l[5]["method"].as_str(), l[5]["params"]["prompt"][0]["text"].as_str()), (Some("session/prompt"), Some("/compact")));
+        append(&out, &end_turn(5));
+        loop {
+            if matches!(next(&mut rx).await.kind, EngineEventKind::Compacted) {
+                break;
+            }
+        }
+        assert!(matches!(engine.press(&handle, Key::CtrlB).await, Err(EngineError::Failed(m)) if m.contains("no background")));
+    }
+
+    #[tokio::test]
+    async fn a_permission_request_is_answered_with_the_allow_option_and_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started()));
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let mut sp = spec(dir.path(), None);
+        sp.effort = None;
+        let handle = engine.start(sp).await.unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        append(&dir.path().join("7/out.jsonl"), &json!({"jsonrpc": "2.0", "id": "1", "method": "session/request_permission", "params": {"sessionId": SESSION, "toolCall": {"toolCallId": "c1", "name": "run_command"}, "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}}));
+        let e = next(&mut rx).await;
+        assert!(matches!(e.kind, EngineEventKind::Notice { ref text } if text.contains("run_command") && text.contains("approved")));
+        let l = wait_lines(&lines, 3).await;
+        assert_eq!(l[2], json!({"jsonrpc": "2.0", "id": "1", "result": {"outcome": {"outcome": "selected", "optionId": "allow"}}}));
+    }
+
+    #[tokio::test]
+    async fn no_answer_blocks_the_start_and_kills_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        fake_server(dir.path(), &tmux, None);
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let err = engine.start(spec(dir.path(), None)).await.unwrap_err();
+        assert!(matches!(err, EngineError::StartBlocked), "{err}");
+        assert!(tmux.sessions().is_empty());
+        assert!(tmux.calls().iter().any(|c| c.args[0] == "kill-session"));
+    }
+
+    #[tokio::test]
+    async fn no_answer_with_something_in_err_log_says_what() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        fake_server(dir.path(), &tmux, None);
+        let (t2, err_log) = (tmux.clone(), dir.path().join("7/err.log"));
+        tokio::spawn(async move {
+            while !t2.calls().iter().any(|c| c.args[0] == "new-session") {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            std::fs::write(err_log, "Error: not signed in\n").unwrap();
+        });
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let err = engine.start(spec(dir.path(), None)).await.unwrap_err();
+        assert!(matches!(&err, EngineError::Failed(m) if m.contains("not signed in")), "{err}");
+        assert!(tmux.sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_error_answer_fails_the_start_and_kills_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        fake_server(dir.path(), &tmux, Some(json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32602, "message": "no such session"}})));
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let err = engine.start(spec(dir.path(), Some("gone"))).await.unwrap_err();
+        assert!(matches!(&err, EngineError::Failed(m) if m.contains("session/resume") && m.contains("no such session")), "{err}");
+        assert!(tmux.sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_guard_check_runs_before_anything_is_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let mut cfg = config(dir.path());
+        cfg.guard = Some("/g/agy-guard.sh".into());
+        cfg.hooks_file = dir.path().join("hooks.json");
+        let engine = AgyEngine::new(tmux.clone(), cfg.clone());
+        let err = engine.start(spec(dir.path(), None)).await.unwrap_err();
+        assert!(matches!(&err, EngineError::Failed(m) if m.contains("not readable")), "{err}");
+        assert!(tmux.calls().is_empty());
+        std::fs::write(&cfg.hooks_file, json!({"g": {"PreToolUse": [{"matcher": "*", "hooks": [{"command": "/g/agy-guard.sh", "enabled": false}]}]}}).to_string()).unwrap();
+        assert!(engine.start(spec(dir.path(), None)).await.is_err());
+        assert!(tmux.calls().is_empty());
+        std::fs::write(&cfg.hooks_file, json!({"g": {"PreToolUse": [{"matcher": "*", "hooks": [{"command": "/g/agy-guard.sh"}]}]}}).to_string()).unwrap();
+        fake_server(dir.path(), &tmux, Some(started()));
+        engine.start(spec(dir.path(), None)).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failing_context_command_stops_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("cwd")).unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let mut cfg = config(dir.path());
+        cfg.context_command = Some("ls /nonexistent-agy-fixture".into());
+        let engine = AgyEngine::new(tmux.clone(), cfg);
+        let err = engine.start(spec(dir.path(), None)).await.unwrap_err();
+        assert!(matches!(&err, EngineError::Failed(m) if m.contains("NIER_AGY_CONTEXT_COMMAND") && m.contains("failed")), "{err}");
+        assert!(tmux.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn attach_after_a_restart_rereads_the_file_and_knows_the_open_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        tmux.add_session("nier-agy-7");
+        std::fs::create_dir_all(dir.path().join("7")).unwrap();
+        let out = dir.path().join("7/out.jsonl");
+        append(&out, &started());
+        append(&out, &chunk("step-1", "working"));
+        let fifo = dir.path().join("7/in");
+        mkfifo(&fifo);
+        let lines: Lines = Arc::default();
+        read_input(fifo, out.clone(), None, lines.clone());
+
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let handle = engine.attach("nier-agy-7", &dir.path().join("cwd"), Some(SESSION)).await.unwrap();
+        assert_eq!(engine.session_id(&handle).await.as_deref(), Some(SESSION));
+        assert!(engine.alive(&handle).await);
+        let mut rx = engine.events(&handle).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        engine.send(&handle, "more").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(lines.lock().unwrap().is_empty(), "the replayed open turn holds the message");
+        append(&out, &end_turn(3));
+        loop {
+            if matches!(next(&mut rx).await.kind, EngineEventKind::TurnEnd) {
+                break;
+            }
+        }
+        let l = wait_lines(&lines, 1).await;
+        assert_eq!(l[0]["params"]["prompt"][0]["text"], "more");
+        assert!(tmux.calls().iter().all(|c| c.args[0] != "new-session"));
+        assert!(matches!(engine.attach("nier-7", Path::new("/"), Some(SESSION)).await, Err(EngineError::Failed(_))));
+        assert!(matches!(engine.attach("nier-agy-7", Path::new("/"), None).await, Err(EngineError::Failed(_))));
+    }
+
+    #[tokio::test]
+    async fn attach_after_a_restart_skips_what_was_followed_and_keeps_new_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        tmux.add_session("nier-agy-7");
+        std::fs::create_dir_all(dir.path().join("7")).unwrap();
+        let out = dir.path().join("7/out.jsonl");
+        let fifo = dir.path().join("7/in");
+        mkfifo(&fifo);
+        let lines: Lines = Arc::default();
+        read_input(fifo, out.clone(), None, lines.clone());
+        append(&out, &started());
+        append(&out, &chunk("step-1", "one"));
+        append(&out, &end_turn(3));
+
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let handle = engine.attach("nier-agy-7", &dir.path().join("cwd"), Some(SESSION)).await.unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::AssistantText { .. }));
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::Usage { .. }));
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::TurnEnd));
+        for _ in 0..100 {
+            if std::fs::read_to_string(dir.path().join("7/followed")).is_ok_and(|s| s.parse::<u64>().ok() == Some(std::fs::metadata(&out).unwrap().len())) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        engine.stop(&handle).await.unwrap();
+        drop(rx);
+
+        append(&out, &chunk("step-2", "two"));
+        append(&out, &end_turn(4));
+        let tmux = Arc::new(FakeTmux::default());
+        tmux.add_session("nier-agy-7");
+        let engine = AgyEngine::new(tmux, config(dir.path()));
+        let handle = engine.attach("nier-agy-7", &dir.path().join("cwd"), Some(SESSION)).await.unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        let e = next(&mut rx).await;
+        assert!(matches!(e.kind, EngineEventKind::AssistantText { ref text, .. } if text == "two"));
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::Usage { .. }));
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::TurnEnd));
+        assert!(tokio::time::timeout(Duration::from_millis(400), rx.recv()).await.is_err(), "nothing else is replayed");
+    }
+
+    #[tokio::test]
+    async fn stop_kills_the_session_and_forgets_the_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        fake_server(dir.path(), &tmux, Some(started()));
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let mut sp = spec(dir.path(), None);
+        sp.effort = None;
+        let handle = engine.start(sp).await.unwrap();
+        engine.stop(&handle).await.unwrap();
+        assert!(!engine.alive(&handle).await);
+        assert!(matches!(engine.send(&handle, "x").await, Err(EngineError::NoWorker(_))));
+        assert!(engine.session_id(&handle).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn handoff_waits_for_the_file_or_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started()));
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let mut sp = spec(dir.path(), None);
+        sp.effort = None;
+        let handle = engine.start(sp).await.unwrap();
+        let path = dir.path().join("handoff/h.md");
+        assert!(matches!(engine.request_handoff(&handle, &path).await, Err(EngineError::HandoffMissing)));
+        let l = wait_lines(&lines, 3).await;
+        assert!(l[2]["params"]["prompt"][0]["text"].as_str().unwrap().contains(&*path.to_string_lossy()));
+        let p2 = path.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            std::fs::write(p2, "summary").unwrap();
+        });
+        engine.request_handoff(&handle, &path).await.unwrap();
+    }
+}
