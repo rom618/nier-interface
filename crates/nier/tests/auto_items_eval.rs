@@ -8,7 +8,6 @@ fn kind_name(need: Need) -> &'static str {
     match need {
         Need::Question => "question",
         Need::Todo => "todo",
-        Need::Check => "check",
     }
 }
 
@@ -67,7 +66,7 @@ fn the_classifier_on_real_replies() {
                 }
             }
             if let Some(w) = want {
-                let w = ["question", "todo", "check"].into_iter().find(|k| *k == w).unwrap();
+                let w = ["question", "todo"].into_iter().find(|k| *k == w).unwrap();
                 *expected.entry(w).or_default() += 1;
                 if right == 0 {
                     *fneg.entry(w).or_default() += 1;
@@ -77,7 +76,7 @@ fn the_classifier_on_real_replies() {
         }
     }
     println!("model {model}, {} cases x {runs} runs, {unusable} unusable answers", cases.len());
-    for k in ["question", "todo", "check"] {
+    for k in ["question", "todo"] {
         let (t, f) = (tp.get(k).copied().unwrap_or(0), fp.get(k).copied().unwrap_or(0));
         let (e, m) = (expected.get(k).copied().unwrap_or(0), fneg.get(k).copied().unwrap_or(0));
         let precision = if t + f > 0 { format!("{:.0}%", 100.0 * t as f64 / (t + f) as f64) } else { "n/a".into() };

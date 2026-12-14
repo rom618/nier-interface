@@ -270,3 +270,25 @@ async fn an_item_made_through_the_agent_api_during_the_turn_stops_the_classifier
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(classifiers(&env).is_empty(), "no classifier for a turn that already made an item");
 }
+
+#[tokio::test]
+async fn a_check_the_classifier_returns_is_not_made_and_the_to_do_beside_it_is() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    end_turn(&env, &worker, REPLY);
+    let name = classifier(&env, 1).await;
+    assert!(!env.engine.spec(&name).unwrap().bootstrap.unwrap().contains("\"check\": the person must try"));
+    haiku_says(
+        &env,
+        &name,
+        json!({"items": [
+            {"kind": "check", "text": "Essayer", "quote": "Tu veux que je déploie en prod maintenant ?"},
+            {"kind": "todo", "text": "Prévenir Mathieu", "quote": "Il te reste à prévenir Mathieu."},
+        ]}),
+    );
+    wait_items(&env, t, 1).await;
+    classifier_done(&env, &name).await;
+    let list = items(&env, t).await;
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(list[0]["kind"], "later");
+}
