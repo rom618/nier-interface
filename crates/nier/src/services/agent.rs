@@ -3,6 +3,7 @@ use crate::db::items::{self as iq, NewItem};
 use crate::db::topics::{self as tq, TopicRow};
 use crate::db::now_ms;
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::item_change;
 use crate::services::items;
 use crate::services::topic_files::{self, FileEntry, RawFile};
 use crate::services::topics::{self, InfoPatch, TopicKind, TopicView};
@@ -311,7 +312,15 @@ async fn own_item(state: &AppState, id: i64) -> ServiceResult<iq::ItemRow> {
     Ok(row)
 }
 
-pub async fn item_close(state: &AppState, id: i64, note: Option<&str>, dry_run: bool) -> ServiceResult<ItemOut> {
+async fn recorded(state: &AppState, action: &str, before: &iq::ItemRow, after: iq::ItemRow, summary: &str, actor: &str) -> ServiceResult<ItemOut> {
+    let applied = item_change::record(state, action, Some(before), &after, summary, actor).await?;
+    let mut out = ItemOut::applied(true, item_view(after));
+    out.id = Some(applied);
+    out.hint = Some(format!("undo with POST /api/agent/undo/{applied} (dry_run false to apply)"));
+    Ok(out)
+}
+
+pub async fn item_close(state: &AppState, id: i64, note: Option<&str>, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {
     let row = own_item(state, id).await?;
     if !matches!(row.state.as_str(), "open" | "selected") {
         let nothing = format!("nothing to do: item {id} is already closed");
@@ -323,12 +332,13 @@ pub async fn item_close(state: &AppState, id: i64, note: Option<&str>, dry_run: 
         return Ok(ItemOut::dry(Some(item_view(row.clone())), Some(format!("close item {id}: {}", row.short)), String::new()));
     }
     iq::close(&state.pool, id, &line, false, iq::By::Agent, now_ms()).await?;
-    let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
-    items::publish(state, row.clone()).await?;
-    Ok(ItemOut::applied(true, item_view(row)))
+    let after = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    items::publish(state, after.clone()).await?;
+    let summary = format!("closed item {id}: {}", after.short);
+    recorded(state, "item_close", &row, after, &summary, actor).await
 }
 
-pub async fn item_reopen(state: &AppState, id: i64, dry_run: bool) -> ServiceResult<ItemOut> {
+pub async fn item_reopen(state: &AppState, id: i64, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {
     let row = own_item(state, id).await?;
     if matches!(row.state.as_str(), "open" | "selected") {
         let nothing = format!("nothing to do: item {id} is already open");
@@ -340,9 +350,10 @@ pub async fn item_reopen(state: &AppState, id: i64, dry_run: bool) -> ServiceRes
     if !iq::reopen(&state.pool, id, now_ms()).await? {
         return Err(ServiceError::Conflict("an open item with the same source exists".into()));
     }
-    let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
-    items::publish(state, row.clone()).await?;
-    Ok(ItemOut::applied(true, item_view(row)))
+    let after = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    items::publish(state, after.clone()).await?;
+    let summary = format!("reopened item {id}: {}", after.short);
+    recorded(state, "item_reopen", &row, after, &summary, actor).await
 }
 
 pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: Option<&str>, dry_run: bool) -> ServiceResult<ItemOut> {

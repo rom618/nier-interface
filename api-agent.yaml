@@ -22,7 +22,10 @@ routes:
     topic: 'required: topic id or exact name'
   destructive: false
   answer:
+    id: 77
+    dry_run: false
     changed: true
+    hint: undo with POST /api/agent/undo/77 (dry_run false to apply)
     item:
       id: 40
       kind: later
@@ -42,7 +45,7 @@ routes:
 - id: items.close
   method: POST
   path: /api/agent/items/{id}/close
-  does: close an item of any kind with a note; it only marks the item closed, a script is not run, a question not answered, a permission not approved; refused for La Poste messages and imported TODO lines
+  does: close an item of any kind with a note; it only marks the item closed, a script is not run, a question not answered, a permission not approved; refused for La Poste messages and imported TODO lines; recorded for undo
   when: the item is done
   params:
     id: item id
@@ -51,7 +54,10 @@ routes:
     note: closing note
   destructive: false
   answer:
+    id: 77
+    dry_run: false
     changed: true
+    hint: undo with POST /api/agent/undo/77 (dry_run false to apply)
     item:
       id: 40
       kind: later
@@ -97,7 +103,7 @@ routes:
 - id: items.reopen
   method: POST
   path: /api/agent/items/{id}/reopen
-  does: reopen a closed item of any kind; refused for La Poste messages and imported TODO lines
+  does: reopen a closed item of any kind; refused for La Poste messages and imported TODO lines; recorded for undo
   when: an item was closed by mistake
   params:
     id: item id
@@ -105,7 +111,10 @@ routes:
     dry_run: true answers the plan and writes nothing; default false
   destructive: false
   answer:
+    id: 77
+    dry_run: false
     changed: true
+    hint: undo with POST /api/agent/undo/77 (dry_run false to apply)
     item:
       id: 40
       kind: later
@@ -135,7 +144,10 @@ routes:
     topic: topic id or name to move the item to
   destructive: false
   answer:
+    id: 77
+    dry_run: false
     changed: true
+    hint: undo with POST /api/agent/undo/77 (dry_run false to apply)
     item:
       id: 40
       kind: later
@@ -902,8 +914,8 @@ routes:
 - id: undo
   method: POST
   path: /api/agent/undo/{id}
-  does: 'undo an applied change: names, kinds, archive state, threads, items, events and moved files go back'
-  when: a change was wrong; refused (409) while a later change on the same topic stands
+  does: 'undo an applied change: names, kinds, archive state, threads, items (closed or reopened ones go back), events and moved files go back'
+  when: a change was wrong; refused (409) while a later change on the same topic or item stands, or the item changed since
   params:
     id: applied change id from a change answer or GET /api/agent/sort/applied
   body:

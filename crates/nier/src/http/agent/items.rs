@@ -1,4 +1,4 @@
-use super::{AgentJson, WriteKey, done, write};
+use super::{AgentJson, WriteKey, actor, done, write};
 use crate::AppState;
 use crate::error::AgentError;
 use crate::db::items::Owner;
@@ -74,10 +74,10 @@ pub async fn create(State(state): State<AppState>, WriteKey(key): WriteKey, Agen
 #[utoipa::path(post, path = "/api/agent/items/{id}/close", tag = "agent", operation_id = "agent_items_close", params(("id" = i64, Path)), request_body = CloseIn, responses((status = 200, body = ItemOut), (status = 403, description = "a La Poste message or an imported TODO line"), (status = 404)))]
 pub async fn close(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<CloseIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/items/{id}/close", body.dry_run, async {
-        let out = agent::item_close(&state, id, body.note.as_deref(), body.dry_run).await?;
+        let out = agent::item_close(&state, id, body.note.as_deref(), &actor(&key), body.dry_run).await?;
         let Some(item) = &out.item else { return done(&out, String::new(), None) };
         let summary = if out.changed { format!("closed item {id}: {}", item.short) } else { format!("item {id} was not open") };
-        done(&out, summary, None)
+        done(&out, summary, out.id)
     })
     .await
 }
@@ -85,10 +85,10 @@ pub async fn close(State(state): State<AppState>, WriteKey(key): WriteKey, Path(
 #[utoipa::path(post, path = "/api/agent/items/{id}/reopen", tag = "agent", operation_id = "agent_items_reopen", params(("id" = i64, Path)), request_body = ReopenIn, responses((status = 200, body = ItemOut), (status = 403, description = "a La Poste message or an imported TODO line"), (status = 404), (status = 409)))]
 pub async fn reopen(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<ReopenIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/items/{id}/reopen", body.dry_run, async {
-        let out = agent::item_reopen(&state, id, body.dry_run).await?;
+        let out = agent::item_reopen(&state, id, &actor(&key), body.dry_run).await?;
         let Some(item) = &out.item else { return done(&out, String::new(), None) };
         let summary = if out.changed { format!("reopened item {id}: {}", item.short) } else { format!("item {id} was already open") };
-        done(&out, summary, None)
+        done(&out, summary, out.id)
     })
     .await
 }
