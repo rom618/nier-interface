@@ -33,7 +33,9 @@ async fn health_fails_with_503_when_disk_full() {
     assert_eq!(body["disk_full"], true);
     assert_eq!(body["disk_free"], 0);
     env.disk.set_free(10 << 30);
-    nier::services::disk::check_once(&env.state).await;
+    for _ in 0..nier::services::disk::RECOVER_PROBES {
+        nier::services::disk::check_once(&env.state).await;
+    }
     let (s, body) = env.call("GET", "/api/health", None).await;
     assert_eq!(s, 200);
     assert_eq!(body["ok"], true);

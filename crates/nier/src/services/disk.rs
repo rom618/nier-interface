@@ -14,6 +14,7 @@ use utoipa::ToSchema;
 pub const FULL_BELOW: u64 = 256 << 20;
 pub const LOW_BELOW: u64 = 5 << 30;
 pub const DISK_POLL: Duration = Duration::from_secs(5);
+pub const RECOVER_PROBES: u32 = 3;
 
 pub trait DiskProbe: Send + Sync {
     fn free_bytes(&self, path: &Path) -> std::io::Result<(u64, u64)>;
@@ -83,11 +84,12 @@ pub struct Watch {
     probe: Arc<dyn DiskProbe>,
     status: Mutex<DiskStatus>,
     affected: Mutex<BTreeSet<i64>>,
+    good_probes: Mutex<u32>,
 }
 
 impl Watch {
     pub fn new(probe: Arc<dyn DiskProbe>) -> Self {
-        Self { probe, status: Mutex::new(DiskStatus::default()), affected: Mutex::new(BTreeSet::new()) }
+        Self { probe, status: Mutex::new(DiskStatus::default()), affected: Mutex::new(BTreeSet::new()), good_probes: Mutex::new(0) }
     }
 
     pub fn status(&self) -> DiskStatus {
@@ -135,7 +137,19 @@ pub async fn check_once(state: &AppState) {
         }
     }
     let Some((free, path)) = worst else { return };
-    let (full, low) = (free < FULL_BELOW, free < LOW_BELOW);
+    let full = {
+        let mut good = state.disk.good_probes.lock().unwrap();
+        if free < FULL_BELOW {
+            *good = 0;
+            true
+        } else if state.disk.is_full() {
+            *good += 1;
+            *good < RECOVER_PROBES
+        } else {
+            false
+        }
+    };
+    let low = full || free < LOW_BELOW;
     if full {
         let mut affected = state.disk.affected.lock().unwrap();
         affected.extend(state.workers.all().iter().filter(|r| crate::services::workers::turn_active(r)).map(|r| r.thread_id));

@@ -2,6 +2,13 @@ mod common;
 use nier::services::disk::check_once;
 use nier::services::stream::StreamMsg;
 
+async fn recover(env: &common::Env) {
+    env.disk.set_free(10 << 30);
+    for _ in 0..nier::services::disk::RECOVER_PROBES {
+        check_once(&env.state).await;
+    }
+}
+
 fn drain(rx: &mut tokio::sync::broadcast::Receiver<StreamMsg>) -> Vec<StreamMsg> {
     let mut out = Vec::new();
     while let Ok(m) = rx.try_recv() {
@@ -28,8 +35,7 @@ async fn disk_watch_flags_full_and_recovers() {
     assert!(matches!(&msgs[0], StreamMsg::Disk { full: true, low: true, free_bytes: 0, .. }));
     check_once(&env.state).await;
     assert!(drain(&mut rx).is_empty());
-    env.disk.set_free(10 << 30);
-    check_once(&env.state).await;
+    recover(&env).await;
     assert!(!env.state.disk.is_full());
     assert!(env.state.disk.status().since.is_none());
     let msgs = drain(&mut rx);
@@ -73,8 +79,7 @@ async fn send_refused_while_disk_full() {
     assert!(body["error"].as_str().unwrap().contains("disk full"), "{body}");
     assert_eq!(rows(&env).await, stored);
     assert_eq!(env.engine.sent(&name).len(), before);
-    env.disk.set_free(10 << 30);
-    check_once(&env.state).await;
+    recover(&env).await;
     let (status, body) = env.call("POST", &path, Some(serde_json::json!({"text": "again"}))).await;
     assert_eq!(status, 200, "{body}");
     env.settle(thread).await;
@@ -123,8 +128,7 @@ async fn sweep_quiet_while_disk_full() {
     assert_eq!((report.undelivered, report.stuck), (0, 0));
     assert_eq!(env.sink.count_of(nier::services::bugs::BugKind::MessageNotDelivered), 0);
     assert_eq!(env.sink.count_of(nier::services::bugs::BugKind::WorkerStuck), 0);
-    env.disk.set_free(10 << 30);
-    check_once(&env.state).await;
+    recover(&env).await;
     let report = nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 6000).await;
     assert_eq!(report.undelivered, 1);
 }
@@ -144,9 +148,7 @@ async fn threads_that_were_working_get_one_note_when_space_is_back() {
     env.disk.set_free(0);
     check_once(&env.state).await;
     check_once(&env.state).await;
-    env.disk.set_free(10 << 30);
-    check_once(&env.state).await;
-    check_once(&env.state).await;
+    recover(&env).await;
     let notes = |t: i64| {
         let pool = env.state.pool.clone();
         async move {
@@ -180,8 +182,7 @@ async fn an_agent_question_is_not_answered_while_disk_full() {
     let (_, list) = env.call("GET", "/api/pending", None).await;
     assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
     assert_eq!(open_items(&env).await, 1);
-    env.disk.set_free(10 << 30);
-    check_once(&env.state).await;
+    recover(&env).await;
     let (status, body) = env.call("POST", &path, Some(serde_json::json!({"choice": "y"}))).await;
     assert_eq!(status, 200, "{body}");
     env.wait_sent("nier-1", 2).await;
@@ -213,9 +214,50 @@ async fn a_blocking_item_stays_open_while_disk_full() {
     let (status, body) = env.call("POST", &path, Some(serde_json::json!({"choice": "pg"}))).await;
     assert_eq!(status, 507, "{body}");
     assert_eq!(open_items(&env).await, 1);
-    env.disk.set_free(10 << 30);
-    check_once(&env.state).await;
+    recover(&env).await;
     let (status, body) = env.call("POST", &path, Some(serde_json::json!({"choice": "pg"}))).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["state"], "closed");
+}
+
+#[tokio::test]
+async fn a_disk_hovering_around_the_threshold_is_one_episode() {
+    let env = common::env().await;
+    let busy = env.new_thread("busy").await;
+    env.call("POST", &format!("/api/threads/{busy}/messages"), Some(serde_json::json!({"text": "boot"}))).await;
+    env.wait_events(busy, 2).await;
+    env.engine.set_silent(true);
+    env.call("POST", &format!("/api/threads/{busy}/messages"), Some(serde_json::json!({"text": "no reply to this"}))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let mut rx = env.state.bus.subscribe();
+    env.disk.set_free(0);
+    check_once(&env.state).await;
+    for _ in 0..4 {
+        env.disk.set_free(10 << 30);
+        check_once(&env.state).await;
+        check_once(&env.state).await;
+        assert!(env.state.disk.is_full());
+        env.disk.set_free(0);
+        check_once(&env.state).await;
+    }
+    env.disk.set_free(10 << 30);
+    for _ in 0..nier::services::disk::RECOVER_PROBES - 1 {
+        check_once(&env.state).await;
+        assert!(env.state.disk.is_full());
+    }
+    let notes = || async {
+        sqlx::query_scalar::<_, String>("SELECT body_json FROM events WHERE thread_id = ? AND kind = 'notice'")
+            .bind(busy)
+            .fetch_all(&env.state.pool)
+            .await
+            .unwrap()
+    };
+    assert!(notes().await.is_empty());
+    check_once(&env.state).await;
+    assert!(!env.state.disk.is_full());
+    assert_eq!(notes().await.len(), 1);
+    let msgs = drain(&mut rx);
+    assert_eq!(msgs.len(), 2, "{msgs:?}");
+    assert!(matches!(&msgs[0], StreamMsg::Disk { full: true, .. }));
+    assert!(matches!(&msgs[1], StreamMsg::Disk { full: false, .. }));
 }
