@@ -350,15 +350,18 @@ impl Lp {
     }
 
     async fn card(&self, mid: &str) -> Value {
-        for _ in 0..400 {
-            if let Some(i) = self.items().await.into_iter().find(|i| i["laposte"]["mid"] == mid && i["state"] == "open")
-                && nier::db::laposte::message(&self.env.state.pool, mid).await.unwrap().is_some_and(|m| m.card_id == i["id"].as_i64())
-            {
-                return i;
+        let mut found = None;
+        common::wait_for(&format!("an open card linked to {mid}"), async || {
+            for i in self.items().await {
+                if i["laposte"]["mid"] == mid && i["state"] == "open" && nier::db::laposte::message(&self.env.state.pool, mid).await.unwrap().is_some_and(|m| m.card_id == i["id"].as_i64()) {
+                    found = Some(i);
+                    return true;
+                }
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("no open card linked to {mid}: {:?}", self.items().await);
+            false
+        })
+        .await;
+        found.unwrap()
     }
 
     fn worker_texts(&self) -> Vec<String> {
@@ -422,13 +425,7 @@ fn acks(d: &Daemon, mid: &str) -> Vec<String> {
 }
 
 async fn wait_acks(d: &Daemon, mid: &str, want: &[&str]) {
-    for _ in 0..400 {
-        if acks(d, mid) == want {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("La Poste never got the acks {want:?} for {mid}: {:?}", acks(d, mid));
+    common::wait_for(&format!("La Poste getting the acks {want:?} for {mid}"), async || acks(d, mid) == want).await;
 }
 
 #[tokio::test]

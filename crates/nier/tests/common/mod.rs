@@ -102,17 +102,8 @@ impl Env {
     }
 
     pub async fn wait_pressed(&self, name: &str, n: usize) -> Vec<nier::engine::Key> {
-        for _ in 0..400 {
-            let pressed = self.engine.pressed(name);
-            if pressed.len() >= n {
-                return pressed;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!(
-            "{name} never got {n} key presses: {:?}",
-            self.engine.pressed(name)
-        );
+        wait_for(&format!("{name} getting {n} key presses"), async || self.engine.pressed(name).len() >= n).await;
+        self.engine.pressed(name)
     }
 
     pub async fn settle(&self, thread: i64) {
@@ -165,19 +156,16 @@ impl Env {
     }
 
     pub async fn wait_echoed(&self, thread: i64, text: &str) {
-        for _ in 0..400 {
+        wait_for(&format!("the echo of {text:?} in thread {thread} being claimed"), async || {
             let claimed: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND kind = 'user_text' AND json_extract(body_json, '$.text') = ? AND source_uuid IS NOT NULL")
                 .bind(thread)
                 .bind(text)
                 .fetch_one(&self.state.pool)
                 .await
                 .unwrap();
-            if claimed > 0 {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("the echo of {text:?} in thread {thread} was never claimed: {:?}", self.events(thread).await);
+            claimed > 0
+        })
+        .await;
     }
 
     pub async fn drain(&self, name: &str, thread: i64) {
