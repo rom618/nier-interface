@@ -1099,3 +1099,28 @@ async fn a_card_sent_to_a_topic_keeps_the_persons_choice_when_the_delivery_comes
     lp.worker_text("body of h1").await;
     assert_eq!(acks(&lp.daemon, "h1"), ["delivered", "processed"]);
 }
+
+#[tokio::test]
+async fn a_card_whose_send_or_refusal_failed_after_la_poste_took_it_stays_open() {
+    let lp = lp_env(|f| {
+        f.expiring = vec!["g1".into()];
+        f.deliver_fails = true;
+        f.refusal_ends = Some("kept".into());
+    })
+    .await;
+    let billing = lp.topic("billing-export").await;
+    lp.live().await;
+    lp.daemon.arrive("g1", "Mathieu", "the invoice export fails", None);
+    let sent = lp.card("g1").await;
+    let (s, v) = lp.answer(&sent, json!({"choice": "send", "topic_id": billing})).await;
+    assert_eq!(s, 409, "{v}");
+    lp.daemon.arrive("g2", "Yohan", "buy me a pony", None);
+    let refused = lp.card("g2").await;
+    let (s, v) = lp.answer(&refused, json!({"choice": "refuse", "text": "no"})).await;
+    assert_ne!(s, 200, "{v}");
+    lp.daemon.full_pass().await;
+    for card in [&sent, &refused] {
+        let now = lp.item_where(|i| i["id"] == card["id"]).await;
+        assert_eq!(now["state"], "open", "a failure after La Poste took the message keeps the card: {now}");
+    }
+}

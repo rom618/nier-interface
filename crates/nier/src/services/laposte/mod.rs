@@ -912,12 +912,14 @@ async fn send_card(state: &AppState, item: &ItemRow, view: &LaposteView, to: i64
     }
     let helper = ensure_helper(state, topic.id).await?;
     q::decide(&state.pool, &view.mid, Some("send"), Some(topic.id), thread, now_ms()).await?;
-    if let Err(e) = deliver_to(state, view, &helper.conv).await {
-        q::decide(&state.pool, &view.mid, None, None, None, now_ms()).await?;
-        if e.code == code::NO_MESSAGE {
+    if let Err(Failed { error, dequeued }) = deliver_to(state, view, &helper.conv).await {
+        if !dequeued {
+            q::decide(&state.pool, &view.mid, None, None, None, now_ms()).await?;
+        }
+        if error.code == code::NO_MESSAGE {
             close_item(state, item.id, "sorted elsewhere", None, By::Nier).await?;
         }
-        return Err(unavailable(e));
+        return Err(unavailable(error));
     }
     let thread = thread_for(state, topic.id, &view.mid).await?;
     let summary = format!("sent to {}", topic.name);
@@ -956,22 +958,30 @@ async fn outcome(state: &AppState, short: &str) -> Result<Outcome, RpcError> {
     }
 }
 
+/// `dequeued`: La Poste had already taken the message out of the ones to sort when this failed.
+struct Failed {
+    error: RpcError,
+    dequeued: bool,
+}
+
 /// Delivers the message into `conv`; a message that expired (before or while being sorted) is delivered anyway by `laposte deliver --conv`.
-async fn deliver_to(state: &AppState, view: &LaposteView, conv: &str) -> Result<(), RpcError> {
-    let expired = if track(state, &view.short).await?.final_.as_deref() == Some("expired") {
+async fn deliver_to(state: &AppState, view: &LaposteView, conv: &str) -> Result<(), Failed> {
+    let to_sort = |error| Failed { error, dequeued: false };
+    let taken = |error| Failed { error, dequeued: true };
+    let expired = if track(state, &view.short).await.map_err(to_sort)?.final_.as_deref() == Some("expired") {
         true
     } else {
-        decide(state, json!({"mid": view.mid, "action": "deliver", "conv": conv, "follow_hours": FOLLOW_HOURS, "tell_conv": false})).await?;
-        matches!(outcome(state, &view.short).await?, Outcome::Expired)
+        decide(state, json!({"mid": view.mid, "action": "deliver", "conv": conv, "follow_hours": FOLLOW_HOURS, "tell_conv": false})).await.map_err(to_sort)?;
+        matches!(outcome(state, &view.short).await.map_err(taken)?, Outcome::Expired)
     };
     if !expired {
         return Ok(());
     }
-    let rpc = cli(state).await.map_err(|e| RpcError { code: code::CLOSED, message: e.to_string() })?;
-    rpc.call_as::<wire::Delivered>("deliver", json!({"ref": view.short, "conv": conv, "here": false, "env": {}})).await?;
-    match outcome(state, &view.short).await? {
+    let rpc = cli(state).await.map_err(|e| taken(RpcError { code: code::CLOSED, message: e.to_string() }))?;
+    rpc.call_as::<wire::Delivered>("deliver", json!({"ref": view.short, "conv": conv, "here": false, "env": {}})).await.map_err(taken)?;
+    match outcome(state, &view.short).await.map_err(taken)? {
         Outcome::Delivered => Ok(()),
-        Outcome::Expired => Err(RpcError { code: code::BAD_TRANSITION, message: "La Poste still reports it expired".into() }),
+        Outcome::Expired => Err(taken(RpcError { code: code::BAD_TRANSITION, message: "La Poste still reports it expired".into() })),
     }
 }
 
@@ -998,15 +1008,17 @@ async fn refuse(state: &AppState, item: &ItemRow, view: &LaposteView, reason: Op
     let reason = reason.map(str::trim).filter(|r| !r.is_empty()).unwrap_or(DEFAULT_REFUSAL);
     q::decide(&state.pool, &view.mid, Some("later"), None, None, now_ms()).await?;
     let sent = async {
-        decide(state, json!({"mid": view.mid, "action": "refuse", "reason": reason})).await?;
-        refusal_outcome(state, &view.short).await
+        decide(state, json!({"mid": view.mid, "action": "refuse", "reason": reason})).await.map_err(|error| Failed { error, dequeued: false })?;
+        refusal_outcome(state, &view.short).await.map_err(|error| Failed { error, dequeued: true })
     };
-    if let Err(e) = sent.await {
-        q::decide(&state.pool, &view.mid, None, None, None, now_ms()).await?;
-        if e.code == code::NO_MESSAGE {
+    if let Err(Failed { error, dequeued }) = sent.await {
+        if !dequeued {
+            q::decide(&state.pool, &view.mid, None, None, None, now_ms()).await?;
+        }
+        if error.code == code::NO_MESSAGE {
             close_item(state, item.id, "sorted elsewhere", None, By::Nier).await?;
         }
-        return Err(unavailable(e));
+        return Err(unavailable(error));
     }
     close_item(state, item.id, &format!("refused: {reason}"), None, By::Person).await
 }
