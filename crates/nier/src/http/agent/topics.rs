@@ -78,12 +78,13 @@ pub async fn get(State(state): State<AppState>, Path(reference): Path<String>) -
 
 #[utoipa::path(post, path = "/api/agent/topics", tag = "agent", operation_id = "agent_topics_create", request_body = CreateIn, responses((status = 200, body = TopicOut), (status = 400), (status = 403)))]
 pub async fn create(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<CreateIn>) -> Result<Json<Value>, AgentError> {
-    if body.dry_run {
-        return preview(format!("create {} topic {} unless it exists", body.kind, body.name));
-    }
-    write(&state, &key, "POST /api/agent/topics", false, async {
-        let out = agent::topic_create(&state, &body.name, &body.kind, body.state.as_deref(), body.goal.as_deref()).await?;
-        let summary = if out.changed { format!("created topic {} ({})", out.topic.name, out.topic.id) } else { format!("topic {} exists", out.topic.name) };
+    write(&state, &key, "POST /api/agent/topics", body.dry_run, async {
+        let out = agent::topic_create(&state, &body.name, &body.kind, body.state.as_deref(), body.goal.as_deref(), body.dry_run).await?;
+        let summary = match &out.topic {
+            Some(t) if out.changed => format!("created topic {} ({})", t.name, t.id),
+            Some(t) => format!("topic {} exists", t.name),
+            None => format!("would create topic {}", body.name),
+        };
         done(&out, summary, None)
     })
     .await
@@ -224,7 +225,8 @@ pub async fn info(State(state): State<AppState>, WriteKey(key): WriteKey, Path(r
     }
     write(&state, &key, "POST /api/agent/topics/{reference}/info", false, async {
         let out = agent::topic_info(&state, &reference, InfoPatch { goal: body.goal, notes: body.notes, doc_page: body.doc_page }).await?;
-        let summary = if out.changed { format!("updated info of {} ({})", out.topic.name, out.topic.id) } else { format!("info of {} unchanged", out.topic.name) };
+        let t = out.topic.as_ref().expect("an applied info answers its topic");
+        let summary = if out.changed { format!("updated info of {} ({})", t.name, t.id) } else { format!("info of {} unchanged", t.name) };
         done(&out, summary, None)
     })
     .await

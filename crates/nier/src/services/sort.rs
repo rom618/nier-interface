@@ -312,8 +312,14 @@ pub async fn accept(state: &AppState, id: i64, edits: Edits) -> ServiceResult<Pr
     view_of(state, id).await
 }
 
-pub async fn refuse_with(state: &AppState, id: i64, reason: Option<&str>) -> ServiceResult<ProposalView> {
+pub async fn refuse_with(state: &AppState, id: i64, reason: Option<&str>, dry_run: bool) -> ServiceResult<ProposalView> {
     let p = q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    if dry_run {
+        if p.state != "pending" {
+            return Err(ServiceError::Conflict("already decided".into()));
+        }
+        return view_of(state, id).await;
+    }
     if !q::decide(&state.pool, id, "refused", &p.action, p.target.as_deref(), reason, now_ms()).await? {
         return Err(ServiceError::Conflict("already decided".into()));
     }
@@ -321,7 +327,7 @@ pub async fn refuse_with(state: &AppState, id: i64, reason: Option<&str>) -> Ser
 }
 
 pub async fn refuse(state: &AppState, id: i64) -> ServiceResult<ProposalView> {
-    refuse_with(state, id, None).await
+    refuse_with(state, id, None, false).await
 }
 
 pub async fn input_count(state: &AppState) -> ServiceResult<usize> {

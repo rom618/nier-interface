@@ -1,4 +1,4 @@
-use super::{AgentJson, WriteKey, actor, done, preview, write, yes};
+use super::{AgentJson, WriteKey, actor, done, write, yes};
 use crate::AppState;
 use crate::db::sort::RunRow;
 use crate::error::AgentError;
@@ -128,11 +128,13 @@ pub async fn accept(State(state): State<AppState>, WriteKey(key): WriteKey, Path
 
 #[utoipa::path(post, path = "/api/agent/sort/proposals/{id}/refuse", tag = "agent", operation_id = "agent_sort_refuse", params(("id" = i64, Path)), request_body = RefuseIn, responses((status = 200, body = ProposalView), (status = 404), (status = 409)))]
 pub async fn refuse(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<RefuseIn>) -> Result<Json<Value>, AgentError> {
-    if body.dry_run {
-        return preview(format!("refuse proposal {id}"));
-    }
-    write(&state, &key, "POST /api/agent/sort/proposals/{id}/refuse", false, async {
-        let out = sort::refuse_with(&state, id, body.reason.as_deref()).await?;
+    write(&state, &key, "POST /api/agent/sort/proposals/{id}/refuse", body.dry_run, async {
+        let out = sort::refuse_with(&state, id, body.reason.as_deref(), body.dry_run).await?;
+        if body.dry_run {
+            let plan = format!("refuse proposal {id}: {} {}", out.proposal.action, out.proposal.target.as_deref().unwrap_or(&out.topic));
+            let hint = "nothing changed yet; send dry_run false to apply";
+            return done(&json!({"dry_run": true, "changed": false, "plan": [plan], "hint": hint, "proposal": out}), String::new(), None);
+        }
         done(&out, format!("refused proposal {id}"), None)
     })
     .await

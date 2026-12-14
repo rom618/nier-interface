@@ -196,7 +196,7 @@ pub async fn topic_info(state: &AppState, reference: &str, patch: InfoPatch) -> 
     let before = (t.goal.clone(), t.notes.clone(), t.doc_page.clone());
     let v = topics::set_info(state, t.id, patch).await?;
     let changed = before != (v.topic.goal.clone(), v.topic.notes.clone(), v.topic.doc_page.clone());
-    Ok(TopicOut { changed, topic: agent_topic(v, true) })
+    Ok(TopicOut::applied(changed, agent_topic(v, true)))
 }
 
 pub async fn folder_list(state: &AppState, reference: &str, dir: &str) -> ServiceResult<Vec<FileEntry>> {
@@ -218,11 +218,23 @@ pub async fn folder_raw(state: &AppState, reference: &str, path: &str) -> Servic
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct TopicOut {
+    pub dry_run: bool,
     pub changed: bool,
-    pub topic: AgentTopic,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic: Option<AgentTopic>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
-pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_state: Option<&str>, goal: Option<&str>) -> ServiceResult<TopicOut> {
+impl TopicOut {
+    fn applied(changed: bool, topic: AgentTopic) -> Self {
+        TopicOut { dry_run: false, changed, topic: Some(topic), plan: Vec::new(), hint: None }
+    }
+}
+
+pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_state: Option<&str>, goal: Option<&str>, dry_run: bool) -> ServiceResult<TopicOut> {
     let name = topics::valid_name(name)?;
     let kind = match kind {
         "area" => TopicKind::Area,
@@ -233,11 +245,24 @@ pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_stat
         return Err(ServiceError::BadRequest("state must be active or paused".into()));
     }
     if let Some(existing) = tq::get_topic_by_name(&state.pool, &name).await? {
-        return Ok(TopicOut { changed: false, topic: topic_get(state, &existing.id.to_string()).await? });
+        let topic = topic_get(state, &existing.id.to_string()).await?;
+        if dry_run {
+            let hint = Some(format!("nothing to do: topic {} exists (id {})", topic.name, topic.id));
+            return Ok(TopicOut { dry_run: true, changed: false, topic: Some(topic), plan: Vec::new(), hint });
+        }
+        return Ok(TopicOut::applied(false, topic));
     }
     let goal = goal.map(str::trim).filter(|g| !g.is_empty());
     if goal.is_some_and(|g| g.chars().count() > topics::GOAL_MAX_CHARS || g.contains('\n')) {
         return Err(ServiceError::BadRequest(format!("goal must be one line of at most {} characters", topics::GOAL_MAX_CHARS)));
+    }
+    if dry_run {
+        let mut extras = Vec::new();
+        extras.extend(initial_state.filter(|s| *s != "active").map(str::to_string));
+        extras.extend(goal.map(|g| format!("goal: {g}")));
+        let tail = if extras.is_empty() { String::new() } else { format!(" ({})", extras.join(", ")) };
+        let plan = vec![format!("create {} topic {name}{tail}", if kind == TopicKind::Area { "area" } else { "task" })];
+        return Ok(TopicOut { dry_run: true, changed: false, topic: None, plan, hint: Some("nothing changed yet; send dry_run false to apply".into()) });
     }
     let view = topics::create(state, &name, kind, None).await?;
     if let Some(s) = initial_state.filter(|s| *s != "active") {
@@ -249,7 +274,7 @@ pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_stat
     if initial_state.is_some_and(|s| s != "active") || goal.is_some() {
         state.bus.send(crate::services::stream::StreamMsg::Topics);
     }
-    Ok(TopicOut { changed: true, topic: topic_get(state, &view.topic.id.to_string()).await? })
+    Ok(TopicOut::applied(true, topic_get(state, &view.topic.id.to_string()).await?))
 }
 
 pub async fn thread_events(state: &AppState, thread_id: i64, after: Option<i64>, limit: Option<usize>) -> ServiceResult<Vec<crate::services::conversation::EventView>> {

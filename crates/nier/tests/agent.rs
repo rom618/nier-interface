@@ -748,9 +748,46 @@ async fn non_destructive_writes_accept_dry_run_and_change_nothing_when_true() {
     let (_, v) = call(&env, &w, "GET", "/api/agent/topics/alpha", None).await;
     assert!(v["goal"].is_null() || v["goal"] == "");
     let (s, _) = call(&env, &w, "POST", "/api/agent/sort/proposals/1/refuse", Some(json!({"dry_run": true}))).await;
-    assert_eq!(s, 200);
+    assert_eq!(s, 404);
     let n = writes(&env).await.len();
     assert_eq!(n, 2);
+}
+
+#[tokio::test]
+async fn topic_create_and_refuse_dry_runs_answer_like_the_real_call() {
+    let env = common::env().await;
+    let (w, r) = keys(&env).await;
+    let id = topic(&env, "kitty", "task").await;
+    topic(&env, "old-stuff", "task").await;
+    for body in [json!({"name": "beta", "kind": "weird"}), json!({"name": " ", "kind": "task"}), json!({"name": "beta", "kind": "task", "state": "done"}), json!({"name": "beta", "kind": "task", "goal": "a\nb"})] {
+        let mut dry = body.clone();
+        dry["dry_run"] = json!(true);
+        assert_eq!(call(&env, &w, "POST", "/api/agent/topics", Some(dry)).await.0, 400, "{body}");
+    }
+    let (s, v) = call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "kitty", "kind": "task", "dry_run": true}))).await;
+    assert_eq!((s, v["changed"].as_bool(), v["dry_run"].as_bool()), (200, Some(false), Some(true)), "{v}");
+    assert!(v.get("plan").is_none_or(|p| p.as_array().unwrap().is_empty()));
+    assert!(v["hint"].as_str().unwrap().contains(&id.to_string()), "{v}");
+    let (s, v) = call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "beta", "kind": "task", "state": "paused", "goal": "g", "dry_run": true}))).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["plan"].as_array().unwrap().len(), 1, "{v}");
+    assert!(v.get("topic").is_none(), "{v}");
+    let (_, v) = call(&env, &r, "GET", "/api/agent/topics?q=beta", None).await;
+    assert!(v.as_array().unwrap().is_empty());
+    assert_eq!(call(&env, &w, "POST", "/api/agent/sort/proposals/999/refuse", Some(json!({"dry_run": true}))).await.0, 404);
+    let (_, run) = call(&env, &w, "POST", "/api/agent/sort/propose", Some(json!({"dry_run": false}))).await;
+    let (_, st) = call(&env, &r, "GET", &format!("/api/agent/topics/{}", run["run"]["topic_id"].as_i64().unwrap()), None).await;
+    let thread = st["threads"][0]["id"].as_i64().unwrap();
+    press(&env, thread, "kitty", "archive", None).await;
+    let (_, pending) = call(&env, &r, "GET", "/api/agent/sort/proposals?state=pending", None).await;
+    let p = pending[0]["id"].as_i64().unwrap();
+    let path = format!("/api/agent/sort/proposals/{p}/refuse");
+    let (s, v) = call(&env, &w, "POST", &path, Some(json!({"dry_run": true}))).await;
+    assert_eq!((s, v["changed"].as_bool(), v["proposal"]["state"].as_str()), (200, Some(false), Some("pending")), "{v}");
+    assert_eq!(v["plan"].as_array().unwrap().len(), 1);
+    assert_eq!(call(&env, &w, "POST", &path, Some(json!({"dry_run": false}))).await.0, 200);
+    assert_eq!(call(&env, &w, "POST", &path, Some(json!({"dry_run": true}))).await.0, 409);
+    assert_eq!(writes(&env).await.len(), 2);
 }
 
 #[tokio::test]
