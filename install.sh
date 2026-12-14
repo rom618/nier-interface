@@ -590,6 +590,17 @@ write_env() {
     mv -f "$new" "$ENV_FILE"
 }
 
+repoint_wants() {
+    local w target
+    for w in "$UNIT_DIR"/*.wants/"$1"; do
+        [ -L "$w" ] || continue
+        target=$(readlink "$w")
+        [ "$target" = "$UNIT_DIR/$1" ] && continue
+        [[ $target == "$DIR"/* ]] || continue
+        act "link $(short "$w") -> $(short "$UNIT_DIR/$1")" link_atomic "$UNIT_DIR/$1" "$w"
+    done
+}
+
 link_unit() {
     if [ -e "$1" ] && [ ! -L "$1" ]; then
         if ! cmp -s "$1" "$RELEASE_DIR/deploy/$2"; then backup_file "$1"; fi
@@ -680,6 +691,7 @@ for u in "${ENABLE_NOW[@]}"; do
         act "run systemctl --user enable --now $u" systemctl --user enable --now "$u"
         [ "$u" = nier.service ] && STARTED=1
     fi
+    repoint_wants "$u"
 done
 if [ "$RESTART" = 1 ] && [ "$WAS_ACTIVE" = 1 ] && [ "$STARTED" = 0 ]; then
     if ask_yn "restart Nier now?" y; then

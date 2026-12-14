@@ -50,7 +50,10 @@ for last; do :; done
 case "$2" in
   is-enabled) if [ -e "$d/sysd/enabled-$last" ]; then echo enabled; exit 0; fi; echo disabled; exit 1 ;;
   is-active) [ -e "$d/sysd/active-$last" ]; exit $? ;;
-  enable) touch "$d/sysd/enabled-$last" "$d/sysd/active-$last" ;;
+  enable)
+    touch "$d/sysd/enabled-$last" "$d/sysd/active-$last"
+    mkdir -p "$HOME/.config/systemd/user/default.target.wants"
+    ln -sfn "$(readlink -f "$HOME/.config/systemd/user/$last")" "$HOME/.config/systemd/user/default.target.wants/$last" ;;
 esac
 exit 0"#,
         );
@@ -239,6 +242,25 @@ fn uc_install_1_a_new_machine_gets_the_release_units_env_trust_launcher_and_mcp(
         assert_eq!(link_target(&env.path(&format!(".local/share/icons/hicolor/{s}x{s}/apps/nier.png"))), lib.join(format!("current/desktop/icons/{s}.png")).to_string_lossy());
     }
     assert!(env.leftovers().is_empty(), "{:?}", env.leftovers());
+}
+
+#[test]
+fn uc_install_10_enable_links_in_wants_directories_point_at_the_unit_in_the_user_directory() {
+    let Some(env) = Env::new("c1c1c1c1c1c1") else { return };
+    let tar = env.tarball("c1c1c1c1c1c1");
+    let tar = tar.to_str().unwrap();
+    assert_eq!(env.run(&work_args(tar), &WORK_ENV).code, Some(0));
+    let units = env.path(".config/systemd/user");
+    for u in ["nier.service", "nier-tmux.service", "nier-health.timer"] {
+        assert_eq!(link_target(&units.join("default.target.wants").join(u)), units.join(u).to_string_lossy(), "{u}");
+    }
+
+    let wants = units.join("default.target.wants/nier.service");
+    std::fs::remove_file(&wants).unwrap();
+    std::os::unix::fs::symlink(env.path(".local/lib/nier/releases/gone/deploy/nier.service"), &wants).unwrap();
+    let o = env.run(&["--yes"], &WORK_ENV);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert_eq!(link_target(&wants), units.join("nier.service").to_string_lossy());
 }
 
 #[test]
