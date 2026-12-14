@@ -365,6 +365,10 @@ async fn own_item(state: &AppState, id: i64) -> ServiceResult<iq::ItemRow> {
     Ok(row)
 }
 
+fn item_raced() -> ServiceError {
+    ServiceError::Conflict("the item changed since you read it".into())
+}
+
 async fn recorded(state: &AppState, action: &str, before: &iq::ItemRow, after: iq::ItemRow, summary: &str, actor: &str) -> ServiceResult<ItemOut> {
     let applied = item_change::record(state, action, Some(before), &after, summary, actor).await?;
     let mut out = ItemOut::applied(true, item_view(after));
@@ -384,7 +388,9 @@ pub async fn item_close(state: &AppState, id: i64, note: Option<&str>, actor: &s
     if dry_run {
         return Ok(ItemOut::dry(Some(item_view(row.clone())), Some(format!("close item {id}: {}", row.short)), String::new()));
     }
-    iq::close(&state.pool, id, &line, false, iq::By::Agent, now_ms()).await?;
+    if !iq::close_from(&state.pool, id, &row.state, &line, iq::By::Agent, now_ms()).await? {
+        return Err(item_raced());
+    }
     let after = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     items::publish(state, after.clone()).await?;
     let summary = format!("closed item {id}: {}", after.short);
@@ -439,7 +445,9 @@ pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: O
         return Ok(ItemOut::dry(Some(item_view(row.clone())), Some(format!("update item {id}: {}", row.short)), String::new()));
     }
     let short = if new_text == row.text { row.short.clone() } else { items::short_of(&new_text) };
-    iq::set_text_topic(&state.pool, id, &new_text, &short, new_topic, now_ms()).await?;
+    if !iq::set_text_topic(&state.pool, id, &row.state, &new_text, &short, new_topic, now_ms()).await? {
+        return Err(item_raced());
+    }
     let before = row;
     let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     items::publish(state, row.clone()).await?;
@@ -468,7 +476,9 @@ pub async fn item_owner(state: &AppState, id: i64, owner: iq::Owner, actor: &str
         let effect = if owner == iq::Owner::Agent { format!("it leaves rom's Later list for the tasks of {}", topic.name) } else { format!("it leaves the tasks of {} for rom's Later list", topic.name) };
         return Ok(ItemOut::dry(Some(item_view(row)), Some(format!("give item {id} to {who}: {effect}")), String::new()));
     }
-    iq::set_owner(&state.pool, id, owner.as_str(), now_ms()).await?;
+    if !iq::set_owner(&state.pool, id, &row.state, owner.as_str(), now_ms()).await? {
+        return Err(item_raced());
+    }
     let after = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     items::publish(state, after.clone()).await?;
     let summary = format!("gave item {id} to {who}: {}", after.short);

@@ -195,6 +195,18 @@ pub async fn close(pool: &Pool, id: i64, line: &str, fail: bool, by: By, now: i6
     Ok(())
 }
 
+pub async fn close_from(pool: &Pool, id: i64, from_state: &str, line: &str, by: By, now: i64) -> Result<bool, DbError> {
+    let r = sqlx::query("UPDATE items SET state = 'closed', closed_line = ?, closed_fail = 0, closed_by = ?, updated = ? WHERE id = ? AND state = ?")
+        .bind(line)
+        .bind(by.as_str())
+        .bind(now)
+        .bind(id)
+        .bind(from_state)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() == 1)
+}
+
 pub async fn close_with_result(pool: &Pool, id: i64, line: &str, result_json: &str, by: By, now: i64) -> Result<bool, DbError> {
     let r = sqlx::query("UPDATE items SET state = 'closed', closed_line = ?, closed_fail = 0, result_json = ?, closed_by = ?, updated = ? WHERE id = ? AND state = 'open'").bind(line).bind(result_json).bind(by.as_str()).bind(now).bind(id).execute(pool).await?;
     Ok(r.rows_affected() == 1)
@@ -217,14 +229,23 @@ pub async fn set_topic(pool: &Pool, id: i64, topic_id: i64) -> Result<(), DbErro
     Ok(())
 }
 
-pub async fn set_text_topic(pool: &Pool, id: i64, text: &str, short: &str, topic_id: i64, now: i64) -> Result<(), DbError> {
-    sqlx::query("UPDATE items SET text = ?, short = ?, topic_id = ?, updated = ? WHERE id = ?").bind(text).bind(short).bind(topic_id).bind(now).bind(id).execute(pool).await?;
-    Ok(())
+pub async fn set_text_topic(pool: &Pool, id: i64, from_state: &str, text: &str, short: &str, topic_id: i64, now: i64) -> Result<bool, DbError> {
+    let r = sqlx::query("UPDATE items SET text = ?, short = ?, topic_id = ?, updated = ? WHERE id = ? AND state = ?")
+        .bind(text)
+        .bind(short)
+        .bind(topic_id)
+        .bind(now)
+        .bind(id)
+        .bind(from_state)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() == 1)
 }
 
-pub async fn set_owner(pool: &Pool, id: i64, owner: &str, now: i64) -> Result<(), DbError> {
-    sqlx::query("UPDATE items SET owner = ?, updated = ? WHERE id = ?").bind(owner).bind(now).bind(id).execute(pool).await?;
-    Ok(())
+pub async fn set_owner(pool: &Pool, id: i64, from_state: &str, owner: &str, now: i64) -> Result<bool, DbError> {
+    let r =
+        sqlx::query("UPDATE items SET owner = ?, updated = ? WHERE id = ? AND state = ?").bind(owner).bind(now).bind(id).bind(from_state).execute(pool).await?;
+    Ok(r.rows_affected() == 1)
 }
 
 pub async fn set_run(pool: &Pool, id: i64, state: &str, exit_code: Option<i64>, log_path: Option<&str>, now: i64) -> Result<(), DbError> {

@@ -959,7 +959,7 @@ async fn items_owner_moves_between_person_and_agent_and_undoes() {
     let id2 = add_item(&env, &w, "alpha", "second").await;
     let (_, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id2}/owner"), Some(json!({"owner": "agent"}))).await;
     let c = v["id"].as_i64().unwrap();
-    nier::db::items::set_owner(&env.state.pool, id2, "person", 5).await.unwrap();
+    nier::db::items::set_owner(&env.state.pool, id2, "open", "person", 5).await.unwrap();
     let (s, v) = undo(&env, &w, c, false).await;
     assert_eq!(s, 409, "{v}");
     assert!(v.to_string().contains("changed since"), "{v}");
@@ -1001,4 +1001,24 @@ async fn items_owner_refusals_are_the_same_in_dry_run_and_for_real() {
         assert_eq!(s, 400);
     }
     assert_eq!(item(&env, &w, open).await["owner"], "person");
+}
+
+#[tokio::test]
+async fn an_item_write_after_the_person_answered_changes_nothing() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    topic(&env, "alpha", "task").await;
+    let pool = &env.state.pool;
+    let id = add_item(&env, &w, "alpha", "pick one").await;
+    let t = topic_id(&env, "alpha").await;
+    nier::db::items::select(pool, id, Some("done"), Some("my note"), 1).await.unwrap();
+    assert!(!nier::db::items::close_from(pool, id, "open", "closed by the agent: x", nier::db::items::By::Agent, 2).await.unwrap());
+    assert!(!nier::db::items::set_text_topic(pool, id, "open", "new", "new", t, 2).await.unwrap());
+    assert!(!nier::db::items::set_owner(pool, id, "open", "agent", 2).await.unwrap());
+    let row = nier::db::items::get(pool, id).await.unwrap().unwrap();
+    assert_eq!(
+        (row.state.as_str(), row.choice.as_deref(), row.note.as_deref(), row.text.as_str(), row.owner.as_str()),
+        ("selected", Some("done"), Some("my note"), "pick one", "person")
+    );
+    assert!(nier::db::items::close_from(pool, id, "selected", "closed by the agent: x", nier::db::items::By::Agent, 3).await.unwrap());
 }
