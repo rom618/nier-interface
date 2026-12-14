@@ -137,6 +137,12 @@ pub async fn resolve_topic(state: &AppState, reference: &str) -> ServiceResult<T
     {
         return Ok(general);
     }
+    if lower == "general" && !all.iter().any(|t| t.name.to_lowercase() == lower) {
+        let mut chats = all.iter().filter(|t| t.kind == "chat");
+        if let (Some(chat), None) = (chats.next(), chats.next()) {
+            return Ok(chat.clone());
+        }
+    }
     pick_topic(&all, reference)
 }
 

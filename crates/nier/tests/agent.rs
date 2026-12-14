@@ -604,6 +604,22 @@ async fn general_reference_resolves_to_the_general_topic() {
 }
 
 #[tokio::test]
+async fn general_reference_falls_back_to_the_only_chat_topic() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    assert_eq!(call(&env, &w, "GET", "/api/agent/topics/general", None).await.0, 404);
+    nier::services::topics::ensure_chat(&env.state).await.unwrap();
+    let chat = nier::db::topics::chat_topic(&env.state.pool).await.unwrap().unwrap().id;
+    for r in ["General", "general"] {
+        let (s, v) = call(&env, &w, "GET", &format!("/api/agent/topics/{r}"), None).await;
+        assert_eq!((s, v["id"].as_i64()), (200, Some(chat)), "{v}");
+    }
+    let id = nier::services::topics::general(&env.state).await.unwrap().id;
+    let (s, v) = call(&env, &w, "GET", "/api/agent/topics/general", None).await;
+    assert_eq!((s, v["id"].as_i64()), (200, Some(id)), "{v}");
+}
+
+#[tokio::test]
 async fn uc_agent_6_the_spec_route_equals_the_generated_spec() {
     let env = common::env().await;
     let (_, r) = keys(&env).await;
