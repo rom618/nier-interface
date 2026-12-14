@@ -189,8 +189,8 @@ pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>,
         }
         if need == Need::Question {
             if !answer_fits(raw.answer.as_deref(), choices.len()) {
-                tracing::warn!(thread_id, kind = %raw.kind, answer = ?raw.answer, choices = choices.len(), "question dropped: its answer type and its choices do not fit");
-                continue;
+                tracing::warn!(thread_id, kind = %raw.kind, answer = ?raw.answer, choices = choices.len(), "question kept as open: its answer type and its choices do not fit");
+                choices.clear();
             }
         } else {
             choices.clear();
@@ -217,7 +217,7 @@ fn named_items(quote: &str) -> Vec<i64> {
 }
 
 pub fn without_named_open_items(found: Vec<Found>, open_ids: &[i64]) -> Vec<Found> {
-    found.into_iter().filter(|f| !named_items(&f.quote).iter().any(|n| open_ids.contains(n))).collect()
+    found.into_iter().filter(|f| f.need == Need::Question || !named_items(&f.quote).iter().any(|n| open_ids.contains(n))).collect()
 }
 
 /// An open item of the thread already covers it: same text, or made from the same sentence.
@@ -406,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn a_question_whose_answer_type_does_not_fit_its_choices_is_dropped_and_the_others_stay() {
+    fn a_question_whose_answer_type_does_not_fit_its_choices_is_kept_as_an_open_question() {
         let item = |kind: &str, answer: Option<&str>, choices: &[&str]| {
             let mut v = json!({"kind": kind, "text": "Déployer ?", "quote": "Tu veux que je déploie en prod maintenant ?", "choices": choices});
             if let Some(a) = answer {
@@ -420,8 +420,8 @@ mod tests {
         assert!(kept(Some("open"), &[]));
         for (answer, choices) in [(Some("yes_no"), vec![]), (Some("yes_no"), vec!["Oui", "Non", "Peut-être"]), (Some("options"), vec!["A"]), (Some("open"), vec!["Oui", "Non"]), (None, vec!["Oui", "Non"]), (Some("maybe"), vec!["Oui", "Non"])] {
             let found = validate(1, &item("question", answer, &choices), REPLY).unwrap();
-            assert_eq!(found.len(), 1, "{answer:?} {choices:?}");
-            assert_eq!(found[0].need, Need::Todo);
+            assert_eq!(found.len(), 2, "{answer:?} {choices:?}");
+            assert!(found[0].need == Need::Question && found[0].choices.is_empty(), "{answer:?} {choices:?}");
         }
         let todo = validate(1, &item("todo", Some("yes_no"), &["a", "b"]), REPLY).unwrap();
         assert!(todo.len() == 2 && todo[0].choices.is_empty());
@@ -489,6 +489,8 @@ mod tests {
         let answer = json!({"items": [{"kind": "todo", "text": "Fusionner la PR", "quote": quote}]}).to_string();
         let found = validate(1, &answer, quote).unwrap();
         assert!(without_named_open_items(found.clone(), &[93, 94]).is_empty());
+        let question = validate(1, &json!({"items": [{"kind": "question", "text": "Fusionner ?", "quote": quote, "answer": "yes_no", "choices": ["Oui", "Non"]}]}).to_string(), quote).unwrap();
+        assert_eq!(without_named_open_items(question, &[93]).len(), 1, "a question naming an open item is still asked");
         assert_eq!(without_named_open_items(found.clone(), &[12]).len(), 1);
         assert_eq!(without_named_open_items(found, &[9]).len(), 1, "#9 is not #93");
     }

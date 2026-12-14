@@ -80,7 +80,7 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   full text) with the topic's name and makes at most 3
   items: a question (blocking, with an answer type: yes/no with two buttons, options with 2 to 6
   buttons, or open with none; "other" stays under the buttons; a question whose type does not
-  fit its choices is dropped and logged, the other items stay), or a `later` (todo-for-you); it never makes a `check` (measured 0 % right on real replies, so
+  fit its choices (or has none) is kept as an open question with no buttons, and logged), or a `later` (todo-for-you); it never makes a `check` (measured 0 % right on real replies, so
   a check the classifier returns is dropped). A reply that lists numbered questions
   with its recommendations ("answer ok if they suit you", as when a form could not show) makes one
   question per numbered question, up to 6, each with the recommended answer first and marked, then
@@ -89,7 +89,7 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   normal item answer: the question's answer goes to the session at once, the others with the next
   message. Alternatives: Haiku finds nothing (small talk, a report) and nothing is made; an item
   whose quote is not in the reply is dropped; an open item of the thread with the same text or made
-  from the same sentence, or one Haiku judges the same intent, is not made again, nor one whose quote
+  from the same sentence, or one Haiku judges the same intent, is not made again, nor a to-do whose quote
   names an open item ("item #93"); an item made for the person during the turn some other way
   (agent API from Bash or a sub-agent) stops the classification; a sentence that sends the person to an item or question of
   another topic, or advises about it, makes nothing here; neither do announcements of what the assistant
