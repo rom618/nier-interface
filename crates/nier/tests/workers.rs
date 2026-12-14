@@ -73,6 +73,22 @@ async fn idle_swap_leaves_a_marker_and_next_worker_gets_handoff_and_tail() {
 }
 
 #[tokio::test]
+async fn a_worker_found_again_after_a_restart_is_swapped_by_its_own_context() {
+    let env = common::env_with(|c| c.idle_swap_secs = 3300).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "first question").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_context("nier-1", "claude-opus-5-5", 120_000);
+    let fresh = nier::AppState::new(env.state.pool.clone(), env.state.config.clone(), env.engine.clone(), env.sink.clone());
+    workers::rebuild(&fresh).await.unwrap();
+    let soon = nier::db::now_ms() + 4000 * 1000;
+    assert_eq!(workers::sweep_once(&fresh, soon).await.swapped, 0);
+    assert_eq!(workers::sweep_once(&fresh, soon + 4000 * 1000).await.swapped, 1);
+    let marker = env.events(t).await.into_iter().find(|e| e["kind"] == "marker").unwrap();
+    assert_eq!(marker["body"]["context_tokens"], 120_000);
+}
+
+#[tokio::test]
 async fn swap_waits_for_open_tool_call_and_pending() {
     let env = common::env_with(|c| c.idle_swap_secs = 0).await;
     let t = env.new_thread("job").await;

@@ -115,10 +115,7 @@ async fn status_note(state: &AppState, thread_id: i64) -> ServiceResult<String> 
     let model = crate::services::topic_ops::effective_model(state, &thread).unwrap_or_else(|| "default".into());
     let effort = crate::services::topic_ops::effective_effort(state, &thread).unwrap_or_else(|| "default".into());
     let (context, session) = match state.workers.get(thread_id) {
-        Some(r) => {
-            let s = r.status.lock().unwrap();
-            (s.context_tokens, s.session_id.clone())
-        }
+        Some(r) => (crate::services::live::context_tokens(state, &r).await, r.status.lock().unwrap().session_id.clone()),
         None => (0, None),
     };
     Ok(format!(

@@ -74,7 +74,7 @@ pub fn cache_view(i: &CacheInputs) -> (Option<i64>, Option<i64>) {
     (cache_until, Some(until.max(i.last_activity + limit)))
 }
 
-pub fn apply_cache_view(s: &crate::services::workers::Status, meta: &mut crate::services::live::WorkerMeta, guards: bool) {
+pub fn apply_cache_view(s: &crate::services::workers::Status, meta: &mut crate::services::live::WorkerMeta, guards: bool, context_tokens: i64) {
     let (cache_until, warm_until) = cache_view(&CacheInputs {
         cache_warm: meta.cache_warm,
         expires_at: meta.cache_expires_at,
@@ -82,7 +82,7 @@ pub fn apply_cache_view(s: &crate::services::workers::Status, meta: &mut crate::
         warm_failed: s.warm_failed && s.last_warm >= s.last_activity,
         paused: s.warm_paused,
         guards,
-        context_tokens: s.context_tokens,
+        context_tokens,
         last_activity: s.last_activity,
     });
     meta.cache_until = cache_until;
@@ -90,10 +90,10 @@ pub fn apply_cache_view(s: &crate::services::workers::Status, meta: &mut crate::
 }
 
 /// Without a status line, the last model call read in the transcript stands for `prompt_cache`.
-pub fn apply_estimate_cache(s: &crate::services::workers::Status, meta: &mut crate::services::live::WorkerMeta, guards: bool) {
+pub fn apply_estimate_cache(s: &crate::services::workers::Status, meta: &mut crate::services::live::WorkerMeta, guards: bool, context_tokens: i64) {
     meta.cache_warm = s.last_usage > 0;
     meta.cache_expires_at = meta.cache_warm.then_some(s.last_usage + CACHE_TTL_MS);
-    apply_cache_view(s, meta, guards);
+    apply_cache_view(s, meta, guards, context_tokens);
 }
 
 pub const LIMITS_EVERY_MS: i64 = 120_000;
@@ -201,12 +201,13 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
         if !crate::services::workers::can(state, &running, "warming") {
             continue;
         }
-        let (ctx, idle, since, session, blocked) = {
+        let (idle, since, session, blocked) = {
             let s = running.status.lock().unwrap();
             let since = now - s.last_activity.max(s.last_warm);
-            (s.context_tokens, now - s.last_activity, since, s.session_id.clone(), s.working || s.stopping || !s.open_tools.is_empty() || s.warm_paused)
+            (now - s.last_activity, since, s.session_id.clone(), s.working || s.stopping || !s.open_tools.is_empty() || s.warm_paused)
         };
         let Some(session) = session else { continue };
+        let ctx = crate::services::live::context_tokens(state, &running).await;
         if blocked || !should_warm(ctx, idle, since) {
             continue;
         }

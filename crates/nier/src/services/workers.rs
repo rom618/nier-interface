@@ -1131,13 +1131,13 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
     Ok(Restart::Now)
 }
 
-pub fn set_meta(state: &AppState, thread_id: i64, worker_id: i64, meta: crate::services::live::WorkerMeta) {
+pub fn set_meta(state: &AppState, thread_id: i64, worker_id: i64, meta: crate::services::live::WorkerMeta, context_tokens: i64) {
     let Some(running) = state.workers.get(thread_id).filter(|r| r.worker_id == worker_id) else { return };
     let guards = crate::services::warming::guards_ok(state, crate::db::now_ms());
     let changed = {
         let mut s = running.status.lock().unwrap();
         let mut meta = meta;
-        crate::services::warming::apply_cache_view(&s, &mut meta, guards);
+        crate::services::warming::apply_cache_view(&s, &mut meta, guards, context_tokens);
         let changed = s.meta.as_ref() != Some(&meta);
         s.meta = Some(meta.clone());
         changed.then_some(meta)
@@ -1148,18 +1148,19 @@ pub fn set_meta(state: &AppState, thread_id: i64, worker_id: i64, meta: crate::s
 }
 
 pub async fn refresh_cache_view(state: &AppState, running: &Running, guards: bool) {
+    let ctx = crate::services::live::context_tokens(state, running).await;
     let changed = {
         let mut s = running.status.lock().unwrap();
         match s.meta.clone() {
             Some(mut meta) => {
-                crate::services::warming::apply_cache_view(&s, &mut meta, guards);
+                crate::services::warming::apply_cache_view(&s, &mut meta, guards, ctx);
                 let changed = s.meta.as_ref() != Some(&meta);
                 s.meta = Some(meta.clone());
                 changed.then_some(Some(meta))
             }
             None => {
                 let mut probe = crate::services::live::estimate_meta(&running.engine, "", "", 0, None);
-                crate::services::warming::apply_estimate_cache(&s, &mut probe, guards);
+                crate::services::warming::apply_estimate_cache(&s, &mut probe, guards, ctx);
                 (s.estimate_cache != (probe.cache_until, probe.warm_until)).then_some(None)
             }
         }
@@ -1291,10 +1292,9 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
 pub const SWAP_TEXT: &str = "Restarted from a summary";
 
 async fn mark_swap(state: &AppState, running: &Running) {
-    let (session, tokens) = {
-        let s = running.status.lock().unwrap();
-        (s.session_id.clone(), (s.context_tokens > 0).then_some(s.context_tokens))
-    };
+    let context = crate::services::live::context_tokens(state, running).await;
+    let session = running.status.lock().unwrap().session_id.clone();
+    let tokens = (context > 0).then_some(context);
     let body = json!({"kind": "swap", "text": SWAP_TEXT, "session_id": session, "context_tokens": tokens, "engine": running.engine});
     if let Err(e) = conversation::append(state, Append { thread_id: running.thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await {
         bugs::report(state, BugKind::DbWriteFailed, None, &format!("swap marker write failed: {e}")).await;
@@ -1453,10 +1453,8 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
         }
     }
     for running in state.workers.all() {
-        let idle = {
-            let s = running.status.lock().unwrap();
-            now - s.last_activity >= crate::services::warming::swap_after_ms(s.context_tokens, state.config.idle_swap_secs)
-        };
+        let context = crate::services::live::context_tokens(state, &running).await;
+        let idle = now - running.status.lock().unwrap().last_activity >= crate::services::warming::swap_after_ms(context, state.config.idle_swap_secs);
         if !idle {
             continue;
         }

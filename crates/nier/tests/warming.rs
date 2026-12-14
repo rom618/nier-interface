@@ -87,6 +87,22 @@ async fn a_medium_idle_worker_is_warmed_through_a_request_file_and_recorded() {
 }
 
 #[tokio::test]
+async fn a_worker_found_again_after_a_restart_is_warmed_by_its_own_context() {
+    let env = common::env().await;
+    fake_mod(env.state.config.warm_dir.clone(), true);
+    let (t, _) = warm_worker(&env, 10_000).await;
+    env.engine.set_context("nier-1", "claude-opus-5-5", 120_000);
+    let fresh = nier::AppState::new(env.state.pool.clone(), env.state.config.clone(), env.engine.clone(), env.sink.clone());
+    workers::rebuild(&fresh).await.unwrap();
+    let running = fresh.workers.get(t).unwrap();
+    assert_eq!(running.status.lock().unwrap().context_tokens, 0);
+    let now = nier::db::now_ms();
+    set_idle(&running, 56 * MIN, now);
+    fresh_limits(&env, now);
+    assert_eq!(warming::tick(&fresh, now).await, 1);
+}
+
+#[tokio::test]
 async fn small_busy_blocked_late_and_guarded_workers_are_not_warmed() {
     let env = common::env().await;
     fake_mod(env.state.config.warm_dir.clone(), true);

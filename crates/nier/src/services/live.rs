@@ -76,6 +76,13 @@ async fn main_context(state: &AppState, running: &crate::services::workers::Runn
     state.engine.context(&running.handle, std::path::Path::new(&topic.folder)).await
 }
 
+pub async fn context_tokens(state: &AppState, running: &crate::services::workers::Running) -> i64 {
+    match main_context(state, running).await {
+        Some(read) => read.tokens,
+        None => running.status.lock().unwrap().context_tokens,
+    }
+}
+
 pub async fn with_main_context(state: &AppState, running: &crate::services::workers::Running, mut meta: WorkerMeta) -> WorkerMeta {
     if let Some(read) = main_context(state, running).await
         && meta.ctx_size > 0
@@ -112,7 +119,7 @@ pub async fn meta_of(state: &AppState, running: &crate::services::workers::Runni
     let mut meta = estimate_meta(&running.engine, &model, &effort, ctx, ctx_window);
     let guards = crate::services::warming::guards_ok(state, crate::db::now_ms());
     let mut s = running.status.lock().unwrap();
-    crate::services::warming::apply_estimate_cache(&s, &mut meta, guards);
+    crate::services::warming::apply_estimate_cache(&s, &mut meta, guards, ctx);
     s.estimate_cache = (meta.cache_until, meta.warm_until);
     meta
 }
