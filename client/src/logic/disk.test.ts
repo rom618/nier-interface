@@ -36,7 +36,7 @@ describe("bytesStr", () => {
 });
 
 describe("serverLine", () => {
-  const h = { ok: true, workers: 2, db: true, disk_full: false, disk_free: 50e9, build: "b", api: 1 };
+  const h = { ok: true, workers: 2, db: true, disk_full: false, disk_free: 50e9, delivering: 0, build: "b", api: 1 };
   it("names why the server is not healthy", () => {
     expect(serverLine(h)).toBe("running, 2 agents live");
     expect(serverLine({ ...h, ok: false, disk_full: true, disk_free: 1024 * 1024 })).toBe("not healthy, disk full (1 MB free)");
