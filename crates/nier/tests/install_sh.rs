@@ -612,3 +612,26 @@ fn uc_install_9_a_running_claude_leaves_trust_for_later_and_the_next_run_adds_it
     assert!(o.out.contains("installed: release b9b9b9b9b9b9") && o.out.contains("unit nier.service: linked") && o.out.contains("mcp nier: registered") && o.out.contains("icons 5/5"), "{}", o.out);
     assert!(o.out.contains("trust ~/.local/share/nier/topics: yes") && o.out.contains("nier.env: NIER_USAGE NIER_CCFLARE_URL"), "{}", o.out);
 }
+
+#[test]
+fn uc_install_17_status_compares_with_the_channel_this_machine_follows() {
+    let Some(env) = Env::new("c1c1c1c1c1c1") else { return };
+    let tar = env.tarball("c1c1c1c1c1c1");
+    let tar = tar.to_str().unwrap();
+    assert_eq!(env.run(&work_args(tar), &WORK_ENV).code, Some(0));
+    let nier = env.path(".local/lib/nier/releases/c1c1c1c1c1c1/nier");
+    script(
+        &nier,
+        r#"case "$NIER_UPDATE_URL" in
+  */releases/latest/download) echo '{"current":"c1c1c1c1c1c1","latest":"d2d2d2d2d2d2","available":true}' ;;
+  */releases/download/latest) echo '{"current":"c1c1c1c1c1c1","latest":"c1c1c1c1c1c1","available":false}' ;;
+esac"#,
+    );
+    let o = env.run(&["status"], &[]);
+    assert!(o.out.contains("installed: release c1c1c1c1c1c1 (latest: c1c1c1c1c1c1)"), "{}", o.out);
+    let envfile = env.path(".config/nier/nier.env");
+    let text = std::fs::read_to_string(&envfile).unwrap().replace("releases/download/latest", "releases/latest/download");
+    std::fs::write(&envfile, text).unwrap();
+    let o = env.run(&["status"], &[]);
+    assert!(o.out.contains("installed: release c1c1c1c1c1c1 (stable: d2d2d2d2d2d2)"), "{}", o.out);
+}

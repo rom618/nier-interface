@@ -202,7 +202,7 @@ status() {
     if [ -x "$DIR/current/nier" ]; then
         build=$(tr -d '[:space:]' < "$DIR/current/BUILD" 2>/dev/null || true)
         update_check "$(envval NIER_UPDATE_URL)" "$DIR/current/nier"
-        say "installed: release ${build:-unknown} (latest: ${LATEST_BUILD:-unknown})"
+        say "installed: release ${build:-unknown} ($(channel_of "$(envval NIER_UPDATE_URL)"): ${LATEST_BUILD:-unknown})"
     else
         say "installed: no release in $(short "$DIR")"
     fi
