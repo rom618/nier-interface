@@ -67,8 +67,13 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
     if ItemSnap::of(&current) != rec.after {
         return Err(changed_since(id));
     }
-    let back = rec.before.ok_or_else(|| ServiceError::Internal("applied record has no earlier state".into()))?;
+    let back = match (row.action.as_str(), rec.before) {
+        ("item_add", _) => ItemSnap { state: "dismissed".into(), closed_by: Some("agent".into()), ..rec.after.clone() },
+        (_, Some(before)) => before,
+        (_, None) => return Err(ServiceError::Internal("applied record has no earlier state".into())),
+    };
     match row.action.as_str() {
+        "item_add" => changes.push(format!("withdraw item {id}: {}", current.short)),
         "item_close" => changes.push(format!("reopen item {id}: {}", current.short)),
         "item_reopen" => changes.push(format!("close item {id} again as before")),
         "item_update" => {

@@ -464,6 +464,46 @@ async fn item_update_undo_puts_a_missing_topic_back_to_null() {
 }
 
 #[tokio::test]
+async fn items_add_answers_an_undoable_id_that_withdraws_the_item() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    topic(&env, "alpha", "task").await;
+    let body = json!({"topic": "alpha", "kind": "later", "text": "check the backup", "owner": "person"});
+    let (s, v) = call(&env, &w, "POST", "/api/agent/items", Some(body.clone())).await;
+    let a = v["id"].as_i64().unwrap_or_else(|| panic!("{v}"));
+    let id = v["item"]["id"].as_i64().unwrap();
+    assert_eq!((s, v["changed"].as_bool()), (200, Some(true)));
+    assert_eq!(writes(&env).await[0]["applied_id"].as_i64(), Some(a));
+    let (_, list) = call(&env, &w, "GET", "/api/agent/sort/applied", None).await;
+    assert_eq!((list[0]["action"].as_str(), list[0]["target"].as_str()), (Some("item_add"), Some(id.to_string().as_str())), "{list}");
+    let (_, v) = call(&env, &w, "POST", "/api/agent/items", Some(body.clone())).await;
+    assert!(v["id"].is_null() && v["changed"] == false, "{v}");
+    let (s, v) = undo(&env, &w, a, true).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["changes"][0].as_str().unwrap().starts_with("withdraw item"), "{v}");
+    let (s, v) = undo(&env, &w, a, false).await;
+    assert_eq!(s, 200, "{v}");
+    let row = nier::db::items::get(&env.state.pool, id).await.unwrap().unwrap();
+    assert_eq!((row.state.as_str(), row.closed_by.as_deref()), ("dismissed", Some("agent")));
+    let (_, open) = call(&env, &w, "GET", "/api/agent/items?limit=100", None).await;
+    assert!(open.as_array().unwrap().iter().all(|i| i["id"].as_i64() != Some(id)), "{open}");
+    let (_, v) = call(&env, &w, "POST", "/api/agent/items", Some(body.clone())).await;
+    assert!(v["changed"] == true && v["item"]["id"].as_i64() != Some(id), "{v}");
+    let id2 = v["item"]["id"].as_i64().unwrap();
+    let a2 = v["id"].as_i64().unwrap();
+    call(&env, &w, "POST", &format!("/api/agent/items/{id2}/close"), Some(json!({}))).await;
+    let (s, v) = undo(&env, &w, a2, false).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v.to_string().contains("stands"), "{v}");
+    let (_, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"topic": "alpha", "kind": "later", "text": "third", "owner": "person"}))).await;
+    let (id3, a3) = (v["item"]["id"].as_i64().unwrap(), v["id"].as_i64().unwrap());
+    nier::db::items::dismiss(&env.state.pool, id3, nier::db::items::By::Person, 5).await.unwrap();
+    let (s, v) = undo(&env, &w, a3, false).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v.to_string().contains("changed since"), "{v}");
+}
+
+#[tokio::test]
 async fn items_update_changes_text_and_topic_of_open_items_only() {
     let env = common::env().await;
     let (w, _) = keys(&env).await;

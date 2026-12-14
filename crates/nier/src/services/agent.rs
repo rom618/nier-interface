@@ -278,7 +278,7 @@ pub async fn item_list(state: &AppState, topic: Option<&str>, state_filter: Opti
         .collect())
 }
 
-pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, owner: iq::Owner, dry_run: bool) -> ServiceResult<ItemOut> {
+pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, owner: iq::Owner, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {
     if !AGENT_ITEM_KINDS.contains(&kind) {
         return Err(ServiceError::BadRequest("kind must be later or check".into()));
     }
@@ -298,7 +298,12 @@ pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, 
     }
     let view = items::create(state, n).await?;
     let row = iq::get(&state.pool, view.id).await?.ok_or(ServiceError::NotFound)?;
-    Ok(ItemOut::applied(true, item_view(row)))
+    let summary = format!("created {} item {}: {}", row.kind, row.id, row.short);
+    let applied = item_change::record(state, "item_add", None, &row, &summary, actor).await?;
+    let mut out = ItemOut::applied(true, item_view(row));
+    out.id = Some(applied);
+    out.hint = Some(format!("undo with POST /api/agent/undo/{applied} (dry_run false to apply)"));
+    Ok(out)
 }
 
 async fn own_item(state: &AppState, id: i64) -> ServiceResult<iq::ItemRow> {

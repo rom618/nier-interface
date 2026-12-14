@@ -11,7 +11,7 @@ routes:
 - id: items.add
   method: POST
   path: /api/agent/items
-  does: 'add a later or check item to a topic with owner person (rom must do or check it: his Later list) or agent (a to-do for that topic''s sessions, shown with its tasks, never in rom''s list); the same open text answers changed false'
+  does: 'add a later or check item to a topic with owner person (rom must do or check it: his Later list) or agent (a to-do for that topic''s sessions, shown with its tasks, never in rom''s list); the same open text answers changed false; recorded for undo (undo withdraws the item)'
   when: something is left for rom to do or to check (owner person), or work handed to a topic's session (owner agent)
   params: {}
   body:
@@ -914,7 +914,7 @@ routes:
 - id: undo
   method: POST
   path: /api/agent/undo/{id}
-  does: 'undo an applied change: names, kinds, archive state, threads, items (closed, reopened or edited ones go back), events and moved files go back'
+  does: 'undo an applied change: names, kinds, archive state, threads, items (closed, reopened or edited ones go back, an added one is withdrawn), events and moved files go back'
   when: a change was wrong; refused (409) while a later change on the same topic or item stands, or the item changed since
   params:
     id: applied change id from a change answer or GET /api/agent/sort/applied
