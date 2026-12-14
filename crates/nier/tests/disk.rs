@@ -130,7 +130,7 @@ async fn sweep_quiet_while_disk_full() {
     assert_eq!(env.sink.count_of(nier::services::bugs::BugKind::WorkerStuck), 0);
     recover(&env).await;
     let report = nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 6000).await;
-    assert_eq!(report.undelivered, 1);
+    assert_eq!(report.undelivered, 0);
 }
 
 #[tokio::test]
@@ -260,4 +260,51 @@ async fn a_disk_hovering_around_the_threshold_is_one_episode() {
     assert_eq!(msgs.len(), 2, "{msgs:?}");
     assert!(matches!(&msgs[0], StreamMsg::Disk { full: true, .. }));
     assert!(matches!(&msgs[1], StreamMsg::Disk { full: false, .. }));
+}
+
+#[tokio::test]
+async fn a_message_whose_echo_was_lost_to_the_outage_is_not_reported_forever() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let path = format!("/api/threads/{t}/messages");
+    env.call("POST", &path, Some(serde_json::json!({"text": "boot"}))).await;
+    env.wait_events(t, 2).await;
+    env.engine.set_silent(true);
+    env.call("POST", &path, Some(serde_json::json!({"text": "sent long before"}))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    sqlx::query("UPDATE events SET source_uuid = NULL, ts = ts - 3600000 WHERE json_extract(body_json, '$.text') = 'sent long before'")
+        .execute(&env.state.pool)
+        .await
+        .unwrap();
+    env.call("POST", &path, Some(serde_json::json!({"text": "sent as the disk filled"}))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    sqlx::query("UPDATE events SET source_uuid = NULL WHERE json_extract(body_json, '$.text') = 'sent as the disk filled'")
+        .execute(&env.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(nier::db::events::count_missing_echo(&env.state.pool, t, i64::MAX).await.unwrap(), 2);
+    env.disk.set_free(0);
+    check_once(&env.state).await;
+    recover(&env).await;
+    assert_eq!(nier::db::events::count_missing_echo(&env.state.pool, t, i64::MAX).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn no_worker_is_reported_stuck_at_the_first_sweep_after_the_outage() {
+    let env = common::env_with(|c| c.stuck_secs = 60).await;
+    let t = env.new_thread("job").await;
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(serde_json::json!({"text": "boot"}))).await;
+    env.wait_events(t, 2).await;
+    env.engine.set_silent(true);
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(serde_json::json!({"text": "work on it"}))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    env.state.workers.get(t).unwrap().status.lock().unwrap().last_growth = nier::db::now_ms() - 600_000;
+    env.disk.set_free(0);
+    check_once(&env.state).await;
+    recover(&env).await;
+    let report = nier::services::workers::sweep_once(&env.state, nier::db::now_ms()).await;
+    assert_eq!(report.stuck, 0);
+    assert_eq!(env.sink.count_of(nier::services::bugs::BugKind::WorkerStuck), 0);
+    let report = nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 61_000).await;
+    assert_eq!(report.stuck, 1);
 }

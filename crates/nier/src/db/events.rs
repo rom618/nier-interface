@@ -291,11 +291,20 @@ pub async fn count_undelivered(pool: &Pool, thread_id: i64, older_than_ts: i64) 
 }
 
 pub async fn count_missing_echo(pool: &Pool, thread_id: i64, older_than_ts: i64) -> Result<i64, DbError> {
-    sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'user_text' AND internal = 0 AND rewound_at IS NULL AND source_uuid IS NULL AND COALESCE(json_extract(body_json, '$.delivery'), 'delivered') = 'delivered' AND ts < ?")
+    sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'user_text' AND internal = 0 AND rewound_at IS NULL AND source_uuid IS NULL AND COALESCE(json_extract(body_json, '$.delivery'), 'delivered') = 'delivered' AND json_extract(body_json, '$.echo_lost') IS NULL AND ts < ?")
         .bind(thread_id)
         .bind(older_than_ts)
         .fetch_one(pool)
         .await
+}
+
+pub async fn mark_echo_lost(pool: &Pool, from_ts: i64, to_ts: i64) -> Result<u64, DbError> {
+    let done = sqlx::query("UPDATE events SET body_json = json_set(body_json, '$.echo_lost', 'disk full') WHERE transcript_id IS NULL AND kind = 'user_text' AND internal = 0 AND rewound_at IS NULL AND source_uuid IS NULL AND COALESCE(json_extract(body_json, '$.delivery'), 'delivered') = 'delivered' AND ts >= ? AND ts <= ?")
+        .bind(from_ts)
+        .bind(to_ts)
+        .execute(pool)
+        .await?;
+    Ok(done.rows_affected())
 }
 
 pub async fn delivered_unechoed(pool: &Pool, thread_id: i64, before_ts: i64) -> Result<Vec<i64>, DbError> {

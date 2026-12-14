@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::db::events as events_q;
 use crate::db::now_ms;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::conversation::{self, Append};
@@ -188,6 +189,14 @@ fn clock(ms: i64) -> String {
 }
 
 async fn note_lost_replies(state: &AppState, since: Option<i64>) {
+    let start = since.unwrap_or_else(now_ms);
+    let end = now_ms();
+    if let Err(e) = events_q::mark_echo_lost(&state.pool, start - DISK_POLL.as_millis() as i64, end).await {
+        tracing::warn!("messages sent during the disk outage were not marked: {e}");
+    }
+    for running in state.workers.all() {
+        running.status.lock().unwrap().last_growth = end;
+    }
     let threads = std::mem::take(&mut *state.disk.affected.lock().unwrap());
     let text = format!(
         "Disk was full from {} to {} UTC: what the agent did meanwhile was not saved here; ask it to sum up.",
