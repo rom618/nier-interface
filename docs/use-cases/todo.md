@@ -76,14 +76,18 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   asks the person something or leaves them an action or a check ("Tu veux que je … ?", "Il te reste
   à …") while the turn pressed no item button (signal with an item verb, AskUserQuestion,
   ExitPlanMode). Main: Nier gives the final text of the reply and the thread's open items to Haiku
-  (a throwaway Claude Code worker, no tools, 20 s at most) and makes at most 3 items: a question
-  (blocking, with the options the reply lists when there are 2 to 6, else a free answer), a `later`
-  (todo-for-you) or a `check` (check-this). Each item has `origin: "auto"`, a one-line text in the
+  (a throwaway Claude Code worker, no tools, 20 s at most) with the topic's name and makes at most 3
+  items: a question (blocking, with the options the reply lists when there are 2 to 6, else a free
+  answer), a `later` (todo-for-you) or a `check` (check-this). A reply that lists numbered questions
+  with its recommendations ("answer ok if they suit you", as when a form could not show) makes one
+  question per numbered question, up to 6, each with the recommended answer first and marked, then
+  the other answer(s). Each item has `origin: "auto"`, a one-line text in the
   reply's language, the quoted sentence as `body` and the reply's `event_id`. Answering it is a
   normal item answer: the question's answer goes to the session at once, the others with the next
   message. Alternatives: Haiku finds nothing (small talk, a report) and nothing is made; an item
   whose quote is not in the reply is dropped; an open item of the thread with the same text or made
-  from the same sentence, or one Haiku judges the same intent, is not made again; the person wrote
+  from the same sentence, or one Haiku judges the same intent, is not made again; a sentence that sends the person to an item or question of
+  another topic, or advises about it, makes nothing here; the person wrote
   again before Haiku answered and nothing is made; internal turns, interrupted turns, the Chat topic
   and sort runs are never classified. `/auto-items off` (or `on`) in a thread turns it off (on) for
   its topic; it is on by default. The worker rules also say that anything the person must answer,
@@ -103,7 +107,10 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   next steps (to test, to finish, to propose).
 - UC-todo-10 agent API owner. Main: `POST /api/agent/items` requires `owner`, `person` (rom must do or
   check it) or `agent` (work handed to a topic's sessions, the bootstrap's "tell the <name> topic"
-  way); a missing or other value is 400. The answer's item carries `owner`.
+  way); a missing or other value is 400. The answer's item carries `owner`. An add (when it
+  changes something) and every agent close, reopen or update answer a change `id`; `POST
+  /api/agent/undo/{id}` withdraws the added item or puts the closed, reopened or edited one back,
+  409 when a later change on the item stands or the item changed since.
 - UC-todo-11 Closed. Trigger: rom clicks Closed at the bottom of the Later menu (or the margin list)
   for the open topic, or at the bottom of the "other topics" rail for every topic; the later chip
   stays in the header when nothing is open so the topic's Closed stays one click away. Main:

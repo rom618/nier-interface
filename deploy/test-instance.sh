@@ -22,6 +22,9 @@ ENV=(
   NIER_SORT_MODEL=haiku
   NIER_AETHER_KEY="$HOME/.config/aether/key"
   NIER_PI_BIN="$HOME/.pi/agent/bin/pi"
+  NIER_AGY_BIN="${NIER_AGY_BIN:-agy}"
+  NIER_AGY_GUARD="${NIER_AGY_GUARD-}"
+  NIER_AGY_CONTEXT_COMMAND="${NIER_AGY_CONTEXT_COMMAND-}"
   TMUX_TMPDIR="$T/tmux"
   PATH="$HOME/.local/bin:$HOME/.pi/agent/bin:/usr/local/bin:/usr/bin"
 )

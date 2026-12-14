@@ -5,6 +5,7 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use nier::engine::fake::FakeEngine;
 use nier::services::bugs::MemorySink;
+use nier::services::disk::{FakeDiskProbe, Watch};
 use nier::{AppState, config::Config, db};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -16,6 +17,7 @@ pub struct Env {
     pub state: AppState,
     pub engine: Arc<FakeEngine>,
     pub sink: Arc<MemorySink>,
+    pub disk: Arc<FakeDiskProbe>,
 }
 
 pub async fn env() -> Env {
@@ -33,7 +35,9 @@ pub async fn env_with(tune: impl FnOnce(&mut Config)) -> Env {
     let sink = Arc::new(MemorySink::default());
     let mut state = AppState::new(pool, config, engine.clone(), sink.clone());
     state.client_token = Arc::new(CLIENT_TOKEN.to_string());
-    Env { state, dir, engine, sink }
+    let disk = Arc::new(FakeDiskProbe::new(10 << 30));
+    state.disk = Arc::new(Watch::new(disk.clone()));
+    Env { state, dir, engine, sink, disk }
 }
 
 impl Env {
@@ -106,6 +110,21 @@ impl Env {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         panic!("messages of thread {thread} stayed queued");
+    }
+
+    pub async fn idle(&self, thread: i64) {
+        for _ in 0..400 {
+            let busy = self.state.lanes.busy(thread)
+                || match self.state.workers.get(thread) {
+                    Some(r) => nier::services::workers::turn_active(&r) || nier::services::workers::busy(&self.state, &r).await,
+                    None => false,
+                };
+            if !busy {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the worker of thread {thread} never went idle");
     }
 
     pub async fn wait_delivery(&self, thread: i64, event_id: i64, state: &str) -> serde_json::Value {

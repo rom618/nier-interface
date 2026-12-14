@@ -1,3 +1,4 @@
+pub mod agy;
 pub mod claude_code;
 pub mod codex;
 pub mod fake;
@@ -42,6 +43,7 @@ pub fn is_internal(text: &str) -> bool {
 pub fn context_window(engine: &str, model: &str) -> i64 {
     match engine {
         "claude-code" => claude_code::adapter::context_window(model, std::env::var("CLAUDE_CODE_DISABLE_1M_CONTEXT").is_ok_and(|v| v == "1")),
+        "agy" => 1_048_576,
         _ if model.contains("[1m]") => 1_000_000,
         _ => 200_000,
     }
@@ -52,6 +54,7 @@ pub fn capabilities_of(engine: &str) -> &'static [&'static str] {
         "claude-code" => claude_code::adapter::CAPABILITIES,
         "pi" => pi::CAPABILITIES,
         "codex" => codex::CAPABILITIES,
+        "agy" => agy::CAPABILITIES,
         _ => &[],
     }
 }

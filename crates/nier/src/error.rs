@@ -21,9 +21,23 @@ pub enum ServiceError {
     #[error("{0}")]
     Ambiguous(String, Vec<String>),
     #[error("database error: {0}")]
-    Db(#[from] crate::db::DbError),
+    Db(crate::db::DbError),
+    #[error("the disk is too slow right now: Nier could not save within 30 s; your message is kept, retry in a minute")]
+    DiskSlow,
+    #[error("{0}")]
+    DiskFull(String),
     #[error("{0}")]
     Internal(String),
+}
+
+impl From<crate::db::DbError> for ServiceError {
+    fn from(e: crate::db::DbError) -> Self {
+        match e.as_database_error().and_then(|d| d.code()).as_deref() {
+            Some("5") => ServiceError::DiskSlow,
+            Some("13") => ServiceError::DiskFull("disk full: the database cannot grow; free space, Nier resumes by itself".into()),
+            _ => ServiceError::Db(e),
+        }
+    }
 }
 
 pub type ServiceResult<T> = Result<T, ServiceError>;
@@ -38,6 +52,8 @@ impl ServiceError {
             ServiceError::Timeout(_) => StatusCode::GATEWAY_TIMEOUT,
             ServiceError::Unauthorized => StatusCode::UNAUTHORIZED,
             ServiceError::Forbidden(_) => StatusCode::FORBIDDEN,
+            ServiceError::DiskSlow => StatusCode::SERVICE_UNAVAILABLE,
+            ServiceError::DiskFull(_) => StatusCode::INSUFFICIENT_STORAGE,
             ServiceError::Db(_) | ServiceError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -52,6 +68,8 @@ impl ServiceError {
             ServiceError::TooLarge(_) => "the input is over the size limit; send less",
             ServiceError::Forbidden(_) => "refused on purpose: needs rom's consent (read-only key, or an item kind that is rom's); do not work around it",
             ServiceError::Ambiguous(..) => "repeat the call with the id of one candidate",
+            ServiceError::DiskSlow => "disk stalled; retry later, not in a loop",
+            ServiceError::DiskFull(_) => "the disk is full: free space, do not retry in a loop",
             ServiceError::Db(_) | ServiceError::Internal(_) => "server fault, reported; do not retry in a loop",
         }
     }
@@ -89,7 +107,7 @@ impl From<ServiceError> for AgentError {
 
 impl From<crate::db::DbError> for AgentError {
     fn from(e: crate::db::DbError) -> Self {
-        AgentError(ServiceError::Db(e))
+        AgentError(ServiceError::from(e))
     }
 }
 

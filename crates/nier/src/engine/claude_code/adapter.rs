@@ -11,7 +11,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 pub const CTRL_B_PRESSES: usize = 1;
-pub const CAPABILITIES: &[&str] = &["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id", "tool_search"];
+pub const CAPABILITIES: &[&str] = &["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id", "tool_search", "steer"];
 
 /// The window Claude Code gives a model (docs, model-config "Extended context"): 1M natively from Opus 4.7, Sonnet 5 and Haiku 5.5, for Fable and any id it does not recognise, 1M with `[1m]`; 200K for older models or with CLAUDE_CODE_DISABLE_1M_CONTEXT=1.
 pub fn context_window(model: &str, no_1m: bool) -> i64 {

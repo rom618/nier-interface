@@ -23,6 +23,18 @@ test.describe("thread list", () => {
     await expect.poll(async () => (await ids())[0]).toBe(first);
   });
 
+  test("UC-thread-cache-1: a live message for a thread never opened does not hide its history when the thread is opened", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the thread menu is a desktop surface");
+    await start(page);
+    await openTopic(page, "nier");
+    const id = ((await (await post(page, "/dev/threads", { topic: "nier", n: 1 })).json()) as { first: number }).first;
+    await post(page, "/dev/assistant", { thread_id: id, text: "late live line" });
+    await page.locator(".tpick").click();
+    await page.locator(`.menu.tlist [data-thread="${id}"]`).click();
+    await expect(page.locator("#thread")).toContainText("late live line");
+    await expect(page.locator("#thread")).toContainText("work 1");
+  });
+
   test("UC-thread-archive-1: Archive thread hides it under Archived threads (N); Unarchive brings it back; a running thread is refused", async ({ page, isMobile }) => {
     test.skip(isMobile, "the thread menu is a desktop surface");
     await start(page);

@@ -411,7 +411,7 @@ test.describe("keyboard", () => {
       ],
     });
     await page.keyboard.press("Alt+3");
-    await expect(page.locator("#tasksN")).toHaveText("2");
+    await expect(page.locator("#tasksHead .tkc")).toHaveText("2");
     await expect(page.locator("#thread #tasklist, #thread #tasks")).toHaveCount(0);
     const list = page.locator("#agcol #tasklist");
     await expect(list.locator("li")).toHaveCount(2);
@@ -423,7 +423,7 @@ test.describe("keyboard", () => {
     await expect(page.locator("#agcol .tkdone summary")).toHaveText("Done (1)");
     await page.locator("#agcol .tkdone summary").click();
     await expect(page.locator("#agcol .tkdone li.done .tkp i.on")).toHaveCount(5);
-    await page.locator("#filesChip").click();
+    await page.locator("#tabFiles").click();
     await expect(list).toHaveCount(0);
     await page.locator("#msgbox").click();
     await page.keyboard.press("Alt+t");
@@ -431,7 +431,7 @@ test.describe("keyboard", () => {
     await expect(page.locator("#tabAgents")).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Alt+t");
     await expect(list.locator("li")).toHaveCount(2);
-    await page.locator("#tasksChip").click();
+    await page.locator("#tabAgents").click();
     await expect(list.locator("li")).toHaveCount(2);
     await expect(page.locator("[id=help], .mbox")).toHaveCount(0);
   });
@@ -454,18 +454,18 @@ test.describe("keyboard", () => {
     await page.keyboard.press("Alt+3");
     await done;
     await page.waitForTimeout(300);
-    await expect(page.locator("#tasksN")).toHaveText("0");
+    await expect(page.locator("#tasksHead .tkc")).toHaveText("0");
   });
 
   test("UC-tasks-1: a finished task moves under Done and the open count follows", async ({ page }) => {
     await start(page);
     await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "first", state: "done" }, { id: "2", text: "second", state: "todo" }] });
     await page.keyboard.press("Alt+3");
-    await page.locator("#tasksChip").click();
+    await page.locator("#tabAgents").click();
     await expect(page.locator("#agcol #tasklist li")).toHaveCount(1);
     await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "first", state: "done" }, { id: "2", text: "second", state: "done" }] });
     await expect(page.locator("#agcol #tasklist li")).toHaveCount(0);
     await expect(page.locator("#agcol .tkdone summary")).toHaveText("Done (2)");
-    await expect(page.locator("#tasksN")).toHaveText("0");
+    await expect(page.locator("#tasksHead .tkc")).toHaveText("0");
   });
 });

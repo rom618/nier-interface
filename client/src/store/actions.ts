@@ -25,11 +25,12 @@ import { routeFor } from "../logic/commands";
 import { routeAnswer } from "../logic/route";
 import { answer as laposteAnswer } from "../logic/laposte";
 import { forPerson } from "../logic/closed";
+import { routeItem } from "../logic/itemRef";
 import { capsOf, commandAllowed, enginesMap } from "../logic/engines";
 import { drafts } from "../logic/drafts";
 import { appliesNote } from "../logic/meta";
 import { takeBackTarget, withHeld, withoutHeld } from "../logic/queue";
-import { matchLocalSend, mergeEvent, replaceLocal, setDelivery } from "../logic/events";
+import { matchLocalSend, mergeEvent, mergeLoaded, replaceLocal, setDelivery } from "../logic/events";
 import {
   type Pick,
   clearPick,
@@ -53,7 +54,6 @@ import {
   goTo,
   initialForm,
   isAnswered,
-  isPicked,
   moveCursor,
   moveReview,
   payloadFor,
@@ -66,7 +66,7 @@ import {
   typeOther,
 } from "../logic/promptForm";
 import { firstFree, moveToFree, normalize, normalizePinned, place, reopenIndex, slotOf, swap, unpin } from "../logic/slots";
-import { type WaitTarget, defaultThread, findThread, nextWait, touchThread, waitTargets, workerTurnUpdate } from "../logic/threads";
+import { type WaitTarget, defaultThread, findThread, nextWait, touchThread, turnThread, waitTargets, workerTurnUpdate } from "../logic/threads";
 import { isChatTopic, listedTopics } from "../logic/topics";
 import { withSideView } from "../logic/sideView";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
@@ -74,6 +74,7 @@ import { blockersOf, currentCaps, currentThread, currentTopicId } from "./select
 import { type Jump, jumpOf } from "../logic/searchAll";
 import { type Me, meChanged } from "../logic/readonly";
 import { checkUpdate } from "./update";
+import { attachmentName } from "../logic/attach";
 import { type Modal, type SideTab, type SplitSheet, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "./store";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
@@ -88,6 +89,31 @@ let laposteTimer: ReturnType<typeof setInterval> | undefined;
 
 function fail(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+export async function uploadAttachments(topic: number, files: File[]): Promise<string[]> {
+  const saved: string[] = [];
+  for (const f of files) {
+    const data = await f.arrayBuffer();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const name = attachmentName(f, new Date(), attempt);
+      if (!name) {
+        toast(`${f.name}: name not allowed`);
+        break;
+      }
+      try {
+        await api.uploadFile(topic, name, data, false);
+        saved.push(name);
+        break;
+      } catch (e) {
+        if (!(e instanceof api.ApiError && e.status === 409)) {
+          toast(`${name}: ${e instanceof Error ? e.message : "upload failed"}`);
+          break;
+        }
+      }
+    }
+  }
+  return saved;
 }
 
 export function toast(text: string, action?: ToastAction) {
@@ -218,6 +244,7 @@ function pickStart(topics: Topic[], slots: (number | null)[]): number | null {
 async function runRefresh() {
   const buf: StreamMessage[] = [];
   refreshBuf = buf;
+  set({ fetched: {} });
   try {
     const topics = await api.listTopics();
     set({ topics });
@@ -270,10 +297,10 @@ export async function loadOlder(id: number): Promise<number> {
 
 export async function loadThread(id: number, force = false) {
   const s = getState();
-  if (force || !s.events[id]) {
+  if (force || !s.fetched[id]) {
     try {
       const events = await api.listEvents(id);
-      set((st) => ({ events: { ...st.events, [id]: events.slice().sort((a, b) => a.seq - b.seq) } }));
+      set((st) => ({ events: { ...st.events, [id]: mergeLoaded(events, st.events[id] ?? []) }, fetched: { ...st.fetched, [id]: true } }));
     } catch (e) {
       toast(`Could not load the conversation: ${fail(e)}`);
     }
@@ -411,7 +438,7 @@ export function openTopic(topicId: number) {
     void openWait(wait);
     return;
   }
-  const id = defaultThread(topic, s.lastThread[topicId]) ?? topic.moved_to?.thread_id ?? null;
+  const id = turnThread(topic) ?? defaultThread(topic, s.lastThread[topicId]) ?? topic.moved_to?.thread_id ?? null;
   if (id !== null) void openThread(id);
 }
 
@@ -479,6 +506,10 @@ function applyEvent(ev: ConversationEvent) {
 
 export function applyItem(item: Item) {
   const s = getState();
+  if (item.state === "dismissed") {
+    set({ items: s.items.filter((i) => i.id !== item.id) });
+    return;
+  }
   const isCurrent = currentTopicId(s) === item.topic_id;
   const known = s.items.some((i) => i.id === item.id);
   if (item.closed && !known) return;
@@ -559,8 +590,11 @@ export function handleStream(m: StreamMessage) {
       void pollMe();
       break;
     case "hello":
-      set({ serverApi: m.data.api });
+      set({ serverApi: m.data.api, disk: m.data.disk });
       void checkUpdate().catch((e) => console.warn("update check", e));
+      break;
+    case "disk":
+      set({ disk: m.data });
       break;
     case "slots":
       applySlots(m.data);
@@ -1488,17 +1522,34 @@ function advanceForm(t: number, list: Item[], next: FormState) {
     void sendForm(t, item.form.parent);
     return;
   }
-  if (list.length === 1 && item && item.kind !== "permission" && !item.form?.multi && isAnswered(item, next)) {
+  if (isLone(list) && item && isAnswered(item, next)) {
     setForm(t, next);
     void sendAnswers();
+    return;
+  }
+  if (isLone(list)) {
+    setForm(t, next);
     return;
   }
   setForm(t, go(next, list.length, 1));
 }
 
+const isLone = (list: Item[]): boolean => list.length === 1 && !list[0].form?.multi;
+
 export function promptGo(delta: number) {
   const c = promptCtx();
-  if (c) setForm(c.t, go(c.form, c.list.length, delta));
+  if (c && !isLone(c.list)) setForm(c.t, go(c.form, c.list.length, delta));
+}
+
+export function promptCommentEnter() {
+  const c = promptCtx();
+  if (!c) return;
+  if (!isLone(c.list)) {
+    promptGo(1);
+    return;
+  }
+  if (c.item && isAnswered(c.item, c.form)) void sendAnswers();
+  else setForm(c.t, c.form, "Pick an option first");
 }
 
 export function promptTab(idx: number) {
@@ -1509,6 +1560,10 @@ export function promptTab(idx: number) {
 export function promptSelect(i: number) {
   const c = promptCtx();
   if (!c?.item || i >= choicesOf(c.item).length) return;
+  if (choicesOf(c.item)[i].next) {
+    advanceForm(c.t, c.list, c.form);
+    return;
+  }
   setForm(c.t, select(c.form, c.list, i));
 }
 
@@ -1524,13 +1579,8 @@ export function promptConfirm() {
   }
   const text = !!(form.answers[item.id]?.free ?? "").trim();
   if (item.form?.multi) {
-    if (!isPicked(item, form, i)) {
-      const next = select(form, list, i);
-      if (cs[i].free) setForm(t, next);
-      else advanceForm(t, list, next);
-      return;
-    }
-    advanceForm(t, list, form);
+    if (cs[i].next) advanceForm(t, list, form);
+    else setForm(t, select(form, list, i));
     return;
   }
   const next = select(form, list, i);
@@ -1542,6 +1592,10 @@ export function promptPick(i: number) {
   const c = promptCtx();
   if (!c?.item || c.item.kind === "script") return;
   const { t, list, form, item } = c;
+  if (choicesOf(item)[i]?.next) {
+    advanceForm(t, list, form);
+    return;
+  }
   const next = select(form, list, i);
   if (choicesOf(item)[i]?.free || item.form?.multi) setForm(t, next);
   else advanceForm(t, list, next);
@@ -1605,7 +1659,7 @@ export function promptSubmit() {
 export function promptClamp() {
   const c = promptCtx();
   if (!c) return;
-  const f = clampIdx(c.form, c.list.length);
+  const f = clampIdx(c.form, isLone(c.list) ? 0 : c.list.length);
   if (f !== c.form) setForm(c.t, f);
 }
 
@@ -1619,9 +1673,15 @@ export async function sendAnswers() {
   const forms = formSends(list, form);
   if (!ready.length && !forms.length) return;
   setForm(t, afterSend(form, [...ready.map((r) => r.item.id), ...forms.flatMap((f) => f.ids)]));
-  for (const f of forms) await commitForm(f);
-  for (const r of ready) {
-    await commitAnswer(r.item, { ans: r.choice.ans ?? "", label: r.choice.label, note: r.choice.free ? r.text : r.comment }, payloadFor(r.item, r));
+  const ids = [...forms.map((f) => f.parent), ...ready.map((r) => r.item.id)];
+  setSending(ids, true);
+  try {
+    for (const f of forms) await commitForm(f);
+    for (const r of ready) {
+      await commitAnswer(r.item, { ans: r.choice.ans ?? "", label: r.choice.label, note: r.choice.free ? r.text : r.comment }, payloadFor(r.item, r));
+    }
+  } finally {
+    setSending(ids, false);
   }
 }
 
@@ -1684,13 +1744,40 @@ export async function askSide(thread: number, question: string) {
   }
 }
 
+function setSending(ids: number[], on: boolean) {
+  set((s) => {
+    const sending = { ...s.sending };
+    for (const id of ids) {
+      if (on) sending[id] = true;
+      else delete sending[id];
+    }
+    return { sending };
+  });
+}
+
+async function endedItemState(item: Item): Promise<string | undefined> {
+  const ended = await api.closedItems(item.topic_id).catch(() => []);
+  return ended.find((c) => c.id === item.id)?.state;
+}
+
 async function commitAnswer(item: Item, pick: Pick, payload?: ItemAnswerIn) {
   const body: ItemAnswerIn = payload ?? (pick.ans ? { choice: pick.ans, note: pick.note || undefined } : { note: pick.note });
+  setSending([item.id], true);
   try {
     applyItem(await api.answerItem(item.id, body));
   } catch (e) {
-    toast(`Answer not sent: ${fail(e)}`);
+    if (e instanceof api.ApiError && e.status === 409) {
+      const what = item.kind === "question" ? "question" : "request";
+      const state = await endedItemState(item);
+      set((st) => ({ items: st.items.filter((i) => i.id !== item.id) }));
+      const why = state === "dismissed" ? "was already dismissed" : state === "closed" ? "was already answered" : "is no longer open";
+      toast(`This ${what} ${why}`);
+    } else {
+      toast(`Answer not sent: ${fail(e)}`);
+    }
     return;
+  } finally {
+    setSending([item.id], false);
   }
   const after = getState().items.find((i) => i.id === item.id);
   if (!after || (after.closed && !after.closed.fail)) {
@@ -1768,6 +1855,60 @@ export async function runScript(item: Item) {
 export function dismissItem(id: number) {
   set((s) => ({ items: s.items.filter((i) => i.id !== id) }));
   void api.dismissItem(id).catch(() => undefined);
+}
+
+function flashItem(id: number) {
+  set({ newItemId: id });
+  setTimeout(() => {
+    if (getState().newItemId === id) set({ newItemId: null });
+  }, 7000);
+}
+
+function revealRow(id: number) {
+  requestAnimationFrame(() => document.querySelector(`.ri[data-id="${id}"]`)?.scrollIntoView({ block: "center" }));
+}
+
+function showClosedItem(id: number) {
+  set({ closedFocus: id, modal: "closed", switcherNeeds: false, assignSlot: null, rewindPick: null });
+  flashItem(id);
+}
+
+function showOpenItem(item: Item) {
+  const route = routeItem(item, currentTopicId(getState()));
+  if (route === "closed") return showClosedItem(item.id);
+  if (route === "wait") return openWaitItem(item);
+  if (route === "agent") {
+    if (item.topic_id !== currentTopicId(getState())) void openThread(item.thread_id);
+    showSide("agents");
+    toast(`Item #${item.id} is a to-do the agent keeps, under Tasks`);
+    return;
+  }
+  if (route === "later") {
+    const wrap = document.getElementById("laterWrap");
+    const chip = document.getElementById("laterChip");
+    if (wrap && wrap.offsetParent !== null && chip?.getAttribute("aria-expanded") !== "true") chip?.click();
+  }
+  set({ view: "chat", modal: null, openItemId: item.id, railCur: item.id, ...(route === "rail" && { rail: true }) });
+  flashItem(item.id);
+  revealRow(item.id);
+}
+
+/** Opens the item a message names: its row in the right column when open, the Closed list when closed. */
+export async function openItemRef(id: number) {
+  const known = getState().items.find((i) => i.id === id);
+  if (known) return showOpenItem(known);
+  try {
+    const open = (await api.listItems()).find((i) => i.id === id);
+    if (open) {
+      set((s) => ({ items: [open].concat(s.items) }));
+      return showOpenItem(open);
+    }
+    if ((await api.closedItems()).some((c) => c.id === id)) return showClosedItem(id);
+  } catch (e) {
+    toast(`Could not look up item #${id}: ${fail(e)}`);
+    return;
+  }
+  toast(`Item #${id} not found`);
 }
 
 export function toggleOpenItem(id: number) {

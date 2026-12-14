@@ -166,6 +166,15 @@ pub async fn expire(state: &AppState, row: PendingRow, why: &str) -> ServiceResu
     Ok(())
 }
 
+pub async fn withdraw(state: &AppState, id: i64, reason: &str) -> ServiceResult<()> {
+    let Some(row) = q::get(&state.pool, id).await? else { return Ok(()) };
+    if q::answer(&state.pool, id, &json!({"withdrawn": reason}).to_string(), "agent", now_ms()).await? {
+        state.pending_waiters.take(id);
+        state.bus.send(StreamMsg::Pending { pending_id: id, thread_id: row.thread_id, kind: row.kind, open: false });
+    }
+    Ok(())
+}
+
 pub async fn expire_for_worker(state: &AppState, worker_id: i64) -> ServiceResult<()> {
     for row in q::list_open(&state.pool).await?.into_iter().filter(|r| r.worker_id == Some(worker_id) && held_by_hook(r)) {
         expire(state, row, WHY_WORKER_DEAD).await?;
@@ -317,6 +326,7 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
     if row.kind == "question" && a.choice.is_none() && a.text.is_none() && a.answers.is_none() {
         return Err(ServiceError::BadRequest("answers, choice or text is required for a question".into()));
     }
+    state.disk.ensure_room()?;
     let stored = serde_json::to_string(&a).map_err(|e| ServiceError::Internal(e.to_string()))?;
     if !q::answer(&state.pool, id, &stored, session, now_ms()).await? {
         return Err(ServiceError::Conflict("already answered".into()));

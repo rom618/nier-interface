@@ -26,14 +26,23 @@ pub async fn run(stdin: &str, caller: &dyn InternalCaller) -> Value {
     run_with(stdin, caller, std::time::Duration::from_secs(1), crate::services::pending::HOOK_RECONNECT).await
 }
 
-/// A Nier restart cuts the held request: ask again until Nier is back (it gives the same pending back), for at most `give_up`.
+/// A Nier restart cuts the held request: ask again until Nier is back (it gives the same pending back), for at most `give_up` after the cut.
 pub async fn run_with(stdin: &str, caller: &dyn InternalCaller, every: std::time::Duration, give_up: std::time::Duration) -> Value {
     let Ok(payload) = serde_json::from_str::<Value>(stdin) else { return deny("Nier could not read this permission request; nobody can answer it.") };
-    let until = std::time::Instant::now() + give_up;
+    let mut down_since: Option<std::time::Instant> = None;
     loop {
+        let asked = std::time::Instant::now();
         match caller.call("POST", "/internal/permission", Some(payload.clone())).await {
-            Err(_) if std::time::Instant::now() < until => tokio::time::sleep(every).await,
-            Err(_) => return deny(UNREACHABLE),
+            Err(_) => {
+                // A call held longer than one retry step reached a live Nier: the outage starts at this cut, not when the prompt was first asked.
+                if asked.elapsed() > every {
+                    down_since = None;
+                }
+                if down_since.get_or_insert_with(std::time::Instant::now).elapsed() >= give_up {
+                    return deny(UNREACHABLE);
+                }
+                tokio::time::sleep(every).await;
+            }
             Ok((200, answer)) => return hook_output(&answer).unwrap_or_else(|| deny("Nier gave no decision for this permission; nobody can answer it.")),
             Ok((status, _)) => return deny(&format!("Nier refused this permission request ({status}); nobody can answer it.")),
         }
@@ -87,6 +96,37 @@ mod tests {
         );
         assert!(status_meta("{}").is_none());
         assert!(status_meta("not json").is_none());
+    }
+
+    struct HeldThenCut {
+        calls: std::sync::Mutex<u32>,
+    }
+
+    #[async_trait::async_trait]
+    impl InternalCaller for HeldThenCut {
+        async fn call(&self, _: &str, _: &str, _: Option<Value>) -> std::io::Result<(u16, Value)> {
+            let n = {
+                let mut c = self.calls.lock().unwrap();
+                *c += 1;
+                *c
+            };
+            match n {
+                1 => {
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    Err(std::io::Error::other("cut by a restart"))
+                }
+                2 | 3 => Err(std::io::Error::other("refused while restarting")),
+                _ => Ok((200, json!({"allow": true}))),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_restart_long_after_the_prompt_opened_still_gets_its_reconnect_window() {
+        let caller = HeldThenCut { calls: std::sync::Mutex::new(0) };
+        let out = run_with("{}", &caller, std::time::Duration::from_millis(10), std::time::Duration::from_millis(100)).await;
+        assert_eq!(out["hookSpecificOutput"]["decision"]["behavior"], "allow", "{out}");
+        assert_eq!(*caller.calls.lock().unwrap(), 4);
     }
 
     #[test]

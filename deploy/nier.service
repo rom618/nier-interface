@@ -1,6 +1,7 @@
 [Unit]
 Description=Nier interface backend
-After=default.target
+After=default.target nier-tmux.service
+Wants=nier-tmux.service
 
 [Service]
 Type=simple

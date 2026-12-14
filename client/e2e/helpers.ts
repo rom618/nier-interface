@@ -30,3 +30,12 @@ export async function sendMessage(page: Page, text: string) {
 }
 
 export const post = (page: Page, path: string, data: unknown) => page.request.post(path, { data });
+
+export function isPhone(page: Page): boolean {
+  return (page.viewportSize()?.width ?? 1280) < 768;
+}
+
+export async function sideView(page: Page, tab: "agents" | "files") {
+  if (isPhone(page)) await page.locator(tab === "files" ? "#filesChip" : "#agChip").click();
+  else await page.locator(tab === "files" ? "#tabFiles" : "#tabAgents").click();
+}

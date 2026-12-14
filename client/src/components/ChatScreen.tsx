@@ -8,7 +8,6 @@ import { Composer } from "./Composer";
 import { FindBar } from "./FindBar";
 import { MarginLater } from "./LaterList";
 import { Messages } from "./Messages";
-import { useNow } from "./Primitives";
 import { Rail } from "./Rail";
 
 export function ChatScreen() {
@@ -21,7 +20,6 @@ export function ChatScreen() {
   const loadError = useStore((s) => s.loadError);
   const othersCount = useStore((s) => s.items.filter((t) => t.topic_id !== cur?.topic.id).length);
   const agOpen = useAgentsOpen();
-  const now = useNow(500);
 
   useEffect(() => {
     if (!othersCount && rail) setRail(false);
@@ -34,7 +32,7 @@ export function ChatScreen() {
         <ChatHead />
         {agSel && <AgentView />}
         {cur && events ? (
-          <Messages thread={cur.thread.id} events={events} activity={activity} now={now} />
+          <Messages thread={cur.thread.id} events={events} activity={activity} />
         ) : (
           <div className="thread" id="thread">
             <div className="inner">

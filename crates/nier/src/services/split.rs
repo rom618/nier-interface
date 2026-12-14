@@ -178,10 +178,7 @@ pub async fn apply(state: &AppState, source_id: i64, parts: Vec<SplitPart>, acto
         read_seqs.push((*t, sq::read_seq(&state.pool, *t).await?));
     }
     for t in moved.iter().chain(ranged.iter()) {
-        workers::retire_thread(state, *t).await;
-        if state.workers.get(*t).is_some() {
-            return Err(ServiceError::Conflict("a worker of the split could not be stopped".into()));
-        }
+        workers::stop_thread(state, *t).await.map_err(|e| workers::not_stopped("a worker of the split", e))?;
     }
     let rows: Vec<SplitPartRows> = planned.iter().map(|p| SplitPartRows { name: p.name.clone(), goal: p.goal.clone(), threads: p.threads.clone(), range: p.range.iter().map(|e| e.id).collect() }).collect();
     let sources: Vec<i64> = ranged.iter().copied().collect();

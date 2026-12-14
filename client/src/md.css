@@ -14,6 +14,8 @@
 .hl .hljs-strong{font-weight:600}
 .md .mdfile{border:0;background:var(--accent-soft);color:var(--accent);font:inherit;font-family:var(--font-mono);font-size:0.92em;padding:0 var(--space-1);border-radius:6px;cursor:pointer;overflow-wrap:anywhere;text-align:left;text-decoration:underline dotted}
 .md .mdfile:hover{text-decoration:underline solid}
+.md .mditem{border:0;background:var(--accent-soft);color:var(--accent);font:inherit;font-variant-numeric:tabular-nums;padding:0 var(--space-1);border-radius:6px;cursor:pointer;text-decoration:underline dotted}
+.md .mditem:hover{text-decoration:underline solid}
 .md code .mdfile{background:none;padding:0}
 .md .mdsvg{display:block;max-width:100%;height:auto;margin:0 0 var(--space-3);background:var(--surface);border-radius:var(--radius-s)}
 .md .diagram{margin:0 0 var(--space-3);overflow:auto;text-align:center}

@@ -537,16 +537,15 @@ async fn ctrl_b_is_refused_on_pi() {
 async fn message_route_answers_before_the_worker_has_started() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
-    env.engine.set_start_delay(std::time::Duration::from_secs(2));
-    let began = std::time::Instant::now();
+    env.engine.set_hold_start(true);
     let (s, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hello"}))).await;
     assert_eq!(s, 200);
-    assert!(began.elapsed() < std::time::Duration::from_millis(200), "{:?}", began.elapsed());
     assert!(env.engine.names().is_empty());
     let events = env.events(t).await;
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["id"], v["event_id"]);
     assert_eq!(events[0]["body"]["delivery"], "queued");
+    env.engine.set_hold_start(false);
     let done = env.wait_delivery(t, v["event_id"].as_i64().unwrap(), "delivered").await;
     assert_eq!(done["body"]["text"], "hello");
     env.wait_events(t, 2).await;
@@ -698,20 +697,64 @@ async fn ctrl_b_on_an_old_command_presses_again_once_before_giving_up() {
     assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::CtrlB, nier::engine::Key::CtrlB]);
 }
 
-#[tokio::test]
-async fn a_message_to_a_fresh_worker_waits_for_the_bootstrap_turn_to_end() {
-    let env = common::env_with(|c| c.bootstrap_wait_ms = 5000).await;
+async fn first_message_waits_for_the_bootstrap_turn(engine: &str, worker: &str) {
+    first_message_waits_for_the_end_of_the_bootstrap_turn(engine, worker, EngineEventKind::TurnEnd).await;
+}
+
+async fn first_message_waits_for_the_end_of_the_bootstrap_turn(engine: &str, worker: &str, end: EngineEventKind) {
+    let env = common::env_with(|c| c.bootstrap_wait_ms = 60_000).await;
     let t = env.new_thread("job").await;
+    if engine != "claude-code" {
+        env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": engine}))).await;
+    }
     env.engine.set_hold_turn_end(true);
     let (_, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "first words"}))).await;
     let id = v["event_id"].as_i64().unwrap();
+    env.wait_sent(worker, 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(env.engine.sent(worker).len(), 1);
+    assert_eq!(env.wait_delivery(t, id, "queued").await["body"]["delivery"], "queued");
+    env.engine.push(worker, end);
+    env.wait_delivery(t, id, "delivered").await;
+    assert_eq!(env.engine.sent(worker)[1], "first words");
+}
+
+#[tokio::test]
+async fn an_interrupted_bootstrap_turn_releases_the_first_message() {
+    let interrupted = || EngineEventKind::UserText { text: nier::engine::codex::wire::INTERRUPTED.into() };
+    first_message_waits_for_the_end_of_the_bootstrap_turn("codex", "nier-codex-1", interrupted()).await;
+    first_message_waits_for_the_end_of_the_bootstrap_turn("claude-code", "nier-1", interrupted()).await;
+}
+
+#[tokio::test]
+async fn results_sent_to_a_fresh_worker_wait_for_the_bootstrap_turn() {
+    let env = common::env_with(|c| c.bootstrap_wait_ms = 5000).await;
+    let t = env.new_thread("job").await;
+    env.engine.set_hold_turn_end(true);
+    let event = nier::services::conversation::Append { thread_id: t, kind: "user_text", role: "user", body: json!({"text": "results"}), internal: false, source_uuid: None, ts: None };
+    let state = env.state.clone();
+    let send = tokio::spawn(async move { workers::send_raw(&state, t, "results", event).await.map(|_| ()) });
     env.wait_sent("nier-1", 1).await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(env.engine.sent("nier-1").len(), 1);
-    assert_eq!(env.events(t).await[0]["body"]["delivery"], "queued");
     env.engine.push("nier-1", EngineEventKind::TurnEnd);
-    env.wait_delivery(t, id, "delivered").await;
-    assert_eq!(env.engine.sent("nier-1")[1], "first words");
+    send.await.unwrap().unwrap();
+    assert_eq!(env.engine.sent("nier-1")[1], "results");
+}
+
+#[tokio::test]
+async fn a_message_to_a_fresh_worker_waits_for_the_bootstrap_turn_to_end() {
+    first_message_waits_for_the_bootstrap_turn("claude-code", "nier-1").await;
+}
+
+#[tokio::test]
+async fn a_message_to_a_fresh_pi_worker_waits_for_the_bootstrap_turn_to_end() {
+    first_message_waits_for_the_bootstrap_turn("pi", "nier-pi-1").await;
+}
+
+#[tokio::test]
+async fn a_message_to_a_fresh_codex_worker_waits_for_the_bootstrap_turn_to_end() {
+    first_message_waits_for_the_bootstrap_turn("codex", "nier-codex-1").await;
 }
 
 #[tokio::test]
@@ -879,6 +922,7 @@ async fn resume_full_is_refused_for_an_engine_without_resume() {
     env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": "pi"}))).await;
     say(&env, t, "hi").await;
     env.wait_events(t, 2).await;
+    env.idle(t).await;
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
     let (s, v) = env.call("POST", &format!("/api/threads/{t}/resume-full"), None).await;
     assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("pi cannot resume a session")));
@@ -969,4 +1013,30 @@ async fn a_worker_marked_dead_sends_no_working_state_for_its_thread_afterwards()
             assert!(thread_id != t, "a dead worker sent state {state} for thread {t}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_burst_of_engine_lines_writes_the_worker_activity_once() {
+    use nier::engine::EngineEventKind as K;
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.engine.set_silent(true);
+    say(&env, t, "start").await;
+    env.wait_events(t, 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    sqlx::query("UPDATE workers SET last_activity = 0").execute(&env.state.pool).await.unwrap();
+    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(&env.state.pool).await.unwrap();
+    let mut reader = env.state.pool.acquire().await.unwrap();
+    sqlx::query("BEGIN").execute(&mut *reader).await.unwrap();
+    sqlx::query_scalar::<_, i64>("SELECT count(*) FROM workers").fetch_one(&mut *reader).await.unwrap();
+    for i in 0..10 {
+        env.engine.push("nier-1", K::ContextWindow { tokens: 1000 + i });
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let (_, log, _): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(PASSIVE)").fetch_one(&env.state.pool).await.unwrap();
+    sqlx::query("ROLLBACK").execute(&mut *reader).await.unwrap();
+    drop(reader);
+    let last: i64 = sqlx::query_scalar("SELECT last_activity FROM workers").fetch_one(&env.state.pool).await.unwrap();
+    assert!(last > 0);
+    assert!(log < 3, "wal frames after 11 engine lines: {log}");
 }

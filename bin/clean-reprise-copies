@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+db=${1:?usage: clean-reprise-copies DB [BACKUP_DIR]}
+backup_dir=${2:-$(dirname "$db")}
+ids=$(sqlite3 -readonly "$db" "SELECT id || '|' || path FROM transcripts WHERE engine IN ('codex','pi')" | while IFS='|' read -r id path; do
+  if [ -f "$path" ] && head -n 1 "$path" | grep -q '"keepersReprise"'; then echo "$id"; fi
+done | paste -sd, -)
+if [ -z "$ids" ]; then
+  echo "nothing to clean"
+  exit 0
+fi
+count() { sqlite3 -readonly "$db" "SELECT 'transcripts', count(*) FROM transcripts WHERE id IN ($ids) UNION ALL SELECT 'events', count(*) FROM events WHERE transcript_id IN ($ids)"; }
+echo "before:"; count
+backup="$backup_dir/$(basename "$db").before-clean-reprise-$(date +%s)"
+sqlite3 "$db" ".timeout 30000" ".backup '$backup'"
+echo "backup: $backup"
+sqlite3 "$db" <<SQL
+.timeout 30000
+BEGIN IMMEDIATE;
+DELETE FROM events_fts WHERE rowid IN (SELECT id FROM events WHERE transcript_id IN ($ids));
+DELETE FROM events WHERE transcript_id IN ($ids);
+DELETE FROM transcripts WHERE id IN ($ids);
+COMMIT;
+SQL
+echo "after:"; count

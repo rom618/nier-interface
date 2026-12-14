@@ -9,6 +9,7 @@ import { MetaMenu } from "./components/MetaMenu";
 import { MoveSheet } from "./components/MoveSheet";
 import { SplitSheet } from "./components/SplitSheet";
 import { Settings } from "./components/Settings";
+import { ClosedModal } from "./components/ClosedList";
 import { Lightbox } from "./components/Images";
 import { Reader } from "./components/Reader";
 import { PermPanel } from "./components/PermPanel";
@@ -23,6 +24,7 @@ import { Triage } from "./components/Triage";
 import { UsageStrip } from "./components/UsageMeter";
 import { useMobile } from "./components/Primitives";
 import { installKeyboard } from "./keyboard";
+import { diskLine, diskTitle } from "./logic/disk";
 import { mirrorLine } from "./logic/readonly";
 import { init, loadTheme, markCurrentRead, setRail, stopStream } from "./store/actions";
 import { installNotifications } from "./store/notify";
@@ -41,6 +43,7 @@ export function App() {
   const alt = useStore((s) => s.alt);
   const mirror = useStore((s) => s.mirror);
   const updateBanner = useStore((s) => s.updateBanner);
+  const disk = useStore((s) => s.disk);
   const asOf = useStore((s) => s.asOf);
   const hostLabel = useStore((s) => s.hostLabel);
   const mobile = useMobile();
@@ -84,6 +87,11 @@ export function App() {
           </button>
         </div>
       )}
+      {disk && diskLine(disk) && (
+        <div className={`sysline disk${disk.full ? " full" : ""}`} role="status" id="diskBanner" title={diskTitle(disk)}>
+          {diskLine(disk)}
+        </div>
+      )}
       {mirror && (
         <div className="sysline" role="status" id="mirrorBanner">
           {mirrorLine(asOf, hostLabel)}
@@ -107,6 +115,7 @@ export function App() {
       {modal === "side" && <SideAnswer />}
       {modal === "laposte" && <LaposteSend />}
       {modal === "rename" && <RenameThread />}
+      {modal === "closed" && <ClosedModal />}
       <div className={`toast${toast ? " show" : ""}`} id="toast" role="status">
         <span id="toastT">{toast?.text}</span>
         <button

@@ -10,7 +10,7 @@ use tokio::sync::broadcast::error::RecvError;
 #[utoipa::path(get, path = "/api/stream", responses((status = 200, description = "SSE: events named hello (first, build and api), event, worker, pending, button; data is the JSON of StreamMsg", content_type = "text/event-stream")))]
 pub async fn get(State(state): State<AppState>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let rx = state.bus.subscribe();
-    let hello = StreamMsg::Hello { build: crate::BUILD_ID.to_string(), api: crate::API_VERSION };
+    let hello = StreamMsg::Hello { build: crate::BUILD_ID.to_string(), api: crate::API_VERSION, disk: state.disk.status().view() };
     let first = stream::once(async move { Ok(Event::default().event(hello.name()).json_data(&hello).unwrap_or_else(|_| Event::default().comment("encode error"))) });
     let stream = stream::unfold((rx, state), |(mut rx, state)| async move {
         loop {

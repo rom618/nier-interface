@@ -8,6 +8,9 @@ worker start never makes the interface feel stuck.
 - UC-send-2 (e2e) A failed send says "Not sent: <reason>" with Retry and Edit; Retry re-sends,
   Edit puts the text back in the box and withdraws it.
 - Scenario: messages of one thread are delivered strictly in order; "sending" shows only after 1 s.
+- UC-send-3 (e2e) A message the server accepted but has not typed into the agent yet says "queued"
+  after 1 s, while one still on its way to the server says "sending"; if Nier restarts before the
+  delivery, the message becomes "Not sent: Nier restarted before delivery" with Retry and Edit.
 - Failure: a done or paused thread refuses at once (409); a failed delivery never blocks the next.
 - UC-send-4 (unit) My own message reaches the agent exactly as I typed it; any text Nier composes
   on its own (bootstrap, handoff request, script results, Chat route, sort prompt) starts with
@@ -23,3 +26,9 @@ worker start never makes the interface feel stuck.
   typed, not as a `<pasted_content>` block that the company judge does not read as my words: Nier types
   it line by line (Ctrl+J between lines, Enter once at the end) and pastes only its own labelled text and
   short single lines. The echo still matches it, so it shows once.
+- UC-send-7 (e2e `disk.spec.ts`) While the disk is full the server refuses my send at once with 507
+  `disk full: N MB free on <path>`; the message stays in the thread marked "not sent: disk full…" with
+  Retry and Edit, and a line (`#diskBanner`) says "Disk full: N MB free on <path>" in the warning colour
+  (tooltip: exact bytes). Under 5 GB it only warns ("Disk almost full"). When space is back the line goes
+  and Retry works. Settings says "not healthy, disk full (N free)" instead of "not reachable" when
+  `/api/health` answers 503.

@@ -9,6 +9,7 @@ use crate::services::stream::StreamMsg;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 
 pub enum Job {
@@ -23,11 +24,16 @@ pub struct Lanes {
     claimed: Mutex<HashSet<i64>>,
     pending: Mutex<HashMap<i64, usize>>,
     held_taken: Mutex<HashSet<i64>>,
+    flushing: AtomicUsize,
 }
 
 impl Lanes {
     pub fn busy(&self, thread_id: i64) -> bool {
         self.pending.lock().unwrap().get(&thread_id).is_some_and(|n| *n > 0)
+    }
+
+    pub fn delivering(&self) -> usize {
+        self.pending.lock().unwrap().values().sum::<usize>() + self.flushing.load(Ordering::SeqCst)
     }
 
     fn started(&self, thread_id: i64) {
@@ -129,7 +135,7 @@ async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: 
             }
         }
         Err(e) => {
-            if !matches!(e, ServiceError::Conflict(_)) {
+            if !matches!(e, ServiceError::Conflict(_) | ServiceError::DiskFull(_)) {
                 bugs::report(state, BugKind::DeliveryFailed, None, &format!("a message of thread {thread_id} was not delivered: {e}")).await;
             }
             publish(state, thread_id, event_id, "failed", Some(&e.to_string())).await;
@@ -157,7 +163,8 @@ pub async fn flush(state: &AppState, thread_id: i64) {
     }
     crate::services::held::publish(state, thread_id).await;
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
-    match crate::services::workers::accept_message(state, thread_id, &text, crate::services::workers::Origin::Person, None).await {
+    state.lanes.flushing.fetch_add(1, Ordering::SeqCst);
+    match crate::services::workers::accept_message(state, thread_id, &text, crate::services::workers::Origin::Person, None, true).await {
         Ok(accepted) => {
             deliver_message(state, thread_id, accepted.event.id, &accepted.sent_text, accepted.outbox).await;
             clear_held(state, thread_id, &rows).await;
@@ -167,6 +174,7 @@ pub async fn flush(state: &AppState, thread_id: i64) {
             state.lanes.untake_held(&rows);
         }
     }
+    state.lanes.flushing.fetch_sub(1, Ordering::SeqCst);
     crate::services::held::publish(state, thread_id).await;
 }
 
@@ -178,7 +186,18 @@ pub async fn publish(state: &AppState, thread_id: i64, event_id: i64, delivery: 
 }
 
 pub async fn append_message(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool) -> ServiceResult<EventView> {
+    append_with(state, thread_id, text, sent_text, carries_outbox, false).await
+}
+
+pub async fn append_flush(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool) -> ServiceResult<EventView> {
+    append_with(state, thread_id, text, sent_text, carries_outbox, true).await
+}
+
+async fn append_with(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool, from_held: bool) -> ServiceResult<EventView> {
     let mut body = json!({"text": text, "delivery": "queued"});
+    if from_held {
+        body["from_held"] = Value::Bool(true);
+    }
     if let Some(full) = sent_text {
         body["sent_text"] = Value::String(full.to_string());
     }
@@ -209,8 +228,31 @@ async fn failed_message(state: &AppState, thread_id: i64, event_id: i64) -> Serv
     Ok(row)
 }
 
+pub const WHY_RESTARTED: &str = "Nier restarted before delivery";
+pub const WHY_HELD_RESENT: &str = "Nier restarted; the held messages will be sent again";
+
+pub async fn confirm_restarted(state: &AppState, thread_id: i64, ids: &[i64]) {
+    match events_q::failed_with(&state.pool, ids, WHY_RESTARTED).await {
+        Ok(found) => {
+            for id in found {
+                publish(state, thread_id, id, "delivered", None).await;
+            }
+        }
+        Err(e) => bugs::report(state, BugKind::DbWriteFailed, None, &format!("delivery state read failed: {e}")).await,
+    }
+}
+
+pub async fn fail_left_queued(state: &AppState) -> ServiceResult<usize> {
+    let failed = events_q::fail_stale_queued(&state.pool, WHY_RESTARTED, WHY_HELD_RESENT).await?;
+    if !failed.is_empty() {
+        tracing::warn!(count = failed.len(), "messages left queued by a restart marked failed");
+    }
+    Ok(failed.len())
+}
+
 pub async fn retry(state: &AppState, thread_id: i64, event_id: i64) -> ServiceResult<()> {
     let row = failed_message(state, thread_id, event_id).await?;
+    state.disk.ensure_room()?;
     let body: Value = serde_json::from_str(&row.body_json).unwrap_or(Value::Null);
     let text = body.get("text").and_then(Value::as_str).unwrap_or("").to_string();
     let sent_text = body.get("sent_text").and_then(Value::as_str).map(str::to_string);
@@ -233,4 +275,24 @@ pub async fn withdraw(state: &AppState, thread_id: i64, event_id: i64) -> Servic
     }
     events_q::withdraw(&state.pool, thread_id, event_id).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Lanes;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn delivering_counts_message_jobs_and_held_flushes() {
+        let lanes = Lanes::default();
+        assert_eq!(lanes.delivering(), 0);
+        lanes.started(1);
+        lanes.started(2);
+        lanes.flushing.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(lanes.delivering(), 3);
+        lanes.finished(1);
+        lanes.finished(2);
+        lanes.flushing.fetch_sub(1, Ordering::SeqCst);
+        assert_eq!(lanes.delivering(), 0);
+    }
 }

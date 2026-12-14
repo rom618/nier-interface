@@ -22,7 +22,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use utoipa::ToSchema;
 
-/// La Poste items are the existing `later` kind, told apart by `laposte_mid`; agents never see them. A Chat card waiting to be sorted is blocking (it needs the person now); a card in a topic is not.
+/// La Poste items are the existing `later` kind, told apart by `laposte_mid`; agents never see them. A La Poste card waiting for the person, in Chat or in a topic, is blocking (it needs the person now).
 pub const KIND: &str = "later";
 pub const LANE_SOON: &str = "soon";
 pub const FOLLOW_HOURS: u32 = 168;
@@ -793,6 +793,7 @@ async fn on_deliver(state: &AppState, topic_id: i64, helper: &Helper, d: wire::D
         short: items::short_of(&body),
         topic_id: Some(topic_id),
         thread_id: Some(thread),
+        blocking: true,
         body: Some(stored(&view)),
         lane: Some(LANE_SOON.into()),
         laposte_mid: Some(d.mid.clone()),

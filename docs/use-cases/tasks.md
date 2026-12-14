@@ -25,6 +25,11 @@ ago, and i have no idea where that task is at", rom 2026-12-08).
   `metadata.progress` follows it, never dropped silently. The handoff asks for the requests still
   open with where they stand and their progress, and a restart's bootstrap asks the worker to
   recreate them with TaskCreate before replying.
+- UC-tasks-5 (e2e) On the "Kept by the agent (N)" line, a "Do them" button (clicking it does not
+  fold or unfold the list) sends a premade prompt (`DO_KEPT_PROMPT`) asking the agent to check
+  each one's real state, close the done or obsolete ones with item-done, do the rest as tasks one at
+  a time, skip what is blocked on rom, and reply Done / Closed as obsolete / Left ("i want a button
+  to do the tasks kept by the agent automatically", rom 2026-12-13).
 - Engines without a task tool: pi has none (its tools are read, bash, edit, write), so its threads
   show no list and its workers are not told about one; Codex is not a worker engine of Nier (only
   its transcripts are read).

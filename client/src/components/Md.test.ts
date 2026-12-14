@@ -133,3 +133,27 @@ describe("Md rendering extras", () => {
     expect(out).not.toContain("onload=\"");
   });
 });
+
+describe("Md item references", () => {
+  const buttons = (src: string) => [...html(src).matchAll(/<button[^>]*data-item="(\d+)"/g)].map((m) => Number(m[1]));
+  it("turns #N after the word item into a button", () => {
+    expect(buttons("J'ai ouvert l'item #125 pour toi")).toEqual([125]);
+    expect(html("Item #125")).toContain('class="mditem"');
+    expect(html("Item #125")).toContain(">#125</button>");
+  });
+  it("links inside emphasis and list items", () => {
+    expect(buttons("**item #3** et\n\n- question #4")).toEqual([3, 4]);
+  });
+  it("never links inside code spans or code blocks", () => {
+    expect(buttons("`item #125`")).toEqual([]);
+    expect(buttons("```\nitem #125\n```")).toEqual([]);
+  });
+  it("never links inside a link or a URL", () => {
+    expect(buttons("[item #125](https://example.com/x)")).toEqual([]);
+    expect(buttons("https://example.com/item #125")).toEqual([]);
+    expect(buttons("<https://example.com/issues/item #125>")).toEqual([]);
+  });
+  it("does not link merge requests or GitLab issues", () => {
+    expect(buttons("MR !18, issue #12 et #12 de GitLab")).toEqual([]);
+  });
+});

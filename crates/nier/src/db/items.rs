@@ -1,4 +1,5 @@
 use super::{DbError, Pool};
+use crate::services::item_change::ItemSnap;
 use sqlx::FromRow;
 
 #[derive(Clone, Debug, FromRow)]
@@ -195,6 +196,18 @@ pub async fn close(pool: &Pool, id: i64, line: &str, fail: bool, by: By, now: i6
     Ok(())
 }
 
+pub async fn close_from(pool: &Pool, id: i64, from_state: &str, line: &str, by: By, now: i64) -> Result<bool, DbError> {
+    let r = sqlx::query("UPDATE items SET state = 'closed', closed_line = ?, closed_fail = 0, closed_by = ?, updated = ? WHERE id = ? AND state = ?")
+        .bind(line)
+        .bind(by.as_str())
+        .bind(now)
+        .bind(id)
+        .bind(from_state)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() == 1)
+}
+
 pub async fn close_with_result(pool: &Pool, id: i64, line: &str, result_json: &str, by: By, now: i64) -> Result<bool, DbError> {
     let r = sqlx::query("UPDATE items SET state = 'closed', closed_line = ?, closed_fail = 0, result_json = ?, closed_by = ?, updated = ? WHERE id = ? AND state = 'open'").bind(line).bind(result_json).bind(by.as_str()).bind(now).bind(id).execute(pool).await?;
     Ok(r.rows_affected() == 1)
@@ -215,6 +228,25 @@ pub async fn by_source(pool: &Pool, file: &str, text: &str) -> Result<Option<Ite
 pub async fn set_topic(pool: &Pool, id: i64, topic_id: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE items SET topic_id = ? WHERE id = ?").bind(topic_id).bind(id).execute(pool).await?;
     Ok(())
+}
+
+pub async fn set_text_topic(pool: &Pool, id: i64, from_state: &str, text: &str, short: &str, topic_id: i64, now: i64) -> Result<bool, DbError> {
+    let r = sqlx::query("UPDATE items SET text = ?, short = ?, topic_id = ?, updated = ? WHERE id = ? AND state = ?")
+        .bind(text)
+        .bind(short)
+        .bind(topic_id)
+        .bind(now)
+        .bind(id)
+        .bind(from_state)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+pub async fn set_owner(pool: &Pool, id: i64, from_state: &str, owner: &str, now: i64) -> Result<bool, DbError> {
+    let r =
+        sqlx::query("UPDATE items SET owner = ?, updated = ? WHERE id = ? AND state = ?").bind(owner).bind(now).bind(id).bind(from_state).execute(pool).await?;
+    Ok(r.rows_affected() == 1)
 }
 
 pub async fn set_run(pool: &Pool, id: i64, state: &str, exit_code: Option<i64>, log_path: Option<&str>, now: i64) -> Result<(), DbError> {
@@ -250,6 +282,42 @@ pub async fn set_auto_items(pool: &Pool, topic_id: i64, on: bool) -> Result<(), 
 
 pub async fn reopen(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
     let res = sqlx::query("UPDATE items SET state = 'open', choice = NULL, note = NULL, closed_line = NULL, closed_fail = 0, closed_by = NULL, updated = ? WHERE id = ? AND state IN ('closed', 'dismissed')").bind(now).bind(id).execute(pool).await;
+    match res {
+        Ok(r) => Ok(r.rows_affected() == 1),
+        Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub async fn restore_snap(pool: &Pool, expected: &ItemSnap, snap: &ItemSnap, now: i64) -> Result<bool, DbError> {
+    let res = sqlx::query(
+        "UPDATE items SET state = ?, choice = ?, note = ?, closed_line = ?, closed_fail = ?, closed_by = ?, text = ?, short = ?, topic_id = ?, owner = ?, updated = ? \
+         WHERE id = ? AND state = ? AND choice IS ? AND note IS ? AND closed_line IS ? AND closed_fail = ? AND closed_by IS ? AND text = ? AND short = ? AND topic_id IS ? AND owner = ?",
+    )
+    .bind(&snap.state)
+    .bind(&snap.choice)
+    .bind(&snap.note)
+    .bind(&snap.closed_line)
+    .bind(snap.closed_fail)
+    .bind(&snap.closed_by)
+    .bind(&snap.text)
+    .bind(&snap.short)
+    .bind(snap.topic_id)
+    .bind(&snap.owner)
+    .bind(now)
+    .bind(snap.id)
+    .bind(&expected.state)
+    .bind(&expected.choice)
+    .bind(&expected.note)
+    .bind(&expected.closed_line)
+    .bind(expected.closed_fail)
+    .bind(&expected.closed_by)
+    .bind(&expected.text)
+    .bind(&expected.short)
+    .bind(expected.topic_id)
+    .bind(&expected.owner)
+    .execute(pool)
+    .await;
     match res {
         Ok(r) => Ok(r.rows_affected() == 1),
         Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => Ok(false),

@@ -170,6 +170,35 @@ test.describe("permission prompts", () => {
     expect((await answersOf(page))[1]).toMatchObject({ choice: "allow", note: "fine, but only here" });
   });
 
+  test("UC-ask-5: a file added to a form answer is uploaded and goes with the answer", async ({ page }) => {
+    await start(page);
+    await addPermission(page, { text: "Run ls", short: "run ls", cmd: "ls -la" });
+    await page.getByRole("radio", { name: "Deny" }).click();
+    const put = page.waitForRequest((r) => r.method() === "PUT" && /\/folder\/in\/shot\.png/.test(r.url()));
+    await page.locator("#prompt .pfrow input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("png") });
+    await put;
+    await expect(page.getByLabel("Comment")).toHaveValue("@in/shot.png ");
+    await page.getByLabel("Comment").press("Enter");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    expect((await answersOf(page))[0]).toMatchObject({ choice: "deny", note: "@in/shot.png" });
+  });
+
+  test("UC-perm-2: a lone permission sends from the keyboard, never through a review", async ({ page }) => {
+    await start(page);
+    await addPermission(page, { text: "Run ls", short: "run ls", cmd: "ls -la" });
+    await page.locator("#prompt").focus();
+    await page.keyboard.press("1");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    expect((await answersOf(page))[0]).toMatchObject({ choice: "allow" });
+    await post(page, "/dev/item", { topic_id: 5, item: { text: "Run pwd", short: "run pwd", cmd: "pwd" } });
+    await page.getByRole("radio", { name: "Allow", exact: true }).click();
+    await page.getByLabel("Comment").fill("only here");
+    await page.getByLabel("Comment").press("Enter");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(2);
+    expect((await answersOf(page))[1]).toMatchObject({ choice: "allow", note: "only here" });
+    await expect(page.locator("#prompt .rvl")).toHaveCount(0);
+  });
+
   test("UC-perm-1: Allow always saves a rule that /permissions lists and removes", async ({ page }) => {
     await start(page);
     await addPermission(page, { text: "Run make", short: "run make", cmd: "make test" });
@@ -223,6 +252,22 @@ test.describe("ask forms", () => {
     const head = await page.locator("#prompt .prh").boundingBox();
     expect(head && box && head.y >= box.y - 1 && head.y < box.y + 20).toBe(true);
     await page.locator("#prompt").screenshot({ path: "test-results/prompt-long.png" });
+  });
+
+  test("UC-ask-6: a long answer wraps onto more lines and the arrows move inside it", async ({ page }) => {
+    await start(page);
+    await addPermission(page, FORM);
+    await page.locator("#prompt .opt", { hasText: "Other" }).click();
+    const input = page.getByRole("textbox", { name: "Your answer" });
+    const h1 = (await input.boundingBox())?.height ?? 0;
+    await input.fill("word ".repeat(80).trim());
+    await expect.poll(async () => (await input.boundingBox())?.height ?? 0).toBeGreaterThan(h1 * 2);
+    await input.press("End");
+    await input.press("ArrowUp");
+    await expect(input).toBeFocused();
+    await input.press("Shift+Enter");
+    await expect(input).toBeFocused();
+    expect(await input.inputValue()).toContain("\n");
   });
 
   test("UC-ask-2: Other puts the answer box right under the options, as wide as they are", async ({ page }) => {

@@ -2,7 +2,7 @@ import { Fragment, memo, type ReactNode } from "react";
 import { type MathSpan, type Seg, type Token, type Tokens, parseWithMath, requestOpenFile, safeHref, splitText, topicPath } from "../logic/markdown";
 import { findThread } from "../logic/threads";
 import { getState } from "../store/store";
-import { showSide } from "../store/actions";
+import { openItemRef, showSide } from "../store/actions";
 import { CodeBlock } from "./CodeBlock";
 import { Diagram, Tex } from "./Diagram";
 import "../md.css";
@@ -13,6 +13,7 @@ interface Ctx {
   folder: string | null;
   math: MathSpan[];
   link?: PageLink;
+  linked?: boolean;
 }
 
 function currentFolder(): string | null {
@@ -42,6 +43,14 @@ function segs(list: Seg[], key: string, ctx: Ctx): ReactNode[] {
           <a key={k} href={g.href} target="_blank" rel="noreferrer noopener">
             {g.text}
           </a>
+        );
+      case "item":
+        return ctx.linked ? (
+          g.text
+        ) : (
+          <button key={k} type="button" className="mditem" data-item={g.id} title={`Open item #${g.id}`} onClick={() => void openItemRef(g.id)}>
+            {g.text}
+          </button>
         );
       case "math": {
         const m = ctx.math[g.index];
@@ -88,16 +97,17 @@ function inline(tokens: Token[] | undefined, prefix: string, ctx: Ctx): ReactNod
                 go();
               }}
             >
-              {inline(l.tokens, key, ctx)}
+              {inline(l.tokens, key, { ...ctx, linked: true })}
             </a>
           );
         const href = safeHref(l.href);
+        const inner = inline(l.tokens, key, { ...ctx, linked: true });
         return href ? (
           <a key={key} href={href} target="_blank" rel="noreferrer noopener">
-            {inline(l.tokens, key, ctx)}
+            {inner}
           </a>
         ) : (
-          <span key={key}>{inline(l.tokens, key, ctx)}</span>
+          <span key={key}>{inner}</span>
         );
       }
       case "image":

@@ -274,9 +274,15 @@ impl Parser {
         let mut out = Vec::new();
         let mut texts = Vec::new();
         let mut calls = Vec::new();
+        let shown_thinking = v.get("thinkingDisplay").and_then(Value::as_str) == Some("updates");
         if let Some(parts) = msg.get("content").and_then(Value::as_array) {
             for part in parts {
                 match part.get("type").and_then(Value::as_str) {
+                    Some("thinking") if shown_thinking => {
+                        if let Some(t) = part.get("thinking").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
+                            texts.push(t.to_string());
+                        }
+                    }
                     Some("text") => {
                         if let Some(t) = part.get("text").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
                             texts.push(t.to_string());
@@ -319,6 +325,10 @@ impl Parser {
 
 pub trait LineParser {
     fn parse_line(&mut self, line: &str) -> Vec<EngineEvent>;
+
+    fn settle(&mut self) -> Vec<EngineEvent> {
+        Vec::new()
+    }
 }
 
 impl LineParser for Parser {
@@ -361,6 +371,10 @@ impl<P: LineParser> Tailer<P> {
 
     pub fn poll(&mut self) -> std::io::Result<Vec<EngineEvent>> {
         self.read_to(u64::MAX)
+    }
+
+    pub fn settle(&mut self) -> Vec<EngineEvent> {
+        self.parser.settle()
     }
 
     fn read_to(&mut self, limit: u64) -> std::io::Result<Vec<EngineEvent>> {
@@ -485,6 +499,17 @@ mod tests {
         assert_eq!(*k[0], EngineEventKind::AssistantText { text: "one\n\ntwo".into(), message_id: Some("m1".into()), stop_reason: Some("tool_use".into()) });
         assert!(matches!(k[1], EngineEventKind::ToolCall { name, .. } if name == "Bash"));
         assert_eq!(*k[2], EngineEventKind::Usage { model: "haiku".into(), input: 3, cache_write: 100, cache_read: 200, output: 9, message_id: "m1".into() });
+    }
+
+    #[test]
+    fn thinking_shown_as_updates_becomes_assistant_text() {
+        let mut p = Parser::new();
+        let shown = json!({"type": "assistant", "uuid": "a2", "thinkingDisplay": "updates", "message": {"id": "m2", "stop_reason": "tool_use",
+            "content": [{"type": "thinking", "thinking": "Yes, Google refuses it.\n\n"}]}});
+        let k = p.parse_line(&shown.to_string());
+        assert_eq!(k[0].kind, EngineEventKind::AssistantText { text: "Yes, Google refuses it.".into(), message_id: Some("m2".into()), stop_reason: Some("tool_use".into()) });
+        let hidden = json!({"type": "assistant", "uuid": "a3", "message": {"id": "m3", "content": [{"type": "thinking", "thinking": "private"}]}});
+        assert!(p.parse_line(&hidden.to_string()).is_empty());
     }
 
     #[test]

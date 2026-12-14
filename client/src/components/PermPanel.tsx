@@ -69,7 +69,7 @@ export function PermPanel() {
                   const applies = await removeRule(topic, r.id);
                   if (applies === null) return;
                   setRules((l) => (l ?? []).filter((x) => x.id !== r.id));
-                  setNote(applies === "now" ? "Removed, applies now" : "Removed, applies after the current turn");
+                  setNote(applies === "now" ? "Removed, applies now" : applies === "next_start" ? "Removed, applies at the next start" : "Removed, applies after the current turn");
                 }}
               >
                 Remove

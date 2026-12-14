@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { type Page, expect as ex } from "@playwright/test";
-import { openTopic, start } from "./helpers";
+import { isPhone, openTopic, sideView, start } from "./helpers";
 
 const unfold = async (page: Page) => {
   await ex(page.locator(".rfold").first()).toBeVisible();
@@ -72,13 +72,13 @@ test.describe("reader", () => {
   test("UC-reader-4: the docs button of a topic opens its doc page, Files stays a tab", async ({ page }) => {
     await start(page);
     await openTopic(page, "nier");
-    await expect(page.locator("#filesChip")).toBeVisible();
+    await expect(page.locator(isPhone(page) ? "#filesChip" : "#tabFiles")).toBeVisible();
     await page.locator("#docChip").click();
     await expect(page.locator("#readerPath")).toHaveText("infra/topics/nier-interface.md");
     await expect(page.locator("#readerDoc")).toContainText("Nier interface");
     await page.locator("#readerBack").click();
     await expect(page.locator("#crumb .area").first()).toHaveText("nier");
-    await page.locator("#filesChip").click();
+    await sideView(page, "files");
     await expect(page.locator("#filesPanel")).toBeVisible();
   });
 

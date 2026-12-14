@@ -9,7 +9,7 @@ use crate::services::stream::StreamMsg;
 use crate::services::workers;
 
 pub fn engine_holds(state: &AppState, engine: &str) -> bool {
-    state.config.hold_engines.iter().any(|e| e == engine)
+    state.config.hold_engines.iter().any(|e| e == engine) || !state.engine.has(engine, "steer")
 }
 
 async fn waiting(state: &AppState, thread_id: i64) -> Result<Vec<q::HeldRow>, crate::db::DbError> {
@@ -29,7 +29,7 @@ pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<q::Held
 }
 
 pub async fn should_hold(state: &AppState, thread: &ThreadRow) -> ServiceResult<bool> {
-    if !state.config.hold_engines.iter().any(|e| e == &thread.engine) {
+    if !engine_holds(state, &thread.engine) {
         return Ok(false);
     }
     let running_active = state.workers.get(thread.id).is_some_and(|r| workers::turn_active(&r));
@@ -53,6 +53,7 @@ pub async fn take_back(state: &AppState, thread_id: i64, held_id: i64) -> Servic
 }
 
 pub async fn send_now(state: &AppState, thread_id: i64) -> ServiceResult<EventView> {
+    state.disk.ensure_room()?;
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let rows = state.lanes.take_held(q::list(&state.pool, thread_id).await?);
     if rows.is_empty() {

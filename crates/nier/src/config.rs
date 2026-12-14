@@ -24,11 +24,16 @@ pub struct Config {
     pub signin_user: Option<String>,
     pub claude_bin: String,
     pub codex_bin: String,
+    pub agy_bin: String,
+    pub agy_hooks: PathBuf,
+    pub agy_guard: Option<String>,
+    pub agy_context_command: Option<String>,
     pub default_model: String,
     pub default_effort: String,
     pub models_command: Vec<String>,
     pub pi_model: Option<String>,
     pub codex_model: Option<String>,
+    pub agy_model: Option<String>,
     pub idle_swap_secs: i64,
     pub chat_idle_clear_secs: i64,
     pub stuck_secs: i64,
@@ -42,8 +47,7 @@ pub struct Config {
     pub todo_owner: String,
     pub polkit_agent: Option<bool>,
     pub warm_dir: PathBuf,
-    pub worker_plugin_dirs_env: Option<String>,
-    pub bundled_mods_dir: PathBuf,
+    pub worker_plugin_dirs: Vec<PathBuf>,
     pub rate_limits_path: PathBuf,
     pub usage: UsageConfig,
     pub warm_wait_secs: u64,
@@ -66,6 +70,9 @@ pub struct Config {
     pub mirror_host_label: Option<String>,
     pub permission_judge: PermissionJudge,
     pub laposte: Option<LaposteConfig>,
+    pub update_url: Option<String>,
+    pub update_dir: PathBuf,
+    pub systemctl_bin: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -224,54 +231,27 @@ fn env_opt(name: &str) -> Option<String> {
     std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
-include!(concat!(env!("OUT_DIR"), "/bundled_mods.rs"));
-
-/// Writes the `mods/` compiled into this binary to `<state>/<content hash>/mods` once, so an installed binary needs no source checkout.
-pub fn extract_bundled_mods(state: &Path) -> std::io::Result<PathBuf> {
-    use sha2::{Digest, Sha256};
-    use std::os::unix::fs::PermissionsExt;
-    let mut hash = Sha256::new();
-    for (rel, bytes, exec) in BUNDLED_MODS {
-        hash.update(rel.as_bytes());
-        hash.update([0, *exec as u8]);
-        hash.update((bytes.len() as u64).to_le_bytes());
-        hash.update(bytes);
-    }
-    let root = state.join(&hex::encode(hash.finalize())[..16]);
-    let mods = root.join("mods");
-    if mods.is_dir() {
-        return Ok(mods);
-    }
-    std::fs::create_dir_all(&root)?;
-    let mut suffix = [0u8; 8];
-    getrandom::fill(&mut suffix).expect("os randomness");
-    let tmp = root.join(format!(".mods-{}", hex::encode(suffix)));
-    for (rel, bytes, exec) in BUNDLED_MODS {
-        let path = tmp.join(rel);
-        std::fs::create_dir_all(path.parent().unwrap())?;
-        std::fs::write(&path, bytes)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(if *exec { 0o755 } else { 0o644 }))?;
-    }
-    match std::fs::rename(&tmp, &mods) {
-        Ok(()) => Ok(mods),
-        Err(_) if mods.is_dir() => {
-            std::fs::remove_dir_all(&tmp)?;
-            Ok(mods)
-        }
-        Err(e) => Err(e),
+pub fn worker_plugin_dirs(env: Option<String>, exe: Option<&Path>) -> Vec<PathBuf> {
+    match env {
+        Some(v) => v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect(),
+        None => bundled_plugins(&resolve_mods_dir(exe, &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods"))),
     }
 }
 
-pub fn worker_plugin_dirs(env: Option<String>, state: &Path) -> Vec<PathBuf> {
-    match env {
-        Some(v) => v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect(),
-        None => bundled_plugins(&extract_bundled_mods(state).unwrap_or_else(|e| panic!("bundled mods in {}: {e}", state.display()))),
-    }
+pub fn resolve_mods_dir(exe: Option<&Path>, compiled: &Path) -> PathBuf {
+    let Some(dir) = exe.and_then(|e| e.parent()) else { return compiled.to_path_buf() };
+    let root = dir.parent().filter(|r| r.file_name().is_some_and(|n| n == "releases")).and_then(|r| r.parent());
+    let current = root.map(|r| r.join("current")).filter(|c| c.canonicalize().ok() == dir.canonicalize().ok());
+    current.map(|c| c.join("mods")).into_iter().chain([dir.join("mods")]).find(|p| !bundled_plugins(p).is_empty()).unwrap_or_else(|| compiled.to_path_buf())
 }
 
 pub fn bundled_plugins(mods: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(mods) else { return Vec::new() };
-    let mut dirs: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.join(".claude-plugin/plugin.json").is_file()).filter_map(|p| p.canonicalize().ok()).collect();
+    let keep = mods.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "current");
+    let mut dirs: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.join(".claude-plugin/plugin.json").is_file()).collect();
+    if !keep {
+        dirs = dirs.into_iter().filter_map(|p| p.canonicalize().ok()).collect();
+    }
     dirs.sort();
     dirs
 }
@@ -297,6 +277,12 @@ pub fn plugin_script_rules(plugin_dirs: &[PathBuf]) -> Vec<String> {
 
 fn env_path(name: &str, default: impl FnOnce() -> PathBuf) -> PathBuf {
     std::env::var_os(name).map(PathBuf::from).unwrap_or_else(default)
+}
+
+pub fn resolve_web_dir(env: Option<PathBuf>, exe: Option<&std::path::Path>, compiled: &std::path::Path) -> Option<PathBuf> {
+    env.filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| exe.and_then(|e| e.parent()).map(|d| d.join("web")).filter(|p| p.join("index.html").is_file()))
+        .or_else(|| Some(compiled.to_path_buf()).filter(|p| p.join("index.html").is_file()))
 }
 
 pub fn gate_secret(env: Option<String>, file: &std::path::Path) -> Option<String> {
@@ -336,11 +322,16 @@ impl Config {
             signin_user: env_opt("NIER_SIGNIN_USER"),
             claude_bin: std::env::var("NIER_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
             codex_bin: std::env::var("NIER_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
+            agy_bin: std::env::var("NIER_AGY_BIN").unwrap_or_else(|_| "agy".into()),
+            agy_hooks: env_path("NIER_AGY_HOOKS", || home.join(".gemini/config/hooks.json")),
+            agy_guard: env_opt("NIER_AGY_GUARD"),
+            agy_context_command: env_opt("NIER_AGY_CONTEXT_COMMAND"),
             default_model: std::env::var("NIER_MODEL").unwrap_or_else(|_| "opus".into()),
             default_effort: std::env::var("NIER_EFFORT").unwrap_or_else(|_| "medium".into()),
             models_command: std::env::var("NIER_MODELS_COMMAND").map(|v| v.split_whitespace().map(String::from).collect()).unwrap_or_else(|_| vec!["concierge".into(), "models".into()]),
             pi_model: env_opt("NIER_PI_MODEL"),
             codex_model: env_opt("NIER_CODEX_MODEL"),
+            agy_model: Some(env_opt("NIER_AGY_MODEL").unwrap_or_else(|| "gemini-4-hydrogen".into())),
             idle_swap_secs: std::env::var("NIER_IDLE_SWAP_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(55 * 60),
             chat_idle_clear_secs: std::env::var("NIER_CHAT_IDLE_CLEAR_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(3600),
             stuck_secs: 20 * 60,
@@ -359,8 +350,7 @@ impl Config {
                 _ => None,
             }),
             warm_dir: env_path("NIER_WARM_DIR", || runtime.join("cache-keepalive-fork")),
-            worker_plugin_dirs_env: std::env::var("NIER_WORKER_PLUGIN_DIRS").ok(),
-            bundled_mods_dir: home.join(".local/state/nier/bundled"),
+            worker_plugin_dirs: worker_plugin_dirs(std::env::var("NIER_WORKER_PLUGIN_DIRS").ok(), std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).as_deref()),
             rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
             usage: parse_usage(std::env::var("NIER_USAGE").ok().as_deref(), |name| std::env::var(name).ok(), &home).unwrap_or_else(|e| panic!("NIER_USAGE: {e}")),
             warm_wait_secs: 90,
@@ -379,7 +369,10 @@ impl Config {
             mirror_host_label: env_opt("NIER_MIRROR_HOST_LABEL"),
             permission_judge: parse_permission_judge(std::env::var("NIER_PERMISSION_JUDGE").ok().as_deref(), std::env::var("KEEPERS_GARDE_FOU_QUESTIONS").ok().as_deref()).unwrap_or_else(|e| panic!("NIER_PERMISSION_JUDGE: {e}")),
             laposte: parse_laposte(std::env::var("NIER_LAPOSTE").ok().as_deref(), std::env::var("LAPOSTE_BIN").ok().as_deref(), &home).unwrap_or_else(|e| panic!("NIER_LAPOSTE: {e}")),
-            web_dir: std::env::var_os("NIER_WEB_DIR").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()).or_else(|| Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))).filter(|p| p.join("index.html").is_file())),
+            update_url: env_opt("NIER_UPDATE_URL").map(|v| v.trim_end_matches('/').to_string()),
+            systemctl_bin: "systemctl".into(),
+            update_dir: env_path("NIER_UPDATE_DIR", || home.join(".local/lib/nier")),
+            web_dir: resolve_web_dir(std::env::var_os("NIER_WEB_DIR").map(PathBuf::from), std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).as_deref(), &PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))),
             mirror: std::env::args().nth(1).as_deref() == Some("serve") && std::env::args().any(|a| a == "--mirror"),
             sort_weekly: std::env::var("NIER_SORT_WEEKLY").is_ok_and(|v| v == "1"),
             sort_model: std::env::var("NIER_SORT_MODEL").unwrap_or_else(|_| "opus".into()),
@@ -415,8 +408,7 @@ impl Config {
         ];
         c.todo_owner = "rom".into();
         c.warm_dir = dir.join("warm");
-        c.worker_plugin_dirs_env = Some(String::new());
-        c.bundled_mods_dir = dir.join("bundled");
+        c.worker_plugin_dirs = Vec::new();
         c.rate_limits_path = dir.join("rate-limits.json");
         c.usage = UsageConfig::Aether { url: "http://aether.invalid".into(), key_path: dir.join("aether-key") };
         c.warm_wait_secs = 3;
@@ -425,6 +417,9 @@ impl Config {
         c.extra_http_addr = None;
         c.mirror = false;
         c.web_dir = None;
+        c.update_url = None;
+        c.systemctl_bin = "false".into();
+        c.update_dir = dir.join("update");
         c.mirror_config_path = dir.join("mirror.json");
         c.mirror_state_path = dir.join("mirror-state");
         c.mirror_tmp_dir = dir.join("mirror-tmp");
@@ -441,6 +436,25 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_dir_prefers_the_environment_then_the_folder_beside_the_binary_then_the_compiled_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("rel");
+        let beside = bin.join("web");
+        let compiled = dir.path().join("dist");
+        std::fs::create_dir_all(&beside).unwrap();
+        std::fs::create_dir_all(&compiled).unwrap();
+        let exe = bin.join("nier");
+        assert_eq!(resolve_web_dir(None, Some(&exe), &compiled), None);
+        std::fs::write(compiled.join("index.html"), "x").unwrap();
+        assert_eq!(resolve_web_dir(None, Some(&exe), &compiled), Some(compiled.clone()));
+        std::fs::write(beside.join("index.html"), "x").unwrap();
+        assert_eq!(resolve_web_dir(None, Some(&exe), &compiled), Some(beside.clone()));
+        assert_eq!(resolve_web_dir(Some("/env".into()), Some(&exe), &compiled), Some("/env".into()));
+        assert_eq!(resolve_web_dir(Some("".into()), Some(&exe), &compiled), Some(beside));
+        assert_eq!(resolve_web_dir(None, None, &compiled), Some(compiled));
+    }
 
     #[test]
     fn gate_secret_prefers_the_environment_then_the_file_and_ignores_blanks() {
@@ -488,21 +502,48 @@ mod tests {
     }
 
     #[test]
+    fn mods_dir_prefers_the_folder_beside_the_binary_when_it_holds_a_mod_then_the_compiled_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("rel");
+        let beside = bin.join("mods");
+        let compiled = dir.path().join("mods-src");
+        std::fs::create_dir_all(&beside).unwrap();
+        let exe = bin.join("nier");
+        assert_eq!(resolve_mods_dir(Some(&exe), &compiled), compiled);
+        std::fs::create_dir_all(beside.join("m/.claude-plugin")).unwrap();
+        std::fs::write(beside.join("m/.claude-plugin/plugin.json"), "{}").unwrap();
+        assert_eq!(resolve_mods_dir(Some(&exe), &compiled), beside);
+        assert_eq!(resolve_mods_dir(None, &compiled), compiled);
+        let names: Vec<_> = worker_plugin_dirs(None, Some(&exe)).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["m"]);
+        assert_eq!(worker_plugin_dirs(Some("/a".into()), Some(&exe)), [PathBuf::from("/a")]);
+    }
+
+    #[test]
+    fn mods_dir_on_a_release_install_goes_through_the_current_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let build = root.join("releases/b1");
+        std::fs::create_dir_all(build.join("mods/m/.claude-plugin")).unwrap();
+        std::fs::write(build.join("mods/m/.claude-plugin/plugin.json"), "{}").unwrap();
+        let exe = build.join("nier");
+        let compiled = root.join("mods-src");
+        assert_eq!(resolve_mods_dir(Some(&exe), &compiled), build.join("mods"));
+        std::os::unix::fs::symlink(&build, root.join("current")).unwrap();
+        assert_eq!(resolve_mods_dir(Some(&exe), &compiled), root.join("current/mods"));
+        assert_eq!(worker_plugin_dirs(None, Some(&exe)), [root.join("current/mods/m")]);
+    }
+
+    #[test]
     fn worker_plugins_default_to_the_bundled_mod_and_an_empty_env_turns_them_off() {
-        let state = tempfile::tempdir().unwrap();
-        let bundled = worker_plugin_dirs(None, state.path());
+        let bundled = worker_plugin_dirs(None, None);
         let names: Vec<_> = bundled.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["keepalive-fork", "nier"]);
-        assert!(bundled.iter().all(|p| p.starts_with(state.path().canonicalize().unwrap())), "{bundled:?}");
         let rules = plugin_script_rules(&bundled);
         assert_eq!(rules.len(), 1);
         assert!(rules[0].starts_with("Bash(/") && rules[0].ends_with("/mods/nier/skills/nier/scripts/agent-client.py:*)"), "{rules:?}");
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/nier/skills/nier/scripts/agent-client.py");
-        assert_eq!(std::fs::read(bundled[1].join("skills/nier/scripts/agent-client.py")).unwrap(), std::fs::read(source).unwrap());
-        assert_eq!(worker_plugin_dirs(None, state.path()), bundled);
-        assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 1);
-        assert!(worker_plugin_dirs(Some(String::new()), state.path()).is_empty());
-        assert_eq!(worker_plugin_dirs(Some("/a:/b".into()), state.path()), [PathBuf::from("/a"), PathBuf::from("/b")]);
+        assert!(worker_plugin_dirs(Some(String::new()), None).is_empty());
+        assert_eq!(worker_plugin_dirs(Some("/a:/b".into()), None), [PathBuf::from("/a"), PathBuf::from("/b")]);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openTopic, post, start } from "./helpers";
+import { isPhone, openTopic, post, sideView, start } from "./helpers";
 
 test.describe("live agent", () => {
   test("a working agent shows live activity and sub-agents, their transcript opens", async ({ page }) => {
@@ -9,8 +9,8 @@ test.describe("live agent", () => {
     await expect(page.locator("#act .av")).toBeVisible();
     await expect(page.locator("#act .am")).toContainText("tokens");
     await expect(page.locator("#act .btn", { hasText: "Interrupt" })).toBeVisible();
-    await expect(page.locator("#agChip")).toBeVisible({ timeout: 8000 });
-    await page.locator("#agChip").click();
+    if (isPhone(page)) await expect(page.locator("#agChip")).toBeVisible({ timeout: 8000 });
+    await sideView(page, "agents");
     const row = page.locator("#agbody .agr").first();
     await expect(row).toBeVisible({ timeout: 8000 });
     await row.click();
@@ -26,8 +26,8 @@ test.describe("live agent", () => {
     await post(page, "/dev/start-turn", {});
     await openTopic(page, "nier");
     await post(page, "/dev/shell", { command: "sleep 600" });
-    await expect(page.locator("#agChip")).toContainText("background");
-    await page.locator("#agChip").click();
+    await expect(page.locator(isPhone(page) ? "#agChip" : "#tabAgents")).toContainText("background");
+    await sideView(page, "agents");
     await expect(page.locator("#agbody > .agr").first()).toBeVisible({ timeout: 8000 });
     await expect(page.locator("#agbody .bgh")).toHaveText("Background");
     await expect(page.locator("#tabAgents")).toHaveText("Tasks & background");
@@ -38,7 +38,7 @@ test.describe("live agent", () => {
           const rows = [...document.querySelectorAll("#agbody > .agr")];
           const kinds = rows.map((r) => (r.classList.contains("shell") ? "s" : "a")).join("");
           const chip = [...document.querySelectorAll("#agChip span")].pop()?.textContent ?? "";
-          return /^s*a*$/.test(kinds) && kinds.includes("s") && String(rows.length) === chip;
+          return /^s*a*$/.test(kinds) && kinds.includes("s") && (!document.querySelector("#agChip:not([hidden])") || String(rows.length) === chip);
         }),
       )
       .toBe(true);
@@ -152,5 +152,48 @@ test.describe("live agent", () => {
     await expect(page.locator("#ledger")).toContainText("Capacity");
     await page.locator("#statsBtn").click();
     await expect(page.locator("#v-chat")).toBeVisible();
+  });
+});
+
+test.describe("task review", () => {
+  test("UC-tasks-3: Review sends the premade review prompt to the agent of the thread", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the left column is a desktop surface");
+    await start(page);
+    await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "fix image pasting", state: "run", progress: 2 }] });
+    await openTopic(page, "nier");
+    await page.locator('#agcol [data-act="review-tasks"]').click();
+    await expect(page.locator(".msg.user").last()).toContainText("Review your task list.");
+    await expect(page.locator(".msg.user").last()).toContainText("Needs me");
+  });
+
+  test("UC-tasks-5: Do kept sends the premade prompt to work through the agent's own to-dos", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the left column is a desktop surface");
+    await start(page);
+    await expect(page.locator('#agcol [data-act="do-kept"]')).toHaveCount(0);
+    const later = { kind: "later", short: "U1: to test", choices: [{ id: "done", label: "Done" }], allow_other: false, blocking: false, owner: "agent" };
+    await post(page, "/dev/item", { topic_id: 1, item: { ...later, text: "La Poste U1: to test with a real message" } });
+    const btn = page.locator('#agcol [data-act="do-kept"]');
+    await expect(btn).toHaveText("Do them");
+    await expect(page.locator("#agcol .tkkept summary")).toContainText("Kept by the agent (1)");
+    await btn.click();
+    await expect(page.locator("#agcol .tkkept")).not.toHaveAttribute("open", "");
+    await expect(page.locator(".msg.user").last()).toContainText("Do the to-dos you kept for yourself");
+    await expect(page.locator(".msg.user").last()).toContainText("item-done");
+  });
+});
+
+test.describe("task activity", () => {
+  test("UC-tasks-4: an in-progress task spins only while the conversation's agent works, else it shows a still mark", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the left column is a desktop surface");
+    await start(page);
+    await post(page, "/dev/tasks", { thread_id: 6, tasks: [{ id: "1", text: "fix image pasting", state: "run", progress: 2 }] });
+    await openTopic(page, "nier");
+    const row = page.locator("#agcol #tasklist li.run");
+    await expect(row).toHaveAttribute("data-active", "false");
+    await expect(row.locator(".tkidle")).toBeVisible();
+    await expect(row.locator(".spin")).toHaveCount(0);
+    await post(page, "/dev/start-turn", {});
+    await expect(row).toHaveAttribute("data-active", "true");
+    await expect(row.locator(".spin")).toBeVisible();
   });
 });

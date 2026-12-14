@@ -96,7 +96,7 @@ test.describe("topic list as the macro TODO list", () => {
     const mine = (await (await post(page, "/dev/item", { topic_id: 1, item: { ...later, text: "La Poste U1: to test with a real message" } })).json()) as { id: number };
     const other = (await (await post(page, "/dev/item", { topic_id: 9, item: { ...later, text: "Rotate the agent's scratch key", thread_id: 11 } })).json()) as { id: number };
     const kept = page.locator("#tasks .tkkept");
-    await expect(kept.locator("summary")).toHaveText("Kept by the agent (1)");
+    await expect(kept.locator("summary")).toHaveText(/^Kept by the agent \(1\)/);
     await expect(kept).not.toHaveAttribute("open", "");
     await kept.locator("summary").click();
     await expect(page.locator(`#agentTodos .ri[data-id="${mine.id}"]`)).toContainText("La Poste U1: to test with a real message");

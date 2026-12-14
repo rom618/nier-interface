@@ -37,11 +37,11 @@ export function currentTopicId(s: State): number | null {
   return currentThread(s)?.topic.id ?? null;
 }
 
-export function blockersOf(s: State, topic: number | null): Item[] {
-  return expandForms(
-    s.items.filter((t) => !t.closed && t.blocking && !t.laposte && t.topic_id === topic).sort((a, b) => a.created - b.created),
-  );
+export function blockerList(items: Item[], sending: Record<number, true>, topic: number | null): Item[] {
+  return expandForms(items.filter((t) => !t.closed && !sending[t.id] && t.blocking && !t.laposte && t.topic_id === topic).sort((a, b) => a.created - b.created));
 }
+
+export const blockersOf = (s: State, topic: number | null): Item[] => blockerList(s.items, s.sending, topic);
 
 export const NO_EVENTS: ConversationEvent[] = [];
 export const NO_AGENTS: SubAgent[] = [];

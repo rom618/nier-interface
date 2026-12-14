@@ -1,6 +1,6 @@
 use crate::AppState;
 use crate::db::events::{self as events_q, NewImported};
-use crate::db::transcripts::{self as q, NewTranscript, TranscriptRow};
+use crate::db::transcripts::{self as q, NewTranscript, Seen, TranscriptRow};
 use crate::db::{now_ms, topics as topics_q, workers as workers_q};
 use crate::engine::claude_code::transcript::parse_timestamp_ms;
 use crate::engine::{EngineEvent, EngineEventKind, codex, transcript_parser};
@@ -25,6 +25,7 @@ const INTERNAL_MARKERS: &[&str] = &["[nier-internal]", "[cache-keepalive]"];
 const AUTO_CULL: &[&str] = &["empty", "aborted", "internal", "mirror"];
 const MIRROR_MARKERS: &[&str] = &["[This conversation was continued from Claude Code session ", "[This conversation was continued from pi session "];
 
+const SEEN_BATCH: usize = 500;
 static SCAN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Clone, Debug, PartialEq)]
@@ -259,6 +260,9 @@ fn discover_pi(root: &Path, out: &mut Vec<Found>) {
         for file in sorted_entries(&dir).into_iter().filter(|p| p.is_file() && is_jsonl(p)) {
             let head = read_head(&file);
             let first = head.iter().find(|v| v.get("type").and_then(Value::as_str) == Some("session"));
+            if first.is_some_and(|v| v.get("keepersReprise").is_some()) {
+                continue;
+            }
             let id = first.and_then(|v| v.get("id").and_then(Value::as_str)).map(str::to_string).unwrap_or_else(|| stem(&file).rsplit('_').next().unwrap_or("").to_string());
             let cwd = first.and_then(|v| v.get("cwd").and_then(Value::as_str)).map(str::to_string);
             let started = first.and_then(|v| v.get("timestamp").and_then(Value::as_str)).and_then(parse_timestamp_ms);
@@ -286,13 +290,15 @@ fn discover_codex(root: &Path, out: &mut Vec<Found>) {
                             return None;
                         }
                         if let Some(m) = codex::session_meta(&line) {
-                            return Some(m);
+                            let copy = serde_json::from_str::<Value>(&line).is_ok_and(|v| v.pointer("/payload/keepersReprise").is_some());
+                            return Some((m, copy));
                         }
                     }
                     None
                 });
                 let (id, cwd, started) = match meta {
-                    Some(m) => (m.id, m.cwd, m.timestamp),
+                    Some((_, true)) => continue,
+                    Some((m, false)) => (m.id, m.cwd, m.timestamp),
                     None => (stem(&entry), None, None),
                 };
                 out.extend(found_of("codex", id, String::new(), entry, cwd, started));
@@ -454,6 +460,25 @@ struct Env {
     folders: Folders,
     now: i64,
     apply: bool,
+    seen: std::sync::Mutex<Vec<Seen>>,
+}
+
+impl Env {
+    fn defer_seen(&self, id: i64, path: &str, f: &Found) {
+        self.seen.lock().expect("seen lock").push(Seen { id, path: path.to_string(), bytes: f.size, ended: Some(f.mtime) });
+    }
+}
+
+async fn flush_seen(state: &AppState, env: &Env, min: usize) -> ServiceResult<()> {
+    let rows = {
+        let mut seen = env.seen.lock().expect("seen lock");
+        if seen.is_empty() || seen.len() < min {
+            return Ok(());
+        }
+        std::mem::take(&mut *seen)
+    };
+    q::touch_seen_many(&state.pool, &rows, env.now).await?;
+    Ok(())
 }
 
 fn new_row(f: &Found, a: &Analysis, o: &Outcome, origin: &str, parent: Option<i64>, now: i64) -> NewTranscript {
@@ -637,7 +662,7 @@ async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<O
         && row.origin == "nier"
     {
         if env.apply {
-            q::touch_seen(&state.pool, row.id, &path, f.size, Some(f.mtime), env.now).await?;
+            env.defer_seen(row.id, &path, f);
         }
         return Ok(Some(outcome_of_row(row)));
     }
@@ -648,7 +673,7 @@ async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<O
         if env.apply {
             q::upsert_nier(&state.pool, f.engine, &f.session_id, topic, thread, &cwd, env.now).await?;
             if let Some(row) = q::find(&state.pool, f.engine, &f.session_id, "").await? {
-                q::touch_seen(&state.pool, row.id, &path, f.size, Some(f.mtime), env.now).await?;
+                env.defer_seen(row.id, &path, f);
                 return Ok(Some(outcome_of_row(&row)));
             }
         }
@@ -664,7 +689,7 @@ async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<O
         && (sticky || !grew && row.state != "unsorted")
     {
         if env.apply {
-            q::touch_seen(&state.pool, row.id, &path, f.size, Some(f.mtime), env.now).await?;
+            env.defer_seen(row.id, &path, f);
         }
         return Ok(Some(outcome_of_row(row)));
     }
@@ -698,7 +723,7 @@ async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<O
             let row = q::upsert(&state.pool, &new_row(&f2, &analysis, &o, "terminal", None, env.now)).await?;
             o.row_id = Some(row.id);
         } else if let Some(row) = &existing {
-            q::touch_seen(&state.pool, row.id, &path, f.size, Some(f.mtime), env.now).await?;
+            env.defer_seen(row.id, &path, f);
         }
         if let Some(id) = o.row_id {
             q::set_state(&state.pool, id, &o.state, o.cull.as_deref(), o.topic_id, o.thread_id).await?;
@@ -890,7 +915,7 @@ pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<ScanReport> 
     let found = tokio::task::spawn_blocking(move || discover(&cfg)).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
     let folders = Folders { entries: q::folder_map(&state.pool).await?, legacy: state.config.legacy_issues_dir.as_deref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), general: crate::db::topics::general_topic(&state.pool).await?.map(|t| t.id) };
     let mirrors = load_mirror_paths(&state.config.mirrors_file);
-    let env = Env { private, folders, mirrors, now, apply: !dry_run };
+    let env = Env { private, folders, mirrors, now, apply: !dry_run, seen: std::sync::Mutex::new(Vec::new()) };
     let mut report = ScanReport { dry_run, found: found.len() as i64, ..ScanReport::default() };
     let mut groups: HashSet<Option<String>> = HashSet::new();
     let mut mains: HashMap<(String, String), Outcome> = HashMap::new();
@@ -899,7 +924,9 @@ pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<ScanReport> 
             tally(&mut report, &o, &mut groups, true);
             mains.insert((f.engine.to_string(), f.session_id.clone()), o);
         }
+        flush_seen(state, &env, SEEN_BATCH).await?;
     }
+    flush_seen(state, &env, 1).await?;
     for f in found.iter().filter(|f| !f.agent_id.is_empty()) {
         let parent = mains.get(&(f.engine.to_string(), f.session_id.clone()));
         if let Some(o) = process_sub(state, &env, f, parent).await? {
@@ -1186,6 +1213,21 @@ mod tests {
         let main = found.iter().find(|f| f.session_id == "sess1" && f.agent_id.is_empty()).unwrap();
         assert_eq!(main.started, 1_796_032_800_000);
         assert!(main.size > 0 && main.mtime > 0);
+    }
+
+    #[test]
+    fn discover_skips_codex_and_pi_copies_written_by_the_resume_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = crate::config::Config::for_dir(dir.path());
+        cfg.codex_sessions_dirs = vec![dir.path().join("cx")];
+        let origin = json!({"outil": "claude-code", "id": "c1", "generation": 0});
+        write(&cfg.codex_sessions_dirs[0], "rollout-copy.jsonl", &[json!({"type": "session_meta", "payload": {"id": "cxcopy", "cwd": "/w/b", "originator": "keepers-reprise", "keepersReprise": origin}})]);
+        write(&cfg.codex_sessions_dirs[0], "rollout-real.jsonl", &[json!({"type": "session_meta", "payload": {"id": "cxreal", "cwd": "/w/b", "originator": "codex_cli_rs"}})]);
+        write(&cfg.pi_sessions_dir.join("--w-b--"), "2026-11-30T10-00-00-000Z_picopy.jsonl", &[json!({"type": "session", "id": "picopy", "cwd": "/w/b", "keepersReprise": origin})]);
+        write(&cfg.pi_sessions_dir.join("--w-b--"), "2026-11-30T10-00-00-000Z_pireal.jsonl", &[json!({"type": "session", "id": "pireal", "cwd": "/w/b"})]);
+        let mut ids: Vec<_> = discover(&cfg).iter().map(|f| (f.engine, f.session_id.clone())).collect();
+        ids.sort();
+        assert_eq!(ids, vec![("codex", "cxreal".to_string()), ("pi", "pireal".to_string())]);
     }
 
     #[test]

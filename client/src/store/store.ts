@@ -26,6 +26,7 @@ import type {
 import type { ThreadAccounts, ThreadRoutes } from "../logic/accounts";
 import type { Picks } from "../logic/outbox";
 import type { FormState } from "../logic/promptForm";
+import type { DiskView } from "../api/types";
 import type { Slots } from "../logic/slots";
 import { emptySlots, normalizePinned } from "../logic/slots";
 import { syncPicks } from "../logic/outbox";
@@ -34,7 +35,7 @@ import { type SideTab, parseSideViews } from "../logic/sideView";
 import type { TriageState } from "../logic/triage";
 import type { Jump } from "../logic/searchAll";
 
-export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename";
+export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename" | "closed";
 export type ThemeChoice = "light" | "auto" | "dark";
 export type { SideTab } from "../logic/sideView";
 
@@ -103,6 +104,7 @@ export interface State {
   threadRoutes: ThreadRoutes;
   stats: StatsView | null;
   events: Record<number, ConversationEvent[]>;
+  fetched: Record<number, boolean>;
   workers: Record<number, WorkerState>;
   turn: Record<number, boolean>;
   activity: Record<number, Activity | null>;
@@ -120,6 +122,7 @@ export interface State {
   lastThread: Record<number, number>;
   picks: Picks;
   forms: Record<number, FormState>;
+  sending: Record<number, true>;
   triage: TriageState | null;
   view: "chat" | "stats" | "sort" | "reader" | "settings";
   reader: ReaderState;
@@ -144,6 +147,7 @@ export interface State {
   newItemId: number | null;
   railCur: number | null;
   openItemId: number | null;
+  closedFocus: number | null;
   noteOpenId: number | null;
   viewScriptId: number | null;
   toast: { text: string; key: number; action?: ToastAction } | null;
@@ -161,6 +165,7 @@ export interface State {
   hostLabel: string | null;
   laposte: LaposteStatus | null;
   serverApi: number | null;
+  disk: DiskView | null;
   updateBanner: boolean;
 }
 
@@ -176,6 +181,7 @@ const initial: State = {
   threadRoutes: {},
   stats: null,
   events: {},
+  fetched: {},
   workers: {},
   turn: {},
   activity: {},
@@ -193,6 +199,7 @@ const initial: State = {
   lastThread: loadLastThreads(),
   picks: {},
   forms: {},
+  sending: {},
   triage: null,
   view: "chat",
   reader: initialReader,
@@ -217,6 +224,7 @@ const initial: State = {
   newItemId: null,
   railCur: null,
   openItemId: null,
+  closedFocus: null,
   noteOpenId: null,
   viewScriptId: null,
   toast: null,
@@ -234,6 +242,7 @@ const initial: State = {
   hostLabel: null,
   laposte: null,
   serverApi: null,
+  disk: null,
   updateBanner: false,
 };
 

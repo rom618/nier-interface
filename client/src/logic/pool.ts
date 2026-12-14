@@ -1,6 +1,6 @@
 import type { PoolCap, PoolDayTopic, PoolFamily, PoolStats, PoolTopicRow } from "../api/types";
 
-export const FAMILY_OF_ENGINE: Record<string, string> = { "claude-code": "claude", codex: "codex" };
+export const FAMILY_OF_ENGINE: Record<string, string> = { "claude-code": "claude", codex: "codex", agy: "antigravity" };
 
 export const FAMILY_OF_PROVIDER: Record<string, string> = { "ccflare-claude-code": "claude", "ccflare-codex": "codex" };
 

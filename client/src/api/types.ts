@@ -4,8 +4,29 @@ export interface HealthOut {
   ok: boolean;
   workers: number;
   db: boolean;
+  disk_full: boolean;
+  disk_free: number;
+  delivering: number;
   build: string;
   api: number;
+}
+
+export type UpdatePhase = "running" | "done" | "failed" | "rolled_back";
+
+export interface UpdateState {
+  state: UpdatePhase;
+  build: string;
+  step: string;
+  error?: string | null;
+  at: number;
+}
+
+export interface UpdateStatus {
+  enabled: boolean;
+  current: string;
+  latest?: string | null;
+  available: boolean;
+  state?: UpdateState | null;
 }
 
 export type TopicKind = "area" | "task" | "general" | "chat";
@@ -554,12 +575,20 @@ export type StreamMessage =
   | { type: "worker_meta"; data: { thread_id: number; meta: WorkerMeta } }
   | { type: "tasks"; data: { thread_id: number; tasks: TaskLine[] } }
   | { type: "snapshot"; data: { as_of: number } }
-  | { type: "hello"; data: { build: string; api: number } }
+  | { type: "hello"; data: { build: string; api: number; disk: DiskView } }
+  | { type: "disk"; data: DiskView }
   | { type: "lagged"; data: number }
   | { type: "slots"; data: SlotsView }
   | { type: "topics"; data: Record<string, never> }
   | { type: "held"; data: { thread_id: number; items: Held[] } }
   | { type: "delivery"; data: { thread_id: number; event_id: number; state: Delivery; error?: string | null } };
+
+export interface DiskView {
+  full: boolean;
+  low: boolean;
+  free_bytes: number;
+  path: string;
+}
 
 export interface SlotsView {
   slots: (number | null)[];

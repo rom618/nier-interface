@@ -174,7 +174,7 @@ async fn uc_migrate_1_dry_run_prints_every_move_and_changes_nothing() {
     let report = fx.run(true).await;
     assert!(report.ok, "{:?}", report.lines);
     let text = report.lines.join("\n");
-    for needle in ["CHECK service stopped", "TOPIC 1 cc", "MOVE plan.md -> work/plan.md", "MOVE HANDOFF.md -> handoffs/", "NOTE README.md -> topics.notes", "tmp/README.md", "REPAIR work/wt/x", "WARN work/.venv", "MOVE x.json -> tmp/x.json", "LARGE out/: 1 files", "TRUST", "RMDIR"] {
+    for needle in ["CHECK service stopped", "TOPIC 1 cc", "MOVE plan.md -> work/plan.md", "MOVE HANDOFF.md -> handoffs/", "NOTE README.md -> topics.notes", "file -> README.md", "REPAIR work/wt/x", "WARN work/.venv", "MOVE x.json -> tmp/x.json", "LARGE out/: 1 files", "TRUST", "RMDIR"] {
         assert!(text.contains(needle), "missing {needle} in\n{text}");
     }
     let cc = fx.topic("cc").await;
@@ -259,7 +259,7 @@ async fn uc_migrate_3_entries_are_mapped_and_the_database_follows() {
     let thread = tq::threads_of_topic(&fx.env.state.pool, t.id).await.unwrap()[0].id;
     assert_eq!(std::fs::read_to_string(n.join(format!("handoffs/{thread}/handoff-{handoff_mtime}.md"))).unwrap(), "state");
     assert_eq!(nier::services::bootstrap::latest_handoff(&n, thread, None).unwrap().text, "state", "the thread's bootstrap reads the migrated handoff");
-    assert!(sc.join("tmp/README.md").exists() && !n.join("README.md").exists() && !n.join("tmp").exists());
+    assert!(n.join("README.md").exists() && !n.join("tmp").exists());
     assert!(n.join(".claude/settings.local.json").exists());
     assert!(sc.join("work/plan.md").exists() && sc.join("work/data/d.csv").exists() && sc.join("work/.venv/bin/python").exists());
     assert!(!n.join("work").exists() && !n.join("plan.md").exists());
@@ -602,7 +602,7 @@ async fn uc_migrate_3_a_dry_run_reports_scratch_for_every_non_topic_entry() {
     assert!(text.contains("TOPIC 1 cc") && text.contains("(scratch "), "{text}");
     assert!(text.contains("MOVE plan.md -> work/plan.md (scratch)"), "{text}");
     assert!(text.contains("MOVE .claude/ -> .claude/"), "{text}");
-    assert!(text.contains("-> tmp/README.md (scratch)"), "{text}");
+    assert!(text.contains("file -> README.md"), "{text}");
 }
 
 #[tokio::test]

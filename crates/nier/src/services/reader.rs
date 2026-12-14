@@ -430,6 +430,7 @@ fn tool_labels(tools: Option<&yaml_serde::Value>) -> Vec<String> {
                 match t {
                     "claude-code" => "Claude Code",
                     "codex" => "Codex",
+                    "agy" => "Antigravity",
                     "pi" => "pi",
                     "antigravity" => "Antigravity",
                     other => other,

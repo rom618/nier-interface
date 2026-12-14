@@ -73,7 +73,14 @@ export type Seg =
   | { kind: "text"; text: string }
   | { kind: "file"; text: string; path: string }
   | { kind: "issue"; text: string; href: string }
+  | { kind: "item"; text: string; id: number }
   | { kind: "math"; index: number };
+
+const fold = (c: string) => (c === "\u00e9" ? "[\u00e9\u00c9eE]" : c === "-" ? "-?" : `[${c.toLowerCase()}${c.toUpperCase()}]`);
+const ITEM_WORDS = ["item", "\u00e9l\u00e9ment", "question", "check", "to-do"].map((w) => `${[...w].map(fold).join("")}[sS]?`).join("|");
+const ITEM_SEP = "(?:\\s*,\\s*(?:(?:et|and|ou|or)\\s+)?|\\s+(?:et|and|ou|or|&)\\s+)";
+const ITEM_NUM = "#\\d{1,9}(?![\\w#])";
+const ITEM_REFS = `(?<![\\w/.:@#~\u00c0-\u024f-])((?:${ITEM_WORDS})[ \u00a0]+)(${ITEM_NUM}(?:${ITEM_SEP}${ITEM_NUM})*)`;
 
 const SCAN = new RegExp(
   [
@@ -81,6 +88,7 @@ const SCAN = new RegExp(
     ":([a-z0-9_+-]+):",
     "(?<![\\w/.-])([A-Za-z0-9][\\w.-]*)/([A-Za-z0-9][\\w.-]*)#(\\d+)\\b",
     "(?<![\\w/.~-])((?:/[\\w.@+-]+)+|(?:in|out|work|pending|scratch-out)(?:/[\\w.@+-]+)+)",
+    ITEM_REFS,
   ].join("|"),
   "g",
 );
@@ -119,6 +127,12 @@ export function splitText(text: string, folder: string | null): Seg[] {
         out.push({ kind: "file", text: raw, path: p });
         push(tail);
       } else push(m[0]);
+    } else if (m[7]) {
+      push(m[7]);
+      for (const r of m[8].matchAll(/#(\d+)|[^#]+/g)) {
+        if (r[1]) out.push({ kind: "item", text: r[0], id: Number(r[1]) });
+        else push(r[0]);
+      }
     }
   }
   push(text.slice(last));

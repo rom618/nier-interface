@@ -469,8 +469,14 @@ async fn a_message_delivered_to_a_topic_waits_as_a_soon_item_until_the_person_cl
 
     lp.daemon.deliver(&conv, "r1", &delivery("r1", "Mathieu", "backup is fine"));
     let item = lp.item_where(|i| i["laposte"]["mid"] == "r1").await;
-    assert_eq!((item["topic_id"].as_i64(), item["blocking"].as_bool(), item["lane"].as_str()), (Some(ops), Some(false), Some("soon")));
+    assert_eq!((item["topic_id"].as_i64(), item["blocking"].as_bool(), item["lane"].as_str()), (Some(ops), Some(true), Some("soon")));
     assert_eq!(item["laposte"]["stage"], "topic");
+    let ops_needs = || async {
+        let (_, list) = lp.env.call("GET", "/api/topics", None).await;
+        let t = list.as_array().unwrap().iter().find(|t| t["id"] == ops).unwrap().clone();
+        (t["needs_you"].as_bool(), t["blocking_items"].as_i64())
+    };
+    assert_eq!(ops_needs().await, (Some(true), Some(1)), "the topic needs the person while the card waits");
     assert_eq!(item["laposte"]["body"], "backup is fine");
     assert_eq!(item["text"], "La Poste · message de Mathieu (laptop de Mathieu) · signature vérifiée");
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -488,6 +494,7 @@ async fn a_message_delivered_to_a_topic_waits_as_a_soon_item_until_the_person_cl
     let (s, v) = lp.answer(&item, json!({"choice": "agent"})).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["closed"]["line"], "sent to the agent");
+    assert_eq!(ops_needs().await, (Some(false), Some(0)), "sent to the agent: the topic no longer needs the person");
     let text = lp.worker_text("backup is fine").await;
     assert!(text.starts_with(nier::engine::APP_LABEL) && text.contains("Répondre : laposte reply LP-r1"), "{text}");
     assert_eq!(acks(&lp.daemon, "r1"), ["delivered", "processed"]);
@@ -497,6 +504,7 @@ async fn a_message_delivered_to_a_topic_waits_as_a_soon_item_until_the_person_cl
     let (s, v) = lp.env.call("POST", &format!("/api/items/{}/dismiss", second["id"]), None).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(acks(&lp.daemon, "r2"), ["delivered", "processed"]);
+    assert_eq!(ops_needs().await, (Some(false), Some(0)), "dismissed: the topic no longer needs the person");
     assert!(!lp.worker_texts().iter().any(|t| t.contains("one more thing")));
 }
 
@@ -829,7 +837,7 @@ async fn a_relay_ends_when_la_poste_closes_its_socket_while_nier_still_holds_its
 }
 
 #[tokio::test]
-async fn migration_30_makes_open_chat_cards_blocking_and_leaves_topic_cards_and_closed_ones() {
+async fn migrations_30_and_37_make_open_cards_blocking_and_leave_closed_ones_and_other_items() {
     use sqlx::sqlite::SqlitePoolOptions;
     let dir = tempfile::tempdir().unwrap();
     let pool = SqlitePoolOptions::new()
@@ -853,7 +861,7 @@ async fn migration_30_makes_open_chat_cards_blocking_and_leaves_topic_cards_and_
     }
     full.run(&pool).await.unwrap();
     let blocking: Vec<(i64, bool)> = sqlx::query_as("SELECT id, blocking FROM items ORDER BY id").fetch_all(&pool).await.unwrap();
-    assert_eq!(blocking, vec![(1, true), (2, false), (3, false), (4, false)]);
+    assert_eq!(blocking, vec![(1, true), (2, false), (3, true), (4, false)]);
 }
 
 #[tokio::test]

@@ -122,11 +122,18 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
         return Ok(Some(id));
     }
     if let Some(id) = q::claim_unconfirmed_user_text(&state.pool, thread_id, &text, uuid).await? {
+        crate::services::delivery::confirm_restarted(state, thread_id, &[id]).await;
         return Ok(Some(id));
     }
     let candidates = q::unclaimed_user_texts(&state.pool, thread_id, MERGED_ECHO_CANDIDATES).await?;
     match merged_run(&candidates, &text) {
-        Some(ids) => Ok(q::claim_run(&state.pool, &ids, uuid).await?),
+        Some(ids) => {
+            let claimed = q::claim_run(&state.pool, &ids, uuid).await?;
+            if claimed.is_some() {
+                crate::services::delivery::confirm_restarted(state, thread_id, &ids).await;
+            }
+            Ok(claimed)
+        }
         None => Ok(None),
     }
 }
