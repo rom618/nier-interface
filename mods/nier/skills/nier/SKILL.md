@@ -38,8 +38,8 @@ sessions, or undo an earlier agent change in Nier.
    what changed. Every item names its owner: `person` only for what the user must do or check
    himself; work left for a topic's session (yours or another's) is `owner: agent`, never the
    user's Later list.
-7. Every applied change returns an id; to revert it, use the undo route with that id (the spec
-   describes it). Keep the ids in the report.
+7. Every applied change, item changes included (add, close, reopen, update, owner), returns an id; to
+   revert it, use the undo route with that id (the spec describes it). Keep the ids in the report.
 
 ## Keys
 

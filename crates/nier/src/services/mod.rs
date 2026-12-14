@@ -29,6 +29,7 @@ pub mod transcript_change;
 pub mod topic_ops;
 pub mod topics;
 pub mod dev;
+pub mod item_change;
 pub mod items;
 pub mod laposte;
 pub mod live;

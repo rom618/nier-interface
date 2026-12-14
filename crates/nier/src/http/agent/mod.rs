@@ -28,10 +28,6 @@ pub fn yes() -> bool {
     true
 }
 
-pub fn preview(plan: String) -> Result<Json<Value>, AgentError> {
-    Ok(Json(serde_json::json!({"dry_run": true, "changed": false, "plan": [plan], "hint": "nothing changed yet; send dry_run false to apply"})))
-}
-
 pub struct AgentJson<T>(pub T);
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for AgentJson<T> {
@@ -139,6 +135,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api/agent/items/{id}/close", post(items::close))
         .route("/api/agent/items/{id}/reopen", post(items::reopen))
         .route("/api/agent/items/{id}/update", post(items::update))
+        .route("/api/agent/items/{id}/owner", post(items::owner))
         .route("/api/agent/sort/runs", get(sort::runs))
         .route("/api/agent/sort/proposals", get(sort::proposals))
         .route("/api/agent/sort/propose", post(sort::propose))

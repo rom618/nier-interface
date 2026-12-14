@@ -642,6 +642,18 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
         let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());
         return Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes, hint });
     }
+    if row.action.starts_with("item_") {
+        let mut changes = Vec::new();
+        crate::services::item_change::undo(state, &row, dry_run, &mut changes).await?;
+        if !dry_run {
+            if !aq::mark_undone(&state.pool, applied_id, now_ms()).await? {
+                return Err(ServiceError::Conflict("already undone".into()));
+            }
+            state.bus.send(StreamMsg::Topics);
+        }
+        let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());
+        return Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes, hint });
+    }
     if row.action == "trim_mirror" {
         return Err(ServiceError::Conflict("a mirror trim is not undone; the scan keeps mirrors out of the conversation".into()));
     }
