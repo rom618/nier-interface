@@ -153,13 +153,39 @@ fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 fn ended_by_notification(parent: &Path) -> std::collections::HashMap<String, i64> {
     let mut out = std::collections::HashMap::new();
     let Ok(text) = std::fs::read_to_string(parent) else { return out };
-    for line in text.lines().filter(|l| l.contains("<task-notification>")) {
+    let mut seen = std::collections::HashSet::new();
+    let mut pending: Vec<String> = Vec::new();
+    let record = |out: &mut std::collections::HashMap<String, i64>, line: &str, ts: i64| {
+        if let (Some(id), Some(status)) = (tag(line, "task-id"), tag(line, "status")) {
+            if status != "running" {
+                let e = out.entry(id.to_string()).or_insert(ts);
+                *e = (*e).max(ts);
+            }
+        }
+    };
+    for line in text.lines() {
+        let notification = line.contains("<task-notification>");
+        if !notification && pending.is_empty() {
+            continue;
+        }
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-        let Some(ts) = v.get("timestamp").and_then(Value::as_str).and_then(parse_timestamp_ms) else { continue };
-        let (Some(id), Some(status)) = (tag(line, "task-id"), tag(line, "status")) else { continue };
-        if status != "running" {
-            let e = out.entry(id.to_string()).or_insert(ts);
-            *e = (*e).max(ts);
+        let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_timestamp_ms);
+        if let Some(ts) = ts {
+            for held in pending.drain(..) {
+                record(&mut out, &held, ts);
+            }
+        }
+        if !notification {
+            continue;
+        }
+        match ts {
+            Some(ts) => record(&mut out, line, ts),
+            None if v.get("type").and_then(Value::as_str) == Some("api-request-blob") => {
+                if v.get("hash").and_then(Value::as_str).is_some_and(|h| seen.insert(h.to_string())) {
+                    pending.push(line.to_string());
+                }
+            }
+            None => {}
         }
     }
     out
@@ -273,6 +299,42 @@ mod tests {
         let info = &list_in(&sub)[0];
         assert_eq!(info.state, "done");
         assert_eq!(info.ended, Some(info.started + 10_000));
+    }
+
+    fn blob_line() -> String {
+        let content = "<task-notification>\n<task-id>abc123</task-id>\n<status>killed</status>\n</task-notification>";
+        json!({"type": "api-request-blob", "hash": "h1", "message": {"role": "system", "content": content}}).to_string()
+    }
+
+    fn request_line(ts: &str) -> String {
+        json!({"type": "api-request", "timestamp": ts}).to_string()
+    }
+
+    #[test]
+    fn blob_notification_is_dated_by_next_timestamped_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = fixture(dir.path());
+        let parent = dir.path().join("sess.jsonl");
+        std::fs::write(&parent, [blob_line(), request_line("2026-11-30T10:00:20.000Z")].join("\n")).unwrap();
+        let info = &list_in(&sub)[0];
+        assert_eq!(info.state, "done");
+        assert_eq!(info.ended, Some(info.started + 20_000));
+    }
+
+    #[test]
+    fn rewritten_blob_does_not_end_resumed_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = fixture(dir.path());
+        let message = json!({"id": "m3", "model": "haiku", "content": [{"type": "text", "text": "resumed"}]});
+        let late = json!({"type": "assistant", "uuid": "a3", "timestamp": "2026-11-30T10:00:30.000Z", "message": message});
+        let path = sub.join("agent-abc123.jsonl");
+        let mut body = std::fs::read_to_string(&path).unwrap();
+        body.push_str(&(late.to_string() + "\n"));
+        std::fs::write(&path, body).unwrap();
+        let parent = dir.path().join("sess.jsonl");
+        let lines = [blob_line(), request_line("2026-11-30T10:00:20.000Z"), blob_line(), request_line("2026-11-30T10:00:40.000Z")];
+        std::fs::write(&parent, lines.join("\n")).unwrap();
+        assert_eq!(list_in(&sub)[0].state, "running");
     }
 
     #[test]
