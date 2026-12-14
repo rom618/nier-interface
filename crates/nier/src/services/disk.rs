@@ -116,17 +116,21 @@ fn watched_paths(state: &AppState) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = c.db_path.parent().map(Path::to_path_buf).into_iter().collect();
     all.extend([c.topics_dir.clone(), c.scratch_dir.clone(), c.claude_projects_dir.clone(), c.pi_sessions_dir.clone()]);
     all.extend(c.codex_sessions_dirs.iter().cloned());
-    all.into_iter().filter(|p| p.exists()).collect()
+    all
 }
 
 /// Probes every watched filesystem once and publishes a `disk` message when the full or low flag changes.
 pub async fn check_once(state: &AppState) {
+    let probe = state.disk.probe.clone();
+    let paths = watched_paths(state);
+    let probed =
+        tokio::task::spawn_blocking(move || paths.into_iter().filter(|p| p.exists()).map(|p| (probe.free_bytes(&p), p)).collect::<Vec<_>>()).await.unwrap();
     let mut seen = Vec::new();
     let mut worst: Option<(u64, String)> = None;
-    for path in watched_paths(state) {
-        match state.disk.probe.free_bytes(&path) {
+    for (result, path) in probed {
+        match result {
             Ok((fsid, free)) => {
-                if seen.contains(&fsid) {
+                if fsid != 0 && seen.contains(&fsid) {
                     continue;
                 }
                 seen.push(fsid);
@@ -183,9 +187,9 @@ pub async fn check_once(state: &AppState) {
     state.bus.send(StreamMsg::Disk { full, low, free_bytes: free, path });
 }
 
-fn clock(ms: i64) -> String {
+fn stamp(ms: i64) -> String {
     let t = time::OffsetDateTime::from_unix_timestamp(ms / 1000).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
-    format!("{:02}:{:02}", t.hour(), t.minute())
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", t.year(), u8::from(t.month()), t.day(), t.hour(), t.minute())
 }
 
 async fn note_lost_replies(state: &AppState, since: Option<i64>) {
@@ -198,13 +202,17 @@ async fn note_lost_replies(state: &AppState, since: Option<i64>) {
         running.status.lock().unwrap().last_growth = end;
     }
     let threads = std::mem::take(&mut *state.disk.affected.lock().unwrap());
-    let text = format!(
-        "Disk was full from {} to {} UTC: what the agent did meanwhile was not saved here; ask it to sum up.",
-        clock(since.unwrap_or_else(now_ms)),
-        clock(now_ms())
-    );
+    let text = format!("Disk was full from {} to {} UTC: what the agent did meanwhile was not saved here; ask it to sum up.", stamp(start), stamp(end));
     for thread_id in threads {
-        let note = Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: None, ts: None };
+        let note = Append {
+            thread_id,
+            kind: "notice",
+            role: "system",
+            body: json!({"text": text, "disk_full": {"from": start, "to": end}}),
+            internal: false,
+            source_uuid: None,
+            ts: None,
+        };
         if let Err(e) = conversation::append(state, note).await {
             tracing::warn!(thread_id, "could not note the disk outage: {e}");
         }

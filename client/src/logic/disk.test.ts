@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bytesStr, diskLine, diskTitle, serverLine } from "./disk";
+import { bytesStr, diskLine, diskTitle, outageText, serverLine } from "./disk";
 
 const ok = { full: false, low: false, free_bytes: 50e9, path: "/" };
 
@@ -39,5 +39,19 @@ describe("serverLine", () => {
     expect(serverLine({ ...h, ok: false, disk_full: true, disk_free: 1024 * 1024 })).toBe("not healthy, disk full (1 MB free)");
     expect(serverLine({ ...h, ok: false, db: false })).toBe("not healthy, database not answering");
     expect(serverLine({ ...h, ok: false })).toBe("not healthy");
+  });
+});
+
+describe("outageText", () => {
+  it("shows local clock times for an outage within one day", () => {
+    const from = new Date(2026, 11, 11, 14, 24).getTime();
+    const to = new Date(2026, 11, 11, 14, 37).getTime();
+    expect(outageText(from, to)).toBe("Disk was full from 14:24 to 14:37: what the agent did meanwhile was not saved here; ask it to sum up.");
+  });
+  it("adds the date to both times when the outage crosses midnight", () => {
+    const from = new Date(2026, 11, 11, 23, 50).getTime();
+    const to = new Date(2026, 11, 12, 0, 10).getTime();
+    const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    expect(outageText(from, to)).toBe(`Disk was full from ${day(from)} 23:50 to ${day(to)} 00:10: what the agent did meanwhile was not saved here; ask it to sum up.`);
   });
 });

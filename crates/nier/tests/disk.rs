@@ -344,3 +344,61 @@ async fn retry_is_refused_at_once_while_disk_full() {
     assert_eq!(s, 200);
     env.wait_delivery(t, id, "delivered").await;
 }
+
+#[tokio::test]
+async fn the_note_carries_the_start_and_end_of_the_outage() {
+    let env = common::env().await;
+    let busy = env.new_thread("busy").await;
+    env.call("POST", &format!("/api/threads/{busy}/messages"), Some(serde_json::json!({"text": "boot"}))).await;
+    env.wait_events(busy, 2).await;
+    env.engine.set_silent(true);
+    env.call("POST", &format!("/api/threads/{busy}/messages"), Some(serde_json::json!({"text": "no reply to this"}))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let before = nier::db::now_ms();
+    env.disk.set_free(0);
+    check_once(&env.state).await;
+    recover(&env).await;
+    let after = nier::db::now_ms();
+    let body: String =
+        sqlx::query_scalar("SELECT body_json FROM events WHERE thread_id = ? AND kind = 'notice'").bind(busy).fetch_one(&env.state.pool).await.unwrap();
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let (from, to) = (body["disk_full"]["from"].as_i64().unwrap(), body["disk_full"]["to"].as_i64().unwrap());
+    assert!(before <= from && from <= to && to <= after, "{body}");
+    let text = body["text"].as_str().unwrap();
+    assert!(text.contains(" UTC") && text.matches('-').count() >= 4, "{text}");
+}
+
+struct SlowProbe;
+
+impl nier::services::disk::DiskProbe for SlowProbe {
+    fn free_bytes(&self, _: &std::path::Path) -> std::io::Result<(u64, u64)> {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Ok((1, 50 << 30))
+    }
+}
+
+#[tokio::test]
+async fn probing_does_not_block_the_async_runtime() {
+    let mut env = common::env().await;
+    env.state.disk = std::sync::Arc::new(nier::services::disk::Watch::new(std::sync::Arc::new(SlowProbe)));
+    let start = std::time::Instant::now();
+    let ticker = async {
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        start.elapsed()
+    };
+    let (_, woke_after) = tokio::join!(check_once(&env.state), ticker);
+    assert!(woke_after < std::time::Duration::from_millis(200), "{woke_after:?}");
+}
+
+#[tokio::test]
+async fn paths_without_a_filesystem_id_are_all_probed() {
+    let env = common::env().await;
+    let c = &env.state.config;
+    std::fs::create_dir_all(&c.scratch_dir).unwrap();
+    env.disk.set_path(&c.topics_dir, 0, 50 << 30);
+    env.disk.set_path(&c.scratch_dir, 0, 1 << 30);
+    check_once(&env.state).await;
+    let s = env.state.disk.status();
+    assert_eq!(s.free_bytes, 1 << 30);
+    assert_eq!(s.path, c.scratch_dir.display().to_string());
+}

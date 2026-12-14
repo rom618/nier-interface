@@ -1,4 +1,5 @@
 import type { DiskView, HealthOut } from "../api/types";
+import { clock } from "./meta";
 
 export function bytesStr(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -30,4 +31,10 @@ export function serverLine(h: HealthOut): string {
   if (h.disk_full) return `not healthy, disk full (${bytesStr(h.disk_free)} free)`;
   if (!h.db) return "not healthy, database not answering";
   return "not healthy";
+}
+
+export function outageText(from: number, to: number): string {
+  const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const at = (ms: number) => (day(from) === day(to) ? clock(ms) : `${day(ms)} ${clock(ms)}`);
+  return `Disk was full from ${at(from)} to ${at(to)}: what the agent did meanwhile was not saved here; ask it to sum up.`;
 }

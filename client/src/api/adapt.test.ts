@@ -66,6 +66,11 @@ describe("wire adapters", () => {
   });
   it("adapts notices and results events", () => {
     expect(adaptEvent(raw("notice", { text: "Interrupted" }))).toMatchObject({ kind: "system", body: { text: "Interrupted" } });
+    const from = new Date(2026, 11, 11, 14, 24).getTime();
+    const to = new Date(2026, 11, 11, 14, 37).getTime();
+    expect(adaptEvent(raw("notice", { text: "Disk was full from 2026-12-11 13:24 to 2026-12-11 13:37 UTC: x", disk_full: { from, to } }))).toMatchObject({
+      body: { text: "Disk was full from 14:24 to 14:37: what the agent did meanwhile was not saved here; ask it to sum up." },
+    });
     expect(adaptEvent(raw("results", { text: "x", items: [{ id: 3, line: "a: yes" }] }))).toMatchObject({
       kind: "results",
       body: { items: [{ id: 3, line: "a: yes" }] },
