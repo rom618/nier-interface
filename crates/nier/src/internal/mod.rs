@@ -88,8 +88,8 @@ async fn status(State(state): State<AppState>, headers: HeaderMap, Json(meta): J
     let worker = worker_of(&state, &headers).await?;
     let (meta, context) = match state.workers.get(worker.thread_id).filter(|r| r.worker_id == worker.id) {
         Some(running) => {
-            let context = crate::services::live::context_tokens(&state, &running).await;
-            (crate::services::live::with_main_context(&state, &running, meta).await, context)
+            let read = crate::services::live::main_context(&state, &running).await;
+            (crate::services::live::with_context_read(meta, read.as_ref()), crate::services::live::tokens_of(&running, read.as_ref()))
         }
         None => (meta, 0),
     };

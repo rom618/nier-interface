@@ -207,8 +207,11 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
             (now - s.last_activity, since, s.session_id.clone(), s.working || s.stopping || !s.open_tools.is_empty() || s.warm_paused)
         };
         let Some(session) = session else { continue };
+        if blocked {
+            continue;
+        }
         let ctx = crate::services::live::context_tokens(state, &running).await;
-        if blocked || !should_warm(ctx, idle, since) {
+        if !should_warm(ctx, idle, since) {
             continue;
         }
         if warm_one(state, &running, &session, now).await.unwrap_or(false) {

@@ -23,11 +23,16 @@ pub struct FakeEngine {
     hold_start: std::sync::atomic::AtomicBool,
     hold_turn_end: std::sync::atomic::AtomicBool,
     contexts: Mutex<HashMap<String, ContextRead>>,
+    context_reads: AtomicU64,
 }
 
 impl FakeEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn context_reads(&self) -> u64 {
+        self.context_reads.load(Ordering::SeqCst)
     }
 
     pub fn set_context(&self, name: &str, model: &str, tokens: i64) {
@@ -207,6 +212,7 @@ impl Engine for FakeEngine {
     }
 
     async fn context(&self, handle: &WorkerHandle, _cwd: &Path) -> Option<ContextRead> {
+        self.context_reads.fetch_add(1, Ordering::SeqCst);
         self.contexts.lock().unwrap().get(&handle.name).cloned()
     }
 

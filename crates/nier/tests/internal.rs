@@ -485,7 +485,9 @@ async fn status_line_hook_sets_the_meta_that_the_snapshot_and_the_stream_show() 
     let c = caller(&rig, &token);
     let mut rx = rig.env.state.bus.subscribe();
     let stdin = json!({"model": {"id": "claude-haiku-5-5", "display_name": "Haiku 5.5"}, "effort": {"level": "low"}, "context_window": {"context_window_size": 200000, "used_percentage": 40}, "prompt_cache": {"warm": true, "expires_at": 1796000000}}).to_string();
+    let reads = rig.env.engine.context_reads();
     hook::run_status(&stdin, &c).await;
+    assert_eq!(rig.env.engine.context_reads(), reads + 1);
     let (_, snap) = rig.env.call("GET", "/api/workers", None).await;
     let meta = &snap[rig.thread.to_string()]["meta"];
     assert_eq!((meta["source"].as_str(), meta["model_name"].as_str(), meta["effort"].as_str(), meta["ctx_pct"].as_f64()), (Some("status"), Some("Haiku 5.5"), Some("low"), Some(40.0)));

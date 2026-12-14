@@ -70,21 +70,28 @@ pub struct WorkerSnapshot {
     pub hold: bool,
 }
 
-async fn main_context(state: &AppState, running: &crate::services::workers::Running) -> Option<crate::engine::ContextRead> {
+pub async fn main_context(state: &AppState, running: &crate::services::workers::Running) -> Option<crate::engine::ContextRead> {
+    if running.engine != "claude-code" {
+        return None;
+    }
     let thread = crate::db::topics::get_thread(&state.pool, running.thread_id).await.ok()??;
     let topic = crate::db::topics::get_topic(&state.pool, thread.topic_id).await.ok()??;
     state.engine.context(&running.handle, std::path::Path::new(&topic.folder)).await
 }
 
-pub async fn context_tokens(state: &AppState, running: &crate::services::workers::Running) -> i64 {
-    match main_context(state, running).await {
+pub fn tokens_of(running: &crate::services::workers::Running, read: Option<&crate::engine::ContextRead>) -> i64 {
+    match read {
         Some(read) => read.tokens,
         None => running.status.lock().unwrap().context_tokens,
     }
 }
 
-pub async fn with_main_context(state: &AppState, running: &crate::services::workers::Running, mut meta: WorkerMeta) -> WorkerMeta {
-    if let Some(read) = main_context(state, running).await
+pub async fn context_tokens(state: &AppState, running: &crate::services::workers::Running) -> i64 {
+    tokens_of(running, main_context(state, running).await.as_ref())
+}
+
+pub fn with_context_read(mut meta: WorkerMeta, read: Option<&crate::engine::ContextRead>) -> WorkerMeta {
+    if let Some(read) = read
         && meta.ctx_size > 0
         && read.tokens > 0
     {
@@ -100,7 +107,7 @@ pub async fn meta_of(state: &AppState, running: &crate::services::workers::Runni
         (s.meta.clone(), s.last_model.clone(), s.context_tokens, s.ctx_window)
     };
     if let Some(m) = known {
-        return with_main_context(state, running, m).await;
+        return with_context_read(m, main_context(state, running).await.as_ref());
     }
     let read = main_context(state, running).await;
     let (last_model, ctx) = match read {

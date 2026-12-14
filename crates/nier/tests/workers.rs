@@ -307,6 +307,19 @@ async fn a_status_line_figure_is_kept_when_the_transcript_says_it_was_just_compa
 }
 
 #[tokio::test]
+async fn an_engine_without_a_transcript_reader_is_never_asked_for_its_context() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": "pi"}))).await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    let running = env.state.workers.get(t).unwrap();
+    nier::services::live::meta_of(&env.state, &running).await;
+    nier::services::live::context_tokens(&env.state, &running).await;
+    assert_eq!(env.engine.context_reads(), 0);
+}
+
+#[tokio::test]
 async fn rebuild_reports_died_only_when_mid_turn() {
     let env = common::env().await;
     let t = env.new_thread("job").await;

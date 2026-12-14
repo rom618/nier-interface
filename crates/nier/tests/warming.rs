@@ -113,7 +113,9 @@ async fn small_busy_blocked_late_and_guarded_workers_are_not_warmed() {
     assert_eq!(warming::tick(&env.state, now).await, 0);
     running.status.lock().unwrap().context_tokens = 120_000;
     running.status.lock().unwrap().working = true;
+    let reads = env.engine.context_reads();
     assert_eq!(warming::tick(&env.state, now).await, 0);
+    assert_eq!(env.engine.context_reads(), reads + 2);
     running.status.lock().unwrap().working = false;
     set_idle(&running, 3 * 60 * MIN, now);
     assert_eq!(warming::tick(&env.state, now).await, 0);
