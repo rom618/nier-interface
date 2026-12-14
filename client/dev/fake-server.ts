@@ -115,7 +115,7 @@ interface Db {
 const scriptLogs = new Map<number, string[]>();
 const undoers = new Map<number, () => void>();
 let db: Db = seed();
-const hooks = { delay: 0, failDelivery: false, hold: false };
+const hooks = { delay: 0, failDelivery: false, holdDelivery: false, hold: false };
 const laposte = { state: "off", detail: null as string | null, sent: [] as { topic: number; to: string; type: string; body: string }[], replies: [] as { mid: string; text: string }[], refused: [] as { mid: string; reason: string }[] };
 const update = { enabled: false, current: "fake", latest: null as string | null, available: false, state: null as null | { state: string; build: string; step: string; error?: string; at: number } };
 const me = { read_only: false, mirror: false, as_of: null as number | null, host_label: null as string | null };
@@ -1040,6 +1040,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       poolPending = 0;
       hooks.delay = 0;
       hooks.failDelivery = false;
+      hooks.holdDelivery = false;
       hooks.hold = false;
       Object.assign(laposte, { state: "off", detail: null, sent: [], replies: [], refused: [] });
       Object.assign(update, { enabled: false, current: "fake", latest: null, available: false, state: null });
@@ -1136,6 +1137,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/dev/fail-delivery") {
       hooks.failDelivery = b.on !== false;
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/hold-delivery") {
+      hooks.holdDelivery = b.on !== false;
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/simulate") return json(res, 200, simulate(b.kind as string | undefined));
@@ -1360,6 +1365,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       later(150, () => setDelivery(id, ev, "failed", "the worker did not start"));
       return json(res, 200, { event_id: ev.id });
     }
+    if (hooks.holdDelivery) return json(res, 200, { event_id: ev.id });
     later(100, () => setDelivery(id, ev, "delivered"));
     deliver(f.topic.id, outboxOf(f.topic.id).filter((i) => !i.blocking));
     if (!queued) reply(id, text);

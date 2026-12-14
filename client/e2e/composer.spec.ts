@@ -243,6 +243,15 @@ test.describe("composer", () => {
     await expect(page.locator(".stamp.sending, .stamp.failed")).toHaveCount(0);
   });
 
+  test("UC-send-3: a message the server accepted but has not typed yet says queued", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    await post(page, "/dev/hold-delivery", { on: true });
+    await sendMessage(page, "held back");
+    await expect(page.locator(".msg.user .stamp.queued")).toHaveText("queued", { timeout: 4000 });
+    await expect(page.locator(".msg.user .stamp.sending")).toHaveCount(0);
+  });
+
   test("UC-send-2: a failed send says Not sent with Retry and Edit", async ({ page }) => {
     await start(page);
     await openTopic(page, "camera");

@@ -130,13 +130,13 @@ function FlowBlock({ block }: { block: Extract<Block, { type: "flow" }> }) {
   );
 }
 
-function SendingStamp() {
+function LateStamp({ label }: { label: "sending" | "queued" }) {
   const [late, setLate] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setLate(true), 1000);
     return () => clearTimeout(t);
   }, []);
-  return late ? <div className="stamp sending">sending</div> : null;
+  return late ? <div className={`stamp ${label}`}>{label}</div> : null;
 }
 
 export const Blocks = memo(function Blocks({
@@ -231,7 +231,7 @@ export const Blocks = memo(function Blocks({
                 ) : waiting?.has(b.key) ? (
                   <div className="stamp">queued, sent when the agent finishes</div>
                 ) : (
-                  (b.delivery === "sending" || b.delivery === "queued") && <SendingStamp />
+                  b.delivery === "sending" ? <LateStamp label="sending" /> : b.delivery === "queued" ? <LateStamp label="queued" /> : null
                 )}
               </div>
             );
