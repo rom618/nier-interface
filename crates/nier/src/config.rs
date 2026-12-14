@@ -231,11 +231,15 @@ fn env_opt(name: &str) -> Option<String> {
     std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
-pub fn worker_plugin_dirs(env: Option<String>) -> Vec<PathBuf> {
+pub fn worker_plugin_dirs(env: Option<String>, exe: Option<&Path>) -> Vec<PathBuf> {
     match env {
         Some(v) => v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect(),
-        None => bundled_plugins(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods")),
+        None => bundled_plugins(&resolve_mods_dir(exe, &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods"))),
     }
+}
+
+pub fn resolve_mods_dir(exe: Option<&Path>, compiled: &Path) -> PathBuf {
+    exe.and_then(|e| e.parent()).map(|d| d.join("mods")).filter(|p| !bundled_plugins(p).is_empty()).unwrap_or_else(|| compiled.to_path_buf())
 }
 
 pub fn bundled_plugins(mods: &Path) -> Vec<PathBuf> {
@@ -339,7 +343,7 @@ impl Config {
                 _ => None,
             }),
             warm_dir: env_path("NIER_WARM_DIR", || runtime.join("cache-keepalive-fork")),
-            worker_plugin_dirs: worker_plugin_dirs(std::env::var("NIER_WORKER_PLUGIN_DIRS").ok()),
+            worker_plugin_dirs: worker_plugin_dirs(std::env::var("NIER_WORKER_PLUGIN_DIRS").ok(), std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).as_deref()),
             rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
             usage: parse_usage(std::env::var("NIER_USAGE").ok().as_deref(), |name| std::env::var(name).ok(), &home).unwrap_or_else(|e| panic!("NIER_USAGE: {e}")),
             warm_wait_secs: 90,
@@ -491,15 +495,33 @@ mod tests {
     }
 
     #[test]
+    fn mods_dir_prefers_the_folder_beside_the_binary_when_it_holds_a_mod_then_the_compiled_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("rel");
+        let beside = bin.join("mods");
+        let compiled = dir.path().join("mods-src");
+        std::fs::create_dir_all(&beside).unwrap();
+        let exe = bin.join("nier");
+        assert_eq!(resolve_mods_dir(Some(&exe), &compiled), compiled);
+        std::fs::create_dir_all(beside.join("m/.claude-plugin")).unwrap();
+        std::fs::write(beside.join("m/.claude-plugin/plugin.json"), "{}").unwrap();
+        assert_eq!(resolve_mods_dir(Some(&exe), &compiled), beside);
+        assert_eq!(resolve_mods_dir(None, &compiled), compiled);
+        let names: Vec<_> = worker_plugin_dirs(None, Some(&exe)).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["m"]);
+        assert_eq!(worker_plugin_dirs(Some("/a".into()), Some(&exe)), [PathBuf::from("/a")]);
+    }
+
+    #[test]
     fn worker_plugins_default_to_the_bundled_mod_and_an_empty_env_turns_them_off() {
-        let bundled = worker_plugin_dirs(None);
+        let bundled = worker_plugin_dirs(None, None);
         let names: Vec<_> = bundled.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["keepalive-fork", "nier"]);
         let rules = plugin_script_rules(&bundled);
         assert_eq!(rules.len(), 1);
         assert!(rules[0].starts_with("Bash(/") && rules[0].ends_with("/mods/nier/skills/nier/scripts/agent-client.py:*)"), "{rules:?}");
-        assert!(worker_plugin_dirs(Some(String::new())).is_empty());
-        assert_eq!(worker_plugin_dirs(Some("/a:/b".into())), [PathBuf::from("/a"), PathBuf::from("/b")]);
+        assert!(worker_plugin_dirs(Some(String::new()), None).is_empty());
+        assert_eq!(worker_plugin_dirs(Some("/a:/b".into()), None), [PathBuf::from("/a"), PathBuf::from("/b")]);
     }
 
     #[test]

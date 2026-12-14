@@ -56,6 +56,7 @@ jobs:
           cp client/src-tauri/target/release/nier-client "$out/pkg/nier-client"
           cp -r client/dist "$out/pkg/web"
           cp -r deploy "$out/pkg/deploy"
+          cp -r mods "$out/pkg/mods"
           printf '%s\n' "$NIER_BUILD_ID" > "$out/pkg/BUILD"
           tar -C "$out/pkg" -czf "$out/nier-linux-x86_64.tar.gz" .
           (cd "$out" && sha256sum nier-linux-x86_64.tar.gz > nier-linux-x86_64.tar.gz.sha256)
