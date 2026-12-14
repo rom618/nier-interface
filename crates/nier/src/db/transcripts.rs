@@ -135,6 +135,23 @@ pub async fn touch_seen(pool: &Pool, id: i64, path: &str, bytes: i64, ended: Opt
     Ok(())
 }
 
+#[derive(Clone, Debug)]
+pub struct Seen {
+    pub id: i64,
+    pub path: String,
+    pub bytes: i64,
+    pub ended: Option<i64>,
+}
+
+pub async fn touch_seen_many(pool: &Pool, rows: &[Seen], now: i64) -> Result<(), DbError> {
+    let mut tx = super::begin_write(pool).await?;
+    for r in rows {
+        sqlx::query("UPDATE transcripts SET path = ?, bytes = ?, ended = ?, scanned = ? WHERE id = ?").bind(&r.path).bind(r.bytes).bind(r.ended).bind(now).bind(r.id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 pub async fn set_state(pool: &Pool, id: i64, state: &str, cull_reason: Option<&str>, topic_id: Option<i64>, thread_id: Option<i64>) -> Result<(), DbError> {
     sqlx::query("UPDATE transcripts SET state = ?1, cull_reason = ?2, topic_id = ?3, thread_id = ?4, culled_at = CASE WHEN ?1 = 'culled' THEN COALESCE(culled_at, ?6) ELSE NULL END, culled_by = CASE WHEN ?1 = 'culled' THEN culled_by ELSE NULL END WHERE id = ?5")
         .bind(state)
