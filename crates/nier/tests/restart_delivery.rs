@@ -40,3 +40,30 @@ async fn a_message_left_queued_by_a_restart_becomes_failed_and_can_be_retried_or
     let (s, _) = env.call("DELETE", &format!("/api/threads/{thread}/messages/{stuck_too}"), None).await;
     assert_eq!(s, 200);
 }
+
+#[tokio::test]
+async fn a_held_flush_cut_by_a_restart_is_not_offered_for_retry_and_the_held_text_is_sent_once() {
+    let env = common::env().await;
+    let thread = env.new_thread("job").await;
+    let flush = delivery::append_flush(&env.state, thread, "held text", None, false).await.unwrap().id;
+    let plain = delivery::append_message(&env.state, thread, "plain", None, false).await.unwrap().id;
+
+    let fresh = restarted(&env);
+    assert_eq!(delivery::fail_left_queued(&fresh).await.unwrap(), 1);
+
+    let body = body_of(&env, flush).await;
+    assert_eq!(body["delivery"], "failed");
+    assert_eq!(body["error"], delivery::WHY_HELD_RESENT);
+    let hidden: i64 = sqlx::query_scalar("SELECT internal FROM events WHERE id = ?").bind(flush).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(hidden, 1);
+    assert_eq!(body_of(&env, plain).await["error"], delivery::WHY_RESTARTED);
+
+    let visible: Vec<String> = sqlx::query_scalar("SELECT json_extract(body_json, '$.text') FROM events WHERE thread_id = ? AND kind = 'user_text' AND internal = 0 AND json_extract(body_json, '$.delivery') = 'failed'")
+        .bind(thread)
+        .fetch_all(&env.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(visible, vec!["plain".to_string()]);
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/messages/{flush}/retry"), None).await;
+    assert_eq!(s, 404);
+}

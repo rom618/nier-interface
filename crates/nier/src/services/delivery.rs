@@ -164,7 +164,7 @@ pub async fn flush(state: &AppState, thread_id: i64) {
     crate::services::held::publish(state, thread_id).await;
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
     state.lanes.flushing.fetch_add(1, Ordering::SeqCst);
-    match crate::services::workers::accept_message(state, thread_id, &text, crate::services::workers::Origin::Person, None).await {
+    match crate::services::workers::accept_message(state, thread_id, &text, crate::services::workers::Origin::Person, None, true).await {
         Ok(accepted) => {
             deliver_message(state, thread_id, accepted.event.id, &accepted.sent_text, accepted.outbox).await;
             clear_held(state, thread_id, &rows).await;
@@ -186,7 +186,18 @@ pub async fn publish(state: &AppState, thread_id: i64, event_id: i64, delivery: 
 }
 
 pub async fn append_message(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool) -> ServiceResult<EventView> {
+    append_with(state, thread_id, text, sent_text, carries_outbox, false).await
+}
+
+pub async fn append_flush(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool) -> ServiceResult<EventView> {
+    append_with(state, thread_id, text, sent_text, carries_outbox, true).await
+}
+
+async fn append_with(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool, from_held: bool) -> ServiceResult<EventView> {
     let mut body = json!({"text": text, "delivery": "queued"});
+    if from_held {
+        body["from_held"] = Value::Bool(true);
+    }
     if let Some(full) = sent_text {
         body["sent_text"] = Value::String(full.to_string());
     }
@@ -218,9 +229,10 @@ async fn failed_message(state: &AppState, thread_id: i64, event_id: i64) -> Serv
 }
 
 pub const WHY_RESTARTED: &str = "Nier restarted before delivery";
+pub const WHY_HELD_RESENT: &str = "Nier restarted; the held messages will be sent again";
 
 pub async fn fail_left_queued(state: &AppState) -> ServiceResult<usize> {
-    let failed = events_q::fail_stale_queued(&state.pool, WHY_RESTARTED).await?;
+    let failed = events_q::fail_stale_queued(&state.pool, WHY_RESTARTED, WHY_HELD_RESENT).await?;
     if !failed.is_empty() {
         tracing::warn!(count = failed.len(), "messages left queued by a restart marked failed");
     }
