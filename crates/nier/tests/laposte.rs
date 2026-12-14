@@ -821,10 +821,12 @@ async fn the_addresses_come_back_after_a_restart() {
 #[tokio::test]
 async fn a_changed_protocol_holds_nothing_and_says_so() {
     let lp = lp_env(|f| f.proto = Some(2)).await;
-    nier::services::laposte::spawn(&lp.env.state);
+    let (triage, addresses) = nier::services::laposte::spawn(&lp.env.state).expect("La Poste is configured");
+    for task in [triage, addresses] {
+        tokio::time::timeout(Duration::from_secs(10), task).await.expect("a La Poste task kept running once incompatible").unwrap();
+    }
     let s = lp.status("incompatible").await;
     assert!(s["detail"].as_str().unwrap().contains("protocole 1"), "{s}");
-    tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(lp.daemon.calls("popup.queue").is_empty());
     assert_eq!(lp.daemon.calls("hello").len(), 1, "no retry loop once incompatible");
     assert!(!lp.daemon.s.lock().unwrap().holder);

@@ -276,14 +276,15 @@ async fn cli(state: &AppState) -> ServiceResult<Arc<Rpc>> {
     }
 }
 
-pub fn spawn(state: &AppState) {
-    let Some(cfg) = state.config.laposte.clone() else { return };
+pub fn spawn(state: &AppState) -> Option<(tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>)> {
+    let cfg = state.config.laposte.clone()?;
     state.laposte.set_status("connecting", None);
     let retry = Duration::from_millis(cfg.retry_ms);
     let s = state.clone();
-    tokio::spawn(async move { triage_loop(s, cfg).await });
+    let triage = tokio::spawn(async move { triage_loop(s, cfg).await });
     let s = state.clone();
-    tokio::spawn(async move { keep_addresses(s, retry).await });
+    let addresses = tokio::spawn(async move { keep_addresses(s, retry).await });
+    Some((triage, addresses))
 }
 
 async fn triage_loop(state: AppState, cfg: LaposteConfig) {
