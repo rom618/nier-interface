@@ -158,3 +158,64 @@ async fn threads_that_were_working_get_one_note_when_space_is_back() {
     assert!(busy_notes[0].contains("Disk was full from") && busy_notes[0].contains("ask it to sum up"));
     assert!(notes(idle).await.is_empty());
 }
+
+async fn open_items(env: &common::Env) -> i64 {
+    sqlx::query_scalar::<_, i64>("SELECT count(*) FROM items WHERE state = 'open'").fetch_one(&env.state.pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn an_agent_question_is_not_answered_while_disk_full() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(serde_json::json!({"name": "job", "kind": "task"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    let v =
+        serde_json::json!({"verb": "question", "text": "Ship it?", "choices": [{"id": "y", "label": "Yes"}, {"id": "n", "label": "No"}], "allow_other": false});
+    let pid = nier::services::pending::open(&env.state, thread, None, "question", &v).await.unwrap();
+    env.disk.set_free(0);
+    check_once(&env.state).await;
+    let path = format!("/api/pending/{pid}/answer");
+    let (status, body) = env.call("POST", &path, Some(serde_json::json!({"choice": "y"}))).await;
+    assert_eq!(status, 507, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("disk full"), "{body}");
+    let (_, list) = env.call("GET", "/api/pending", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(open_items(&env).await, 1);
+    env.disk.set_free(10 << 30);
+    check_once(&env.state).await;
+    let (status, body) = env.call("POST", &path, Some(serde_json::json!({"choice": "y"}))).await;
+    assert_eq!(status, 200, "{body}");
+    env.wait_sent("nier-1", 2).await;
+    assert!(env.engine.sent("nier-1").iter().any(|t| t.contains("Yes")));
+    let (_, list) = env.call("GET", "/api/pending", None).await;
+    assert!(list.as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_blocking_item_stays_open_while_disk_full() {
+    use nier::db::items::NewItem;
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(serde_json::json!({"name": "job", "kind": "task"}))).await;
+    let (topic, thread) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
+    let n = NewItem {
+        kind: "decision".into(),
+        text: "Which db?".into(),
+        short: "Which db?".into(),
+        topic_id: Some(topic),
+        thread_id: Some(thread),
+        blocking: true,
+        choices_json: Some(serde_json::json!([{"id": "sqlite", "label": "SQLite"}, {"id": "pg", "label": "Postgres"}]).to_string()),
+        ..Default::default()
+    };
+    let id = nier::services::items::create(&env.state, n).await.unwrap().id;
+    env.disk.set_free(0);
+    check_once(&env.state).await;
+    let path = format!("/api/items/{id}/answer");
+    let (status, body) = env.call("POST", &path, Some(serde_json::json!({"choice": "pg"}))).await;
+    assert_eq!(status, 507, "{body}");
+    assert_eq!(open_items(&env).await, 1);
+    env.disk.set_free(10 << 30);
+    check_once(&env.state).await;
+    let (status, body) = env.call("POST", &path, Some(serde_json::json!({"choice": "pg"}))).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["state"], "closed");
+}

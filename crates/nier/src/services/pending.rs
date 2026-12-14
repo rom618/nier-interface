@@ -326,6 +326,7 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
     if row.kind == "question" && a.choice.is_none() && a.text.is_none() && a.answers.is_none() {
         return Err(ServiceError::BadRequest("answers, choice or text is required for a question".into()));
     }
+    state.disk.ensure_room()?;
     let stored = serde_json::to_string(&a).map_err(|e| ServiceError::Internal(e.to_string()))?;
     if !q::answer(&state.pool, id, &stored, session, now_ms()).await? {
         return Err(ServiceError::Conflict("already answered".into()));
