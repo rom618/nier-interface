@@ -912,8 +912,12 @@ async fn send_card(state: &AppState, item: &ItemRow, view: &LaposteView, to: i64
         return Err(ServiceError::Conflict(format!("that thread is no longer open in {}", topic.name)));
     }
     let helper = ensure_helper(state, topic.id).await?;
+    let retry = q::message(&state.pool, &view.mid).await?.is_some_and(|m| m.decided.as_deref() == Some("send"));
     q::decide(&state.pool, &view.mid, Some("send"), Some(topic.id), thread, now_ms()).await?;
     if let Err(Failed { error, dequeued }) = deliver_to(state, view, &helper.conv).await {
+        if retry && error.code == code::NO_MESSAGE {
+            return close_item(state, item.id, "La Poste no longer has it: probably sent earlier", None, By::Nier).await;
+        }
         if !dequeued {
             q::decide(&state.pool, &view.mid, None, None, None, now_ms()).await?;
         }

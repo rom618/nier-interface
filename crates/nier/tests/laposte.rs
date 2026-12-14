@@ -1160,3 +1160,30 @@ async fn an_incompatible_switch_closes_the_cards_that_kept_their_choice_after_a_
         assert_eq!((now["state"].as_str(), now["closed"]["line"].as_str()), (Some("closed"), Some("La Poste changed: its own popup sorts this message")), "{now}");
     }
 }
+
+#[tokio::test]
+async fn a_retried_send_that_la_poste_no_longer_has_closes_the_card_without_an_error() {
+    let lp = lp_env(|f| {
+        f.expiring = vec!["j1".into(), "j2".into()];
+        f.deliver_fails = true;
+    })
+    .await;
+    let billing = lp.topic("billing-export").await;
+    lp.live().await;
+    lp.daemon.arrive("j1", "Mathieu", "the invoice export fails", None);
+    let card = lp.card("j1").await;
+    let (s, v) = lp.answer(&card, json!({"choice": "send", "topic_id": billing})).await;
+    assert_eq!(s, 409, "{v}");
+    lp.daemon.s.lock().unwrap().tracks.remove("j1");
+    let (s, v) = lp.answer(&card, json!({"choice": "send", "topic_id": billing})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["state"].as_str(), v["closed"]["line"].as_str()), (Some("closed"), Some("La Poste no longer has it: probably sent earlier")), "{v}");
+
+    lp.daemon.arrive("j2", "Mathieu", "another one", None);
+    let other = lp.card("j2").await;
+    lp.daemon.s.lock().unwrap().queue.retain(|i| i["mid"] != "j2");
+    let (s, v) = lp.answer(&other, json!({"choice": "send", "topic_id": billing})).await;
+    assert_ne!(s, 200, "{v}");
+    let now = lp.item_where(|i| i["id"] == other["id"]).await;
+    assert_eq!(now["closed"]["line"], "sorted elsewhere", "{now}");
+}
