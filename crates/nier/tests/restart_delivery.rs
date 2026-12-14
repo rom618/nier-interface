@@ -67,3 +67,25 @@ async fn a_held_flush_cut_by_a_restart_is_not_offered_for_retry_and_the_held_tex
     let (s, _) = env.call("POST", &format!("/api/threads/{thread}/messages/{flush}/retry"), None).await;
     assert_eq!(s, 404);
 }
+
+#[tokio::test]
+async fn a_message_failed_by_a_restart_becomes_delivered_when_its_echo_arrives() {
+    let env = common::env().await;
+    let thread = env.new_thread("job").await;
+    let echoed = delivery::append_message(&env.state, thread, "received", None, false).await.unwrap().id;
+    let other = delivery::append_message(&env.state, thread, "never received", None, false).await.unwrap().id;
+    delivery::fail_left_queued(&restarted(&env)).await.unwrap();
+    sqlx::query("UPDATE events SET body_json = json_set(body_json, '$.error', 'engine refused') WHERE id = ?")
+        .bind(other)
+        .execute(&env.state.pool)
+        .await
+        .unwrap();
+
+    assert_eq!(nier::services::conversation::claim_echo(&env.state, thread, "received", "u1").await.unwrap(), Some(echoed));
+    let body = body_of(&env, echoed).await;
+    assert_eq!(body["delivery"], "delivered");
+    assert!(body.get("error").is_none());
+
+    assert_eq!(nier::services::conversation::claim_echo(&env.state, thread, "never received", "u2").await.unwrap(), Some(other));
+    assert_eq!(body_of(&env, other).await["delivery"], "failed");
+}

@@ -231,6 +231,17 @@ async fn failed_message(state: &AppState, thread_id: i64, event_id: i64) -> Serv
 pub const WHY_RESTARTED: &str = "Nier restarted before delivery";
 pub const WHY_HELD_RESENT: &str = "Nier restarted; the held messages will be sent again";
 
+pub async fn confirm_restarted(state: &AppState, thread_id: i64, ids: &[i64]) {
+    match events_q::failed_with(&state.pool, ids, WHY_RESTARTED).await {
+        Ok(found) => {
+            for id in found {
+                publish(state, thread_id, id, "delivered", None).await;
+            }
+        }
+        Err(e) => bugs::report(state, BugKind::DbWriteFailed, None, &format!("delivery state read failed: {e}")).await,
+    }
+}
+
 pub async fn fail_left_queued(state: &AppState) -> ServiceResult<usize> {
     let failed = events_q::fail_stale_queued(&state.pool, WHY_RESTARTED, WHY_HELD_RESENT).await?;
     if !failed.is_empty() {
