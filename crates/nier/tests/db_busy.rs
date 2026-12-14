@@ -96,3 +96,22 @@ async fn an_echo_that_meets_a_locked_database_does_not_show_the_message_twice() 
     let shown: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND kind = 'user_text' AND json_extract(body_json, '$.text') = ?").bind(thread).bind(text).fetch_one(&env.state.pool).await.unwrap();
     assert_eq!(shown, 1, "the echo became a second message");
 }
+
+#[tokio::test]
+async fn a_lock_timeout_is_a_503_disk_slow_error() {
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nier.db");
+    nier::db::connect(&path).await.unwrap().close().await;
+    let options = SqliteConnectOptions::new().filename(&path).busy_timeout(std::time::Duration::ZERO);
+    let holder = SqlitePoolOptions::new().max_connections(1).connect_with(options.clone()).await.unwrap();
+    let mut held = nier::db::begin_write(&holder).await.unwrap();
+    sqlx::query("SELECT 1").execute(&mut *held).await.unwrap();
+    let waiter = SqlitePoolOptions::new().max_connections(1).connect_with(options).await.unwrap();
+    let busy = nier::db::begin_write(&waiter).await.err().expect("the second writer must hit SQLITE_BUSY");
+    let error = nier::error::ServiceError::from(busy);
+    assert!(matches!(error, nier::error::ServiceError::DiskSlow), "{error:?}");
+    assert_eq!(error.status(), axum::http::StatusCode::SERVICE_UNAVAILABLE);
+    assert!(error.to_string().contains("too slow"), "{error}");
+    assert!(error.hint().contains("retry later"), "{}", error.hint());
+}
