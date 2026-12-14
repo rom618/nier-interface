@@ -96,7 +96,7 @@ async fn a_question_and_an_action_left_in_the_reply_become_items_and_the_answer_
         &env,
         &name,
         json!({"items": [
-            {"kind": "question", "text": "Déployer en prod maintenant ?", "quote": "Tu veux que je déploie en prod maintenant ?", "choices": ["Oui", "Non"]},
+            {"kind": "question", "text": "Déployer en prod maintenant ?", "quote": "Tu veux que je déploie en prod maintenant ?", "answer": "yes_no", "choices": ["Oui", "Non"]},
             {"kind": "todo", "text": "Prévenir Mathieu", "quote": "Il te reste à prévenir Mathieu."},
         ]}),
     );
@@ -130,6 +130,30 @@ async fn the_text_of_an_item_is_never_cut() {
     assert_eq!(list[0]["text"].as_str(), Some(long.as_str()));
     assert_eq!(list[0]["short"].as_str(), Some(nier::services::items::short_of(&long).as_str()));
     assert!(long.chars().count() > 120);
+}
+
+#[tokio::test]
+async fn a_yes_no_question_gets_two_buttons_and_other_and_a_badly_typed_one_is_dropped() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    end_turn(&env, &worker, REPLY);
+    let name = classifier(&env, 1).await;
+    haiku_says(
+        &env,
+        &name,
+        json!({"items": [
+            {"kind": "question", "text": "Déployer en prod maintenant ?", "quote": "Tu veux que je déploie en prod maintenant ?", "answer": "yes_no", "choices": ["Oui", "Non"]},
+            {"kind": "question", "text": "Quand ?", "quote": "Options : A) oui, B) non, C) demain.", "answer": "options", "choices": ["Demain"]},
+            {"kind": "todo", "text": "Prévenir Mathieu", "quote": "Il te reste à prévenir Mathieu."},
+        ]}),
+    );
+    let list = wait_items(&env, t, 2).await;
+    classifier_done(&env, &name).await;
+    assert_eq!(items(&env, t).await.len(), 2);
+    let q = list.iter().find(|i| i["kind"] == "question").unwrap();
+    assert_eq!(q["choices"].as_array().unwrap().len(), 2);
+    assert_eq!(q["allow_other"], json!(true));
+    assert!(list.iter().all(|i| i["text"] != "Quand ?"));
 }
 
 #[tokio::test]

@@ -77,8 +77,9 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   à …") while the turn pressed no item button (signal with an item verb, AskUserQuestion,
   ExitPlanMode). Main: Nier gives the final text of the reply and the thread's open items to Haiku
   (a throwaway Claude Code worker, no tools, 20 s at most) with the topic's name and makes at most 3
-  items: a question (blocking, with the options the reply lists when there are 2 to 6, else a free
-  answer), a `later` (todo-for-you) or a `check` (check-this). A reply that lists numbered questions
+  items: a question (blocking, with an answer type: yes/no with two buttons, options with 2 to 6
+  buttons, or open with none; "other" stays under the buttons; a question whose type does not
+  fit its choices is dropped and logged, the other items stay), a `later` (todo-for-you) or a `check` (check-this). A reply that lists numbered questions
   with its recommendations ("answer ok if they suit you", as when a form could not show) makes one
   question per numbered question, up to 6, each with the recommended answer first and marked, then
   the other answer(s). Each item has `origin: "auto"`, the whole question or instruction as text, in the
