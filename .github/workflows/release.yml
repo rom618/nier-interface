@@ -3,10 +3,11 @@ name: release
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -68,5 +69,10 @@ jobs:
         run: |
           set -euo pipefail
           cd dist-release
-          gh release delete latest --cleanup-tag --yes || true
-          gh release create latest --prerelease --target "$GITHUB_SHA" --title "latest" --notes-file notes.txt nier-linux-x86_64.tar.gz nier-linux-x86_64.tar.gz.sha256 latest.json
+          files="nier-linux-x86_64.tar.gz nier-linux-x86_64.tar.gz.sha256 latest.json"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.txt $files
+          else
+            gh release delete latest --cleanup-tag --yes || true
+            gh release create latest --prerelease --target "$GITHUB_SHA" --title "latest" --notes-file notes.txt $files
+          fi

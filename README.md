@@ -77,7 +77,7 @@ Machine-specific settings (no default; the feature is off when unset; put them i
 
 ### Releases and self-update
 
-`.github/workflows/release.yml` builds Nier on every push to `main` (and by hand) on `ubuntu-24.04`, so the binary runs on any distribution with glibc 2.39 or newer, and publishes the rolling prerelease `latest` with three assets: `nier-linux-x86_64.tar.gz` (`nier`, `nier-client`, `web/`, `deploy/`, `BUILD`), its `.sha256`, and `latest.json` (`{build, commit, subject, sha256}`). The build id is the first 12 characters of the commit. There is no test job.
+`.github/workflows/release.yml` builds Nier on every push to `main` (and by hand) on `ubuntu-24.04`, so the binary runs on any distribution with glibc 2.39 or newer, and publishes the rolling prerelease `latest` with three assets: `nier-linux-x86_64.tar.gz` (`nier`, `nier-client`, `web/`, `deploy/`, `BUILD`), its `.sha256`, and `latest.json` (`{build, commit, subject, sha256}`). The build id is the first 12 characters of the commit. Pushing a tag `vX.Y.Z` runs the same build and publishes a permanent release named after the tag, with the same three assets; it never touches `latest`, and a machine on `NIER_UPDATE_URL=…/releases/download/latest` keeps following `main`. There is no test job.
 
 A machine that does not build Nier itself keeps this layout under `NIER_UPDATE_DIR` (default `~/.local/lib/nier`): `releases/<build>/` (an unpacked tarball), `current` (a link to the active release), `nier-client` (copied from the release, renamed into place). `~/.local/bin/nier` is a link to `~/.local/lib/nier/current/nier`; `nier serve` then serves `web/` from the folder next to the real binary (order: `NIER_WEB_DIR`, `web/` next to the binary, the compiled `client/dist`).
 
