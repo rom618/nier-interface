@@ -43,6 +43,7 @@ pub struct BgShell {
 }
 
 const MAX_BG_SHELLS: usize = 50;
+const ACTIVITY_WRITE_MS: i64 = 1000;
 
 pub struct Status {
     pub bg_shells: Vec<BgShell>,
@@ -54,6 +55,7 @@ pub struct Status {
     pub bg_confirmed: u64,
     pub awaiting_bootstrap: bool,
     pub last_activity: i64,
+    last_activity_write: i64,
     pub last_growth: i64,
     pub tracker: InternalTracker,
     pub stopping: bool,
@@ -106,6 +108,7 @@ impl Running {
                 bg_confirmed: 0,
                 awaiting_bootstrap: false,
                 last_activity: now,
+                last_activity_write: 0,
                 last_growth: now,
                 tracker: InternalTracker::default(),
                 stopping: false,
@@ -660,7 +663,15 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
             Err(e) => bugs::report(state, BugKind::DbWriteFailed, None, &format!("event write failed: {e}")).await,
         }
     }
-    if let Err(e) = q::touch(&state.pool, running.worker_id, now).await {
+    let write_activity = {
+        let mut s = running.status.lock().unwrap();
+        let due = now - s.last_activity_write >= ACTIVITY_WRITE_MS;
+        if due {
+            s.last_activity_write = now;
+        }
+        due
+    };
+    if write_activity && let Err(e) = q::touch(&state.pool, running.worker_id, now).await {
         tracing::error!(error = %e, "worker activity write failed");
     }
     if let Some(working) = observed.working_changed

@@ -1014,3 +1014,29 @@ async fn a_worker_marked_dead_sends_no_working_state_for_its_thread_afterwards()
         }
     }
 }
+
+#[tokio::test]
+async fn a_burst_of_engine_lines_writes_the_worker_activity_once() {
+    use nier::engine::EngineEventKind as K;
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.engine.set_silent(true);
+    say(&env, t, "start").await;
+    env.wait_events(t, 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    sqlx::query("UPDATE workers SET last_activity = 0").execute(&env.state.pool).await.unwrap();
+    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(&env.state.pool).await.unwrap();
+    let mut reader = env.state.pool.acquire().await.unwrap();
+    sqlx::query("BEGIN").execute(&mut *reader).await.unwrap();
+    sqlx::query_scalar::<_, i64>("SELECT count(*) FROM workers").fetch_one(&mut *reader).await.unwrap();
+    for i in 0..10 {
+        env.engine.push("nier-1", K::ContextWindow { tokens: 1000 + i });
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let (_, log, _): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(PASSIVE)").fetch_one(&env.state.pool).await.unwrap();
+    sqlx::query("ROLLBACK").execute(&mut *reader).await.unwrap();
+    drop(reader);
+    let last: i64 = sqlx::query_scalar("SELECT last_activity FROM workers").fetch_one(&env.state.pool).await.unwrap();
+    assert!(last > 0);
+    assert!(log < 3, "wal frames after 11 engine lines: {log}");
+}
