@@ -306,6 +306,45 @@ fn uc_install_12_a_truncated_download_runs_nothing() {
     }
 }
 
+fn backed_up(env: &Env, suffix: &str) -> Vec<String> {
+    let base = env.path(".local/state/nier/install-backup");
+    if !base.exists() {
+        return Vec::new();
+    }
+    fingerprint(&base).into_iter().filter(|(k, v)| k.ends_with(suffix) && v.starts_with("file")).map(|(k, _)| std::fs::read_to_string(base.join(k)).unwrap()).collect()
+}
+
+#[test]
+fn uc_install_13_a_launcher_or_icon_that_is_not_ours_is_saved_before_it_is_replaced_and_removal_only_takes_ours() {
+    let Some(env) = Env::new("c4c4c4c4c4c4") else { return };
+    let tar = env.tarball("c4c4c4c4c4c4");
+    let tar = tar.to_str().unwrap();
+    let launcher = env.path(".local/share/applications/nier-client.desktop");
+    let icon = env.path(".local/share/icons/hicolor/32x32/apps/nier.png");
+    std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(icon.parent().unwrap()).unwrap();
+    std::fs::write(&launcher, "[Desktop Entry]\nName=Mine\n").unwrap();
+    std::fs::write(&icon, "my icon").unwrap();
+
+    let o = env.run(&work_args(tar), &WORK_ENV);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert_eq!(backed_up(&env, "nier-client.desktop"), vec!["[Desktop Entry]\nName=Mine\n"]);
+    assert_eq!(backed_up(&env, "32x32/apps/nier.png"), vec!["my icon"]);
+    assert!(std::fs::read_to_string(&launcher).unwrap().contains("X-Nier-Installer=1"));
+    assert!(icon.is_symlink());
+
+    let o = env.run(&["--yes", "--no-desktop"], &WORK_ENV);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert!(!launcher.exists() && !icon.exists());
+    assert!(backed_up(&env, "nier-client.desktop").iter().any(|c| c.contains("X-Nier-Installer=1")));
+
+    std::fs::write(&launcher, "[Desktop Entry]\nName=Other\n").unwrap();
+    let o = env.run(&["--yes", "--no-desktop"], &WORK_ENV);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert_eq!(std::fs::read_to_string(&launcher).unwrap(), "[Desktop Entry]\nName=Other\n");
+    assert!(o.out.contains("note: ") && o.out.contains("is not the launcher Nier installed: left as is"), "{}", o.out);
+}
+
 #[test]
 fn uc_install_2_a_second_run_writes_nothing_and_calls_nothing_that_changes() {
     let Some(env) = Env::new("b2b2b2b2b2b2") else { return };

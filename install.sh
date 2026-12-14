@@ -11,6 +11,7 @@ BACKUP=$HOME/.local/state/nier/install-backup/$(date +%Y%m%d-%H%M%S)
 UNIT_PATH=$HOME/.local/bin:$HOME/.pi/agent/bin:/usr/local/bin:/usr/bin
 LAUNCHER=$HOME/.local/share/applications/nier-client.desktop
 ICONS=$HOME/.local/share/icons/hicolor
+DESKTOP_MARKER=X-Nier-Installer=1
 UNITS=(nier.service nier-tmux.service nier-health.service nier-health.timer nier-update.service)
 ENABLE=(nier-tmux.service nier.service nier-health.timer)
 
@@ -297,7 +298,7 @@ render_desktop() {
     local line
     while IFS= read -r line; do
         case $line in
-            Exec=*) printf 'Exec=%s\n' "$BIN/nier-client" ;;
+            Exec=*) printf 'Exec=%s\n%s\n' "$BIN/nier-client" "$DESKTOP_MARKER" ;;
             *) printf '%s\n' "$line" ;;
         esac
     done < "$RELEASE_DIR/desktop/nier.desktop"
@@ -305,6 +306,7 @@ render_desktop() {
 
 write_desktop() {
     mkdir -p "$(dirname "$LAUNCHER")"
+    if [ -f "$LAUNCHER" ]; then backup_file "$LAUNCHER"; fi
     render_desktop > "$LAUNCHER.new"
     mv -f "$LAUNCHER.new" "$LAUNCHER"
 }
@@ -314,8 +316,14 @@ refresh_desktop_caches() {
     if command -v gtk-update-icon-cache >/dev/null; then gtk-update-icon-cache -q -t "$ICONS" || true; fi
 }
 
+link_icon() {
+    if [ -e "$2" ] && [ ! -L "$2" ]; then backup_file "$2"; fi
+    link_atomic "$1" "$2"
+}
+
 remove_launcher() {
     local s
+    backup_file "$LAUNCHER"
     rm -f "$LAUNCHER"
     for s in 32 64 128 256 512; do
         if [ -L "$ICONS/${s}x${s}/apps/nier.png" ] && [[ $(readlink "$ICONS/${s}x${s}/apps/nier.png") == "$DIR"/* ]]; then
@@ -588,7 +596,13 @@ main() {
     WANT_DESKTOP=0
     REMOVE_DESKTOP=0
     if [ "$DESKTOP" = no ]; then
-        [ "$LAUNCHER_NOW" = 1 ] && REMOVE_DESKTOP=1
+        if [ "$LAUNCHER_NOW" = 1 ]; then
+            if grep -qxF "$DESKTOP_MARKER" "$LAUNCHER"; then
+                REMOVE_DESKTOP=1
+            else
+                note "$(short "$LAUNCHER") is not the launcher Nier installed: left as is"
+            fi
+        fi
     elif [ "$DESKTOP_OK" = 1 ]; then
         if [ "$DESKTOP" = yes ] || [ "$LAUNCHER_NOW" = 1 ]; then
             WANT_DESKTOP=1
@@ -737,7 +751,9 @@ main() {
     if [ "$WANT_DESKTOP" = 1 ]; then
         changed=0
         if [ ! -f "$LAUNCHER" ] || [ "$(render_desktop)" != "$(cat "$LAUNCHER")" ]; then
-            act "write $(short "$LAUNCHER")" write_desktop
+            suffix=""
+            if [ -f "$LAUNCHER" ]; then suffix=" (replaces your file, saved in $(short "$BACKUP"))"; fi
+            act "write $(short "$LAUNCHER")$suffix" write_desktop
             changed=1
         fi
         for s in 32 64 128 256 512; do
@@ -746,13 +762,14 @@ main() {
             if [ "$(readlink "$icon" 2>/dev/null || true)" != "$want" ]; then
                 old=""
                 if [ -L "$icon" ]; then old=" (was a link to $(readlink "$icon"))"; fi
-                act "link $(short "$icon") -> $(short "$want")$old" link_atomic "$want" "$icon"
+                if [ -e "$icon" ] && [ ! -L "$icon" ]; then old=" (replaces your file, saved in $(short "$BACKUP"))"; fi
+                act "link $(short "$icon") -> $(short "$want")$old" link_icon "$want" "$icon"
                 changed=1
             fi
         done
         if [ "$changed" = 1 ]; then act "run update-desktop-database and gtk-update-icon-cache" refresh_desktop_caches; fi
     elif [ "$REMOVE_DESKTOP" = 1 ]; then
-        act "remove $(short "$LAUNCHER") and the icons linked into $(short "$DIR")" remove_launcher
+        act "remove $(short "$LAUNCHER") (copy in $(short "$BACKUP")) and the icons linked into $(short "$DIR")" remove_launcher
     fi
 
     if [ "$WANT_MCP" = 1 ]; then
