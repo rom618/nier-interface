@@ -134,6 +134,36 @@ paths:
         '403':
           description: a La Poste message or an imported TODO line
         '404': {}
+  /api/agent/items/{id}/owner:
+    post:
+      tags:
+      - agent
+      operationId: agent_items_owner
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OwnerIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemOut'
+        '400': {}
+        '403':
+          description: a La Poste message or an imported TODO line
+        '404': {}
+        '409':
+          description: the item is not open
   /api/agent/items/{id}/reopen:
     post:
       tags:
@@ -4428,13 +4458,30 @@ components:
     ItemOut:
       type: object
       required:
+      - dry_run
       - changed
-      - item
       properties:
         changed:
           type: boolean
+        dry_run:
+          type: boolean
+        hint:
+          type:
+          - string
+          - 'null'
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
         item:
-          $ref: '#/components/schemas/AgentItem'
+          oneOf:
+          - $ref: '#/components/schemas/AgentItem'
+          - type: 'null'
+        plan:
+          type: array
+          items:
+            type: string
     ItemResult:
       type: object
       required:
@@ -4869,6 +4916,17 @@ components:
       enum:
       - person
       - agent
+    OwnerIn:
+      type: object
+      required:
+      - owner
+      properties:
+        dry_run:
+          type: boolean
+        owner:
+          $ref: '#/components/schemas/Owner'
+          description: '`person`: rom''s Later list; `agent`: a to-do for the topic''s sessions.'
+      additionalProperties: false
     PageView:
       type: object
       required:
@@ -6440,13 +6498,25 @@ components:
     TopicOut:
       type: object
       required:
+      - dry_run
       - changed
-      - topic
       properties:
         changed:
           type: boolean
+        dry_run:
+          type: boolean
+        hint:
+          type:
+          - string
+          - 'null'
+        plan:
+          type: array
+          items:
+            type: string
         topic:
-          $ref: '#/components/schemas/AgentTopic'
+          oneOf:
+          - $ref: '#/components/schemas/AgentTopic'
+          - type: 'null'
     TopicRow:
       type: object
       required:
