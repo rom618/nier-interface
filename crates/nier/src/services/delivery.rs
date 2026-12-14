@@ -9,6 +9,7 @@ use crate::services::stream::StreamMsg;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 
 pub enum Job {
@@ -23,11 +24,16 @@ pub struct Lanes {
     claimed: Mutex<HashSet<i64>>,
     pending: Mutex<HashMap<i64, usize>>,
     held_taken: Mutex<HashSet<i64>>,
+    flushing: AtomicUsize,
 }
 
 impl Lanes {
     pub fn busy(&self, thread_id: i64) -> bool {
         self.pending.lock().unwrap().get(&thread_id).is_some_and(|n| *n > 0)
+    }
+
+    pub fn delivering(&self) -> usize {
+        self.pending.lock().unwrap().values().sum::<usize>() + self.flushing.load(Ordering::SeqCst)
     }
 
     fn started(&self, thread_id: i64) {
@@ -157,6 +163,7 @@ pub async fn flush(state: &AppState, thread_id: i64) {
     }
     crate::services::held::publish(state, thread_id).await;
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
+    state.lanes.flushing.fetch_add(1, Ordering::SeqCst);
     match crate::services::workers::accept_message(state, thread_id, &text, crate::services::workers::Origin::Person, None).await {
         Ok(accepted) => {
             deliver_message(state, thread_id, accepted.event.id, &accepted.sent_text, accepted.outbox).await;
@@ -167,6 +174,7 @@ pub async fn flush(state: &AppState, thread_id: i64) {
             state.lanes.untake_held(&rows);
         }
     }
+    state.lanes.flushing.fetch_sub(1, Ordering::SeqCst);
     crate::services::held::publish(state, thread_id).await;
 }
 
@@ -243,4 +251,24 @@ pub async fn withdraw(state: &AppState, thread_id: i64, event_id: i64) -> Servic
     }
     events_q::withdraw(&state.pool, thread_id, event_id).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Lanes;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn delivering_counts_message_jobs_and_held_flushes() {
+        let lanes = Lanes::default();
+        assert_eq!(lanes.delivering(), 0);
+        lanes.started(1);
+        lanes.started(2);
+        lanes.flushing.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(lanes.delivering(), 3);
+        lanes.finished(1);
+        lanes.finished(2);
+        lanes.flushing.fetch_sub(1, Ordering::SeqCst);
+        assert_eq!(lanes.delivering(), 0);
+    }
 }

@@ -4,6 +4,7 @@ export interface HealthOut {
   ok: boolean;
   workers: number;
   db: boolean;
+  delivering: number;
   build: string;
   api: number;
 }

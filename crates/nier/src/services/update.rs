@@ -48,6 +48,7 @@ pub struct Options {
     pub health_url: String,
     pub health_wait: Duration,
     pub health_every: Duration,
+    pub drain_wait: Duration,
 }
 
 impl Options {
@@ -61,6 +62,7 @@ impl Options {
             health_url: format!("http://{}/api/health", config.http_addr),
             health_wait: Duration::from_secs(60),
             health_every: Duration::from_secs(1),
+            drain_wait: Duration::from_secs(120),
         })
     }
 }
@@ -202,6 +204,30 @@ async fn healthy_on(o: &Options, build: &str) -> bool {
     }
 }
 
+async fn drained(o: &Options, log: &dyn Fn(&str)) -> bool {
+    let Ok(client) = http(Duration::from_secs(5)) else { return true };
+    let deadline = tokio::time::Instant::now() + o.drain_wait;
+    let mut announced = false;
+    loop {
+        let delivering = match client.get(&o.health_url).send().await {
+            Ok(res) => res.json::<serde_json::Value>().await.ok().and_then(|v| v["delivering"].as_u64()).unwrap_or(0),
+            Err(_) => 0,
+        };
+        if delivering == 0 {
+            return true;
+        }
+        if !announced {
+            log(&format!("waiting for {delivering} message(s) to be delivered"));
+            announced = true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            log(&format!("{delivering} message(s) still being delivered after {}s; restarting anyway", o.drain_wait.as_secs()));
+            return false;
+        }
+        tokio::time::sleep(o.health_every).await;
+    }
+}
+
 fn prune(dir: &Path, protect: &[PathBuf]) {
     let Ok(read) = std::fs::read_dir(dir.join("releases")) else { return };
     let mut found: Vec<(std::time::SystemTime, PathBuf)> = read
@@ -262,6 +288,8 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
     let go = async {
         switch_current(&o.dir, &relative).map_err(|e| ("switch", e))?;
         install_client(&o.dir, &release).map_err(|e| ("install-client", e))?;
+        write_state(&o.dir, Phase::Running, &build, "drain", None);
+        drained(o, log).await;
         log("restarting");
         write_state(&o.dir, Phase::Running, &build, "restart", None);
         restart(&o.systemctl).await.map_err(|e| ("restart", e))?;
@@ -280,6 +308,7 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
         };
         log(&format!("{msg}; rolling back"));
         let _ = switch_current(&o.dir, &old);
+        drained(o, log).await;
         let _ = restart(&o.systemctl).await;
         write_state(&o.dir, Phase::RolledBack, &build, step, Some(msg.clone()));
         anyhow::bail!(msg);

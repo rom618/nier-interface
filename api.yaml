@@ -4141,6 +4141,7 @@ components:
       - ok
       - workers
       - db
+      - delivering
       - build
       - api
       properties:
@@ -4157,6 +4158,9 @@ components:
           type: string
         db:
           type: boolean
+        delivering:
+          type: integer
+          minimum: 0
         mirror:
           type:
           - boolean
