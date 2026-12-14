@@ -280,6 +280,8 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
     let unpacked = unpack(&tarball, &o.dir, &build).await;
     let _ = std::fs::remove_file(&tarball);
     let release = unpacked.map_err(|e| fail("unpack", e))?;
+    write_state(&o.dir, Phase::Running, &build, "drain", None);
+    drained(o, log).await;
     let link = current_link(&o.dir);
     let old_target = std::fs::read_link(&link).ok();
     log("switching");
@@ -288,8 +290,6 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
     let go = async {
         switch_current(&o.dir, &relative).map_err(|e| ("switch", e))?;
         install_client(&o.dir, &release).map_err(|e| ("install-client", e))?;
-        write_state(&o.dir, Phase::Running, &build, "drain", None);
-        drained(o, log).await;
         log("restarting");
         write_state(&o.dir, Phase::Running, &build, "restart", None);
         restart(&o.systemctl).await.map_err(|e| ("restart", e))?;

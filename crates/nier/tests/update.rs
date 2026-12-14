@@ -198,8 +198,14 @@ async fn uc_update_5_waits_for_deliveries_before_restarting() {
         *counter.lock().unwrap() = 0;
         nanos()
     });
+    let dir = s.dir.clone();
+    let seen = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        link(&dir)
+    });
     let out = update::apply(&s.opts, &|_| {}).await.unwrap();
     assert_eq!(out, Outcome::Updated { build: "newbuild0001".into() });
+    assert_eq!(seen.await.unwrap(), Some(PathBuf::from("releases/old1")));
     let cleared_at = cleared.await.unwrap();
     let times = restart_times(&s.calls);
     assert_eq!(times.len(), 1);
