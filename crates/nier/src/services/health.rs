@@ -7,6 +7,7 @@ pub struct Health {
     pub db: bool,
     pub disk_full: bool,
     pub disk_free: u64,
+    pub delivering: usize,
     pub mirror: bool,
     pub as_of: Option<i64>,
 }
@@ -21,6 +22,7 @@ pub async fn check(state: &AppState) -> Health {
         db: db_ok,
         disk_full: disk.full,
         disk_free: disk.free_bytes,
+        delivering: state.lanes.delivering(),
         mirror,
         as_of: mirror.then(|| state.snapshot.as_of()),
     }

@@ -330,6 +330,38 @@ pub async fn withdraw(pool: &Pool, thread_id: i64, id: i64) -> Result<(), DbErro
     tx.commit().await
 }
 
+pub async fn fail_stale_queued(pool: &Pool, error: &str, held_error: &str) -> Result<Vec<(i64, i64)>, DbError> {
+    let mut tx = super::begin_write(pool).await?;
+    let superseded: Vec<i64> = sqlx::query_scalar("UPDATE events SET internal = 1, body_json = json_set(body_json, '$.delivery', 'failed', '$.error', ?) WHERE kind = 'user_text' AND rewound_at IS NULL AND json_extract(body_json, '$.delivery') = 'queued' AND json_extract(body_json, '$.from_held') = 1 RETURNING id")
+        .bind(held_error)
+        .fetch_all(&mut *tx)
+        .await?;
+    for id in superseded {
+        sqlx::query("DELETE FROM events_fts WHERE rowid = ?").bind(id).execute(&mut *tx).await?;
+    }
+    let rows = sqlx::query_as("UPDATE events SET body_json = json_set(body_json, '$.delivery', 'failed', '$.error', ?) WHERE kind = 'user_text' AND rewound_at IS NULL AND json_extract(body_json, '$.delivery') = 'queued' RETURNING thread_id, id")
+        .bind(error)
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(rows)
+}
+
+pub async fn failed_with(pool: &Pool, ids: &[i64], error: &str) -> Result<Vec<i64>, DbError> {
+    let mut tx = super::begin_write(pool).await?;
+    let mut found = Vec::new();
+    for id in ids {
+        let done: Option<i64> = sqlx::query_scalar("UPDATE events SET body_json = json_remove(json_set(body_json, '$.delivery', 'delivered'), '$.error') WHERE id = ? AND json_extract(body_json, '$.delivery') = 'failed' AND json_extract(body_json, '$.error') = ? RETURNING id")
+            .bind(id)
+            .bind(error)
+            .fetch_optional(&mut *tx)
+            .await?;
+        found.extend(done);
+    }
+    tx.commit().await?;
+    Ok(found)
+}
+
 pub async fn unread_reply(pool: &Pool, thread_id: i64) -> Result<bool, DbError> {
     let last: Option<(String, i64)> = sqlx::query_as("SELECT kind, seq FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND kind IN ('user_text', 'assistant_text') ORDER BY seq DESC LIMIT 1")
         .bind(thread_id)

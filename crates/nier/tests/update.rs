@@ -15,6 +15,7 @@ struct Fake {
     latest: Arc<Mutex<serde_json::Value>>,
     tarball: Arc<Mutex<Vec<u8>>>,
     health_build: Arc<Mutex<String>>,
+    delivering: Arc<Mutex<u64>>,
 }
 
 async fn latest_json(State(f): State<Fake>) -> impl IntoResponse {
@@ -28,7 +29,8 @@ async fn tarball(State(f): State<Fake>) -> impl IntoResponse {
 
 async fn health(State(f): State<Fake>) -> impl IntoResponse {
     let b = f.health_build.lock().unwrap().clone();
-    ([(header::CONTENT_TYPE, "application/json")], serde_json::json!({"ok": true, "build": b}).to_string())
+    let d = *f.delivering.lock().unwrap();
+    ([(header::CONTENT_TYPE, "application/json")], serde_json::json!({"ok": true, "build": b, "delivering": d}).to_string())
 }
 
 fn make_tarball(work: &Path, build: &str) -> Vec<u8> {
@@ -61,6 +63,7 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
         latest: Arc::new(Mutex::new(serde_json::json!({"build": new_build, "commit": "c0ffee", "subject": "a change", "sha256": sum}))),
         tarball: Arc::new(Mutex::new(bytes)),
         health_build: Arc::new(Mutex::new(health_build.to_string())),
+        delivering: Arc::new(Mutex::new(0)),
     };
     let app = Router::new().route("/latest.json", get(latest_json)).route("/nier-linux-x86_64.tar.gz", get(tarball)).route("/api/health", get(health)).with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -68,7 +71,7 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let calls = work.path().join("systemctl-calls");
     let script = work.path().join("systemctl");
-    std::fs::write(&script, format!("#!/bin/sh\necho \"$@\" >> {}\n", calls.display())).unwrap();
+    std::fs::write(&script, format!("#!/bin/sh\necho \"$(date +%s%N) $@\" >> {}\n", calls.display())).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let dir = work.path().join("lib");
     std::fs::create_dir_all(dir.join("releases")).unwrap();
@@ -80,8 +83,25 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
         health_url: format!("http://{addr}/api/health"),
         health_wait: Duration::from_millis(1500),
         health_every: Duration::from_millis(100),
+        drain_wait: Duration::from_millis(500),
     };
     Setup { _work: work, dir, calls, fake, opts }
+}
+
+fn restart_times(calls: &Path) -> Vec<u128> {
+    std::fs::read_to_string(calls)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            let (t, rest) = l.split_once(' ').unwrap();
+            assert_eq!(rest, "--user restart nier");
+            t.parse().unwrap()
+        })
+        .collect()
+}
+
+fn nanos() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
 }
 
 fn old_release(dir: &Path, name: &str, age: u64) {
@@ -116,7 +136,7 @@ async fn uc_update_1_apply_switches_current_installs_the_client_and_keeps_three_
     assert_eq!(std::fs::read_to_string(s.dir.join("nier-client")).unwrap(), "client newbuild0001");
     assert!(std::fs::metadata(s.dir.join("nier-client")).unwrap().permissions().mode() & 0o111 != 0);
     assert_eq!(releases(&s.dir), ["newbuild0001", "old3", "old4"]);
-    assert_eq!(std::fs::read_to_string(&s.calls).unwrap().trim(), "--user restart nier");
+    assert_eq!(restart_times(&s.calls).len(), 1);
     let st = update::read_state(&s.dir).unwrap();
     assert_eq!((st.state, st.build.as_str()), (Phase::Done, "newbuild0001"));
     assert!(!s.dir.join("releases/newbuild0001.tmp").exists());
@@ -163,6 +183,46 @@ async fn uc_update_4_the_running_build_is_a_no_op() {
     assert!(releases(&s.dir).is_empty());
     assert!(!s.calls.exists());
     assert_eq!(update::read_state(&s.dir), None);
+}
+
+#[tokio::test]
+async fn uc_update_5_waits_for_deliveries_before_restarting() {
+    let mut s = setup("newbuild0001", "old1", "newbuild0001").await;
+    s.opts.drain_wait = Duration::from_secs(3);
+    old_release(&s.dir, "old1", 1000);
+    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    *s.fake.delivering.lock().unwrap() = 1;
+    let counter = s.fake.delivering.clone();
+    let cleared = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        *counter.lock().unwrap() = 0;
+        nanos()
+    });
+    let dir = s.dir.clone();
+    let seen = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        link(&dir)
+    });
+    let out = update::apply(&s.opts, &|_| {}).await.unwrap();
+    assert_eq!(out, Outcome::Updated { build: "newbuild0001".into() });
+    assert_eq!(seen.await.unwrap(), Some(PathBuf::from("releases/old1")));
+    let cleared_at = cleared.await.unwrap();
+    let times = restart_times(&s.calls);
+    assert_eq!(times.len(), 1);
+    assert!(times[0] >= cleared_at - 50_000_000, "restarted {} ns before the deliveries ended", cleared_at - times[0]);
+}
+
+#[tokio::test]
+async fn uc_update_6_a_delivery_that_never_ends_does_not_block_the_update() {
+    let mut s = setup("newbuild0001", "old1", "newbuild0001").await;
+    s.opts.drain_wait = Duration::from_millis(300);
+    old_release(&s.dir, "old1", 1000);
+    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    *s.fake.delivering.lock().unwrap() = 1;
+    let out = update::apply(&s.opts, &|_| {}).await.unwrap();
+    assert_eq!(out, Outcome::Updated { build: "newbuild0001".into() });
+    assert_eq!(restart_times(&s.calls).len(), 1);
+    assert_eq!(update::read_state(&s.dir).unwrap().state, Phase::Done);
 }
 
 #[tokio::test]

@@ -116,7 +116,7 @@ const scriptLogs = new Map<number, string[]>();
 const undoers = new Map<number, () => void>();
 let db: Db = seed();
 const diskState = { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" };
-const hooks = { delay: 0, failDelivery: false, hold: false };
+const hooks = { delay: 0, failDelivery: false, holdDelivery: false, hold: false };
 const laposte = { state: "off", detail: null as string | null, sent: [] as { topic: number; to: string; type: string; body: string }[], replies: [] as { mid: string; text: string }[], refused: [] as { mid: string; reason: string }[] };
 const update = { enabled: false, current: "fake", latest: null as string | null, available: false, state: null as null | { state: string; build: string; step: string; error?: string; at: number } };
 const me = { read_only: false, mirror: false, as_of: null as number | null, host_label: null as string | null };
@@ -1041,6 +1041,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       poolPending = 0;
       hooks.delay = 0;
       hooks.failDelivery = false;
+      hooks.holdDelivery = false;
       hooks.hold = false;
       Object.assign(diskState, { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" });
       Object.assign(laposte, { state: "off", detail: null, sent: [], replies: [], refused: [] });
@@ -1143,6 +1144,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/dev/fail-delivery") {
       hooks.failDelivery = b.on !== false;
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/hold-delivery") {
+      hooks.holdDelivery = b.on !== false;
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/simulate") return json(res, 200, simulate(b.kind as string | undefined));
@@ -1285,7 +1290,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       { name: "codex", label: "Codex", capabilities: ["session_id", "resume", "compact", "models", "effort"], models: [{ id: "astra", label: "GPT Astra (gpt-6.2-astra)", group: "main", provider: "ccflare-codex" }], efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], default_model: null, default_effort: null, models_error: null },
     ]);
   }
-  if (path === "/api/health" && m === "GET") return json(res, diskState.full ? 503 : 200, { ok: !diskState.full, workers: 1, db: true, disk_full: diskState.full, disk_free: diskState.free_bytes, build: "fake", api: 1 });
+  if (path === "/api/health" && m === "GET") return json(res, diskState.full ? 503 : 200, { ok: !diskState.full, workers: 1, db: true, disk_full: diskState.full, disk_free: diskState.free_bytes, delivering: 0, build: "fake", api: 1 });
   if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics.map(topicView));
   if ((r = /^\/api\/threads\/(\d+)\/tasks$/.exec(path)) && m === "GET") {
     if (!findThread(Number(r[1]))) return json(res, 404, { error: "no such thread" });
@@ -1368,6 +1373,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       later(150, () => setDelivery(id, ev, "failed", "the worker did not start"));
       return json(res, 200, { event_id: ev.id });
     }
+    if (hooks.holdDelivery) return json(res, 200, { event_id: ev.id });
     later(100, () => setDelivery(id, ev, "delivered"));
     deliver(f.topic.id, outboxOf(f.topic.id).filter((i) => !i.blocking));
     if (!queued) reply(id, text);

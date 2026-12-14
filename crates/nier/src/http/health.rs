@@ -13,6 +13,7 @@ pub struct HealthOut {
     pub db: bool,
     pub disk_full: bool,
     pub disk_free: u64,
+    pub delivering: usize,
     pub build: &'static str,
     pub api: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -31,6 +32,7 @@ pub async fn get(State(state): State<AppState>) -> (StatusCode, Json<HealthOut>)
         db: h.db,
         disk_full: h.disk_full,
         disk_free: h.disk_free,
+        delivering: h.delivering,
         build: crate::BUILD_ID,
         api: crate::API_VERSION,
         mirror: h.mirror.then_some(true),

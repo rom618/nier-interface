@@ -8,6 +8,9 @@ worker start never makes the interface feel stuck.
 - UC-send-2 (e2e) A failed send says "Not sent: <reason>" with Retry and Edit; Retry re-sends,
   Edit puts the text back in the box and withdraws it.
 - Scenario: messages of one thread are delivered strictly in order; "sending" shows only after 1 s.
+- UC-send-3 (e2e) A message the server accepted but has not typed into the agent yet says "queued"
+  after 1 s, while one still on its way to the server says "sending"; if Nier restarts before the
+  delivery, the message becomes "Not sent: Nier restarted before delivery" with Retry and Edit.
 - Failure: a done or paused thread refuses at once (409); a failed delivery never blocks the next.
 - UC-send-4 (unit) My own message reaches the agent exactly as I typed it; any text Nier composes
   on its own (bootstrap, handoff request, script results, Chat route, sort prompt) starts with

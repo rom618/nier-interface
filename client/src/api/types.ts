@@ -6,6 +6,7 @@ export interface HealthOut {
   db: boolean;
   disk_full: boolean;
   disk_free: number;
+  delivering: number;
   build: string;
   api: number;
 }
