@@ -255,20 +255,55 @@ async fn an_announcement_the_classifier_finds_nothing_in_leaves_the_thread_on_yo
     assert_eq!(thread["live"], "your_turn", "{thread}");
 }
 
-#[tokio::test]
-async fn an_item_made_through_the_agent_api_during_the_turn_stops_the_classifier() {
-    let env = auto_env().await;
-    let (t, worker) = busy(&env, "job").await;
-    let topic = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
-    let topic_name = nier::db::topics::get_topic(&env.state.pool, topic).await.unwrap().unwrap().name;
-    let key = nier::services::agent_keys::create(&env.state.pool, "writer", "write").await.unwrap();
+async fn worker_key_of_thread(env: &common::Env, thread: i64) -> String {
+    let id = match nier::db::workers::live_for_thread(&env.state.pool, thread).await.unwrap() {
+        Some(w) => w.id,
+        None => match nier::db::workers::insert(&env.state.pool, thread, "claude-code", &format!("hash-{thread}"), nier::db::now_ms()).await.unwrap() {
+            nier::db::workers::InsertOutcome::Inserted(id) => id,
+            nier::db::workers::InsertOutcome::LiveWorkerExists => unreachable!(),
+        },
+    };
+    nier::services::agent_keys::revoke_for_worker(&env.state.pool, id).await.unwrap();
+    nier::services::agent_keys::create_for_worker(&env.state.pool, id).await.unwrap()
+}
+
+async fn add_item_as(env: &common::Env, key: &str, topic_name: &str) {
     let auth = format!("Bearer {key}");
     let body = json!({"topic": topic_name, "kind": "later", "text": "Prévenir Mathieu", "owner": "person"});
     let (s, v) = env.call_with("POST", "/api/agent/items", Some(body), &[("authorization", auth.as_str())]).await;
     assert_eq!(s, 200, "{v}");
+}
+
+#[tokio::test]
+async fn an_item_made_by_the_threads_own_worker_during_the_turn_stops_the_classifier() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    let topic = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
+    let topic_name = nier::db::topics::get_topic(&env.state.pool, topic).await.unwrap().unwrap().name;
+    let key = worker_key_of_thread(&env, t).await;
+    add_item_as(&env, &key, &topic_name).await;
+    let made = items(&env, t).await;
+    assert_eq!(made.len(), 1, "the item carries the worker's thread");
     end_turn(&env, &worker, REPLY);
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(classifiers(&env).is_empty(), "no classifier for a turn that already made an item");
+}
+
+#[tokio::test]
+async fn an_item_made_by_another_thread_of_the_topic_during_the_turn_does_not_stop_the_classifier() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    let topic = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
+    let topic_name = nier::db::topics::get_topic(&env.state.pool, topic).await.unwrap().unwrap().name;
+    let other = nier::db::topics::insert_thread(&env.state.pool, topic, None, "other", 0, nier::db::now_ms()).await.unwrap();
+    let key = worker_key_of_thread(&env, other.id).await;
+    add_item_as(&env, &key, &topic_name).await;
+    assert_eq!(items(&env, other.id).await.len(), 1);
+    end_turn(&env, &worker, REPLY);
+    let name = classifier(&env, 1).await;
+    haiku_says(&env, &name, json!({"items": [{"kind": "question", "text": "Déployer en prod maintenant ?", "quote": "Tu veux que je déploie en prod maintenant ?", "answer": "yes_no", "choices": ["Oui", "Non"]}]}));
+    let list = wait_items(&env, t, 1).await;
+    assert_eq!(list[0]["kind"], "question");
 }
 
 #[tokio::test]

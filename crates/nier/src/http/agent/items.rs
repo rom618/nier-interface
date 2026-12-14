@@ -72,7 +72,8 @@ pub async fn list(State(state): State<AppState>, Query(q): Query<ItemsQuery>) ->
 #[utoipa::path(post, path = "/api/agent/items", tag = "agent", operation_id = "agent_items_create", request_body = CreateItemIn, responses((status = 200, body = ItemOut), (status = 400), (status = 404), (status = 409)))]
 pub async fn create(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<CreateItemIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/items", body.dry_run, async {
-        let out = agent::item_create(&state, &body.topic, &body.kind, &body.text, body.owner, &actor(&key), body.dry_run).await?;
+        let thread_id = crate::services::agent_keys::worker_thread(&state.pool, &key).await?;
+        let out = agent::item_create(&state, &body.topic, &body.kind, &body.text, body.owner, thread_id, &actor(&key), body.dry_run).await?;
         let Some(item) = &out.item else { return done(&out, String::new(), None) };
         let summary = if out.changed { format!("created {} item {}: {}", item.kind, item.id, item.short) } else { format!("item {} already open", item.id) };
         done(&out, summary, out.id)

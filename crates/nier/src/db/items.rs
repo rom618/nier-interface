@@ -271,7 +271,7 @@ pub async fn open_of_topic_for_person(pool: &Pool, topic_id: i64) -> Result<Vec<
 }
 
 pub async fn made_for_person_since(pool: &Pool, topic_id: i64, thread_id: i64, since: i64) -> Result<Vec<ItemRow>, DbError> {
-    sqlx::query_as(item_select!("WHERE topic_id = ? AND (thread_id = ? OR thread_id IS NULL) AND owner = 'person' AND COALESCE(origin, '') != 'auto' AND state IN ('open', 'selected') AND created >= ? ORDER BY id"))
+    sqlx::query_as(item_select!("WHERE topic_id = ? AND thread_id = ? AND owner = 'person' AND COALESCE(origin, '') != 'auto' AND state IN ('open', 'selected') AND created >= ? ORDER BY id"))
         .bind(topic_id)
         .bind(thread_id)
         .bind(since)

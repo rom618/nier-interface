@@ -35,6 +35,11 @@ pub async fn create(pool: &Pool, name: &str, scope: &str) -> ServiceResult<Strin
     insert(pool, name, scope).await
 }
 
+pub async fn worker_thread(pool: &Pool, key: &AgentKey) -> ServiceResult<Option<i64>> {
+    let Some(id) = key.name.strip_prefix(WORKER_PREFIX).and_then(|n| n.parse::<i64>().ok()) else { return Ok(None) };
+    Ok(crate::db::workers::get(pool, id).await?.map(|w| w.thread_id))
+}
+
 pub async fn create_for_worker(pool: &Pool, worker_id: i64) -> ServiceResult<String> {
     insert(pool, &worker_key_name(worker_id), "write").await
 }

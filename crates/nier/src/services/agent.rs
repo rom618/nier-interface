@@ -332,7 +332,7 @@ pub async fn item_list(state: &AppState, topic: Option<&str>, state_filter: Opti
         .collect())
 }
 
-pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, owner: iq::Owner, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {
+pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, owner: iq::Owner, thread_id: Option<i64>, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {
     if !AGENT_ITEM_KINDS.contains(&kind) {
         return Err(ServiceError::BadRequest("kind must be later or check".into()));
     }
@@ -341,7 +341,7 @@ pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, 
         return Err(ServiceError::BadRequest(format!("text must be 1 to {ITEM_TEXT_MAX} characters")));
     }
     let topic = resolve_topic(state, topic).await?;
-    let n = NewItem { kind: kind.into(), short: items::short_of(text), text: text.into(), topic_id: Some(topic.id), allow_other: true, choices_json: Some(r#"[{"id":"done","label":"Done"}]"#.into()), owner, ..Default::default() };
+    let n = NewItem { kind: kind.into(), short: items::short_of(text), text: text.into(), topic_id: Some(topic.id), thread_id, allow_other: true, choices_json: Some(r#"[{"id":"done","label":"Done"}]"#.into()), owner, ..Default::default() };
     if let Some(existing) = items::find_open_same(state, &n, kind).await? {
         let nothing = format!("nothing to do: item {} is already open with this text", existing.id);
         return Ok(ItemOut::already(dry_run, item_view(existing), nothing));
