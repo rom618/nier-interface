@@ -386,7 +386,7 @@ async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resu
     match notice {
         crate::services::topic_ops::Notice::None => {}
         crate::services::topic_ops::Notice::AutoOff => notice_once(state, thread.id, crate::services::topic_ops::AUTO_OFF_NOTICE).await?,
-        crate::services::topic_ops::Notice::Unchecked => notice_once(state, thread.id, &crate::services::topic_ops::unchecked_notice(crate::services::topic_ops::engine_label(&thread.engine))).await?,
+        crate::services::topic_ops::Notice::Unchecked => notice_once(state, thread.id, &crate::services::topic_ops::unchecked_text(state, &thread.engine)).await?,
     }
     let spec = WorkerSpec {
         name: name.clone(),

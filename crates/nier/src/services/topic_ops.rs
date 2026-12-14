@@ -5,7 +5,7 @@ use crate::services::{models, workers};
 use std::path::Path;
 
 pub const MODES: &[&str] = &["default", "accept edits", "plan", "auto"];
-pub const ENGINES: &[&str] = &["claude-code", "pi", "codex"];
+pub const ENGINES: &[&str] = &["claude-code", "pi", "codex", "agy"];
 pub const FILE_LIMIT: usize = 50;
 const SCAN_LIMIT: usize = 20_000;
 
@@ -27,6 +27,15 @@ pub enum Notice {
 
 pub fn unchecked_notice(label: &str) -> String {
     format!("{label} runs in Auto: nothing checks its commands, neither Nier nor the permission judge.")
+}
+
+pub fn guarded_notice(label: &str) -> String {
+    format!("{label} runs in Auto: it approves every action itself, and only the guard hook checks them.")
+}
+
+pub fn unchecked_text(state: &AppState, engine: &str) -> String {
+    let label = engine_label(engine);
+    if engine == "agy" && state.config.agy_guard.is_some() { guarded_notice(label) } else { unchecked_notice(label) }
 }
 
 pub fn worker_mode<'a>(state: &AppState, topic: &'a q::TopicRow, engine: &str) -> (&'a str, Notice) {
@@ -81,6 +90,8 @@ pub async fn archive_thread(state: &AppState, thread_id: i64, archived: bool, ac
 pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 pub const PI_EFFORTS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 pub const CODEX_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
+pub const AGY_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
+pub const AGY_DEFAULT_EFFORT: &str = "high";
 pub const MODEL_ALIASES: &[&str] = &["opus", "sonnet", "haiku", "fable"];
 
 #[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
@@ -103,6 +114,7 @@ pub fn efforts_of(engine: &str) -> &'static [&'static str] {
         "claude-code" => EFFORTS,
         "pi" => PI_EFFORTS,
         "codex" => CODEX_EFFORTS,
+        "agy" => AGY_EFFORTS,
         _ => &[],
     }
 }
@@ -112,6 +124,7 @@ pub fn effective_model(state: &AppState, thread: &q::ThreadRow) -> Option<String
         "claude-code" => Some(state.config.default_model.clone()),
         "pi" => state.config.pi_model.clone(),
         "codex" => state.config.codex_model.clone(),
+        "agy" => state.config.agy_model.clone(),
         _ => None,
     })
 }
@@ -169,6 +182,7 @@ pub fn engine_label(name: &str) -> &'static str {
         "claude-code" => "Claude Code",
         "pi" => "pi",
         "codex" => "Codex",
+        "agy" => "Antigravity",
         _ => "unknown engine",
     }
 }
@@ -238,6 +252,7 @@ pub async fn engines(state: &AppState, refresh: bool) -> Vec<EngineView> {
             "claude-code" => (Some(state.config.default_model.clone()), Some(state.config.default_effort.clone()).filter(|e| !e.is_empty())),
             "pi" => (state.config.pi_model.clone(), None),
             "codex" => (state.config.codex_model.clone(), None),
+            "agy" => (state.config.agy_model.clone(), Some(AGY_DEFAULT_EFFORT.to_string())),
             _ => (None, None),
         };
         out.push(EngineView { name: name.to_string(), label: engine_label(name).into(), capabilities: state.engine.capabilities(name).iter().map(|c| c.to_string()).collect(), models, efforts, default_model, default_effort, models_error });

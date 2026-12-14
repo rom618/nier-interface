@@ -25,6 +25,10 @@ pub fn claude_models() -> Vec<ModelChoice> {
     CLAUDE_MAIN.iter().map(|m| choice("main", m)).chain(CLAUDE_OLDER.iter().map(|m| choice("older", m))).collect()
 }
 
+pub fn agy_models() -> Vec<ModelChoice> {
+    vec![ModelChoice { id: "gemini-4-hydrogen".into(), label: "Gemini 4 Hydrogen".into(), group: "main".into(), provider: None }]
+}
+
 pub fn parse(engine: &str, out: &str) -> Result<Vec<ModelChoice>, String> {
     let value: Value = serde_json::from_str(out).map_err(|e| format!("the models list is not JSON: {e}"))?;
     let tool = value.as_array().and_then(|tools| tools.iter().find(|t| t["tool"] == engine)).ok_or_else(|| format!("the models list has no tool {engine}"))?;
@@ -59,6 +63,9 @@ async fn run(command: &[String], engine: &str) -> Result<Vec<ModelChoice>, Strin
 pub async fn list(state: &AppState, engine: &str, refresh: bool) -> Result<Vec<ModelChoice>, String> {
     if engine == "claude-code" {
         return Ok(claude_models());
+    }
+    if engine == "agy" {
+        return Ok(agy_models());
     }
     let mut cache = state.models.lock().await;
     if refresh {
@@ -95,6 +102,12 @@ mod tests {
     fn a_list_without_the_tool_or_not_json_is_an_error() {
         assert!(parse("codex", PI).unwrap_err().contains("no tool codex"));
         assert!(parse("pi", "oops").unwrap_err().contains("not JSON"));
+    }
+
+    #[test]
+    fn agy_has_the_one_model_and_no_command_call() {
+        let list = agy_models();
+        assert_eq!(list.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["gemini-4-hydrogen"]);
     }
 
     #[test]

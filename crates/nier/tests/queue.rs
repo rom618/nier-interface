@@ -56,6 +56,36 @@ async fn a_message_during_a_turn_is_held_not_pasted() {
 }
 
 #[tokio::test]
+async fn an_engine_without_steer_holds_without_being_listed() {
+    let env = common::env().await;
+    let thread = env.new_thread("job").await;
+    env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "agy"}))).await;
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 3).await;
+    env.settle(thread).await;
+    let name = env.engine.names()[0].clone();
+    assert_eq!(name, "nier-agy-1");
+    env.engine.push(&name, EngineEventKind::ToolCall { id: "t1".into(), name: "Bash".into(), input: json!({"command": "sleep 5"}) });
+    env.wait_events(thread, 4).await;
+    let out = say(&env, thread, "second thing", None).await;
+    assert!(out["held_id"].as_i64().is_some(), "{out}");
+    let (_, snap) = env.call("GET", "/api/workers", None).await;
+    assert_eq!(snap[thread.to_string()]["hold"], true);
+    let pasted = env.engine.sent(&name).len();
+    end_turn(&env, &name);
+    let sent = env.wait_sent(&name, pasted + 1).await;
+    assert_eq!(sent[pasted], "second thing");
+}
+
+#[tokio::test]
+async fn an_engine_with_steer_is_not_held_unless_listed() {
+    let env = common::env().await;
+    let (thread, _) = busy_thread(&env).await;
+    let out = say(&env, thread, "second thing", None).await;
+    assert!(out["event_id"].as_i64().is_some(), "{out}");
+}
+
+#[tokio::test]
 async fn turn_end_sends_held_messages_as_one() {
     let env = holding_env().await;
     let (thread, name) = busy_thread(&env).await;

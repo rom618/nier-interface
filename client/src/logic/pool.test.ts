@@ -34,6 +34,9 @@ describe("pool usage", () => {
     expect(familyFor(list, "claude-code", "ccflare-codex")?.name).toBe("claude");
     expect(familyFor(list, null)?.name).toBe("claude");
     expect(familyFor([], "codex")).toBeUndefined();
+    const withGemini = [family(), family({ name: "antigravity" })];
+    expect(familyFor(withGemini, "agy")?.name).toBe("antigravity");
+    expect(familyFor(list, "agy")?.name).toBe("claude");
   });
 
   it("says the week in percent of an account and sums the last 7 days apart", () => {

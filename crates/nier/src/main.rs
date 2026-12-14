@@ -1,5 +1,6 @@
 use nier::engine::claude_code::tmux::RealTmux;
 use nier::engine::multi::MultiEngine;
+use nier::engine::agy::{AgyConfig, AgyEngine};
 use nier::engine::codex::{CodexConfig, CodexEngine};
 use nier::engine::pi::{PiConfig, PiEngine};
 use nier::engine::claude_code::{AdapterConfig, ClaudeCodeEngine};
@@ -95,10 +96,20 @@ async fn build_state() -> anyhow::Result<AppState> {
     );
     pi_cfg.extra_env = laposte_env.clone();
     let pi = Arc::new(PiEngine::new(Arc::new(RealTmux), pi_cfg));
-    let mut codex_cfg = CodexConfig::new(config.codex_bin.clone(), config.workers_dir.clone(), worker_exe, config.socket_path.clone());
-    codex_cfg.extra_env = laposte_env;
+    let mut codex_cfg = CodexConfig::new(config.codex_bin.clone(), config.workers_dir.clone(), worker_exe.clone(), config.socket_path.clone());
+    codex_cfg.extra_env = laposte_env.clone();
     let codex = Arc::new(CodexEngine::new(Arc::new(RealTmux), codex_cfg));
-    let engine = Arc::new(MultiEngine::new(claude, pi, codex));
+    let mut agy_cfg = AgyConfig::new(config.agy_bin.clone(), config.workers_dir.clone(), worker_exe, config.socket_path.clone());
+    agy_cfg.extra_env = laposte_env;
+    agy_cfg.hooks_file = config.agy_hooks.clone();
+    agy_cfg.guard = config.agy_guard.clone();
+    agy_cfg.context_command = config.agy_context_command.clone();
+    agy_cfg.append_prompt_file = config.worker_append_prompt_file.clone();
+    if let nier::config::UsageConfig::Aether { url, key_path } = &config.usage {
+        agy_cfg.aether = Some((url.clone(), key_path.clone()));
+    }
+    let agy = Arc::new(AgyEngine::new(Arc::new(RealTmux), agy_cfg));
+    let engine = Arc::new(MultiEngine::new(claude, pi, codex, agy));
     let mut state = AppState::new(pool, config.clone(), engine, nier::services::bugs::load_sink(&config.dsn_path));
     state.client_token = Arc::new(nier::services::auth::ensure_client_token(&config.client_token_path)?);
     Ok(state)

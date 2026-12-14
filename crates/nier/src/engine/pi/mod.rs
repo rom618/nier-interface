@@ -11,7 +11,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use transcript::{PiParser, session_dir, session_file};
 
-pub const CAPABILITIES: &[&str] = &["session_id", "models", "effort"];
+pub const CAPABILITIES: &[&str] = &["session_id", "models", "effort", "steer"];
 
 #[derive(Clone, Debug)]
 pub struct PiConfig {

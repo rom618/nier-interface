@@ -212,18 +212,43 @@ async fn codex_compact_is_sent_as_a_command() {
 }
 
 #[tokio::test]
+async fn an_agy_conversation_runs_in_auto_with_the_unchecked_notice_or_the_guard_one() {
+    let env = common::env().await;
+    let thread = env.new_thread("job").await;
+    set_thread_engine(&env, thread, "agy").await;
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 3).await;
+    env.idle(thread).await;
+    assert_eq!(env.engine.names(), vec!["nier-agy-1".to_string()]);
+    assert_eq!(env.engine.spec("nier-agy-1").unwrap().perm_mode, "auto");
+    assert_eq!(notices(env.events(thread).await, &nier::services::topic_ops::unchecked_notice("Antigravity")), 1);
+
+    let env = common::env_with(|c| c.agy_guard = Some("/g/agy-guard.sh".into())).await;
+    let thread = env.new_thread("job").await;
+    set_thread_engine(&env, thread, "agy").await;
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 3).await;
+    env.idle(thread).await;
+    assert_eq!(notices(env.events(thread).await, &nier::services::topic_ops::guarded_notice("Antigravity")), 1);
+}
+
+#[tokio::test]
 async fn engines_list_their_capabilities() {
     let env = common::env().await;
     let (s, v) = env.call("GET", "/api/engines", None).await;
     assert_eq!(s, 200);
     let names: Vec<&str> = v.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["claude-code", "pi", "codex"]);
+    assert_eq!(names, ["claude-code", "pi", "codex", "agy"]);
     let caps = |i: usize| v[i]["capabilities"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect::<Vec<_>>();
     for cap in ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"] {
         assert!(caps(0).contains(&cap.to_string()), "{cap}");
     }
-    assert_eq!(caps(1), ["session_id", "models", "effort"]);
-    assert_eq!(caps(2), ["session_id", "resume", "compact", "models", "effort"]);
+    assert_eq!(caps(1), ["session_id", "models", "effort", "steer"]);
+    assert_eq!(caps(2), ["session_id", "resume", "compact", "models", "effort", "steer"]);
+    assert_eq!(caps(3), ["session_id", "resume", "compact", "models", "effort"]);
+    assert_eq!((v[3]["label"].as_str(), v[3]["default_model"].as_str(), v[3]["default_effort"].as_str()), (Some("Antigravity"), Some("gemini-4-hydrogen"), Some("high")));
+    assert_eq!(v[3]["efforts"], json!(["low", "medium", "high", "xhigh"]));
+    assert_eq!(v[3]["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(), ["gemini-4-hydrogen"]);
 }
 
 fn fake_models(dir: &std::path::Path, body: &str) -> Vec<String> {
