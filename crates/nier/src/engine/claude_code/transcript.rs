@@ -1,4 +1,4 @@
-use crate::engine::{EngineEvent, EngineEventKind};
+use crate::engine::{ContextRead, EngineEvent, EngineEventKind};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
@@ -30,6 +30,37 @@ pub fn is_noise(kind: &str) -> bool {
 
 pub fn project_dir_name(cwd: &Path) -> String {
     cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect()
+}
+
+pub fn last_main_context(path: &Path) -> Option<ContextRead> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut window: u64 = 1 << 20;
+    loop {
+        let start = len.saturating_sub(window);
+        file.seek(SeekFrom::Start(start)).ok()?;
+        let mut buf = Vec::new();
+        file.by_ref().take(len - start).read_to_end(&mut buf).ok()?;
+        let text = String::from_utf8_lossy(&buf);
+        let mut lines = text.lines();
+        if start > 0 {
+            lines.next();
+        }
+        let found = lines.rev().find_map(|line| {
+            let v: Value = serde_json::from_str(line).ok()?;
+            if v["type"] != "assistant" || v["isSidechain"] == true {
+                return None;
+            }
+            let model = v["message"]["model"].as_str().filter(|m| !m.starts_with('<'))?;
+            let usage = v["message"].get("usage")?;
+            let n = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
+            Some(ContextRead { model: model.to_string(), tokens: n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens") })
+        });
+        if found.is_some() || start == 0 {
+            return found;
+        }
+        window *= 4;
+    }
 }
 
 pub fn project_dir(projects_dir: &Path, cwd: &Path) -> PathBuf {
@@ -484,6 +515,27 @@ mod tests {
         assert_eq!(e[0].kind, EngineEventKind::ToolResult { tool_use_id: "t1".into(), content: "ok output".into(), is_error: false });
         assert_eq!(e[1].kind, EngineEventKind::ToolResult { tool_use_id: "t2".into(), content: "bad".into(), is_error: true });
         assert_ne!(e[0].uuid, e[1].uuid);
+    }
+
+    #[test]
+    fn the_context_is_the_last_main_turn_whatever_sub_agents_wrote_after_it() {
+        let line = |side: bool, model: &str, read: i64| {
+            let usage = json!({"input_tokens": 2, "cache_creation_input_tokens": 100, "cache_read_input_tokens": read, "output_tokens": 5});
+            json!({"type": "assistant", "isSidechain": side, "message": {"id": "m", "model": model, "content": [], "usage": usage}}).to_string()
+        };
+        let dir = std::env::temp_dir().join(format!("nier-ctx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let body = [
+            line(false, "claude-opus-5-5", 900_000),
+            line(false, "claude-opus-5-5", 408_000),
+            line(true, "claude-haiku-4-5", 184_000),
+            line(false, "<synthetic>", 0),
+            line(true, "claude-opus-5-5", 5),
+        ];
+        std::fs::write(&path, body.join("\n") + "\n").unwrap();
+        assert_eq!(last_main_context(&path), Some(ContextRead { model: "claude-opus-5-5".into(), tokens: 408_102 }));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

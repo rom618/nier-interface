@@ -251,6 +251,29 @@ async fn startup_rebuild_reattaches_live_worker_and_marks_gone_ones_dead() {
 }
 
 #[tokio::test]
+async fn the_gauge_reads_the_main_sessions_last_turn_and_survives_a_restart() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_context("nier-1", "claude-opus-5-5", 420_997);
+    let sub = EngineEventKind::Usage { model: "claude-haiku-4-5".into(), input: 2, cache_write: 0, cache_read: 184_000, output: 5, message_id: "s".into() };
+    env.engine.push("nier-1", sub);
+    for _ in 0..200 {
+        if env.state.workers.get(t).unwrap().status.lock().unwrap().context_tokens == 184_002 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let live = nier::services::live::meta_of(&env.state, &env.state.workers.get(t).unwrap()).await;
+    assert_eq!((live.ctx_used, live.ctx_size, live.ctx_pct), (420_997, 1_000_000, 42.0));
+    let fresh = nier::AppState::new(env.state.pool.clone(), env.state.config.clone(), env.engine.clone(), env.sink.clone());
+    workers::rebuild(&fresh).await.unwrap();
+    let again = nier::services::live::meta_of(&fresh, &fresh.workers.get(t).unwrap()).await;
+    assert_eq!((again.ctx_used, again.ctx_size, again.ctx_pct), (420_997, 1_000_000, 42.0));
+}
+
+#[tokio::test]
 async fn rebuild_reports_died_only_when_mid_turn() {
     let env = common::env().await;
     let t = env.new_thread("job").await;

@@ -87,6 +87,10 @@ impl Engine for MultiEngine {
         self.route(&handle.name).session_id(handle).await
     }
 
+    async fn context(&self, handle: &WorkerHandle, cwd: &Path) -> Option<ContextRead> {
+        self.route(&handle.name).context(handle, cwd).await
+    }
+
     async fn live_names(&self) -> Vec<String> {
         let mut names = self.claude.live_names().await;
         for n in self.pi.live_names().await.into_iter().chain(self.codex.live_names().await).chain(self.agy.live_names().await) {

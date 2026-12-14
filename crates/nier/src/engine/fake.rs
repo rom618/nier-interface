@@ -22,11 +22,16 @@ pub struct FakeEngine {
     start_delay_ms: AtomicU64,
     hold_start: std::sync::atomic::AtomicBool,
     hold_turn_end: std::sync::atomic::AtomicBool,
+    contexts: Mutex<HashMap<String, ContextRead>>,
 }
 
 impl FakeEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn set_context(&self, name: &str, model: &str, tokens: i64) {
+        self.contexts.lock().unwrap().insert(name.to_string(), ContextRead { model: model.to_string(), tokens });
     }
 
     pub fn set_silent(&self, silent: bool) {
@@ -199,6 +204,10 @@ impl Engine for FakeEngine {
             Some(r) => r.session.clone(),
             None => format!("session-{}", handle.name),
         })
+    }
+
+    async fn context(&self, handle: &WorkerHandle, _cwd: &Path) -> Option<ContextRead> {
+        self.contexts.lock().unwrap().get(&handle.name).cloned()
     }
 
     async fn live_names(&self) -> Vec<String> {

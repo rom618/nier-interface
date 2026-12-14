@@ -86,6 +86,10 @@ async fn history_event(State(state): State<AppState>, headers: HeaderMap, Query(
 
 async fn status(State(state): State<AppState>, headers: HeaderMap, Json(meta): Json<crate::services::live::WorkerMeta>) -> ServiceResult<Json<Value>> {
     let worker = worker_of(&state, &headers).await?;
+    let meta = match state.workers.get(worker.thread_id).filter(|r| r.worker_id == worker.id) {
+        Some(running) => crate::services::live::with_main_context(&state, &running, meta).await,
+        None => meta,
+    };
     workers::set_meta(&state, worker.thread_id, worker.id, meta);
     Ok(Json(json!({"ok": true})))
 }

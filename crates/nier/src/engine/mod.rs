@@ -146,6 +146,12 @@ pub fn handoff_prompt(path: &Path) -> String {
     )
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextRead {
+    pub model: String,
+    pub tokens: i64,
+}
+
 #[async_trait]
 pub trait Engine: Send + Sync {
     fn capabilities(&self, engine: &str) -> &'static [&'static str] {
@@ -166,6 +172,9 @@ pub trait Engine: Send + Sync {
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()>;
     async fn alive(&self, handle: &WorkerHandle) -> bool;
     async fn session_id(&self, handle: &WorkerHandle) -> Option<String>;
+    async fn context(&self, _handle: &WorkerHandle, _cwd: &Path) -> Option<ContextRead> {
+        None
+    }
     async fn live_names(&self) -> Vec<String>;
     async fn kill(&self, name: &str) -> EngineResult<()>;
 }

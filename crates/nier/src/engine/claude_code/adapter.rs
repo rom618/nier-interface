@@ -1,7 +1,7 @@
 use super::tmux::{self, TmuxRunner};
 use super::transcript::{Tailer, project_dir};
 use crate::config::PermissionJudge;
-use crate::engine::{Engine, EngineError, EngineEvent, EngineEventKind, EngineResult, Key, WorkerHandle, WorkerSpec, handoff_prompt};
+use crate::engine::{ContextRead, Engine, EngineError, EngineEvent, EngineEventKind, EngineResult, Key, WorkerHandle, WorkerSpec, handoff_prompt};
 use async_trait::async_trait;
 use serde_json::json;
 use std::collections::HashMap;
@@ -525,6 +525,12 @@ impl Engine for ClaudeCodeEngine {
 
     async fn session_id(&self, handle: &WorkerHandle) -> Option<String> {
         self.rt(handle).ok()?.session_id.lock().unwrap().clone()
+    }
+
+    async fn context(&self, handle: &WorkerHandle, cwd: &Path) -> Option<ContextRead> {
+        let session = self.rt(handle).ok()?.session_id.lock().unwrap().clone()?;
+        let path = project_dir(&self.cfg.projects_dir, cwd).join(format!("{session}.jsonl"));
+        tokio::task::spawn_blocking(move || super::transcript::last_main_context(&path)).await.ok()?
     }
 
     async fn live_names(&self) -> Vec<String> {

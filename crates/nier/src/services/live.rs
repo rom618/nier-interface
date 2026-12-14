@@ -70,14 +70,35 @@ pub struct WorkerSnapshot {
     pub hold: bool,
 }
 
+async fn main_context(state: &AppState, running: &crate::services::workers::Running) -> Option<crate::engine::ContextRead> {
+    let thread = crate::db::topics::get_thread(&state.pool, running.thread_id).await.ok()??;
+    let topic = crate::db::topics::get_topic(&state.pool, thread.topic_id).await.ok()??;
+    state.engine.context(&running.handle, std::path::Path::new(&topic.folder)).await
+}
+
+pub async fn with_main_context(state: &AppState, running: &crate::services::workers::Running, mut meta: WorkerMeta) -> WorkerMeta {
+    if let Some(read) = main_context(state, running).await
+        && meta.ctx_size > 0
+    {
+        meta.ctx_used = read.tokens;
+        meta.ctx_pct = (read.tokens as f64 * 100.0 / meta.ctx_size as f64).round();
+    }
+    meta
+}
+
 pub async fn meta_of(state: &AppState, running: &crate::services::workers::Running) -> WorkerMeta {
     let (known, last_model, ctx, ctx_window) = {
         let s = running.status.lock().unwrap();
         (s.meta.clone(), s.last_model.clone(), s.context_tokens, s.ctx_window)
     };
     if let Some(m) = known {
-        return m;
+        return with_main_context(state, running, m).await;
     }
+    let read = main_context(state, running).await;
+    let (last_model, ctx) = match read {
+        Some(r) => (Some(r.model), r.tokens),
+        None => (last_model, ctx),
+    };
     let (mut model, mut effort) = (state.config.default_model.clone(), state.config.default_effort.clone());
     if let Ok(Some(thread)) = crate::db::topics::get_thread(&state.pool, running.thread_id).await {
         model = crate::services::topic_ops::effective_model(state, &thread).unwrap_or_default();
