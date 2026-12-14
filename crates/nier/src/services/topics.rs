@@ -166,6 +166,13 @@ pub fn valid_doc_page(page: &str, repos: &[std::path::PathBuf]) -> bool {
 
 pub async fn set_info(state: &AppState, topic_id: i64, patch: InfoPatch) -> ServiceResult<TopicView> {
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let (goal, notes, doc_page) = checked_info(state, &topic, patch)?;
+    q::set_info(&state.pool, topic_id, goal.as_deref(), notes.as_deref(), doc_page.as_deref(), now_ms()).await?;
+    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    view(state, topic).await
+}
+
+pub fn checked_info(state: &AppState, topic: &q::TopicRow, patch: InfoPatch) -> ServiceResult<(Option<String>, Option<String>, Option<String>)> {
     let pick = |new: Option<String>, old: Option<String>| match new {
         Some(v) if v.trim().is_empty() => None,
         Some(v) => Some(v.trim().to_string()),
@@ -180,12 +187,10 @@ pub async fn set_info(state: &AppState, topic_id: i64, patch: InfoPatch) -> Serv
     if notes.as_ref().is_some_and(|n| n.len() > NOTES_MAX_BYTES) {
         return Err(ServiceError::BadRequest("notes are over 20 KB".into()));
     }
-    if doc_page.as_ref().is_some_and(|d| doc_page_changed(d, &topic) && !valid_doc_page(d, &state.config.docs_repos)) {
+    if doc_page.as_ref().is_some_and(|d| doc_page_changed(d, topic) && !valid_doc_page(d, &state.config.docs_repos)) {
         return Err(ServiceError::BadRequest("doc_page must be <repo>/topics/...md of a docs repo".into()));
     }
-    q::set_info(&state.pool, topic_id, goal.as_deref(), notes.as_deref(), doc_page.as_deref(), now_ms()).await?;
-    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
-    view(state, topic).await
+    Ok((goal, notes, doc_page))
 }
 
 fn doc_page_changed(page: &str, topic: &q::TopicRow) -> bool {

@@ -191,9 +191,24 @@ pub async fn topic_get(state: &AppState, reference: &str) -> ServiceResult<Agent
     Ok(agent_topic(topics::view(state, t).await?, true))
 }
 
-pub async fn topic_info(state: &AppState, reference: &str, patch: InfoPatch) -> ServiceResult<TopicOut> {
+pub async fn topic_info(state: &AppState, reference: &str, patch: InfoPatch, dry_run: bool) -> ServiceResult<TopicOut> {
     let t = resolve_topic(state, reference).await?;
     let before = (t.goal.clone(), t.notes.clone(), t.doc_page.clone());
+    if dry_run {
+        let after = topics::checked_info(state, &t, patch)?;
+        let topic = agent_topic(topics::view(state, t.clone()).await?, true);
+        let (plan, hint) = if after == before {
+            (Vec::new(), format!("nothing to do: info of {} is already as asked", t.name))
+        } else {
+            let fields: Vec<&str> = [("goal", before.0 != after.0), ("notes", before.1 != after.1), ("doc_page", before.2 != after.2)]
+                .iter()
+                .filter(|f| f.1)
+                .map(|f| f.0)
+                .collect();
+            (vec![format!("set {} of {}", fields.join(", "), t.name)], "nothing changed yet; send dry_run false to apply".to_string())
+        };
+        return Ok(TopicOut { dry_run: true, changed: false, topic: Some(topic), plan, hint: Some(hint) });
+    }
     let v = topics::set_info(state, t.id, patch).await?;
     let changed = before != (v.topic.goal.clone(), v.topic.notes.clone(), v.topic.doc_page.clone());
     Ok(TopicOut::applied(changed, agent_topic(v, true)))

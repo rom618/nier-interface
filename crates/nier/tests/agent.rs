@@ -791,6 +791,29 @@ async fn topic_create_and_refuse_dry_runs_answer_like_the_real_call() {
 }
 
 #[tokio::test]
+async fn topic_info_dry_run_runs_the_real_checks() {
+    let env = common::env().await;
+    let (w, r) = keys(&env).await;
+    topic(&env, "alpha", "task").await;
+    let path = "/api/agent/topics/alpha/info";
+    for body in [json!({"goal": "a\nb"}), json!({"doc_page": "nowhere/x.md"}), json!({"notes": "x".repeat(21000)})] {
+        let mut dry = body.clone();
+        dry["dry_run"] = json!(true);
+        assert_eq!(call(&env, &w, "POST", path, Some(dry)).await.0, 400);
+        assert_eq!(call(&env, &w, "POST", path, Some(body)).await.0, 400);
+    }
+    assert_eq!(call(&env, &w, "POST", "/api/agent/topics/nope/info", Some(json!({"goal": "g", "dry_run": true}))).await.0, 404);
+    let (s, v) = call(&env, &w, "POST", path, Some(json!({"goal": "g", "dry_run": true}))).await;
+    assert_eq!((s, v["changed"].as_bool(), v["plan"].as_array().map(Vec::len)), (200, Some(false), Some(1)), "{v}");
+    let (_, v) = call(&env, &r, "GET", "/api/agent/topics/alpha", None).await;
+    assert!(v["goal"].is_null() || v["goal"] == "");
+    assert_eq!(call(&env, &w, "POST", path, Some(json!({"goal": "g", "dry_run": false}))).await.0, 200);
+    let (_, v) = call(&env, &w, "POST", path, Some(json!({"goal": "g", "dry_run": true}))).await;
+    assert!(v.get("plan").is_none_or(|p| p.as_array().unwrap().is_empty()), "{v}");
+    assert!(v["hint"].as_str().unwrap().contains("nothing to do"));
+}
+
+#[tokio::test]
 async fn each_worker_gets_its_own_write_key_whose_writes_are_logged_and_which_dies_with_it() {
     let env = common::env().await;
     let t = env.new_thread("alpha").await;
