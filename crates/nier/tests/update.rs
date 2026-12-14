@@ -183,7 +183,7 @@ async fn uc_update_3_health_that_never_reaches_the_new_build_rolls_back() {
 }
 
 #[tokio::test]
-async fn uc_update_7_the_systemd_reload_comes_before_each_restart() {
+async fn uc_update_8_the_systemd_reload_comes_before_each_restart() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
     old_release(&s.dir, "old1", 1000);
     std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();

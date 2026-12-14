@@ -49,7 +49,7 @@ mkdir -p "$d/sysd"
 for last; do :; done
 case "$2" in enable|daemon-reload|restart) echo "systemctl $2 $(readlink /proc/self/fd/0)" >> "$d/stdin.log" ;; esac
 case "$2" in
-  is-enabled) if [ -e "$d/sysd/enabled-$last" ]; then echo enabled; exit 0; fi; echo disabled; exit 1 ;;
+  is-enabled) if [ -e "$d/sysd/masked-$last" ]; then echo masked; exit 1; fi; if [ -e "$d/sysd/enabled-$last" ]; then echo enabled; exit 0; fi; echo disabled; exit 1 ;;
   is-active) [ -e "$d/sysd/active-$last" ]; exit $? ;;
   enable)
     touch "$d/sysd/enabled-$last" "$d/sysd/active-$last"
@@ -435,10 +435,10 @@ fn uc_install_5_nier_env_gains_the_update_url_keeps_the_rest_never_re_adds_fixed
     assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
     assert_eq!(
         std::fs::read_to_string(&envfile).unwrap(),
-        format!("RUST_LOG=debug\n# kept\nNIER_CCFLARE_URL=https://new.test\nNIER_USAGE=ccflare\nNIER_UPDATE_URL={URL_LATEST}\n")
+        format!("RUST_LOG=debug\n# kept\nNIER_CCFLARE_URL=https://old.test\nNIER_USAGE=ccflare\nNIER_UPDATE_URL={URL_LATEST}\n")
     );
     assert_eq!(std::fs::metadata(&envfile).unwrap().permissions().mode() & 0o777, 0o600);
-    assert!(o.out.contains("note: changed NIER_CCFLARE_URL") && o.out.contains("nier.env: add NIER_UPDATE_URL") && !o.out.contains("NIER_LAPOSTE"), "{}", o.out);
+    assert!(o.out.contains("note: NIER_CCFLARE_URL in the environment differs from ~/.config/nier/nier.env: kept the file's value") && o.out.contains("nier.env: add NIER_UPDATE_URL") && !o.out.contains("NIER_LAPOSTE"), "{}", o.out);
     assert!(!o.out.contains("https://new.test") && !o.out.contains("https://old.test"), "values must not be printed: {}", o.out);
     let backup = fingerprint(&env.path(".local/state/nier/install-backup")).into_keys().find(|k| k.ends_with(".config/nier/nier.env")).expect("no backup of nier.env");
     assert_eq!(std::fs::read_to_string(env.path(&format!(".local/state/nier/install-backup/{backup}"))).unwrap(), original);
@@ -447,6 +447,62 @@ fn uc_install_5_nier_env_gains_the_update_url_keeps_the_rest_never_re_adds_fixed
     let again = env.run(&["--yes"], &[("DISPLAY", ":0")]);
     assert_eq!(again.code, Some(0), "{}{}", again.out, again.err);
     assert_eq!(std::fs::read_to_string(&envfile).unwrap(), kept);
+}
+
+#[test]
+fn uc_install_14_a_variable_fills_a_missing_key_and_never_replaces_a_value_nier_env_has() {
+    let Some(env) = Env::new("c5c5c5c5c5c5") else { return };
+    let tar = env.tarball("c5c5c5c5c5c5");
+    let tar = tar.to_str().unwrap();
+    assert_eq!(env.run(&work_args(tar), &WORK_ENV).code, Some(0));
+    let envfile = env.path(".config/nier/nier.env");
+    let kept = std::fs::read_to_string(&envfile).unwrap();
+
+    let o = env.run(&["--yes"], &[("NIER_UPDATE_URL", "https://other.test/x"), ("NIER_CCFLARE_URL", "https://ccflare.test"), ("DISPLAY", ":0")]);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert_eq!(std::fs::read_to_string(&envfile).unwrap(), kept);
+    assert!(o.out.contains("note: NIER_UPDATE_URL in the environment differs") && !o.out.contains("NIER_CCFLARE_URL in the environment"), "{}", o.out);
+
+    let o = env.run(&["--yes", "--channel", "stable"], &WORK_ENV);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert!(std::fs::read_to_string(&envfile).unwrap().contains("NIER_UPDATE_URL=https://github.com/rom618/nier-interface/releases/latest/download\n"));
+}
+
+#[test]
+fn uc_install_15_a_unit_the_user_disabled_or_masked_is_not_enabled_again() {
+    let Some(env) = Env::new("c6c6c6c6c6c6") else { return };
+    let tar = env.tarball("c6c6c6c6c6c6");
+    let tar = tar.to_str().unwrap();
+    assert_eq!(env.run(&work_args(tar), &WORK_ENV).code, Some(0));
+    let sysd = env.root.path().join("sysd");
+    let units = env.path(".config/systemd/user");
+    std::fs::remove_file(sysd.join("enabled-nier-health.timer")).unwrap();
+    std::fs::remove_file(units.join("nier-tmux.service")).unwrap();
+    std::os::unix::fs::symlink("/dev/null", units.join("nier-tmux.service")).unwrap();
+    std::fs::write(sysd.join("masked-nier.service"), "").unwrap();
+    let applied = env.mutating_systemctl().len();
+
+    let o = env.run(&["--yes"], &WORK_ENV);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert_eq!(env.mutating_systemctl().split_off(applied), Vec::<String>::new());
+    assert_eq!(link_target(&units.join("nier-tmux.service")), "/dev/null");
+    assert!(o.out.contains("note: nier-health.timer is not enabled: left as is") && o.out.contains("note: nier-tmux.service is masked: left as is") && o.out.contains("note: nier.service is masked: left as is"), "{}", o.out);
+}
+
+#[test]
+fn uc_install_16_a_service_that_was_stopped_is_not_started_and_the_health_check_is_skipped() {
+    let Some(env) = Env::new("c7c7c7c7c7c7") else { return };
+    let tar = env.tarball("c7c7c7c7c7c7");
+    let tar = tar.to_str().unwrap();
+    assert_eq!(env.run(&work_args(tar), &WORK_ENV).code, Some(0));
+    std::fs::remove_file(env.root.path().join("sysd/active-nier.service")).unwrap();
+    env.fake("curl", "exit 7");
+    let applied = env.mutating_systemctl().len();
+
+    let o = env.run(&["--yes"], &WORK_ENV);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert!(o.out.contains("note: nier.service was not running before this run and was not started: health check skipped"), "{}", o.out);
+    assert_eq!(env.mutating_systemctl().split_off(applied), Vec::<String>::new());
 }
 
 #[test]

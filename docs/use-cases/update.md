@@ -26,6 +26,8 @@ a machine that builds from source never sets it and sees no update row.
 - UC-update-7 Drain: before restarting (and before a rollback restart), the update polls `/api/health`
   until `delivering` is 0 so no message is lost in flight; it waits at most 120 s, then restarts anyway
   (a message still queued then becomes "Not sent" at startup).
+- UC-update-8 Reload: `nier update apply` runs `systemctl --user daemon-reload` before each restart
+  (and before a rollback restart), so changed unit files are picked up.
 - UC-update-4 Same build: `latest.json` names the running build; nothing is downloaded or changed.
 - UC-update-5 Not enabled: `NIER_UPDATE_URL` is unset; `GET /api/update` says `enabled: false`,
   `POST /api/update` answers 404, Settings shows no update row.

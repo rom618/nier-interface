@@ -452,15 +452,18 @@ main() {
 
     URL_NOW=$(envval NIER_UPDATE_URL)
     URL_TARGET=""
-    if [ -n "${NIER_UPDATE_URL:-}" ]; then
-        URL_TARGET=${NIER_UPDATE_URL%/}
-        CHANNEL_FROM="from the NIER_UPDATE_URL variable"
-    elif [ -n "$CHANNEL" ]; then
+    if [ -n "$CHANNEL" ]; then
         URL_TARGET=$(channel_url "$CHANNEL")
         CHANNEL_FROM="from --channel"
     elif [ -n "$URL_NOW" ]; then
         URL_TARGET=$URL_NOW
         CHANNEL_FROM="from NIER_UPDATE_URL"
+        if [ -n "${NIER_UPDATE_URL:-}" ] && [ "${NIER_UPDATE_URL%/}" != "$URL_NOW" ]; then
+            note "NIER_UPDATE_URL in the environment differs from $(short "$ENV_FILE"): kept the file's value (--channel changes it)"
+        fi
+    elif [ -n "${NIER_UPDATE_URL:-}" ]; then
+        URL_TARGET=${NIER_UPDATE_URL%/}
+        CHANNEL_FROM="from the NIER_UPDATE_URL variable"
     elif [ "$INTERACTIVE" = 1 ]; then
         say "Updates:"
         say "  1) every push to main (latest)"
@@ -526,6 +529,10 @@ main() {
         if [ -n "$label" ]; then
             if [ -n "$given" ]; then
                 new=$(expand_home "$given")
+                if has_key "$key"; then
+                    [ "$(envval "$key")" = "$new" ] || note "$key in the environment differs from $(short "$ENV_FILE"): kept the file's value"
+                    continue
+                fi
             elif has_key "$key"; then
                 continue
             elif [ "$key" = NIER_MIRROR_HOST_LABEL ]; then
@@ -675,10 +682,17 @@ main() {
     fi
 
     UNITS_CHANGED=0
+    declare -A FRESH=() MASKED=()
     for u in "${UNITS_NOW[@]}"; do
         dest=$UNIT_DIR/$u
         want=$DIR/current/deploy/$u
         suffix=""
+        if [ "$(readlink "$dest" 2>/dev/null || true)" = /dev/null ]; then
+            MASKED[$u]=1
+            note "$u is masked: left as is"
+            continue
+        fi
+        if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then FRESH[$u]=1; fi
         if [ -L "$dest" ]; then
             [ "$(readlink "$dest")" = "$want" ] && continue
             old=$(readlink "$dest")
@@ -701,11 +715,21 @@ main() {
     if [ "$UNITS_CHANGED" = 1 ]; then act "run systemctl --user daemon-reload" systemctl --user daemon-reload; fi
     STARTED=0
     for u in "${ENABLE_NOW[@]}"; do
+        [ -z "${MASKED[$u]+x}" ] || continue
         state=$(systemctl --user is-enabled "$u" 2>/dev/null || true)
-        if [ "$state" != enabled ]; then
-            act "run systemctl --user enable --now $u" systemctl --user enable --now "$u"
-            [ "$u" = nier.service ] && STARTED=1
-        fi
+        case $state in
+            enabled|enabled-runtime) ;;
+            masked*) note "$u is masked: left as is"; continue ;;
+            *)
+                if [ -n "${FRESH[$u]+x}" ]; then
+                    act "run systemctl --user enable --now $u" systemctl --user enable --now "$u"
+                    [ "$u" = nier.service ] && STARTED=1
+                else
+                    note "$u is not enabled: left as is (systemctl --user enable --now $u)"
+                    continue
+                fi
+                ;;
+        esac
         repoint_wants "$u"
     done
     if [ "$RESTART" = 1 ] && [ "$WAS_ACTIVE" = 1 ] && [ "$STARTED" = 0 ]; then
@@ -780,10 +804,14 @@ main() {
 
     HEALTH_ADDR=$(envval NIER_HTTP)
     HEALTH_ADDR=${HEALTH_ADDR:-127.0.0.1:7340}
-    if [ "$DRY" = 0 ]; then
+    if [ "$DRY" = 0 ] && [ "$WAS_ACTIVE" = 0 ] && [ "$STARTED" = 0 ]; then
+        note "nier.service was not running before this run and was not started: health check skipped (systemctl --user start nier.service)"
+    elif [ "$DRY" = 0 ]; then
         answered=""
-        for _ in $(seq 1 60); do
-            if body=$(curl -fsS -m 5 "http://$HEALTH_ADDR/api/health" 2>/dev/null); then
+        deadline=$((SECONDS + 60))
+        while [ "$SECONDS" -lt "$deadline" ]; do
+            wait_left=$((deadline - SECONDS))
+            if body=$(curl -fsS -m "$((wait_left < 5 ? wait_left : 5))" "http://$HEALTH_ADDR/api/health" 2>/dev/null); then
                 answered=$(printf '%s' "$body" | sed -n 's/.*"build":"\([^"]*\)".*/\1/p')
                 break
             fi
