@@ -579,6 +579,31 @@ async fn uc_agent_5_an_ambiguous_name_answers_409_with_candidates() {
 }
 
 #[tokio::test]
+async fn general_reference_resolves_to_the_general_topic() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let before = call(&env, &w, "GET", "/api/agent/topics", None).await.1.as_array().unwrap().len();
+    assert_eq!(call(&env, &w, "POST", "/api/agent/items", Some(json!({"text": "x", "kind": "later", "owner": "person", "topic": "General", "dry_run": true}))).await.0, 404);
+    assert_eq!(call(&env, &w, "GET", "/api/agent/topics/general", None).await.0, 404);
+    assert_eq!(call(&env, &w, "GET", "/api/agent/topics", None).await.1.as_array().unwrap().len(), before);
+    let id = nier::services::topics::general(&env.state).await.unwrap().id;
+    nier::db::topics::rename(&env.state.pool, id, "Inbox", nier::db::now_ms()).await.unwrap();
+    topic(&env, "general-notes", "task").await;
+    for r in ["General", "general"] {
+        let (s, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"text": format!("a {r}"), "kind": "later", "owner": "person", "topic": r, "dry_run": true}))).await;
+        assert_eq!((s, v["plan"].as_array().unwrap().len()), (200, 1), "{v}");
+        let (s, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"text": format!("b {r}"), "kind": "later", "owner": "person", "topic": r, "dry_run": false}))).await;
+        assert_eq!((s, v["item"]["topic_id"].as_i64()), (200, Some(id)), "{v}");
+    }
+    let (s, v) = call(&env, &w, "GET", "/api/agent/topics/general", None).await;
+    assert_eq!((s, v["id"].as_i64()), (200, Some(id)), "{v}");
+    assert_eq!(call(&env, &w, "GET", "/api/agent/items?topic=GENERAL", None).await.0, 200);
+    let named = topic(&env, "General", "task").await;
+    let (s, v) = call(&env, &w, "POST", "/api/agent/items", Some(json!({"text": "c", "kind": "later", "owner": "person", "topic": "General", "dry_run": false}))).await;
+    assert_eq!((s, v["item"]["topic_id"].as_i64()), (200, Some(named)), "{v}");
+}
+
+#[tokio::test]
 async fn uc_agent_6_the_spec_route_equals_the_generated_spec() {
     let env = common::env().await;
     let (_, r) = keys(&env).await;

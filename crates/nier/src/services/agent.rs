@@ -129,7 +129,15 @@ pub fn pick_topic(all: &[TopicRow], reference: &str) -> ServiceResult<TopicRow> 
 }
 
 pub async fn resolve_topic(state: &AppState, reference: &str) -> ServiceResult<TopicRow> {
-    pick_topic(&tq::list_topics(&state.pool).await?, reference)
+    let all = tq::list_topics(&state.pool).await?;
+    let lower = reference.trim().to_lowercase();
+    if lower == "general"
+        && !all.iter().any(|t| t.name.to_lowercase() == lower)
+        && let Some(general) = tq::general_topic(&state.pool).await?
+    {
+        return Ok(general);
+    }
+    pick_topic(&all, reference)
 }
 
 fn agent_topic(v: TopicView, with_detail: bool) -> AgentTopic {

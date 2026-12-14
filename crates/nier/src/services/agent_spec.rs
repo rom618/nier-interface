@@ -120,7 +120,7 @@ const MEANINGS: &[(&str, &str)] = &[
     ("needs_you", "true to list only topics that wait for rom"),
     ("limit", "most rows to answer"),
     ("/api/agent/search q", "words to find, each as a word prefix; under 2 characters answers nothing"),
-    ("topic", "topic id or exact name; the General topic when an item has none"),
+    ("topic", "topic id or exact name; `general` is the general topic; the General topic when an item has none"),
     ("/api/agent/transcripts topic", "only sessions of this topic"),
     ("/api/agent/transcripts/{id}/attach topic", "topic id or exact name to attach to"),
     ("/api/agent/transcripts/{id}/attach thread", "thread id or exact title in that topic; default the topic's first thread"),
