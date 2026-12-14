@@ -239,3 +239,18 @@ async fn small_talk_a_pressed_button_chat_and_a_topic_turned_off_make_nothing() 
     let (s, _) = env.call("POST", &format!("/api/threads/{t}/command"), Some(json!({"name": "auto-items", "arg": "maybe"}))).await;
     assert_eq!(s, 400);
 }
+
+#[tokio::test]
+async fn an_announcement_the_classifier_finds_nothing_in_leaves_the_thread_on_your_turn() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    end_turn(&env, &worker, "Tu parlais donc de la base de test.\n\nJe te présente son plan avant de coder, avec ce qu'il aura trouvé sur le serveur de test :\n- quelles bases y sont ;\n- si les copies peuvent les joindre.");
+    let name = classifier(&env, 1).await;
+    assert!(env.engine.spec(&name).unwrap().bootstrap.unwrap().contains("These are never items: announcements"));
+    haiku_says(&env, &name, json!({"items": []}));
+    classifier_done(&env, &name).await;
+    assert!(items(&env, t).await.is_empty());
+    let (_, topics) = env.call("GET", "/api/topics", None).await;
+    let thread = topics.as_array().unwrap().iter().flat_map(|x| x["threads"].as_array().unwrap().clone()).find(|x| x["id"] == t).unwrap();
+    assert_eq!(thread["live"], "your_turn", "{thread}");
+}
