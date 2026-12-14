@@ -1,5 +1,6 @@
 use crate::AppState;
 use crate::db::now_ms;
+use crate::error::{ServiceError, ServiceResult};
 use crate::services::stream::StreamMsg;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -92,6 +93,15 @@ impl Watch {
 
     pub fn is_full(&self) -> bool {
         self.status.lock().unwrap().full
+    }
+
+    pub fn ensure_room(&self) -> ServiceResult<()> {
+        let s = self.status.lock().unwrap();
+        if s.full {
+            Err(ServiceError::DiskFull(format!("disk full: {} MB free on {}; free space, Nier resumes by itself", s.free_bytes >> 20, s.path)))
+        } else {
+            Ok(())
+        }
     }
 }
 
