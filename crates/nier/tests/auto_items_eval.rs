@@ -1,4 +1,4 @@
-use nier::services::auto_items::{MODEL, Need, prompt, validate};
+use nier::services::auto_items::{MODEL, Need, prompt, validate, without_named_open_items};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -54,6 +54,8 @@ fn the_classifier_on_real_replies() {
                     continue;
                 }
             };
+            let open_ids: Vec<i64> = open.iter().map(|o| o.0).collect();
+            let found = without_named_open_items(found, &open_ids);
             let got: Vec<&str> = found.iter().map(|f| kind_name(f.need)).collect();
             let allowed = case["count"].as_u64().unwrap_or(1);
             let mut right = 0;

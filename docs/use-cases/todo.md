@@ -95,7 +95,8 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   another topic, or advises about it, makes nothing here; neither do announcements of what the assistant
   will show or ask later, work in progress or already done or authorised, the assistant's or a
   sub-agent's own next steps and waits, its internal plans, reviews and findings, and a line that
-  restates an open item (when in doubt, no item); the person wrote
+  restates an open item, a request to verify, look at or test something (never turned into a question)
+  and a statement reworded as a question (when in doubt, no item); the person wrote
   again before Haiku answered and nothing is made; internal turns, interrupted turns, the Chat topic
   and sort runs are never classified. `/auto-items off` (or `on`) in a thread turns it off (on) for
   its topic; it is on by default. The worker rules also say that anything the person must answer,
