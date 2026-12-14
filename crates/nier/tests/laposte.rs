@@ -781,6 +781,10 @@ async fn every_topic_but_chat_and_archived_ones_holds_its_address_from_the_start
     let reg = lp.daemon.wait_call("driver.register", 2).await;
     assert_eq!(titles(&reg), ["Nier · billing", "Nier · ops"], "registered at start, before anything was sent; not Chat, not the archived topic");
     let thread = nier::db::topics::threads_of_topic(&lp.env.state.pool, ops).await.unwrap()[0].id;
+    common::wait_for("ops getting its address recorded", async || {
+        nier::db::laposte::conv_of_topic(&lp.env.state.pool, ops).await.unwrap().is_some_and(|r| r.conv.is_some())
+    })
+    .await;
     let row = nier::db::laposte::conv_of_topic(&lp.env.state.pool, ops).await.unwrap().unwrap();
     assert_eq!(row.conv, Some(format!("c{thread}")));
     let ops_reg = reg.iter().find(|c| c.params["title"] == "Nier · ops").unwrap().clone();
