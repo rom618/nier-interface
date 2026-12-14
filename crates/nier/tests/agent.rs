@@ -406,6 +406,64 @@ async fn an_item_change_does_not_block_a_topic_undo() {
 }
 
 #[tokio::test]
+async fn items_update_answers_an_undoable_id() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    topic(&env, "alpha", "task").await;
+    topic(&env, "beta", "task").await;
+    let id = add_item(&env, &w, "alpha", "check the backup").await;
+    let upd = format!("/api/agent/items/{id}/update");
+    let (_, v) = call(&env, &w, "POST", &upd, Some(json!({"text": "check the backup twice"}))).await;
+    let a = v["id"].as_i64().unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(writes(&env).await[0]["applied_id"].as_i64(), Some(a));
+    let (_, v) = call(&env, &w, "POST", &upd, Some(json!({"topic": "beta"}))).await;
+    let b = v["id"].as_i64().unwrap();
+    assert_ne!(a, b);
+    let (_, v) = call(&env, &w, "POST", &upd, Some(json!({"topic": "beta"}))).await;
+    assert!(v["id"].is_null() && v["changed"] == false, "{v}");
+    let (s, v) = undo(&env, &w, a, false).await;
+    assert_eq!(s, 409);
+    assert!(v.to_string().contains(&b.to_string()), "{v}");
+    let (s, v) = undo(&env, &w, b, true).await;
+    assert_eq!((s, v["changes"].as_array().map(Vec::len)), (200, Some(1)), "{v}");
+    assert!(v["changes"][0].as_str().unwrap().contains("alpha"), "{v}");
+    let (s, v) = undo(&env, &w, b, false).await;
+    assert_eq!(s, 200, "{v}");
+    let (s, v) = undo(&env, &w, a, false).await;
+    assert_eq!(s, 200, "{v}");
+    let row = nier::db::items::get(&env.state.pool, id).await.unwrap().unwrap();
+    assert_eq!((row.text.as_str(), row.short.as_str()), ("check the backup", "check the backup"));
+    assert_eq!(row.topic_id, Some(topic_id(&env, "alpha").await));
+    let (_, v) = call(&env, &w, "POST", &upd, Some(json!({"text": "other"}))).await;
+    let c = v["id"].as_i64().unwrap();
+    call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({}))).await;
+    let (s, v) = undo(&env, &w, c, false).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v.to_string().contains("changed since") || v.to_string().contains("stands"), "{v}");
+}
+
+async fn topic_id(env: &common::Env, name: &str) -> i64 {
+    let (_, v) = env.call("GET", "/api/topics", None).await;
+    v.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap()["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn item_update_undo_puts_a_missing_topic_back_to_null() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let t = topic(&env, "alpha", "task").await;
+    let n = nier::db::items::NewItem { kind: "later".into(), text: "loose".into(), short: "loose".into(), topic_id: None, ..Default::default() };
+    let view = nier::services::items::create(&env.state, n).await.unwrap();
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/items/{}/update", view.id), Some(json!({"topic": "alpha"}))).await;
+    assert_eq!(s, 200, "{v}");
+    let a = v["id"].as_i64().unwrap();
+    assert_eq!(nier::db::items::get(&env.state.pool, view.id).await.unwrap().unwrap().topic_id, Some(t));
+    let (s, v) = undo(&env, &w, a, false).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(nier::db::items::get(&env.state.pool, view.id).await.unwrap().unwrap().topic_id, None);
+}
+
+#[tokio::test]
 async fn items_update_changes_text_and_topic_of_open_items_only() {
     let env = common::env().await;
     let (w, _) = keys(&env).await;

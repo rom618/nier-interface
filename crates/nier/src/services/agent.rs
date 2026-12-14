@@ -356,7 +356,7 @@ pub async fn item_reopen(state: &AppState, id: i64, actor: &str, dry_run: bool) 
     recorded(state, "item_reopen", &row, after, &summary, actor).await
 }
 
-pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: Option<&str>, dry_run: bool) -> ServiceResult<ItemOut> {
+pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: Option<&str>, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {
     if text.is_none() && topic.is_none() {
         return Err(ServiceError::BadRequest("give text, topic or both".into()));
     }
@@ -387,9 +387,11 @@ pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: O
     }
     let short = if new_text == row.text { row.short.clone() } else { items::short_of(&new_text) };
     iq::set_text_topic(&state.pool, id, &new_text, &short, new_topic, now_ms()).await?;
+    let before = row;
     let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     items::publish(state, row.clone()).await?;
-    Ok(ItemOut::applied(true, item_view(row)))
+    let summary = format!("updated item {id}: {}", row.short);
+    recorded(state, "item_update", &before, row, &summary, actor).await
 }
 
 #[cfg(test)]

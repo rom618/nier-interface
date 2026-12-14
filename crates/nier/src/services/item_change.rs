@@ -2,6 +2,7 @@ use crate::AppState;
 use crate::db::agent::{self as aq, AppliedRow};
 use crate::db::items::{self as iq, ItemRow};
 use crate::db::now_ms;
+use crate::db::topics as tq;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::items;
 use crate::services::topic_change::record_external;
@@ -70,6 +71,18 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
     match row.action.as_str() {
         "item_close" => changes.push(format!("reopen item {id}: {}", current.short)),
         "item_reopen" => changes.push(format!("close item {id} again as before")),
+        "item_update" => {
+            if back.text != current.text {
+                changes.push(format!("set item {id} text back"));
+            }
+            if back.topic_id != current.topic_id {
+                let name = match back.topic_id {
+                    Some(t) => tq::get_topic(&state.pool, t).await?.map(|t| t.name).ok_or(ServiceError::NotFound)?,
+                    None => "no topic".to_string(),
+                };
+                changes.push(format!("move item {id} back to {name}"));
+            }
+        }
         other => return Err(ServiceError::Internal(format!("unknown item action {other}"))),
     }
     if dry_run {

@@ -96,10 +96,10 @@ pub async fn reopen(State(state): State<AppState>, WriteKey(key): WriteKey, Path
 #[utoipa::path(post, path = "/api/agent/items/{id}/update", tag = "agent", operation_id = "agent_items_update", params(("id" = i64, Path)), request_body = UpdateItemIn, responses((status = 200, body = ItemOut), (status = 400), (status = 403, description = "a La Poste message or an imported TODO line"), (status = 404), (status = 409, description = "the item is not open, or a partial topic name is ambiguous")))]
 pub async fn update(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<UpdateItemIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/items/{id}/update", body.dry_run, async {
-        let out = agent::item_update(&state, id, body.text.as_deref(), body.topic.as_deref(), body.dry_run).await?;
+        let out = agent::item_update(&state, id, body.text.as_deref(), body.topic.as_deref(), &actor(&key), body.dry_run).await?;
         let Some(item) = &out.item else { return done(&out, String::new(), None) };
         let summary = if out.changed { format!("updated item {id}: {}", item.short) } else { format!("item {id} already as asked") };
-        done(&out, summary, None)
+        done(&out, summary, out.id)
     })
     .await
 }
