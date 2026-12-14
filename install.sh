@@ -37,7 +37,7 @@ short() { printf '%s' "${1/#"$HOME"/\~}"; }
 act() {
     local text=$1
     shift
-    if [ "$DRY" = 1 ]; then say "would: $text"; else say "$text"; "$@"; fi
+    if [ "$DRY" = 1 ]; then say "would: $text"; else say "$text"; "$@" </dev/null; fi
 }
 
 ask_yn() {
@@ -176,7 +176,7 @@ link_atomic() {
 
 update_check() {
     local url=$1 out
-    out=$(NIER_UPDATE_URL=$url timeout 20 "$2" update check 2>/dev/null || true)
+    out=$(NIER_UPDATE_URL=$url timeout 20 "$2" update check 2>/dev/null </dev/null || true)
     LATEST_BUILD=$(printf '%s' "$out" | sed -n 's/.*"latest":"\([^"]*\)".*/\1/p')
     LATEST_AVAILABLE=$(printf '%s' "$out" | sed -n 's/.*"available":\(true\|false\).*/\1/p')
 }
@@ -230,321 +230,6 @@ status() {
     say "desktop: launcher $([ -f "$LAUNCHER" ] && echo present || echo absent), icons $n/5"
     say "linger: $(loginctl show-user "${USER:-$(id -un)}" -p Linger 2>/dev/null | sed 's/^Linger=//' || true)"
 }
-
-while [ $# -gt 0 ]; do
-    case $1 in
-        install|status) CMD=$1 ;;
-        -y|--yes) YES=1 ;;
-        --dry-run) DRY=1 ;;
-        --profile) [ $# -ge 2 ] || die "--profile needs work or personal"; PROFILE=$2; shift ;;
-        --channel) [ $# -ge 2 ] || die "--channel needs latest or stable"; CHANNEL=$2; shift ;;
-        --tarball) [ $# -ge 2 ] || die "--tarball needs a file"; TARBALL=$2; shift ;;
-        --desktop) DESKTOP=yes ;;
-        --no-desktop) DESKTOP=no ;;
-        --mcp) MCP=yes ;;
-        --no-mcp) MCP=no ;;
-        --switch-from-source) SWITCH=1 ;;
-        -h|--help) usage; exit 0 ;;
-        *) usage >&2; die "unknown argument $1" ;;
-    esac
-    shift
-done
-case $PROFILE in ""|work|personal) ;; *) die "--profile is work or personal" ;; esac
-case $CHANNEL in ""|latest|stable) ;; *) die "--channel is latest or stable" ;; esac
-
-if [ "$CMD" = status ]; then
-    status
-    exit 0
-fi
-
-INTERACTIVE=0
-if [ -t 0 ] && [ -t 1 ] && [ "$YES" = 0 ]; then INTERACTIVE=1; fi
-if [ "$INTERACTIVE" = 0 ] && [ "$YES" = 0 ] && [ "$DRY" = 0 ]; then
-    die "stdin is not a terminal: run it as bash <(curl -fsSL https://github.com/$REPO/releases/download/latest/install.sh) to answer the questions, or add --yes"
-fi
-
-[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || die "releases are built for x86_64 Linux only (found $(uname -s) $(uname -m)); build from source (README, Build)"
-GLIBC=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}' || true)
-if [ -z "$GLIBC" ] || [ "$(printf '%s\n2.39\n' "$GLIBC" | sort -V | head -n 1)" != 2.39 ]; then
-    die "releases need glibc 2.39 or newer (built on ubuntu-24.04), found ${GLIBC:-none}; build from source (README, Build)"
-fi
-for c in curl tar sha256sum systemctl; do command -v "$c" >/dev/null || die "$c is needed"; done
-systemctl --user show-environment >/dev/null 2>&1 || die "no user systemd session (ssh without login session?)"
-for c in curl tmux; do
-    [ -x "/usr/bin/$c" ] || die "/usr/bin/$c is missing (the units call it): $(pkg_hint "tmux curl")"
-done
-CLAUDE_BIN=$(find_engine claude || true)
-if [ -z "$CLAUDE_BIN" ]; then
-    elsewhere=$(command -v claude || true)
-    if [ -n "$elsewhere" ]; then
-        die "claude is at $elsewhere, outside the PATH of the Nier unit ($UNIT_PATH): link it into ~/.local/bin"
-    fi
-    die "claude not found in the PATH of the Nier unit ($UNIT_PATH): install Claude Code first"
-fi
-CLAUDE_JSON=$(claude_json_path)
-[ -f "$CLAUDE_JSON" ] || die "$(short "$CLAUDE_JSON") not found: run claude once and sign in, then run this again"
-
-OS_ID=$(. /etc/os-release 2>/dev/null && printf '%s' "${ID:-linux}" || echo linux)
-LINGER=$(loginctl show-user "${USER:-$(id -un)}" -p Linger 2>/dev/null | sed 's/^Linger=//' || true)
-say "system: $OS_ID x86_64, glibc $GLIBC, systemd user session ok, linger ${LINGER:-unknown}"
-if [ "$LINGER" = no ]; then
-    note "Nier stops when you log out; loginctl enable-linger keeps it running"
-fi
-found=claude
-missing=""
-for e in pi codex agy; do
-    if find_engine "$e" >/dev/null; then found="$found, $e"; else missing="$missing${missing:+, }$e"; fi
-done
-say "engines: $found${missing:+; not found: $missing}"
-
-BUILD_INSTALLED=""
-RELEASE_DIR=""
-NEW_INSTALL=0
-if [ -x "$DIR/current/nier" ]; then
-    RELEASE_DIR=$(readlink -f "$DIR/current")
-    BUILD_INSTALLED=$(tr -d '[:space:]' < "$DIR/current/BUILD" 2>/dev/null || true)
-else
-    NEW_INSTALL=1
-fi
-
-SOURCE_BUILD=0
-if [ -e "$BIN/nier" ] || [ -L "$BIN/nier" ]; then
-    if [ "$(readlink "$BIN/nier" 2>/dev/null || true)" != "$DIR/current/nier" ]; then SOURCE_BUILD=1; fi
-fi
-if [ "$SOURCE_BUILD" = 1 ] && [ "$SWITCH" = 0 ]; then
-    target=$(readlink -f "$BIN/nier" 2>/dev/null || echo "$BIN/nier")
-    if [ "$INTERACTIVE" = 1 ] && ask_yn "This machine runs Nier from $(short "$target") (a source build). Switch it to releases?" n; then
-        SWITCH=1
-    else
-        die "this machine runs Nier from $(short "$target") (a source build); nothing changed. Run ./install.sh --switch-from-source to move it to releases"
-    fi
-fi
-
-PROFILE_FROM=""
-if [ -n "$PROFILE" ]; then
-    PROFILE_FROM="from --profile"
-fi
-usage_now=$(envval NIER_USAGE)
-if [ -n "$usage_now" ]; then
-    case $usage_now in ccflare) from_env=work ;; aether) from_env=personal ;; *) from_env="" ;; esac
-    if [ -n "$from_env" ] && [ -n "$PROFILE" ] && [ "$PROFILE" != "$from_env" ]; then
-        die "nier.env has NIER_USAGE=$usage_now ($from_env) but --profile $PROFILE was given: change NIER_USAGE yourself first"
-    fi
-    if [ -z "$PROFILE" ] && [ -n "$from_env" ]; then PROFILE=$from_env; PROFILE_FROM="from NIER_USAGE"; fi
-fi
-if [ -z "$PROFILE" ]; then
-    default=personal
-    if find_engine concierge >/dev/null; then default=work; fi
-    if [ "$INTERACTIVE" = 1 ]; then
-        say "Setup:"
-        say "  1) work: usage from ccflare (key by concierge), permissions answered by garde-fou, La Poste"
-        say "  2) personal: usage from aether, Ciel sign-in, phone mirror"
-        ans=$(ask_text "Choose 1 or 2 [$([ "$default" = work ] && echo 1 || echo 2)]: ")
-        case $ans in 1) PROFILE=work ;; 2) PROFILE=personal ;; *) PROFILE=$default ;; esac
-        PROFILE_FROM=asked
-    else
-        PROFILE=$default
-        PROFILE_FROM=default
-    fi
-fi
-
-URL_NOW=$(envval NIER_UPDATE_URL)
-URL_TARGET=""
-if [ -n "${NIER_UPDATE_URL:-}" ]; then
-    URL_TARGET=${NIER_UPDATE_URL%/}
-    CHANNEL_FROM="from the NIER_UPDATE_URL variable"
-elif [ -n "$CHANNEL" ]; then
-    URL_TARGET=$(channel_url "$CHANNEL")
-    CHANNEL_FROM="from --channel"
-elif [ -n "$URL_NOW" ]; then
-    URL_TARGET=$URL_NOW
-    CHANNEL_FROM="from NIER_UPDATE_URL"
-elif [ "$INTERACTIVE" = 1 ]; then
-    say "Updates:"
-    say "  1) every push to main (latest)"
-    say "  2) tagged versions only (stable)"
-    ans=$(ask_text "Choose 1 or 2 [1]: ")
-    case $ans in 2) URL_TARGET=$(channel_url stable) ;; *) URL_TARGET=$(channel_url latest) ;; esac
-    CHANNEL_FROM=asked
-else
-    URL_TARGET=$(channel_url latest)
-    CHANNEL_FROM=default
-fi
-CHANNEL_NAME=$(channel_of "$URL_TARGET")
-
-if [ "$NEW_INSTALL" = 1 ]; then
-    need_tmp
-    if [ -n "$TARBALL" ]; then
-        [ -f "$TARBALL" ] && [ -f "$TARBALL.sha256" ] || die "--tarball needs the file and its .sha256 next to it"
-        archive=$TARBALL
-        sumfile=$TARBALL.sha256
-        from="$(short "$TARBALL")"
-    else
-        archive=$TMP/$ARCHIVE
-        sumfile=$TMP/$ARCHIVE.sha256
-        from=$URL_TARGET
-        curl -fsSL -o "$archive" "$from/$ARCHIVE" || die "could not download $from/$ARCHIVE"
-        curl -fsSL -o "$sumfile" "$from/$ARCHIVE.sha256" || die "could not download $from/$ARCHIVE.sha256"
-    fi
-    want=$(awk '{print $1; exit}' "$sumfile")
-    have=$(sha256sum "$archive" | awk '{print $1}')
-    [ -n "$want" ] && [ "$want" = "$have" ] || die "sha256 mismatch for $from (expected ${want:-nothing}, got $have); nothing was written"
-    SRC_PKG=$TMP/pkg
-    mkdir "$SRC_PKG"
-    tar -xzf "$archive" -C "$SRC_PKG" --no-same-owner
-    BUILD_NEW=$(tr -d '[:space:]' < "$SRC_PKG/BUILD" 2>/dev/null || true)
-    [[ $BUILD_NEW =~ ^[A-Za-z0-9._-]+$ ]] || die "the archive has no valid BUILD file"
-    [ -x "$SRC_PKG/nier" ] || die "the archive has no nier binary"
-    "$SRC_PKG/nier" --help >/dev/null 2>&1 || die "the nier binary of this release does not run here (glibc $GLIBC): build from source (README, Build)"
-    RELEASE_DIR=$SRC_PKG
-    say "release: $BUILD_NEW from $from (sha256 ok)"
-else
-    update_check "$URL_TARGET" "$DIR/current/nier"
-    newer=""
-    if [ "${LATEST_AVAILABLE:-}" = true ]; then
-        newer=" (newer: $LATEST_BUILD, use Update in Settings or nier update apply)"
-    fi
-    say "installed: release $BUILD_INSTALLED$newer"
-    if [ -n "$TARBALL" ]; then note "--tarball ignored: a release is already installed (nier update apply changes versions)"; fi
-fi
-say "profile: $PROFILE ($PROFILE_FROM)   updates: $CHANNEL_NAME ($CHANNEL_FROM)"
-
-declare -A ADD=() CHANGE=()
-ADD_ORDER=()
-CHANGE_ORDER=()
-FIXED=()
-template=$RELEASE_DIR/deploy/$PROFILE.env.example
-[ -f "$template" ] || die "$(short "$template") is missing in this release"
-while IFS= read -r line <&3; do
-    case $line in ''|'#'*) continue ;; esac
-    key=${line%%=*}
-    val=${line#*=}
-    label=$(key_label "$key")
-    given=${!key:-}
-    if [ -n "$label" ]; then
-        if [ -n "$given" ]; then
-            new=$(expand_home "$given")
-        elif has_key "$key"; then
-            continue
-        elif [ "$key" = NIER_MIRROR_HOST_LABEL ]; then
-            new=$(hostname)
-            if [ "$INTERACTIVE" = 1 ]; then
-                ans=$(ask_text "$label ($key, Enter for $new): ")
-                new=${ans:-$new}
-            fi
-        elif [ "$INTERACTIVE" = 1 ]; then
-            ans=$(ask_text "$label ($key, Enter to leave it off): ")
-            [ -n "$ans" ] || continue
-            new=$(expand_home "$ans")
-        else
-            continue
-        fi
-    else
-        has_key "$key" && continue
-        case $val in *'<'*) continue ;; esac
-        new=$val
-        FIXED+=("$key")
-    fi
-    if has_key "$key"; then
-        [ "$(envval "$key")" = "$new" ] && continue
-        CHANGE[$key]=$new
-        CHANGE_ORDER+=("$key")
-    else
-        ADD[$key]=$new
-        ADD_ORDER+=("$key")
-    fi
-done 3< "$template"
-if has_key NIER_UPDATE_URL; then
-    if [ "$URL_NOW" != "$URL_TARGET" ]; then CHANGE[NIER_UPDATE_URL]=$URL_TARGET; CHANGE_ORDER+=(NIER_UPDATE_URL); fi
-else
-    ADD[NIER_UPDATE_URL]=$URL_TARGET
-    ADD_ORDER+=(NIER_UPDATE_URL)
-fi
-if [ "${#ADD_ORDER[@]}" -gt 0 ] || [ "${#CHANGE_ORDER[@]}" -gt 0 ]; then
-    summary=""
-    [ "${#ADD_ORDER[@]}" -gt 0 ] && summary="add ${ADD_ORDER[*]}"
-    [ "${#CHANGE_ORDER[@]}" -gt 0 ] && summary="$summary${summary:+; }change ${CHANGE_ORDER[*]}"
-    say "nier.env: $summary"
-fi
-if [ "$PROFILE" = work ] && ! find_engine concierge >/dev/null; then
-    note "work profile without concierge: no usage meter, no model list (NIER_CCFLARE_KEY_COMMAND, NIER_MODELS_COMMAND)"
-fi
-if [ "$PROFILE" = personal ] && [ ! -f "$HOME/.config/aether/key" ]; then
-    note "personal profile without ~/.config/aether/key: no usage meter"
-fi
-
-LAUNCHER_NOW=0
-[ -f "$LAUNCHER" ] && LAUNCHER_NOW=1
-DESKTOP_OK=0
-DESKTOP_WHY=""
-if [ ! -f "$RELEASE_DIR/desktop/nier.desktop" ]; then
-    DESKTOP_WHY="this release has no desktop entry (built before they were shipped)"
-elif [ ! -f "$RELEASE_DIR/nier-client" ]; then
-    DESKTOP_WHY="this release has no desktop client"
-elif [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
-    DESKTOP_WHY="no graphical session"
-else
-    libs=$(missing_libs "$RELEASE_DIR/nier-client")
-    if [ -n "$libs" ]; then
-        DESKTOP_WHY="missing libraries: $libs(Ubuntu: sudo apt install libwebkit2gtk-4.1-0 libayatana-appindicator3-1)"
-    else
-        DESKTOP_OK=1
-    fi
-fi
-WANT_DESKTOP=0
-REMOVE_DESKTOP=0
-if [ "$DESKTOP" = no ]; then
-    [ "$LAUNCHER_NOW" = 1 ] && REMOVE_DESKTOP=1
-elif [ "$DESKTOP_OK" = 1 ]; then
-    if [ "$DESKTOP" = yes ] || [ "$LAUNCHER_NOW" = 1 ]; then
-        WANT_DESKTOP=1
-    elif ask_yn "Install the desktop app (Nier in the app menu)?" y; then
-        WANT_DESKTOP=1
-    fi
-else
-    note "desktop launcher and icons left as they are: $DESKTOP_WHY"
-fi
-
-MCP_STATE=absent
-MCP_COMMAND=""
-if mcp_out=$(timeout 20 "$CLAUDE_BIN" mcp get nier 2>/dev/null </dev/null); then
-    MCP_STATE=present
-    MCP_COMMAND=$(printf '%s\n' "$mcp_out" | sed -n 's/^ *Command: //p' | head -n 1)
-fi
-WANT_MCP=0
-REMOVE_MCP=0
-if [ "$MCP_STATE" = present ]; then
-    if [ "$MCP" = no ]; then
-        if [ "$MCP_COMMAND" = "$BIN/nier" ]; then REMOVE_MCP=1; else note "MCP server nier uses another command ($MCP_COMMAND): left as is"; fi
-    elif [ "$MCP_COMMAND" != "$BIN/nier" ]; then
-        note "MCP server nier uses another command ($MCP_COMMAND): left as is"
-    fi
-elif [ "$MCP" = yes ]; then
-    WANT_MCP=1
-elif [ "$MCP" != no ] && ask_yn "Add Nier's tools to your own Claude Code sessions (claude mcp add -s user)?" y; then
-    WANT_MCP=1
-fi
-
-MIRROR_CONFIG=$(envval NIER_MIRROR_CONFIG)
-MIRROR_CONFIG=${MIRROR_CONFIG:-$HOME/.config/nier/mirror.json}
-UNITS_NOW=("${UNITS[@]}")
-ENABLE_NOW=("${ENABLE[@]}")
-if [ -f "$MIRROR_CONFIG" ] && [ -f "$RELEASE_DIR/deploy/nier-mirror-push.timer" ]; then
-    UNITS_NOW+=(nier-mirror-push.service nier-mirror-push.timer)
-    ENABLE_NOW+=(nier-mirror-push.timer)
-fi
-
-if [ "$WANT_DESKTOP" = 1 ]; then say "desktop: install the launcher and icons"; fi
-if [ "$REMOVE_DESKTOP" = 1 ]; then say "desktop: remove the launcher and icons"; fi
-if [ "$WANT_MCP" = 1 ]; then say "mcp: register nier in your Claude Code (user scope)"; fi
-if [ "$REMOVE_MCP" = 1 ]; then say "mcp: remove nier from your Claude Code (user scope)"; fi
-if [ "$DRY" = 0 ] && [ "$INTERACTIVE" = 1 ]; then
-    ask_yn "continue?" n || { say "nothing changed"; exit 1; }
-fi
-
-WAS_ACTIVE=0
-systemctl --user is-active --quiet nier.service 2>/dev/null && WAS_ACTIVE=1
-RESTART=0
 
 install_release() {
     local b=$BUILD_NEW rel=$DIR/releases/$BUILD_NEW
@@ -639,145 +324,464 @@ remove_launcher() {
     done
 }
 
-if [ "$NEW_INSTALL" = 1 ]; then
-    act "install release $BUILD_NEW into $(short "$DIR")/releases/$BUILD_NEW, current -> releases/$BUILD_NEW" install_release
-    BUILD_INSTALLED=$BUILD_NEW
-    if [ "$DRY" = 0 ]; then RELEASE_DIR=$DIR/current; fi
-fi
+main() {
+    while [ $# -gt 0 ]; do
+        case $1 in
+            install|status) CMD=$1 ;;
+            -y|--yes) YES=1 ;;
+            --dry-run) DRY=1 ;;
+            --profile) [ $# -ge 2 ] || die "--profile needs work or personal"; PROFILE=$2; shift ;;
+            --channel) [ $# -ge 2 ] || die "--channel needs latest or stable"; CHANNEL=$2; shift ;;
+            --tarball) [ $# -ge 2 ] || die "--tarball needs a file"; TARBALL=$2; shift ;;
+            --desktop) DESKTOP=yes ;;
+            --no-desktop) DESKTOP=no ;;
+            --mcp) MCP=yes ;;
+            --no-mcp) MCP=no ;;
+            --switch-from-source) SWITCH=1 ;;
+            -h|--help) usage; exit 0 ;;
+            *) usage >&2; die "unknown argument $1" ;;
+        esac
+        shift
+    done
+    case $PROFILE in ""|work|personal) ;; *) die "--profile is work or personal" ;; esac
+    case $CHANNEL in ""|latest|stable) ;; *) die "--channel is latest or stable" ;; esac
 
-if [ "$(readlink "$BIN/nier" 2>/dev/null || true)" != "$DIR/current/nier" ]; then
-    act "link $(short "$BIN/nier") -> $(short "$DIR/current/nier")" relink_nier
-    if [ "$WAS_ACTIVE" = 1 ]; then RESTART=1; fi
-fi
-if [ "$WANT_DESKTOP" = 1 ] && [ "$(readlink "$BIN/nier-client" 2>/dev/null || true)" != "$DIR/nier-client" ]; then
-    act "link $(short "$BIN/nier-client") -> $(short "$DIR/nier-client")" link_atomic "$DIR/nier-client" "$BIN/nier-client"
-fi
+    if [ "$CMD" = status ]; then
+        status
+        exit 0
+    fi
 
-if [ "${#ADD_ORDER[@]}" -gt 0 ] || [ "${#CHANGE_ORDER[@]}" -gt 0 ]; then
-    for k in "${CHANGE_ORDER[@]}"; do note "changed $k in $(short "$ENV_FILE")"; done
-    act "write $(short "$ENV_FILE") (0600$([ -f "$ENV_FILE" ] && echo ", previous copy in $(short "$BACKUP")"))" write_env
-    RESTART=1
-fi
+    INTERACTIVE=0
+    if [ -t 0 ] && [ -t 1 ] && [ "$YES" = 0 ]; then INTERACTIVE=1; fi
+    if [ "$INTERACTIVE" = 0 ] && [ "$YES" = 0 ] && [ "$DRY" = 0 ]; then
+        die "stdin is not a terminal: run it as bash <(curl -fsSL https://github.com/$REPO/releases/download/latest/install.sh) to answer the questions, or add --yes"
+    fi
 
-UNITS_CHANGED=0
-for u in "${UNITS_NOW[@]}"; do
-    dest=$UNIT_DIR/$u
-    want=$DIR/current/deploy/$u
-    suffix=""
-    if [ -L "$dest" ]; then
-        [ "$(readlink "$dest")" = "$want" ] && continue
-        old=$(readlink "$dest")
-        if [ -e "$dest" ]; then suffix=" (was a link to ${old#"$DIR"/})"; else suffix=" (was a broken link to ${old#"$DIR"/})"; fi
-        if ! { [ -e "$dest" ] && cmp -s "$dest" "$RELEASE_DIR/deploy/$u"; }; then
-            [ "$u" = nier.service ] && RESTART=1
+    [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || die "releases are built for x86_64 Linux only (found $(uname -s) $(uname -m)); build from source (README, Build)"
+    GLIBC=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}' || true)
+    if [ -z "$GLIBC" ] || [ "$(printf '%s\n2.39\n' "$GLIBC" | sort -V | head -n 1)" != 2.39 ]; then
+        die "releases need glibc 2.39 or newer (built on ubuntu-24.04), found ${GLIBC:-none}; build from source (README, Build)"
+    fi
+    for c in curl tar sha256sum systemctl; do command -v "$c" >/dev/null || die "$c is needed"; done
+    systemctl --user show-environment >/dev/null 2>&1 || die "no user systemd session (ssh without login session?)"
+    for c in curl tmux; do
+        [ -x "/usr/bin/$c" ] || die "/usr/bin/$c is missing (the units call it): $(pkg_hint "tmux curl")"
+    done
+    CLAUDE_BIN=$(find_engine claude || true)
+    if [ -z "$CLAUDE_BIN" ]; then
+        elsewhere=$(command -v claude || true)
+        if [ -n "$elsewhere" ]; then
+            die "claude is at $elsewhere, outside the PATH of the Nier unit ($UNIT_PATH): link it into ~/.local/bin"
         fi
-    elif [ -e "$dest" ]; then
-        if cmp -s "$dest" "$RELEASE_DIR/deploy/$u"; then
-            suffix=" (replaces an identical copy)"
+        die "claude not found in the PATH of the Nier unit ($UNIT_PATH): install Claude Code first"
+    fi
+    CLAUDE_JSON=$(claude_json_path)
+    [ -f "$CLAUDE_JSON" ] || die "$(short "$CLAUDE_JSON") not found: run claude once and sign in, then run this again"
+
+    OS_ID=$(. /etc/os-release 2>/dev/null && printf '%s' "${ID:-linux}" || echo linux)
+    LINGER=$(loginctl show-user "${USER:-$(id -un)}" -p Linger 2>/dev/null | sed 's/^Linger=//' || true)
+    say "system: $OS_ID x86_64, glibc $GLIBC, systemd user session ok, linger ${LINGER:-unknown}"
+    if [ "$LINGER" = no ]; then
+        note "Nier stops when you log out; loginctl enable-linger keeps it running"
+    fi
+    found=claude
+    missing=""
+    for e in pi codex agy; do
+        if find_engine "$e" >/dev/null; then found="$found, $e"; else missing="$missing${missing:+, }$e"; fi
+    done
+    say "engines: $found${missing:+; not found: $missing}"
+
+    BUILD_INSTALLED=""
+    RELEASE_DIR=""
+    NEW_INSTALL=0
+    if [ -x "$DIR/current/nier" ]; then
+        RELEASE_DIR=$(readlink -f "$DIR/current")
+        BUILD_INSTALLED=$(tr -d '[:space:]' < "$DIR/current/BUILD" 2>/dev/null || true)
+    else
+        NEW_INSTALL=1
+    fi
+
+    SOURCE_BUILD=0
+    if [ -e "$BIN/nier" ] || [ -L "$BIN/nier" ]; then
+        if [ "$(readlink "$BIN/nier" 2>/dev/null || true)" != "$DIR/current/nier" ]; then SOURCE_BUILD=1; fi
+    fi
+    if [ "$SOURCE_BUILD" = 1 ] && [ "$SWITCH" = 0 ]; then
+        target=$(readlink -f "$BIN/nier" 2>/dev/null || echo "$BIN/nier")
+        if [ "$INTERACTIVE" = 1 ] && ask_yn "This machine runs Nier from $(short "$target") (a source build). Switch it to releases?" n; then
+            SWITCH=1
         else
-            suffix=" (replaces your copy, saved in $(short "$BACKUP"))"
-            note "your previous $u is in $(short "$BACKUP"); put local changes in a drop-in (systemctl --user edit ${u%.*})"
-            [ "$u" = nier.service ] && RESTART=1
+            die "this machine runs Nier from $(short "$target") (a source build); nothing changed. Run ./install.sh --switch-from-source to move it to releases"
         fi
     fi
-    act "link $(short "$dest") -> $(short "$want")$suffix" link_unit "$dest" "$u"
-    UNITS_CHANGED=1
-done
-if [ "$UNITS_CHANGED" = 1 ]; then act "run systemctl --user daemon-reload" systemctl --user daemon-reload; fi
-STARTED=0
-for u in "${ENABLE_NOW[@]}"; do
-    state=$(systemctl --user is-enabled "$u" 2>/dev/null || true)
-    if [ "$state" != enabled ]; then
-        act "run systemctl --user enable --now $u" systemctl --user enable --now "$u"
-        [ "$u" = nier.service ] && STARTED=1
-    fi
-    repoint_wants "$u"
-done
-if [ "$RESTART" = 1 ] && [ "$WAS_ACTIVE" = 1 ] && [ "$STARTED" = 0 ]; then
-    if ask_yn "restart Nier now?" y; then
-        act "run systemctl --user restart nier.service" systemctl --user restart nier.service
-    else
-        note "restart Nier later: systemctl --user restart nier.service"
-    fi
-fi
 
-trust_missing=0
-for s in "$(topics_dir)" "$(scratch_dir)"; do
-    is_trusted "$s" || trust_missing=1
-done
-if [ "$trust_missing" = 1 ]; then
-    if [ "$DRY" = 1 ]; then
-        say "would: run nier migrate trust (adds the topics and scratch folders to $(short "$CLAUDE_JSON"), after a backup)"
+    PROFILE_FROM=""
+    if [ -n "$PROFILE" ]; then
+        PROFILE_FROM="from --profile"
+    fi
+    usage_now=$(envval NIER_USAGE)
+    if [ -n "$usage_now" ]; then
+        case $usage_now in ccflare) from_env=work ;; aether) from_env=personal ;; *) from_env="" ;; esac
+        if [ -n "$from_env" ] && [ -n "$PROFILE" ] && [ "$PROFILE" != "$from_env" ]; then
+            die "nier.env has NIER_USAGE=$usage_now ($from_env) but --profile $PROFILE was given: change NIER_USAGE yourself first"
+        fi
+        if [ -z "$PROFILE" ] && [ -n "$from_env" ]; then PROFILE=$from_env; PROFILE_FROM="from NIER_USAGE"; fi
+    fi
+    if [ -z "$PROFILE" ]; then
+        default=personal
+        if find_engine concierge >/dev/null; then default=work; fi
+        if [ "$INTERACTIVE" = 1 ]; then
+            say "Setup:"
+            say "  1) work: usage from ccflare (key by concierge), permissions answered by garde-fou, La Poste"
+            say "  2) personal: usage from aether, Ciel sign-in, phone mirror"
+            ans=$(ask_text "Choose 1 or 2 [$([ "$default" = work ] && echo 1 || echo 2)]: ")
+            case $ans in 1) PROFILE=work ;; 2) PROFILE=personal ;; *) PROFILE=$default ;; esac
+            PROFILE_FROM=asked
+        else
+            PROFILE=$default
+            PROFILE_FROM=default
+        fi
+    fi
+
+    URL_NOW=$(envval NIER_UPDATE_URL)
+    URL_TARGET=""
+    if [ -n "${NIER_UPDATE_URL:-}" ]; then
+        URL_TARGET=${NIER_UPDATE_URL%/}
+        CHANNEL_FROM="from the NIER_UPDATE_URL variable"
+    elif [ -n "$CHANNEL" ]; then
+        URL_TARGET=$(channel_url "$CHANNEL")
+        CHANNEL_FROM="from --channel"
+    elif [ -n "$URL_NOW" ]; then
+        URL_TARGET=$URL_NOW
+        CHANNEL_FROM="from NIER_UPDATE_URL"
+    elif [ "$INTERACTIVE" = 1 ]; then
+        say "Updates:"
+        say "  1) every push to main (latest)"
+        say "  2) tagged versions only (stable)"
+        ans=$(ask_text "Choose 1 or 2 [1]: ")
+        case $ans in 2) URL_TARGET=$(channel_url stable) ;; *) URL_TARGET=$(channel_url latest) ;; esac
+        CHANNEL_FROM=asked
     else
+        URL_TARGET=$(channel_url latest)
+        CHANNEL_FROM=default
+    fi
+    CHANNEL_NAME=$(channel_of "$URL_TARGET")
+
+    if [ "$NEW_INSTALL" = 1 ]; then
         need_tmp
-        mkdir -p "$TMP/trust"
-        trust_env=(NIER_DB="$TMP/trust/nier.db" NIER_CLAUDE_JSON="$CLAUDE_JSON" NIER_TOPICS="$(topics_dir)" NIER_SCRATCH="$(scratch_dir)")
-        while :; do
-            say "run nier migrate trust"
-            if out=$(env "${trust_env[@]}" "$DIR/current/nier" migrate trust 2>&1); then
-                [ -z "$out" ] || printf '%s\n' "$out"
-                break
+        if [ -n "$TARBALL" ]; then
+            [ -f "$TARBALL" ] && [ -f "$TARBALL.sha256" ] || die "--tarball needs the file and its .sha256 next to it"
+            archive=$TARBALL
+            sumfile=$TARBALL.sha256
+            from="$(short "$TARBALL")"
+        else
+            archive=$TMP/$ARCHIVE
+            sumfile=$TMP/$ARCHIVE.sha256
+            from=$URL_TARGET
+            curl -fsSL -o "$archive" "$from/$ARCHIVE" || die "could not download $from/$ARCHIVE"
+            curl -fsSL -o "$sumfile" "$from/$ARCHIVE.sha256" || die "could not download $from/$ARCHIVE.sha256"
+        fi
+        want=$(awk '{print $1; exit}' "$sumfile")
+        have=$(sha256sum "$archive" | awk '{print $1}')
+        [ -n "$want" ] && [ "$want" = "$have" ] || die "sha256 mismatch for $from (expected ${want:-nothing}, got $have); nothing was written"
+        SRC_PKG=$TMP/pkg
+        mkdir "$SRC_PKG"
+        tar -xzf "$archive" -C "$SRC_PKG" --no-same-owner
+        BUILD_NEW=$(tr -d '[:space:]' < "$SRC_PKG/BUILD" 2>/dev/null || true)
+        [[ $BUILD_NEW =~ ^[A-Za-z0-9._-]+$ ]] || die "the archive has no valid BUILD file"
+        [ -x "$SRC_PKG/nier" ] || die "the archive has no nier binary"
+        "$SRC_PKG/nier" --help >/dev/null 2>&1 || die "the nier binary of this release does not run here (glibc $GLIBC): build from source (README, Build)"
+        RELEASE_DIR=$SRC_PKG
+        say "release: $BUILD_NEW from $from (sha256 ok)"
+    else
+        update_check "$URL_TARGET" "$DIR/current/nier"
+        newer=""
+        if [ "${LATEST_AVAILABLE:-}" = true ]; then
+            newer=" (newer: $LATEST_BUILD, use Update in Settings or nier update apply)"
+        fi
+        say "installed: release $BUILD_INSTALLED$newer"
+        if [ -n "$TARBALL" ]; then note "--tarball ignored: a release is already installed (nier update apply changes versions)"; fi
+    fi
+    say "profile: $PROFILE ($PROFILE_FROM)   updates: $CHANNEL_NAME ($CHANNEL_FROM)"
+
+    declare -gA ADD=() CHANGE=()
+    ADD_ORDER=()
+    CHANGE_ORDER=()
+    FIXED=()
+    template=$RELEASE_DIR/deploy/$PROFILE.env.example
+    [ -f "$template" ] || die "$(short "$template") is missing in this release"
+    while IFS= read -r line <&3; do
+        case $line in ''|'#'*) continue ;; esac
+        key=${line%%=*}
+        val=${line#*=}
+        label=$(key_label "$key")
+        given=${!key:-}
+        if [ -n "$label" ]; then
+            if [ -n "$given" ]; then
+                new=$(expand_home "$given")
+            elif has_key "$key"; then
+                continue
+            elif [ "$key" = NIER_MIRROR_HOST_LABEL ]; then
+                new=$(hostname)
+                if [ "$INTERACTIVE" = 1 ]; then
+                    ans=$(ask_text "$label ($key, Enter for $new): ")
+                    new=${ans:-$new}
+                fi
+            elif [ "$INTERACTIVE" = 1 ]; then
+                ans=$(ask_text "$label ($key, Enter to leave it off): ")
+                [ -n "$ans" ] || continue
+                new=$(expand_home "$ans")
+            else
+                continue
             fi
-            [ -z "$out" ] || printf '%s\n' "$out"
-            if [ "$INTERACTIVE" = 1 ] && [[ $out == *"TRUST refused"* ]]; then
-                ans=$(ask_text "Claude Code is running: quit it and press Enter, or type s to skip: ")
-                if [ "$ans" = s ]; then
-                    note "folders not trusted yet: quit Claude Code, then run nier migrate trust"
+        else
+            has_key "$key" && continue
+            case $val in *'<'*) continue ;; esac
+            new=$val
+            FIXED+=("$key")
+        fi
+        if has_key "$key"; then
+            [ "$(envval "$key")" = "$new" ] && continue
+            CHANGE[$key]=$new
+            CHANGE_ORDER+=("$key")
+        else
+            ADD[$key]=$new
+            ADD_ORDER+=("$key")
+        fi
+    done 3< "$template"
+    if has_key NIER_UPDATE_URL; then
+        if [ "$URL_NOW" != "$URL_TARGET" ]; then CHANGE[NIER_UPDATE_URL]=$URL_TARGET; CHANGE_ORDER+=(NIER_UPDATE_URL); fi
+    else
+        ADD[NIER_UPDATE_URL]=$URL_TARGET
+        ADD_ORDER+=(NIER_UPDATE_URL)
+    fi
+    if [ "${#ADD_ORDER[@]}" -gt 0 ] || [ "${#CHANGE_ORDER[@]}" -gt 0 ]; then
+        summary=""
+        [ "${#ADD_ORDER[@]}" -gt 0 ] && summary="add ${ADD_ORDER[*]}"
+        [ "${#CHANGE_ORDER[@]}" -gt 0 ] && summary="$summary${summary:+; }change ${CHANGE_ORDER[*]}"
+        say "nier.env: $summary"
+    fi
+    if [ "$PROFILE" = work ] && ! find_engine concierge >/dev/null; then
+        note "work profile without concierge: no usage meter, no model list (NIER_CCFLARE_KEY_COMMAND, NIER_MODELS_COMMAND)"
+    fi
+    if [ "$PROFILE" = personal ] && [ ! -f "$HOME/.config/aether/key" ]; then
+        note "personal profile without ~/.config/aether/key: no usage meter"
+    fi
+
+    LAUNCHER_NOW=0
+    [ -f "$LAUNCHER" ] && LAUNCHER_NOW=1
+    DESKTOP_OK=0
+    DESKTOP_WHY=""
+    if [ ! -f "$RELEASE_DIR/desktop/nier.desktop" ]; then
+        DESKTOP_WHY="this release has no desktop entry (built before they were shipped)"
+    elif [ ! -f "$RELEASE_DIR/nier-client" ]; then
+        DESKTOP_WHY="this release has no desktop client"
+    elif [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+        DESKTOP_WHY="no graphical session"
+    else
+        libs=$(missing_libs "$RELEASE_DIR/nier-client")
+        if [ -n "$libs" ]; then
+            DESKTOP_WHY="missing libraries: $libs(Ubuntu: sudo apt install libwebkit2gtk-4.1-0 libayatana-appindicator3-1)"
+        else
+            DESKTOP_OK=1
+        fi
+    fi
+    WANT_DESKTOP=0
+    REMOVE_DESKTOP=0
+    if [ "$DESKTOP" = no ]; then
+        [ "$LAUNCHER_NOW" = 1 ] && REMOVE_DESKTOP=1
+    elif [ "$DESKTOP_OK" = 1 ]; then
+        if [ "$DESKTOP" = yes ] || [ "$LAUNCHER_NOW" = 1 ]; then
+            WANT_DESKTOP=1
+        elif ask_yn "Install the desktop app (Nier in the app menu)?" y; then
+            WANT_DESKTOP=1
+        fi
+    else
+        note "desktop launcher and icons left as they are: $DESKTOP_WHY"
+    fi
+
+    MCP_STATE=absent
+    MCP_COMMAND=""
+    if mcp_out=$(timeout 20 "$CLAUDE_BIN" mcp get nier 2>/dev/null </dev/null); then
+        MCP_STATE=present
+        MCP_COMMAND=$(printf '%s\n' "$mcp_out" | sed -n 's/^ *Command: //p' | head -n 1)
+    fi
+    WANT_MCP=0
+    REMOVE_MCP=0
+    if [ "$MCP_STATE" = present ]; then
+        if [ "$MCP" = no ]; then
+            if [ "$MCP_COMMAND" = "$BIN/nier" ]; then REMOVE_MCP=1; else note "MCP server nier uses another command ($MCP_COMMAND): left as is"; fi
+        elif [ "$MCP_COMMAND" != "$BIN/nier" ]; then
+            note "MCP server nier uses another command ($MCP_COMMAND): left as is"
+        fi
+    elif [ "$MCP" = yes ]; then
+        WANT_MCP=1
+    elif [ "$MCP" != no ] && ask_yn "Add Nier's tools to your own Claude Code sessions (claude mcp add -s user)?" y; then
+        WANT_MCP=1
+    fi
+
+    MIRROR_CONFIG=$(envval NIER_MIRROR_CONFIG)
+    MIRROR_CONFIG=${MIRROR_CONFIG:-$HOME/.config/nier/mirror.json}
+    UNITS_NOW=("${UNITS[@]}")
+    ENABLE_NOW=("${ENABLE[@]}")
+    if [ -f "$MIRROR_CONFIG" ] && [ -f "$RELEASE_DIR/deploy/nier-mirror-push.timer" ]; then
+        UNITS_NOW+=(nier-mirror-push.service nier-mirror-push.timer)
+        ENABLE_NOW+=(nier-mirror-push.timer)
+    fi
+
+    if [ "$WANT_DESKTOP" = 1 ]; then say "desktop: install the launcher and icons"; fi
+    if [ "$REMOVE_DESKTOP" = 1 ]; then say "desktop: remove the launcher and icons"; fi
+    if [ "$WANT_MCP" = 1 ]; then say "mcp: register nier in your Claude Code (user scope)"; fi
+    if [ "$REMOVE_MCP" = 1 ]; then say "mcp: remove nier from your Claude Code (user scope)"; fi
+    if [ "$DRY" = 0 ] && [ "$INTERACTIVE" = 1 ]; then
+        ask_yn "continue?" n || { say "nothing changed"; exit 1; }
+    fi
+
+    WAS_ACTIVE=0
+    systemctl --user is-active --quiet nier.service 2>/dev/null && WAS_ACTIVE=1
+    RESTART=0
+
+    if [ "$NEW_INSTALL" = 1 ]; then
+        act "install release $BUILD_NEW into $(short "$DIR")/releases/$BUILD_NEW, current -> releases/$BUILD_NEW" install_release
+        BUILD_INSTALLED=$BUILD_NEW
+        if [ "$DRY" = 0 ]; then RELEASE_DIR=$DIR/current; fi
+    fi
+
+    if [ "$(readlink "$BIN/nier" 2>/dev/null || true)" != "$DIR/current/nier" ]; then
+        act "link $(short "$BIN/nier") -> $(short "$DIR/current/nier")" relink_nier
+        if [ "$WAS_ACTIVE" = 1 ]; then RESTART=1; fi
+    fi
+    if [ "$WANT_DESKTOP" = 1 ] && [ "$(readlink "$BIN/nier-client" 2>/dev/null || true)" != "$DIR/nier-client" ]; then
+        act "link $(short "$BIN/nier-client") -> $(short "$DIR/nier-client")" link_atomic "$DIR/nier-client" "$BIN/nier-client"
+    fi
+
+    if [ "${#ADD_ORDER[@]}" -gt 0 ] || [ "${#CHANGE_ORDER[@]}" -gt 0 ]; then
+        for k in "${CHANGE_ORDER[@]}"; do note "changed $k in $(short "$ENV_FILE")"; done
+        act "write $(short "$ENV_FILE") (0600$([ -f "$ENV_FILE" ] && echo ", previous copy in $(short "$BACKUP")"))" write_env
+        RESTART=1
+    fi
+
+    UNITS_CHANGED=0
+    for u in "${UNITS_NOW[@]}"; do
+        dest=$UNIT_DIR/$u
+        want=$DIR/current/deploy/$u
+        suffix=""
+        if [ -L "$dest" ]; then
+            [ "$(readlink "$dest")" = "$want" ] && continue
+            old=$(readlink "$dest")
+            if [ -e "$dest" ]; then suffix=" (was a link to ${old#"$DIR"/})"; else suffix=" (was a broken link to ${old#"$DIR"/})"; fi
+            if ! { [ -e "$dest" ] && cmp -s "$dest" "$RELEASE_DIR/deploy/$u"; }; then
+                [ "$u" = nier.service ] && RESTART=1
+            fi
+        elif [ -e "$dest" ]; then
+            if cmp -s "$dest" "$RELEASE_DIR/deploy/$u"; then
+                suffix=" (replaces an identical copy)"
+            else
+                suffix=" (replaces your copy, saved in $(short "$BACKUP"))"
+                note "your previous $u is in $(short "$BACKUP"); put local changes in a drop-in (systemctl --user edit ${u%.*})"
+                [ "$u" = nier.service ] && RESTART=1
+            fi
+        fi
+        act "link $(short "$dest") -> $(short "$want")$suffix" link_unit "$dest" "$u"
+        UNITS_CHANGED=1
+    done
+    if [ "$UNITS_CHANGED" = 1 ]; then act "run systemctl --user daemon-reload" systemctl --user daemon-reload; fi
+    STARTED=0
+    for u in "${ENABLE_NOW[@]}"; do
+        state=$(systemctl --user is-enabled "$u" 2>/dev/null || true)
+        if [ "$state" != enabled ]; then
+            act "run systemctl --user enable --now $u" systemctl --user enable --now "$u"
+            [ "$u" = nier.service ] && STARTED=1
+        fi
+        repoint_wants "$u"
+    done
+    if [ "$RESTART" = 1 ] && [ "$WAS_ACTIVE" = 1 ] && [ "$STARTED" = 0 ]; then
+        if ask_yn "restart Nier now?" y; then
+            act "run systemctl --user restart nier.service" systemctl --user restart nier.service
+        else
+            note "restart Nier later: systemctl --user restart nier.service"
+        fi
+    fi
+
+    trust_missing=0
+    for s in "$(topics_dir)" "$(scratch_dir)"; do
+        is_trusted "$s" || trust_missing=1
+    done
+    if [ "$trust_missing" = 1 ]; then
+        if [ "$DRY" = 1 ]; then
+            say "would: run nier migrate trust (adds the topics and scratch folders to $(short "$CLAUDE_JSON"), after a backup)"
+        else
+            need_tmp
+            mkdir -p "$TMP/trust"
+            trust_env=(NIER_DB="$TMP/trust/nier.db" NIER_CLAUDE_JSON="$CLAUDE_JSON" NIER_TOPICS="$(topics_dir)" NIER_SCRATCH="$(scratch_dir)")
+            while :; do
+                say "run nier migrate trust"
+                if out=$(env "${trust_env[@]}" "$DIR/current/nier" migrate trust 2>&1 </dev/null); then
+                    [ -z "$out" ] || printf '%s\n' "$out"
                     break
                 fi
-            else
-                note "folders not trusted yet: quit every claude process, then run nier migrate trust"
-                break
-            fi
-        done
+                [ -z "$out" ] || printf '%s\n' "$out"
+                if [ "$INTERACTIVE" = 1 ] && [[ $out == *"TRUST refused"* ]]; then
+                    ans=$(ask_text "Claude Code is running: quit it and press Enter, or type s to skip: ")
+                    if [ "$ans" = s ]; then
+                        note "folders not trusted yet: quit Claude Code, then run nier migrate trust"
+                        break
+                    fi
+                else
+                    note "folders not trusted yet: quit every claude process, then run nier migrate trust"
+                    break
+                fi
+            done
+        fi
     fi
-fi
 
-if [ "$WANT_DESKTOP" = 1 ]; then
-    changed=0
-    if [ ! -f "$LAUNCHER" ] || [ "$(render_desktop)" != "$(cat "$LAUNCHER")" ]; then
-        act "write $(short "$LAUNCHER")" write_desktop
-        changed=1
-    fi
-    for s in 32 64 128 256 512; do
-        icon=$ICONS/${s}x${s}/apps/nier.png
-        want=$DIR/current/desktop/icons/$s.png
-        if [ "$(readlink "$icon" 2>/dev/null || true)" != "$want" ]; then
-            old=""
-            if [ -L "$icon" ]; then old=" (was a link to $(readlink "$icon"))"; fi
-            act "link $(short "$icon") -> $(short "$want")$old" link_atomic "$want" "$icon"
+    if [ "$WANT_DESKTOP" = 1 ]; then
+        changed=0
+        if [ ! -f "$LAUNCHER" ] || [ "$(render_desktop)" != "$(cat "$LAUNCHER")" ]; then
+            act "write $(short "$LAUNCHER")" write_desktop
             changed=1
         fi
-    done
-    if [ "$changed" = 1 ]; then act "run update-desktop-database and gtk-update-icon-cache" refresh_desktop_caches; fi
-elif [ "$REMOVE_DESKTOP" = 1 ]; then
-    act "remove $(short "$LAUNCHER") and the icons linked into $(short "$DIR")" remove_launcher
-fi
-
-if [ "$WANT_MCP" = 1 ]; then
-    act "run claude mcp add -s user nier -- $BIN/nier mcp" "$CLAUDE_BIN" mcp add -s user nier -- "$BIN/nier" mcp
-elif [ "$REMOVE_MCP" = 1 ]; then
-    act "run claude mcp remove nier -s user" "$CLAUDE_BIN" mcp remove nier -s user
-fi
-
-HEALTH_ADDR=$(envval NIER_HTTP)
-HEALTH_ADDR=${HEALTH_ADDR:-127.0.0.1:7340}
-if [ "$DRY" = 0 ]; then
-    answered=""
-    for _ in $(seq 1 60); do
-        if body=$(curl -fsS -m 5 "http://$HEALTH_ADDR/api/health" 2>/dev/null); then
-            answered=$(printf '%s' "$body" | sed -n 's/.*"build":"\([^"]*\)".*/\1/p')
-            break
-        fi
-        sleep 1
-    done
-    if [ -z "$answered" ]; then
-        for n in "${NOTES[@]}"; do say "note: $n"; done
-        die "Nier did not answer http://$HEALTH_ADDR/api/health within 60 s: journalctl --user -u nier"
+        for s in 32 64 128 256 512; do
+            icon=$ICONS/${s}x${s}/apps/nier.png
+            want=$DIR/current/desktop/icons/$s.png
+            if [ "$(readlink "$icon" 2>/dev/null || true)" != "$want" ]; then
+                old=""
+                if [ -L "$icon" ]; then old=" (was a link to $(readlink "$icon"))"; fi
+                act "link $(short "$icon") -> $(short "$want")$old" link_atomic "$want" "$icon"
+                changed=1
+            fi
+        done
+        if [ "$changed" = 1 ]; then act "run update-desktop-database and gtk-update-icon-cache" refresh_desktop_caches; fi
+    elif [ "$REMOVE_DESKTOP" = 1 ]; then
+        act "remove $(short "$LAUNCHER") and the icons linked into $(short "$DIR")" remove_launcher
     fi
-    say "health: Nier answers, build $answered"
-    if [ "$answered" != "$BUILD_INSTALLED" ]; then note "the running build ($answered) is not the installed one ($BUILD_INSTALLED): restart Nier"; fi
-fi
 
-for n in "${NOTES[@]}"; do say "note: $n"; done
-if [ "$DRY" = 1 ]; then say "dry run, nothing changed"; else say "done"; fi
+    if [ "$WANT_MCP" = 1 ]; then
+        act "run claude mcp add -s user nier -- $BIN/nier mcp" "$CLAUDE_BIN" mcp add -s user nier -- "$BIN/nier" mcp
+    elif [ "$REMOVE_MCP" = 1 ]; then
+        act "run claude mcp remove nier -s user" "$CLAUDE_BIN" mcp remove nier -s user
+    fi
+
+    HEALTH_ADDR=$(envval NIER_HTTP)
+    HEALTH_ADDR=${HEALTH_ADDR:-127.0.0.1:7340}
+    if [ "$DRY" = 0 ]; then
+        answered=""
+        for _ in $(seq 1 60); do
+            if body=$(curl -fsS -m 5 "http://$HEALTH_ADDR/api/health" 2>/dev/null); then
+                answered=$(printf '%s' "$body" | sed -n 's/.*"build":"\([^"]*\)".*/\1/p')
+                break
+            fi
+            sleep 1
+        done
+        if [ -z "$answered" ]; then
+            for n in "${NOTES[@]}"; do say "note: $n"; done
+            die "Nier did not answer http://$HEALTH_ADDR/api/health within 60 s: journalctl --user -u nier"
+        fi
+        say "health: Nier answers, build $answered"
+        if [ "$answered" != "$BUILD_INSTALLED" ]; then note "the running build ($answered) is not the installed one ($BUILD_INSTALLED): restart Nier"; fi
+    fi
+
+    for n in "${NOTES[@]}"; do say "note: $n"; done
+    if [ "$DRY" = 1 ]; then say "dry run, nothing changed"; else say "done"; fi
+}
+
+main "$@"

@@ -2,7 +2,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 const URL_LATEST: &str = "https://github.com/rom618/nier-interface/releases/download/latest";
 
@@ -47,6 +47,7 @@ impl Env {
 echo "systemctl $*" >> "$d/calls.log"
 mkdir -p "$d/sysd"
 for last; do :; done
+case "$2" in enable|daemon-reload|restart) echo "systemctl $2 $(readlink /proc/self/fd/0)" >> "$d/stdin.log" ;; esac
 case "$2" in
   is-enabled) if [ -e "$d/sysd/enabled-$last" ]; then echo enabled; exit 0; fi; echo disabled; exit 1 ;;
   is-active) [ -e "$d/sysd/active-$last" ]; exit $? ;;
@@ -65,6 +66,7 @@ exit 0"#,
             &env.home.join(".local/bin/claude"),
             r#"d="$(dirname "$HOME")"
 echo "claude $*" >> "$d/calls.log"
+echo "claude $1 $2 $(readlink /proc/self/fd/0)" >> "$d/stdin.log"
 case "$1 $2" in
   "mcp get") if [ -e "$d/mcp-registered" ]; then printf 'nier:\n  Scope: User config\n  Type: stdio\n  Command: %s/.local/bin/nier\n  Args: mcp\n' "$HOME"; exit 0; fi; exit 1 ;;
   "mcp add") touch "$d/mcp-registered" ;;
@@ -85,6 +87,10 @@ exit 0"#,
 
     fn calls(&self) -> Vec<String> {
         std::fs::read_to_string(self.root.path().join("calls.log")).unwrap_or_default().lines().map(String::from).collect()
+    }
+
+    fn stdin_log(&self) -> Vec<String> {
+        std::fs::read_to_string(self.root.path().join("stdin.log")).unwrap_or_default().lines().map(String::from).collect()
     }
 
     fn mutating_systemctl(&self) -> Vec<String> {
@@ -115,8 +121,9 @@ exit 0"#,
             &r#"d="$(dirname "$HOME")"
 case "$1" in
   --help) echo usage; exit 0 ;;
-  update) echo '{"current":"@BUILD@","latest":"@BUILD@","available":false}'; exit 0 ;;
+  update) echo "nier update $(readlink /proc/self/fd/0)" >> "$d/stdin.log"; echo '{"current":"@BUILD@","latest":"@BUILD@","available":false}'; exit 0 ;;
   migrate)
+    echo "nier migrate $(readlink /proc/self/fd/0)" >> "$d/stdin.log"
     echo "nier $* topics=$NIER_TOPICS scratch=$NIER_SCRATCH json=$NIER_CLAUDE_JSON db=$NIER_DB" >> "$d/calls.log"
     if [ -e "$d/claude-running" ]; then echo "TRUST refused: 1 claude process(es) running (pid 4242); quit them all, then run nier migrate trust"; exit 1; fi
     printf '{\n  "projects": {\n    "%s": {\n      "hasTrustDialogAccepted": true\n    },\n    "%s": {\n      "hasTrustDialogAccepted": true\n    }\n  }\n}\n' "$NIER_TOPICS" "$NIER_SCRATCH" > "$NIER_CLAUDE_JSON"
@@ -150,7 +157,7 @@ exit 2"#
     fn run_script(&self, script: &Path, args: &[&str], extra: &[(&str, &str)]) -> Out {
         let path = format!("{}:/usr/bin:/bin", self.fakebin.display());
         let mut cmd = Command::new("bash");
-        cmd.arg(script).args(args).current_dir(self.root.path()).env_clear();
+        cmd.arg(script).args(args).current_dir(self.root.path()).env_clear().stdin(Stdio::piped());
         cmd.env("HOME", &self.home).env("PATH", path).env("USER", "tester").env("XDG_RUNTIME_DIR", self.root.path().join("run"));
         for (k, v) in extra {
             cmd.env(k, v);
@@ -261,6 +268,42 @@ fn uc_install_10_enable_links_in_wants_directories_point_at_the_unit_in_the_user
     let o = env.run(&["--yes"], &WORK_ENV);
     assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
     assert_eq!(link_target(&wants), units.join("nier.service").to_string_lossy());
+}
+
+#[test]
+fn uc_install_11_children_never_read_the_script_stdin() {
+    let Some(env) = Env::new("c2c2c2c2c2c2") else { return };
+    let tar = env.tarball("c2c2c2c2c2c2");
+    let tar = tar.to_str().unwrap();
+    assert_eq!(env.run(&work_args(tar), &WORK_ENV).code, Some(0));
+    assert_eq!(env.run(&["--yes"], &WORK_ENV).code, Some(0));
+    let log = env.stdin_log();
+    for what in ["claude mcp add", "nier migrate", "nier update", "systemctl enable", "systemctl daemon-reload"] {
+        assert!(log.iter().any(|l| l.starts_with(what)), "{what} not seen: {log:?}");
+    }
+    let bad: Vec<&String> = log.iter().filter(|l| !l.ends_with("/dev/null")).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+#[test]
+fn uc_install_12_a_truncated_download_runs_nothing() {
+    let Some(env) = Env::new("c3c3c3c3c3c3") else { return };
+    let tar = env.tarball("c3c3c3c3c3c3");
+    let tar = tar.to_str().unwrap();
+    let text = std::fs::read_to_string(repo().join("install.sh")).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.last(), Some(&"main \"$@\""));
+    let before = fingerprint(&env.home);
+    let mut cuts: Vec<usize> = (10..lines.len()).step_by(20).collect();
+    cuts.push(lines.len() - 1);
+    for n in cuts {
+        let part = env.root.path().join("partial.sh");
+        std::fs::write(&part, lines[..n].join("\n")).unwrap();
+        let o = env.run_script(&part, &["--dry-run", "--yes", "--profile", "work", "--tarball", tar], &WORK_ENV);
+        assert!(o.out.is_empty(), "first {n} lines printed: {}", o.out);
+        assert!(env.calls().is_empty(), "first {n} lines ran: {:?}", env.calls());
+        assert_eq!(fingerprint(&env.home), before, "first {n} lines");
+    }
 }
 
 #[test]
