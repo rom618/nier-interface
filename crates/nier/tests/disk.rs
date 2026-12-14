@@ -402,3 +402,17 @@ async fn paths_without_a_filesystem_id_are_all_probed() {
     assert_eq!(s.free_bytes, 1 << 30);
     assert_eq!(s.path, c.scratch_dir.display().to_string());
 }
+
+#[tokio::test]
+async fn refusal_says_space_is_back_while_the_episode_is_held() {
+    let env = common::env().await;
+    env.disk.set_free(0);
+    check_once(&env.state).await;
+    env.disk.set_free(10 << 30);
+    check_once(&env.state).await;
+    assert!(env.state.disk.is_full());
+    let error = env.state.disk.ensure_room().unwrap_err();
+    assert!(matches!(error, nier::error::ServiceError::DiskFull(_)));
+    assert_eq!(error.status(), axum::http::StatusCode::INSUFFICIENT_STORAGE);
+    assert!(error.to_string().contains("space is back"), "{error}");
+}

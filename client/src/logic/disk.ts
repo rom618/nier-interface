@@ -13,8 +13,11 @@ export function bytesStr(n: number): string {
   return `${v >= 100 || Number.isInteger(v) ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
 }
 
+const FULL_BELOW = 256 * 1024 ** 2;
+
 export function diskLine(d: DiskView | null): string | null {
   if (!d) return null;
+  if (d.full && d.free_bytes >= FULL_BELOW) return "Disk full: space is back, resuming…";
   if (d.full) return `Disk full: ${bytesStr(d.free_bytes)} free on ${d.path} — agent replies can't be saved. Free space; Nier resumes by itself.`;
   if (d.low) return `Disk almost full: ${bytesStr(d.free_bytes)} free on ${d.path}`;
   return null;

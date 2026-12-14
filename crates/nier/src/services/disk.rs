@@ -103,7 +103,9 @@ impl Watch {
 
     pub fn ensure_room(&self) -> ServiceResult<()> {
         let s = self.status.lock().unwrap();
-        if s.full {
+        if s.full && s.free_bytes >= FULL_BELOW {
+            Err(ServiceError::DiskFull(format!("disk was full; space is back ({} MB free on {}), Nier resumes in a few seconds", s.free_bytes >> 20, s.path)))
+        } else if s.full {
             Err(ServiceError::DiskFull(format!("disk full: {} MB free on {}; free space, Nier resumes by itself", s.free_bytes >> 20, s.path)))
         } else {
             Ok(())

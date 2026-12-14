@@ -13,6 +13,9 @@ describe("diskLine", () => {
     expect(l).toBe("Disk full: 120 MB free on /home — agent replies can't be saved. Free space; Nier resumes by itself.");
     expect(diskLine({ ...ok, full: true, low: true, free_bytes: 0 })).toContain("Disk full: 0 B free on /");
   });
+  it("says the space is back while the episode is still held", () => {
+    expect(diskLine({ ...ok, full: true, low: true, free_bytes: 10 * 1024 ** 3 })).toBe("Disk full: space is back, resuming…");
+  });
   it("only warns when low", () => {
     expect(diskLine({ ...ok, low: true, free_bytes: 3.2 * 1024 ** 3 })).toBe("Disk almost full: 3.2 GB free on /");
   });
