@@ -316,6 +316,7 @@ async fn busy_workers_block_a_merge_even_as_a_dry_run() {
     let b = topic(&env, "beta", "task").await;
     env.call("POST", &format!("/api/threads/{}/messages", a.thread), Some(json!({"text": "hi"}))).await;
     env.wait_events(a.thread, 2).await;
+    env.idle(a.thread).await;
     env.state.workers.get(a.thread).unwrap().status.lock().unwrap().working = true;
     let err = topic_change::apply(&env.state, b.id, Change::MergeInto(a.id), "rom", None, true).await.unwrap_err();
     assert!(matches!(err, nier::error::ServiceError::Conflict(_)));
@@ -476,6 +477,7 @@ async fn a_thread_with_a_running_session_is_not_archived_and_an_idle_worker_stop
     let thread = second_thread(&env, &area, "live").await;
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 2).await;
+    env.idle(thread).await;
     env.state.workers.get(thread).unwrap().status.lock().unwrap().working = true;
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/archive"), Some(json!({"dry_run": false}))).await;
     assert_eq!(s, 409, "{v}");
