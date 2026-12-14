@@ -1043,3 +1043,26 @@ async fn an_item_undo_writes_only_if_the_item_is_still_as_recorded() {
     assert!(v.to_string().contains("changed since"), "{v}");
     assert_eq!(undo(&env, &w, a, false).await.0, 409);
 }
+
+#[tokio::test]
+async fn a_topic_undo_refuses_when_a_later_item_move_stands() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    for name in ["alpha", "beta", "gamma"] {
+        topic(&env, name, "task").await;
+    }
+    let id = add_item(&env, &w, "alpha", "check the backup").await;
+    let (_, v) = call(&env, &w, "POST", "/api/agent/topics/alpha/merge", Some(json!({"into": "beta", "dry_run": false}))).await;
+    let merge = v["id"].as_i64().unwrap_or_else(|| panic!("{v}"));
+    let (_, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/update"), Some(json!({"topic": "gamma"}))).await;
+    let moved = v["id"].as_i64().unwrap_or_else(|| panic!("{v}"));
+    let (s, v) = undo(&env, &w, merge, false).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v.to_string().contains(&moved.to_string()), "{v}");
+    let gamma = topic_id(&env, "gamma").await;
+    assert_eq!(nier::db::items::get(&env.state.pool, id).await.unwrap().unwrap().topic_id, Some(gamma));
+    assert_eq!(undo(&env, &w, moved, false).await.0, 200);
+    let (s, v) = undo(&env, &w, merge, false).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(nier::db::items::get(&env.state.pool, id).await.unwrap().unwrap().topic_id, Some(topic_id(&env, "alpha").await));
+}

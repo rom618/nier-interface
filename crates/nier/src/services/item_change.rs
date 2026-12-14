@@ -49,7 +49,11 @@ struct ItemRecord {
 
 pub async fn record(state: &AppState, action: &str, before: Option<&ItemRow>, after: &ItemRow, summary: &str, actor: &str) -> ServiceResult<i64> {
     let rec = ItemRecord { before: before.map(ItemSnap::of), after: ItemSnap::of(after) };
-    record_external(state, after.topic_id, action, Some(&after.id.to_string()), &rec, summary, Vec::new(), actor, None).await
+    let touched = match before {
+        Some(b) if b.topic_id != after.topic_id => b.topic_id.into_iter().chain(after.topic_id).collect(),
+        _ => Vec::new(),
+    };
+    record_external(state, after.topic_id, action, Some(&after.id.to_string()), &rec, summary, touched, actor, None).await
 }
 
 fn changed_since(id: i64) -> ServiceError {
