@@ -71,6 +71,10 @@ pub async fn open_cards(pool: &Pool) -> Result<Vec<MessageRow>, DbError> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("{MESSAGE} WHERE decided IS NULL AND card_id IN (SELECT id FROM items WHERE state = 'open')"))).fetch_all(pool).await
 }
 
+pub async fn open_cards_any(pool: &Pool) -> Result<Vec<MessageRow>, DbError> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("{MESSAGE} WHERE card_id IN (SELECT id FROM items WHERE state = 'open')"))).fetch_all(pool).await
+}
+
 pub async fn set_card(pool: &Pool, mid: &str, card_id: i64, now: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE laposte_messages SET card_id = ?, updated = ? WHERE mid = ?").bind(card_id).bind(now).bind(mid).execute(pool).await?;
     Ok(())

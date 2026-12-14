@@ -1130,3 +1130,33 @@ async fn a_card_whose_send_or_refusal_failed_after_la_poste_took_it_stays_open()
         assert_eq!(now["state"], "open", "a failure after La Poste took the message keeps the card: {now}");
     }
 }
+
+#[tokio::test]
+async fn an_incompatible_switch_closes_the_cards_that_kept_their_choice_after_a_failure() {
+    let lp = lp_env(|f| {
+        f.expiring = vec!["i1".into()];
+        f.deliver_fails = true;
+        f.refusal_ends = Some("kept".into());
+    })
+    .await;
+    let billing = lp.topic("billing-export").await;
+    lp.live().await;
+    lp.daemon.arrive("i1", "Mathieu", "the invoice export fails", None);
+    let sent = lp.card("i1").await;
+    let (s, v) = lp.answer(&sent, json!({"choice": "send", "topic_id": billing})).await;
+    assert_eq!(s, 409, "{v}");
+    lp.daemon.arrive("i2", "Yohan", "buy me a pony", None);
+    let refused = lp.card("i2").await;
+    let (s, v) = lp.answer(&refused, json!({"choice": "refuse", "text": "no"})).await;
+    assert_ne!(s, 200, "{v}");
+    lp.daemon.s.lock().unwrap().proto = Some(2);
+    let restarted = nier::AppState::new(lp.env.state.pool.clone(), lp.env.state.config.clone(), lp.env.engine.clone(), lp.env.sink.clone());
+    let (triage, addresses) = nier::services::laposte::spawn(&restarted).unwrap();
+    for task in [triage, addresses] {
+        tokio::time::timeout(Duration::from_secs(10), task).await.expect("a La Poste task kept running once incompatible").unwrap();
+    }
+    for card in [&sent, &refused] {
+        let now = lp.item_where(|i| i["id"] == card["id"]).await;
+        assert_eq!((now["state"].as_str(), now["closed"]["line"].as_str()), (Some("closed"), Some("La Poste changed: its own popup sorts this message")), "{now}");
+    }
+}

@@ -516,7 +516,7 @@ async fn notify(cfg: &LaposteConfig, title: &str, body: &str) -> bool {
 }
 
 async fn close_open_cards(state: &AppState, line: &str) {
-    if let Ok(open) = q::open_cards(&state.pool).await {
+    if let Ok(open) = q::open_cards_any(&state.pool).await {
         for row in open {
             if let Some(card) = row.card_id {
                 let _ = close_item(state, card, line, None, By::Nier).await;
