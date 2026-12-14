@@ -11,6 +11,7 @@ import type {
   TopicView,
 } from "./types";
 import { byActivity } from "../logic/threads";
+import { outageText } from "../logic/disk";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 
@@ -121,8 +122,11 @@ export function adaptEvent(raw: RawEvent): ConversationEvent | null {
     }
     case "button":
       return { ...base, kind: "chip", role: "system", body: { text: str(b.text) } };
-    case "notice":
-      return { ...base, kind: "system", role: "system", body: { text: str(b.text) } };
+    case "notice": {
+      const out = obj(b.disk_full);
+      const text = typeof out.from === "number" && typeof out.to === "number" ? outageText(out.from, out.to) : str(b.text);
+      return { ...base, kind: "system", role: "system", body: { text } };
+    }
     case "marker": {
       const swap = b.kind === "swap" ? { session_id: typeof b.session_id === "string" ? b.session_id : null, context_tokens: typeof b.context_tokens === "number" ? b.context_tokens : null, engine: typeof b.engine === "string" ? b.engine : null } : {};
       return { ...base, kind: "marker", role: "system", body: { kind: str(b.kind), text: str(b.text), ...swap } };

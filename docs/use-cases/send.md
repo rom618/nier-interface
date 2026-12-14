@@ -23,3 +23,9 @@ worker start never makes the interface feel stuck.
   typed, not as a `<pasted_content>` block that the company judge does not read as my words: Nier types
   it line by line (Ctrl+J between lines, Enter once at the end) and pastes only its own labelled text and
   short single lines. The echo still matches it, so it shows once.
+- UC-send-7 (e2e `disk.spec.ts`) While the disk is full the server refuses my send at once with 507
+  `disk full: N MB free on <path>`; the message stays in the thread marked "not sent: disk full…" with
+  Retry and Edit, and a line (`#diskBanner`) says "Disk full: N MB free on <path>" in the warning colour
+  (tooltip: exact bytes). Under 5 GB it only warns ("Disk almost full"). When space is back the line goes
+  and Retry works. Settings says "not healthy, disk full (N free)" instead of "not reachable" when
+  `/api/health` answers 503.

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { serverLine } from "../logic/disk";
 import { getUpdate, health, isDesktop, startUpdate } from "../api/client";
 import type { UpdateStatus } from "../api/types";
 import { type Glass, NOTIFY_AFTER, type TextSize } from "../logic/prefs";
@@ -84,7 +85,7 @@ export function Settings() {
   const [server, setServer] = useState<string>("checking");
   useEffect(() => {
     health()
-      .then((h) => setServer(h.ok ? `running, ${h.workers} agent${h.workers === 1 ? "" : "s"} live` : "not healthy"))
+      .then((h) => setServer(serverLine(h)))
       .catch(() => setServer("not reachable"));
   }, []);
   const desktop = isDesktop();

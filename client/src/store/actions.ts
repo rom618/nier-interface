@@ -590,8 +590,11 @@ export function handleStream(m: StreamMessage) {
       void pollMe();
       break;
     case "hello":
-      set({ serverApi: m.data.api });
+      set({ serverApi: m.data.api, disk: m.data.disk });
       void checkUpdate().catch((e) => console.warn("update check", e));
+      break;
+    case "disk":
+      set({ disk: m.data });
       break;
     case "slots":
       applySlots(m.data);

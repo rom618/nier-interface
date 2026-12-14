@@ -26,6 +26,7 @@ import type {
 import type { ThreadAccounts, ThreadRoutes } from "../logic/accounts";
 import type { Picks } from "../logic/outbox";
 import type { FormState } from "../logic/promptForm";
+import type { DiskView } from "../api/types";
 import type { Slots } from "../logic/slots";
 import { emptySlots, normalizePinned } from "../logic/slots";
 import { syncPicks } from "../logic/outbox";
@@ -164,6 +165,7 @@ export interface State {
   hostLabel: string | null;
   laposte: LaposteStatus | null;
   serverApi: number | null;
+  disk: DiskView | null;
   updateBanner: boolean;
 }
 
@@ -240,6 +242,7 @@ const initial: State = {
   hostLabel: null,
   laposte: null,
   serverApi: null,
+  disk: null,
   updateBanner: false,
 };
 

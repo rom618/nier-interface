@@ -266,6 +266,7 @@ async fn mark_dead(state: &AppState, r: &Running) {
 }
 
 pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Running>> {
+    state.disk.ensure_room()?;
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     match thread.state.as_str() {
         "done" => return Err(ServiceError::Conflict("thread is done".into())),
@@ -748,6 +749,7 @@ async fn wait_bootstrap_turn(state: &AppState, running: &Running) {
 }
 
 pub async fn deliver_text(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<()> {
+    state.disk.ensure_room()?;
     let running = ensure(state, thread_id).await?;
     wait_bootstrap_turn(state, &running).await;
     let was_working = mark_working(&running);
@@ -853,6 +855,7 @@ pub async fn send_from_app(state: &AppState, thread_id: i64, text: &str) -> Serv
 }
 
 async fn send_as(state: &AppState, thread_id: i64, text: &str, origin: Origin, context: Option<&str>) -> ServiceResult<EventView> {
+    state.disk.ensure_room()?;
     validate_message(text)?;
     let accepted = accept_message(state, thread_id, text, origin, context).await?;
     crate::services::delivery::enqueue(state, thread_id, crate::services::delivery::Job::Message { event_id: accepted.event.id, text: accepted.sent_text, outbox: accepted.outbox });
@@ -865,6 +868,7 @@ pub enum Posted {
 }
 
 pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: bool) -> ServiceResult<Posted> {
+    state.disk.ensure_room()?;
     validate_message(text)?;
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     if !now && !text.starts_with('!') && crate::services::held::should_hold(state, &thread).await? {
@@ -1379,6 +1383,7 @@ async fn died_context(state: &AppState, worker_id: i64, cause: &str) -> bugs::Bu
 
 pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
     let mut report = SweepReport::default();
+    let disk_full = state.disk.is_full();
     for running in state.workers.all() {
         if running.status.lock().unwrap().stopping {
             continue;
@@ -1399,7 +1404,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             if waiting_on_user {
                 s.last_growth = now;
             }
-            let stuck = !waiting_on_user && s.working && !s.stuck_reported && now - s.last_growth >= state.config.stuck_secs * 1000;
+            let stuck = !disk_full && !waiting_on_user && s.working && !s.stuck_reported && now - s.last_growth >= state.config.stuck_secs * 1000;
             if stuck {
                 s.stuck_reported = true;
             }
@@ -1425,7 +1430,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             let s = running.status.lock().unwrap();
             !s.open_tools.is_empty() || s.tools_idle_since >= cutoff
         };
-        if !tool_holds && events_q::count_missing_echo(&state.pool, running.thread_id, cutoff).await.unwrap_or(0) > 0 {
+        if !disk_full && !tool_holds && events_q::count_missing_echo(&state.pool, running.thread_id, cutoff).await.unwrap_or(0) > 0 {
             bugs::report(state, BugKind::MessageNotDelivered, None, &format!("a message of thread {} has no echo in the transcript", running.thread_id)).await;
             report.undelivered += 1;
         }

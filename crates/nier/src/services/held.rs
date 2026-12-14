@@ -53,6 +53,7 @@ pub async fn take_back(state: &AppState, thread_id: i64, held_id: i64) -> Servic
 }
 
 pub async fn send_now(state: &AppState, thread_id: i64) -> ServiceResult<EventView> {
+    state.disk.ensure_room()?;
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let rows = state.lanes.take_held(q::list(&state.pool, thread_id).await?);
     if rows.is_empty() {

@@ -450,6 +450,9 @@ pub async fn answer(state: &AppState, id: i64, a: ItemAnswer, session: &str) -> 
     if a.choice.is_none() && a.note.is_none() {
         return Err(ServiceError::BadRequest("choice or note is required".into()));
     }
+    if item.blocking {
+        state.disk.ensure_room()?;
+    }
     if !q::select(&state.pool, id, a.choice.as_deref(), a.note.as_deref(), now_ms()).await? {
         return Err(ServiceError::Conflict("item is not open".into()));
     }

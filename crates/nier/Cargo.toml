@@ -21,6 +21,7 @@ futures-util.workspace = true
 getrandom.workspace = true
 hex.workspace = true
 reqwest.workspace = true
+rustix.workspace = true
 rustls.workspace = true
 sentry.workspace = true
 serde.workspace = true

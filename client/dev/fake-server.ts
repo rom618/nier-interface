@@ -115,6 +115,7 @@ interface Db {
 const scriptLogs = new Map<number, string[]>();
 const undoers = new Map<number, () => void>();
 let db: Db = seed();
+const diskState = { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" };
 const hooks = { delay: 0, failDelivery: false, hold: false };
 const laposte = { state: "off", detail: null as string | null, sent: [] as { topic: number; to: string; type: string; body: string }[], replies: [] as { mid: string; text: string }[], refused: [] as { mid: string; reason: string }[] };
 const update = { enabled: false, current: "fake", latest: null as string | null, available: false, state: null as null | { state: string; build: string; step: string; error?: string; at: number } };
@@ -1019,7 +1020,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 
   if (path === "/api/stream") {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
-    res.write(`event: hello\ndata: ${JSON.stringify({ type: "hello", build: "fake", api: 1 })}\n\n`);
+    res.write(`event: hello\ndata: ${JSON.stringify({ type: "hello", build: "fake", api: 1, disk: diskState })}\n\n`);
     clients.add(res);
     const hb = setInterval(() => res.write(": ping\n\n"), 15000);
     req.on("close", () => {
@@ -1041,6 +1042,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       hooks.delay = 0;
       hooks.failDelivery = false;
       hooks.hold = false;
+      Object.assign(diskState, { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" });
       Object.assign(laposte, { state: "off", detail: null, sent: [], replies: [], refused: [] });
       Object.assign(update, { enabled: false, current: "fake", latest: null, available: false, state: null });
       Object.assign(me, { read_only: false, mirror: false, as_of: null, host_label: null });
@@ -1133,6 +1135,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (path === "/dev/steal-held") {
       held = [];
       return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/disk") {
+      Object.assign(diskState, b);
+      emit("disk", { type: "disk", ...diskState });
+      return json(res, 200, diskState);
     }
     if (path === "/dev/fail-delivery") {
       hooks.failDelivery = b.on !== false;
@@ -1278,7 +1285,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       { name: "codex", label: "Codex", capabilities: ["session_id", "resume", "compact", "models", "effort"], models: [{ id: "astra", label: "GPT Astra (gpt-6.2-astra)", group: "main", provider: "ccflare-codex" }], efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], default_model: null, default_effort: null, models_error: null },
     ]);
   }
-  if (path === "/api/health" && m === "GET") return json(res, 200, { ok: true, workers: 1, db: true, build: "fake", api: 1 });
+  if (path === "/api/health" && m === "GET") return json(res, diskState.full ? 503 : 200, { ok: !diskState.full, workers: 1, db: true, disk_full: diskState.full, disk_free: diskState.free_bytes, build: "fake", api: 1 });
   if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics.map(topicView));
   if ((r = /^\/api\/threads\/(\d+)\/tasks$/.exec(path)) && m === "GET") {
     if (!findThread(Number(r[1]))) return json(res, 404, { error: "no such thread" });
@@ -1340,6 +1347,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const f = findThread(id);
     if (!f) return json(res, 404, { error: "no thread" });
     if (f.thread.state !== "active") return json(res, 409, { error: "thread done or paused" });
+    if (diskState.full) return json(res, 507, { error: `disk full: ${Math.floor(diskState.free_bytes / 1048576)} MB free on ${diskState.path}` });
     const b = await body(req);
     const text = String(b.text ?? "");
     const slash = slashName(text);
@@ -1383,6 +1391,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const id = Number(r[1]);
     const ev = (db.events[id] ?? []).find((e) => e.id === Number(r![2]));
     if (!ev) return json(res, 404, { error: "no message" });
+    if (diskState.full) return json(res, 507, { error: `disk full: ${Math.floor(diskState.free_bytes / 1048576)} MB free on ${diskState.path}` });
     const bd = ev.body as { text: string; delivery?: string };
     if (bd.delivery !== "failed") return json(res, 409, { error: "only a message that failed can be retried" });
     failing.delete(ev.id);

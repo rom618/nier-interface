@@ -129,7 +129,7 @@ async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: 
             }
         }
         Err(e) => {
-            if !matches!(e, ServiceError::Conflict(_)) {
+            if !matches!(e, ServiceError::Conflict(_) | ServiceError::DiskFull(_)) {
                 bugs::report(state, BugKind::DeliveryFailed, None, &format!("a message of thread {thread_id} was not delivered: {e}")).await;
             }
             publish(state, thread_id, event_id, "failed", Some(&e.to_string())).await;
@@ -211,6 +211,7 @@ async fn failed_message(state: &AppState, thread_id: i64, event_id: i64) -> Serv
 
 pub async fn retry(state: &AppState, thread_id: i64, event_id: i64) -> ServiceResult<()> {
     let row = failed_message(state, thread_id, event_id).await?;
+    state.disk.ensure_room()?;
     let body: Value = serde_json::from_str(&row.body_json).unwrap_or(Value::Null);
     let text = body.get("text").and_then(Value::as_str).unwrap_or("").to_string();
     let sent_text = body.get("sent_text").and_then(Value::as_str).map(str::to_string);

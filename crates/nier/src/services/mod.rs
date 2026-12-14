@@ -18,6 +18,7 @@ pub mod buttons;
 pub mod commands;
 pub mod conversation;
 pub mod delivery;
+pub mod disk;
 pub mod health;
 pub mod held;
 pub mod topic_bundle;

@@ -33,6 +33,7 @@ pub struct AppState {
     pub laposte: Arc<services::laposte::Hub>,
     pub models: Arc<services::models::Cache>,
     pub update: Arc<services::update::Cache>,
+    pub disk: Arc<services::disk::Watch>,
 }
 
 impl AppState {
@@ -46,6 +47,7 @@ impl AppState {
             laposte: Arc::new(services::laposte::Hub::default()),
             models: Arc::new(services::models::Cache::default()),
             update: Arc::new(services::update::Cache::default()),
+            disk: Arc::new(services::disk::Watch::new(Arc::new(services::disk::StatvfsProbe))),
             signin, pool, config, bus: services::stream::Bus::default(), engine, sink, workers: Arc::new(services::workers::Registry::default()), lanes: Arc::new(services::delivery::Lanes::default()), pending_waiters: Arc::new(services::pending::Waiters::default()),
         }
     }

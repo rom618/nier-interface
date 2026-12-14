@@ -24,6 +24,7 @@ import { Triage } from "./components/Triage";
 import { UsageStrip } from "./components/UsageMeter";
 import { useMobile } from "./components/Primitives";
 import { installKeyboard } from "./keyboard";
+import { diskLine, diskTitle } from "./logic/disk";
 import { mirrorLine } from "./logic/readonly";
 import { init, loadTheme, markCurrentRead, setRail, stopStream } from "./store/actions";
 import { installNotifications } from "./store/notify";
@@ -42,6 +43,7 @@ export function App() {
   const alt = useStore((s) => s.alt);
   const mirror = useStore((s) => s.mirror);
   const updateBanner = useStore((s) => s.updateBanner);
+  const disk = useStore((s) => s.disk);
   const asOf = useStore((s) => s.asOf);
   const hostLabel = useStore((s) => s.hostLabel);
   const mobile = useMobile();
@@ -83,6 +85,11 @@ export function App() {
           <button onClick={() => void relaunchNow()}>
             Relaunch
           </button>
+        </div>
+      )}
+      {disk && diskLine(disk) && (
+        <div className={`sysline disk${disk.full ? " full" : ""}`} role="status" id="diskBanner" title={diskTitle(disk)}>
+          {diskLine(disk)}
         </div>
       )}
       {mirror && (

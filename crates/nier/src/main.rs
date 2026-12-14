@@ -131,6 +131,7 @@ async fn serve() -> anyhow::Result<()> {
     nier::services::pending::spawn_restart_expiry(state.clone());
     nier::services::topics::ensure_chat(&state).await?;
     nier::services::workers::spawn_sweeper(state.clone());
+    nier::services::disk::spawn_disk_watch(state.clone());
     nier::services::warming::spawn_warmer(state.clone());
     if state.config.sort_weekly {
         nier::services::sort::spawn_weekly(state.clone());

@@ -168,7 +168,11 @@ export async function request<T>(method: string, path: string, body?: unknown): 
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
-export const health = () => request<HealthOut>("GET", "/api/health");
+export async function health(): Promise<HealthOut> {
+  const res = await rawFetch("/api/health", { method: "GET" });
+  if (!res.ok && res.status !== 503) throw new ApiError(res.status, res.statusText);
+  return JSON.parse(await res.text()) as HealthOut;
+}
 
 export const getUpdate = () => request<UpdateStatus>("GET", "/api/update");
 
