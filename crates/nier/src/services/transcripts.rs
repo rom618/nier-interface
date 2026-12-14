@@ -1,6 +1,6 @@
 use crate::AppState;
 use crate::db::events::{self as events_q, NewImported};
-use crate::db::transcripts::{self as q, NewTranscript, TranscriptRow};
+use crate::db::transcripts::{self as q, NewTranscript, Seen, TranscriptRow};
 use crate::db::{now_ms, topics as topics_q, workers as workers_q};
 use crate::engine::claude_code::transcript::parse_timestamp_ms;
 use crate::engine::{EngineEvent, EngineEventKind, codex, transcript_parser};
@@ -25,6 +25,7 @@ const INTERNAL_MARKERS: &[&str] = &["[nier-internal]", "[cache-keepalive]"];
 const AUTO_CULL: &[&str] = &["empty", "aborted", "internal", "mirror"];
 const MIRROR_MARKERS: &[&str] = &["[This conversation was continued from Claude Code session ", "[This conversation was continued from pi session "];
 
+const SEEN_BATCH: usize = 500;
 static SCAN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Clone, Debug, PartialEq)]
@@ -459,6 +460,25 @@ struct Env {
     folders: Folders,
     now: i64,
     apply: bool,
+    seen: std::sync::Mutex<Vec<Seen>>,
+}
+
+impl Env {
+    fn defer_seen(&self, id: i64, path: &str, f: &Found) {
+        self.seen.lock().expect("seen lock").push(Seen { id, path: path.to_string(), bytes: f.size, ended: Some(f.mtime) });
+    }
+}
+
+async fn flush_seen(state: &AppState, env: &Env, min: usize) -> ServiceResult<()> {
+    let rows = {
+        let mut seen = env.seen.lock().expect("seen lock");
+        if seen.is_empty() || seen.len() < min {
+            return Ok(());
+        }
+        std::mem::take(&mut *seen)
+    };
+    q::touch_seen_many(&state.pool, &rows, env.now).await?;
+    Ok(())
 }
 
 fn new_row(f: &Found, a: &Analysis, o: &Outcome, origin: &str, parent: Option<i64>, now: i64) -> NewTranscript {
@@ -642,7 +662,7 @@ async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<O
         && row.origin == "nier"
     {
         if env.apply {
-            q::touch_seen(&state.pool, row.id, &path, f.size, Some(f.mtime), env.now).await?;
+            env.defer_seen(row.id, &path, f);
         }
         return Ok(Some(outcome_of_row(row)));
     }
@@ -653,7 +673,7 @@ async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<O
         if env.apply {
             q::upsert_nier(&state.pool, f.engine, &f.session_id, topic, thread, &cwd, env.now).await?;
             if let Some(row) = q::find(&state.pool, f.engine, &f.session_id, "").await? {
-                q::touch_seen(&state.pool, row.id, &path, f.size, Some(f.mtime), env.now).await?;
+                env.defer_seen(row.id, &path, f);
                 return Ok(Some(outcome_of_row(&row)));
             }
         }
@@ -669,7 +689,7 @@ async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<O
         && (sticky || !grew && row.state != "unsorted")
     {
         if env.apply {
-            q::touch_seen(&state.pool, row.id, &path, f.size, Some(f.mtime), env.now).await?;
+            env.defer_seen(row.id, &path, f);
         }
         return Ok(Some(outcome_of_row(row)));
     }
@@ -703,7 +723,7 @@ async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<O
             let row = q::upsert(&state.pool, &new_row(&f2, &analysis, &o, "terminal", None, env.now)).await?;
             o.row_id = Some(row.id);
         } else if let Some(row) = &existing {
-            q::touch_seen(&state.pool, row.id, &path, f.size, Some(f.mtime), env.now).await?;
+            env.defer_seen(row.id, &path, f);
         }
         if let Some(id) = o.row_id {
             q::set_state(&state.pool, id, &o.state, o.cull.as_deref(), o.topic_id, o.thread_id).await?;
@@ -895,7 +915,7 @@ pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<ScanReport> 
     let found = tokio::task::spawn_blocking(move || discover(&cfg)).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
     let folders = Folders { entries: q::folder_map(&state.pool).await?, legacy: state.config.legacy_issues_dir.as_deref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), general: crate::db::topics::general_topic(&state.pool).await?.map(|t| t.id) };
     let mirrors = load_mirror_paths(&state.config.mirrors_file);
-    let env = Env { private, folders, mirrors, now, apply: !dry_run };
+    let env = Env { private, folders, mirrors, now, apply: !dry_run, seen: std::sync::Mutex::new(Vec::new()) };
     let mut report = ScanReport { dry_run, found: found.len() as i64, ..ScanReport::default() };
     let mut groups: HashSet<Option<String>> = HashSet::new();
     let mut mains: HashMap<(String, String), Outcome> = HashMap::new();
@@ -904,7 +924,9 @@ pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<ScanReport> 
             tally(&mut report, &o, &mut groups, true);
             mains.insert((f.engine.to_string(), f.session_id.clone()), o);
         }
+        flush_seen(state, &env, SEEN_BATCH).await?;
     }
+    flush_seen(state, &env, 1).await?;
     for f in found.iter().filter(|f| !f.agent_id.is_empty()) {
         let parent = mains.get(&(f.engine.to_string(), f.session_id.clone()));
         if let Some(o) = process_sub(state, &env, f, parent).await? {

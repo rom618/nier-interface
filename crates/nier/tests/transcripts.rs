@@ -469,3 +469,33 @@ async fn sort_moves_follow_transcripts() {
     let moved = fx.row("claude-code", "c-alpha-1", "").await;
     assert_eq!((moved.id, moved.topic_id, moved.thread_id), (row.id, Some(ids.general.0), Some(ids.general.1)));
 }
+
+#[tokio::test]
+async fn scan_of_unchanged_sessions_commits_in_batches() {
+    let env = common::env().await;
+    std::fs::write(&env.state.config.private_paths_file, "# private\n").unwrap();
+    let t = env.new_thread("bulk").await;
+    let topic_id: i64 = sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(t).fetch_one(&env.state.pool).await.unwrap();
+    let dir = env.state.config.claude_projects_dir.join("-bulk");
+    std::fs::create_dir_all(&dir).unwrap();
+    for i in 0..400 {
+        let session = format!("bulk-{i}");
+        tq::upsert_nier(&env.state.pool, "claude-code", &session, topic_id, t, "/w", 1).await.unwrap();
+        let file = dir.join(format!("{session}.jsonl"));
+        std::fs::write(&file, format!("{}\n", json!({"type": "user", "uuid": format!("u{i}"), "cwd": "/w", "message": {"content": "x"}}))).unwrap();
+        set_age(&file, 3600);
+    }
+    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(&env.state.pool).await.unwrap();
+    let mut reader = env.state.pool.acquire().await.unwrap();
+    sqlx::query("BEGIN").execute(&mut *reader).await.unwrap();
+    sqlx::query_scalar::<_, i64>("SELECT count(*) FROM transcripts").fetch_one(&mut *reader).await.unwrap();
+    nier::services::transcripts::scan(&env.state, false).await.unwrap();
+    let (_, log, _): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(PASSIVE)").fetch_one(&env.state.pool).await.unwrap();
+    sqlx::query("ROLLBACK").execute(&mut *reader).await.unwrap();
+    drop(reader);
+    assert!(log < 50, "wal frames after scan: {log}");
+    for i in 0..400 {
+        let row = tq::find(&env.state.pool, "claude-code", &format!("bulk-{i}"), "").await.unwrap().unwrap();
+        assert!(row.scanned > 1 && row.bytes > 0 && row.path.ends_with(&format!("bulk-{i}.jsonl")), "row {i}: {row:?}");
+    }
+}
