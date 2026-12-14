@@ -68,6 +68,8 @@ jobs:
           cp -r client/dist "$out/pkg/web"
           cp -r deploy "$out/pkg/deploy"
           cp -r mods "$out/pkg/mods"
+          cp install.sh "$out/pkg/install.sh"
+          cp install.sh "$out/install.sh"
           mkdir -p "$out/pkg/desktop/icons"
           cp client/deploy/nier.desktop "$out/pkg/desktop/nier.desktop"
           cp client/src-tauri/icons/32x32.png "$out/pkg/desktop/icons/32.png"
@@ -88,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist-release
-          files="nier-linux-x86_64.tar.gz nier-linux-x86_64.tar.gz.sha256 latest.json"
+          files="nier-linux-x86_64.tar.gz nier-linux-x86_64.tar.gz.sha256 latest.json install.sh"
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.txt $files
           else
