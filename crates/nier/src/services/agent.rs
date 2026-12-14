@@ -67,8 +67,31 @@ pub struct AgentItem {
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct ItemOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<i64>,
+    pub dry_run: bool,
     pub changed: bool,
-    pub item: AgentItem,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<AgentItem>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
+impl ItemOut {
+    fn applied(changed: bool, item: AgentItem) -> Self {
+        ItemOut { id: None, dry_run: false, changed, item: Some(item), plan: Vec::new(), hint: None }
+    }
+
+    fn dry(item: Option<AgentItem>, plan: Option<String>, nothing: String) -> Self {
+        let hint = if plan.is_some() { "nothing changed yet; send dry_run false to apply".to_string() } else { nothing };
+        ItemOut { id: None, dry_run: true, changed: false, item, plan: plan.into_iter().collect(), hint: Some(hint) }
+    }
+
+    fn already(dry_run: bool, item: AgentItem, nothing: String) -> Self {
+        if dry_run { Self::dry(Some(item), None, nothing) } else { Self::applied(false, item) }
+    }
 }
 
 pub fn clamp_limit(limit: Option<usize>) -> usize {
@@ -254,7 +277,7 @@ pub async fn item_list(state: &AppState, topic: Option<&str>, state_filter: Opti
         .collect())
 }
 
-pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, owner: iq::Owner) -> ServiceResult<ItemOut> {
+pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, owner: iq::Owner, dry_run: bool) -> ServiceResult<ItemOut> {
     if !AGENT_ITEM_KINDS.contains(&kind) {
         return Err(ServiceError::BadRequest("kind must be later or check".into()));
     }
@@ -265,11 +288,16 @@ pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, 
     let topic = resolve_topic(state, topic).await?;
     let n = NewItem { kind: kind.into(), short: items::short_of(text), text: text.into(), topic_id: Some(topic.id), allow_other: true, choices_json: Some(r#"[{"id":"done","label":"Done"}]"#.into()), owner, ..Default::default() };
     if let Some(existing) = items::find_open_same(state, &n, kind).await? {
-        return Ok(ItemOut { changed: false, item: item_view(existing) });
+        let nothing = format!("nothing to do: item {} is already open with this text", existing.id);
+        return Ok(ItemOut::already(dry_run, item_view(existing), nothing));
+    }
+    if dry_run {
+        let plan = format!("add a {kind} item for the {} to {}: {}", n.owner.as_str(), topic.name, n.short);
+        return Ok(ItemOut::dry(None, Some(plan), String::new()));
     }
     let view = items::create(state, n).await?;
     let row = iq::get(&state.pool, view.id).await?.ok_or(ServiceError::NotFound)?;
-    Ok(ItemOut { changed: true, item: item_view(row) })
+    Ok(ItemOut::applied(true, item_view(row)))
 }
 
 async fn own_item(state: &AppState, id: i64) -> ServiceResult<iq::ItemRow> {
@@ -283,33 +311,41 @@ async fn own_item(state: &AppState, id: i64) -> ServiceResult<iq::ItemRow> {
     Ok(row)
 }
 
-pub async fn item_close(state: &AppState, id: i64, note: Option<&str>) -> ServiceResult<ItemOut> {
+pub async fn item_close(state: &AppState, id: i64, note: Option<&str>, dry_run: bool) -> ServiceResult<ItemOut> {
     let row = own_item(state, id).await?;
     if !matches!(row.state.as_str(), "open" | "selected") {
-        return Ok(ItemOut { changed: false, item: item_view(row) });
+        let nothing = format!("nothing to do: item {id} is already closed");
+        return Ok(ItemOut::already(dry_run, item_view(row), nothing));
     }
     let note = note.map(str::trim).filter(|n| !n.is_empty()).map(|n| n.chars().take(ITEM_TEXT_MAX).collect::<String>());
     let line = format!("closed by the agent: {}", note.unwrap_or_else(|| row.short.clone()));
+    if dry_run {
+        return Ok(ItemOut::dry(Some(item_view(row.clone())), Some(format!("close item {id}: {}", row.short)), String::new()));
+    }
     iq::close(&state.pool, id, &line, false, iq::By::Agent, now_ms()).await?;
     let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     items::publish(state, row.clone()).await?;
-    Ok(ItemOut { changed: true, item: item_view(row) })
+    Ok(ItemOut::applied(true, item_view(row)))
 }
 
-pub async fn item_reopen(state: &AppState, id: i64) -> ServiceResult<ItemOut> {
+pub async fn item_reopen(state: &AppState, id: i64, dry_run: bool) -> ServiceResult<ItemOut> {
     let row = own_item(state, id).await?;
     if matches!(row.state.as_str(), "open" | "selected") {
-        return Ok(ItemOut { changed: false, item: item_view(row) });
+        let nothing = format!("nothing to do: item {id} is already open");
+        return Ok(ItemOut::already(dry_run, item_view(row), nothing));
+    }
+    if dry_run {
+        return Ok(ItemOut::dry(Some(item_view(row.clone())), Some(format!("reopen item {id}: {}", row.short)), String::new()));
     }
     if !iq::reopen(&state.pool, id, now_ms()).await? {
         return Err(ServiceError::Conflict("an open item with the same source exists".into()));
     }
     let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     items::publish(state, row.clone()).await?;
-    Ok(ItemOut { changed: true, item: item_view(row) })
+    Ok(ItemOut::applied(true, item_view(row)))
 }
 
-pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: Option<&str>) -> ServiceResult<ItemOut> {
+pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: Option<&str>, dry_run: bool) -> ServiceResult<ItemOut> {
     if text.is_none() && topic.is_none() {
         return Err(ServiceError::BadRequest("give text, topic or both".into()));
     }
@@ -332,13 +368,17 @@ pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: O
         return Err(ServiceError::BadRequest("the item has no topic: give topic".into()));
     };
     if new_text == row.text && Some(new_topic) == row.topic_id {
-        return Ok(ItemOut { changed: false, item: item_view(row) });
+        let nothing = format!("nothing to do: item {id} is already as asked");
+        return Ok(ItemOut::already(dry_run, item_view(row), nothing));
+    }
+    if dry_run {
+        return Ok(ItemOut::dry(Some(item_view(row.clone())), Some(format!("update item {id}: {}", row.short)), String::new()));
     }
     let short = if new_text == row.text { row.short.clone() } else { items::short_of(&new_text) };
     iq::set_text_topic(&state.pool, id, &new_text, &short, new_topic, now_ms()).await?;
     let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     items::publish(state, row.clone()).await?;
-    Ok(ItemOut { changed: true, item: item_view(row) })
+    Ok(ItemOut::applied(true, item_view(row)))
 }
 
 #[cfg(test)]

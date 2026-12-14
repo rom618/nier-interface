@@ -275,6 +275,45 @@ async fn items_close_refuses_laposte_and_imported_todo_lines() {
 }
 
 #[tokio::test]
+async fn item_dry_runs_answer_like_the_real_call() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let t = topic(&env, "alpha", "task").await;
+    let add = |topic: &str, kind: &str, text: &str, dry: bool| json!({"topic": topic, "kind": kind, "text": text, "owner": "person", "dry_run": dry});
+    assert_eq!(call(&env, &w, "POST", "/api/agent/items", Some(add("nope", "later", "x", false))).await.0, 404);
+    assert_eq!(call(&env, &w, "POST", "/api/agent/items", Some(add("nope", "later", "x", true))).await.0, 404);
+    assert_eq!(call(&env, &w, "POST", "/api/agent/items", Some(add("alpha", "question", "x", true))).await.0, 400);
+    assert_eq!(call(&env, &w, "POST", "/api/agent/items", Some(add("alpha", "later", " ", true))).await.0, 400);
+    let (_, v) = call(&env, &w, "POST", "/api/agent/items", Some(add("alpha", "later", "same words", false))).await;
+    let id = v["item"]["id"].as_i64().unwrap();
+    let (s, v) = call(&env, &w, "POST", "/api/agent/items", Some(add("alpha", "later", "same words", true))).await;
+    assert_eq!((s, v["changed"].as_bool(), v["item"]["id"].as_i64()), (200, Some(false), Some(id)), "{v}");
+    assert!(v["plan"].is_null() && v["hint"].is_string(), "{v}");
+    assert_eq!(call(&env, &w, "POST", "/api/agent/items/999/close", Some(json!({"dry_run": true}))).await.0, 404);
+    let mail = nier::db::items::NewItem { kind: "later".into(), short: "mail".into(), text: "mail".into(), topic_id: Some(t), laposte_mid: Some("m1".into()), ..Default::default() };
+    let mid = nier::services::items::create(&env.state, mail).await.unwrap().id;
+    assert_eq!(call(&env, &w, "POST", &format!("/api/agent/items/{mid}/close"), Some(json!({"dry_run": true}))).await.0, 403);
+    assert_eq!(call(&env, &w, "POST", &format!("/api/agent/items/{id}/update"), Some(json!({"dry_run": true}))).await.0, 400);
+    assert_eq!(call(&env, &w, "POST", &format!("/api/agent/items/{id}/update"), Some(json!({"topic": "nope", "dry_run": true}))).await.0, 404);
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/reopen"), Some(json!({"dry_run": true}))).await;
+    assert_eq!((s, v["plan"].is_null()), (200, true), "{v}");
+    let (s, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({"dry_run": true}))).await;
+    assert_eq!((s, v["plan"].as_array().map(Vec::len)), (200, Some(1)), "{v}");
+    let (_, v) = call(&env, &w, "GET", "/api/agent/items?state=open", None).await;
+    assert_eq!(v.as_array().unwrap().len(), 1);
+    let n = writes(&env).await.len();
+    call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({"dry_run": false}))).await;
+    let (_, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({"dry_run": true}))).await;
+    assert!(v["plan"].is_null() && v["hint"].as_str().unwrap().contains("already closed"), "{v}");
+    assert_eq!(call(&env, &w, "POST", &format!("/api/agent/items/{id}/update"), Some(json!({"text": "new", "dry_run": true}))).await.0, 409);
+    let (_, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id}/reopen"), Some(json!({"dry_run": true}))).await;
+    assert_eq!(v["plan"].as_array().map(Vec::len), Some(1), "{v}");
+    let (_, v) = call(&env, &w, "GET", "/api/agent/items?state=open", None).await;
+    assert!(v.as_array().unwrap().is_empty());
+    assert_eq!(writes(&env).await.len(), n + 1);
+}
+
+#[tokio::test]
 async fn items_update_changes_text_and_topic_of_open_items_only() {
     let env = common::env().await;
     let (w, _) = keys(&env).await;
