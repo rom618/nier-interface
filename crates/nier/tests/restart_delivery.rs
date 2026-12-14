@@ -1,0 +1,42 @@
+mod common;
+use nier::services::delivery;
+use serde_json::Value;
+
+fn restarted(env: &common::Env) -> nier::AppState {
+    nier::AppState::new(env.state.pool.clone(), env.state.config.clone(), env.engine.clone(), env.sink.clone())
+}
+
+async fn body_of(env: &common::Env, id: i64) -> Value {
+    let raw: String = sqlx::query_scalar("SELECT body_json FROM events WHERE id = ?").bind(id).fetch_one(&env.state.pool).await.unwrap();
+    serde_json::from_str(&raw).unwrap()
+}
+
+#[tokio::test]
+async fn a_message_left_queued_by_a_restart_becomes_failed_and_can_be_retried_or_withdrawn() {
+    let env = common::env().await;
+    let thread = env.new_thread("job").await;
+    let stuck = delivery::append_message(&env.state, thread, "stuck", None, false).await.unwrap().id;
+    let stuck_too = delivery::append_message(&env.state, thread, "stuck too", None, false).await.unwrap().id;
+    let delivered = delivery::append_message(&env.state, thread, "done", None, false).await.unwrap().id;
+    let rewound = delivery::append_message(&env.state, thread, "undone", None, false).await.unwrap().id;
+    sqlx::query("UPDATE events SET body_json = json_set(body_json, '$.delivery', 'delivered') WHERE id = ?")
+        .bind(delivered)
+        .execute(&env.state.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE events SET rewound_at = 1 WHERE id = ?").bind(rewound).execute(&env.state.pool).await.unwrap();
+
+    let fresh = restarted(&env);
+    assert_eq!(delivery::fail_left_queued(&fresh).await.unwrap(), 2);
+
+    let body = body_of(&env, stuck).await;
+    assert_eq!(body["delivery"], "failed");
+    assert_eq!(body["error"], "Nier restarted before delivery");
+    assert_eq!(body_of(&env, delivered).await["delivery"], "delivered");
+    assert_eq!(body_of(&env, rewound).await["delivery"], "queued");
+
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/messages/{stuck}/retry"), None).await;
+    assert_eq!(s, 200);
+    let (s, _) = env.call("DELETE", &format!("/api/threads/{thread}/messages/{stuck_too}"), None).await;
+    assert_eq!(s, 200);
+}

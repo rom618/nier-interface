@@ -127,6 +127,7 @@ async fn serve() -> anyhow::Result<()> {
     }
     let state = build_state().await?;
     let listener = tokio::net::TcpListener::bind(&state.config.http_addr).await.map_err(|e| anyhow::anyhow!("{}: {e} (is another nier serve running?)", state.config.http_addr))?;
+    nier::services::delivery::fail_left_queued(&state).await?;
     nier::services::workers::rebuild(&state).await?;
     nier::services::pending::spawn_restart_expiry(state.clone());
     nier::services::topics::ensure_chat(&state).await?;

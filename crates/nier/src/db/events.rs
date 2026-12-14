@@ -321,6 +321,16 @@ pub async fn withdraw(pool: &Pool, thread_id: i64, id: i64) -> Result<(), DbErro
     tx.commit().await
 }
 
+pub async fn fail_stale_queued(pool: &Pool, error: &str) -> Result<Vec<(i64, i64)>, DbError> {
+    let mut tx = super::begin_write(pool).await?;
+    let rows = sqlx::query_as("UPDATE events SET body_json = json_set(body_json, '$.delivery', 'failed', '$.error', ?) WHERE kind = 'user_text' AND rewound_at IS NULL AND json_extract(body_json, '$.delivery') = 'queued' RETURNING thread_id, id")
+        .bind(error)
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(rows)
+}
+
 pub async fn unread_reply(pool: &Pool, thread_id: i64) -> Result<bool, DbError> {
     let last: Option<(String, i64)> = sqlx::query_as("SELECT kind, seq FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND kind IN ('user_text', 'assistant_text') ORDER BY seq DESC LIMIT 1")
         .bind(thread_id)

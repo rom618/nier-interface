@@ -209,6 +209,16 @@ async fn failed_message(state: &AppState, thread_id: i64, event_id: i64) -> Serv
     Ok(row)
 }
 
+pub const WHY_RESTARTED: &str = "Nier restarted before delivery";
+
+pub async fn fail_left_queued(state: &AppState) -> ServiceResult<usize> {
+    let failed = events_q::fail_stale_queued(&state.pool, WHY_RESTARTED).await?;
+    if !failed.is_empty() {
+        tracing::warn!(count = failed.len(), "messages left queued by a restart marked failed");
+    }
+    Ok(failed.len())
+}
+
 pub async fn retry(state: &AppState, thread_id: i64, event_id: i64) -> ServiceResult<()> {
     let row = failed_message(state, thread_id, event_id).await?;
     let body: Value = serde_json::from_str(&row.body_json).unwrap_or(Value::Null);
