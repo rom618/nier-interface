@@ -179,6 +179,10 @@ fn install_client(dir: &Path, release: &Path) -> anyhow::Result<()> {
 }
 
 async fn restart(systemctl: &str) -> anyhow::Result<()> {
+    let status = tokio::process::Command::new(systemctl).args(["--user", "daemon-reload"]).status().await?;
+    if !status.success() {
+        anyhow::bail!("systemctl daemon-reload failed: {status}");
+    }
     let status = tokio::process::Command::new(systemctl).args(["--user", "restart", "nier"]).status().await?;
     if !status.success() {
         anyhow::bail!("systemctl restart nier failed: {status}");

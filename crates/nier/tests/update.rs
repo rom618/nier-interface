@@ -88,16 +88,23 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
     Setup { _work: work, dir, calls, fake, opts }
 }
 
-fn restart_times(calls: &Path) -> Vec<u128> {
+fn call_lines(calls: &Path) -> Vec<(u128, String)> {
     std::fs::read_to_string(calls)
         .unwrap()
         .lines()
         .map(|l| {
             let (t, rest) = l.split_once(' ').unwrap();
-            assert_eq!(rest, "--user restart nier");
-            t.parse().unwrap()
+            (t.parse().unwrap(), rest.to_string())
         })
         .collect()
+}
+
+fn systemctl_args(calls: &Path) -> Vec<String> {
+    call_lines(calls).into_iter().map(|(_, a)| a).collect()
+}
+
+fn restart_times(calls: &Path) -> Vec<u128> {
+    call_lines(calls).into_iter().filter(|(_, a)| a == "--user restart nier").map(|(t, _)| t).collect()
 }
 
 fn nanos() -> u128 {
@@ -169,10 +176,19 @@ async fn uc_update_3_health_that_never_reaches_the_new_build_rolls_back() {
     let err = update::apply(&s.opts, &|_| {}).await.unwrap_err();
     assert!(err.to_string().contains("health"), "{err}");
     assert_eq!(link(&s.dir).unwrap(), Path::new("releases/old1"));
-    assert_eq!(std::fs::read_to_string(&s.calls).unwrap().lines().count(), 2);
+    assert_eq!(std::fs::read_to_string(&s.calls).unwrap().lines().count(), 4);
     let st = update::read_state(&s.dir).unwrap();
     assert_eq!((st.state, st.build.as_str(), st.step.as_str()), (Phase::RolledBack, "newbuild0001", "health"));
     assert!(st.error.is_some());
+}
+
+#[tokio::test]
+async fn uc_update_7_the_systemd_reload_comes_before_each_restart() {
+    let s = setup("newbuild0001", "old1", "newbuild0001").await;
+    old_release(&s.dir, "old1", 1000);
+    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    update::apply(&s.opts, &|_| {}).await.unwrap();
+    assert_eq!(systemctl_args(&s.calls), ["--user daemon-reload", "--user restart nier"]);
 }
 
 #[tokio::test]
