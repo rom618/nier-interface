@@ -1,4 +1,5 @@
 use super::{DbError, Pool};
+use crate::services::item_change::ItemSnap;
 use sqlx::FromRow;
 
 #[derive(Clone, Debug, FromRow)]
@@ -288,23 +289,35 @@ pub async fn reopen(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
     }
 }
 
-pub async fn restore_snap(pool: &Pool, expected_state: &str, snap: &crate::services::item_change::ItemSnap, now: i64) -> Result<bool, DbError> {
-    let res = sqlx::query("UPDATE items SET state = ?, choice = ?, note = ?, closed_line = ?, closed_fail = ?, closed_by = ?, text = ?, short = ?, topic_id = ?, owner = ?, updated = ? WHERE id = ? AND state = ?")
-        .bind(&snap.state)
-        .bind(&snap.choice)
-        .bind(&snap.note)
-        .bind(&snap.closed_line)
-        .bind(snap.closed_fail)
-        .bind(&snap.closed_by)
-        .bind(&snap.text)
-        .bind(&snap.short)
-        .bind(snap.topic_id)
-        .bind(&snap.owner)
-        .bind(now)
-        .bind(snap.id)
-        .bind(expected_state)
-        .execute(pool)
-        .await;
+pub async fn restore_snap(pool: &Pool, expected: &ItemSnap, snap: &ItemSnap, now: i64) -> Result<bool, DbError> {
+    let res = sqlx::query(
+        "UPDATE items SET state = ?, choice = ?, note = ?, closed_line = ?, closed_fail = ?, closed_by = ?, text = ?, short = ?, topic_id = ?, owner = ?, updated = ? \
+         WHERE id = ? AND state = ? AND choice IS ? AND note IS ? AND closed_line IS ? AND closed_fail = ? AND closed_by IS ? AND text = ? AND short = ? AND topic_id IS ? AND owner = ?",
+    )
+    .bind(&snap.state)
+    .bind(&snap.choice)
+    .bind(&snap.note)
+    .bind(&snap.closed_line)
+    .bind(snap.closed_fail)
+    .bind(&snap.closed_by)
+    .bind(&snap.text)
+    .bind(&snap.short)
+    .bind(snap.topic_id)
+    .bind(&snap.owner)
+    .bind(now)
+    .bind(snap.id)
+    .bind(&expected.state)
+    .bind(&expected.choice)
+    .bind(&expected.note)
+    .bind(&expected.closed_line)
+    .bind(expected.closed_fail)
+    .bind(&expected.closed_by)
+    .bind(&expected.text)
+    .bind(&expected.short)
+    .bind(expected.topic_id)
+    .bind(&expected.owner)
+    .execute(pool)
+    .await;
     match res {
         Ok(r) => Ok(r.rows_affected() == 1),
         Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => Ok(false),

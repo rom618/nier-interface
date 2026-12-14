@@ -646,7 +646,9 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
         let mut changes = Vec::new();
         crate::services::item_change::undo(state, &row, dry_run, &mut changes).await?;
         if !dry_run {
-            aq::mark_undone(&state.pool, applied_id, now_ms()).await?;
+            if !aq::mark_undone(&state.pool, applied_id, now_ms()).await? {
+                return Err(ServiceError::Conflict("already undone".into()));
+            }
             state.bus.send(StreamMsg::Topics);
         }
         let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());

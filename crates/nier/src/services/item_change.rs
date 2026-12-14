@@ -99,7 +99,7 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
     if dry_run {
         return Ok(());
     }
-    if !iq::restore_snap(&state.pool, &rec.after.state, &back, now_ms()).await? {
+    if !iq::restore_snap(&state.pool, &rec.after, &back, now_ms()).await? {
         return Err(changed_since(id));
     }
     let restored = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
