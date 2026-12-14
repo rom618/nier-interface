@@ -11,6 +11,8 @@ use tokio::io::AsyncWriteExt;
 pub const KEEP_RELEASES: usize = 3;
 pub const STATE_FILE: &str = "update-state.json";
 pub const TARBALL: &str = "nier-linux-x86_64.tar.gz";
+pub const STALE_RETRIES: u32 = 3;
+pub const STALE_RETRY_SECS: u64 = 20;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Latest {
@@ -49,6 +51,7 @@ pub struct Options {
     pub health_wait: Duration,
     pub health_every: Duration,
     pub drain_wait: Duration,
+    pub retry_delay: Duration,
 }
 
 impl Options {
@@ -63,6 +66,7 @@ impl Options {
             health_wait: Duration::from_secs(60),
             health_every: Duration::from_secs(1),
             drain_wait: Duration::from_secs(120),
+            retry_delay: Duration::from_secs(STALE_RETRY_SECS),
         })
     }
 }
@@ -248,6 +252,40 @@ fn prune(dir: &Path, protect: &[PathBuf]) {
     }
 }
 
+async fn fetch_verified(o: &Options, first: Latest, tarball: &Path, log: &dyn Fn(&str)) -> anyhow::Result<Latest> {
+    let mut latest = first;
+    let mut retries = 0;
+    loop {
+        log(&format!("downloading {}", latest.build));
+        write_state(&o.dir, Phase::Running, &latest.build, "download", None);
+        let sum = match download(&o.url, tarball).await {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = std::fs::remove_file(tarball);
+                return Err(fail_state(o, &latest.build, "download", e));
+            }
+        };
+        if sum.eq_ignore_ascii_case(&latest.sha256) {
+            return Ok(latest);
+        }
+        let _ = std::fs::remove_file(tarball);
+        let mismatch = anyhow::anyhow!("sha256 mismatch: expected {}, got {sum}", latest.sha256);
+        if retries >= STALE_RETRIES {
+            return Err(fail_state(o, &latest.build, "verify", mismatch));
+        }
+        retries += 1;
+        log(&format!("{mismatch}; retrying in {}s ({retries}/{STALE_RETRIES})", o.retry_delay.as_secs()));
+        tokio::time::sleep(o.retry_delay).await;
+        latest = fetch_latest(&o.url).await.map_err(|e| fail_state(o, &latest.build, "download", e))?;
+    }
+}
+
+fn fail_state(o: &Options, build: &str, step: &str, e: anyhow::Error) -> anyhow::Error {
+    let msg = format!("{step}: {e}");
+    write_state(&o.dir, Phase::Failed, build, step, Some(msg.clone()));
+    anyhow::anyhow!(msg)
+}
+
 pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
     let latest = fetch_latest(&o.url).await?;
     if !is_newer(&o.current_build, &latest.build) {
@@ -257,28 +295,11 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
         log(&format!("already on {}", o.current_build));
         return Ok(Outcome::Unchanged);
     }
-    let build = latest.build.clone();
-    let fail = |step: &str, e: anyhow::Error| {
-        let msg = format!("{step}: {e}");
-        write_state(&o.dir, Phase::Failed, &build, step, Some(msg.clone()));
-        anyhow::anyhow!(msg)
-    };
-    std::fs::create_dir_all(o.dir.join("releases")).map_err(|e| fail("prepare", e.into()))?;
-    log(&format!("downloading {build}"));
-    write_state(&o.dir, Phase::Running, &build, "download", None);
+    std::fs::create_dir_all(o.dir.join("releases")).map_err(|e| fail_state(o, &latest.build, "prepare", e.into()))?;
     let tarball = o.dir.join(format!("{TARBALL}.part"));
-    let got = download(&o.url, &tarball).await;
-    let sum = match got {
-        Ok(s) => s,
-        Err(e) => {
-            let _ = std::fs::remove_file(&tarball);
-            return Err(fail("download", e));
-        }
-    };
-    if !sum.eq_ignore_ascii_case(&latest.sha256) {
-        let _ = std::fs::remove_file(&tarball);
-        return Err(fail("verify", anyhow::anyhow!("sha256 mismatch: expected {}, got {sum}", latest.sha256)));
-    }
+    let latest = fetch_verified(o, latest, &tarball, log).await?;
+    let build = latest.build.clone();
+    let fail = |step: &str, e: anyhow::Error| fail_state(o, &build, step, e);
     log("unpacking");
     write_state(&o.dir, Phase::Running, &build, "unpack", None);
     let unpacked = unpack(&tarball, &o.dir, &build).await;

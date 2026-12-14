@@ -21,6 +21,9 @@ a machine that builds from source never sets it and sees no update row.
   releases stay, older ones are deleted; the state file ends `done`.
 - UC-update-2 Bad checksum: the download does not match `latest.json`; nothing is unpacked,
   `current` is untouched, the service is not restarted, the state file ends `failed` with the reason.
+- UC-update-9 Stale tarball: right after a release the tarball may still be the previous build; on a
+  sha256 mismatch the update waits 20 s, re-reads `latest.json` and downloads again, up to 3 more times,
+  then fails as in UC-update-2; a tarball that does not match is never unpacked.
 - UC-update-3 Health never reaches the new build within the wait: `current` is switched back, the
   service is restarted again, the state file ends `rolled_back`, exit code 1.
 - UC-update-7 Drain: before restarting (and before a rollback restart), the update polls `/api/health`

@@ -14,6 +14,8 @@ use std::time::Duration;
 struct Fake {
     latest: Arc<Mutex<serde_json::Value>>,
     tarball: Arc<Mutex<Vec<u8>>>,
+    stale: Arc<Mutex<(Vec<u8>, u32)>>,
+    served: Arc<Mutex<u32>>,
     health_build: Arc<Mutex<String>>,
     delivering: Arc<Mutex<u64>>,
 }
@@ -24,6 +26,12 @@ async fn latest_json(State(f): State<Fake>) -> impl IntoResponse {
 }
 
 async fn tarball(State(f): State<Fake>) -> impl IntoResponse {
+    *f.served.lock().unwrap() += 1;
+    let mut stale = f.stale.lock().unwrap();
+    if stale.1 > 0 {
+        stale.1 -= 1;
+        return stale.0.clone();
+    }
     f.tarball.lock().unwrap().clone()
 }
 
@@ -62,6 +70,8 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
     let fake = Fake {
         latest: Arc::new(Mutex::new(serde_json::json!({"build": new_build, "commit": "c0ffee", "subject": "a change", "sha256": sum}))),
         tarball: Arc::new(Mutex::new(bytes)),
+        stale: Arc::new(Mutex::new((Vec::new(), 0))),
+        served: Arc::new(Mutex::new(0)),
         health_build: Arc::new(Mutex::new(health_build.to_string())),
         delivering: Arc::new(Mutex::new(0)),
     };
@@ -84,6 +94,7 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
         health_wait: Duration::from_millis(1500),
         health_every: Duration::from_millis(100),
         drain_wait: Duration::from_millis(500),
+        retry_delay: Duration::from_millis(50),
     };
     Setup { _work: work, dir, calls, fake, opts }
 }
@@ -249,4 +260,34 @@ async fn check_reports_the_latest_build_and_whether_it_differs() {
     assert_eq!(c.latest.build, "newbuild0001");
     assert_eq!(c.latest.subject, "a change");
     assert!(!update::check(&s.opts.url, "newbuild0001").await.unwrap().available);
+}
+
+#[tokio::test]
+async fn uc_update_9_a_stale_tarball_right_after_a_release_is_downloaded_again() {
+    let s = setup("newbuild0001", "old1", "newbuild0001").await;
+    old_release(&s.dir, "old1", 1000);
+    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    *s.fake.stale.lock().unwrap() = (make_tarball(s._work.path(), "oldbuild0000"), 1);
+    let out = update::apply(&s.opts, &|_| {}).await.unwrap();
+    assert_eq!(out, Outcome::Updated { build: "newbuild0001".into() });
+    assert_eq!(*s.fake.served.lock().unwrap(), 2);
+    assert_eq!(std::fs::read_to_string(s.dir.join("current/nier")).unwrap(), "binary newbuild0001");
+    assert_eq!(update::read_state(&s.dir).unwrap().state, Phase::Done);
+}
+
+#[tokio::test]
+async fn uc_update_9_a_tarball_that_stays_stale_fails_after_the_retries_and_installs_nothing() {
+    let s = setup("newbuild0001", "old1", "newbuild0001").await;
+    old_release(&s.dir, "old1", 1000);
+    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    *s.fake.stale.lock().unwrap() = (make_tarball(s._work.path(), "oldbuild0000"), u32::MAX);
+    let err = update::apply(&s.opts, &|_| {}).await.unwrap_err();
+    assert!(err.to_string().starts_with("verify: sha256 mismatch: expected "), "{err}");
+    assert_eq!(*s.fake.served.lock().unwrap(), 1 + update::STALE_RETRIES);
+    assert_eq!(link(&s.dir).unwrap(), Path::new("releases/old1"));
+    assert_eq!(releases(&s.dir), ["old1"]);
+    assert!(!s.calls.exists());
+    assert!(!s.dir.join("nier-linux-x86_64.tar.gz.part").exists());
+    let st = update::read_state(&s.dir).unwrap();
+    assert_eq!((st.state, st.step.as_str()), (Phase::Failed, "verify"));
 }
