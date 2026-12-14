@@ -534,7 +534,7 @@ main() {
                 continue
             fi
         else
-            has_key "$key" && continue
+            [ -f "$ENV_FILE" ] && continue
             case $val in *'<'*) continue ;; esac
             new=$val
             FIXED+=("$key")

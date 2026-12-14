@@ -382,7 +382,7 @@ fn uc_install_4_units_copies_and_broken_links_become_links_and_a_different_copy_
 }
 
 #[test]
-fn uc_install_5_nier_env_gains_missing_keys_keeps_the_rest_and_changes_a_key_only_when_given() {
+fn uc_install_5_nier_env_gains_the_update_url_keeps_the_rest_never_re_adds_fixed_keys_and_changes_a_key_only_when_given() {
     let Some(env) = Env::new("b5b5b5b5b5b5") else { return };
     let tar = env.tarball("b5b5b5b5b5b5");
     let tar = tar.to_str().unwrap();
@@ -396,10 +396,10 @@ fn uc_install_5_nier_env_gains_missing_keys_keeps_the_rest_and_changes_a_key_onl
     assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
     assert_eq!(
         std::fs::read_to_string(&envfile).unwrap(),
-        format!("RUST_LOG=debug\n# kept\nNIER_CCFLARE_URL=https://new.test\nNIER_USAGE=ccflare\nNIER_CCFLARE_KEY_COMMAND=concierge key claude-code\nNIER_PERMISSION_JUDGE=external\nNIER_LAPOSTE=on\nNIER_UPDATE_URL={URL_LATEST}\n")
+        format!("RUST_LOG=debug\n# kept\nNIER_CCFLARE_URL=https://new.test\nNIER_USAGE=ccflare\nNIER_UPDATE_URL={URL_LATEST}\n")
     );
     assert_eq!(std::fs::metadata(&envfile).unwrap().permissions().mode() & 0o777, 0o600);
-    assert!(o.out.contains("note: changed NIER_CCFLARE_URL") && o.out.contains("nier.env: add NIER_CCFLARE_KEY_COMMAND"), "{}", o.out);
+    assert!(o.out.contains("note: changed NIER_CCFLARE_URL") && o.out.contains("nier.env: add NIER_UPDATE_URL") && !o.out.contains("NIER_LAPOSTE"), "{}", o.out);
     assert!(!o.out.contains("https://new.test") && !o.out.contains("https://old.test"), "values must not be printed: {}", o.out);
     let backup = fingerprint(&env.path(".local/state/nier/install-backup")).into_keys().find(|k| k.ends_with(".config/nier/nier.env")).expect("no backup of nier.env");
     assert_eq!(std::fs::read_to_string(env.path(&format!(".local/state/nier/install-backup/{backup}"))).unwrap(), original);
