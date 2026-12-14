@@ -239,12 +239,19 @@ pub fn worker_plugin_dirs(env: Option<String>, exe: Option<&Path>) -> Vec<PathBu
 }
 
 pub fn resolve_mods_dir(exe: Option<&Path>, compiled: &Path) -> PathBuf {
-    exe.and_then(|e| e.parent()).map(|d| d.join("mods")).filter(|p| !bundled_plugins(p).is_empty()).unwrap_or_else(|| compiled.to_path_buf())
+    let Some(dir) = exe.and_then(|e| e.parent()) else { return compiled.to_path_buf() };
+    let root = dir.parent().filter(|r| r.file_name().is_some_and(|n| n == "releases")).and_then(|r| r.parent());
+    let current = root.map(|r| r.join("current")).filter(|c| c.canonicalize().ok() == dir.canonicalize().ok());
+    current.map(|c| c.join("mods")).into_iter().chain([dir.join("mods")]).find(|p| !bundled_plugins(p).is_empty()).unwrap_or_else(|| compiled.to_path_buf())
 }
 
 pub fn bundled_plugins(mods: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(mods) else { return Vec::new() };
-    let mut dirs: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.join(".claude-plugin/plugin.json").is_file()).filter_map(|p| p.canonicalize().ok()).collect();
+    let keep = mods.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "current");
+    let mut dirs: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.join(".claude-plugin/plugin.json").is_file()).collect();
+    if !keep {
+        dirs = dirs.into_iter().filter_map(|p| p.canonicalize().ok()).collect();
+    }
     dirs.sort();
     dirs
 }
@@ -510,6 +517,21 @@ mod tests {
         let names: Vec<_> = worker_plugin_dirs(None, Some(&exe)).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["m"]);
         assert_eq!(worker_plugin_dirs(Some("/a".into()), Some(&exe)), [PathBuf::from("/a")]);
+    }
+
+    #[test]
+    fn mods_dir_on_a_release_install_goes_through_the_current_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let build = root.join("releases/b1");
+        std::fs::create_dir_all(build.join("mods/m/.claude-plugin")).unwrap();
+        std::fs::write(build.join("mods/m/.claude-plugin/plugin.json"), "{}").unwrap();
+        let exe = build.join("nier");
+        let compiled = root.join("mods-src");
+        assert_eq!(resolve_mods_dir(Some(&exe), &compiled), build.join("mods"));
+        std::os::unix::fs::symlink(&build, root.join("current")).unwrap();
+        assert_eq!(resolve_mods_dir(Some(&exe), &compiled), root.join("current/mods"));
+        assert_eq!(worker_plugin_dirs(None, Some(&exe)), [root.join("current/mods/m")]);
     }
 
     #[test]
