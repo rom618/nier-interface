@@ -1,9 +1,11 @@
 use crate::AppState;
 use crate::db::now_ms;
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::conversation::{self, Append};
 use crate::services::stream::StreamMsg;
 use serde::Serialize;
-use std::collections::HashMap;
+use serde_json::json;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -80,11 +82,12 @@ impl DiskStatus {
 pub struct Watch {
     probe: Arc<dyn DiskProbe>,
     status: Mutex<DiskStatus>,
+    affected: Mutex<BTreeSet<i64>>,
 }
 
 impl Watch {
     pub fn new(probe: Arc<dyn DiskProbe>) -> Self {
-        Self { probe, status: Mutex::new(DiskStatus::default()) }
+        Self { probe, status: Mutex::new(DiskStatus::default()), affected: Mutex::new(BTreeSet::new()) }
     }
 
     pub fn status(&self) -> DiskStatus {
@@ -133,10 +136,15 @@ pub async fn check_once(state: &AppState) {
     }
     let Some((free, path)) = worst else { return };
     let (full, low) = (free < FULL_BELOW, free < LOW_BELOW);
-    let (changed, was_full) = {
+    if full {
+        let mut affected = state.disk.affected.lock().unwrap();
+        affected.extend(state.workers.all().iter().filter(|r| crate::services::workers::turn_active(r)).map(|r| r.thread_id));
+    }
+    let (changed, was_full, since) = {
         let mut s = state.disk.status.lock().unwrap();
         let changed = s.full != full || s.low != low;
         let was_full = s.full;
+        let since = s.since;
         if full && !was_full {
             s.since = Some(now_ms());
         } else if !full {
@@ -146,7 +154,7 @@ pub async fn check_once(state: &AppState) {
         s.low = low;
         s.free_bytes = free;
         s.path = path.clone();
-        (changed, was_full)
+        (changed, was_full, since)
     };
     if !changed {
         return;
@@ -155,8 +163,29 @@ pub async fn check_once(state: &AppState) {
         tracing::error!(free_bytes = free, path = %path, "disk full: agent replies cannot be saved");
     } else if was_full && !full {
         tracing::info!(free_bytes = free, path = %path, "disk space is back");
+        note_lost_replies(state, since).await;
     }
     state.bus.send(StreamMsg::Disk { full, low, free_bytes: free, path });
+}
+
+fn clock(ms: i64) -> String {
+    let t = time::OffsetDateTime::from_unix_timestamp(ms / 1000).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    format!("{:02}:{:02}", t.hour(), t.minute())
+}
+
+async fn note_lost_replies(state: &AppState, since: Option<i64>) {
+    let threads = std::mem::take(&mut *state.disk.affected.lock().unwrap());
+    let text = format!(
+        "Disk was full from {} to {} UTC: what the agent did meanwhile was not saved here; ask it to sum up.",
+        clock(since.unwrap_or_else(now_ms)),
+        clock(now_ms())
+    );
+    for thread_id in threads {
+        let note = Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: None, ts: None };
+        if let Err(e) = conversation::append(state, note).await {
+            tracing::warn!(thread_id, "could not note the disk outage: {e}");
+        }
+    }
 }
 
 pub fn spawn_disk_watch(state: AppState) -> tokio::task::JoinHandle<()> {

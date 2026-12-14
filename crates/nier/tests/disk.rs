@@ -128,3 +128,33 @@ async fn sweep_quiet_while_disk_full() {
     let report = nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 6000).await;
     assert_eq!(report.undelivered, 1);
 }
+
+#[tokio::test]
+async fn threads_that_were_working_get_one_note_when_space_is_back() {
+    let env = common::env().await;
+    let busy = env.new_thread("busy").await;
+    let idle = env.new_thread("idle").await;
+    for t in [busy, idle] {
+        env.call("POST", &format!("/api/threads/{t}/messages"), Some(serde_json::json!({"text": "boot"}))).await;
+        env.wait_events(t, 2).await;
+    }
+    env.engine.set_silent(true);
+    env.call("POST", &format!("/api/threads/{busy}/messages"), Some(serde_json::json!({"text": "no reply to this"}))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    env.disk.set_free(0);
+    check_once(&env.state).await;
+    check_once(&env.state).await;
+    env.disk.set_free(10 << 30);
+    check_once(&env.state).await;
+    check_once(&env.state).await;
+    let notes = |t: i64| {
+        let pool = env.state.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT body_json FROM events WHERE thread_id = ? AND kind = 'notice'").bind(t).fetch_all(&pool).await.unwrap()
+        }
+    };
+    let busy_notes = notes(busy).await;
+    assert_eq!(busy_notes.len(), 1, "{busy_notes:?}");
+    assert!(busy_notes[0].contains("Disk was full from") && busy_notes[0].contains("ask it to sum up"));
+    assert!(notes(idle).await.is_empty());
+}
