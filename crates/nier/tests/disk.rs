@@ -308,3 +308,39 @@ async fn no_worker_is_reported_stuck_at_the_first_sweep_after_the_outage() {
     let report = nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 61_000).await;
     assert_eq!(report.stuck, 1);
 }
+
+#[tokio::test]
+async fn a_queued_delivery_refused_for_lack_of_space_fails_without_a_bug_report() {
+    use nier::services::delivery::{Job, append_message, enqueue};
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let event = append_message(&env.state, t, "please do it", None, false).await.unwrap();
+    env.disk.set_free(0);
+    check_once(&env.state).await;
+    enqueue(&env.state, t, Job::Message { event_id: event.id, text: "please do it".into(), outbox: None });
+    let failed = env.wait_delivery(t, event.id, "failed").await;
+    assert!(failed["body"]["error"].as_str().unwrap().contains("disk full"), "{failed}");
+    assert_eq!(env.sink.count_of(nier::services::bugs::BugKind::DeliveryFailed), 0);
+}
+
+#[tokio::test]
+async fn retry_is_refused_at_once_while_disk_full() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.engine.set_block_start(true);
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(serde_json::json!({"text": "please do it"}))).await;
+    assert_eq!(s, 200);
+    let id = v["event_id"].as_i64().unwrap();
+    env.wait_delivery(t, id, "failed").await;
+    env.engine.set_block_start(false);
+    env.disk.set_free(0);
+    check_once(&env.state).await;
+    let path = format!("/api/threads/{t}/messages/{id}/retry");
+    let (s, v) = env.call("POST", &path, None).await;
+    assert_eq!(s, 507, "{v}");
+    env.wait_delivery(t, id, "failed").await;
+    recover(&env).await;
+    let (s, _) = env.call("POST", &path, None).await;
+    assert_eq!(s, 200);
+    env.wait_delivery(t, id, "delivered").await;
+}
