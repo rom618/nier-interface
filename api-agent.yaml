@@ -15,7 +15,7 @@ routes:
   when: something is left for rom to do or to check (owner person), or work handed to a topic's session (owner agent)
   params: {}
   body:
-    dry_run: true answers the plan and writes nothing; default false
+    dry_run: true runs every check and answers the plan (empty when nothing would change) without writing; default false
     kind: 'required: item kind: later or check'
     owner: 'required: person: rom must do or check it (his Later list); agent: a to-do for the topic''s sessions, never in rom''s list'
     text: 'required: what has to be done or checked'
@@ -50,7 +50,7 @@ routes:
   params:
     id: item id
   body:
-    dry_run: true answers the plan and writes nothing; default false
+    dry_run: true runs every check and answers the plan (empty when nothing would change) without writing; default false
     note: closing note
   destructive: false
   answer:
@@ -108,7 +108,7 @@ routes:
   params:
     id: item id
   body:
-    dry_run: true answers the plan and writes nothing; default false
+    dry_run: true runs every check and answers the plan (empty when nothing would change) without writing; default false
   destructive: false
   answer:
     id: 77
@@ -139,7 +139,7 @@ routes:
   params:
     id: item id
   body:
-    dry_run: true answers the plan and writes nothing; default false
+    dry_run: true runs every check and answers the plan (empty when nothing would change) without writing; default false
     text: new text, 1 to 2000 characters
     topic: topic id or name to move the item to
   destructive: false
@@ -463,7 +463,7 @@ routes:
   params:
     id: proposal id
   body:
-    dry_run: true answers the plan and writes nothing; default false
+    dry_run: true runs every check and answers the plan (empty when nothing would change) without writing; default false
     reason: why the proposal is wrong
   destructive: false
   answer:
@@ -686,7 +686,7 @@ routes:
   when: a new subject has no topic yet
   params: {}
   body:
-    dry_run: true answers the plan and writes nothing; default false
+    dry_run: true runs every check and answers the plan (empty when nothing would change) without writing; default false
     goal: one line goal
     kind: 'required: area or task'
     name: 'required: name of the new topic'
@@ -755,7 +755,7 @@ routes:
     reference: topic id or exact name
   body:
     doc_page: docs page <repo>/topics/...md; empty string clears
-    dry_run: true answers the plan and writes nothing; default false
+    dry_run: true runs every check and answers the plan (empty when nothing would change) without writing; default false
     goal: one line goal, 300 chars; empty string clears
     notes: markdown notes, 20 KB; empty string clears
   destructive: false

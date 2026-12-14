@@ -262,7 +262,7 @@ fn body_fields(doc: &Value, op: &Value, method: &str, path: &str, destructive: b
         .as_object()?
         .keys()
         .map(|k| {
-            let m = if k == "dry_run" && !destructive { "true answers the plan and writes nothing; default false".to_string() } else { meaning(method, path, k) };
+            let m = if k == "dry_run" && !destructive { "true runs every check and answers the plan (empty when nothing would change) without writing; default false".to_string() } else { meaning(method, path, k) };
             (k.clone(), if required.contains(k.as_str()) { format!("required: {m}") } else { m })
         })
         .collect();

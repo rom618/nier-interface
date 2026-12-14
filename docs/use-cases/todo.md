@@ -107,7 +107,10 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   next steps (to test, to finish, to propose).
 - UC-todo-10 agent API owner. Main: `POST /api/agent/items` requires `owner`, `person` (rom must do or
   check it) or `agent` (work handed to a topic's sessions, the bootstrap's "tell the <name> topic"
-  way); a missing or other value is 400. The answer's item carries `owner`.
+  way); a missing or other value is 400. The answer's item carries `owner`. An add (when it
+  changes something) and every agent close, reopen or update answer a change `id`; `POST
+  /api/agent/undo/{id}` withdraws the added item or puts the closed, reopened or edited one back,
+  409 when a later change on the item stands or the item changed since.
 - UC-todo-11 Closed. Trigger: rom clicks Closed at the bottom of the Later menu (or the margin list)
   for the open topic, or at the bottom of the "other topics" rail for every topic; the later chip
   stays in the header when nothing is open so the topic's Closed stays one click away. Main:
