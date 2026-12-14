@@ -20,6 +20,7 @@ pub struct ItemSnap {
     pub text: String,
     pub short: String,
     pub topic_id: Option<i64>,
+    pub owner: String,
 }
 
 impl ItemSnap {
@@ -35,6 +36,7 @@ impl ItemSnap {
             text: r.text.clone(),
             short: r.short.clone(),
             topic_id: r.topic_id,
+            owner: r.owner.clone(),
         }
     }
 }
@@ -87,6 +89,10 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
                 };
                 changes.push(format!("move item {id} back to {name}"));
             }
+        }
+        "item_owner" => {
+            let who = if back.owner == "agent" { "the agent" } else { "rom" };
+            changes.push(format!("give item {id} back to {who}"));
         }
         other => return Err(ServiceError::Internal(format!("unknown item action {other}"))),
     }

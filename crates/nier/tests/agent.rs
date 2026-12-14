@@ -854,3 +854,91 @@ async fn an_agent_archives_and_unarchives_a_thread_with_dry_run_log_and_undo() {
     assert_eq!(threads(&v), [("vertige".to_string(), false), ("old".to_string(), true)]);
     assert_eq!(call(&env, &w, "POST", "/api/agent/threads/999/archive", Some(json!({"dry_run": false}))).await.0, 404);
 }
+
+#[tokio::test]
+async fn items_owner_moves_between_person_and_agent_and_undoes() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let t = topic(&env, "alpha", "task").await;
+    let id = add_item(&env, &w, "alpha", "check the backup").await;
+    let url = format!("/api/agent/items/{id}/owner");
+    let person_list = || nier::db::items::open_of_topic_for_person(&env.state.pool, t);
+    let n = writes(&env).await.len();
+    let (s, v) = call(&env, &w, "POST", &url, Some(json!({"owner": "agent", "dry_run": true}))).await;
+    assert_eq!((s, v["plan"].as_array().map(Vec::len), v["changed"].as_bool()), (200, Some(1), Some(false)), "{v}");
+    assert_eq!(v["item"]["owner"], "person");
+    assert_eq!(person_list().await.unwrap().len(), 1);
+    assert_eq!(writes(&env).await.len(), n);
+    let (s, v) = call(&env, &w, "POST", &url, Some(json!({"owner": "agent"}))).await;
+    let a = v["id"].as_i64().unwrap_or_else(|| panic!("{v}"));
+    assert_eq!((s, v["item"]["owner"].as_str(), v["changed"].as_bool()), (200, Some("agent"), Some(true)), "{v}");
+    assert!(v["hint"].as_str().unwrap().contains(&format!("/api/agent/undo/{a}")), "{v}");
+    assert_eq!(writes(&env).await[0]["applied_id"].as_i64(), Some(a));
+    assert!(person_list().await.unwrap().is_empty());
+    let (_, list) = call(&env, &w, "GET", "/api/agent/sort/applied", None).await;
+    assert_eq!((list[0]["action"].as_str(), list[0]["target"].as_str()), (Some("item_owner"), Some(id.to_string().as_str())), "{list}");
+    let (s, v) = call(&env, &w, "POST", &url, Some(json!({"owner": "agent"}))).await;
+    assert!(s == 200 && v["id"].is_null() && v["changed"] == false, "{v}");
+    let (s, v) = call(&env, &w, "POST", &url, Some(json!({"owner": "agent", "dry_run": true}))).await;
+    assert!(s == 200 && v["plan"].is_null() && v["hint"].as_str().unwrap().contains("already for the agent"), "{v}");
+    let (s, v) = undo(&env, &w, a, true).await;
+    assert_eq!((s, v["changes"].as_array().map(Vec::len)), (200, Some(1)), "{v}");
+    assert_eq!(item(&env, &w, id).await["owner"], "agent");
+    let (s, v) = undo(&env, &w, a, false).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(item(&env, &w, id).await["owner"], "person");
+    assert_eq!(person_list().await.unwrap().len(), 1);
+    assert_eq!(undo(&env, &w, a, false).await.0, 409);
+
+    let (_, v) = call(&env, &w, "POST", &url, Some(json!({"owner": "agent"}))).await;
+    let b = v["id"].as_i64().unwrap();
+    call(&env, &w, "POST", &format!("/api/agent/items/{id}/update"), Some(json!({"text": "check it twice"}))).await;
+    let (s, v) = undo(&env, &w, b, false).await;
+    assert_eq!(s, 409, "{v}");
+
+    let id2 = add_item(&env, &w, "alpha", "second").await;
+    let (_, v) = call(&env, &w, "POST", &format!("/api/agent/items/{id2}/owner"), Some(json!({"owner": "agent"}))).await;
+    let c = v["id"].as_i64().unwrap();
+    nier::db::items::set_owner(&env.state.pool, id2, "person", 5).await.unwrap();
+    let (s, v) = undo(&env, &w, c, false).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v.to_string().contains("changed since"), "{v}");
+}
+
+#[tokio::test]
+async fn items_owner_refusals_are_the_same_in_dry_run_and_for_real() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let t = topic(&env, "alpha", "task").await;
+    let id = add_item(&env, &w, "alpha", "x").await;
+    let mk = |kind: &str, topic_id: Option<i64>, laposte: Option<&str>, source: Option<&str>| nier::db::items::NewItem {
+        kind: kind.into(),
+        short: kind.into(),
+        text: kind.into(),
+        topic_id,
+        laposte_mid: laposte.map(Into::into),
+        source_file: source.map(Into::into),
+        source_line: source.map(|_| 3),
+        source_text: source.map(Into::into),
+        ..Default::default()
+    };
+    let question = nier::services::items::create(&env.state, mk("question", Some(t), None, None)).await.unwrap().id;
+    let mail = nier::services::items::create(&env.state, mk("later", Some(t), Some("m1"), None)).await.unwrap().id;
+    let todo = nier::services::items::create(&env.state, mk("later", Some(t), None, Some("topics/x.md"))).await.unwrap().id;
+    let loose = nier::services::items::create(&env.state, mk("later", None, None, None)).await.unwrap().id;
+    call(&env, &w, "POST", &format!("/api/agent/items/{id}/close"), Some(json!({}))).await;
+    let closed = id;
+    let cases = [(999, 404), (question, 400), (mail, 403), (todo, 403), (loose, 400), (closed, 409)];
+    for (item_id, status) in cases {
+        for dry in [true, false] {
+            let (s, v) = call(&env, &w, "POST", &format!("/api/agent/items/{item_id}/owner"), Some(json!({"owner": "agent", "dry_run": dry}))).await;
+            assert_eq!(s, status, "item {item_id} dry {dry}: {v}");
+        }
+    }
+    let open = add_item(&env, &w, "alpha", "open one").await;
+    for dry in [true, false] {
+        let (s, _) = call(&env, &w, "POST", &format!("/api/agent/items/{open}/owner"), Some(json!({"owner": "robot", "dry_run": dry}))).await;
+        assert_eq!(s, 400);
+    }
+    assert_eq!(item(&env, &w, open).await["owner"], "person");
+}

@@ -56,6 +56,7 @@ pub const NOTES: &[Note] = &[
     Note { id: "items.close", method: "post", path: "/api/agent/items/{id}/close", what: "close an item of any kind with a note; it only marks the item closed, a script is not run, a question not answered, a permission not approved; refused for La Poste messages and imported TODO lines; recorded for undo", when: "the item is done", destructive: false, example: item_example },
     Note { id: "items.reopen", method: "post", path: "/api/agent/items/{id}/reopen", what: "reopen a closed item of any kind; refused for La Poste messages and imported TODO lines; recorded for undo", when: "an item was closed by mistake", destructive: false, example: item_example },
     Note { id: "items.update", method: "post", path: "/api/agent/items/{id}/update", what: "change the text of an open item (its short line follows) and or move it to another topic (topic id or name); any kind, refused for La Poste messages and imported TODO lines, 409 when the item is not open; recorded for undo", when: "an item is worded badly or sits in the wrong topic", destructive: false, example: item_example },
+    Note { id: "items.owner", method: "post", path: "/api/agent/items/{id}/owner", what: "give a later or check item to rom (owner person: his Later list) or to the topic's sessions (owner agent: their to-do); open items only, refused for La Poste messages and imported TODO lines; recorded for undo", when: "an item sits in the wrong list: rom's Later holds work for the sessions, or the reverse", destructive: false, example: item_example },
     Note { id: "sort.runs", method: "get", path: "/api/agent/sort/runs", what: "recent sort runs", when: "to wait for a run to finish", destructive: false, example: || json!([{"id": 3, "topic_id": 70, "state": "running", "folders": 70, "created": 1764592000000i64, "finished": null, "kind": "full"}]) },
     Note { id: "sort.proposals", method: "get", path: "/api/agent/sort/proposals", what: "sort proposals, filter by state (pending, accepted, refused) or run", when: "to review what a sort run proposed", destructive: false, example: || json!([{"id": 9, "run_id": 3, "topic_id": 5, "action": "thread_of", "target": "dotfiles", "reason": "belongs to dotfiles", "state": "pending", "created": 1764592000000i64, "topic": "kitty"}]) },
     Note { id: "sort.propose", method: "post", path: "/api/agent/sort/propose", what: "start a sort run over all topics (one model worker); the dry run answers the input count", when: "topics are unsorted and rom wants a sort", destructive: true, example: || json!({"dry_run": true, "inputs": 70, "hint": "nothing started; send dry_run false to start a sort run over these topics"}) },
@@ -64,7 +65,7 @@ pub const NOTES: &[Note] = &[
     Note { id: "sort.accept", method: "post", path: "/api/agent/sort/proposals/{id}/accept", what: "apply a pending proposal, optionally with an edited action or target; recorded for undo", when: "after reading the topic, when the proposal is right or fixable by an edit", destructive: true, example: || json!({"dry_run": true, "proposal_id": 9, "state": "pending", "change": change_example()}) },
     Note { id: "sort.refuse", method: "post", path: "/api/agent/sort/proposals/{id}/refuse", what: "refuse a pending proposal with a reason", when: "the proposal is wrong", destructive: false, example: || json!({"id": 9, "run_id": 3, "topic_id": 5, "action": "archive", "target": null, "reason": "done for 60 days", "state": "refused", "created": 1764592000000i64, "topic": "kitty"}) },
     Note { id: "sort.applied", method: "get", path: "/api/agent/sort/applied", what: "changes applied by sort or by agents, newest first, with who did them and whether undone", when: "to find the id to undo, or to report what was changed", destructive: false, example: || json!([{"id": 4, "proposal_id": 9, "action": "rename", "topic_id": 12, "topic": "dots", "target": "dots", "actor": "agent:phase-b", "applied": 1764592000000i64, "undone": null, "summary": "renamed to dots"}]) },
-    Note { id: "undo", method: "post", path: "/api/agent/undo/{id}", what: "undo an applied change: names, kinds, archive state, threads, items (closed, reopened or edited ones go back, an added one is withdrawn), events and moved files go back", when: "a change was wrong; refused (409) while a later change on the same topic or item stands, or the item changed since", destructive: true, example: || json!({"applied_id": 4, "dry_run": true, "undone": false, "changes": ["rename dots back to dotfiles"], "hint": "nothing changed yet; send dry_run false to undo"}) },
+    Note { id: "undo", method: "post", path: "/api/agent/undo/{id}", what: "undo an applied change: names, kinds, archive state, threads, items (closed, reopened, edited or given ones go back, an added one is withdrawn), events and moved files go back", when: "a change was wrong; refused (409) while a later change on the same topic or item stands, or the item changed since", destructive: true, example: || json!({"applied_id": 4, "dry_run": true, "undone": false, "changes": ["rename dots back to dotfiles"], "hint": "nothing changed yet; send dry_run false to undo"}) },
     Note { id: "writes.list", method: "get", path: "/api/agent/writes", what: "the log of agent writes (time, key, route, status, summary)", when: "to report what agents did", destructive: false, example: || json!([{"id": 1, "ts": 1764592000000i64, "key_name": "phase-b", "route": "POST /api/agent/topics/{reference}/rename", "status": 200, "summary": "rename dotfiles (12): renamed to dots", "applied_id": 4}]) },
 ];
 
@@ -97,7 +98,7 @@ pub fn workflows() -> Value {
     ])
 }
 
-const ABOUT: &str = "Nier is rom's workbench for Claude work: topics (areas and tasks) holding conversations, items (later and check) and files, plus terminal sessions waiting to be sorted. An agent may read topics, items, sessions and sort proposals, create and rename topics, merge, move and archive them, attach or cull sessions, import TODO lines, run sort runs and accept or refuse proposals, and undo its own changes. No route answers pending questions or permissions or runs scripts; agents may close, reopen and update items of any kind, which only marks or edits them.";
+const ABOUT: &str = "Nier is rom's workbench for Claude work: topics (areas and tasks) holding conversations, items (later and check) and files, plus terminal sessions waiting to be sorted. An agent may read topics, items, sessions and sort proposals, create and rename topics, merge, move and archive them, attach or cull sessions, import TODO lines, run sort runs and accept or refuse proposals, and undo its own changes. No route answers pending questions or permissions or runs scripts; agents may close, reopen, update items and change their owner, which only marks or edits them.";
 
 const AUTH: &str = "Authorization: Bearer <key>; read keys may only GET";
 
@@ -157,6 +158,8 @@ const MEANINGS: &[(&str, &str)] = &[
     ("/api/agent/items/{id}/close id", "item id"),
     ("/api/agent/items/{id}/reopen id", "item id"),
     ("/api/agent/items/{id}/update id", "item id"),
+    ("/api/agent/items/{id}/owner id", "item id"),
+    ("/api/agent/items/{id}/owner owner", "person: rom's Later list; agent: a to-do for the topic's sessions"),
     ("/api/agent/items/{id}/update text", "new text, 1 to 2000 characters"),
     ("/api/agent/items/{id}/update topic", "topic id or name to move the item to"),
     ("/api/agent/sort/proposals/{id}/accept id", "proposal id"),
@@ -182,6 +185,8 @@ const ERROR_OVERRIDES: &[(&str, &str, &str)] = &[
     ("/api/agent/topics/{reference}", "409", "partial name: the answer lists candidates"),
     ("/api/agent/items/{id}/close", "403", "the item is a La Poste message or an imported TODO line"),
     ("/api/agent/items/{id}/reopen", "403", "the item is a La Poste message or an imported TODO line"),
+    ("/api/agent/items/{id}/owner", "403", "the item is a La Poste message or an imported TODO line"),
+    ("/api/agent/items/{id}/owner", "409", "the item is not open"),
     ("/api/agent/items/{id}/update", "403", "the item is a La Poste message or an imported TODO line"),
     ("/api/agent/items/{id}/update", "409", "the item is not open, or a partial topic name is ambiguous"),
     ("/api/agent/sort/proposals/{id}/accept", "409", "the proposal is not pending, or a later change stands"),

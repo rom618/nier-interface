@@ -55,6 +55,15 @@ pub struct UpdateItemIn {
     pub dry_run: bool,
 }
 
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OwnerIn {
+    /// `person`: rom's Later list; `agent`: a to-do for the topic's sessions.
+    pub owner: Owner,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
 #[utoipa::path(get, path = "/api/agent/items", tag = "agent", operation_id = "agent_items_list", params(ItemsQuery), responses((status = 200, body = Vec<AgentItem>), (status = 400), (status = 409, description = "ambiguous topic name")))]
 pub async fn list(State(state): State<AppState>, Query(q): Query<ItemsQuery>) -> Result<Json<Vec<AgentItem>>, AgentError> {
     Ok(Json(agent::item_list(&state, q.topic.as_deref(), q.state.as_deref(), q.kind.as_deref(), q.limit).await?))
@@ -99,6 +108,17 @@ pub async fn update(State(state): State<AppState>, WriteKey(key): WriteKey, Path
         let out = agent::item_update(&state, id, body.text.as_deref(), body.topic.as_deref(), &actor(&key), body.dry_run).await?;
         let Some(item) = &out.item else { return done(&out, String::new(), None) };
         let summary = if out.changed { format!("updated item {id}: {}", item.short) } else { format!("item {id} already as asked") };
+        done(&out, summary, out.id)
+    })
+    .await
+}
+
+#[utoipa::path(post, path = "/api/agent/items/{id}/owner", tag = "agent", operation_id = "agent_items_owner", params(("id" = i64, Path)), request_body = OwnerIn, responses((status = 200, body = ItemOut), (status = 400), (status = 403, description = "a La Poste message or an imported TODO line"), (status = 404), (status = 409, description = "the item is not open")))]
+pub async fn owner(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<OwnerIn>) -> Result<Json<Value>, AgentError> {
+    write(&state, &key, "POST /api/agent/items/{id}/owner", body.dry_run, async {
+        let out = agent::item_owner(&state, id, body.owner, &actor(&key), body.dry_run).await?;
+        let Some(item) = &out.item else { return done(&out, String::new(), None) };
+        let summary = if out.changed { format!("gave item {id} to the {}: {}", item.owner, item.short) } else { format!("item {id} already for the {}", item.owner) };
         done(&out, summary, out.id)
     })
     .await

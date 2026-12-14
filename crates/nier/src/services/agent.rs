@@ -407,6 +407,34 @@ pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: O
     recorded(state, "item_update", &before, row, &summary, actor).await
 }
 
+pub async fn item_owner(state: &AppState, id: i64, owner: iq::Owner, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {
+    let row = own_item(state, id).await?;
+    if !AGENT_ITEM_KINDS.contains(&row.kind.as_str()) {
+        return Err(ServiceError::BadRequest("only later and check items change owner".into()));
+    }
+    if !matches!(row.state.as_str(), "open" | "selected") {
+        return Err(ServiceError::Conflict("only an open item changes owner".into()));
+    }
+    let Some(topic_id) = row.topic_id else {
+        return Err(ServiceError::BadRequest("the item has no topic: give it one with update".into()));
+    };
+    let who = if owner == iq::Owner::Agent { "the agent" } else { "the person" };
+    if row.owner == owner.as_str() {
+        let nothing = format!("nothing to do: item {id} is already for {who}");
+        return Ok(ItemOut::already(dry_run, item_view(row), nothing));
+    }
+    if dry_run {
+        let topic = tq::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+        let effect = if owner == iq::Owner::Agent { format!("it leaves rom's Later list for the tasks of {}", topic.name) } else { format!("it leaves the tasks of {} for rom's Later list", topic.name) };
+        return Ok(ItemOut::dry(Some(item_view(row)), Some(format!("give item {id} to {who}: {effect}")), String::new()));
+    }
+    iq::set_owner(&state.pool, id, owner.as_str(), now_ms()).await?;
+    let after = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    items::publish(state, after.clone()).await?;
+    let summary = format!("gave item {id} to {who}: {}", after.short);
+    recorded(state, "item_owner", &row, after, &summary, actor).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

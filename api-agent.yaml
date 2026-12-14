@@ -1,5 +1,5 @@
 app: nier
-about: 'Nier is rom''s workbench for Claude work: topics (areas and tasks) holding conversations, items (later and check) and files, plus terminal sessions waiting to be sorted. An agent may read topics, items, sessions and sort proposals, create and rename topics, merge, move and archive them, attach or cull sessions, import TODO lines, run sort runs and accept or refuse proposals, and undo its own changes. No route answers pending questions or permissions or runs scripts; agents may close, reopen and update items of any kind, which only marks or edits them.'
+about: 'Nier is rom''s workbench for Claude work: topics (areas and tasks) holding conversations, items (later and check) and files, plus terminal sessions waiting to be sorted. An agent may read topics, items, sessions and sort proposals, create and rename topics, merge, move and archive them, attach or cull sessions, import TODO lines, run sort runs and accept or refuse proposals, and undo its own changes. No route answers pending questions or permissions or runs scripts; agents may close, reopen, update items and change their owner, which only marks or edits them.'
 auth: 'Authorization: Bearer <key>; read keys may only GET'
 rules:
 - 'destructive routes default to dry_run true: read the plan, then send dry_run false to apply'
@@ -100,6 +100,39 @@ routes:
     '400': bad input
     '401': no key, or a wrong key
     '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: items.owner
+  method: POST
+  path: /api/agent/items/{id}/owner
+  does: 'give a later or check item to rom (owner person: his Later list) or to the topic''s sessions (owner agent: their to-do); open items only, refused for La Poste messages and imported TODO lines; recorded for undo'
+  when: 'an item sits in the wrong list: rom''s Later holds work for the sessions, or the reverse'
+  params:
+    id: item id
+  body:
+    dry_run: true runs every check and answers the plan (empty when nothing would change) without writing; default false
+    owner: 'required: person: rom''s Later list; agent: a to-do for the topic''s sessions'
+  destructive: false
+  answer:
+    id: 77
+    dry_run: false
+    changed: true
+    hint: undo with POST /api/agent/undo/77 (dry_run false to apply)
+    item:
+      id: 40
+      kind: later
+      short: check the backup
+      text: check the backup
+      topic_id: 12
+      state: open
+      blocking: false
+      created: 1764592000000
+      closed_line: null
+      owner: person
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '403': the item is a La Poste message or an imported TODO line
+    '404': topic, row or file not found
+    '409': the item is not open
 - id: items.reopen
   method: POST
   path: /api/agent/items/{id}/reopen
@@ -914,7 +947,7 @@ routes:
 - id: undo
   method: POST
   path: /api/agent/undo/{id}
-  does: 'undo an applied change: names, kinds, archive state, threads, items (closed, reopened or edited ones go back, an added one is withdrawn), events and moved files go back'
+  does: 'undo an applied change: names, kinds, archive state, threads, items (closed, reopened, edited or given ones go back, an added one is withdrawn), events and moved files go back'
   when: a change was wrong; refused (409) while a later change on the same topic or item stands, or the item changed since
   params:
     id: applied change id from a change answer or GET /api/agent/sort/applied

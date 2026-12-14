@@ -222,6 +222,11 @@ pub async fn set_text_topic(pool: &Pool, id: i64, text: &str, short: &str, topic
     Ok(())
 }
 
+pub async fn set_owner(pool: &Pool, id: i64, owner: &str, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET owner = ?, updated = ? WHERE id = ?").bind(owner).bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}
+
 pub async fn set_run(pool: &Pool, id: i64, state: &str, exit_code: Option<i64>, log_path: Option<&str>, now: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE items SET run_state = ?, exit_code = COALESCE(?, exit_code), log_path = COALESCE(?, log_path), updated = ? WHERE id = ?").bind(state).bind(exit_code).bind(log_path).bind(now).bind(id).execute(pool).await?;
     Ok(())
@@ -263,7 +268,7 @@ pub async fn reopen(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
 }
 
 pub async fn restore_snap(pool: &Pool, expected_state: &str, snap: &crate::services::item_change::ItemSnap, now: i64) -> Result<bool, DbError> {
-    let res = sqlx::query("UPDATE items SET state = ?, choice = ?, note = ?, closed_line = ?, closed_fail = ?, closed_by = ?, text = ?, short = ?, topic_id = ?, updated = ? WHERE id = ? AND state = ?")
+    let res = sqlx::query("UPDATE items SET state = ?, choice = ?, note = ?, closed_line = ?, closed_fail = ?, closed_by = ?, text = ?, short = ?, topic_id = ?, owner = ?, updated = ? WHERE id = ? AND state = ?")
         .bind(&snap.state)
         .bind(&snap.choice)
         .bind(&snap.note)
@@ -273,6 +278,7 @@ pub async fn restore_snap(pool: &Pool, expected_state: &str, snap: &crate::servi
         .bind(&snap.text)
         .bind(&snap.short)
         .bind(snap.topic_id)
+        .bind(&snap.owner)
         .bind(now)
         .bind(snap.id)
         .bind(expected_state)
