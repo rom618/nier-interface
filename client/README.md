@@ -212,3 +212,4 @@ The look follows mockup a8 (kept outside this repo): tokens in
 - No topic is private; the client has no private UI.
 - Wire shapes of `api.yaml` win over the plan; anything the client needs that `api.yaml` lacks is
   declared only in `src/api/types.ts` extension kinds.
+- Disk line (2026-12): `store.disk` comes from the `hello` message and the `disk` message (`{full, low, free_bytes, path}`); `App.tsx` renders `#diskBanner` (`logic/disk.ts` `diskLine`, `diskTitle`, colour `--attn`) next to the update banner. `health()` returns the body of a 503 so Settings (`serverLine`) says "not healthy, disk full (…)" and keeps "not reachable" for no answer. Fake server: `POST /dev/disk {full, low, free_bytes, path}` emits `disk` and makes sends and retries answer 507; spec `e2e/disk.spec.ts` (UC-send-7).

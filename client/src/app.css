@@ -290,6 +290,8 @@ details.task p{margin:0 0 var(--space-1)}
 .chip.answer{align-self:auto;align-items:center}.chip.answer .q,.chip.answer .age{color:var(--text-muted)}
 .chip{align-self:flex-start;display:inline-flex;gap:var(--space-2);flex-wrap:wrap;border-radius:999px;padding:var(--space-1) var(--space-4);font-size:var(--text-s);background:var(--accent-soft)}
 .sysline{text-align:center;font-size:var(--text-s);color:var(--text-muted)}
+.sysline.disk{color:var(--attn)}
+.sysline.disk.full{font-weight:600}
 .sysline button{font:inherit;color:var(--text);text-decoration:underline;cursor:pointer;background:none;border:0;padding:0}
 .marker{display:flex;align-items:center;gap:var(--space-3);font-size:var(--text-s);color:var(--text-muted)}
 .marker::before,.marker::after{content:"";flex:1;border-top:1px solid var(--border)}
