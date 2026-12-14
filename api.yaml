@@ -1039,6 +1039,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthOut'
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthOut'
   /api/items:
     get:
       tags:
@@ -4159,6 +4164,8 @@ components:
       - ok
       - workers
       - db
+      - disk_full
+      - disk_free
       - build
       - api
       properties:
@@ -4174,6 +4181,12 @@ components:
         build:
           type: string
         db:
+          type: boolean
+        disk_free:
+          type: integer
+          format: int64
+          minimum: 0
+        disk_full:
           type: boolean
         mirror:
           type:
