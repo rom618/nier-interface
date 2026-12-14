@@ -81,8 +81,8 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   answer), a `later` (todo-for-you) or a `check` (check-this). A reply that lists numbered questions
   with its recommendations ("answer ok if they suit you", as when a form could not show) makes one
   question per numbered question, up to 6, each with the recommended answer first and marked, then
-  the other answer(s). Each item has `origin: "auto"`, a one-line text in the
-  reply's language, the quoted sentence as `body` and the reply's `event_id`. Answering it is a
+  the other answer(s). Each item has `origin: "auto"`, the whole question or instruction as text, in the
+  reply's language and never cut (the short line is only for display), the quoted sentence as `body` and the reply's `event_id`. Answering it is a
   normal item answer: the question's answer goes to the session at once, the others with the next
   message. Alternatives: Haiku finds nothing (small talk, a report) and nothing is made; an item
   whose quote is not in the reply is dropped; an open item of the thread with the same text or made

@@ -119,6 +119,20 @@ async fn a_question_and_an_action_left_in_the_reply_become_items_and_the_answer_
 }
 
 #[tokio::test]
+async fn the_text_of_an_item_is_never_cut() {
+    let env = auto_env().await;
+    let (t, worker) = busy(&env, "job").await;
+    end_turn(&env, &worker, REPLY);
+    let name = classifier(&env, 1).await;
+    let long = format!("Il te reste à prévenir Mathieu {}", "du changement ".repeat(14)).trim_end().to_string();
+    haiku_says(&env, &name, json!({"items": [{"kind": "todo", "text": long, "quote": "Il te reste à prévenir Mathieu."}]}));
+    let list = wait_items(&env, t, 1).await;
+    assert_eq!(list[0]["text"].as_str(), Some(long.as_str()));
+    assert_eq!(list[0]["short"].as_str(), Some(nier::services::items::short_of(&long).as_str()));
+    assert!(long.chars().count() > 120);
+}
+
+#[tokio::test]
 async fn what_an_open_item_already_covers_is_not_made_twice() {
     let env = auto_env().await;
     let (t, worker) = busy(&env, "job").await;
