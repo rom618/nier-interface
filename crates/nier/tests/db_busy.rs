@@ -115,3 +115,10 @@ async fn a_lock_timeout_is_a_503_disk_slow_error() {
     assert!(error.to_string().contains("too slow"), "{error}");
     assert!(error.hint().contains("retry later"), "{}", error.hint());
 }
+
+#[tokio::test]
+async fn pool_runs_wal_normal() {
+    let env = common::env().await;
+    let synchronous: i64 = sqlx::query_scalar("PRAGMA synchronous").fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(synchronous, 1);
+}
