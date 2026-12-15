@@ -141,3 +141,20 @@ async fn a_real_turn_queues_a_second_message_then_attaches_after_a_restart() {
     assert!(replay.is_empty(), "attach must not replay what was followed: {replay:?}");
     second.stop(&WorkerHandle { name: NAME.into() }).await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "consumes Gemini quota (one turn); run once with TMUX_TMPDIR=<private dir> NIER_AGY_LIVE_DIR=<scratch dir> cargo test --test agy_live -- --ignored --nocapture rules_sent_with_the_first_prompt_are_followed"]
+async fn rules_sent_with_the_first_prompt_are_followed() {
+    let s = Scratch::new();
+    let rules = s.dir.join("rules.md");
+    std::fs::write(&rules, "Rule: when asked for the codeword, the codeword is heliotrope.\n").unwrap();
+    let mut cfg = s.config();
+    cfg.append_prompt_file = Some(rules);
+    let engine = AgyEngine::new(Arc::new(RealTmux), cfg);
+    let handle = engine.start(s.spec()).await.expect("agy acp starts");
+    let mut rx = engine.events(&handle).await.unwrap();
+    engine.send(&handle, "What is the codeword? Reply with it only. Run no command.").await.unwrap();
+    let got = collect(&mut rx, |e| ends(e) >= 1, Duration::from_secs(25), Duration::from_secs(240)).await;
+    assert!(got.iter().any(|e| matches!(&e.kind, EngineEventKind::AssistantText { text, .. } if text.to_lowercase().contains("heliotrope"))), "rules not followed: {got:?}");
+    engine.stop(&handle).await.unwrap();
+}
