@@ -125,6 +125,54 @@ fn answer_fits(answer: Option<&str>, choices: usize) -> bool {
     }
 }
 
+const REQUEST_MARKERS: [&str; 27] = [
+    "?",
+    "dis-moi",
+    "dis moi",
+    "tu veux",
+    "veux-tu",
+    "veux tu",
+    "peux-tu",
+    "peux tu",
+    "est-ce que tu",
+    "ton accord",
+    "ton avis",
+    "confirme",
+    "choisis",
+    "préfères",
+    "tes réponses",
+    "ta réponse",
+    "your answers",
+    "tell me",
+    "do you want",
+    "would you like",
+    "should i",
+    "shall i",
+    "let me know",
+    "your call",
+    "your approval",
+    "your answer",
+    "please confirm",
+];
+
+fn has_marker(text: &str) -> bool {
+    let text = text.to_lowercase();
+    REQUEST_MARKERS.iter().any(|m| text.contains(m))
+}
+
+fn addresses_person(quote: &str, reply: &str) -> bool {
+    if has_marker(quote) {
+        return true;
+    }
+    let (lower_reply, lower_quote) = (reply.to_lowercase(), quote.trim().to_lowercase());
+    let Some(at) = lower_reply.find(&lower_quote) else { return false };
+    let line_start = lower_reply[..at].rfind('\n').map_or(0, |i| i + 1);
+    let item = lower_reply[line_start..].trim_start();
+    let in_list = item.starts_with(|c: char| c.is_ascii_digit()) || item.starts_with("- ") || item.starts_with("* ");
+    let para_start = lower_reply[..at].rfind("\n\n").map_or(0, |i| i + 2);
+    in_list && has_marker(&lower_reply[para_start..at])
+}
+
 fn whole_text(text: &str) -> String {
     text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
 }
@@ -167,6 +215,7 @@ pub fn prompt(reply: &str, open: &[(i64, String, String)], topic: &str) -> Strin
 pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>, String> {
     let (start, end) = (answer.find('{').ok_or("no JSON object")?, answer.rfind('}').ok_or("no JSON object")?);
     let a: Answer = serde_json::from_str(answer.get(start..=end).ok_or("no JSON object")?).map_err(|e| e.to_string())?;
+    let raw_reply = reply;
     let reply = folded(reply);
     let mut out: Vec<Found> = Vec::new();
     for raw in a.items {
@@ -187,6 +236,10 @@ pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>,
             if !choices.iter().any(|x| x.eq_ignore_ascii_case(&c)) {
                 choices.push(c);
             }
+        }
+        if need == Need::Question && !addresses_person(&quote, &raw_reply) {
+            tracing::debug!(thread_id, quote = %quote, "question dropped: its quote asks nothing of the person");
+            continue;
         }
         if need == Need::Question {
             if !answer_fits(raw.answer.as_deref(), choices.len()) {
@@ -383,6 +436,49 @@ mod tests {
     }
 
     #[test]
+    fn a_question_is_kept_only_when_its_quote_asks_or_addresses_the_person() {
+        let ask = |quote: &str| {
+            let answer = json!({"items": [{"kind": "question", "text": "Q", "quote": quote, "answer": "open"}]}).to_string();
+            validate(1, &answer, quote).unwrap().len() == 1
+        };
+        for kept in [
+            "Tu veux que je déploie ?",
+            "Dis-moi si tu la préfères.",
+            "Je te demande ton accord pour lancer l'installateur.",
+            "Confirme que je peux fusionner.",
+            "Choisis l'une des deux options.",
+            "Let me know which one you prefer.",
+            "Do you want me to merge it",
+            "Should I deploy now",
+            "Tell me what to do",
+            "It is your call.",
+        ] {
+            assert!(ask(kept), "{kept}");
+        }
+        for dropped in [
+            "L'étape 3 est en cours : publier le script avec chaque version.",
+            "Le sous-agent n'a pas encore rendu son rapport.",
+            "Un sous-agent crée l'état demandé. Tu l'avais autorisé ;",
+            "The merge is running and will finish soon.",
+        ] {
+            assert!(!ask(dropped), "{dropped}");
+        }
+    }
+
+    #[test]
+    fn a_list_item_is_kept_when_the_paragraph_above_it_asks_for_answers() {
+        let ask = |reply: &str, quote: &str| {
+            let answer = json!({"items": [{"kind": "question", "text": "Q", "quote": quote, "answer": "yes_no", "choices": ["Oui", "Non"]}]}).to_string();
+            validate(1, &answer, reply).unwrap().len() == 1
+        };
+        let asking = "Il me manque encore tes réponses :\n1. `synchronous=NORMAL` : les écritures n'attendent plus le disque ;\n2. lancer `fstrim`.";
+        assert!(ask(asking, "`synchronous=NORMAL` : les écritures n'attendent plus le disque ;"));
+        let steps = "Ensuite :\n1. Je fusionne la première MR,\n2. je lance la phase 2.";
+        assert!(!ask(steps, "Je fusionne la première MR,"));
+        assert!(!ask("Il me manque tes réponses.\n\nJe lance la phase 2 maintenant.", "Je lance la phase 2 maintenant."));
+    }
+
+    #[test]
     fn a_list_of_five_numbered_questions_makes_five_questions_with_the_recommendation_first() {
         let lines: Vec<&str> = RADIS_REPLY.lines().filter(|l| l.starts_with(char::is_numeric)).collect();
         let items: Vec<_> = lines.iter().map(|l| json!({"kind": "question", "text": &l[3..l.find(" (").unwrap()], "quote": &l[3..], "answer": "yes_no", "choices": ["Non (recommandé)", "Oui"]})).collect();
@@ -505,7 +601,8 @@ mod tests {
         let answer = json!({"items": [{"kind": "todo", "text": "Fusionner la PR", "quote": quote}]}).to_string();
         let found = validate(1, &answer, quote).unwrap();
         assert!(without_named_open_items(found.clone(), &[93, 94]).is_empty());
-        let question = validate(1, &json!({"items": [{"kind": "question", "text": "Fusionner ?", "quote": quote, "answer": "yes_no", "choices": ["Oui", "Non"]}]}).to_string(), quote).unwrap();
+        let asked = "Tu veux que je fusionne la PR de l'item #93 ?";
+        let question = validate(1, &json!({"items": [{"kind": "question", "text": "Fusionner ?", "quote": asked, "answer": "yes_no", "choices": ["Oui", "Non"]}]}).to_string(), asked).unwrap();
         assert_eq!(without_named_open_items(question, &[93]).len(), 1, "a question naming an open item is still asked");
         assert_eq!(without_named_open_items(found.clone(), &[12]).len(), 1);
         assert_eq!(without_named_open_items(found, &[9]).len(), 1, "#9 is not #93");
