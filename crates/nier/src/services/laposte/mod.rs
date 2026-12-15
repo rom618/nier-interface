@@ -376,7 +376,7 @@ fn sender(from: &wire::Sender) -> String {
 async fn card_for(state: &AppState, rpc: &Rpc, item: &wire::QueueItem) -> ServiceResult<Option<NewCard>> {
     let now = now_ms();
     let row = q::ensure_message(&state.pool, &item.mid, now).await?;
-    if row.decided.as_deref() == Some("send") {
+    if row.decided.as_deref() == Some("send") || row.processed {
         return Ok(None);
     }
     if let Some(card) = row.card_id
@@ -1065,11 +1065,16 @@ async fn reply(state: &AppState, item: &ItemRow, mut view: LaposteView, text: Op
 
 pub async fn dismiss(state: &AppState, item: ItemRow) -> ServiceResult<ItemView> {
     let view = view_of(&item)?;
-    if view.stage == "triage" {
+    let triage = view.stage == "triage";
+    if triage && !view.transfer {
         return Err(ServiceError::Conflict("a La Poste message waits for a choice: send it to a topic, Later, or reply".into()));
     }
     if item.state != "open" {
         return Err(ServiceError::Conflict("item is already closed".into()));
+    }
+    if triage {
+        q::set_processed(&state.pool, &view.mid, now_ms()).await?;
+        return close_item(state, item.id, "dismissed", None, By::Person).await;
     }
     let topic_id = item.topic_id.unwrap_or(0);
     ack(state, topic_id, &view.mid, "processed").await?;

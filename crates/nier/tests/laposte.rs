@@ -242,12 +242,20 @@ impl Daemon {
     }
 
     fn arrive(&self, mid: &str, from: &str, body: &str, haiku_conv: Option<&str>) {
+        self.arrive_with(mid, from, body, haiku_conv, Value::Null);
+    }
+
+    fn arrive_transfer(&self, mid: &str, from: &str) {
+        self.arrive_with(mid, from, "a copy of his conversation", None, json!({"title": "Connexion SSH", "bytes": 5_400_000, "messages": 1638}));
+    }
+
+    fn arrive_with(&self, mid: &str, from: &str, body: &str, haiku_conv: Option<&str>, transfert: Value) {
         let item = json!({
             "mid": mid, "short": format!("LP-{mid}"),
             "from": {"person": from, "device": "d2", "machine": "laptop", "harness": null, "conv": null, "conv_title": null, "mine": false},
             "type": "question", "created_at": 1, "useful_until": 4_000_000_000i64, "body": body, "summary": null,
             "attachments": [{"name": "export.csv", "mime": "text/csv", "bytes": 120}],
-            "candidates": [], "haiku": haiku_conv.map(|c| json!({"conv": c, "why": "same subject"})), "for_machine": null, "share_expired": false, "transfert": null
+            "candidates": [], "haiku": haiku_conv.map(|c| json!({"conv": c, "why": "same subject"})), "for_machine": null, "share_expired": false, "transfert": transfert
         });
         self.s.lock().unwrap().queue.push(item);
         self.changed();
@@ -999,6 +1007,48 @@ async fn refusing_sends_the_reason_and_closes_the_card_and_a_failure_keeps_it() 
     assert!(v.to_string().contains("did not refuse it: kept"), "{v}");
     let open = lp.items().await.into_iter().find(|i| i["laposte"]["mid"] == "f3" && i["state"] == "open");
     assert!(open.is_some(), "the card stays open after a failure");
+}
+
+#[tokio::test]
+async fn a_conversation_transfer_can_be_refused_with_a_reason_the_sender_sees() {
+    let lp = lp_env(|_| {}).await;
+    lp.live().await;
+    lp.daemon.arrive_transfer("x1", "Rémi");
+    let card = lp.card("x1").await;
+    assert_eq!(card["laposte"]["transfer"], true);
+    let (s, v) = lp.answer(&card, json!({"choice": "refuse", "text": "not now"})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["closed"]["line"], "refused: not now");
+    assert_eq!(lp.daemon.calls("popup.decide")[0].params, json!({"mid": "x1", "action": "refuse", "reason": "not now"}));
+}
+
+#[tokio::test]
+async fn dismissing_a_conversation_transfer_closes_its_card_for_good_and_tells_nobody() {
+    let lp = lp_env(|_| {}).await;
+    lp.live().await;
+    lp.daemon.arrive_transfer("x2", "Rémi");
+    let card = lp.card("x2").await;
+    let (s, v) = lp.env.call("POST", &format!("/api/items/{}/dismiss", card["id"]), None).await;
+    assert_eq!(s.as_u16(), 200, "{v}");
+    assert_eq!((v["state"].as_str(), v["closed"]["line"].as_str()), (Some("closed"), Some("dismissed")));
+    lp.daemon.arrive("x3", "Yohan", "a plain message", None);
+    lp.card("x3").await;
+    let open = lp.items().await.into_iter().filter(|i| i["laposte"]["mid"] == "x2" && i["state"] == "open").count();
+    assert_eq!(open, 0, "the transfer is still in La Poste's queue but its card stays dismissed");
+    assert!(lp.daemon.calls("popup.decide").is_empty(), "the sender is not answered");
+    assert!(acks(&lp.daemon, "x2").is_empty());
+    let (s, _) = lp.env.call("POST", &format!("/api/items/{}/dismiss", card["id"]), None).await;
+    assert_eq!(s.as_u16(), 409);
+}
+
+#[tokio::test]
+async fn a_plain_message_waiting_for_a_choice_cannot_be_dismissed() {
+    let lp = lp_env(|_| {}).await;
+    lp.live().await;
+    lp.daemon.arrive("x4", "Yohan", "sort me", None);
+    let card = lp.card("x4").await;
+    let (s, v) = lp.env.call("POST", &format!("/api/items/{}/dismiss", card["id"]), None).await;
+    assert_eq!(s.as_u16(), 409, "{v}");
 }
 
 #[tokio::test]
