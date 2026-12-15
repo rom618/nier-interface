@@ -88,7 +88,6 @@ struct Core {
     fifo: Arc<Fifo>,
     next_id: AtomicI64,
     queued: Mutex<Vec<String>>,
-    preamble: Mutex<Option<String>>,
 }
 
 impl Core {
@@ -103,13 +102,7 @@ impl Core {
     }
 
     async fn prompt(&self, text: &str) -> EngineResult<()> {
-        let compact = text.starts_with("/compact");
-        let label = if compact { wire::COMPACT } else { wire::PROMPT };
-        let preamble = if compact { None } else { self.preamble.lock().unwrap().take() };
-        let text = match &preamble {
-            Some(p) => format!("{p}\n\n{text}"),
-            None => text.to_string(),
-        };
+        let label = if text.starts_with("/compact") { wire::COMPACT } else { wire::PROMPT };
         let params = json!({"sessionId": self.session_id, "prompt": [{"type": "text", "text": text}]});
         let sent = self.call("session/prompt", label, params).await;
         if sent.is_err() {
@@ -234,19 +227,18 @@ impl AgyEngine {
         self.tmux.run(args, None).await.map_err(|e| EngineError::Failed(format!("tmux: {e}")))
     }
 
-    fn new_rt(&self, session_id: String, model: String, effort: Option<String>, dir: &Path, preamble: Option<String>) -> Arc<Rt> {
+    fn new_rt(&self, session_id: String, model: String, effort: Option<String>, dir: &Path) -> Arc<Rt> {
         let core = Arc::new(Core {
             session_id,
             link: Link::default(),
             fifo: Arc::new(Fifo { path: dir.join("in"), lock: tokio::sync::Mutex::new(()) }),
             next_id: AtomicI64::new(FIRST_ID),
             queued: Mutex::new(Vec::new()),
-            preamble: Mutex::new(preamble),
         });
         Arc::new(Rt { core, model, effort, rx: Mutex::new(None), task: Mutex::new(None) })
     }
 
-    async fn rules(&self, cwd: &Path) -> EngineResult<Option<String>> {
+    async fn system_prompt(&self, cwd: &Path) -> EngineResult<Option<String>> {
         let mut parts: Vec<String> = Vec::new();
         if let Some(command) = &self.cfg.context_command {
             let words: Vec<&str> = command.split_whitespace().collect();
@@ -396,7 +388,7 @@ impl Engine for AgyEngine {
         if let Some(guard) = &self.cfg.guard {
             check_guard(&self.cfg.hooks_file, guard)?;
         }
-        let rules = self.rules(&spec.cwd).await?;
+        let append = self.system_prompt(&spec.cwd).await?;
         let mut env = spec.env.clone();
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
         env.extend(self.cfg.extra_env.iter().cloned());
@@ -428,7 +420,13 @@ impl Engine for AgyEngine {
         let cwd = spec.cwd.to_string_lossy();
         let (method, params) = match &spec.resume {
             Some(r) => ("session/resume", json!({"sessionId": r.session, "cwd": cwd, "mcpServers": servers})),
-            None => ("session/new", json!({"cwd": cwd, "mcpServers": servers})),
+            None => {
+                let mut p = json!({"cwd": cwd, "mcpServers": servers});
+                if let Some(text) = &append {
+                    p["_meta"] = json!({"antigravity": {"systemPrompt": {"append": text}}});
+                }
+                ("session/new", p)
+            }
         };
         fifo.write(&request(START_ID, method, params)).await?;
         let response = self.wait_for_response(&spec.name, &dir, START_ID, deadline).await?;
@@ -439,8 +437,7 @@ impl Engine for AgyEngine {
             let _ = self.kill(&spec.name).await;
             return Err(EngineError::Failed(format!("agy answered {method} without a session id")));
         };
-        let preamble = if spec.resume.is_none() { rules } else { None };
-        let rt = self.new_rt(session.to_string(), spec.model.clone(), spec.effort.clone(), &dir, preamble);
+        let rt = self.new_rt(session.to_string(), spec.model.clone(), spec.effort.clone(), &dir);
         self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
         self.spawn_tail(&rt, &spec.name, &dir, 0);
         if let Some(effort) = &rt.effort {
@@ -464,7 +461,7 @@ impl Engine for AgyEngine {
         let id = session_id.ok_or_else(|| EngineError::Failed("no session id to attach to".into()))?;
         let worker = name.strip_prefix(NAME_PREFIX).ok_or_else(|| EngineError::Failed(format!("{name} is not an agy worker name")))?;
         let dir = self.cfg.workers_dir.join(worker);
-        let rt = self.new_rt(id.to_string(), String::new(), None, &dir, None);
+        let rt = self.new_rt(id.to_string(), String::new(), None, &dir);
         self.workers.lock().unwrap().insert(name.to_string(), rt.clone());
         let skip = std::fs::read_to_string(dir.join(FOLLOWED)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         self.spawn_tail(&rt, name, &dir, skip);

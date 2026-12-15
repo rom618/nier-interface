@@ -143,8 +143,8 @@ async fn a_real_turn_queues_a_second_message_then_attaches_after_a_restart() {
 }
 
 #[tokio::test]
-#[ignore = "consumes Gemini quota (one turn); run once with TMUX_TMPDIR=<private dir> NIER_AGY_LIVE_DIR=<scratch dir> cargo test --test agy_live -- --ignored --nocapture rules_sent_with_the_first_prompt_are_followed"]
-async fn rules_sent_with_the_first_prompt_are_followed() {
+#[ignore = "consumes Gemini quota (one turn); run once with TMUX_TMPDIR=<private dir> NIER_AGY_LIVE_DIR=<scratch dir> cargo test --test agy_live -- --ignored --nocapture rules_appended_to_the_system_prompt_are_followed"]
+async fn rules_appended_to_the_system_prompt_are_followed() {
     let s = Scratch::new();
     let rules = s.dir.join("rules.md");
     std::fs::write(&rules, "Rule: when asked for the codeword, the codeword is heliotrope.\n").unwrap();
