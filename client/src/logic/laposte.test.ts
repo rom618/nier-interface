@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, LaposteView } from "../api/types";
-import { adviceLine, answer, cardTitle, laposteItems, laterChoices, senderLabel, sizeLabel, statusLine, topicNameFor } from "./laposte";
+import { adviceLine, answer, cardActions, cardTitle, laposteItems, laterChoices, senderLabel, sizeLabel, statusLine, topicNameFor } from "./laposte";
 
 const view = (over: Partial<LaposteView> = {}): LaposteView => ({
   mid: "m1",
@@ -68,6 +68,20 @@ describe("La Poste cards", () => {
     expect(answer.there(resume)).toEqual({ choice: "send", topic_id: 46, thread_id: 47 });
     expect(adviceLine({ new_topic: "lunch", reason: "nothing fits" })).toBe("Suggestion: new topic lunch — nothing fits");
     expect(answer.there({ new_topic: "lunch", reason: "nothing fits" })).toEqual({ choice: "new", text: "lunch" });
+  });
+});
+
+describe("cardActions", () => {
+  it("lets a message waiting for a choice be sent, put off or refused, but not dismissed", () => {
+    expect(cardActions(view())).toEqual({ sort: true, later: true, refuse: true, dismiss: false });
+  });
+
+  it("lets a conversation transfer be put off, refused with a reason or dismissed, but not sorted", () => {
+    expect(cardActions(view({ transfer: true }))).toEqual({ sort: false, later: true, refuse: true, dismiss: true });
+  });
+
+  it("lets a message already in a topic be dismissed, not refused or put off", () => {
+    expect(cardActions(view({ stage: "topic" }))).toEqual({ sort: false, later: false, refuse: false, dismiss: true });
   });
 });
 

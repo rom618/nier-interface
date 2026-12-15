@@ -14,6 +14,11 @@ export function cardTitle(view: LaposteView): string {
   return view.stage === "triage" ? senderLabel(view.from) : (view.header ?? view.short);
 }
 
+export function cardActions(view: LaposteView) {
+  const triage = view.stage === "triage";
+  return { sort: triage && !view.transfer, later: triage, refuse: triage, dismiss: !triage || view.transfer };
+}
+
 export function sizeLabel(bytes: number): string {
   if (bytes < 1000) return `${bytes} B`;
   if (bytes < 1_000_000) return `${Math.floor(bytes / 1000)} KB`;

@@ -1687,7 +1687,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const item = db.items.find((i) => i.id === Number(r![1]));
     if (!item) return json(res, 404, { error: "no item" });
     if (isPending(item)) return json(res, 409, { error: "a worker waits for this item; answer it" });
-    if (item.laposte?.stage === "triage") return json(res, 409, { error: "a La Poste message waits for a choice: send it to a topic, Later, or reply" });
+    if (item.laposte?.stage === "triage" && !item.laposte.transfer) return json(res, 409, { error: "a La Poste message waits for a choice: send it to a topic, Later, or reply" });
     if (item.state === "closed") return json(res, 409, { error: "item is already closed" });
     closeItem(item, `${item.short}: dismissed`, false, [], "person", "dismissed");
     return json(res, 200, item);

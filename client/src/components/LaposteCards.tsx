@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as api from "../api/client";
 import type { Item, LapostePerson, LaposteType, LaposteView } from "../api/types";
-import { adviceLine, answer, cardTitle, laposteItems, laterChoices, sizeLabel, statusLine, topicNameFor } from "../logic/laposte";
+import { adviceLine, answer, cardActions, cardTitle, laposteItems, laterChoices, sizeLabel, statusLine, topicNameFor } from "../logic/laposte";
 import { isChatTopic } from "../logic/topics";
 import { answerLaposte, dismissLaposte, setModal, startLapostePick, toast } from "../store/actions";
 import { useCurrent } from "../store/selectors";
@@ -15,6 +15,7 @@ function Card({ item, view }: { item: Item; view: LaposteView }) {
   const [box, setBox] = useState<Box>(null);
   const [text, setText] = useState("");
   const triage = view.stage === "triage";
+  const acts = cardActions(view);
   const suggested = item.similar ?? view.suggested ?? null;
   const advice = triage && !view.transfer ? (view.advice ?? null) : null;
   const run = async (body: Parameters<typeof answerLaposte>[1]) => {
@@ -144,7 +145,7 @@ function Card({ item, view }: { item: Item; view: LaposteView }) {
               Later
             </LinkBtn>
           )}
-          {triage && !view.transfer && (
+          {acts.refuse && (
             <LinkBtn data-act="lp-refuse" disabled={busy} title="The sender sees your reason" onClick={() => open("refuse")}>
               Refuse…
             </LinkBtn>
@@ -157,7 +158,7 @@ function Card({ item, view }: { item: Item; view: LaposteView }) {
           <LinkBtn data-act="lp-reply" disabled={busy} onClick={() => open("reply")}>
             Reply…
           </LinkBtn>
-          {!triage && (
+          {acts.dismiss && (
             <LinkBtn data-act="lp-dismiss" disabled={busy} onClick={() => void dismissLaposte(item)}>
               Dismiss
             </LinkBtn>
