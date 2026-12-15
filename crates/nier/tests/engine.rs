@@ -984,9 +984,11 @@ mod agy {
         cfg.append_prompt_file = Some(rules);
         cfg.aether = Some(("https://a.test".into(), key));
         let engine = AgyEngine::new(tmux.clone(), cfg);
-        let handle = engine.start(spec(dir.path(), None)).await.unwrap();
+        let mut sp = spec(dir.path(), None);
+        sp.bootstrap = Some("boot".into());
+        let handle = engine.start(sp).await.unwrap();
         assert_eq!(engine.session_id(&handle).await.as_deref(), Some(SESSION));
-        let l = wait_lines(&lines, 3).await;
+        let l = wait_lines(&lines, 4).await;
         assert_eq!((l[0]["id"].clone(), l[0]["method"].as_str()), (json!(1), Some("initialize")));
         assert_eq!(l[0]["params"], json!({"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}));
         assert_eq!(l[1]["method"], "session/new");
@@ -994,9 +996,13 @@ mod agy {
         assert_eq!(l[1]["params"]["cwd"], dir.path().join("cwd").to_string_lossy().as_ref());
         assert_eq!(l[1]["params"]["mcpServers"], json!([{"name": "nier", "command": "/nier bin/nier", "args": ["mcp"], "env": [
             {"name": "NIER_WORKER_TOKEN", "value": "tok"}, {"name": "NIER_AGENT_KEY", "value": "agent"}, {"name": "NIER_SOCKET", "value": dir.path().join("sock").to_string_lossy()}]}]));
-        assert_eq!(l[1]["params"]["_meta"]["antigravity"]["systemPrompt"]["append"], "context-line\n\nworker rule");
+        let mut keys: Vec<&String> = l[1]["params"].as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["cwd", "mcpServers"], "session/new carries nothing that changes agy's own system prompt");
         assert_eq!(l[2]["method"], "session/set_config_option");
         assert_eq!(l[2]["params"], json!({"sessionId": SESSION, "configId": "thought_level", "value": "high"}));
+        assert_eq!(l[3]["method"], "session/prompt");
+        assert_eq!(l[3]["params"]["prompt"][0]["text"], "context-line\n\nworker rule\n\nboot");
         let call = tmux.calls().into_iter().find(|c| c.args[0] == "new-session").unwrap();
         assert_eq!(call.args[3], "nier-agy-7");
         assert!(call.args.windows(2).any(|w| w == ["-e", "NIER_WORKER_TOKEN=tok"]));
@@ -1041,6 +1047,47 @@ mod agy {
         assert_eq!(l[1]["params"]["sessionId"], "old-session");
         assert!(l[1]["params"].get("_meta").is_none());
         assert!(l[1]["params"]["mcpServers"][0]["name"] == "nier");
+    }
+
+    #[tokio::test]
+    async fn without_a_bootstrap_the_rules_go_once_with_the_first_message_and_never_on_a_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(started()));
+        std::fs::create_dir_all(dir.path().join("cwd")).unwrap();
+        let mut cfg = config(dir.path());
+        cfg.context_command = Some("echo context-line".into());
+        let engine = AgyEngine::new(tmux.clone(), cfg);
+        let mut sp = spec(dir.path(), None);
+        sp.effort = None;
+        let handle = engine.start(sp).await.unwrap();
+        let out = dir.path().join("7/out.jsonl");
+        engine.send(&handle, "/compact").await.unwrap();
+        let l = wait_lines(&lines, 3).await;
+        assert!(l[1]["params"].get("_meta").is_none());
+        assert_eq!(l[2]["params"]["prompt"][0]["text"], "/compact");
+        append(&out, &end_turn(3));
+        engine.send(&handle, "hello").await.unwrap();
+        let l = wait_lines(&lines, 4).await;
+        assert_eq!(l[3]["params"]["prompt"][0]["text"], "context-line\n\nhello");
+        append(&out, &end_turn(4));
+        engine.send(&handle, "again").await.unwrap();
+        let l = wait_lines(&lines, 5).await;
+        assert_eq!(l[4]["params"]["prompt"][0]["text"], "again");
+
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        let lines = fake_server(dir.path(), &tmux, Some(json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "old-session"}})));
+        std::fs::create_dir_all(dir.path().join("cwd")).unwrap();
+        let mut cfg = config(dir.path());
+        cfg.context_command = Some("echo context-line".into());
+        let engine = AgyEngine::new(tmux.clone(), cfg);
+        let mut sp = spec(dir.path(), Some("old-session"));
+        sp.effort = None;
+        let handle = engine.start(sp).await.unwrap();
+        engine.send(&handle, "hello").await.unwrap();
+        let l = wait_lines(&lines, 3).await;
+        assert_eq!(l[2]["params"]["prompt"][0]["text"], "hello");
     }
 
     #[tokio::test]
