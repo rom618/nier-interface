@@ -20,6 +20,24 @@ pub(super) fn spawn_pump(state: AppState, running: Arc<Running>, mut rx: tokio::
     });
 }
 
+async fn harness_append(state: &AppState, thread_id: i64, text: &str, uuid: Option<String>, ts: Option<i64>, internal: bool) -> Append {
+    if let (Some(u), false, Some(typed)) = (&uuid, internal, crate::engine::claude_code::transcript::command_text(text))
+        && let Err(e) = conversation::claim_echo(state, thread_id, &typed, u).await
+    {
+        bugs::report(state, BugKind::DbWriteFailed, None, &format!("skill command echo of thread {thread_id} not matched: {e}")).await;
+    }
+    Append { thread_id, kind: "harness", role: "system", body: json!({"text": text}), internal: true, source_uuid: uuid, ts }
+}
+
+async fn stored_by_agent(state: &AppState, running: &Running, view: &conversation::EventView, now: i64) {
+    if view.kind == "assistant_text" {
+        running.apply(WorkerEvent::ReplyStored(view.id), now);
+    }
+    if matches!(view.kind.as_str(), "assistant_text" | "tool_call") {
+        conversation::mark_reacted(state, running.thread_id, view.ts).await;
+    }
+}
+
 pub(super) async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     let now = now_ms();
     let observed = running.apply(WorkerEvent::Engine { kind: &event.kind, ts: event.ts }, now);
@@ -38,14 +56,7 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
         EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } => None,
         EngineEventKind::Notice { text } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::Compacted => Some(Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "compact", "text": "Conversation compacted"}), internal: false, source_uuid: uuid, ts: event.ts }),
-        EngineEventKind::HarnessText { text } => {
-            if let (Some(u), false, Some(typed)) = (&uuid, observed.internal, crate::engine::claude_code::transcript::command_text(text))
-                && let Err(e) = conversation::claim_echo(state, thread_id, &typed, u).await
-            {
-                bugs::report(state, BugKind::DbWriteFailed, None, &format!("skill command echo of thread {thread_id} not matched: {e}")).await;
-            }
-            Some(Append { thread_id, kind: "harness", role: "system", body: json!({"text": text}), internal: true, source_uuid: uuid, ts: event.ts })
-        }
+        EngineEventKind::HarnessText { text } => Some(harness_append(state, thread_id, text, uuid.clone(), event.ts, observed.internal).await),
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
             Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: observed.internal, source_uuid: uuid, ts: event.ts })
         }
@@ -97,13 +108,7 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
     };
     if let Some(a) = appended {
         match conversation::append(state, a).await {
-            Ok(Some(view)) if view.kind == "assistant_text" && !observed.internal => {
-                running.apply(WorkerEvent::ReplyStored(view.id), now);
-                conversation::mark_reacted(state, thread_id, view.ts).await;
-            }
-            Ok(Some(view)) if view.kind == "tool_call" && !observed.internal => {
-                conversation::mark_reacted(state, thread_id, view.ts).await;
-            }
+            Ok(Some(view)) if !observed.internal => stored_by_agent(state, running, &view, now).await,
             Ok(_) => {}
             Err(e) => bugs::report(state, BugKind::DbWriteFailed, None, &format!("event write failed: {e}")).await,
         }

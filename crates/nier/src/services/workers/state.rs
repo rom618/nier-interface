@@ -49,6 +49,8 @@ pub struct Status {
     pub tracker: InternalTracker,
     pub stopping: bool,
     pub stuck_reported: bool,
+    pub lines_seen: u64,
+    pub lines_at_turn_end: u64,
     pub session_saved: bool,
     pub session_id: Option<String>,
     pub context_tokens: i64,
@@ -89,6 +91,8 @@ impl Status {
             tracker: InternalTracker::default(),
             stopping: false,
             stuck_reported: false,
+            lines_seen: 0,
+            lines_at_turn_end: 0,
             session_saved,
             session_id: None,
             context_tokens: 0,
@@ -158,6 +162,12 @@ pub enum WorkerEvent<'a> {
     MetaSet { meta: WorkerMeta, guards: bool, context_tokens: i64 },
     MetaRefresh { engine: &'a str, guards: bool, context_tokens: i64 },
     EstimateCache { meta: &'a mut WorkerMeta, guards: bool, context_tokens: i64 },
+}
+
+impl Status {
+    pub fn turn_open_in_transcript(&self) -> bool {
+        self.lines_seen > self.lines_at_turn_end
+    }
 }
 
 pub fn label(s: &Status) -> &'static str {
@@ -363,6 +373,15 @@ fn tool_result(s: &mut Status, tool_use_id: &String, content: &String, is_error:
     (tasks_changed, shells_changed, drift)
 }
 
+fn count_lines(s: &mut Status, kind: &EngineEventKind) {
+    match kind {
+        EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => s.lines_at_turn_end = s.lines_seen,
+        EngineEventKind::TurnEnd => s.lines_at_turn_end = s.lines_seen,
+        EngineEventKind::UserText { .. } | EngineEventKind::AssistantText { .. } | EngineEventKind::ToolCall { .. } | EngineEventKind::ToolResult { .. } => s.lines_seen += 1,
+        _ => {}
+    }
+}
+
 fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i64, fx: &mut Effects) {
     let internal = s.tracker.observe(kind);
     let before = s.working;
@@ -371,6 +390,7 @@ fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i6
     let mut drift = None;
     s.last_activity = now;
     s.last_growth = now;
+    count_lines(s, kind);
     match kind {
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
             s.awaiting_bootstrap = false;
@@ -512,6 +532,28 @@ mod tests {
         step(&mut s, WorkerEvent::StopBegin, 200);
         assert!(s.stopping);
         assert_eq!(label(&s), "stopping");
+    }
+
+    #[test]
+    fn the_transcript_shows_a_turn_open_from_a_line_after_the_last_turn_end_or_interrupt() {
+        let mut s = status();
+        assert!(!s.turn_open_in_transcript());
+        step(&mut s, WorkerEvent::MessageSent, 200);
+        assert!(!s.turn_open_in_transcript());
+        let user = EngineEventKind::UserText { text: "hi".into() };
+        step(&mut s, WorkerEvent::Engine { kind: &user, ts: None }, 210);
+        assert!(s.turn_open_in_transcript());
+        step(&mut s, WorkerEvent::Engine { kind: &EngineEventKind::TurnEnd, ts: None }, 220);
+        assert!(!s.turn_open_in_transcript());
+        let call = EngineEventKind::ToolCall { id: "t".into(), name: "Bash".into(), input: serde_json::json!({}) };
+        step(&mut s, WorkerEvent::Engine { kind: &call, ts: None }, 230);
+        assert!(s.turn_open_in_transcript());
+        let stop = EngineEventKind::UserText { text: INTERRUPT_NOTICE.into() };
+        step(&mut s, WorkerEvent::Engine { kind: &stop, ts: None }, 240);
+        assert!(!s.turn_open_in_transcript());
+        let said = EngineEventKind::AssistantText { text: "x".into(), message_id: None, stop_reason: None };
+        step(&mut s, WorkerEvent::Engine { kind: &said, ts: None }, 250);
+        assert!(s.turn_open_in_transcript());
     }
 
     #[test]

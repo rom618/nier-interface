@@ -257,6 +257,22 @@ async fn a_message_pasted_while_the_model_writes_text_is_not_reported_until_the_
 }
 
 #[tokio::test]
+async fn an_enter_lost_after_the_agent_went_idle_is_a_candidate_without_waiting_for_stuck() {
+    let env = common::env_with(|c| {
+        c.undelivered_secs = 0;
+        c.stuck_secs = 3600;
+    })
+    .await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "boot").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_no_echo(true);
+    say(&env, t, "typed but never entered").await;
+    assert!(env.state.workers.get(t).unwrap().read(|s| s.working && !s.stuck_reported && !s.turn_open_in_transcript()));
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await.undelivered, 1);
+}
+
+#[tokio::test]
 async fn a_worker_waiting_for_the_user_is_not_stuck() {
     let env = common::env_with(|c| {
         c.stuck_secs = 0;
