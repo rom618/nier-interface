@@ -59,7 +59,6 @@ const RANKS: &[(&str, u8)] = &[
     ("snapshot", 3),
     ("sort", 4),
     ("sort_sessions", 4),
-    ("split", 6),
     ("stable_exe", 3),
     ("stream", 3),
     ("subagents", 5),

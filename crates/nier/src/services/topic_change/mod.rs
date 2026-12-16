@@ -1,3 +1,4 @@
+pub mod split;
 use crate::AppState;
 use crate::db::agent::{self as aq, AppliedRow};
 use crate::db::now_ms;
