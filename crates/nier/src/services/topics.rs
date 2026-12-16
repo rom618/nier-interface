@@ -221,7 +221,7 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow, engine: &str) ->
 pub async fn chat_topic_list(state: &AppState, limit: usize) -> ServiceResult<Vec<q::TopicRow>> {
     let mut out = Vec::new();
     for t in q::list_topics(&state.pool).await? {
-        if t.state == "archived" || t.kind == TopicKind::Chat.as_str() || crate::services::sort::is_run_topic(state, t.id).await {
+        if t.state == "archived" || t.kind == TopicKind::Chat.as_str() || crate::services::run_topic::is_run_topic(state, t.id).await {
             continue;
         }
         out.push(t);
