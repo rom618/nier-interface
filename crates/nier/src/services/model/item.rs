@@ -64,6 +64,10 @@ pub struct ItemView {
     pub topic_closed: bool,
     pub questions: Option<serde_json::Value>,
     pub tool: Option<ToolView>,
+    /// A plain-words line for a permission (what the tool does); null when the tool has none.
+    pub plain: Option<String>,
+    /// The plan (markdown) of a plan approval; null for every other item.
+    pub plan: Option<String>,
     pub similar: Option<SimilarTopic>,
     /// `soon` for a La Poste message La Poste delivered to a topic: the lanes migration puts it in Soon; null for every other item.
     pub lane: Option<String>,

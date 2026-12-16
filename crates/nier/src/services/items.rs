@@ -119,13 +119,13 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
             .and_then(|p| p.get("questions").cloned()),
         _ => None,
     };
-    let tool = match (r.kind.as_str(), r.pending_id) {
-        ("permission", Some(pid)) => crate::db::pending::get(&state.pool, pid)
-            .await?
-            .and_then(|p| serde_json::from_str::<serde_json::Value>(&p.payload_json).ok())
-            .and_then(|p| Some(ToolView { name: p.get("tool_name")?.as_str()?.to_string(), input: p.get("tool_input").cloned().unwrap_or(serde_json::Value::Null) })),
+    let payload = match (r.kind.as_str(), r.pending_id) {
+        ("permission", Some(pid)) => crate::db::pending::get(&state.pool, pid).await?.and_then(|p| serde_json::from_str::<serde_json::Value>(&p.payload_json).ok()),
         _ => None,
     };
+    let tool = payload.as_ref().and_then(|p| Some(ToolView { name: p.get("tool_name")?.as_str()?.to_string(), input: p.get("tool_input").cloned().unwrap_or(serde_json::Value::Null) }));
+    let plain = payload.as_ref().and_then(crate::services::form_view::permission_plain);
+    let plan = payload.as_ref().and_then(crate::services::form_view::plan_text);
     let mut laposte = if r.laposte_mid.is_some() { r.body.as_deref().and_then(crate::services::model::laposte::parse_view) } else { None };
     if let Some(l) = laposte.as_mut() {
         l.expired = l.stage == "triage" && r.state == "open" && l.useful_until.is_some_and(|u| u < crate::db::now_ms() / 1000);
@@ -162,6 +162,8 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         topic_closed,
         questions,
         tool,
+        plain,
+        plan,
         similar,
         lane: r.lane,
         laposte,

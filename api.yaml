@@ -4628,6 +4628,16 @@ components:
         owner:
           type: string
           description: '`person`: the person''s to-do (Later, needs you); `agent`: a session''s own to-do, shown with the topic''s tasks.'
+        plain:
+          type:
+          - string
+          - 'null'
+          description: A plain-words line for a permission (what the tool does); null when the tool has none.
+        plan:
+          type:
+          - string
+          - 'null'
+          description: The plan (markdown) of a plan approval; null for every other item.
         questions: {}
         result:
           oneOf:
