@@ -4,7 +4,6 @@ import {
   type CommandView,
   type ConversationEvent,
   type HistoryEntry,
-  type Item,
   type ReaderCommit,
   type ReaderHit,
   type ReaderIndex,
@@ -18,6 +17,7 @@ import { type Slots, emptySlots, normalizePinned } from "../logic/slots";
 import { deriveStates } from "../logic/threads";
 import { type SideTab, parseSideViews } from "../logic/sideView";
 import { type Jump } from "../logic/searchAll";
+import { ItemsSlice, itemsInitial } from "./slices/items";
 import { StreamSlice, streamInitial } from "./slices/stream";
 import { PicksSlice, picksInitial } from "./slices/picks";
 import { SendSlice, sendInitial } from "./slices/send";
@@ -75,20 +75,17 @@ export const initialReader: ReaderState = {
 
 
 
-export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice, StreamSlice {
-  items: Item[];
+export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice, StreamSlice, ItemsSlice {
   slots: Slots;
   stats: StatsView | null;
   events: Record<number, ConversationEvent[]>;
   fetched: Record<number, boolean>;
-  itemNote: Record<number, string>;
   pinned: boolean[];
   meta: Record<number, WorkerMeta>;
   metaApplies: Record<number, string>;
   commands: Record<number, CommandView[]>;
   current: number | null;
   lastThread: Record<number, number>;
-  sending: Record<number, true>;
   view: "chat" | "stats" | "sort" | "reader" | "settings";
   reader: ReaderState;
   modal: Modal;
@@ -109,22 +106,14 @@ export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSli
   alt: boolean;
   theme: ThemeChoice;
   prefs: Prefs;
-  newItemId: number | null;
   railCur: number | null;
-  openItemId: number | null;
-  closedFocus: number | null;
-  noteOpenId: number | null;
-  viewScriptId: number | null;
   toast: { text: string; key: number; action?: ToastAction } | null;
-  previews: Record<number, string>;
   sortTab: "proposals" | "applied";
-  obOpen: Record<number, boolean>;
-  moreOpen: Record<string, boolean>;
-  buttonNote: Record<number, string>;
 }
 
 function buildInitial(): State {
   return {
+    ...itemsInitial(),
     ...streamInitial(),
     ...picksInitial(),
     ...sendInitial(),
@@ -132,19 +121,16 @@ function buildInitial(): State {
     ...topicsInitial(),
     ...laposteInitial(),
     ...triageInitial(),
-    items: [],
     slots: emptySlots(),
     stats: null,
     events: {},
     fetched: {},
-    itemNote: {},
     pinned: normalizePinned([]),
     meta: {},
     metaApplies: {},
     commands: {},
     current: null,
     lastThread: loadLastThreads(),
-    sending: {},
     view: "chat",
     reader: initialReader,
     modal: null,
@@ -165,18 +151,9 @@ function buildInitial(): State {
     alt: false,
     theme: "auto",
     prefs: { ...DEFAULT_PREFS },
-    newItemId: null,
     railCur: null,
-    openItemId: null,
-    closedFocus: null,
-    noteOpenId: null,
-    viewScriptId: null,
     toast: null,
-    previews: {},
     sortTab: "proposals",
-    obOpen: {},
-    moreOpen: {},
-    buttonNote: {},
   };
 }
 

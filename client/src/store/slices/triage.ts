@@ -2,7 +2,7 @@ import { type Item } from "../../api/types";
 import { type TriageState, advance, back, pickedCount, startTriage } from "../../logic/triage";
 import { currentTopicId } from "../selectors";
 import { getState, set } from "../store";
-import { dismissItem, runScript } from "./nav";
+import { dismissItem, runScript } from "./items";
 import { commitPicks, pickItem } from "./picks";
 
 export interface TriageSlice {

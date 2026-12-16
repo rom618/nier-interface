@@ -3,7 +3,8 @@ import { type Picks, type Pick, clearPick, planSendBlocking, rowChoices, setPick
 import { findThread } from "../../logic/threads";
 import * as api from "../../api/client";
 import { getState, set } from "../store";
-import { applyItem, commitAnswer, fail, openThread, openTopic, toast } from "./nav";
+import { fail, openThread, openTopic, toast } from "./nav";
+import { applyItem, commitAnswer } from "./items";
 import { refresh } from "./stream";
 
 export interface PicksSlice {

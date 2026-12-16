@@ -26,7 +26,8 @@ import {
 } from "../../logic/promptForm";
 import { blockersOf, currentTopicId } from "../selectors";
 import { getState } from "../store";
-import { commitAnswer, dismissItem, formOf, setForm, setSending } from "./nav";
+import { formOf, setForm } from "./nav";
+import { commitAnswer, dismissItem, setSending } from "./items";
 
 export interface PromptSlice {
   forms: Record<number, FormState>;
