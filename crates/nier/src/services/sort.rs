@@ -1,6 +1,7 @@
 use crate::AppState;
 use crate::util::text::clip_chars;
-use crate::db::sort::{self as q, ProposalRow, RunRow};
+use crate::db::sort::{self as q, ProposalRow};
+pub use crate::db::sort::RunRow;
 use crate::db::topics::{self as topics_q, TopicRow};
 use crate::db::now_ms;
 use crate::error::{ServiceError, ServiceResult};

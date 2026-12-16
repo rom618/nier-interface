@@ -1,7 +1,6 @@
 use crate::AppState;
-use crate::db::sort::RunRow;
 use crate::error::ServiceResult;
-use crate::services::sort::{self, Edits, ProposalView};
+use crate::services::sort::{self, Edits, ProposalView, RunRow};
 use crate::services::topic_change::{self, AppliedView, UndoOut};
 use axum::Json;
 use axum::extract::{Path, Query, State};
