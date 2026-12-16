@@ -271,7 +271,7 @@ pub async fn ensure_chat(state: &AppState) -> ServiceResult<()> {
 
 async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>, engine: Option<&str>) -> ServiceResult<TopicView> {
     let name = valid_name(name)?;
-    if let Some(e) = engine.filter(|e| !crate::services::topic_ops::ENGINES.contains(e)) {
+    if let Some(e) = engine.filter(|e| !crate::services::topic_ops::is_engine(e)) {
         return Err(ServiceError::BadRequest(format!("unknown engine {e}")));
     }
     let now = now_ms();

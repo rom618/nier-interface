@@ -255,7 +255,7 @@ impl TopicOut {
 
 pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_state: Option<&str>, goal: Option<&str>, engine: Option<&str>, dry_run: bool) -> ServiceResult<TopicOut> {
     let name = topics::valid_name(name)?;
-    if let Some(e) = engine.filter(|e| !crate::services::topic_ops::ENGINES.contains(e)) {
+    if let Some(e) = engine.filter(|e| !crate::services::topic_ops::is_engine(e)) {
         return Err(ServiceError::BadRequest(format!("unknown engine {e}")));
     }
     let kind = match kind {

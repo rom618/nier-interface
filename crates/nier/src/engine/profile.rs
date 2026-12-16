@@ -1,6 +1,7 @@
 use super::EngineKind;
 use super::parse::LineParser;
 use crate::config::Config;
+use serde_json::Value;
 use std::path::Path;
 
 pub struct EngineProfile {
@@ -16,6 +17,16 @@ pub struct EngineProfile {
     pub session_dirs: for<'a> fn(&'a Config) -> Vec<&'a Path>,
     pub default_model: fn(&Config) -> Option<String>,
     pub default_effort: fn(&Config) -> Option<String>,
+    pub models_builtin: bool,
+    pub provider_prefixed_models: bool,
+    pub free_model_ids: bool,
+    pub projects_layout: bool,
+    pub bare_uuids: bool,
+    pub reads_context: bool,
+    pub mirrors_history: bool,
+    pub records_sessions: bool,
+    pub guarded: fn(&Config) -> bool,
+    pub message_line: fn(&Value) -> bool,
 }
 
 pub const CLAUDE_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
@@ -51,6 +62,19 @@ fn codex_parser() -> Box<dyn LineParser + Send> {
     Box::new(super::codex::CodexParser::new())
 }
 
+fn claude_message_line(v: &Value) -> bool {
+    let kind = v.get("type").and_then(Value::as_str).unwrap_or_default();
+    matches!(kind, "user" | "assistant") && v.get("isMeta").and_then(Value::as_bool) != Some(true)
+}
+
+fn pi_message_line(v: &Value) -> bool {
+    v.get("type").and_then(Value::as_str).unwrap_or_default() == "message"
+}
+
+fn unguarded(_: &Config) -> bool {
+    false
+}
+
 fn claude_dirs(c: &Config) -> Vec<&Path> {
     vec![c.claude_projects_dir.as_path()]
 }
@@ -81,6 +105,16 @@ static PROFILES: [EngineProfile; 4] = [
         session_dirs: claude_dirs,
         default_model: |c| Some(c.default_model.clone()),
         default_effort: |c| Some(c.default_effort.clone()).filter(|e| !e.is_empty()),
+        models_builtin: true,
+        provider_prefixed_models: false,
+        free_model_ids: true,
+        projects_layout: true,
+        bare_uuids: true,
+        reads_context: true,
+        mirrors_history: true,
+        records_sessions: true,
+        guarded: unguarded,
+        message_line: claude_message_line,
     },
     EngineProfile {
         kind: EngineKind::Pi,
@@ -95,6 +129,16 @@ static PROFILES: [EngineProfile; 4] = [
         session_dirs: pi_dirs,
         default_model: |c| c.pi_model.clone(),
         default_effort: |_| None,
+        models_builtin: false,
+        provider_prefixed_models: true,
+        free_model_ids: false,
+        projects_layout: false,
+        bare_uuids: false,
+        reads_context: false,
+        mirrors_history: true,
+        records_sessions: true,
+        guarded: unguarded,
+        message_line: pi_message_line,
     },
     EngineProfile {
         kind: EngineKind::Codex,
@@ -109,6 +153,16 @@ static PROFILES: [EngineProfile; 4] = [
         session_dirs: codex_dirs,
         default_model: |c| c.codex_model.clone(),
         default_effort: |_| None,
+        models_builtin: false,
+        provider_prefixed_models: false,
+        free_model_ids: false,
+        projects_layout: false,
+        bare_uuids: false,
+        reads_context: false,
+        mirrors_history: false,
+        records_sessions: true,
+        guarded: unguarded,
+        message_line: claude_message_line,
     },
     EngineProfile {
         kind: EngineKind::Agy,
@@ -123,6 +177,16 @@ static PROFILES: [EngineProfile; 4] = [
         session_dirs: no_dirs,
         default_model: |c| c.agy_model.clone(),
         default_effort: |_| Some(AGY_DEFAULT_EFFORT.to_string()),
+        models_builtin: true,
+        provider_prefixed_models: false,
+        free_model_ids: false,
+        projects_layout: false,
+        bare_uuids: false,
+        reads_context: false,
+        mirrors_history: false,
+        records_sessions: false,
+        guarded: |c| c.agy_guard.is_some(),
+        message_line: claude_message_line,
     },
 ];
 
@@ -173,6 +237,30 @@ mod tests {
         assert_eq!((profile(EngineKind::Pi).context_window)("x[1m]"), 1_000_000);
         assert_eq!((profile(EngineKind::Codex).context_window)("gpt"), 200_000);
         assert_eq!((profile(EngineKind::ClaudeCode).context_window)("claude-opus-4-6"), 200_000);
+    }
+
+    #[test]
+    fn flags_pin_old_name_checks() {
+        let flags = |f: fn(&EngineProfile) -> bool| profiles().iter().map(f).collect::<Vec<_>>();
+        assert_eq!(flags(|p| p.models_builtin), [true, false, false, true]);
+        assert_eq!(flags(|p| p.provider_prefixed_models), [false, true, false, false]);
+        assert_eq!(flags(|p| p.free_model_ids), [true, false, false, false]);
+        assert_eq!(flags(|p| p.projects_layout), [true, false, false, false]);
+        assert_eq!(flags(|p| p.bare_uuids), [true, false, false, false]);
+        assert_eq!(flags(|p| p.reads_context), [true, false, false, false]);
+        assert_eq!(flags(|p| p.mirrors_history), [true, true, false, false]);
+        assert_eq!(flags(|p| p.records_sessions), [true, true, true, false]);
+        assert!(profile_of("nope").is_none());
+    }
+
+    #[test]
+    fn message_lines_follow_each_format() {
+        let v = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+        let claude = profile(EngineKind::ClaudeCode).message_line;
+        assert!(claude(&v(r#"{"type":"user"}"#)) && claude(&v(r#"{"type":"assistant"}"#)));
+        assert!(!claude(&v(r#"{"type":"user","isMeta":true}"#)) && !claude(&v(r#"{"type":"message"}"#)) && !claude(&v("{}")));
+        let pi = profile(EngineKind::Pi).message_line;
+        assert!(pi(&v(r#"{"type":"message"}"#)) && !pi(&v(r#"{"type":"user"}"#)));
     }
 
     #[test]

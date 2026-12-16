@@ -10,7 +10,7 @@ impl EngineKind {
     pub const ALL: [EngineKind; 4] = [EngineKind::ClaudeCode, EngineKind::Pi, EngineKind::Codex, EngineKind::Agy];
     pub const DEFAULT: EngineKind = EngineKind::ClaudeCode;
 
-    pub fn id(self) -> &'static str {
+    pub const fn id(self) -> &'static str {
         match self {
             EngineKind::ClaudeCode => "claude-code",
             EngineKind::Pi => "pi",

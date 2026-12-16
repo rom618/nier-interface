@@ -1,11 +1,11 @@
 use crate::AppState;
 use crate::db::{now_ms, topics as q};
+use crate::engine::{EngineKind, profile_of};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::{models, workers};
 use std::path::Path;
 
 pub const MODES: &[&str] = &["default", "accept edits", "plan", "auto"];
-pub const ENGINES: &[&str] = &["claude-code", "pi", "codex", "agy"];
 pub const FILE_LIMIT: usize = 50;
 const SCAN_LIMIT: usize = 20_000;
 
@@ -35,7 +35,7 @@ pub fn guarded_notice(label: &str) -> String {
 
 pub fn unchecked_text(state: &AppState, engine: &str) -> String {
     let label = engine_label(engine);
-    if engine == "agy" && state.config.agy_guard.is_some() { guarded_notice(label) } else { unchecked_notice(label) }
+    if profile_of(engine).is_some_and(|p| (p.guarded)(&state.config)) { guarded_notice(label) } else { unchecked_notice(label) }
 }
 
 pub fn worker_mode<'a>(state: &AppState, topic: &'a q::TopicRow, engine: &str) -> (&'a str, Notice) {
@@ -87,11 +87,7 @@ pub async fn archive_thread(state: &AppState, thread_id: i64, archived: bool, ac
     crate::services::topic_change::apply(state, thread.topic_id, crate::services::topic_change::Change::ArchiveThread { thread_id, archived }, actor, None, dry_run).await
 }
 
-pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
-pub const PI_EFFORTS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-pub const CODEX_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
-pub const AGY_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
-pub const AGY_DEFAULT_EFFORT: &str = "high";
+pub const EFFORTS: &[&str] = crate::engine::profile::CLAUDE_EFFORTS;
 pub const MODEL_ALIASES: &[&str] = &["opus", "sonnet", "haiku", "fable"];
 
 #[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
@@ -110,33 +106,29 @@ pub fn valid_model(model: &str) -> bool {
 }
 
 pub fn efforts_of(engine: &str) -> &'static [&'static str] {
-    match engine {
-        "claude-code" => EFFORTS,
-        "pi" => PI_EFFORTS,
-        "codex" => CODEX_EFFORTS,
-        "agy" => AGY_EFFORTS,
-        _ => &[],
-    }
+    profile_of(engine).map_or(&[], |p| p.efforts)
+}
+
+pub fn is_engine(id: &str) -> bool {
+    EngineKind::parse(id).is_some()
+}
+
+pub fn engine_ids() -> Vec<&'static str> {
+    EngineKind::ALL.iter().map(|k| k.id()).collect()
 }
 
 pub fn effective_model(state: &AppState, thread: &q::ThreadRow) -> Option<String> {
-    thread.model.clone().or_else(|| match thread.engine.as_str() {
-        "claude-code" => Some(state.config.default_model.clone()),
-        "pi" => state.config.pi_model.clone(),
-        "codex" => state.config.codex_model.clone(),
-        "agy" => state.config.agy_model.clone(),
-        _ => None,
-    })
+    thread.model.clone().or_else(|| profile_of(&thread.engine).and_then(|p| (p.default_model)(&state.config)))
 }
 
 pub fn effective_effort(state: &AppState, thread: &q::ThreadRow) -> Option<String> {
-    thread.effort.clone().or_else(|| Some(state.config.default_effort.clone()).filter(|e| thread.engine == "claude-code" && !e.is_empty()))
+    thread.effort.clone().or_else(|| Some(state.config.default_effort.clone()).filter(|e| profile_of(&thread.engine).is_some_and(|p| p.config_effort) && !e.is_empty()))
 }
 
 pub async fn set_model_effort(state: &AppState, thread_id: i64, model: Option<Option<String>>, effort: Option<Option<String>>) -> ServiceResult<ModelOut> {
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     if let Some(Some(m)) = &model {
-        if thread.engine == "claude-code" {
+        if profile_of(&thread.engine).is_some_and(|p| p.free_model_ids) {
             if !valid_model(m) {
                 return Err(ServiceError::BadRequest(format!("model must be one of {} (optionally with [1m]) or a full id like claude-opus-4-7", MODEL_ALIASES.join(", "))));
             }
@@ -183,7 +175,7 @@ pub struct DefaultEngineOut {
 }
 
 pub async fn set_default_engine(state: &AppState, topic_id: i64, engine: &str) -> ServiceResult<DefaultEngineOut> {
-    if !ENGINES.contains(&engine) {
+    if !is_engine(engine) {
         return Err(ServiceError::BadRequest(format!("unknown engine {engine}")));
     }
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
@@ -198,18 +190,12 @@ pub async fn set_default_engine(state: &AppState, topic_id: i64, engine: &str) -
 }
 
 pub fn engine_label(name: &str) -> &'static str {
-    match name {
-        "claude-code" => "Claude Code",
-        "pi" => "pi",
-        "codex" => "Codex",
-        "agy" => "Antigravity",
-        _ => "unknown engine",
-    }
+    profile_of(name).map_or("unknown engine", |p| p.label)
 }
 
 pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> ServiceResult<EngineOut> {
-    if !ENGINES.contains(&engine) {
-        return Err(ServiceError::BadRequest(format!("engine must be one of {}", ENGINES.join(", "))));
+    if !is_engine(engine) {
+        return Err(ServiceError::BadRequest(format!("engine must be one of {}", engine_ids().join(", "))));
     }
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     if thread.state == "done" {
@@ -258,7 +244,8 @@ pub struct EngineView {
 
 pub async fn engines(state: &AppState, refresh: bool) -> Vec<EngineView> {
     let mut out = Vec::new();
-    for name in ENGINES {
+    for profile in crate::engine::profile::profiles() {
+        let name = profile.id;
         let (models, models_error) = if state.engine.has(name, "models") {
             match models::list(state, name, refresh).await {
                 Ok(list) => (list, None),
@@ -268,13 +255,7 @@ pub async fn engines(state: &AppState, refresh: bool) -> Vec<EngineView> {
             (Vec::new(), None)
         };
         let efforts = if state.engine.has(name, "effort") { efforts_of(name).iter().map(|e| e.to_string()).collect() } else { Vec::new() };
-        let (default_model, default_effort) = match *name {
-            "claude-code" => (Some(state.config.default_model.clone()), Some(state.config.default_effort.clone()).filter(|e| !e.is_empty())),
-            "pi" => (state.config.pi_model.clone(), None),
-            "codex" => (state.config.codex_model.clone(), None),
-            "agy" => (state.config.agy_model.clone(), Some(AGY_DEFAULT_EFFORT.to_string())),
-            _ => (None, None),
-        };
+        let (default_model, default_effort) = ((profile.default_model)(&state.config), (profile.default_effort)(&state.config));
         out.push(EngineView { name: name.to_string(), label: engine_label(name).into(), capabilities: state.engine.capabilities(name).iter().map(|c| c.to_string()).collect(), models, efforts, default_model, default_effort, models_error });
     }
     out
@@ -344,6 +325,42 @@ pub async fn files(state: &AppState, topic_id: i64, query: &str) -> ServiceResul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_tables_pin_old_outputs() {
+        let names = ["claude-code", "pi", "codex", "agy", "unknown"];
+        let labels: Vec<&str> = names.iter().map(|n| engine_label(n)).collect();
+        assert_eq!(labels, ["Claude Code", "pi", "Codex", "Antigravity", "unknown engine"]);
+        let efforts: Vec<usize> = names.iter().map(|n| efforts_of(n).len()).collect();
+        assert_eq!(efforts, [5, 7, 6, 4, 0]);
+        assert_eq!(efforts_of("pi")[0], "off");
+        assert_eq!(efforts_of("codex")[5], "ultra");
+        let known: Vec<bool> = names.iter().map(|n| is_engine(n)).collect();
+        assert_eq!(known, [true, true, true, true, false]);
+        assert_eq!(engine_ids(), ["claude-code", "pi", "codex", "agy"]);
+    }
+
+    #[test]
+    fn engine_defaults_pin_old_outputs() {
+        let mut cfg = crate::config::Config::for_dir(std::path::Path::new("/tmp/x"));
+        cfg.default_model = "opus".into();
+        cfg.default_effort = "medium".into();
+        cfg.pi_model = Some("p/m".into());
+        cfg.codex_model = None;
+        cfg.agy_model = Some("g".into());
+        let get = |id: &str| profile_of(id).map(|p| ((p.default_model)(&cfg), (p.default_effort)(&cfg)));
+        assert_eq!(get("claude-code"), Some((Some("opus".into()), Some("medium".into()))));
+        assert_eq!(get("pi"), Some((Some("p/m".into()), None)));
+        assert_eq!(get("codex"), Some((None, None)));
+        assert_eq!(get("agy"), Some((Some("g".into()), Some("high".into()))));
+        assert_eq!(get("unknown"), None);
+        cfg.default_effort = String::new();
+        assert_eq!((profile_of("claude-code").unwrap().default_effort)(&cfg), None);
+        assert!(!(profile_of("agy").unwrap().guarded)(&cfg));
+        cfg.agy_guard = Some("g".into());
+        assert!((profile_of("agy").unwrap().guarded)(&cfg));
+        assert!(!(profile_of("pi").unwrap().guarded)(&cfg));
+    }
 
     #[test]
     fn ranking_prefers_basename_prefix_then_shorter_and_limits() {

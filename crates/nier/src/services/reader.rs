@@ -420,13 +420,10 @@ fn tool_labels(tools: Option<&yaml_serde::Value>) -> Vec<String> {
             .iter()
             .filter_map(|t| t.as_str())
             .map(|t| {
-                match t {
-                    "claude-code" => "Claude Code",
-                    "codex" => "Codex",
-                    "agy" => "Antigravity",
-                    "pi" => "pi",
-                    "antigravity" => "Antigravity",
-                    other => other,
+                match crate::engine::profile_of(t) {
+                    Some(p) => p.label,
+                    None if t == "antigravity" => "Antigravity",
+                    None => t,
                 }
                 .to_string()
             })
