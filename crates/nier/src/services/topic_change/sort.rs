@@ -215,7 +215,7 @@ pub async fn on_done(state: &AppState, worker_thread: i64) -> ServiceResult<()> 
 pub use crate::services::run_topic::is_run_topic;
 
 pub async fn retire_run_topic(state: &AppState, topic_id: i64) {
-    if let Err(e) = crate::services::topics::set_topic_archived(state, topic_id, true).await {
+    if let Err(e) = crate::services::topic_change::archive::set_topic_archived(state, topic_id, true).await {
         tracing::warn!("archiving sort run topic {topic_id}: {e}");
     }
 }

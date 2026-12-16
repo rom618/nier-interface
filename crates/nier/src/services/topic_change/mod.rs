@@ -1,4 +1,4 @@
-pub mod sort; pub mod sort_sessions; pub mod split; pub mod transcript_change;
+pub mod archive; pub mod sort; pub mod sort_sessions; pub mod split; pub mod thread_ops; pub mod transcript_change;
 use crate::AppState;
 use crate::db::agent::{self as aq, AppliedRow};
 use crate::db::now_ms;
@@ -336,7 +336,7 @@ async fn archive(state: &AppState, topic: &TopicRow, change: &Change, archived: 
     if archived {
         quiesce(state, topic.id).await?;
     }
-    let trashed = topics::change_archived(state, topic.id, archived).await?;
+    let trashed = archive::change_archived(state, topic.id, archived).await?;
     let before = Before { files: trashed, ..base_before(topic) };
     let after = After { summary: summary.clone(), touched: vec![topic.id], name: None, kind: None };
     let id = record(state, topic, change, None, &before, &after, actor, proposal_id).await?;
@@ -384,7 +384,7 @@ async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id:
         }
         tq::set_moved_to(&state.pool, topic.id, root).await?;
         crate::services::slots::hand_over(state, topic.id, area.id).await?;
-        topics::change_archived(state, topic.id, true).await
+        archive::change_archived(state, topic.id, true).await
     }
     .await;
     match db {
@@ -670,7 +670,7 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
             changes.push("archive the topic again".to_string());
             if !dry_run {
                 quiesce(state, topic.id).await?;
-                topics::set_topic_archived(state, topic.id, true).await?;
+                archive::set_topic_archived(state, topic.id, true).await?;
             }
         }
         "thread_of" => undo_thread_of(state, &topic, &before, dry_run, &mut changes).await?,

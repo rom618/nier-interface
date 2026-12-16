@@ -134,7 +134,7 @@ pub struct MoveThreadIn {
 pub async fn move_thread(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<MoveThreadIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/threads/{id}/move", body.dry_run, async {
         let to = agent::resolve_topic(&state, &body.to).await?;
-        let out: ChangeOut = crate::services::topic_ops::move_thread(&state, id, to.id, &actor(&key), body.dry_run).await?;
+        let out: ChangeOut = crate::services::topic_change::thread_ops::move_thread(&state, id, to.id, &actor(&key), body.dry_run).await?;
         let summary = format!("move_thread {id}: {}", out.summary);
         done(&out, summary, out.id)
     })
@@ -152,7 +152,7 @@ pub struct RenameThreadIn {
 #[utoipa::path(post, path = "/api/agent/threads/{id}/rename", tag = "agent", operation_id = "agent_threads_rename", params(("id" = i64, Path)), request_body = RenameThreadIn, responses((status = 200, body = ChangeOut), (status = 400, description = "title empty, over 100 characters, or with a slash or newline"), (status = 404), (status = 409, description = "another thread of the topic has that title")))]
 pub async fn rename_thread(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<RenameThreadIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/threads/{id}/rename", body.dry_run, async {
-        let out: ChangeOut = crate::services::topic_ops::rename_thread(&state, id, &body.title, &actor(&key), body.dry_run).await?;
+        let out: ChangeOut = crate::services::topic_change::thread_ops::rename_thread(&state, id, &body.title, &actor(&key), body.dry_run).await?;
         let summary = format!("rename_thread {id}: {}", out.summary);
         done(&out, summary, out.id)
     })
@@ -171,7 +171,7 @@ pub async fn unarchive_thread(State(state): State<AppState>, WriteKey(key): Writ
 
 async fn thread_archive(state: &AppState, key: &crate::services::agent_keys::AgentKey, route: &str, id: i64, archived: bool, dry_run: bool) -> Result<Json<Value>, AgentError> {
     write(state, key, route, dry_run, async {
-        let out: ChangeOut = crate::services::topic_ops::archive_thread(state, id, archived, &actor(key), dry_run).await?;
+        let out: ChangeOut = crate::services::topic_change::thread_ops::archive_thread(state, id, archived, &actor(key), dry_run).await?;
         let summary = format!("{} {id}: {}", out.action, out.summary);
         done(&out, summary, out.id)
     })

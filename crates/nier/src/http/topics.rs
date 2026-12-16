@@ -1,5 +1,6 @@
 use crate::AppState;
 use crate::error::ServiceResult;
+use crate::services::topic_change;
 use crate::services::topics::{self, ThreadRow, TopicKind, TopicView};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -53,10 +54,10 @@ pub async fn resume(State(state): State<AppState>, Path(id): Path<i64>) -> Servi
 
 #[utoipa::path(post, path = "/api/topics/{id}/archive", params(("id" = i64, Path)), responses((status = 200, body = TopicView), (status = 404), (status = 409)))]
 pub async fn archive(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<TopicView>> {
-    Ok(Json(topics::archive(&state, id).await?))
+    Ok(Json(topic_change::archive::archive(&state, id).await?))
 }
 
 #[utoipa::path(post, path = "/api/topics/{id}/unarchive", params(("id" = i64, Path)), responses((status = 200, body = TopicView), (status = 404)))]
 pub async fn unarchive(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<TopicView>> {
-    Ok(Json(topics::set_topic_archived(&state, id, false).await?))
+    Ok(Json(topic_change::archive::set_topic_archived(&state, id, false).await?))
 }
