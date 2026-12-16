@@ -674,3 +674,16 @@ async fn overtaking_leaves_other_threads_alone() {
     assert!(nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap().is_empty());
     assert_eq!(nier::services::pending_overtake::overtake_thread(&rig.env.state, other).await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn an_overtake_before_the_item_exists_does_not_leave_an_open_item() {
+    let rig = rig().await;
+    let payload = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}});
+    let id = sqlx::query("INSERT INTO pending (thread_id, kind, payload_json, created) VALUES (?, 'permission', ?, 1)").bind(rig.thread).bind(payload.to_string()).execute(&rig.env.state.pool).await.unwrap().last_insert_rowid();
+    let done = nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap();
+    assert_eq!(done.len(), 1);
+    pending::mirror_pending(&rig.env.state, rig.thread, id, "permission", &payload).await.unwrap();
+    assert_eq!(closed_line(&rig, id).await.0, "overtaken by your message");
+    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM items WHERE pending_id = ? AND state = 'open'").bind(id).fetch_one(&rig.env.state.pool).await.unwrap();
+    assert_eq!(open, 0);
+}
