@@ -201,14 +201,6 @@ pub async fn clear_quiet_chat(state: &AppState, now: i64) -> usize {
     cleared
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Restart {
-    NoWorker,
-    Now,
-    AfterTurn,
-    NextStart,
-}
-
 pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<Restart> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let Some(running) = state.workers.get(thread_id) else { return Ok(Restart::NoWorker) };

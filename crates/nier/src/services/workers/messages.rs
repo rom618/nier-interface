@@ -4,6 +4,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::conversation::{self, Append, EventView};
 use std::time::Duration;
 use super::*;
+use crate::services::ports::Accepted;
 use crate::services::message::validate_message;
 
 pub(super) fn mark_working(running: &Running) -> bool {
@@ -45,12 +46,6 @@ pub async fn deliver_text(state: &AppState, thread_id: i64, text: &str) -> Servi
         return Err(ServiceError::Internal(format!("message not sent: {e}")));
     }
     Ok(())
-}
-
-pub struct Accepted {
-    pub event: EventView,
-    pub sent_text: String,
-    pub outbox: Option<Vec<crate::db::items::ItemRow>>,
 }
 
 pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin: Origin, context: Option<&str>, from_held: bool) -> ServiceResult<Accepted> {
