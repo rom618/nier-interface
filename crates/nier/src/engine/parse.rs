@@ -7,3 +7,13 @@ pub trait LineParser {
         Vec::new()
     }
 }
+
+impl<P: LineParser + ?Sized> LineParser for Box<P> {
+    fn parse_line(&mut self, line: &str) -> Vec<EngineEvent> {
+        (**self).parse_line(line)
+    }
+
+    fn settle(&mut self) -> Vec<EngineEvent> {
+        (**self).settle()
+    }
+}
