@@ -67,7 +67,11 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
             return Err(e);
         }
     };
-    let _ = projection::project(&state.pool, running.worker_id, DbState::Stopping).await;
+    if let Err(e) = projection::project(&state.pool, running.worker_id, DbState::Stopping).await {
+        bugs::report(state, BugKind::DbWriteFailed, None, &format!("stopping state write failed during swap of thread {}: {e}", running.thread_id)).await;
+        running.apply(WorkerEvent::SwapAborted, now_ms());
+        return Err(e.into());
+    }
     broadcast_state(state, running.thread_id, "stopping");
     let written = match folder {
         Some(folder) => {
@@ -79,7 +83,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     if let Err(why) = written {
         bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} kept its worker: no handoff file ({why})", running.thread_id)).await;
         running.apply(WorkerEvent::SwapAborted, now_ms());
-        let _ = projection::project(&state.pool, running.worker_id, DbState::Warm).await;
+        restore_warm(state, running).await;
         broadcast_state(state, running.thread_id, "warm");
         return Err(SwapError::NoSummary);
     }
@@ -88,7 +92,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     {
         bugs::report(state, BugKind::DbWriteFailed, None, &format!("engine write failed during swap of thread {}: {e}", running.thread_id)).await;
         running.apply(WorkerEvent::SwapAborted, now_ms());
-        let _ = projection::project(&state.pool, running.worker_id, DbState::Warm).await;
+        restore_warm(state, running).await;
         broadcast_state(state, running.thread_id, "warm");
         return Err(e.into());
     }
@@ -96,6 +100,12 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     mark_dead(state, running).await;
     broadcast_state(state, running.thread_id, "cold");
     Ok(())
+}
+
+async fn restore_warm(state: &AppState, running: &Running) {
+    if let Err(e) = projection::project(&state.pool, running.worker_id, DbState::Warm).await {
+        bugs::report(state, BugKind::DbWriteFailed, None, &format!("warm state write failed after an aborted swap of thread {}: {e}", running.thread_id)).await;
+    }
 }
 
 pub const SWAP_TEXT: &str = "Restarted from a summary";

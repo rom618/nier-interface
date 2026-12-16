@@ -1180,3 +1180,31 @@ async fn a_failed_warm_write_at_start_leaves_no_registered_worker_and_the_next_m
     let events = env.wait_events(t, 3).await;
     assert!(kinds(&events).contains(&"assistant_text:echo: again".to_string()), "{:?}", kinds(&events));
 }
+
+#[tokio::test]
+async fn a_swap_whose_stopping_write_fails_keeps_the_worker_and_reports_the_write() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    sqlx::query("CREATE TRIGGER no_stopping BEFORE UPDATE ON workers WHEN NEW.state = 'stopping' BEGIN SELECT RAISE(ABORT, 'no room'); END").execute(&env.state.pool).await.unwrap();
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 0);
+    assert_eq!(env.sink.count_of(BugKind::DbWriteFailed), 1);
+    let running = env.state.workers.get(t).expect("the worker is kept");
+    assert!(!running.read(|s| s.stopping));
+    assert!(env.engine.live_names().await.contains(&"nier-1".to_string()));
+    assert_eq!(nier::db::workers::live_for_thread(&env.state.pool, t).await.unwrap().unwrap().state, "warm");
+}
+
+#[tokio::test]
+async fn a_swap_aborted_for_a_missing_handoff_reports_a_failed_warm_write() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_no_handoff(true);
+    sqlx::query("CREATE TRIGGER no_warm_back BEFORE UPDATE ON workers WHEN NEW.state = 'warm' BEGIN SELECT RAISE(ABORT, 'no room'); END").execute(&env.state.pool).await.unwrap();
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 0);
+    assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 1);
+    assert_eq!(env.sink.count_of(BugKind::DbWriteFailed), 1);
+}
