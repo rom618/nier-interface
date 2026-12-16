@@ -95,8 +95,8 @@ export function workerName(_threadId?: number): string {
   const out = tmux(["list-sessions", "-F", "#{session_created} #{session_name}"]);
   const rows = out
     .split("\n")
-    .filter((l) => /\bnier-/.test(l))
     .map((l) => ({ at: Number(l.split(" ")[0]), name: l.split(" ").slice(1).join(" ") }))
+    .filter((r) => /^nier-\d+$/.test(r.name))
     .sort((a, b) => b.at - a.at);
   if (!rows.length) throw new Error("no nier tmux session on the test instance");
   return rows[0].name;
