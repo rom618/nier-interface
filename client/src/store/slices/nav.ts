@@ -346,25 +346,8 @@ export function toggleDetail() {
   set((s) => ({ detail: !s.detail }));
 }
 
-export function refreshStats() {
-  api.getStats().then((stats) => set({ stats })).catch(() => undefined);
-}
-
-export function showStats(on: boolean) {
-  set({ view: on ? "stats" : "chat" });
-  if (on) refreshStats();
-}
-
 export function focusComposer() {
   setTimeout(() => document.getElementById("msgbox")?.focus(), 0);
-}
-
-export function showSort() {
-  set({ view: "sort", modal: null, sortTab: "proposals" });
-}
-
-export function showApplied() {
-  set({ view: "sort", modal: null, sortTab: "applied" });
 }
 
 export function saveLastThreads() {

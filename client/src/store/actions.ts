@@ -10,3 +10,4 @@ export * from "./slices/items";
 export * from "./slices/slots";
 export * from "./slices/perms";
 export * from "./slices/side";
+export * from "./slices/stats";

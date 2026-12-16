@@ -23,7 +23,8 @@ import {
 import { currentThread } from "../selectors";
 import { rt } from "../runtime";
 import { getState, saveLocal, set } from "../store";
-import { fail, focusComposer, openThread, openWait, saveLastThreads, showApplied, toast } from "./nav";
+import { fail, focusComposer, openThread, openWait, saveLastThreads, toast } from "./nav";
+import { showApplied } from "./stats";
 import { placeTopic, unpinSlot } from "./slots";
 import { refresh } from "./stream";
 

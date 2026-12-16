@@ -9,13 +9,13 @@ import {
   type ReaderIndex,
   type ReaderPage,
   type ReaderRepo,
-  type StatsView,
   type WorkerMeta,
 } from "../api/types";
 import { syncPicks } from "../logic/outbox";
 import { emptySlots, normalizePinned } from "../logic/slots";
 import { deriveStates } from "../logic/threads";
 import { type Jump } from "../logic/searchAll";
+import { StatsSlice, statsInitial } from "./slices/stats";
 import { SideSlice, sideInitial } from "./slices/side";
 import { SlotsSlice, slotsInitial } from "./slices/slots";
 import { ItemsSlice, itemsInitial } from "./slices/items";
@@ -76,8 +76,7 @@ export const initialReader: ReaderState = {
 
 
 
-export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice, StreamSlice, ItemsSlice, SlotsSlice, SideSlice {
-  stats: StatsView | null;
+export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice, StreamSlice, ItemsSlice, SlotsSlice, SideSlice, StatsSlice {
   events: Record<number, ConversationEvent[]>;
   fetched: Record<number, boolean>;
   meta: Record<number, WorkerMeta>;
@@ -105,11 +104,11 @@ export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSli
   prefs: Prefs;
   railCur: number | null;
   toast: { text: string; key: number; action?: ToastAction } | null;
-  sortTab: "proposals" | "applied";
 }
 
 function buildInitial(): State {
   return {
+    ...statsInitial(),
     ...sideInitial(),
     ...slotsInitial(),
     ...itemsInitial(),
@@ -120,7 +119,6 @@ function buildInitial(): State {
     ...topicsInitial(),
     ...laposteInitial(),
     ...triageInitial(),
-    stats: null,
     events: {},
     fetched: {},
     meta: {},
@@ -148,7 +146,6 @@ function buildInitial(): State {
     prefs: { ...DEFAULT_PREFS },
     railCur: null,
     toast: null,
-    sortTab: "proposals",
   };
 }
 
