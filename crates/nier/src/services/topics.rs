@@ -1,5 +1,6 @@
 use crate::AppState;
 use crate::db::{now_ms, topics as q};
+pub use crate::db::topics::ThreadRow;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::topic_change::{self, FileMove};
 use serde::{Deserialize, Serialize};
