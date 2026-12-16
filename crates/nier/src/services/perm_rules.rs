@@ -1,10 +1,11 @@
 use crate::AppState;
 use crate::db::{now_ms, perm_rules as q, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::workers;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
+use crate::services::ports::WorkerControl;
+use crate::services::ports::Restart;
 
 #[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
 pub struct RuleView {
@@ -57,9 +58,9 @@ pub async fn remove(state: &AppState, topic_id: i64, rule_id: i64) -> ServiceRes
     }
     let mut applies = "now";
     for t in topics_q::threads_of_topic(&state.pool, topic_id).await? {
-        match workers::restart_resume(state, t.id).await? {
-            workers::Restart::NextStart => applies = "next_start",
-            workers::Restart::AfterTurn if applies == "now" => applies = "after_turn",
+        match state.restart_resume(t.id).await? {
+            Restart::NextStart => applies = "next_start",
+            Restart::AfterTurn if applies == "now" => applies = "after_turn",
             _ => {}
         }
     }

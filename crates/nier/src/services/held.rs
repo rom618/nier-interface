@@ -6,7 +6,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugKind};
 use crate::services::conversation::EventView;
 use crate::services::stream::StreamMsg;
-use crate::services::workers;
+use crate::services::ports::WorkerControl;
 
 pub fn engine_holds(state: &AppState, engine: &str) -> bool {
     state.config.hold_engines.iter().any(|e| e == engine) || !state.engine.has(engine, "steer")
@@ -23,6 +23,14 @@ pub async fn publish(state: &AppState, thread_id: i64) {
     }
 }
 
+pub async fn clear_held(state: &AppState, thread_id: i64, rows: &[q::HeldRow]) {
+    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    if let Err(e) = q::delete_ids(&state.pool, thread_id, &ids).await {
+        bugs::report(state, BugKind::DbWriteFailed, None, &format!("sent held messages not cleared: {e}")).await;
+    }
+    state.lanes.untake_held(rows);
+}
+
 pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<q::HeldRow>> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     Ok(waiting(state, thread_id).await?)
@@ -32,7 +40,7 @@ pub async fn should_hold(state: &AppState, thread: &ThreadRow) -> ServiceResult<
     if !engine_holds(state, &thread.engine) {
         return Ok(false);
     }
-    let running_active = state.workers.get(thread.id).is_some_and(|r| workers::turn_active(&r));
+    let running_active = state.turn_active(thread.id);
     Ok(running_active || state.lanes.busy(thread.id))
 }
 
@@ -60,9 +68,9 @@ pub async fn send_now(state: &AppState, thread_id: i64) -> ServiceResult<EventVi
         return Err(ServiceError::Conflict("nothing is queued".into()));
     }
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
-    let sent = workers::send_message(state, thread_id, &text).await;
+    let sent = state.send_message(thread_id, &text).await;
     match &sent {
-        Ok(_) => crate::services::delivery::clear_held(state, thread_id, &rows).await,
+        Ok(_) => clear_held(state, thread_id, &rows).await,
         Err(_) => state.lanes.untake_held(&rows),
     }
     publish(state, thread_id).await;
@@ -79,10 +87,8 @@ pub async fn sweep(state: &AppState, now: i64) -> usize {
             continue;
         }
         bugs::report(state, BugKind::HeldFlushedLate, None, &format!("held messages of thread {thread_id} waited over {} s without a turn end", state.config.held_flush_secs)).await;
-        if let Some(r) = state.workers.get(thread_id) {
-            r.apply(crate::services::workers::WorkerEvent::TurnClosed, crate::db::now_ms());
-        }
-        crate::services::delivery::flush(state, thread_id).await;
+        state.note_turn_closed(thread_id, crate::db::now_ms());
+        state.flush_held(thread_id).await;
         flushed += 1;
     }
     flushed

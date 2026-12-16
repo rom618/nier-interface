@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use crate::services::ports::WorkerControl;
 
 pub const FULL_BELOW: u64 = 256 << 20;
 pub const LOW_BELOW: u64 = 5 << 30;
@@ -151,7 +152,7 @@ pub async fn check_once(state: &AppState) {
     let low = full || free < LOW_BELOW;
     if full {
         let mut affected = state.disk.affected.lock().unwrap();
-        affected.extend(state.workers.all().iter().filter(|r| crate::services::workers::turn_active(r)).map(|r| r.thread_id));
+        affected.extend(state.active_threads());
     }
     let (changed, was_full, since) = {
         let mut s = state.disk.status.lock().unwrap();
@@ -192,9 +193,7 @@ async fn note_lost_replies(state: &AppState, since: Option<i64>) {
     if let Err(e) = events_q::mark_echo_lost(&state.pool, start - DISK_POLL.as_millis() as i64, end).await {
         tracing::warn!("messages sent during the disk outage were not marked: {e}");
     }
-    for running in state.workers.all() {
-        running.apply(crate::services::workers::WorkerEvent::Growth, end);
-    }
+    state.note_disk_growth(end);
     let threads = std::mem::take(&mut *state.disk.affected.lock().unwrap());
     let text = format!("Disk was full from {} to {} UTC: what the agent did meanwhile was not saved here; ask it to sum up.", stamp(start), stamp(end));
     for thread_id in threads {

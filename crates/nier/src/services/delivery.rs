@@ -5,8 +5,9 @@ use crate::db::held::HeldRow;
 use crate::db::items::ItemRow;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugKind};
-use crate::services::conversation::{EventView, Append};
-use crate::services::stream::StreamMsg;
+use crate::services::conversation::{Append, EventView};
+pub use crate::services::conversation::{WHY_HELD_RESENT, WHY_RESTARTED, confirm_restarted, publish};
+use crate::services::ports::WorkerControl;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -81,14 +82,6 @@ impl Lanes {
     }
 }
 
-pub async fn clear_held(state: &AppState, thread_id: i64, rows: &[HeldRow]) {
-    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
-    if let Err(e) = crate::db::held::delete_ids(&state.pool, thread_id, &ids).await {
-        bugs::report(state, BugKind::DbWriteFailed, None, &format!("sent held messages not cleared: {e}")).await;
-    }
-    state.lanes.untake_held(rows);
-}
-
 pub fn enqueue(state: &AppState, thread_id: i64, job: Job) {
     if matches!(job, Job::Message { .. }) {
         state.lanes.started(thread_id);
@@ -114,7 +107,7 @@ async fn run_lane(state: AppState, thread_id: i64, mut rx: mpsc::UnboundedReceiv
             }
             Job::Flush => flush(&state, thread_id).await,
             Job::Restart => {
-                if let Err(e) = crate::services::workers::restart_resume(&state, thread_id).await {
+                if let Err(e) = state.restart_resume(thread_id).await {
                     tracing::warn!(error = %e, thread_id, "restart after the turn failed");
                 }
             }
@@ -123,12 +116,12 @@ async fn run_lane(state: AppState, thread_id: i64, mut rx: mpsc::UnboundedReceiv
 }
 
 async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: &str, outbox: Option<Vec<ItemRow>>) -> bool {
-    let result = crate::services::workers::deliver_text(state, thread_id, text).await;
+    let result = state.deliver_text(thread_id, text).await;
     let ok = result.is_ok();
     match result {
         Ok(()) => {
             publish(state, thread_id, event_id, "delivered", None).await;
-            crate::services::workers::background_for_message(state, thread_id);
+            state.background_for_message(thread_id);
             if let Some(rows) = &outbox {
                 if let Err(e) = crate::services::items::finalize_sent(state, rows).await {
                     tracing::error!(error = %e, "outbox rows were not closed after delivery");
@@ -149,7 +142,7 @@ async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: 
 }
 
 pub async fn flush(state: &AppState, thread_id: i64) {
-    if state.workers.get(thread_id).is_some_and(|r| crate::services::workers::turn_active(&r)) {
+    if state.turn_active(thread_id) {
         return;
     }
     let rows = match crate::db::held::list(&state.pool, thread_id).await {
@@ -165,10 +158,10 @@ pub async fn flush(state: &AppState, thread_id: i64) {
     crate::services::held::publish(state, thread_id).await;
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
     state.lanes.flushing.fetch_add(1, Ordering::SeqCst);
-    match crate::services::workers::accept_message(state, thread_id, &text, crate::services::workers::Origin::Person, None, true).await {
+    match state.accept_message(thread_id, &text, crate::services::message::Origin::Person, None, true).await {
         Ok(accepted) => {
             deliver_message(state, thread_id, accepted.event.id, &accepted.sent_text, accepted.outbox).await;
-            clear_held(state, thread_id, &rows).await;
+            crate::services::held::clear_held(state, thread_id, &rows).await;
         }
         Err(e) => {
             tracing::warn!(error = %e, thread_id, "held messages could not be delivered");
@@ -177,13 +170,6 @@ pub async fn flush(state: &AppState, thread_id: i64) {
     }
     state.lanes.flushing.fetch_sub(1, Ordering::SeqCst);
     crate::services::held::publish(state, thread_id).await;
-}
-
-pub async fn publish(state: &AppState, thread_id: i64, event_id: i64, delivery: &str, error: Option<&str>) {
-    if let Err(e) = events_q::set_delivery(&state.pool, event_id, delivery, error).await {
-        bugs::report(state, BugKind::DbWriteFailed, None, &format!("delivery state write failed: {e}")).await;
-    }
-    state.bus.send(StreamMsg::Delivery { thread_id, event_id, state: delivery.to_string(), error: error.map(str::to_string) });
 }
 
 pub async fn append_message(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool) -> ServiceResult<EventView> {
@@ -227,20 +213,6 @@ async fn failed_message(state: &AppState, thread_id: i64, event_id: i64) -> Serv
         return Err(ServiceError::Conflict("only a message that failed can be retried".into()));
     }
     Ok(row)
-}
-
-pub const WHY_RESTARTED: &str = "Nier restarted before delivery";
-pub const WHY_HELD_RESENT: &str = "Nier restarted; the held messages will be sent again";
-
-pub async fn confirm_restarted(state: &AppState, thread_id: i64, ids: &[i64]) {
-    match events_q::failed_with(&state.pool, ids, WHY_RESTARTED).await {
-        Ok(found) => {
-            for id in found {
-                publish(state, thread_id, id, "delivered", None).await;
-            }
-        }
-        Err(e) => bugs::report(state, BugKind::DbWriteFailed, None, &format!("delivery state read failed: {e}")).await,
-    }
 }
 
 pub async fn fail_left_queued(state: &AppState) -> ServiceResult<usize> {

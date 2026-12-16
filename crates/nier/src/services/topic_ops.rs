@@ -2,8 +2,10 @@ use crate::AppState;
 use crate::db::{now_ms, topics as q};
 use crate::engine::{EngineKind, profile_of};
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::{models, workers};
+use crate::services::models;
 use std::path::Path;
+use crate::services::ports::WorkerControl;
+use crate::services::ports::{Restart, SwapError};
 
 pub const MODES: &[&str] = &["default", "accept edits", "plan", "auto"];
 pub const FILE_LIMIT: usize = 50;
@@ -58,15 +60,13 @@ pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceRe
     if topic.perm_mode == mode {
         return Ok((mode.to_string(), effective.to_string()));
     }
-    if let Some(running) = state.workers.get(thread_id)
-        && workers::busy(state, &running).await
-    {
+    if state.busy(thread_id).await {
         return Err(ServiceError::Conflict("the worker is busy; change the mode when it is idle".into()));
     }
     q::set_perm_mode(&state.pool, topic.id, mode, now_ms()).await?;
     for t in q::threads_of_topic(&state.pool, topic.id).await? {
         if state.engine.has(&t.engine, "permission_modes") {
-            workers::restart_resume(state, t.id).await?;
+            state.restart_resume(t.id).await?;
         }
     }
     Ok((mode.to_string(), effective.to_string()))
@@ -153,10 +153,10 @@ pub async fn set_model_effort(state: &AppState, thread_id: i64, model: Option<Op
     if new_model != thread.model || new_effort != thread.effort {
         q::set_thread_model(&state.pool, thread_id, new_model.as_deref()).await?;
         q::set_thread_effort(&state.pool, thread_id, new_effort.as_deref()).await?;
-        match workers::restart_resume(state, thread_id).await? {
-            workers::Restart::AfterTurn => applies = "after_turn",
-            workers::Restart::Now => applies = "now",
-            workers::Restart::NoWorker | workers::Restart::NextStart => {}
+        match state.restart_resume(thread_id).await? {
+            Restart::AfterTurn => applies = "after_turn",
+            Restart::Now => applies = "now",
+            Restart::NoWorker | Restart::NextStart => {}
         }
     }
     Ok(ModelOut { model: new_model, effort: new_effort, applies: applies.into() })
@@ -208,13 +208,13 @@ pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> Servi
     let mut session = None;
     let applies = match state.workers.get(thread_id) {
         Some(running) => {
-            let working = state.lanes.busy(thread_id) || workers::busy(state, &running).await || crate::db::pending::count_open_for_thread(&state.pool, thread_id).await? > 0;
+            let working = state.lanes.busy(thread_id) || state.busy(thread_id).await || crate::db::pending::count_open_for_thread(&state.pool, thread_id).await? > 0;
             if working {
                 return Err(ServiceError::Conflict("the agent is working; change the engine when it is idle".into()));
             }
             session = running.read(|s| s.session_id.clone());
-            workers::swap_to(state, &running, Some(engine)).await.map_err(|e| match e {
-                workers::SwapError::Failed(e) => e,
+            state.swap_engine(thread_id, Some(engine)).await.map_err(|e| match e {
+                SwapError::Failed(e) => e,
                 refused => ServiceError::Conflict(format!("{refused}; the engine is not changed")),
             })?;
             "now"

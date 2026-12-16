@@ -4,12 +4,16 @@ use crate::db::now_ms;
 use crate::db::sort::{self as sq, EventSnap, ThreadSnap};
 use crate::db::topics::{self as tq, TopicRow};
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::change_log::{After, busy, carry_handoff};
+pub use crate::services::change_log::record_external;
 use crate::services::stream::StreamMsg;
-use crate::services::{topic_files, topics, workers};
+use crate::services::{topic_files, topics};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use utoipa::ToSchema;
+use crate::services::ports::WorkerControl;
+use crate::services::ports::not_stopped;
 
 pub const MOVE_FOLDER_DIRS: [&str; 3] = [topic_files::IN, topic_files::OUT, topic_files::PENDING];
 pub const MOVE_SCRATCH_DIRS: [&str; 2] = [topic_files::WORK, topic_files::OUT];
@@ -104,18 +108,6 @@ struct Before {
     thread_title: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct After {
-    summary: String,
-    touched: Vec<i64>,
-    name: Option<String>,
-    kind: Option<String>,
-}
-
-pub(crate) fn busy(state: &AppState, thread_id: i64) -> bool {
-    state.workers.get(thread_id).is_some_and(|r| r.read(|s| s.working || !s.open_tools.is_empty() || s.stopping))
-}
-
 async fn ensure_idle(state: &AppState, topic_id: i64) -> ServiceResult<()> {
     let threads = tq::threads_of_topic(&state.pool, topic_id).await?;
     if threads.iter().any(|t| busy(state, t.id)) {
@@ -128,7 +120,7 @@ pub async fn quiesce(state: &AppState, topic_id: i64) -> ServiceResult<Vec<i64>>
     ensure_idle(state, topic_id).await?;
     let threads = tq::threads_of_topic(&state.pool, topic_id).await?;
     for t in &threads {
-        workers::stop_thread(state, t.id).await.map_err(|e| workers::not_stopped("a worker of that topic", e))?;
+        state.stop_thread(t.id).await.map_err(|e| not_stopped("a worker of that topic", e))?;
     }
     Ok(threads.iter().map(|t| t.id).collect())
 }
@@ -261,14 +253,6 @@ async fn record(state: &AppState, topic: &TopicRow, change: &Change, target: Opt
     let before_json = serde_json::to_string(before).map_err(|e| ServiceError::Internal(e.to_string()))?;
     let after_json = serde_json::to_string(after).map_err(|e| ServiceError::Internal(e.to_string()))?;
     Ok(aq::insert_applied(&state.pool, proposal_id, change.action(), Some(topic.id), target, &before_json, &after_json, actor, now_ms()).await?)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn record_external<B: Serialize>(state: &AppState, topic_id: Option<i64>, action: &str, target: Option<&str>, before: &B, summary: &str, touched: Vec<i64>, actor: &str, proposal_id: Option<i64>) -> ServiceResult<i64> {
-    let before_json = serde_json::to_string(before).map_err(|e| ServiceError::Internal(e.to_string()))?;
-    let after = After { summary: summary.into(), touched, name: None, kind: None };
-    let after_json = serde_json::to_string(&after).map_err(|e| ServiceError::Internal(e.to_string()))?;
-    Ok(aq::insert_applied(&state.pool, proposal_id, action, topic_id, target, &before_json, &after_json, actor, now_ms()).await?)
 }
 
 fn base_before(topic: &TopicRow) -> Before {
@@ -457,7 +441,7 @@ async fn archive_thread(state: &AppState, topic: &TopicRow, change: &Change, thr
         return Ok(out(topic, change, true, None, true, summary, plan));
     }
     if archived {
-        workers::stop_thread(state, thread.id).await.map_err(|e| workers::not_stopped("the worker of that thread", e))?;
+        state.stop_thread(thread.id).await.map_err(|e| not_stopped("the worker of that thread", e))?;
     }
     tq::set_thread_archived(&state.pool, thread.id, archived).await?;
     let snap = sq::thread_snaps(&state.pool, topic.id).await?.into_iter().filter(|t| t.id == thread.id).collect::<Vec<_>>();
@@ -522,23 +506,6 @@ async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
 
-pub(crate) fn carry_handoff(from: &Path, to: &Path, thread_id: i64) {
-    let (src, dst) = (crate::services::bootstrap::thread_handoff_dir(from, thread_id), crate::services::bootstrap::thread_handoff_dir(to, thread_id));
-    if !src.is_dir() {
-        return;
-    }
-    let moved = std::fs::create_dir_all(&dst).and_then(|_| {
-        for entry in std::fs::read_dir(&src)? {
-            let entry = entry?;
-            std::fs::rename(entry.path(), dst.join(entry.file_name()))?;
-        }
-        std::fs::remove_dir(&src)
-    });
-    if let Err(e) = moved {
-        tracing::warn!(error = %e, "handoffs of the thread were not moved to the new topic folder");
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 async fn move_thread(state: &AppState, topic: &TopicRow, change: &Change, thread_id: i64, to_id: i64, actor: &str, proposal_id: Option<i64>, dry_run: bool) -> ServiceResult<ChangeOut> {
     let thread = tq::get_thread(&state.pool, thread_id).await?.filter(|t| t.topic_id == topic.id).ok_or(ServiceError::NotFound)?;
@@ -565,7 +532,7 @@ async fn move_thread(state: &AppState, topic: &TopicRow, change: &Change, thread
         return Ok(out(topic, change, true, None, true, summary, plan));
     }
     let snap = sq::thread_snaps(&state.pool, topic.id).await?.into_iter().filter(|t| t.id == thread.id).collect::<Vec<_>>();
-    workers::stop_thread(state, thread.id).await.map_err(|e| workers::not_stopped("the worker of that thread", e))?;
+    state.stop_thread(thread.id).await.map_err(|e| not_stopped("the worker of that thread", e))?;
     carry_handoff(Path::new(&topic.folder), Path::new(&to.folder), thread.id);
     tq::move_thread(&state.pool, thread.id, to.id).await?;
     let before = Before { threads: snap, items, into_topic: Some(to.id), ..base_before(topic) };
@@ -590,7 +557,7 @@ async fn undo_move_thread(state: &AppState, topic: &TopicRow, before: &Before, d
         return Ok(());
     }
     let to = tq::get_topic(&state.pool, to_id).await?.ok_or(ServiceError::NotFound)?;
-    workers::retire_thread(state, thread.id).await;
+    state.retire_thread(thread.id).await;
     carry_handoff(Path::new(&to.folder), Path::new(&topic.folder), thread.id);
     tq::move_thread(&state.pool, thread.id, topic.id).await?;
     sq::restore_threads(&state.pool, &before.threads).await?;
@@ -736,7 +703,7 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
             changes.push(format!("{} the thread {}", if archived { "unarchive" } else { "archive" }, thread.title));
             if !dry_run {
                 if !archived {
-                    workers::retire_thread(state, thread.id).await;
+                    state.retire_thread(thread.id).await;
                 }
                 tq::set_thread_archived(&state.pool, thread.id, !archived).await?;
             }
@@ -771,7 +738,7 @@ async fn undo_thread_of(state: &AppState, topic: &TopicRow, before: &Before, dry
         return Ok(());
     }
     for t in &before.threads {
-        workers::retire_thread(state, t.id).await;
+        state.retire_thread(t.id).await;
     }
     sq::restore_threads(&state.pool, &before.threads).await?;
     sq::restore_items(&state.pool, &before.items, topic.id).await?;
@@ -809,7 +776,7 @@ async fn undo_merge(state: &AppState, topic: &TopicRow, before: &Before, dry_run
     }
     quiesce(state, into_topic).await?;
     for t in &before.threads {
-        workers::retire_thread(state, t.id).await;
+        state.retire_thread(t.id).await;
     }
     let mut topic_of_thread: HashMap<i64, i64> = before.threads.iter().map(|t| (t.id, t.topic_id)).collect();
     topic_of_thread.insert(into_thread, into_topic);

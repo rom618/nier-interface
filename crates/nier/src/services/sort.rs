@@ -8,11 +8,11 @@ use crate::services::bootstrap::{latest_handoff, thread_handoff_dir};
 use crate::services::topics::{TopicKind, folder_slug};
 use crate::services::sort_sessions as sessions;
 use crate::services::topic_change::{self, Change, ChangeOut};
-use crate::services::workers;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use utoipa::ToSchema;
+use crate::services::ports::WorkerControl;
 
 pub const ACTIONS: &[&str] = &["area", "thread_of", "task", "archive", "merge_into", "rename"];
 const README_MAX: usize = 1500;
@@ -162,7 +162,7 @@ pub async fn propose_for(state: &AppState, only: Option<&std::collections::HashS
     let count = build_inputs(state, &scratch, view.topic.id, only).await?;
     let run_id = q::insert_run(&state.pool, Some(view.topic.id), count as i64, kind, now_ms()).await?;
     let thread_id = view.threads[0].thread.id;
-    if let Err(e) = workers::send_from_app(state, thread_id, &prompt(count, &scratch.to_string_lossy(), state.engine.has(&view.threads[0].thread.engine, "tool_search"))).await {
+    if let Err(e) = state.send_from_app(thread_id, &prompt(count, &scratch.to_string_lossy(), state.engine.has(&view.threads[0].thread.engine, "tool_search"))).await {
         q::finish_run(&state.pool, run_id, "failed", now_ms()).await?;
         retire_run_topic(state, view.topic.id).await;
         return Err(e);
