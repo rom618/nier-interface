@@ -319,7 +319,7 @@ export function Composer() {
         }
         return;
       }
-      if (e.key === "]" && cur?.thread.engine === "pi") {
+      if (e.key === "]" && caps.has("jump")) {
         e.preventDefault();
         jumpRef.current = true;
         setJumpArmed(true);

@@ -243,7 +243,7 @@ async fn engines_list_their_capabilities() {
     for cap in ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"] {
         assert!(caps(0).contains(&cap.to_string()), "{cap}");
     }
-    assert_eq!(caps(1), ["session_id", "models", "effort", "steer"]);
+    assert_eq!(caps(1), ["session_id", "models", "effort", "steer", "jump"]);
     assert_eq!(caps(2), ["session_id", "resume", "compact", "models", "effort", "steer"]);
     assert_eq!(caps(3), ["session_id", "resume", "compact", "models", "effort"]);
     assert_eq!((v[3]["label"].as_str(), v[3]["default_model"].as_str(), v[3]["default_effort"].as_str()), (Some("Antigravity"), Some("gemini-4-hydrogen"), Some("high")));

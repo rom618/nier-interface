@@ -135,7 +135,6 @@ const BIG_COMPONENTS: Table = {
 };
 const ENGINE_LITERALS: Table = {
   "api/adapt.ts": 1,
-  "components/Composer.tsx": 1,
   "components/Switcher.tsx": 1,
 };
 const API_CLIENT_IN_COMPONENTS: Table = {
