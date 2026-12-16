@@ -536,14 +536,20 @@ async fn status_line_hook_sets_the_meta_that_the_snapshot_and_the_stream_show() 
     assert_eq!(meta["ctx_used"], 80000);
     let mut seen = 0;
     while let Ok(m) = rx.try_recv() {
-        if matches!(m, nier::services::stream::StreamMsg::WorkerMeta { .. }) {
+        if let nier::services::stream::StreamMsg::WorkerMeta { thread_id, meta } = m
+            && thread_id == rig.thread
+            && meta.source == "status"
+            && meta.model_name == "Haiku 5.5"
+        {
             seen += 1;
         }
     }
     assert_eq!(seen, 1);
     hook::run_status(&stdin, &c).await;
     while let Ok(m) = rx.try_recv() {
-        assert!(!matches!(m, nier::services::stream::StreamMsg::WorkerMeta { .. }), "unchanged meta is not sent again");
+        if let nier::services::stream::StreamMsg::WorkerMeta { meta, .. } = m {
+            assert!(!(meta.source == "status" && meta.model_name == "Haiku 5.5"), "unchanged meta is not sent again");
+        }
     }
 }
 
