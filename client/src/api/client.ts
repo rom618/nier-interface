@@ -332,6 +332,9 @@ export const setPermMode = (thread: number, mode: PermMode) =>
 export const setEngine = (thread: number, engine: string) =>
   request<{ engine: string; applies: string; auto: boolean }>("POST", `/api/threads/${thread}/engine`, { engine });
 
+export const setTopicEngine = (topic: number, engine: string) =>
+  request<{ default_engine: string }>("POST", `/api/topics/${topic}/engine`, { engine });
+
 export const getActivity = (thread: number) => request<Activity | null>("GET", `/api/threads/${thread}/activity`);
 
 export const listProposals = (state = "pending") => request<ProposalView[]>("GET", `/api/sort/proposals?state=${state}`);

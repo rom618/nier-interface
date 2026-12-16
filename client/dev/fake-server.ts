@@ -69,6 +69,7 @@ interface FTopic {
   notes: string;
   started: boolean;
   last_activity: number;
+  default_engine?: string;
   threads: FThread[];
 }
 
@@ -116,6 +117,7 @@ const scriptLogs = new Map<number, string[]>();
 const undoers = new Map<number, () => void>();
 let db: Db = seed();
 const diskState = { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" };
+const ENGINE_NAMES = ["claude-code", "pi", "codex", "agy"];
 const hooks = { delay: 0, failDelivery: false, holdDelivery: false, hold: false };
 const laposte = { state: "off", detail: null as string | null, sent: [] as { topic: number; to: string; type: string; body: string }[], replies: [] as { mid: string; text: string }[], refused: [] as { mid: string; reason: string }[] };
 const update = { enabled: false, current: "fake", latest: null as string | null, available: false, state: null as null | { state: string; build: string; step: string; error?: string; at: number } };
@@ -206,6 +208,7 @@ const topicView = (t: FTopic): TopicView => {
   perm_mode: t.perm_mode,
   created: 0,
   updated: t.last_activity,
+  default_engine: t.default_engine ?? "claude-code",
   goal: t.goal,
   doc_page: t.doc_page || null,
   notes: t.notes,
@@ -1288,6 +1291,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       { name: "claude-code", label: "Claude Code", capabilities: claude, models, efforts: ["low", "medium", "high", "xhigh", "max"], default_model: "opus", default_effort: "medium", models_error: null },
       { name: "pi", label: "pi", capabilities: ["session_id", "models", "effort"], models: [{ id: "ccflare-codex/astra", label: "GPT Astra (gpt-6.2-astra)", group: "main", provider: "ccflare-codex" }, { id: "ccflare-codex/gpt-6.2-astra", label: "gpt-6.2-astra", group: "older", provider: "ccflare-codex" }], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], default_model: null, default_effort: null, models_error: null },
       { name: "codex", label: "Codex", capabilities: ["session_id", "resume", "compact", "models", "effort"], models: [{ id: "astra", label: "GPT Astra (gpt-6.2-astra)", group: "main", provider: "ccflare-codex" }], efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], default_model: null, default_effort: null, models_error: null },
+      { name: "agy", label: "Antigravity", capabilities: ["session_id", "models"], models: [{ id: "gemini-pro", label: "Gemini Pro", group: "main", provider: null }], efforts: [], default_model: null, default_effort: null, models_error: null },
     ]);
   }
   if (path === "/api/health" && m === "GET") return json(res, diskState.full ? 503 : 200, { ok: !diskState.full, workers: 1, db: true, disk_full: diskState.full, disk_free: diskState.free_bytes, delivering: 0, build: "fake", api: 1 });
@@ -1323,20 +1327,36 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (path === "/api/topics" && m === "POST") {
     const b = await body(req);
+    if (hooks.delay > 0) await new Promise((ok) => setTimeout(ok, hooks.delay));
+    if (b.engine !== undefined && !ENGINE_NAMES.includes(String(b.engine))) return json(res, 400, { error: `unknown engine ${String(b.engine)}` });
     if (b.parent_topic !== undefined) {
       const parent = db.topics.find((t) => t.id === b.parent_topic);
       if (!parent) return json(res, 404, { error: "not found" });
       if (parent.kind !== "area") return json(res, 400, { error: "threads are added to area topics only" });
       if (parent.threads.some((x) => x.title === b.name)) return json(res, 409, { error: "thread exists" });
-      parent.threads.push(thread(Math.max(0, ...db.topics.flatMap((t) => t.threads.map((x) => x.id))) + 1, parent.id, String(b.name), "active", ""));
+      const made = thread(Math.max(0, ...db.topics.flatMap((t) => t.threads.map((x) => x.id))) + 1, parent.id, String(b.name), "active", "");
+      made.engine = b.engine !== undefined ? String(b.engine) : (parent.default_engine ?? "claude-code");
+      parent.threads.push(made);
       return json(res, 200, topicView(parent));
     }
     if (db.topics.some((t) => t.name === b.name)) return json(res, 409, { error: "exists" });
     const id = db.topics.length + 100;
     const t = topic(id, String(b.name), "active", [], String(b.kind ?? "task"));
-    t.threads.push(thread(id + 1000, id, String(b.name), "active", ""));
+    t.default_engine = b.engine !== undefined ? String(b.engine) : "claude-code";
+    const first = thread(id + 1000, id, String(b.name), "active", "");
+    first.engine = t.default_engine;
+    t.threads.push(first);
     db.topics.push(t);
     return json(res, 200, topicView(t));
+  }
+  if ((r = /^\/api\/topics\/(\d+)\/engine$/.exec(path)) && m === "POST") {
+    const t = db.topics.find((x) => x.id === Number(r![1]));
+    if (!t) return json(res, 404, { error: "not found" });
+    const b = await body(req);
+    if (!ENGINE_NAMES.includes(String(b.engine))) return json(res, 400, { error: `unknown engine ${String(b.engine)}` });
+    if (t.kind === "chat") return json(res, 409, { error: "the Chat topic has no engine choice" });
+    t.default_engine = String(b.engine);
+    return json(res, 200, { default_engine: t.default_engine });
   }
   if ((r = /^\/api\/threads\/(\d+)\/events$/.exec(path)) && m === "GET") {
     const id = Number(r[1]);

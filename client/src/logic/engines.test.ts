@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CommandView, EngineView } from "../api/types";
 import { adaptEvent } from "../api/adapt";
-import { allowedCommands, autoNotice, canResume, engineBadge, engineLabel, engineTags, isAuto, capsOf, commandAllowed, enginesMap, lastSwapKey, metaShown, providerOf, resumeLabel, swapLine } from "./engines";
+import { engineAtDigit, initialEngine, pickable, stepEngine, allowedCommands, autoNotice, canResume, engineBadge, engineLabel, engineTags, isAuto, capsOf, commandAllowed, enginesMap, lastSwapKey, metaShown, providerOf, resumeLabel, swapLine } from "./engines";
 import { groupEvents } from "./events";
 
 const CLAUDE = ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"];
@@ -90,5 +90,38 @@ describe("engine badge", () => {
   it("UC-model-5: a topic lists each non-Claude engine of its threads once", () => {
     expect(engineTags({ threads: [{ engine: "claude-code" }, { engine: "pi" }, { engine: "pi" }, { engine: "codex" }] }, list).map((e) => e.label)).toEqual(["pi", "Codex"]);
     expect(engineTags({ threads: [{ engine: "claude-code" }] }, list)).toEqual([]);
+  });
+});
+
+describe("engine choice", () => {
+  const list = pickable(
+    enginesMap([
+      view("claude-code", CLAUDE),
+      view("pi", ["session_id"]),
+      { ...view("codex", ["session_id"]), models_error: "not signed in" },
+      { ...view("agy", ["session_id"]), models_error: "slow", models: [{ id: "m", label: "m", group: "main", provider: "p" }] },
+    ]),
+  );
+  it("marks Auto engines and disables one whose models failed to load with none cached", () => {
+    expect(list.map((p) => [p.name, p.auto, p.disabled])).toEqual([["claude-code", false, false], ["pi", true, false], ["codex", true, true], ["agy", true, false]]);
+    expect(list[2].reason).toBe("not signed in");
+    expect(list[1].reason).toBe("");
+  });
+  it("preselects the preferred engine, else claude-code, else the first usable", () => {
+    expect(initialEngine(list, "pi")).toBe("pi");
+    expect(initialEngine(list, "codex")).toBe("claude-code");
+    expect(initialEngine(list, undefined)).toBe("claude-code");
+    expect(initialEngine(list.filter((p) => p.name !== "claude-code"), "codex")).toBe("pi");
+  });
+  it("steps with the arrows over usable engines, wrapping", () => {
+    expect(stepEngine(list, "claude-code", 1)).toBe("pi");
+    expect(stepEngine(list, "pi", 1)).toBe("agy");
+    expect(stepEngine(list, "agy", 1)).toBe("claude-code");
+    expect(stepEngine(list, "claude-code", -1)).toBe("agy");
+  });
+  it("picks by digit and ignores a disabled or missing one", () => {
+    expect(engineAtDigit(list, "2")).toBe("pi");
+    expect(engineAtDigit(list, "3")).toBeNull();
+    expect(engineAtDigit(list, "9")).toBeNull();
   });
 });

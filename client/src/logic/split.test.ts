@@ -3,7 +3,7 @@ import type { Thread, Topic } from "../api/types";
 import { eventIdOfKey, movableThreads, rangeLabel, splitParts, splitReady } from "./split";
 
 const th = (id: number): Thread => ({ id, topic_id: 1, parent_thread_id: null, title: `t${id}`, base: "active", state: "idle", last_line: "", depth: 0, archived: false, last_activity: 0, engine: "claude-code" });
-const topic = (kind: Topic["kind"]): Topic => ({ id: 1, name: "big", kind, state: "active", folder: "", perm_mode: "auto", goal: "", doc_page: "", notes: "", open_items: 0, needs_you: false, started: true, last_activity: 0, threads: [th(1), th(2)] });
+const topic = (kind: Topic["kind"]): Topic => ({ id: 1, name: "big", kind, state: "active", folder: "", perm_mode: "auto", goal: "", doc_page: "", notes: "", open_items: 0, needs_you: false, started: true, default_engine: "claude-code", last_activity: 0, threads: [th(1), th(2)] });
 
 describe("split sheet", () => {
   it("sends one part with only what was chosen", () => {

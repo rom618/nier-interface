@@ -17,6 +17,7 @@ const t = (id: number, last: number, started = true): Topic => ({
   started,
   last_activity: last,
   threads: [],
+  default_engine: "claude-code",
 });
 const item = (id: number, topic: number, blocking: boolean, closed = false): Item => ({
   id,

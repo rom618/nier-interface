@@ -76,6 +76,7 @@ export interface TopicView {
   started?: boolean;
   last_activity?: Ms | null;
   updated: Ms;
+  default_engine?: string;
   threads: ThreadRow[];
 }
 
@@ -95,6 +96,7 @@ export interface Thread {
   effort?: string | null;
   model_effective?: string | null;
   effort_effective?: string | null;
+  pending?: boolean;
 }
 
 export interface Topic {
@@ -113,6 +115,8 @@ export interface Topic {
   last_activity: Ms;
   threads: Thread[];
   moved_to?: MovedTo | null;
+  default_engine: string;
+  pending?: boolean;
 }
 
 export interface RawEvent {
@@ -160,6 +164,7 @@ export interface NewTopicIn {
   name: string;
   kind: TopicKind;
   parent_topic?: number;
+  engine?: string;
 }
 
 export type EventKind =

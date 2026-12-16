@@ -90,3 +90,38 @@ export function lastSwapKey(blocks: { type: string; key: string; kind?: string }
   }
   return null;
 }
+
+export interface Pickable {
+  name: string;
+  label: string;
+  auto: boolean;
+  disabled: boolean;
+  reason: string;
+}
+
+export function pickable(engines: Record<string, EngineView>): Pickable[] {
+  return Object.values(engines).map((e) => {
+    const disabled = !!e.models_error && e.models.length === 0;
+    return { name: e.name, label: e.label, auto: isAuto(engines, e.name), disabled, reason: disabled ? (e.models_error ?? "") : "" };
+  });
+}
+
+export function initialEngine(list: Pickable[], preferred: string | null | undefined): string {
+  const ok = (name: string | null | undefined) => list.some((p) => p.name === name && !p.disabled);
+  if (ok(preferred)) return preferred as string;
+  if (ok(DEFAULT_ENGINE)) return DEFAULT_ENGINE;
+  return list.find((p) => !p.disabled)?.name ?? DEFAULT_ENGINE;
+}
+
+export function stepEngine(list: Pickable[], current: string, delta: 1 | -1): string {
+  const usable = list.filter((p) => !p.disabled || p.name === current);
+  const at = usable.findIndex((p) => p.name === current);
+  if (!usable.length) return current;
+  const next = usable[(Math.max(at, 0) + delta + usable.length) % usable.length];
+  return next.disabled ? current : next.name;
+}
+
+export function engineAtDigit(list: Pickable[], digit: string): string | null {
+  const p = list[Number(digit) - 1];
+  return p && !p.disabled ? p.name : null;
+}
