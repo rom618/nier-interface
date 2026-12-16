@@ -280,3 +280,266 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
         on_turn_end(state, running);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::WorkerHandle;
+    use crate::services::activity::{BG_RESULT_PREFIX, BG_START_PREFIX};
+
+    #[derive(Debug, PartialEq)]
+    struct Snap {
+        working: bool,
+        turn_open: bool,
+        awaiting_bootstrap: bool,
+        stuck_reported: bool,
+        open_tools: Vec<String>,
+        fg_bash: Vec<String>,
+        expect_bg: Vec<String>,
+        expect_stop: Vec<String>,
+        task_calls: Vec<String>,
+        bg_shells: Vec<(String, String, Option<i64>)>,
+        bg_confirmed: u64,
+        tools_idle_since: i64,
+        compacting_since: Option<i64>,
+        last_activity: i64,
+        last_growth: i64,
+        context_tokens: i64,
+        ctx_window: Option<i64>,
+        last_model: Option<String>,
+        skills: Vec<(String, String)>,
+    }
+
+    fn sorted(set: impl Iterator<Item = String>) -> Vec<String> {
+        let mut v: Vec<String> = set.collect();
+        v.sort();
+        v
+    }
+
+    fn snap(r: &Running) -> Snap {
+        let s = r.status.lock().unwrap();
+        Snap {
+            working: s.working,
+            turn_open: s.turn_open,
+            awaiting_bootstrap: s.awaiting_bootstrap,
+            stuck_reported: s.stuck_reported,
+            open_tools: sorted(s.open_tools.iter().cloned()),
+            fg_bash: sorted(s.fg_bash.keys().cloned()),
+            expect_bg: sorted(s.expect_bg.iter().cloned()),
+            expect_stop: sorted(s.expect_stop.iter().cloned()),
+            task_calls: sorted(s.task_calls.iter().cloned()),
+            bg_shells: s.bg_shells.iter().map(|b| (b.id.clone(), b.command.clone(), b.ended)).collect(),
+            bg_confirmed: s.bg_confirmed,
+            tools_idle_since: s.tools_idle_since,
+            compacting_since: s.compacting_since,
+            last_activity: s.last_activity,
+            last_growth: s.last_growth,
+            context_tokens: s.context_tokens,
+            ctx_window: s.ctx_window,
+            last_model: s.last_model.clone(),
+            skills: s.skills.clone(),
+        }
+    }
+
+    fn fresh() -> Arc<Running> {
+        Running::new(1, 1, "claude-code", WorkerHandle { name: "nier-1".into() }, 100, false)
+    }
+
+    fn user(text: &str) -> EngineEventKind {
+        EngineEventKind::UserText { text: text.into() }
+    }
+
+    fn call(id: &str, name: &str, input: Value) -> EngineEventKind {
+        EngineEventKind::ToolCall { id: id.into(), name: name.into(), input }
+    }
+
+    fn result(id: &str, content: &str, is_error: bool) -> EngineEventKind {
+        EngineEventKind::ToolResult { tool_use_id: id.into(), content: content.into(), is_error }
+    }
+
+    #[test]
+    fn e4_a_user_line_opens_a_turn_and_clears_the_stuck_flag() {
+        let r = fresh();
+        r.status.lock().unwrap().stuck_reported = true;
+        let o = observe(&r, &user("hello"), 200);
+        let s = snap(&r);
+        assert!(s.working && s.turn_open && !s.stuck_reported);
+        assert_eq!((s.last_activity, s.last_growth), (200, 200));
+        assert_eq!(o.working_changed, Some(true));
+        assert!(!o.internal);
+        let o = observe(&r, &user("again"), 300);
+        assert_eq!(o.working_changed, None);
+    }
+
+    #[test]
+    fn e4_a_user_line_with_the_internal_marker_is_internal() {
+        let r = fresh();
+        let o = observe(&r, &user(&format!("{} bootstrap", crate::engine::INTERNAL_MARKER)), 200);
+        assert!(o.internal);
+    }
+
+    #[test]
+    fn e5_an_interrupt_notice_ends_the_turn_and_forgets_running_tools() {
+        let r = fresh();
+        r.status.lock().unwrap().awaiting_bootstrap = true;
+        observe(&r, &user("go"), 200);
+        observe(&r, &call("t1", "Bash", json!({"command": "sleep 9"})), 210);
+        let o = observe(&r, &user("[Request interrupted by user for tool use]"), 220);
+        let s = snap(&r);
+        assert!(!s.working && s.turn_open && !s.awaiting_bootstrap);
+        assert!(s.open_tools.is_empty() && s.fg_bash.is_empty());
+        assert_eq!(o.working_changed, Some(false));
+    }
+
+    #[test]
+    fn e6_an_assistant_text_ends_the_work_unless_it_stops_for_a_tool() {
+        let r = fresh();
+        observe(&r, &user("go"), 200);
+        let tool = EngineEventKind::AssistantText { text: "x".into(), message_id: None, stop_reason: Some("tool_use".into()) };
+        let o = observe(&r, &tool, 210);
+        assert!(snap(&r).working);
+        assert_eq!(o.working_changed, None);
+        let end = EngineEventKind::AssistantText { text: "x".into(), message_id: None, stop_reason: Some("end_turn".into()) };
+        let o = observe(&r, &end, 220);
+        let s = snap(&r);
+        assert!(!s.working && s.turn_open);
+        assert_eq!(o.working_changed, Some(false));
+    }
+
+    #[test]
+    fn e7_tool_calls_are_tracked_by_kind() {
+        let r = fresh();
+        observe(&r, &call("fg", "Bash", json!({"command": "ls"})), 200);
+        observe(&r, &call("bg", "Bash", json!({"command": "sleep 1", "run_in_background": true})), 210);
+        observe(&r, &call("mon", "Monitor", json!({"description": "watch"})), 220);
+        observe(&r, &call("stop", "TaskStop", json!({})), 230);
+        observe(&r, &call("task", "TodoWrite", json!({})), 240);
+        let s = snap(&r);
+        assert!(s.working && s.turn_open);
+        assert_eq!(s.open_tools, vec!["bg", "fg", "mon", "stop", "task"]);
+        assert_eq!(s.fg_bash, vec!["fg"]);
+        assert_eq!(s.expect_bg, vec!["bg", "mon"]);
+        assert_eq!(s.expect_stop, vec!["stop"]);
+        assert_eq!(s.task_calls, vec!["task"]);
+        let st = r.status.lock().unwrap();
+        assert_eq!(st.bash_cmds.get("mon").map(String::as_str), Some("monitor: watch"));
+        assert_eq!(st.bash_cmds.get("fg").map(String::as_str), Some("ls"));
+        assert_eq!(st.fg_bash.get("fg"), Some(&200));
+    }
+
+    #[test]
+    fn e8_a_result_closes_its_call_and_registers_a_background_shell() {
+        let r = fresh();
+        observe(&r, &call("a", "Bash", json!({"command": "sleep 1", "run_in_background": true})), 200);
+        observe(&r, &call("b", "Read", json!({})), 205);
+        let o = observe(&r, &result("a", &format!("{BG_START_PREFIX}sh_1"), false), 210);
+        assert!(o.shells_changed && o.drift.is_none() && !o.tasks_changed);
+        let s = snap(&r);
+        assert_eq!(s.open_tools, vec!["b"]);
+        assert_eq!(s.bg_shells, vec![("sh_1".to_string(), "sleep 1".to_string(), None)]);
+        assert_eq!(s.tools_idle_since, 0);
+        observe(&r, &result("b", "ok", false), 220);
+        assert_eq!(snap(&r).tools_idle_since, 220);
+        let o = observe(&r, &result("a", &format!("{BG_START_PREFIX}sh_1"), false), 230);
+        assert!(!o.shells_changed);
+        assert_eq!(snap(&r).bg_shells.len(), 1);
+    }
+
+    #[test]
+    fn e8_a_manual_background_counts_and_a_stop_result_ends_the_shell() {
+        let r = fresh();
+        observe(&r, &call("a", "Bash", json!({"command": "make"})), 200);
+        observe(&r, &result("a", &format!("{BG_RESULT_PREFIX}sh_2"), false), 210);
+        let s = snap(&r);
+        assert_eq!(s.bg_confirmed, 1);
+        assert!(s.fg_bash.is_empty());
+        assert_eq!(s.bg_shells[0].0, "sh_2");
+        observe(&r, &call("k", "KillShell", json!({})), 220);
+        let o = observe(&r, &result("k", "Successfully killed shell: sh_2", false), 230);
+        assert!(o.shells_changed && o.drift.is_none());
+        assert_eq!(snap(&r).bg_shells[0].2, Some(230));
+    }
+
+    #[test]
+    fn e8_wording_drift_is_reported_for_a_start_or_stop_without_an_id() {
+        let r = fresh();
+        observe(&r, &call("m", "Monitor", json!({"description": "d"})), 200);
+        let o = observe(&r, &result("m", "something else", false), 210);
+        assert_eq!(o.drift.as_ref().map(|d| d.0), Some("background-start"));
+        observe(&r, &call("k", "TaskStop", json!({})), 220);
+        let o = observe(&r, &result("k", "nothing", false), 230);
+        assert_eq!(o.drift.as_ref().map(|d| d.0), Some("background-stop"));
+        observe(&r, &call("e", "Monitor", json!({"description": "d"})), 240);
+        let o = observe(&r, &result("e", "failed", true), 250);
+        assert!(o.drift.is_none());
+    }
+
+    #[test]
+    fn e8_a_task_tool_result_reports_a_task_change() {
+        let r = fresh();
+        observe(&r, &call("t", "TaskCreate", json!({})), 200);
+        let o = observe(&r, &result("t", "ok", false), 210);
+        assert!(o.tasks_changed);
+        assert!(snap(&r).task_calls.is_empty());
+    }
+
+    #[test]
+    fn e9_a_turn_end_clears_working_and_the_bootstrap_wait() {
+        let r = fresh();
+        r.status.lock().unwrap().awaiting_bootstrap = true;
+        observe(&r, &user("go"), 200);
+        let o = observe(&r, &EngineEventKind::TurnEnd, 210);
+        let s = snap(&r);
+        assert!(!s.working && !s.awaiting_bootstrap && s.turn_open);
+        assert_eq!(o.working_changed, Some(false));
+    }
+
+    #[test]
+    fn e10_compacted_clears_the_compacting_mark() {
+        let r = fresh();
+        r.status.lock().unwrap().compacting_since = Some(150);
+        observe(&r, &EngineEventKind::Compacted, 200);
+        assert_eq!(snap(&r).compacting_since, None);
+    }
+
+    #[test]
+    fn e11_a_finished_notification_ends_the_shell_and_a_malformed_one_is_drift() {
+        let r = fresh();
+        observe(&r, &call("a", "Bash", json!({"command": "x", "run_in_background": true})), 200);
+        observe(&r, &result("a", &format!("{BG_START_PREFIX}sh_3"), false), 210);
+        let done = "<task-notification><task-id>sh_3</task-id><status>completed</status></task-notification>";
+        let o = observe(&r, &EngineEventKind::HarnessText { text: done.into() }, 220);
+        assert!(o.shells_changed && o.drift.is_none());
+        assert_eq!(snap(&r).bg_shells[0].2, Some(220));
+        let bad = "<task-notification>nothing</task-notification>";
+        let o = observe(&r, &EngineEventKind::HarnessText { text: bad.into() }, 230);
+        assert_eq!(o.drift.as_ref().map(|d| d.0), Some("task-notification"));
+    }
+
+    #[test]
+    fn e12_usage_window_and_skills_are_data_only() {
+        let r = fresh();
+        let usage = EngineEventKind::Usage { model: "m".into(), input: 1, cache_write: 2, cache_read: 3, output: 4, message_id: "m1".into() };
+        let o = observe(&r, &usage, 200);
+        observe(&r, &EngineEventKind::ContextWindow { tokens: 1000 }, 210);
+        observe(&r, &EngineEventKind::Skills { list: vec![("a".into(), "b".into())] }, 220);
+        let s = snap(&r);
+        assert_eq!((s.context_tokens, s.ctx_window, s.last_model.as_deref()), (6, Some(1000), Some("m")));
+        assert_eq!(s.skills, vec![("a".to_string(), "b".to_string())]);
+        assert!(!s.working);
+        assert_eq!(o.working_changed, None);
+        assert_eq!(r.status.lock().unwrap().turn.tokens, 4);
+    }
+
+    #[test]
+    fn the_background_shell_list_keeps_the_newest_fifty() {
+        let r = fresh();
+        for n in 0..55 {
+            observe(&r, &call(&format!("c{n}"), "Bash", json!({"command": "x", "run_in_background": true})), 200);
+            observe(&r, &result(&format!("c{n}"), &format!("{BG_START_PREFIX}s{n}"), false), 201);
+        }
+        let s = snap(&r);
+        assert_eq!(s.bg_shells.len(), 50);
+        assert_eq!(s.bg_shells[0].0, "s5");
+    }
+}
