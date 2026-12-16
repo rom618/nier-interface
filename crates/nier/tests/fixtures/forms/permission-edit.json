@@ -1,6 +1,6 @@
 {
   "name": "permission-edit",
-  "claude_version": "2.1.349 (Claude Code)",
+  "claude_version": "2.1.350 (Claude Code)",
   "hook_payload": {
     "session_id": "SESSION",
     "transcript_path": "/work/test/transcript.jsonl",
