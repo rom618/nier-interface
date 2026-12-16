@@ -11,6 +11,7 @@ const ALLOWED: &[(&str, usize)] = &[
     ("engine/codex/app.rs", 1),
     ("engine/pi/mod.rs", 1),
     ("http/agent/topics.rs", 1),
+    ("http/web.rs", 1),
     ("lib.rs", 1),
     ("services/agent_spec.rs", 3),
     ("services/auth.rs", 2),
@@ -26,7 +27,6 @@ const ALLOWED: &[(&str, usize)] = &[
     ("services/usage/mod.rs", 1),
     ("services/usage/stats.rs", 6),
     ("services/warming.rs", 4),
-    ("services/web.rs", 1),
     ("services/workers/registry.rs", 1),
 ];
 
