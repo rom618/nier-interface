@@ -1,6 +1,7 @@
 pub mod agy;
 pub mod claude_code;
 pub mod codex;
+pub mod common;
 pub mod fake;
 pub mod kind;
 pub mod multi;

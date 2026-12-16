@@ -1,3 +1,6 @@
+use crate::engine::common::fifo::Fifo;
+use crate::engine::common::jsonrpc::{ERR_LOG_TAIL, FIRST_ID, FOLLOWED, INITIALIZE_ID, START_ID};
+use crate::engine::common::rt::{Feed, Workers};
 use crate::util::sync::lock;
 use super::wire::{self, Link};
 use crate::engine::claude_code::tmux::{self, TmuxRunner, shell_quote};
@@ -5,24 +8,16 @@ use crate::engine::claude_code::transcript::Tailer;
 use crate::engine::{Engine, EngineError, EngineEvent, EngineEventKind, EngineResult, Key, WorkerHandle, WorkerSpec, handoff_prompt};
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::AsyncWriteExt;
-use tokio::net::unix::pipe;
 use tokio::sync::mpsc;
 
 pub const CAPABILITIES: &[&str] = &["session_id", "resume", "compact", "models", "effort"];
 
 pub const NAME_PREFIX: &str = "nier-agy-";
 
-const FOLLOWED: &str = "followed";
-const FIRST_ID: i64 = 3;
-const INITIALIZE_ID: i64 = 1;
-const START_ID: i64 = 2;
-const ERR_LOG_TAIL: usize = 600;
 const WORKER_ENV: [&str; 2] = ["NIER_WORKER_TOKEN", "NIER_AGENT_KEY"];
 
 #[derive(Clone, Debug)]
@@ -61,25 +56,6 @@ impl AgyConfig {
             append_prompt_file: None,
             aether: None,
         }
-    }
-}
-
-struct Fifo {
-    path: PathBuf,
-    lock: tokio::sync::Mutex<()>,
-}
-
-impl Fifo {
-    fn open(&self) -> std::io::Result<pipe::Sender> {
-        pipe::OpenOptions::new().open_sender(&self.path)
-    }
-
-    async fn write(&self, message: &Value) -> EngineResult<()> {
-        let mut line = message.to_string();
-        line.push('\n');
-        let _turn = self.lock.lock().await;
-        let mut sender = self.open().map_err(|e| EngineError::Failed(format!("agy input {}: {e}", self.path.display())))?;
-        sender.write_all(line.as_bytes()).await.map_err(|e| EngineError::Failed(format!("agy input {}: {e}", self.path.display())))
     }
 }
 
@@ -151,14 +127,13 @@ struct Rt {
     core: Arc<Core>,
     model: String,
     effort: Option<String>,
-    rx: Mutex<Option<mpsc::Receiver<EngineEvent>>>,
-    task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    feed: Feed,
 }
 
 pub struct AgyEngine {
     tmux: Arc<dyn TmuxRunner>,
     cfg: AgyConfig,
-    workers: Mutex<HashMap<String, Arc<Rt>>>,
+    workers: Workers<Rt>,
 }
 
 pub fn server_script(cfg: &AgyConfig, dir: &Path) -> String {
@@ -226,11 +201,11 @@ fn mcp_servers(cfg: &AgyConfig, env: &[(String, String)]) -> Value {
 
 impl AgyEngine {
     pub fn new(tmux: Arc<dyn TmuxRunner>, cfg: AgyConfig) -> Self {
-        Self { tmux, cfg, workers: Mutex::new(HashMap::new()) }
+        Self { tmux, cfg, workers: Workers::default() }
     }
 
     fn rt(&self, h: &WorkerHandle) -> EngineResult<Arc<Rt>> {
-        lock(&self.workers).get(&h.name).cloned().ok_or_else(|| EngineError::NoWorker(h.name.clone()))
+        self.workers.get(h)
     }
 
     async fn run(&self, args: Vec<String>) -> EngineResult<tmux::TmuxOutput> {
@@ -241,11 +216,11 @@ impl AgyEngine {
         let core = Arc::new(Core {
             session_id,
             link: Link::default(),
-            fifo: Arc::new(Fifo { path: dir.join("in"), lock: tokio::sync::Mutex::new(()) }),
+            fifo: Arc::new(Fifo::new("agy", dir.join("in"))),
             next_id: AtomicI64::new(FIRST_ID),
             queued: Mutex::new(Vec::new()),
         });
-        Arc::new(Rt { core, model, effort, rx: Mutex::new(None), task: Mutex::new(None) })
+        Arc::new(Rt { core, model, effort, feed: Feed::default() })
     }
 
     async fn system_prompt(&self, cwd: &Path) -> EngineResult<Option<String>> {
@@ -274,7 +249,7 @@ impl AgyEngine {
 
     fn spawn_tail(&self, rt: &Arc<Rt>, name: &str, dir: &Path, skip: u64) {
         let (tx, rx) = mpsc::channel(1024);
-        *lock(&rt.rx) = Some(rx);
+        rt.feed.set_rx(rx);
         let (poll, core) = (self.cfg.poll, rt.core.clone());
         let followed = dir.join(FOLLOWED);
         let mut tailer = Tailer::with_parser(dir.join("out.jsonl"), wire::Parser::new(core.session_id.clone(), name.to_string(), rt.model.clone(), core.link.clone()));
@@ -327,7 +302,7 @@ impl AgyEngine {
                 tokio::time::sleep(poll).await;
             }
         });
-        *lock(&rt.task) = Some(task);
+        rt.feed.set_task(task);
     }
 
     async fn blocked(&self, name: &str, dir: &Path) -> EngineError {
@@ -342,9 +317,9 @@ impl AgyEngine {
     }
 
     async fn wait_for_input(&self, name: &str, dir: &Path, deadline: Instant) -> EngineResult<Arc<Fifo>> {
-        let fifo = Arc::new(Fifo { path: dir.join("in"), lock: tokio::sync::Mutex::new(()) });
+        let fifo = Arc::new(Fifo::new("agy", dir.join("in")));
         loop {
-            if fifo.path.exists() && fifo.open().is_ok() {
+            if fifo.path().exists() && fifo.open().is_ok() {
                 return Ok(fifo);
             }
             if Instant::now() >= deadline {
@@ -383,8 +358,8 @@ impl AgyEngine {
 
     async fn stop_now(&self, name: &str) -> EngineResult<()> {
         self.kill(name).await?;
-        if let Some(rt) = lock(&self.workers).remove(name)
-            && let Some(t) = lock(&rt.task).take()
+        if let Some(rt) = self.workers.remove(name)
+            && let Some(t) = rt.feed.take_task()
         {
             t.abort();
         }
@@ -448,7 +423,7 @@ impl Engine for AgyEngine {
             return Err(EngineError::Failed(format!("agy answered {method} without a session id")));
         };
         let rt = self.new_rt(session.to_string(), spec.model.clone(), spec.effort.clone(), &dir);
-        lock(&self.workers).insert(spec.name.clone(), rt.clone());
+        self.workers.insert(&spec.name, rt.clone());
         self.spawn_tail(&rt, &spec.name, &dir, 0);
         if let Some(effort) = &rt.effort {
             let params = json!({"sessionId": session, "configId": "thought_level", "value": effort});
@@ -472,7 +447,7 @@ impl Engine for AgyEngine {
         let worker = name.strip_prefix(NAME_PREFIX).ok_or_else(|| EngineError::Failed(format!("{name} is not an agy worker name")))?;
         let dir = self.cfg.workers_dir.join(worker);
         let rt = self.new_rt(id.to_string(), String::new(), None, &dir);
-        lock(&self.workers).insert(name.to_string(), rt.clone());
+        self.workers.insert(name, rt.clone());
         let skip = std::fs::read_to_string(dir.join(FOLLOWED)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         self.spawn_tail(&rt, name, &dir, skip);
         Ok(WorkerHandle { name: name.to_string() })
@@ -487,7 +462,7 @@ impl Engine for AgyEngine {
     }
 
     async fn events(&self, h: &WorkerHandle) -> EngineResult<mpsc::Receiver<EngineEvent>> {
-        lock(&self.rt(h)?.rx).take().ok_or_else(|| EngineError::Failed("events already taken".into()))
+        self.rt(h)?.feed.take_events()
     }
 
     async fn request_handoff(&self, h: &WorkerHandle, path: &Path) -> EngineResult<()> {
