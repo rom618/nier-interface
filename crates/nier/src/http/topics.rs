@@ -12,6 +12,7 @@ pub struct CreateTopic {
     pub name: String,
     pub kind: TopicKind,
     pub parent_topic: Option<i64>,
+    pub engine: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -31,9 +32,9 @@ pub async fn list(State(state): State<AppState>) -> ServiceResult<Json<Vec<Topic
     Ok(Json(topics::list(&state).await?))
 }
 
-#[utoipa::path(post, path = "/api/topics", request_body = CreateTopic, responses((status = 200, body = TopicView), (status = 409, description = "exists")))]
+#[utoipa::path(post, path = "/api/topics", request_body = CreateTopic, responses((status = 200, body = TopicView), (status = 400, description = "unknown engine"), (status = 409, description = "exists")))]
 pub async fn create(State(state): State<AppState>, Json(body): Json<CreateTopic>) -> ServiceResult<Json<TopicView>> {
-    Ok(Json(topics::create(&state, &body.name, body.kind, body.parent_topic).await?))
+    Ok(Json(topics::create_with_engine(&state, &body.name, body.kind, body.parent_topic, body.engine.as_deref()).await?))
 }
 
 #[utoipa::path(post, path = "/api/threads/{id}/pause", params(("id" = i64, Path)), responses((status = 200, body = ThreadRow), (status = 404), (status = 409, description = "tool running")))]

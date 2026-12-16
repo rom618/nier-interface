@@ -103,6 +103,11 @@ pub async fn engine(State(state): State<AppState>, Path(id): Path<i64>, Json(bod
     Ok(Json(topic_ops::set_engine(&state, id, &body.engine).await?))
 }
 
+#[utoipa::path(post, path = "/api/topics/{id}/engine", params(("id" = i64, Path)), request_body = EngineIn, responses((status = 200, body = topic_ops::DefaultEngineOut, description = "changes only the engine new threads of the topic start on; existing threads keep theirs"), (status = 400, description = "unknown engine"), (status = 404), (status = 409, description = "the Chat topic")))]
+pub async fn topic_engine(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<EngineIn>) -> ServiceResult<Json<topic_ops::DefaultEngineOut>> {
+    Ok(Json(topic_ops::set_default_engine(&state, id, &body.engine).await?))
+}
+
 #[utoipa::path(post, path = "/api/threads/{id}/model", params(("id" = i64, Path)), request_body = ModelIn, responses((status = 200, body = ModelOut, description = "an absent field stays, null returns to the default of the thread's engine; applies is now, after_turn or next_start"), (status = 400, description = "model or effort outside the lists of the thread's engine"), (status = 404), (status = 409, description = "the thread's engine takes no model or effort from Nier"), (status = 500, description = "the model list could not be read")))]
 pub async fn model(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<ModelIn>) -> ServiceResult<Json<ModelOut>> {
     Ok(Json(topic_ops::set_model_effort(&state, id, body.model, body.effort).await?))

@@ -177,6 +177,26 @@ pub struct EngineOut {
     pub auto: bool,
 }
 
+#[derive(Debug, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub struct DefaultEngineOut {
+    pub default_engine: String,
+}
+
+pub async fn set_default_engine(state: &AppState, topic_id: i64, engine: &str) -> ServiceResult<DefaultEngineOut> {
+    if !ENGINES.contains(&engine) {
+        return Err(ServiceError::BadRequest(format!("unknown engine {engine}")));
+    }
+    let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
+    if topic.kind == "chat" {
+        return Err(ServiceError::Conflict("the Chat topic keeps its engine".into()));
+    }
+    if topic.default_engine != engine {
+        q::set_topic_default_engine(&state.pool, topic_id, engine, now_ms()).await?;
+        state.bus.send(crate::services::stream::StreamMsg::Topics);
+    }
+    Ok(DefaultEngineOut { default_engine: engine.to_string() })
+}
+
 pub fn engine_label(name: &str) -> &'static str {
     match name {
         "claude-code" => "Claude Code",

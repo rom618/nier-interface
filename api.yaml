@@ -2574,6 +2574,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TopicView'
+        '400':
+          description: unknown engine
         '409':
           description: exists
   /api/topics/open:
@@ -2643,6 +2645,36 @@ paths:
                 $ref: '#/components/schemas/TopicView'
         '404': {}
         '409': {}
+  /api/topics/{id}/engine:
+    post:
+      tags:
+      - http::topic_ops
+      operationId: topic_engine
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngineIn'
+        required: true
+      responses:
+        '200':
+          description: changes only the engine new threads of the topic start on; existing threads keep theirs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DefaultEngineOut'
+        '400':
+          description: unknown engine
+        '404': {}
+        '409':
+          description: the Chat topic
   /api/topics/{id}/files:
     get:
       tags:
@@ -3377,11 +3409,14 @@ components:
       - blocking_items
       - needs_you
       - started
+      - default_engine
       - threads
       properties:
         blocking_items:
           type: integer
           format: int64
+        default_engine:
+          type: string
         doc_page:
           type:
           - string
@@ -3876,6 +3911,10 @@ components:
       properties:
         dry_run:
           type: boolean
+        engine:
+          type:
+          - string
+          - 'null'
         goal:
           type:
           - string
@@ -3915,6 +3954,10 @@ components:
       - name
       - kind
       properties:
+        engine:
+          type:
+          - string
+          - 'null'
         kind:
           $ref: '#/components/schemas/TopicKind'
         name:
@@ -3977,6 +4020,13 @@ components:
         skipped:
           type: integer
           minimum: 0
+    DefaultEngineOut:
+      type: object
+      required:
+      - default_engine
+      properties:
+        default_engine:
+          type: string
     Deletion:
       type: object
       required:

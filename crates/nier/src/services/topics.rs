@@ -239,10 +239,14 @@ pub async fn list(state: &AppState) -> ServiceResult<Vec<TopicView>> {
 }
 
 pub async fn create(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>) -> ServiceResult<TopicView> {
+    create_with_engine(state, name, kind, parent_topic, None).await
+}
+
+pub async fn create_with_engine(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>, engine: Option<&str>) -> ServiceResult<TopicView> {
     if kind == TopicKind::Chat {
         return Err(ServiceError::BadRequest("the Chat topic is made by the server at startup only".into()));
     }
-    create_any(state, name, kind, parent_topic).await
+    create_any(state, name, kind, parent_topic, engine).await
 }
 
 pub const CHAT_NAME: &str = "Chat";
@@ -261,12 +265,15 @@ pub async fn ensure_chat(state: &AppState) -> ServiceResult<()> {
     while q::get_topic_by_name(&state.pool, &name).await?.is_some() {
         name.push_str("-nier");
     }
-    create_any(state, &name, TopicKind::Chat, None).await?;
+    create_any(state, &name, TopicKind::Chat, None, None).await?;
     Ok(())
 }
 
-async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>) -> ServiceResult<TopicView> {
+async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic: Option<i64>, engine: Option<&str>) -> ServiceResult<TopicView> {
     let name = valid_name(name)?;
+    if let Some(e) = engine.filter(|e| !crate::services::topic_ops::ENGINES.contains(e)) {
+        return Err(ServiceError::BadRequest(format!("unknown engine {e}")));
+    }
     let now = now_ms();
     if let Some(parent_id) = parent_topic {
         let parent = q::get_topic(&state.pool, parent_id).await?.ok_or(ServiceError::NotFound)?;
@@ -277,7 +284,7 @@ async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic:
         if existing.iter().any(|t| t.title == name) {
             return Err(ServiceError::Conflict("thread exists".into()));
         }
-        q::insert_thread(&state.pool, parent.id, None, &name, 0, &parent.default_engine, now).await?;
+        q::insert_thread(&state.pool, parent.id, None, &name, 0, engine.unwrap_or(&parent.default_engine), now).await?;
         q::touch_topic(&state.pool, parent.id, now).await?;
         let parent = q::get_topic(&state.pool, parent.id).await?.ok_or(ServiceError::NotFound)?;
         state.bus.send(crate::services::stream::StreamMsg::Topics);
@@ -286,9 +293,9 @@ async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic:
     if q::get_topic_by_name(&state.pool, &name).await?.is_some() {
         return Err(ServiceError::Conflict("topic exists".into()));
     }
-    let topic = q::create_in(&state.pool, &name, kind.as_str(), &state.config.topics_dir, state.config.permission_judge.new_topic_mode(), "claude-code", now).await?;
+    let topic = q::create_in(&state.pool, &name, kind.as_str(), &state.config.topics_dir, state.config.permission_judge.new_topic_mode(), engine.unwrap_or("claude-code"), now).await?;
     crate::services::topic_files::ensure_layout(&crate::services::topic_files::Areas::of(&state.config, topic.id, &topic.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
-    q::insert_thread(&state.pool, topic.id, None, &name, 0, "claude-code", now).await?;
+    q::insert_thread(&state.pool, topic.id, None, &name, 0, &topic.default_engine, now).await?;
     crate::services::laposte::topics_changed(state);
     state.bus.send(crate::services::stream::StreamMsg::Topics);
     view(state, topic).await

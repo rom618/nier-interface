@@ -43,6 +43,7 @@ pub struct AgentTopic {
     pub last_activity: Option<i64>,
     pub goal: Option<String>,
     pub doc_page: Option<String>,
+    pub default_engine: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
     pub threads: Vec<AgentThread>,
@@ -161,6 +162,7 @@ fn agent_topic(v: TopicView, with_detail: bool) -> AgentTopic {
         last_activity: v.last_activity,
         goal: t.goal,
         doc_page: t.doc_page,
+        default_engine: t.default_engine,
         notes: if with_detail { t.notes.map(|n| clip_notes(&n)) } else { None },
         threads: v.threads.into_iter().map(|th| AgentThread { id: th.thread.id, title: th.thread.title, state: th.thread.state, archived: th.thread.archived, last_activity: th.last_activity }).collect(),
         last_line: if with_detail { v.last_line.map(|l| l.chars().take(300).collect()) } else { None },
@@ -255,8 +257,11 @@ impl TopicOut {
     }
 }
 
-pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_state: Option<&str>, goal: Option<&str>, dry_run: bool) -> ServiceResult<TopicOut> {
+pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_state: Option<&str>, goal: Option<&str>, engine: Option<&str>, dry_run: bool) -> ServiceResult<TopicOut> {
     let name = topics::valid_name(name)?;
+    if let Some(e) = engine.filter(|e| !crate::services::topic_ops::ENGINES.contains(e)) {
+        return Err(ServiceError::BadRequest(format!("unknown engine {e}")));
+    }
     let kind = match kind {
         "area" => TopicKind::Area,
         "task" => TopicKind::Task,
@@ -281,11 +286,12 @@ pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_stat
         let mut extras = Vec::new();
         extras.extend(initial_state.filter(|s| *s != "active").map(str::to_string));
         extras.extend(goal.map(|g| format!("goal: {g}")));
+        extras.extend(engine.map(|e| format!("engine: {e}")));
         let tail = if extras.is_empty() { String::new() } else { format!(" ({})", extras.join(", ")) };
         let plan = vec![format!("create {} topic {name}{tail}", if kind == TopicKind::Area { "area" } else { "task" })];
         return Ok(TopicOut { dry_run: true, changed: false, topic: None, plan, hint: Some("nothing changed yet; send dry_run false to apply".into()) });
     }
-    let view = topics::create(state, &name, kind, None).await?;
+    let view = topics::create_with_engine(state, &name, kind, None, engine).await?;
     if let Some(s) = initial_state.filter(|s| *s != "active") {
         tq::set_topic_state(&state.pool, view.topic.id, s, now_ms()).await?;
     }

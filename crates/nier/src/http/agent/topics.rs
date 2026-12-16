@@ -30,6 +30,7 @@ pub struct CreateIn {
     pub kind: String,
     pub state: Option<String>,
     pub goal: Option<String>,
+    pub engine: Option<String>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -79,7 +80,7 @@ pub async fn get(State(state): State<AppState>, Path(reference): Path<String>) -
 #[utoipa::path(post, path = "/api/agent/topics", tag = "agent", operation_id = "agent_topics_create", request_body = CreateIn, responses((status = 200, body = TopicOut), (status = 400), (status = 403)))]
 pub async fn create(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<CreateIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/topics", body.dry_run, async {
-        let out = agent::topic_create(&state, &body.name, &body.kind, body.state.as_deref(), body.goal.as_deref(), body.dry_run).await?;
+        let out = agent::topic_create(&state, &body.name, &body.kind, body.state.as_deref(), body.goal.as_deref(), body.engine.as_deref(), body.dry_run).await?;
         let summary = match &out.topic {
             Some(t) if out.changed => format!("created topic {} ({})", t.name, t.id),
             Some(t) => format!("topic {} exists", t.name),
