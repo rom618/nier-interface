@@ -71,9 +71,9 @@ async fn similar_of(state: &AppState, r: &ItemRow) -> ServiceResult<Option<Simil
         return Ok(None);
     }
     match (r.kind.as_str(), r.target_topic_id, r.name.as_deref()) {
-        ("route", None, Some(name)) => routing::similar_for(state, name, &format!("{} {}", r.text, r.body.as_deref().unwrap_or(""))).await,
+        ("route", None, Some(name)) => crate::services::topic_match::similar_for(state, name, &format!("{} {}", r.text, r.body.as_deref().unwrap_or(""))).await,
         ("proposal", _, _) => match proposed_topic(r) {
-            Some((name, goal)) => routing::similar_for(state, &name, &format!("{} {goal}", r.text)).await,
+            Some((name, goal)) => crate::services::topic_match::similar_for(state, &name, &format!("{} {goal}", r.text)).await,
             None => Ok(None),
         },
         _ => Ok(None),

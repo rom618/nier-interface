@@ -26,6 +26,7 @@ pub mod topic_export;
 pub mod topic_import;
 pub mod topic_messages;
 pub mod topic_ops;
+pub mod topic_match;
 pub mod topics;
 pub mod dev;
 pub mod item_change;

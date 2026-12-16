@@ -391,46 +391,7 @@ mod tests {
 pub const STALE_DONE_DAYS: i64 = 60;
 pub const WEEK_MS: i64 = 7 * 24 * 3600 * 1000;
 
-pub fn normalized_name(name: &str) -> String {
-    let mut n = name.to_lowercase().replace('_', "-");
-    loop {
-        let before = n.clone();
-        for suffix in ["-old", "-new", "-copy", "-wip", "-tmp", "-backup"] {
-            if let Some(s) = n.strip_suffix(suffix) {
-                n = s.to_string();
-            }
-        }
-        let digits = n.trim_end_matches(|c: char| c.is_ascii_digit());
-        if digits.len() < n.len() {
-            let t = digits.trim_end_matches(['-', 'v']);
-            n = t.to_string();
-        }
-        if n == before {
-            return n.trim_matches('-').to_string();
-        }
-    }
-}
-
-pub fn edit_distance(a: &str, b: &str) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.iter().enumerate() {
-        let mut cur = vec![i + 1];
-        for (j, cb) in b.iter().enumerate() {
-            cur.push((prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1));
-        }
-        prev = cur;
-    }
-    prev[b.len()]
-}
-
-pub fn names_close(a: &str, b: &str) -> bool {
-    let (na, nb) = (normalized_name(a), normalized_name(b));
-    if na.len() < 4 || nb.len() < 4 {
-        return false;
-    }
-    na == nb || (na.len() >= 7 && nb.len() >= 7 && edit_distance(&na, &nb) <= 1)
-}
+pub use crate::services::topic_match::{edit_distance, names_close, normalized_name};
 
 pub fn near_duplicates(topics: &[(i64, String, i64)]) -> Vec<(i64, i64, String)> {
     let mut out = Vec::new();

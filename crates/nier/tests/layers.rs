@@ -65,6 +65,7 @@ const RANKS: &[(&str, u8)] = &[
     ("topic_files", 3),
     ("topic_import", 6),
     ("topic_messages", 6),
+    ("topic_match", 4),
     ("topic_ops", 4),
     ("topics", 4),
     ("transcripts", 4),
