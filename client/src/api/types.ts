@@ -1,84 +1,23 @@
+import type * as G from "./schema.gen";
+
 export type Ms = number;
+type With<T, N> = Omit<T, keyof N> & N;
 
-export interface HealthOut {
-  ok: boolean;
-  workers: number;
-  db: boolean;
-  disk_full: boolean;
-  disk_free: number;
-  delivering: number;
-  build: string;
-  api: number;
-}
+export type HealthOut = G.HealthOut;
+export type UpdatePhase = G.Phase;
+export type UpdateState = G.UpdateState;
+export interface UpdateStatus { enabled: boolean; current: string; latest?: string | null; available: boolean; state?: UpdateState | null; }
 
-export type UpdatePhase = "running" | "done" | "failed" | "rolled_back";
-
-export interface UpdateState {
-  state: UpdatePhase;
-  build: string;
-  step: string;
-  error?: string | null;
-  at: number;
-}
-
-export interface UpdateStatus {
-  enabled: boolean;
-  current: string;
-  latest?: string | null;
-  available: boolean;
-  state?: UpdateState | null;
-}
-
-export type TopicKind = "area" | "task" | "general" | "chat";
+export type TopicKind = G.TopicKind;
 export type TopicState = "active" | "paused" | "done" | "archived";
 export type ThreadState = "idle" | "working" | "needs-you" | "your-turn" | "paused" | "done";
-
 export type ThreadBase = "active" | "paused" | "done";
+export type PermMode = "default" | "accept edits" | "plan" | "auto";
+export type WorkerState = "starting" | "warm" | "working" | "stopping" | "cold" | "dead";
 
-export interface ThreadRow {
-  id: number;
-  topic_id: number;
-  parent_thread_id?: number | null;
-  title: string;
-  state: string;
-  depth: number;
-  created: Ms;
-  archived?: boolean;
-  last_activity?: Ms | null;
-  engine: string;
-  model?: string | null;
-  effort?: string | null;
-  model_effective?: string | null;
-  effort_effective?: string | null;
-}
-
-export interface MovedTo {
-  topic_id: number;
-  thread_id: number;
-}
-
-export interface TopicView {
-  id: number;
-  name: string;
-  kind: string;
-  state: string;
-  folder: string;
-  perm_mode: string;
-  moved_to?: MovedTo | null;
-  created: Ms;
-  last_line?: string | null;
-  goal?: string | null;
-  doc_page?: string | null;
-  notes?: string | null;
-  open_items?: number;
-  blocking_items?: number;
-  needs_you?: boolean;
-  started?: boolean;
-  last_activity?: Ms | null;
-  updated: Ms;
-  default_engine?: string;
-  threads: ThreadRow[];
-}
+export type ThreadRow = With<G.ThreadRow, { archived?: boolean }> & Partial<Pick<G.ThreadView, "last_activity" | "model_effective" | "effort_effective">>;
+export type MovedTo = G.MovedTo;
+export type TopicView = With<G.TopicView, { private?: boolean; default_engine?: string; threads: ThreadRow[]; open_items?: number; blocking_items?: number; needs_you?: boolean; started?: boolean }>;
 
 export interface Thread {
   id: number;
@@ -119,53 +58,11 @@ export interface Topic {
   pending?: boolean;
 }
 
-export interface RawEvent {
-  id: number;
-  thread_id: number;
-  seq: number;
-  ts: Ms;
-  kind: string;
-  role: string;
-  body: unknown;
-}
-
-export type WorkerState = "starting" | "warm" | "working" | "stopping" | "cold" | "dead";
-
-export interface WorkerMeta {
-  model_id: string;
-  model_name: string;
-  effort: string;
-  ctx_used: number;
-  ctx_size: number;
-  ctx_pct: number;
-  cache_warm: boolean;
-  cache_expires_at: Ms | null;
-  cache_until?: Ms | null;
-  warm_until?: Ms | null;
-  source: "status" | "estimate";
-}
-
-export interface ModelOut {
-  model: string | null;
-  effort: string | null;
-  applies: "now" | "after_turn" | "next_start";
-}
-
-export interface WorkerSnapshot {
-  state: WorkerState;
-  turn: boolean;
-  meta?: WorkerMeta | null;
-  hold?: boolean;
-}
-
-export type PermMode = "default" | "accept edits" | "plan" | "auto";
-
-export interface NewTopicIn {
-  name: string;
-  kind: TopicKind;
-  parent_topic?: number;
-  engine?: string;
-}
+export type RawEvent = G.EventView;
+export type WorkerMeta = With<G.WorkerMeta, { source: "status" | "estimate" }>;
+export type ModelOut = With<G.ModelOut, { applies: "now" | "after_turn" | "next_start" }>;
+export type WorkerSnapshot = With<G.WorkerSnapshot, { state: WorkerState; meta?: WorkerMeta | null; hold?: boolean }>;
+export type NewTopicIn = G.CreateTopic;
 
 export type EventKind =
   | "user_text"
@@ -925,3 +822,4 @@ export interface ReaderRefresh {
   ok: boolean;
   outcome: string;
 }
+
