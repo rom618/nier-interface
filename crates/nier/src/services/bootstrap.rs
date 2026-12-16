@@ -112,6 +112,8 @@ pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
 
 pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an item (todo-for-you, check-this, question and the other verbs): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created, since it is yours now (item-done cannot close imported TODO lines, La Poste messages, items of another topic or a question the user created); use item-done with the reason for a question or check of yours that became obsolete: it is withdrawn, and nothing changes if the user already answered. todo-for-you and check-this are only for what the user does himself, never for your own next steps (to test, to finish, to propose): those go in your task list when you have one, or with verb todo-for-me when they must outlive this session; the user sees them with the topic's tasks, not in his Later list. Anything the person must answer, do or check becomes an item (question / todo-for-you / check-this), never only a sentence in your reply.";
 
+pub const QUESTIONS_RULE: &str = "Before asking the user anything, look first: the conversation, the files the user gave, the docs, and what you can verify yourself (logs, API, state); never ask what a screen shows or what the user already said. Right before sending a question, re-check its premise (the item still valid, the problem still there, the option still offered); if it went stale, close it or fix the question. Do not ask what is cheap to undo: when a recommended option is reversible and costs little, take it and say so in one line; ask only for what is irreversible, costly, a matter of taste or a fact only the user holds. \"Doesn't matter\", \"you choose\" or \"idk\" is not a pick: say in your reply which option you take and why, never record it as the user's choice, and offer \"You pick\" as an option on taste questions. A dismissed question means wrong question or not now: never send it again as it was; read the user's next message for the new direction and ask again only if still blocked, rephrased with what you learned.";
+
 pub const TASKS_RULE: &str = "Task list: every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words, even when you start on it right away; set it in_progress when you start it and completed only once it is done and verified; keep its description saying where it stands (branch, what it waits for, what is left) and its metadata.progress, a number from 0 to 5, up to date as it advances (TaskUpdate). Never drop or delete a request silently: one the user cancels is completed with a description that says so. The user sees this list in Nier.";
 
 pub fn tool_notes(tool_search: bool) -> String {
@@ -122,7 +124,7 @@ pub fn tool_notes(tool_search: bool) -> String {
      the user's numbered windows or slots (1 to 20) are the slot bar at the top of Nier, one topic per slot, opened with Alt and the digit key: to put a topic in slot N, add data.slot N to propose-topic, propose-move, propose-merge or propose-split (the slot takes the topic the card creates or moves to), then tell the user to press Alt+N after accepting; mcp__nier__topic_list shows which topic sits in which slot; \
      to hand something to another topic (\"tell the <name> topic\", \"send it to slot N\"), find it with topic_list and add a later item there with the nier skill (items.add with owner agent; owner person only for what the user must do himself): its session sees it when it next runs, asleep or not; \
      mcp__nier__history_search (search this topic's earlier conversation; it returns whole messages to quote), mcp__nier__history_event (read one message in full), mcp__nier__topic_items (the open items of this topic) and mcp__nier__search_all (search every topic's conversations, sessions and topic names at once, for \"where did we talk about X\"; never grep the session files by hand).";
-    if tool_search { format!("{notes} {ITEMS_RULE} They are deferred: load them with ToolSearch before first use.") } else { format!("{notes} {ITEMS_RULE}") }
+    if tool_search { format!("{notes} {ITEMS_RULE} {QUESTIONS_RULE} They are deferred: load them with ToolSearch before first use.") } else { format!("{notes} {ITEMS_RULE} {QUESTIONS_RULE}") }
 }
 
 fn topic_section(t: &TopicBlock) -> String {
@@ -307,6 +309,14 @@ mod tests {
         for t in [tool_notes(true), tool_notes(false)] {
             assert!(t.contains("never restate open items in your replies, at most one line \"N open items\"") && t.contains("close an item of this topic with item-done") && t.contains("another thread or an earlier session created") && t.contains("cannot close imported TODO lines"), "{t}");
             assert!(t.contains("propose-split takes data.parts") && t.contains("threads?: [ids") && t.contains("range?: {thread_id, from_event, to_event?}"), "{t}");
+        }
+    }
+
+    #[test]
+    fn question_rules_ride_with_the_item_rules_for_every_engine() {
+        for t in [tool_notes(true), tool_notes(false)] {
+            assert!(t.contains("Before asking the user anything, look first") && t.contains("re-check its premise") && t.contains("Do not ask what is cheap to undo"), "{t}");
+            assert!(t.contains("is not a pick") && t.contains("A dismissed question means wrong question or not now"), "{t}");
         }
     }
 
