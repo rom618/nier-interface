@@ -1,6 +1,7 @@
 use crate::AppState;
 use crate::util::text::clip_chars;
 use crate::db::items::{self as iq, NewItem};
+pub use crate::db::items::Owner;
 use crate::db::topics::{self as tq, TopicRow};
 use crate::db::now_ms;
 use crate::error::{ServiceError, ServiceResult};

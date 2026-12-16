@@ -1,8 +1,7 @@
 use super::{AgentJson, WriteKey, actor, done, write};
 use crate::AppState;
 use crate::error::AgentError;
-use crate::db::items::Owner;
-use crate::services::agent::{self, AgentItem, ItemOut};
+use crate::services::agent::{self, AgentItem, ItemOut, Owner};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
