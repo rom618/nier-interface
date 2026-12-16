@@ -37,6 +37,7 @@ pub mod laposte;
 pub mod migrate;
 pub mod model;
 pub mod pending;
+pub mod plan_dialog;
 pub mod pending_overtake;
 pub mod perm_rules;
 pub mod ports;

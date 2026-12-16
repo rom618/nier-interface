@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 export { expect };
 
-const BASE = "http://127.0.0.1:7349";
+const BASE = `http://127.0.0.1:${process.env.NIER_TEST_PORT ?? "7349"}`;
 
 export const testDir = () => process.env.NIER_TEST_DIR ?? join(homedir(), ".cache/nier-test");
 

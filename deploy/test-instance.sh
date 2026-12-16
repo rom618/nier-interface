@@ -5,7 +5,7 @@ BIN="${NIER_BIN:-$(cd "$(dirname "$0")/.." && pwd)/target/release/nier}"
 mkdir -p "$T/data" "$T/topics" "$T/scratch" "$T/state" "$T/tmux" "$T/warm" "$T/docs" "$T/legacy-none"
 chmod 700 "$T/tmux"
 ENV=(
-  NIER_HTTP=127.0.0.1:7349
+  NIER_HTTP=127.0.0.1:${NIER_TEST_PORT:-7349}
   NIER_DB="$T/data/nier.db"
   NIER_SOCKET="$T/state/nier.sock"
   NIER_TOPICS="$T/topics"
@@ -40,10 +40,10 @@ case "${1:-start}" in
   start)
     args=()
     for e in "${ENV[@]}"; do args+=(--setenv="$e"); done
-    systemd-run --user --unit nier-test -p KillMode=process "${args[@]}" "$BIN" serve
+    systemd-run --user --unit "${NIER_TEST_UNIT:-nier-test}" -p KillMode=process "${args[@]}" "$BIN" serve
     ;;
   stop)
-    systemctl --user stop nier-test || true
+    systemctl --user stop "${NIER_TEST_UNIT:-nier-test}" || true
     TMUX_TMPDIR="$T/tmux" tmux -L nier kill-server 2>/dev/null || true
     ;;
 esac

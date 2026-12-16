@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const HEALTH = "http://127.0.0.1:7349/api/health";
+const HEALTH = `http://127.0.0.1:${process.env.NIER_TEST_PORT ?? "7349"}/api/health`;
 
 async function healthy(): Promise<boolean> {
   try {
