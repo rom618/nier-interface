@@ -92,3 +92,33 @@ export function needsCheck(stamp: string, current: string): boolean {
   const c = versionNumber(current);
   return c !== "" && s !== c;
 }
+
+export type KeyTable = { claude_version: string; contexts: Record<string, Record<string, { action: string }>> };
+
+export function keyTableDiff(committed: KeyTable, fresh: KeyTable): string[] {
+  const out: string[] = [];
+  const contexts = [...new Set([...Object.keys(committed.contexts), ...Object.keys(fresh.contexts)])].sort();
+  for (const context of contexts) {
+    const before = committed.contexts[context] ?? {};
+    const after = fresh.contexts[context] ?? {};
+    for (const key of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()) {
+      const was = before[key]?.action ?? "(absent)";
+      const now = after[key]?.action ?? "(absent)";
+      if (was !== now) out.push(`${context} ${JSON.stringify(key)}: ${was} -> ${now}`);
+    }
+  }
+  return out;
+}
+
+export function shouldCheck(stamp: string, current: string, checked: string | null): boolean {
+  if (!needsCheck(stamp, current)) return false;
+  return checked === null || versionNumber(checked) !== versionNumber(current);
+}
+
+export function itemText(version: string, changedFormNames: string[], keyChanges: string[]): string {
+  const parts = [`Claude Code ${versionNumber(version)} changed what the recorded forms hold.`];
+  if (changedFormNames.length) parts.push(`Forms: ${changedFormNames.join(", ")}.`);
+  if (keyChanges.length) parts.push(`${keyChanges.length} dialog key(s) differ.`);
+  parts.push("Re-record with npm run forms:record and npm run forms:keys in client/, read the diff, then update Nier or the fixtures.");
+  return parts.join(" ");
+}
