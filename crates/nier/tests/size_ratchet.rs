@@ -12,7 +12,6 @@ const FILES_OVER: &[(&str, usize)] = &[
     ("services/reader.rs", 727),
     ("services/topic_change.rs", 838),
     ("services/transcripts.rs", 985),
-    ("services/workers.rs", 1555),
 ];
 
 const FNS_OVER: &[(&str, usize)] = &[
@@ -26,9 +25,9 @@ const FNS_OVER: &[(&str, usize)] = &[
     ("services/topic_change.rs:undo", 138),
     ("services/topic_export.rs:export_from", 122),
     ("services/topic_import.rs:import_rows", 213),
-    ("services/workers.rs:handle_event", 129),
-    ("services/workers.rs:observe", 120),
-    ("services/workers.rs:sweep_once", 84),
+    ("services/workers/observer.rs:handle_event", 129),
+    ("services/workers/observer.rs:observe", 120),
+    ("services/workers/sweeper.rs:sweep_once", 84),
 ];
 
 fn measure() -> (BTreeMap<String, usize>, BTreeMap<String, usize>) {

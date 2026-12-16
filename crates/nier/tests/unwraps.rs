@@ -34,7 +34,14 @@ const ALLOWED: &[(&str, usize)] = &[
     ("services/usage.rs", 1),
     ("services/warming.rs", 7),
     ("services/web.rs", 1),
-    ("services/workers.rs", 57),
+    ("services/workers/control.rs", 14),
+    ("services/workers/lifecycle.rs", 7),
+    ("services/workers/messages.rs", 4),
+    ("services/workers/meta.rs", 4),
+    ("services/workers/observer.rs", 7),
+    ("services/workers/registry.rs", 11),
+    ("services/workers/swap.rs", 5),
+    ("services/workers/sweeper.rs", 5),
 ];
 
 fn exempt(rel: &str) -> bool {

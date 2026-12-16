@@ -7,6 +7,7 @@ pub mod auth;
 pub mod auto_items;
 pub mod extra_listener;
 pub mod me;
+pub mod message;
 pub mod mirror;
 pub mod models;
 pub mod mirror_watch;

@@ -99,6 +99,10 @@ A machine that does not build Nier itself keeps this layout under `NIER_UPDATE_D
   - `crates/nier/src/internal/`: unix-socket routes for workers (button, permission, history).
   - `crates/nier/src/services/`: every rule and write (topics, conversation, workers, bootstrap,
     pending, buttons, bugs, auth, retention, todo_import, migrate).
+  - `crates/nier/src/services/workers/`: the worker runtime (re-exported as `services::workers`):
+    `registry` (Running, Status, Registry), `lifecycle` (ensure, start, rebuild at boot), `observer`
+    (engine event pump), `messages` (send paths), `control` (interrupt, background, compact,
+    restart), `swap`, `sweeper`, `meta`. `services/message.rs` holds message validation and parts.
   - `crates/nier/src/cli/`: handlers of `nier mcp`, `hook`, `open`, `topics`, `migrate`.
   - `crates/nier/src/engine/`: the `Engine` trait, the Claude Code adapter (tmux, transcript
     tail), the pi adapter, parse-only Codex transcripts (`engine/codex`) and a scripted fake
