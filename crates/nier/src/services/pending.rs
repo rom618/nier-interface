@@ -41,11 +41,7 @@ pub struct PendingView {
     pub needs_you: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema, PartialEq)]
-pub struct Choice {
-    pub id: String,
-    pub label: String,
-}
+pub use crate::services::model::item::Choice;
 
 pub fn normalize_choices(data: Option<&Value>) -> Vec<Choice> {
     let Some(list) = data.and_then(|d| d.get("choices")).and_then(Value::as_array) else { return Vec::new() };
