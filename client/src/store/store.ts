@@ -7,7 +7,6 @@ import {
   type WorkerState,
   type ConversationEvent,
   type HistoryEntry,
-  type ChangeOut,
   type Held,
   type Item,
   type ReaderCommit,
@@ -18,24 +17,25 @@ import {
   type StatsView,
   type TaskLine,
   type SubAgent,
-  type Topic,
   type UsageView,
   type WorkerMeta,
   type DiskView,
 } from "../api/types";
-import { type ThreadAccounts, type ThreadRoutes } from "../logic/accounts";
 import { type Picks, syncPicks } from "../logic/outbox";
 import { type FormState } from "../logic/promptForm";
 import { type Slots, emptySlots, normalizePinned } from "../logic/slots";
 import { deriveStates } from "../logic/threads";
 import { type SideTab, parseSideViews } from "../logic/sideView";
 import { type Jump } from "../logic/searchAll";
+import { TopicsSlice, topicsInitial } from "./slices/topics";
 import { LaposteSlice, laposteInitial } from "./slices/laposte";
 import { TriageSlice, triageInitial } from "./slices/triage";
 
 export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename" | "closed";
 export type ThemeChoice = "light" | "auto" | "dark";
 export type { PickTarget } from "./slices/laposte";
+export type { MoveSheet } from "./slices/topics";
+export type { SplitSheet } from "./slices/topics";
 export type { SideTab } from "../logic/sideView";
 
 export interface ToastAction {
@@ -78,28 +78,15 @@ export const initialReader: ReaderState = {
 };
 
 
-export interface SplitSheet {
-  topic: number;
-  range: { thread_id: number; from_event: number; label: string } | null;
-}
 
-export interface MoveSheet {
-  thread: number;
-  topicId: number;
-  topicName: string;
-  out: ChangeOut;
-}
 
-export interface State extends TriageSlice, LaposteSlice {
+export interface State extends TriageSlice, LaposteSlice, TopicsSlice {
   loaded: boolean;
   live: boolean;
   loadError: string | null;
-  topics: Topic[];
   items: Item[];
   slots: Slots;
   usage: UsageView;
-  threadAccounts: ThreadAccounts;
-  threadRoutes: ThreadRoutes;
   stats: StatsView | null;
   events: Record<number, ConversationEvent[]>;
   fetched: Record<number, boolean>;
@@ -149,8 +136,6 @@ export interface State extends TriageSlice, LaposteSlice {
   viewScriptId: number | null;
   toast: { text: string; key: number; action?: ToastAction } | null;
   previews: Record<number, string>;
-  move: MoveSheet | null;
-  split: SplitSheet | null;
   sortTab: "proposals" | "applied";
   obOpen: Record<number, boolean>;
   moreOpen: Record<string, boolean>;
@@ -162,22 +147,19 @@ export interface State extends TriageSlice, LaposteSlice {
   serverApi: number | null;
   disk: DiskView | null;
   updateBanner: boolean;
-  retryName: { kind: "topic" | "thread"; name: string } | null;
 }
 
 function buildInitial(): State {
   return {
+    ...topicsInitial(),
     ...laposteInitial(),
     ...triageInitial(),
     loaded: false,
     live: true,
     loadError: null,
-    topics: [],
     items: [],
     slots: emptySlots(),
     usage: { model: "none" },
-    threadAccounts: {},
-    threadRoutes: {},
     stats: null,
     events: {},
     fetched: {},
@@ -227,8 +209,6 @@ function buildInitial(): State {
     viewScriptId: null,
     toast: null,
     previews: {},
-    move: null,
-    split: null,
     sortTab: "proposals",
     obOpen: {},
     moreOpen: {},
@@ -240,7 +220,6 @@ function buildInitial(): State {
     serverApi: null,
     disk: null,
     updateBanner: false,
-    retryName: null,
   };
 }
 
