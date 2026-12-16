@@ -1,8 +1,7 @@
 use super::{AgentJson, WriteKey, actor, done, write, yes};
 use crate::AppState;
-use crate::db::sort::RunRow;
 use crate::error::AgentError;
-use crate::services::sort::{self, AcceptOut, Edits, ProposalView};
+use crate::services::sort::{self, AcceptOut, Edits, ProposalView, RunRow};
 use crate::services::topic_change::{self, AppliedView, UndoOut};
 use axum::Json;
 use axum::extract::{Path, Query, State};
