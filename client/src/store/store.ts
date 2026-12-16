@@ -13,10 +13,11 @@ import {
   type WorkerMeta,
 } from "../api/types";
 import { syncPicks } from "../logic/outbox";
-import { type Slots, emptySlots, normalizePinned } from "../logic/slots";
+import { emptySlots, normalizePinned } from "../logic/slots";
 import { deriveStates } from "../logic/threads";
 import { type SideTab, parseSideViews } from "../logic/sideView";
 import { type Jump } from "../logic/searchAll";
+import { SlotsSlice, slotsInitial } from "./slices/slots";
 import { ItemsSlice, itemsInitial } from "./slices/items";
 import { StreamSlice, streamInitial } from "./slices/stream";
 import { PicksSlice, picksInitial } from "./slices/picks";
@@ -75,12 +76,10 @@ export const initialReader: ReaderState = {
 
 
 
-export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice, StreamSlice, ItemsSlice {
-  slots: Slots;
+export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice, StreamSlice, ItemsSlice, SlotsSlice {
   stats: StatsView | null;
   events: Record<number, ConversationEvent[]>;
   fetched: Record<number, boolean>;
-  pinned: boolean[];
   meta: Record<number, WorkerMeta>;
   metaApplies: Record<number, string>;
   commands: Record<number, CommandView[]>;
@@ -113,6 +112,7 @@ export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSli
 
 function buildInitial(): State {
   return {
+    ...slotsInitial(),
     ...itemsInitial(),
     ...streamInitial(),
     ...picksInitial(),
@@ -121,11 +121,9 @@ function buildInitial(): State {
     ...topicsInitial(),
     ...laposteInitial(),
     ...triageInitial(),
-    slots: emptySlots(),
     stats: null,
     events: {},
     fetched: {},
-    pinned: normalizePinned([]),
     meta: {},
     metaApplies: {},
     commands: {},

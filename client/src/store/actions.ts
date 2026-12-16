@@ -7,3 +7,4 @@ export * from "./slices/send";
 export * from "./slices/picks";
 export * from "./slices/stream";
 export * from "./slices/items";
+export * from "./slices/slots";

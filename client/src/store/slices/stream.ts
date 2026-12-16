@@ -25,10 +25,8 @@ import { checkUpdate } from "../update";
 import { getState, loadLocal, set } from "../store";
 import {
   applyEvent,
-  applySlots,
   fail,
   loadCommands,
-  loadSlots,
   loadThread,
   markLive,
   openThread,
@@ -36,6 +34,7 @@ import {
   setLastLine,
   toast,
 } from "./nav";
+import { applySlots, loadSlots } from "./slots";
 import { applyItem } from "./items";
 
 export interface StreamSlice {
