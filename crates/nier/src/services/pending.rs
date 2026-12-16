@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::util::text::clip_chars;
 use crate::db::pending::{self as q, PendingRow};
 use crate::db::now_ms;
 use crate::error::{ServiceError, ServiceResult};
@@ -431,18 +432,13 @@ pub fn always_rule_strings(payload: &Value) -> Vec<String> {
         .collect()
 }
 
-fn clip_label(s: &str) -> String {
-    let cut: String = s.chars().take(70).collect();
-    if s.chars().count() > 70 { format!("{cut}...") } else { cut }
-}
-
 pub fn always_label(payload: &Value) -> String {
     let rules = always_rule_strings(payload);
     if let Some(domain) = rules.iter().find_map(|r| r.strip_prefix("WebFetch(domain:").and_then(|d| d.strip_suffix(')'))) {
         return format!("Allow always for the domain {domain}");
     }
     if !rules.is_empty() {
-        return clip_label(&format!("Allow always: {}", rules.join(", ")));
+        return clip_chars(&format!("Allow always: {}", rules.join(", ")), 70);
     }
     let suggested = payload.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default();
     let dirs: Vec<&str> = suggested
@@ -452,9 +448,9 @@ pub fn always_label(payload: &Value) -> String {
         .filter_map(Value::as_str)
         .collect();
     match suggested.iter().find(|s| s.get("type").and_then(Value::as_str) == Some("setMode")).and_then(|s| s.get("mode").and_then(Value::as_str)) {
-        Some("acceptEdits") if !dirs.is_empty() => clip_label(&format!("Allow always: edits in {} for this session", dirs.join(", "))),
+        Some("acceptEdits") if !dirs.is_empty() => clip_chars(&format!("Allow always: edits in {} for this session", dirs.join(", ")), 70),
         Some("acceptEdits") => "Allow always: edits for this session".into(),
-        Some(mode) => clip_label(&format!("Allow always: mode {mode} for this session")),
+        Some(mode) => clip_chars(&format!("Allow always: mode {mode} for this session"), 70),
         None => "Allow always: no rule to remember, same as Allow".into(),
     }
 }

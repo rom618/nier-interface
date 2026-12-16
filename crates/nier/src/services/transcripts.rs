@@ -123,24 +123,8 @@ fn default_true() -> bool {
     true
 }
 
-pub fn clip_chars(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let cut: String = s.chars().take(max).collect();
-    format!("{cut}...")
-}
-
-pub fn clip_bytes(s: &str, max: usize) -> String {
-    if s.len() <= max {
-        return s.to_string();
-    }
-    let mut end = max;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n[cut]", &s[..end])
-}
+pub use crate::util::text::clip_bytes_cut as clip_bytes;
+pub use crate::util::text::clip_chars;
 
 fn expand_home(path: &str, home: &Path) -> PathBuf {
     match path {

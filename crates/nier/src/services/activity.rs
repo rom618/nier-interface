@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::util::text::clip_chars;
 use crate::db::events as events_q;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::stream::StreamMsg;
@@ -103,11 +104,6 @@ pub struct ActivityView {
     pub queued: i64,
 }
 
-fn clip(s: &str, max: usize) -> String {
-    let cut: String = s.chars().take(max).collect();
-    if s.chars().count() > max { format!("{cut}...") } else { cut }
-}
-
 fn first_str<'a>(input: &'a Value, keys: &[&str]) -> &'a str {
     keys.iter().find_map(|k| input.get(*k).and_then(Value::as_str)).unwrap_or("")
 }
@@ -122,12 +118,12 @@ pub fn tool_arg(name: &str, input: &Value) -> String {
         "Agent" | "Task" => first_str(input, &["description", "prompt"]),
         _ => first_str(input, &["command", "file_path", "pattern", "query", "url", "description", "prompt", "text"]),
     };
-    clip(arg.lines().next().unwrap_or(""), 120)
+    clip_chars(arg.lines().next().unwrap_or(""), 120)
 }
 
 pub fn verb_for(name: &str, input: &Value) -> String {
     let arg = tool_arg(name, input);
-    let short = clip(&arg, 60);
+    let short = clip_chars(&arg, 60);
     let with = |verb: &str| if short.is_empty() { verb.to_string() } else { format!("{verb} {short}") };
     match name {
         "Bash" => with("Running"),
@@ -148,14 +144,14 @@ pub fn result_summary(content: &str) -> String {
     let lines = content.lines().filter(|l| !l.is_empty()).count();
     match lines {
         0 => "no output".into(),
-        1 => clip(content.trim(), 40),
+        1 => clip_chars(content.trim(), 40),
         n => format!("{n} lines"),
     }
 }
 
 pub fn out_tail(content: &str) -> Vec<String> {
     let lines: Vec<&str> = content.lines().collect();
-    lines[lines.len().saturating_sub(OUT_TAIL_LINES)..].iter().map(|l| clip(l, 200)).collect()
+    lines[lines.len().saturating_sub(OUT_TAIL_LINES)..].iter().map(|l| clip_chars(l, 200)).collect()
 }
 
 impl TurnState {

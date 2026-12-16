@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::util::text::clip_chars;
 use crate::db::sort::{self as q, ProposalRow, RunRow};
 use crate::db::topics::{self as topics_q, TopicRow};
 use crate::db::now_ms;
@@ -32,15 +33,10 @@ pub struct Edits {
     pub target: Option<String>,
 }
 
-pub fn clip(s: &str, max: usize) -> String {
-    let cut: String = s.chars().take(max).collect();
-    if s.chars().count() > max { format!("{cut}...") } else { cut }
-}
-
 fn read_clip(path: &Path, max: usize) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let t = text.trim();
-    (!t.is_empty()).then(|| clip(t, max))
+    (!t.is_empty()).then(|| clip_chars(t, max))
 }
 
 fn front_value(content: &str, key: &str) -> Option<String> {
@@ -59,7 +55,7 @@ fn expand_home(path: &str) -> PathBuf {
 }
 
 pub async fn first_user_messages(state: &AppState, topic: &TopicRow) -> ServiceResult<Vec<String>> {
-    Ok(q::first_user_of_topic(&state.pool, topic.id, SESSIONS_PER_FOLDER as i64).await?.iter().map(|m| clip(m, FIRST_MESSAGE_MAX)).collect())
+    Ok(q::first_user_of_topic(&state.pool, topic.id, SESSIONS_PER_FOLDER as i64).await?.iter().map(|m| clip_chars(m, FIRST_MESSAGE_MAX)).collect())
 }
 
 pub fn pages_naming(repos: &[PathBuf], topic: &TopicRow, folders: &[PathBuf]) -> Vec<Value> {
@@ -105,10 +101,10 @@ pub async fn folder_input(state: &AppState, topic: &TopicRow) -> ServiceResult<V
         "state": topic.state,
         "goal": topic.goal,
         "doc_page": topic.doc_page,
-        "readme": topic.notes.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(|n| clip(n, README_MAX)).or_else(|| read_clip(&folder.join("README.md"), README_MAX)),
+        "readme": topic.notes.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(|n| clip_chars(n, README_MAX)).or_else(|| read_clip(&folder.join("README.md"), README_MAX)),
         "handoff": read_clip(&folder.join("HANDOFF.md"), HANDOFF_MAX),
         "handoff_files": handoff_names,
-        "last_handoff": last_handoff.map(|h| clip(&h.text, HANDOFF_MAX)),
+        "last_handoff": last_handoff.map(|h| clip_chars(&h.text, HANDOFF_MAX)),
         "first_user_messages": first_user_messages(state, topic).await?,
         "topic_pages": pages_naming(&state.config.docs_repos, topic, &folders),
     }))

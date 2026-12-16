@@ -1,3 +1,4 @@
+use crate::util::text::clip_chars_within;
 use std::path::{Path, PathBuf};
 
 pub const SORT_PREFIX: &str = "sort-";
@@ -171,21 +172,13 @@ pub fn parse_readme(text: &str) -> Readme {
             }
             let joined = parts.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
             if !joined.is_empty() {
-                goal = Some(clip(&joined, GOAL_MAX));
+                goal = Some(clip_chars_within(&joined, GOAL_MAX));
             }
             break;
         }
     }
     let doc_page = lines.iter().find(|l| l.to_ascii_lowercase().contains("topic page")).and_then(|l| doc_page_of(l));
     Readme { goal, doc_page }
-}
-
-fn clip(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let cut: String = s.chars().take(max - 3).collect();
-    format!("{cut}...")
 }
 
 fn doc_page_of(line: &str) -> Option<String> {

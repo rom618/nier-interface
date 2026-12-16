@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn the_header_names_the_sender_and_how_to_answer() {
-        let topic = topics_q::TopicRow { id: 7, name: "home".into(), kind: "task".into(), state: "active".into(), folder: String::new(), perm_mode: "auto".into(), created: 0, updated: 0, goal: None, notes: None, doc_page: None, private: false };
+        let topic = topics_q::TopicRow { id: 7, name: "home".into(), kind: "task".into(), state: "active".into(), folder: String::new(), perm_mode: "auto".into(), created: 0, updated: 0, goal: None, notes: None, doc_page: None, private: false, default_engine: "claude-code".into() };
         let h = header(&topic, Some(3), &thread(9, 1, false, "active"));
         assert!(h.starts_with(HEADER_PREFIX));
         assert!(h.contains("\"home\" (slot 3), thread \"t9\"") && h.contains("topic 7 and thread 9") && h.contains("colleague working for the same user"), "{h}");

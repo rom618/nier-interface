@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::util::text::clip_chars;
 use crate::db::items::{self as iq, NewItem};
 use crate::db::topics::{self as tq, TopicRow};
 use crate::db::now_ms;
@@ -163,16 +164,11 @@ fn agent_topic(v: TopicView, with_detail: bool) -> AgentTopic {
         goal: t.goal,
         doc_page: t.doc_page,
         default_engine: t.default_engine,
-        notes: if with_detail { t.notes.map(|n| clip_notes(&n)) } else { None },
+        notes: if with_detail { t.notes.map(|n| clip_chars(&n, NOTES_CLIP_CHARS)) } else { None },
         threads: v.threads.into_iter().map(|th| AgentThread { id: th.thread.id, title: th.thread.title, state: th.thread.state, archived: th.thread.archived, last_activity: th.last_activity }).collect(),
         last_line: if with_detail { v.last_line.map(|l| l.chars().take(300).collect()) } else { None },
         moved_to: v.moved_to,
     }
-}
-
-fn clip_notes(n: &str) -> String {
-    let cut: String = n.chars().take(NOTES_CLIP_CHARS).collect();
-    if n.chars().count() > NOTES_CLIP_CHARS { format!("{cut}...") } else { cut }
 }
 
 pub async fn topic_list(state: &AppState, q: Option<&str>, state_filter: Option<&str>, needs_you: Option<bool>, limit: Option<usize>) -> ServiceResult<Vec<AgentTopic>> {

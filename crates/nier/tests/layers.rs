@@ -76,6 +76,7 @@ const RANKS: &[(&str, u8)] = &[
     ("update", 7),
     ("upkeep", 7),
     ("usage", 6),
+    ("util", 0),
     ("warming", 5),
     ("web", 8),
     ("workers", 5),

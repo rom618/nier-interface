@@ -4,7 +4,8 @@ use crate::db::sort::{self as q, ProposalRow, RunRow};
 use crate::db::topics as topics_q;
 use crate::db::transcripts::{self as tq, TranscriptRow};
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::sort::{clip, resolve_target};
+use crate::services::sort::resolve_target;
+use crate::util::text::clip_chars;
 use crate::services::topic_change::ChangeOut;
 use crate::services::topics::{self, TopicKind};
 use crate::services::{transcript_change, workers};
@@ -249,7 +250,7 @@ pub async fn apply_group(state: &AppState, p: &ProposalRow, action: &str, target
             Ok(change)
         }
         "cull" => {
-            let reason = clip(target.unwrap_or(&p.reason).trim(), REASON_MAX);
+            let reason = clip_chars(target.unwrap_or(&p.reason).trim(), REASON_MAX);
             let reason = if reason.is_empty() { "culled by sort".to_string() } else { reason };
             let out = transcript_change::cull_many(state, &ids, &reason, actor, Some(p.id), dry_run).await?;
             Ok(change_of(out, None))

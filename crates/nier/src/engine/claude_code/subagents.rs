@@ -1,4 +1,5 @@
 use super::transcript::{Parser, parse_timestamp_ms, project_dir};
+use crate::util::text::clip_chars;
 use crate::engine::EngineEventKind;
 use serde::Serialize;
 use serde_json::Value;
@@ -54,25 +55,20 @@ fn agent_files(dir: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-fn clip(s: &str, max: usize) -> String {
-    let cut: String = s.chars().take(max).collect();
-    if s.chars().count() > max { format!("{cut}...") } else { cut }
-}
-
 fn tool_arg(input: &Value) -> String {
     for key in ["command", "file_path", "pattern", "description", "prompt", "url", "path"] {
         if let Some(s) = input.get(key).and_then(Value::as_str) {
-            return clip(s, 200);
+            return clip_chars(s, 200);
         }
     }
-    clip(&input.to_string(), 200)
+    clip_chars(&input.to_string(), 200)
 }
 
 fn summary_of(content: &str) -> String {
     let lines = content.lines().filter(|l| !l.is_empty()).count();
     match lines {
         0 => "no output".into(),
-        1 => clip(content.trim(), 40),
+        1 => clip_chars(content.trim(), 40),
         n => format!("{n} lines"),
     }
 }
@@ -113,13 +109,13 @@ fn describe_active(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, i64)> 
                 last_ts = ts;
             }
             match e.kind {
-                EngineEventKind::UserText { text } if info.prompt.is_empty() => info.prompt = clip(&text, 2000),
+                EngineEventKind::UserText { text } if info.prompt.is_empty() => info.prompt = clip_chars(&text, 2000),
                 EngineEventKind::AssistantText { text, .. } => {
-                    info.now = clip(text.lines().next().unwrap_or(""), 120);
+                    info.now = clip_chars(text.lines().next().unwrap_or(""), 120);
                     last_active = last_ts;
                 }
                 EngineEventKind::ToolCall { name, input, .. } => {
-                    info.now = format!("{name} {}", clip(&tool_arg(&input), 80));
+                    info.now = format!("{name} {}", clip_chars(&tool_arg(&input), 80));
                     last_active = last_ts;
                 }
                 EngineEventKind::Usage { model, input, cache_write, cache_read, output, .. } => {
@@ -242,7 +238,7 @@ pub fn transcript_in(dir: &Path, agent_id: &str) -> Option<Vec<Step>> {
                 EngineEventKind::ToolResult { tool_use_id, content, .. } => {
                     if let Some(i) = by_tool.get(&tool_use_id) {
                         steps[*i].res = Some(summary_of(&content));
-                        steps[*i].out = Some(clip(&content, 20_000));
+                        steps[*i].out = Some(clip_chars(&content, 20_000));
                     }
                 }
                 _ => {}

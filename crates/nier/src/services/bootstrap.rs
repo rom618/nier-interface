@@ -1,3 +1,4 @@
+use crate::util::text::clip_bytes_cut;
 use crate::engine::{APP_LABEL, INTERNAL_MARKER};
 use std::path::{Path, PathBuf};
 
@@ -78,17 +79,6 @@ pub fn is_stale(handoff_modified_ms: i64, last_visible_event_ts: Option<i64>) ->
     last_visible_event_ts.is_some_and(|ts| handoff_modified_ms < ts)
 }
 
-fn clip(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_string();
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n[cut]", &text[..end])
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TopicBlock {
     pub name: String,
@@ -157,7 +147,7 @@ fn topic_section(t: &TopicBlock) -> String {
     }
     if let Some(notes) = t.notes.as_deref().filter(|n| !n.trim().is_empty()) {
         out.push_str("Notes:\n");
-        out.push_str(&clip(notes.trim(), MAX_NOTES_BYTES));
+        out.push_str(&clip_bytes_cut(notes.trim(), MAX_NOTES_BYTES));
         out.push('\n');
     }
     out.push('\n');
@@ -176,7 +166,7 @@ pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool
     match handoff {
         HandoffState::Present { text } => {
             out.push_str("## Where the conversation stands\n");
-            out.push_str(&clip(text, MAX_HANDOFF_BYTES));
+            out.push_str(&clip_bytes_cut(text, MAX_HANDOFF_BYTES));
             out.push_str("\n\n");
         }
         HandoffState::Missing => out.push_str("## Where the conversation stands\nnothing recorded\n\n"),
@@ -184,7 +174,7 @@ pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool
     if !tail.is_empty() {
         out.push_str("## Quoted record: the last messages of this conversation, oldest first\n");
         for item in tail {
-            out.push_str(&format!("[{}] {}\n", item.role, clip(&item.text, MAX_EVENT_BYTES)));
+            out.push_str(&format!("[{}] {}\n", item.role, clip_bytes_cut(&item.text, MAX_EVENT_BYTES)));
         }
         out.push('\n');
     }

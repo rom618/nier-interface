@@ -1,3 +1,4 @@
+use crate::util::text::clip_bytes_cut;
 use crate::AppState;
 use crate::db::events as events_q;
 use crate::db::workers::{self as q, InsertOutcome};
@@ -203,17 +204,6 @@ fn new_token() -> String {
 
 fn broadcast_state(state: &AppState, thread_id: i64, s: &str) {
     state.bus.send(StreamMsg::Worker { thread_id, state: s.to_string() });
-}
-
-fn clip(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_string();
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n[cut]", &text[..end])
 }
 
 pub fn count(state: &AppState) -> usize {
@@ -560,10 +550,10 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         EngineEventKind::ToolResult { tool_use_id, content, is_error } => {
             let (wants_bg, wants_stop) = (s.expect_bg.remove(tool_use_id), s.expect_stop.remove(tool_use_id));
             if !is_error && wants_bg && crate::services::activity::background_id(content).is_none() {
-                drift = Some(("background-start", format!("a background command or monitor result has no background id: {}", clip(content, 300))));
+                drift = Some(("background-start", format!("a background command or monitor result has no background id: {}", clip_bytes_cut(content, 300))));
             }
             if !is_error && wants_stop && crate::services::activity::stopped_id(content).is_none() {
-                drift = Some(("background-stop", format!("a stop result names no stopped shell or task: {}", clip(content, 300))));
+                drift = Some(("background-stop", format!("a stop result names no stopped shell or task: {}", clip_bytes_cut(content, 300))));
             }
             if s.open_tools.remove(tool_use_id) && s.open_tools.is_empty() {
                 s.tools_idle_since = now;
@@ -594,7 +584,7 @@ fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
         }
         EngineEventKind::HarnessText { text } => {
             if crate::services::activity::notification_drift(text) {
-                drift = Some(("task-notification", format!("a task notification has no task id or status: {}", clip(text, 300))));
+                drift = Some(("task-notification", format!("a task notification has no task id or status: {}", clip_bytes_cut(text, 300))));
             }
             if let Some(done) = crate::services::activity::notification_done(text)
                 && let Some(shell) = s.bg_shells.iter_mut().find(|b| b.id == done && b.ended.is_none())
@@ -672,7 +662,7 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
             thread_id,
             kind: "tool_result",
             role: "tool",
-            body: json!({"tool_use_id": tool_use_id, "content": clip(content, MAX_TOOL_RESULT_BYTES), "is_error": is_error}),
+            body: json!({"tool_use_id": tool_use_id, "content": clip_bytes_cut(content, MAX_TOOL_RESULT_BYTES), "is_error": is_error}),
             internal: observed.internal,
             source_uuid: uuid,
             ts: event.ts,
@@ -681,7 +671,7 @@ async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
             thread_id,
             kind: "shell_output",
             role: "tool",
-            body: json!({"stdout": clip(stdout, MAX_TOOL_RESULT_BYTES), "stderr": clip(stderr, MAX_TOOL_RESULT_BYTES), "cwd": cwd}),
+            body: json!({"stdout": clip_bytes_cut(stdout, MAX_TOOL_RESULT_BYTES), "stderr": clip_bytes_cut(stderr, MAX_TOOL_RESULT_BYTES), "cwd": cwd}),
             internal: observed.internal,
             source_uuid: uuid,
             ts: event.ts,

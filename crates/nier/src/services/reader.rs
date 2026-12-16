@@ -1,4 +1,5 @@
 use crate::config::{Config, ReaderKind};
+use crate::util::text::clip_chars_trimmed;
 use crate::error::{ServiceError, ServiceResult};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -215,15 +216,7 @@ fn first_paragraph(text: &str) -> Option<String> {
         }
         para.push_str(t);
     }
-    (!para.is_empty()).then(|| clip(&para, SUMMARY_MAX))
-}
-
-fn clip(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let cut: String = text.chars().take(max).collect();
-    format!("{}...", cut.trim_end())
+    (!para.is_empty()).then(|| clip_chars_trimmed(&para, SUMMARY_MAX))
 }
 
 fn read_head(path: &Path) -> String {
@@ -298,7 +291,7 @@ fn nier_index(root: &Path) -> Vec<IndexSection> {
         let head = read_head(&root.join(&rel));
         let (front, _) = parse_front(&head);
         let front = front.unwrap_or_default();
-        skills.push(IndexEntry { path: rel, title: front.name.unwrap_or(name), summary: front.summary.map(|s| clip(&s, SUMMARY_MAX)), status: None, audience: None, tools: Vec::new(), children: Vec::new() });
+        skills.push(IndexEntry { path: rel, title: front.name.unwrap_or(name), summary: front.summary.map(|s| clip_chars_trimmed(&s, SUMMARY_MAX)), status: None, audience: None, tools: Vec::new(), children: Vec::new() });
     }
     vec![
         IndexSection { id: "rules".into(), title: "Agent rules".into(), entries: rules },
@@ -317,7 +310,7 @@ fn tool_rows(readme: &str) -> std::collections::HashMap<String, String> {
         let Some(name) = first.trim().strip_prefix('`').and_then(|s| s.split('`').next()) else { continue };
         let desc = second.trim().trim_end_matches('|').trim();
         if !desc.is_empty() {
-            rows.insert(name.trim_end_matches('/').to_string(), clip(desc, SUMMARY_MAX));
+            rows.insert(name.trim_end_matches('/').to_string(), clip_chars_trimmed(desc, SUMMARY_MAX));
         }
     }
     rows
@@ -445,7 +438,7 @@ fn tool_labels(tools: Option<&yaml_serde::Value>) -> Vec<String> {
 fn described_page(root: &Path, rel: String, kind: &str, fallback: &str) -> ChildPage {
     let head = read_head(&root.join(&rel));
     let front = parse_front(&head).0.unwrap_or_default();
-    ChildPage { title: format!("{kind}: {}", front.name.unwrap_or_else(|| fallback.to_string())), summary: front.summary.map(|s| clip(&one_line(&s), SUMMARY_MAX)), path: rel }
+    ChildPage { title: format!("{kind}: {}", front.name.unwrap_or_else(|| fallback.to_string())), summary: front.summary.map(|s| clip_chars_trimmed(&one_line(&s), SUMMARY_MAX)), path: rel }
 }
 
 fn brique_pages(root: &Path, id: &str) -> Vec<ChildPage> {
@@ -512,7 +505,7 @@ fn briques_of(root: &Path) -> Vec<Brique> {
 fn briques_index(root: &Path) -> Vec<IndexSection> {
     let mut groups: Vec<(String, Vec<IndexEntry>)> = Vec::new();
     for b in briques_of(root) {
-        let entry = IndexEntry { path: format!("{}/{BRIQUE_FILE}", b.id), title: b.label, summary: b.description.map(|d| clip(&one_line(&d), SUMMARY_MAX)), status: None, audience: b.audience, tools: b.tools, children: b.pages };
+        let entry = IndexEntry { path: format!("{}/{BRIQUE_FILE}", b.id), title: b.label, summary: b.description.map(|d| clip_chars_trimmed(&one_line(&d), SUMMARY_MAX)), status: None, audience: b.audience, tools: b.tools, children: b.pages };
         if let Some(i) = groups.iter().position(|(c, _)| *c == b.category) {
             groups[i].1.push(entry);
         } else {
@@ -728,7 +721,7 @@ pub async fn refresh(cfg: &Config, repo: &str) -> ServiceResult<RefreshOut> {
     Ok(match tokio::time::timeout(PULL_TIMEOUT, cmd.output()).await {
         Ok(Ok(o)) => {
             let text = if o.status.success() { String::from_utf8_lossy(&o.stdout) } else { String::from_utf8_lossy(&o.stderr) };
-            RefreshOut { ok: o.status.success(), outcome: clip(text.trim(), 400) }
+            RefreshOut { ok: o.status.success(), outcome: clip_chars_trimmed(text.trim(), 400) }
         }
         Ok(Err(e)) => RefreshOut { ok: false, outcome: format!("git did not run: {e}") },
         Err(_) => RefreshOut { ok: false, outcome: format!("git pull timed out after {} s", PULL_TIMEOUT.as_secs()) },

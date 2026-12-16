@@ -9,10 +9,10 @@ const FILES_OVER: &[(&str, usize)] = &[
     ("services/items.rs", 674),
     ("services/laposte/mod.rs", 1115),
     ("services/migrate.rs", 664),
-    ("services/reader.rs", 737),
+    ("services/reader.rs", 730),
     ("services/topic_change.rs", 838),
-    ("services/transcripts.rs", 1003),
-    ("services/workers.rs", 1565),
+    ("services/transcripts.rs", 987),
+    ("services/workers.rs", 1555),
 ];
 
 const FNS_OVER: &[(&str, usize)] = &[
