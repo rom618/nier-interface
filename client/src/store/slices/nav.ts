@@ -373,7 +373,7 @@ export function localEvent<K extends ConversationEvent["kind"]>(
   applyEvent({ id: rt.localId--, thread_id: thread, seq, ts: Date.now(), kind, role, body } as ConversationEvent);
 }
 
-export function patchDelivery(thread: number, eventId: number, state: Delivery, error?: string | null) {
+export function patchDelivery(thread: number, eventId: number, state: Delivery | "read", error?: string | null) {
   set((s) => {
     const list = s.events[thread];
     if (!list) return {};

@@ -11,6 +11,40 @@ test.describe("conversation", () => {
     await expect(page.locator(".msg.agent").last()).toContainText("Echo: which volume is unmatched?");
   });
 
+  test("UC-send-10: a message shows Sent, then Read by the agent, then Answered", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    await post(page, "/dev/hold-read", { on: true });
+    await post(page, "/dev/hold-reply", { on: true });
+    await sendMessage(page, "ticks please");
+    const msg = page.locator(".msg.user", { hasText: "ticks please" });
+    await expect(msg.locator(".tick.sent")).toHaveAttribute("aria-label", "Sent");
+    await post(page, "/dev/hold-read", { on: false });
+    await sendMessage(page, "read me");
+    const second = page.locator(".msg.user", { hasText: "read me" });
+    await expect(second.locator(".tick.read")).toHaveAttribute("aria-label", "Read by the agent");
+    await post(page, "/dev/hold-reply", { on: false });
+    await sendMessage(page, "answer me");
+    const third = page.locator(".msg.user", { hasText: "answer me" });
+    await expect(third.locator(".tick.answered")).toHaveAttribute("aria-label", "Answered");
+    await expect(second.locator(".tick.answered")).toBeVisible();
+    await expect(msg.locator(".tick.answered")).toHaveCount(0);
+  });
+
+  test("UC-send-10: a message the agent never read is red with Resend and Edit", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    await post(page, "/dev/hold-reply", { on: true });
+    await sendMessage(page, "lost one");
+    await expect(page.locator(".msg.user", { hasText: "lost one" }).locator(".tick")).toBeVisible();
+    await post(page, "/dev/not-delivered", { thread_id: 9 });
+    const stamp = page.locator(".msg.user .stamp.failed").last();
+    await expect(stamp).toContainText("not delivered: the agent never read it");
+    await expect(stamp.getByRole("button", { name: "Resend" })).toBeVisible();
+    await expect(stamp.getByRole("button", { name: "Edit" })).toBeVisible();
+    await expect(page.locator(".msg.user", { hasText: "lost one" }).locator(".tick")).toHaveCount(0);
+  });
+
   test("UC-nier-2: reload keeps the conversation and the scroll position at the end", async ({ page }) => {
     await start(page);
     await openTopic(page, "camera");

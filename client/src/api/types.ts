@@ -67,7 +67,7 @@ export type NewTopicIn = G.CreateTopic;
 export type EventKind = "user_text" | "assistant_text" | "tool_call" | "tool_result" | "shell_output" | "chip" | "system" | "flow" | "results" | "marker";
 export type Delivery = "sending" | "queued" | "delivered" | "failed";
 
-export interface UserTextBody { text: string; shell?: boolean; queued?: boolean; sent_text?: string; delivery?: Delivery; error?: string; }
+export interface UserTextBody { text: string; shell?: boolean; queued?: boolean; sent_text?: string; delivery?: Delivery; error?: string; read?: boolean; }
 export interface AssistantTextBody { text: string; }
 export interface ToolCallBody { call_id: string; name: string; arg: string; agent?: boolean; }
 export interface ToolResultBody { call_id: string; res: string; out: string; ok: boolean; }
@@ -201,7 +201,7 @@ export type StreamMessage =
   | { type: "slots"; data: SlotsView }
   | { type: "topics"; data: Record<string, never> }
   | { type: "held"; data: { thread_id: number; items: Held[] } }
-  | { type: "delivery"; data: { thread_id: number; event_id: number; state: Delivery; error?: string | null } };
+  | { type: "delivery"; data: { thread_id: number; event_id: number; state: Delivery | "read"; error?: string | null } };
 
 export type TaskLine = G.TaskLine;
 export type UsageRow = G.UsageRow;

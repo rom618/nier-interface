@@ -118,7 +118,7 @@ const undoers = new Map<number, () => void>();
 let db: Db = seed();
 const diskState = { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" };
 const ENGINE_NAMES = ["claude-code", "pi", "codex", "agy"];
-const hooks = { delay: 0, failDelivery: false, holdDelivery: false, hold: false };
+const hooks = { delay: 0, failDelivery: false, holdDelivery: false, holdRead: false, holdReply: false, hold: false };
 const laposte = { state: "off", detail: null as string | null, sent: [] as { topic: number; to: string; type: string; body: string }[], replies: [] as { mid: string; text: string }[], refused: [] as { mid: string; reason: string }[] };
 const update = { enabled: false, current: "fake", latest: null as string | null, available: false, state: null as null | { state: string; build: string; step: string; error?: string; at: number } };
 const me = { read_only: false, mirror: false, as_of: null as number | null, host_label: null as string | null };
@@ -625,6 +625,21 @@ function setDelivery(t: number, ev: RawEvent, state: string, error?: string) {
   emit("delivery", { type: "delivery", thread_id: t, event_id: ev.id, state, error: error ?? null });
 }
 
+function setRead(t: number, ev: RawEvent) {
+  const b = ev.body as Record<string, unknown>;
+  b.read_at = Date.now();
+  b.read_by = "echo";
+  emit("delivery", { type: "delivery", thread_id: t, event_id: ev.id, state: "read", error: null });
+}
+
+function delivered(t: number, ev: RawEvent) {
+  setDelivery(t, ev, "delivered");
+  const unread = hooks.holdRead;
+  later(250, () => {
+    if (!unread) setRead(t, ev);
+  });
+}
+
 function setWorker(id: number, state: WorkerState) {
   const w = (db.workers[id] ??= { state: "warm", turn: false });
   if (w.state === "working" && state !== "working") w.turn = true;
@@ -953,6 +968,7 @@ function reply(threadId: number, text: string) {
   const f = findThread(threadId);
   if (!f) return;
   if (threadId === WORKING_THREAD && db.turn.running) return;
+  if (hooks.holdReply) return;
   if (text.startsWith("!")) {
     later(150, () => addEvent(threadId, "shell_output", shellOutput(text.slice(1).trim(), `/home/dev/.local/share/nier/topics/${f.topic.id}`), "tool"));
     return;
@@ -1044,6 +1060,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       hooks.delay = 0;
       hooks.failDelivery = false;
       hooks.holdDelivery = false;
+      hooks.holdRead = false;
+      hooks.holdReply = false;
       hooks.hold = false;
       Object.assign(diskState, { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" });
       Object.assign(laposte, { state: "off", detail: null, sent: [], replies: [], refused: [] });
@@ -1146,6 +1164,20 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/dev/fail-delivery") {
       hooks.failDelivery = b.on !== false;
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/hold-reply") {
+      hooks.holdReply = b.on !== false;
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/hold-read") {
+      hooks.holdRead = b.on !== false;
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/not-delivered") {
+      const list = db.events[Number(b.thread_id)] ?? [];
+      const last = [...list].reverse().find((e) => e.kind === "user_text");
+      if (last) setDelivery(Number(b.thread_id), last, "failed", "not delivered: the agent never read it");
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/hold-delivery") {
@@ -1393,7 +1425,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, 200, { event_id: ev.id });
     }
     if (hooks.holdDelivery) return json(res, 200, { event_id: ev.id });
-    later(100, () => setDelivery(id, ev, "delivered"));
+    later(100, () => delivered(id, ev));
     deliver(f.topic.id, outboxOf(f.topic.id).filter((i) => !i.blocking));
     if (!queued) reply(id, text);
     return json(res, 200, { event_id: ev.id });
@@ -1423,7 +1455,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     setDelivery(id, ev, "queued");
     later(100, () => {
       if (hooks.failDelivery) return setDelivery(id, ev, "failed", "the worker did not start");
-      setDelivery(id, ev, "delivered");
+      delivered(id, ev);
       reply(id, bd.text);
     });
     return json(res, 200, { queued: true });

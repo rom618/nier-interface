@@ -1,5 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import { type Block, type ToolLine } from "../logic/events";
+import { TICK_LABEL } from "../logic/delivery";
 import { editFailed, resumeFullContext, retrySend } from "../store/actions";
 import { useCaps } from "../store/selectors";
 import { canResume, lastSwapKey, resumeLabel, swapLine } from "../logic/engines";
@@ -130,6 +131,18 @@ function FlowBlock({ block }: { block: Extract<Block, { type: "flow" }> }) {
   );
 }
 
+function Ticks({ tick }: { tick: "sent" | "read" | "answered" }) {
+  const double = tick !== "sent";
+  return (
+    <span className={`tick ${tick}`} role="img" aria-label={TICK_LABEL[tick]} title={TICK_LABEL[tick]}>
+      <svg viewBox="0 0 22 12" width="22" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M2 6.5l3.2 3.2L11 2.5" />
+        {double && <path d="M8.5 8.4l1.3 1.3L16 2.5" />}
+      </svg>
+    </span>
+  );
+}
+
 function LateStamp({ label }: { label: "sending" | "queued" }) {
   const [late, setLate] = useState(false);
   useEffect(() => {
@@ -220,9 +233,9 @@ export const Blocks = memo(function Blocks({
                 {b.output && <ShellOut output={b.output} />}
                 {b.delivery === "failed" ? (
                   <div className="stamp failed" role="alert">
-                    <span>not sent: {b.error || "unknown error"}</span>
+                    <span>{b.error?.startsWith("not delivered") ? b.error : `not sent: ${b.error || "unknown error"}`}</span>
                     <button className="retry" onClick={() => threadId !== undefined && retrySend(threadId, b.id)}>
-                      Retry
+                      {b.error?.startsWith("not delivered") ? "Resend" : "Retry"}
                     </button>
                     <button className="editsend" onClick={() => threadId !== undefined && editFailed(threadId, b.id)}>
                       Edit
@@ -232,6 +245,11 @@ export const Blocks = memo(function Blocks({
                   <div className="stamp">queued, sent when the agent finishes</div>
                 ) : (
                   b.delivery === "sending" ? <LateStamp label="sending" /> : b.delivery === "queued" ? <LateStamp label="queued" /> : null
+                )}
+                {(b.tick === "sent" || b.tick === "read" || b.tick === "answered") && !waiting?.has(b.key) && (
+                  <div className="stamp ticks">
+                    <Ticks tick={b.tick} />
+                  </div>
                 )}
               </div>
             );
