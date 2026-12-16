@@ -22,7 +22,7 @@ const RANKS: &[(&str, u8)] = &[
     ("db", 1),
     ("delivery", 5),
     ("dev", 6),
-    ("disk", 3),
+    ("disk", 4),
     ("engine", 1),
     ("error", 0),
     ("health", 3),
@@ -77,15 +77,12 @@ const RANKS: &[(&str, u8)] = &[
 ];
 
 const ALLOWED_BACK_EDGES: &[(&str, usize)] = &[
-    ("disk->conversation", 1),
     ("error->db", 1),
     ("items->laposte", 1),
     ("items->pending", 1),
     ("items->proposals", 1),
     ("items->routing", 1),
     ("pending->items", 1),
-    ("topic_ops->topic_change", 1),
-    ("topics->topic_change", 1),
 ];
 
 const DB_IMPORTS_SERVICES: &[(&str, usize)] = &[];

@@ -1,6 +1,6 @@
 use crate::AppState;
 use crate::error::ServiceResult;
-use crate::services::topic_change::ChangeOut;
+use crate::services::topic_change::{self, ChangeOut};
 use crate::services::split::{SplitOut, SplitPart};
 use crate::services::topic_ops::{self, EngineOut, EngineView, ModelOut};
 use axum::Json;
@@ -44,7 +44,7 @@ pub struct MoveThreadIn {
 
 #[utoipa::path(post, path = "/api/threads/{id}/move", params(("id" = i64, Path)), request_body = MoveThreadIn, responses((status = 200, body = ChangeOut, description = "dry_run defaults to true; apply with dry_run false, undo through POST /api/sort/applied/{id}/undo"), (status = 404), (status = 409, description = "the thread works or waits for an answer, is the only thread of its topic (move the topic instead, merge), or is already there")))]
 pub async fn move_thread(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<MoveThreadIn>) -> ServiceResult<Json<ChangeOut>> {
-    Ok(Json(topic_ops::move_thread(&state, id, body.topic_id, "rom", body.dry_run).await?))
+    Ok(Json(topic_change::thread_ops::move_thread(&state, id, body.topic_id, "rom", body.dry_run).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -56,7 +56,7 @@ pub struct RenameThreadIn {
 
 #[utoipa::path(post, path = "/api/threads/{id}/rename", params(("id" = i64, Path)), request_body = RenameThreadIn, responses((status = 200, body = ChangeOut, description = "dry_run defaults to true; apply with dry_run false, undo through POST /api/sort/applied/{id}/undo"), (status = 400, description = "title empty, over 100 characters, or with a slash or newline"), (status = 404), (status = 409, description = "another thread of the topic has that title")))]
 pub async fn rename_thread(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<RenameThreadIn>) -> ServiceResult<Json<ChangeOut>> {
-    Ok(Json(topic_ops::rename_thread(&state, id, &body.title, "rom", body.dry_run).await?))
+    Ok(Json(topic_change::thread_ops::rename_thread(&state, id, &body.title, "rom", body.dry_run).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -67,12 +67,12 @@ pub struct ArchiveThreadIn {
 
 #[utoipa::path(post, path = "/api/threads/{id}/archive", params(("id" = i64, Path)), request_body = ArchiveThreadIn, responses((status = 200, body = ChangeOut, description = "dry_run defaults to true; the thread leaves the thread list for its archived threads; undo through POST /api/sort/applied/{id}/undo"), (status = 404), (status = 409, description = "the thread has a running session")))]
 pub async fn archive_thread(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<ArchiveThreadIn>) -> ServiceResult<Json<ChangeOut>> {
-    Ok(Json(topic_ops::archive_thread(&state, id, true, "rom", body.dry_run).await?))
+    Ok(Json(topic_change::thread_ops::archive_thread(&state, id, true, "rom", body.dry_run).await?))
 }
 
 #[utoipa::path(post, path = "/api/threads/{id}/unarchive", params(("id" = i64, Path)), request_body = ArchiveThreadIn, responses((status = 200, body = ChangeOut, description = "dry_run defaults to true; the thread goes back to the thread list"), (status = 404)))]
 pub async fn unarchive_thread(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<ArchiveThreadIn>) -> ServiceResult<Json<ChangeOut>> {
-    Ok(Json(topic_ops::archive_thread(&state, id, false, "rom", body.dry_run).await?))
+    Ok(Json(topic_change::thread_ops::archive_thread(&state, id, false, "rom", body.dry_run).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
