@@ -5,7 +5,7 @@ import { useStore } from "../store/store";
 import { AgentColumn, AgentView, useAgentsOpen } from "./AgentColumn";
 import { ChatEdges } from "./ChatEdges";
 import { ChatHead } from "./ChatHead";
-import { Composer } from "./Composer";
+import { Composer } from "./composer/Composer";
 import { FindBar } from "./FindBar";
 import { MarginLater } from "./LaterList";
 import { Messages } from "./Messages";
