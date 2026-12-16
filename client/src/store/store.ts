@@ -1,19 +1,8 @@
 import { useSyncExternalStore } from "react";
-import {
-  type CommandView,
-  type ConversationEvent,
-  type HistoryEntry,
-  type ReaderCommit,
-  type ReaderHit,
-  type ReaderIndex,
-  type ReaderPage,
-  type ReaderRepo,
-  type WorkerMeta,
-} from "../api/types";
 import { syncPicks } from "../logic/outbox";
 import { emptySlots, normalizePinned } from "../logic/slots";
 import { deriveStates } from "../logic/threads";
-import { type Jump } from "../logic/searchAll";
+import { NavSlice, navInitial } from "./slices/nav";
 import { SettingsSlice, settingsInitial } from "./slices/settings";
 import { StatsSlice, statsInitial } from "./slices/stats";
 import { SideSlice, sideInitial } from "./slices/side";
@@ -27,84 +16,18 @@ import { TopicsSlice, topicsInitial } from "./slices/topics";
 import { LaposteSlice, laposteInitial } from "./slices/laposte";
 import { TriageSlice, triageInitial } from "./slices/triage";
 
-export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename" | "closed";
+export type { Modal, ToastAction, ReaderState } from "./slices/nav";
+export { initialReader } from "./slices/nav";
 export type { ThemeChoice } from "./slices/settings";
 export type { PickTarget } from "./slices/laposte";
 export type { MoveSheet, SplitSheet } from "./slices/topics";
 export type { SideTab } from "../logic/sideView";
 
-export interface ToastAction {
-  label: string;
-  run: () => void;
-}
-
-export interface ReaderState {
-  repos: ReaderRepo[] | null;
-  repo: string;
-  path: string | null;
-  page: ReaderPage | null;
-  pageError: string | null;
-  loadingPage: boolean;
-  indexes: Record<string, ReaderIndex>;
-  indexError: string | null;
-  logs: Record<string, ReaderCommit[]>;
-  q: string;
-  hits: ReaderHit[] | null;
-  pane: "list" | "page";
-  refreshing: boolean;
-  refreshNote: string | null;
-}
-
-export const initialReader: ReaderState = {
-  repos: null,
-  repo: "",
-  path: null,
-  page: null,
-  pageError: null,
-  loadingPage: false,
-  indexes: {},
-  indexError: null,
-  logs: {},
-  q: "",
-  hits: null,
-  pane: "list",
-  refreshing: false,
-  refreshNote: null,
-};
-
-
-
-
-export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice, StreamSlice, ItemsSlice, SlotsSlice, SideSlice, StatsSlice, SettingsSlice {
-  events: Record<number, ConversationEvent[]>;
-  fetched: Record<number, boolean>;
-  meta: Record<number, WorkerMeta>;
-  metaApplies: Record<number, string>;
-  commands: Record<number, CommandView[]>;
-  current: number | null;
-  lastThread: Record<number, number>;
-  view: "chat" | "stats" | "sort" | "reader" | "settings";
-  reader: ReaderState;
-  modal: Modal;
-  lightbox: { topic: number; paths: string[]; index: number } | null;
-  rewindPick: number | null;
-  switcherNeeds: boolean;
-  jump: Jump | null;
-  assignSlot: number | null;
-  rail: boolean;
-  agPhone: boolean;
-  history: Record<number, HistoryEntry[]>;
-  agSel: string | null;
-  detail: boolean;
-  shell: boolean;
-  find: boolean;
-  alt: boolean;
-  railCur: number | null;
-  toast: { text: string; key: number; action?: ToastAction } | null;
-}
+export type State = NavSlice & TriageSlice & LaposteSlice & TopicsSlice & PromptSlice & SendSlice & PicksSlice & StreamSlice & ItemsSlice & SlotsSlice & SideSlice & StatsSlice & SettingsSlice;
 
 function buildInitial(): State {
   return {
+    ...navInitial(),
     ...settingsInitial(),
     ...statsInitial(),
     ...sideInitial(),
@@ -117,31 +40,6 @@ function buildInitial(): State {
     ...topicsInitial(),
     ...laposteInitial(),
     ...triageInitial(),
-    events: {},
-    fetched: {},
-    meta: {},
-    metaApplies: {},
-    commands: {},
-    current: null,
-    lastThread: loadLastThreads(),
-    view: "chat",
-    reader: initialReader,
-    modal: null,
-    lightbox: null,
-    rewindPick: null,
-    switcherNeeds: false,
-    jump: null,
-    assignSlot: null,
-    rail: false,
-    agPhone: false,
-    history: {},
-    agSel: null,
-    detail: false,
-    shell: false,
-    find: false,
-    alt: false,
-    railCur: null,
-    toast: null,
   };
 }
 

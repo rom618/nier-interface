@@ -1,4 +1,17 @@
-import { type ConversationEvent, type Item, type AllHit, type Delivery } from "../../api/types";
+import {
+  type CommandView,
+  type ConversationEvent,
+  type HistoryEntry,
+  type Item,
+  type ReaderCommit,
+  type ReaderHit,
+  type ReaderIndex,
+  type ReaderPage,
+  type ReaderRepo,
+  type WorkerMeta,
+  type AllHit,
+  type Delivery,
+} from "../../api/types";
 import { type FormState, goTo, initialForm } from "../../logic/promptForm";
 import {
   type WaitTarget,
@@ -16,7 +29,106 @@ import { isPendingId } from "../../logic/pending";
 import { blockersOf, currentTopicId } from "../selectors";
 import { rt } from "../runtime";
 import { attachmentName } from "../../logic/attach";
-import { Modal, ToastAction, getState, saveLocal, set } from "../store";
+import { getState, loadLastThreads, saveLocal, set } from "../store";
+
+export interface NavSlice {
+  events: Record<number, ConversationEvent[]>;
+  fetched: Record<number, boolean>;
+  meta: Record<number, WorkerMeta>;
+  metaApplies: Record<number, string>;
+  commands: Record<number, CommandView[]>;
+  current: number | null;
+  lastThread: Record<number, number>;
+  view: "chat" | "stats" | "sort" | "reader" | "settings";
+  reader: ReaderState;
+  modal: Modal;
+  lightbox: { topic: number; paths: string[]; index: number } | null;
+  rewindPick: number | null;
+  switcherNeeds: boolean;
+  jump: Jump | null;
+  assignSlot: number | null;
+  rail: boolean;
+  agPhone: boolean;
+  history: Record<number, HistoryEntry[]>;
+  agSel: string | null;
+  detail: boolean;
+  shell: boolean;
+  find: boolean;
+  alt: boolean;
+  railCur: number | null;
+  toast: { text: string; key: number; action?: ToastAction } | null;
+}
+
+export function navInitial(): NavSlice {
+  return {
+    events: {},
+    fetched: {},
+    meta: {},
+    metaApplies: {},
+    commands: {},
+    current: null,
+    lastThread: loadLastThreads(),
+    view: "chat",
+    reader: initialReader,
+    modal: null,
+    lightbox: null,
+    rewindPick: null,
+    switcherNeeds: false,
+    jump: null,
+    assignSlot: null,
+    rail: false,
+    agPhone: false,
+    history: {},
+    agSel: null,
+    detail: false,
+    shell: false,
+    find: false,
+    alt: false,
+    railCur: null,
+    toast: null,
+  };
+}
+
+export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename" | "closed";
+
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
+export interface ReaderState {
+  repos: ReaderRepo[] | null;
+  repo: string;
+  path: string | null;
+  page: ReaderPage | null;
+  pageError: string | null;
+  loadingPage: boolean;
+  indexes: Record<string, ReaderIndex>;
+  indexError: string | null;
+  logs: Record<string, ReaderCommit[]>;
+  q: string;
+  hits: ReaderHit[] | null;
+  pane: "list" | "page";
+  refreshing: boolean;
+  refreshNote: string | null;
+}
+
+export const initialReader: ReaderState = {
+  repos: null,
+  repo: "",
+  path: null,
+  page: null,
+  pageError: null,
+  loadingPage: false,
+  indexes: {},
+  indexError: null,
+  logs: {},
+  q: "",
+  hits: null,
+  pane: "list",
+  refreshing: false,
+  refreshNote: null,
+};
 
 export function fail(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
