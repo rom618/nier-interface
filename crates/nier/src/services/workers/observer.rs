@@ -38,7 +38,14 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
         EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } => None,
         EngineEventKind::Notice { text } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::Compacted => Some(Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "compact", "text": "Conversation compacted"}), internal: false, source_uuid: uuid, ts: event.ts }),
-        EngineEventKind::HarnessText { text } => Some(Append { thread_id, kind: "harness", role: "system", body: json!({"text": text}), internal: true, source_uuid: uuid, ts: event.ts }),
+        EngineEventKind::HarnessText { text } => {
+            if let (Some(u), false, Some(typed)) = (&uuid, observed.internal, crate::engine::claude_code::transcript::command_text(text))
+                && let Err(e) = conversation::claim_echo(state, thread_id, &typed, u).await
+            {
+                bugs::report(state, BugKind::DbWriteFailed, None, &format!("skill command echo of thread {thread_id} not matched: {e}")).await;
+            }
+            Some(Append { thread_id, kind: "harness", role: "system", body: json!({"text": text}), internal: true, source_uuid: uuid, ts: event.ts })
+        }
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
             Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: observed.internal, source_uuid: uuid, ts: event.ts })
         }
@@ -92,6 +99,10 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
         match conversation::append(state, a).await {
             Ok(Some(view)) if view.kind == "assistant_text" && !observed.internal => {
                 running.apply(WorkerEvent::ReplyStored(view.id), now);
+                conversation::mark_reacted(state, thread_id, view.ts).await;
+            }
+            Ok(Some(view)) if view.kind == "tool_call" && !observed.internal => {
+                conversation::mark_reacted(state, thread_id, view.ts).await;
             }
             Ok(_) => {}
             Err(e) => bugs::report(state, BugKind::DbWriteFailed, None, &format!("event write failed: {e}")).await,

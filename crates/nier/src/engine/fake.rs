@@ -17,6 +17,7 @@ pub struct FakeEngine {
     workers: Mutex<HashMap<String, FakeWorker>>,
     counter: AtomicU64,
     silent: std::sync::atomic::AtomicBool,
+    no_echo: std::sync::atomic::AtomicBool,
     no_handoff: std::sync::atomic::AtomicBool,
     block_start: std::sync::atomic::AtomicBool,
     start_delay_ms: AtomicU64,
@@ -47,6 +48,10 @@ impl FakeEngine {
 
     pub fn set_session_read(&self, session: &str, model: &str, tokens: i64, last_ts: Option<i64>) {
         self.session_reads.lock().unwrap().insert(session.to_string(), SessionRead { context: ContextRead { model: model.to_string(), tokens }, last_ts });
+    }
+
+    pub fn set_no_echo(&self, no_echo: bool) {
+        self.no_echo.store(no_echo, Ordering::SeqCst);
     }
 
     pub fn set_silent(&self, silent: bool) {
@@ -171,6 +176,9 @@ impl Engine for FakeEngine {
         }
         if text == "/compact" || text.starts_with("/compact ") {
             self.push(&handle.name, EngineEventKind::Compacted);
+            return Ok(());
+        }
+        if self.no_echo.load(Ordering::SeqCst) {
             return Ok(());
         }
         self.reply(&handle.name, text);

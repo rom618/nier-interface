@@ -159,6 +159,14 @@ pub async fn publish_read(state: &AppState, thread_id: i64, ids: &[i64], by: &st
     }
 }
 
+pub async fn mark_reacted(state: &AppState, thread_id: i64, at: i64) {
+    match events_q::unread_by_reaction(&state.pool, thread_id, at).await {
+        Ok(ids) if !ids.is_empty() => publish_read(state, thread_id, &ids, "reaction").await,
+        Ok(_) => {}
+        Err(e) => bugs::report(state, BugKind::DbWriteFailed, None, &format!("read by reaction not looked up: {e}")).await,
+    }
+}
+
 pub const WHY_RESTARTED: &str = "Nier restarted before delivery";
 pub const WHY_HELD_RESENT: &str = "Nier restarted; the held messages will be sent again";
 

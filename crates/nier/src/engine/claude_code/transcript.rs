@@ -116,6 +116,19 @@ pub fn is_harness_text(text: &str) -> bool {
         || (t.starts_with("<system-reminder>") && t.ends_with("</system-reminder>"))
 }
 
+pub fn command_text(text: &str) -> Option<String> {
+    let t = text.trim();
+    if !(t.starts_with("<command-name>") || t.starts_with("<command-message>")) {
+        return None;
+    }
+    let name = tag_body(t, "command-name")?.trim();
+    if !name.starts_with('/') || name.len() < 2 {
+        return None;
+    }
+    let args = tag_body(t, "command-args").unwrap_or("").trim();
+    Some(if args.is_empty() { name.to_string() } else { format!("{name} {args}") })
+}
+
 fn tag_body<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
     let open = format!("<{tag}>");
     let close = format!("</{tag}>");
@@ -567,6 +580,15 @@ mod tests {
         std::fs::write(&path, "{\"type\":\"user\"}\n").unwrap();
         assert_eq!(last_main_turn(&path).and_then(|(_, ts)| ts), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_skill_command_line_is_rebuilt_as_the_text_that_was_typed() {
+        assert_eq!(command_text("<command-message>dataviz</command-message>\n<command-name>/dataviz</command-name>\n<command-args>hi there</command-args>").as_deref(), Some("/dataviz hi there"));
+        assert_eq!(command_text("<command-name>/compact</command-name>\n <command-message>compact</command-message>").as_deref(), Some("/compact"));
+        assert_eq!(command_text("<command-name>/x</command-name><command-args>  </command-args>").as_deref(), Some("/x"));
+        assert_eq!(command_text("<local-command-stdout>Compacted</local-command-stdout>"), None);
+        assert_eq!(command_text("hello"), None);
     }
 
     #[test]

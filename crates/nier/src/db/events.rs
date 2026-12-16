@@ -341,6 +341,22 @@ pub async fn set_read(pool: &Pool, ids: &[i64], at: i64, by: &str) -> Result<Vec
     Ok(changed)
 }
 
+pub async fn set_during_form(pool: &Pool, id: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE events SET body_json = json_set(body_json, '$.during_form', json('true')) WHERE id = ?").bind(id).execute(pool).await?;
+    Ok(())
+}
+
+pub async fn unread_by_reaction(pool: &Pool, thread_id: i64, until_ts: i64) -> Result<Vec<i64>, DbError> {
+    sqlx::query_scalar(
+        "SELECT id FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'user_text' AND internal = 0 AND rewound_at IS NULL AND json_extract(body_json, '$.delivery') = 'delivered'
+         AND json_extract(body_json, '$.read_at') IS NULL AND ts <= ? AND (json_extract(body_json, '$.during_form') = 1 OR substr(json_extract(body_json, '$.text'), 1, 1) = '/') ORDER BY seq",
+    )
+    .bind(thread_id)
+    .bind(until_ts)
+    .fetch_all(pool)
+    .await
+}
+
 pub async fn set_delivery(pool: &Pool, id: i64, delivery: &str, error: Option<&str>) -> Result<(), DbError> {
     match error {
         Some(e) => sqlx::query("UPDATE events SET body_json = json_set(body_json, '$.delivery', ?, '$.error', ?) WHERE id = ?").bind(delivery).bind(e).bind(id).execute(pool).await?,
