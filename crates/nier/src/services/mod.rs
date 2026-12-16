@@ -36,6 +36,7 @@ pub mod items;
 pub mod laposte;
 pub mod live;
 pub mod migrate;
+pub mod model;
 pub mod pending;
 pub mod perm_rules;
 pub mod proposals;

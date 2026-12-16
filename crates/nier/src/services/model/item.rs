@@ -1,0 +1,94 @@
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct Selected {
+    pub choice: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct SourceRef {
+    pub file: String,
+    pub line: i64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct RunView {
+    pub state: String,
+    pub exit_code: Option<i64>,
+    pub log_path: Option<String>,
+    pub lines: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct ClosedView {
+    pub line: String,
+    pub fail: bool,
+    pub blocking: bool,
+    pub log: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ItemResult {
+    pub summary: String,
+    pub name: Option<String>,
+    pub topic_id: Option<i64>,
+    pub thread_id: Option<i64>,
+    pub created: bool,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct ItemView {
+    pub id: i64,
+    pub kind: String,
+    pub text: String,
+    pub short: String,
+    pub topic_id: i64,
+    pub thread_id: i64,
+    pub blocking: bool,
+    pub state: String,
+    pub created: i64,
+    pub choices: Vec<Choice>,
+    pub allow_other: bool,
+    pub cmd: Option<String>,
+    pub name: Option<String>,
+    pub what: Option<String>,
+    pub sudo: bool,
+    pub body: Option<String>,
+    pub selected: Option<Selected>,
+    pub source: Option<SourceRef>,
+    pub run: Option<RunView>,
+    pub closed: Option<ClosedView>,
+    pub result: Option<ItemResult>,
+    pub topic_closed: bool,
+    pub questions: Option<serde_json::Value>,
+    pub tool: Option<ToolView>,
+    pub similar: Option<SimilarTopic>,
+    /// `soon` for a La Poste message La Poste delivered to a topic: the lanes migration puts it in Soon; null for every other item.
+    pub lane: Option<String>,
+    pub laposte: Option<super::laposte::LaposteView>,
+    /// `person`: the person's to-do (Later, needs you); `agent`: a session's own to-do, shown with the topic's tasks.
+    pub owner: String,
+    /// `auto` for an item Nier made from a question or to-do left in a reply (the reply's event is `event_id`, the sentence is `body`); null otherwise.
+    pub origin: Option<String>,
+    pub event_id: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct ToolView {
+    pub name: String,
+    pub input: serde_json::Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema, PartialEq)]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct SimilarTopic {
+    pub topic_id: i64,
+    pub name: String,
+}

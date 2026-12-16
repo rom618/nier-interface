@@ -1,4 +1,4 @@
-use crate::services::conversation::EventView;
+use crate::services::model::event::EventView;
 use serde::Serialize;
 use tokio::sync::broadcast;
 use utoipa::ToSchema;
@@ -10,18 +10,18 @@ pub enum StreamMsg {
     Worker { thread_id: i64, state: String },
     Pending { pending_id: i64, thread_id: i64, kind: String, open: bool },
     Button { thread_id: i64, verb: String, text: String },
-    Item(crate::services::items::ItemView),
-    Subagents { thread_id: i64, agents: Vec<crate::services::subagents::SubAgentView> },
-    Activity(crate::services::activity::ActivityView),
+    Item(crate::services::model::item::ItemView),
+    Subagents { thread_id: i64, agents: Vec<crate::services::model::subagent::SubAgentView> },
+    Activity(crate::services::model::activity::ActivityView),
     Slots { slots: Vec<Option<i64>>, pinned: Vec<bool> },
     Delivery { thread_id: i64, event_id: i64, state: String, error: Option<String> },
-    WorkerMeta { thread_id: i64, meta: crate::services::live::WorkerMeta },
+    WorkerMeta { thread_id: i64, meta: crate::services::model::worker::WorkerMeta },
     Held { thread_id: i64, items: Vec<crate::db::held::HeldRow> },
-    Tasks { thread_id: i64, tasks: Vec<crate::services::tasks::TaskLine> },
+    Tasks { thread_id: i64, tasks: Vec<crate::services::model::task::TaskLine> },
     Snapshot { as_of: i64 },
     Topics,
     Disk { full: bool, low: bool, free_bytes: u64, path: String },
-    Hello { build: String, api: u32, disk: crate::services::disk::DiskView },
+    Hello { build: String, api: u32, disk: crate::services::model::disk::DiskView },
 }
 
 impl StreamMsg {

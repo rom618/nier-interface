@@ -3,9 +3,8 @@ use crate::AppState;
 use crate::db::{now_ms, topics as tq};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::topics::TopicKind;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::time::Duration;
-use utoipa::ToSchema;
 
 pub const MODEL: &str = "haiku";
 pub const PREFIX: &str = "nier-lpadvice-";
@@ -15,19 +14,7 @@ const LINE_CHARS: usize = 100;
 const REASON_CHARS: usize = 160;
 const NAME_CHARS: usize = 60;
 
-/// Haiku's suggested destination for a new message: a topic and maybe one of its threads, or a new topic.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct Advice {
-    pub topic_id: Option<i64>,
-    pub topic: Option<String>,
-    pub thread_id: Option<i64>,
-    pub thread: Option<String>,
-    pub new_topic: Option<String>,
-    pub reason: String,
-    /// La Poste could not resume the old conversation: this is the topic that took its place, not Haiku's guess.
-    #[serde(default)]
-    pub resume: bool,
-}
+pub use crate::services::model::laposte::Advice;
 
 pub struct Place {
     pub topic: tq::TopicRow,
