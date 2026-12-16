@@ -129,7 +129,6 @@ const HTTP_DB_ALLOWED: &[(&str, usize)] = &[
     ("http/sort.rs", 1),
     ("http/stats.rs", 1),
     ("http/topics.rs", 1),
-    ("http/upkeep.rs", 1),
 ];
 
 const TOPS: &[&str] = &["cli", "config", "db", "engine", "error", "http", "internal", "util"];
