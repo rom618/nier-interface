@@ -1,3 +1,4 @@
+use super::projection::{self, DbState};
 use crate::AppState;
 use crate::db::events as events_q;
 use crate::db::workers::{self as q, InsertOutcome};
@@ -40,7 +41,7 @@ pub(super) async fn tail_for(state: &AppState, thread_id: i64, after_seq: Option
 }
 
 pub(super) async fn set_dead(state: &AppState, worker_id: i64) -> ServiceResult<()> {
-    q::set_state(&state.pool, worker_id, "dead").await?;
+    projection::project(&state.pool, worker_id, DbState::Dead).await?;
     crate::services::pending::expire_for_worker(state, worker_id).await?;
     crate::services::agent_keys::revoke_for_worker(&state.pool, worker_id).await
 }
@@ -194,7 +195,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
     };
     let token = new_token();
     let now = now_ms();
-    let worker_id = match q::insert(&state.pool, thread.id, &thread.engine, &token_hash(&token), now).await? {
+    let worker_id = match projection::insert(&state.pool, thread.id, &thread.engine, &token_hash(&token), now).await? {
         InsertOutcome::Inserted(id) => id,
         InsertOutcome::LiveWorkerExists => {
             bugs::report(state, BugKind::TwoWorkersOneThread, None, &format!("second worker requested for thread {}", thread.id)).await;
@@ -243,7 +244,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
     let running = Running::new(worker_id, thread.id, &thread.engine, handle.clone(), now, false);
     running.apply(WorkerEvent::AwaitBootstrap(spec_had_bootstrap), now);
     state.workers.insert(running.clone());
-    q::set_state(&state.pool, worker_id, "warm").await?;
+    projection::project(&state.pool, worker_id, DbState::Warm).await?;
     save_session(state, &running).await;
     spawn_pump(state.clone(), running.clone(), rx);
     broadcast_state(state, thread.id, "warm");
@@ -262,7 +263,7 @@ pub(super) async fn save_session(state: &AppState, running: &Running) {
         return;
     }
     if let Some(session) = state.engine.session_id(&running.handle).await {
-        if q::set_session(&state.pool, running.worker_id, &session).await.is_ok() {
+        if projection::session(&state.pool, running.worker_id, &session).await.is_ok() {
             crate::services::transcripts::record_nier_session(state, running.worker_id, &session).await;
             running.apply(WorkerEvent::SessionSaved(session), now_ms());
         }
@@ -354,7 +355,7 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
         let running = Running::new(row.id, row.thread_id, &row.engine, handle, now_ms(), row.session_id.is_some());
         running.apply(WorkerEvent::SessionRestored(row.session_id.clone()), now_ms());
         state.workers.insert(running.clone());
-        if let Err(e) = q::set_state(&state.pool, row.id, "warm").await {
+        if let Err(e) = projection::project(&state.pool, row.id, DbState::Warm).await {
             tracing::warn!(worker = row.id, error = %e, "re-attached worker state not saved");
         }
         pumps.push(running);

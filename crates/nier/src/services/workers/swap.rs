@@ -1,5 +1,5 @@
+use super::projection::{self, DbState};
 use crate::AppState;
-use crate::db::workers::{self as q};
 use crate::db::{now_ms, pending as pending_q, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bootstrap::{self};
@@ -67,7 +67,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
             return Err(e);
         }
     };
-    let _ = q::set_state(&state.pool, running.worker_id, "stopping").await;
+    let _ = projection::project(&state.pool, running.worker_id, DbState::Stopping).await;
     broadcast_state(state, running.thread_id, "stopping");
     let written = match folder {
         Some(folder) => {
@@ -79,7 +79,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     if let Err(why) = written {
         bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} kept its worker: no handoff file ({why})", running.thread_id)).await;
         running.apply(WorkerEvent::SwapAborted, now_ms());
-        let _ = q::set_state(&state.pool, running.worker_id, "warm").await;
+        let _ = projection::project(&state.pool, running.worker_id, DbState::Warm).await;
         broadcast_state(state, running.thread_id, "warm");
         return Err(SwapError::NoSummary);
     }
@@ -88,7 +88,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     {
         bugs::report(state, BugKind::DbWriteFailed, None, &format!("engine write failed during swap of thread {}: {e}", running.thread_id)).await;
         running.apply(WorkerEvent::SwapAborted, now_ms());
-        let _ = q::set_state(&state.pool, running.worker_id, "warm").await;
+        let _ = projection::project(&state.pool, running.worker_id, DbState::Warm).await;
         broadcast_state(state, running.thread_id, "warm");
         return Err(e.into());
     }

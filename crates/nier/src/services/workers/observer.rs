@@ -1,5 +1,5 @@
+use super::projection;
 use crate::AppState;
-use crate::db::workers::{self as q};
 use crate::db::now_ms;
 use crate::engine::{EngineEvent, EngineEventKind};
 use crate::services::bugs::{self, BugKind};
@@ -98,7 +98,7 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
         }
     }
     let write_activity = running.apply(WorkerEvent::ActivityDue, now).activity_due;
-    if write_activity && let Err(e) = q::touch(&state.pool, running.worker_id, now).await {
+    if write_activity && let Err(e) = projection::touch(&state.pool, running.worker_id, now).await {
         tracing::error!(error = %e, "worker activity write failed");
     }
     if let Some(working) = observed.working_changed

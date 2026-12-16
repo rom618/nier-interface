@@ -28,3 +28,24 @@ fn status_for_tests_is_never_called_by_production_code() {
     }
     assert!(bad.is_empty(), "status_for_tests is for tests only: {bad:?}");
 }
+
+#[test]
+fn the_worker_rows_are_written_only_by_the_projection() {
+    let writes = ["::insert(", "::set_state(", "::set_session(", "::touch("];
+    let mut bad = Vec::new();
+    for f in rust_files() {
+        if f.rel.starts_with("db/") || f.rel == "services/workers/projection.rs" {
+            continue;
+        }
+        let prod = prod_part(&f.text);
+        if !prod.contains("db::workers") {
+            continue;
+        }
+        for line in prod.lines() {
+            if (line.contains("q::") || line.contains("workers::")) && writes.iter().any(|w| line.contains(w)) {
+                bad.push(format!("{}: {}", f.rel, line.trim()));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "db::workers writes belong to workers/projection.rs: {bad:#?}");
+}

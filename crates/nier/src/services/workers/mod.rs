@@ -3,6 +3,7 @@ mod lifecycle;
 mod messages;
 mod meta;
 mod observer;
+mod projection;
 mod registry;
 mod state;
 mod sweeper;
