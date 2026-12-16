@@ -1,4 +1,3 @@
-import { type Prefs, GLASS, TEXT_PX, parsePrefs } from "../../logic/prefs";
 import { type ConversationEvent, type Item, type AllHit, type Delivery } from "../../api/types";
 import { type FormState, goTo, initialForm } from "../../logic/promptForm";
 import {
@@ -17,7 +16,7 @@ import { isPendingId } from "../../logic/pending";
 import { blockersOf, currentTopicId } from "../selectors";
 import { rt } from "../runtime";
 import { attachmentName } from "../../logic/attach";
-import { Modal, ThemeChoice, ToastAction, getState, loadLocal, saveLocal, set } from "../store";
+import { Modal, ToastAction, getState, saveLocal, set } from "../store";
 
 export function fail(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -293,49 +292,6 @@ export function setRail(on: boolean) {
 
 export function openTopicInfo() {
   set({ modal: "info" });
-}
-
-export function setTheme(t: ThemeChoice) {
-  set({ theme: t });
-  const root = document.documentElement;
-  if (t === "auto") root.removeAttribute("data-theme");
-  else root.setAttribute("data-theme", t);
-  saveLocal("nier-theme", t);
-}
-
-export function loadTheme() {
-  setTheme((loadLocal("nier-theme") as ThemeChoice) || "auto");
-  const prefs = parsePrefs(loadLocal("nier-prefs"));
-  applyPrefs(prefs);
-  set({ prefs, detail: prefs.detailOpen });
-}
-
-function applyPrefs(p: Prefs) {
-  const root = document.documentElement;
-  const g = GLASS[p.glass];
-  if (g) {
-    root.setAttribute("data-glass", p.glass);
-    root.style.setProperty("--glass-bg", `${g.bg}%`);
-    root.style.setProperty("--glass-surface", `${g.surface}%`);
-  } else {
-    root.removeAttribute("data-glass");
-    root.style.removeProperty("--glass-bg");
-    root.style.removeProperty("--glass-surface");
-  }
-  root.style.fontSize = `${TEXT_PX[p.textSize]}px`;
-  root.toggleAttribute("data-wide-chat", p.wideChat);
-  if (api.isDesktop()) void import("@tauri-apps/api/core").then((m) => m.invoke("set_window_blur", { blur: p.blur })).catch(() => undefined);
-}
-
-export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
-  const prefs = { ...getState().prefs, [key]: value };
-  set(key === "detailOpen" ? { prefs, detail: value as boolean } : { prefs });
-  applyPrefs(prefs);
-  saveLocal("nier-prefs", JSON.stringify(prefs));
-}
-
-export function toggleWideChat() {
-  setPref("wideChat", !getState().prefs.wideChat);
 }
 
 export function showSettings(on: boolean) {

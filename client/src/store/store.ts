@@ -1,4 +1,3 @@
-import { DEFAULT_PREFS, type Prefs } from "../logic/prefs";
 import { useSyncExternalStore } from "react";
 import {
   type CommandView,
@@ -15,6 +14,7 @@ import { syncPicks } from "../logic/outbox";
 import { emptySlots, normalizePinned } from "../logic/slots";
 import { deriveStates } from "../logic/threads";
 import { type Jump } from "../logic/searchAll";
+import { SettingsSlice, settingsInitial } from "./slices/settings";
 import { StatsSlice, statsInitial } from "./slices/stats";
 import { SideSlice, sideInitial } from "./slices/side";
 import { SlotsSlice, slotsInitial } from "./slices/slots";
@@ -28,10 +28,9 @@ import { LaposteSlice, laposteInitial } from "./slices/laposte";
 import { TriageSlice, triageInitial } from "./slices/triage";
 
 export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename" | "closed";
-export type ThemeChoice = "light" | "auto" | "dark";
+export type { ThemeChoice } from "./slices/settings";
 export type { PickTarget } from "./slices/laposte";
-export type { MoveSheet } from "./slices/topics";
-export type { SplitSheet } from "./slices/topics";
+export type { MoveSheet, SplitSheet } from "./slices/topics";
 export type { SideTab } from "../logic/sideView";
 
 export interface ToastAction {
@@ -76,7 +75,7 @@ export const initialReader: ReaderState = {
 
 
 
-export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice, StreamSlice, ItemsSlice, SlotsSlice, SideSlice, StatsSlice {
+export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice, StreamSlice, ItemsSlice, SlotsSlice, SideSlice, StatsSlice, SettingsSlice {
   events: Record<number, ConversationEvent[]>;
   fetched: Record<number, boolean>;
   meta: Record<number, WorkerMeta>;
@@ -100,14 +99,13 @@ export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSli
   shell: boolean;
   find: boolean;
   alt: boolean;
-  theme: ThemeChoice;
-  prefs: Prefs;
   railCur: number | null;
   toast: { text: string; key: number; action?: ToastAction } | null;
 }
 
 function buildInitial(): State {
   return {
+    ...settingsInitial(),
     ...statsInitial(),
     ...sideInitial(),
     ...slotsInitial(),
@@ -142,8 +140,6 @@ function buildInitial(): State {
     shell: false,
     find: false,
     alt: false,
-    theme: "auto",
-    prefs: { ...DEFAULT_PREFS },
     railCur: null,
     toast: null,
   };
