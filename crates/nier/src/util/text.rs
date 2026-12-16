@@ -30,9 +30,37 @@ pub fn clip_bytes_cut(text: &str, max: usize) -> String {
     format!("{}\n[cut]", &text[..end])
 }
 
+pub fn render(template: &str, vars: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let tail = &rest[open..];
+        let hit = tail.find('}').and_then(|close| vars.iter().find(|(k, _)| tail[1..close] == **k).map(|(_, v)| (close, *v)));
+        match hit {
+            Some((close, value)) => {
+                out.push_str(value);
+                rest = &tail[close + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn render_fills_names_once_and_leaves_other_braces() {
+        let vars = [("a", "{b}"), ("b", "B")];
+        assert_eq!(render("x {a} {b} {\"k\": 1} {c} {", &vars), "x {b} B {\"k\": 1} {c} {");
+    }
 
     #[test]
     fn clip_chars_appends_dots_only_when_cut() {
