@@ -1,3 +1,4 @@
+use crate::util::sync::lock;
 use super::wire::{self, Link};
 use crate::engine::claude_code::tmux::{self, TmuxRunner, shell_quote};
 use crate::engine::claude_code::transcript::Tailer;
@@ -122,7 +123,7 @@ impl CodexEngine {
     }
 
     fn rt(&self, h: &WorkerHandle) -> EngineResult<Arc<Rt>> {
-        self.workers.lock().unwrap().get(&h.name).cloned().ok_or_else(|| EngineError::NoWorker(h.name.clone()))
+        lock(&self.workers).get(&h.name).cloned().ok_or_else(|| EngineError::NoWorker(h.name.clone()))
     }
 
     async fn run(&self, args: Vec<String>) -> EngineResult<tmux::TmuxOutput> {
@@ -144,17 +145,17 @@ impl CodexEngine {
 
     async fn call(&self, rt: &Rt, method: &'static str, params: Value) -> EngineResult<()> {
         let id = rt.next_id.fetch_add(1, Ordering::SeqCst);
-        rt.link.methods.lock().unwrap().insert(id, method);
+        lock(&rt.link.methods).insert(id, method);
         let sent = rt.fifo.write(&request(id, method, params)).await;
         if sent.is_err() {
-            rt.link.methods.lock().unwrap().remove(&id);
+            lock(&rt.link.methods).remove(&id);
         }
         sent
     }
 
     fn spawn_tail(&self, rt: &Arc<Rt>, name: &str, dir: &Path, skip: u64) {
         let (tx, rx) = mpsc::channel(1024);
-        *rt.rx.lock().unwrap() = Some(rx);
+        *lock(&rt.rx) = Some(rx);
         let (poll, fifo, link) = (self.cfg.poll, rt.fifo.clone(), rt.link.clone());
         let followed = dir.join(FOLLOWED);
         let mut tailer = Tailer::with_parser(dir.join("out.jsonl"), wire::Parser::new(rt.session_id.clone(), name.to_string(), link.clone()));
@@ -164,7 +165,7 @@ impl CodexEngine {
                 if let Err(e) = tailer.skip_to(skip) {
                     let _ = tx.send(EngineEvent::new(None, EngineEventKind::Unreadable { message: e.to_string() })).await;
                 }
-                link.requests.lock().unwrap().clear();
+                lock(&link.requests).clear();
             }
             loop {
                 match tailer.poll() {
@@ -188,7 +189,7 @@ impl CodexEngine {
                         }
                     }
                 }
-                let pending = std::mem::take(&mut *link.requests.lock().unwrap());
+                let pending = std::mem::take(&mut *lock(&link.requests));
                 for (id, method) in pending {
                     if let Err(e) = fifo.write(&error_response(&id, &method)).await
                         && tx.send(EngineEvent::new(None, EngineEventKind::Unreadable { message: format!("could not answer {method}: {e}") })).await.is_err()
@@ -202,7 +203,7 @@ impl CodexEngine {
                 tokio::time::sleep(poll).await;
             }
         });
-        *rt.task.lock().unwrap() = Some(task);
+        *lock(&rt.task) = Some(task);
     }
 
     async fn blocked(&self, name: &str, dir: &Path) -> EngineError {
@@ -252,8 +253,8 @@ impl CodexEngine {
 
     async fn stop_now(&self, name: &str) -> EngineResult<()> {
         self.kill(name).await?;
-        if let Some(rt) = self.workers.lock().unwrap().remove(name)
-            && let Some(t) = rt.task.lock().unwrap().take()
+        if let Some(rt) = lock(&self.workers).remove(name)
+            && let Some(t) = lock(&rt.task).take()
         {
             t.abort();
         }
@@ -309,7 +310,7 @@ impl Engine for CodexEngine {
             return Err(EngineError::Failed("codex answered thread/start without a thread id".into()));
         };
         let rt = self.new_rt(session.to_string(), spec.model.clone(), spec.effort.clone(), &dir);
-        self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
+        lock(&self.workers).insert(spec.name.clone(), rt.clone());
         self.spawn_tail(&rt, &spec.name, &dir, 0);
         let handle = WorkerHandle { name: spec.name.clone() };
         if let Some(text) = &spec.bootstrap
@@ -326,7 +327,7 @@ impl Engine for CodexEngine {
         let worker = name.strip_prefix(NAME_PREFIX).ok_or_else(|| EngineError::Failed(format!("{name} is not a codex worker name")))?;
         let dir = self.cfg.workers_dir.join(worker);
         let rt = self.new_rt(id.to_string(), String::new(), None, &dir);
-        self.workers.lock().unwrap().insert(name.to_string(), rt.clone());
+        lock(&self.workers).insert(name.to_string(), rt.clone());
         let skip = std::fs::read_to_string(dir.join(FOLLOWED)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         self.spawn_tail(&rt, name, &dir, skip);
         Ok(WorkerHandle { name: name.to_string() })
@@ -341,7 +342,7 @@ impl Engine for CodexEngine {
         if text.trim() == "/quit" {
             return Ok(());
         }
-        let turn = rt.link.turn.lock().unwrap().clone();
+        let turn = lock(&rt.link.turn).clone();
         match turn {
             Some(turn) => self.call(&rt, "turn/steer", json!({"threadId": thread, "expectedTurnId": turn, "input": text_input(text)})).await,
             None => {
@@ -358,7 +359,7 @@ impl Engine for CodexEngine {
     }
 
     async fn events(&self, h: &WorkerHandle) -> EngineResult<mpsc::Receiver<EngineEvent>> {
-        self.rt(h)?.rx.lock().unwrap().take().ok_or_else(|| EngineError::Failed("events already taken".into()))
+        lock(&self.rt(h)?.rx).take().ok_or_else(|| EngineError::Failed("events already taken".into()))
     }
 
     async fn request_handoff(&self, h: &WorkerHandle, path: &Path) -> EngineResult<()> {
@@ -380,7 +381,7 @@ impl Engine for CodexEngine {
         let rt = self.rt(h)?;
         match key {
             Key::Escape => {
-                let turn = rt.link.turn.lock().unwrap().clone();
+                let turn = lock(&rt.link.turn).clone();
                 match turn {
                     Some(turn) => self.call(&rt, "turn/interrupt", json!({"threadId": rt.session_id, "turnId": turn})).await,
                     None => Ok(()),

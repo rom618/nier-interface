@@ -1,3 +1,4 @@
+use crate::util::sync::lock;
 use crate::AppState;
 use crate::db::events as events_q;
 use crate::db::held::HeldRow;
@@ -29,54 +30,54 @@ pub struct Lanes {
 
 impl Lanes {
     pub fn busy(&self, thread_id: i64) -> bool {
-        self.pending.lock().unwrap().get(&thread_id).is_some_and(|n| *n > 0)
+        lock(&self.pending).get(&thread_id).is_some_and(|n| *n > 0)
     }
 
     pub fn delivering(&self) -> usize {
-        self.pending.lock().unwrap().values().sum::<usize>() + self.flushing.load(Ordering::SeqCst)
+        lock(&self.pending).values().sum::<usize>() + self.flushing.load(Ordering::SeqCst)
     }
 
     fn started(&self, thread_id: i64) {
-        *self.pending.lock().unwrap().entry(thread_id).or_insert(0) += 1;
+        *lock(&self.pending).entry(thread_id).or_insert(0) += 1;
     }
 
     fn finished(&self, thread_id: i64) {
-        let mut map = self.pending.lock().unwrap();
+        let mut map = lock(&self.pending);
         if let Some(n) = map.get_mut(&thread_id) {
             *n = n.saturating_sub(1);
         }
     }
 
     pub fn claim_free(&self, rows: Vec<ItemRow>) -> Vec<ItemRow> {
-        let mut set = self.claimed.lock().unwrap();
+        let mut set = lock(&self.claimed);
         let free: Vec<ItemRow> = rows.into_iter().filter(|r| !set.contains(&r.id)).collect();
         set.extend(free.iter().map(|r| r.id));
         free
     }
 
     pub fn release(&self, rows: &[ItemRow]) {
-        let mut set = self.claimed.lock().unwrap();
+        let mut set = lock(&self.claimed);
         for r in rows {
             set.remove(&r.id);
         }
     }
 
     pub fn take_held(&self, rows: Vec<HeldRow>) -> Vec<HeldRow> {
-        let mut set = self.held_taken.lock().unwrap();
+        let mut set = lock(&self.held_taken);
         let free: Vec<HeldRow> = rows.into_iter().filter(|r| !set.contains(&r.id)).collect();
         set.extend(free.iter().map(|r| r.id));
         free
     }
 
     pub fn untake_held(&self, rows: &[HeldRow]) {
-        let mut set = self.held_taken.lock().unwrap();
+        let mut set = lock(&self.held_taken);
         for r in rows {
             set.remove(&r.id);
         }
     }
 
     pub fn held_is_taken(&self, id: i64) -> bool {
-        self.held_taken.lock().unwrap().contains(&id)
+        lock(&self.held_taken).contains(&id)
     }
 }
 
@@ -92,7 +93,7 @@ pub fn enqueue(state: &AppState, thread_id: i64, job: Job) {
     if matches!(job, Job::Message { .. }) {
         state.lanes.started(thread_id);
     }
-    let mut senders = state.lanes.senders.lock().unwrap();
+    let mut senders = lock(&state.lanes.senders);
     let tx = senders.entry(thread_id).or_insert_with(|| {
         let (tx, rx) = mpsc::unbounded_channel();
         tokio::spawn(run_lane(state.clone(), thread_id, rx));

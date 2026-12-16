@@ -1,3 +1,4 @@
+use crate::util::sync::lock;
 use crate::engine::claude_code::transcript::LineParser;
 use crate::engine::{EngineEvent, EngineEventKind};
 use serde_json::{Value, json};
@@ -85,7 +86,7 @@ impl Parser {
     }
 
     fn chunk(&mut self, update: &Value) -> Vec<EngineEvent> {
-        *self.link.running.lock().unwrap() = true;
+        *lock(&self.link.running) = true;
         let id = text(update, "messageId").to_string();
         let piece = update.pointer("/content/text").and_then(Value::as_str).unwrap_or("");
         let mut out = Vec::new();
@@ -100,7 +101,7 @@ impl Parser {
     }
 
     fn echoes(&mut self) -> Vec<EngineEvent> {
-        let sent = std::mem::take(&mut *self.link.prompts.lock().unwrap());
+        let sent = std::mem::take(&mut *lock(&self.link.prompts));
         sent.into_iter().map(|(id, text)| ev(Some(format!("agy:{}:{id}:prompt", self.session)), EngineEventKind::UserText { text })).collect()
     }
 
@@ -109,7 +110,7 @@ impl Parser {
         if self.ended.contains(&id) {
             return Vec::new();
         }
-        *self.link.running.lock().unwrap() = true;
+        *lock(&self.link.running) = true;
         let mut out: Vec<EngineEvent> = self.flush("tool_use").into_iter().collect();
         if self.called.insert(id.clone()) {
             let name = [text(update, "name"), text(update, "kind"), text(update, "title")].into_iter().find(|s| !s.is_empty()).unwrap_or("tool");
@@ -143,12 +144,12 @@ impl Parser {
     fn request(&mut self, id: &Value, method: &str, params: &Value) -> Vec<EngineEvent> {
         if method != PERMISSION {
             let reply = json!({"error": {"code": METHOD_NOT_FOUND, "message": format!("Nier does not answer {method}")}});
-            self.link.requests.lock().unwrap().push((id.clone(), reply));
+            lock(&self.link.requests).push((id.clone(), reply));
             return vec![ev(Some(format!("agy:{}:req:{id}", self.scope)), EngineEventKind::Notice { text: format!("Antigravity asked {method}; Nier declined") })];
         }
-        *self.link.running.lock().unwrap() = true;
+        *lock(&self.link.running) = true;
         let mut out: Vec<EngineEvent> = self.flush("tool_use").into_iter().collect();
-        self.link.requests.lock().unwrap().push((id.clone(), permission_reply(params)));
+        lock(&self.link.requests).push((id.clone(), permission_reply(params)));
         let call = &params["toolCall"];
         let call_id = text(call, "toolCallId");
         let name = text(call, "name");
@@ -158,14 +159,14 @@ impl Parser {
     }
 
     fn response(&mut self, id: &Value, v: &Value) -> Vec<EngineEvent> {
-        let method = id.as_i64().and_then(|i| self.link.methods.lock().unwrap().remove(&i));
+        let method = id.as_i64().and_then(|i| lock(&self.link.methods).remove(&i));
         if let Some(error) = v.get("error") {
             let prompt = matches!(method, Some(PROMPT) | Some(COMPACT));
             let label = if prompt { "the prompt" } else { method.unwrap_or("a request") };
             let mut out: Vec<EngineEvent> = Vec::new();
             if prompt {
                 out.extend(self.flush("end_turn"));
-                *self.link.running.lock().unwrap() = false;
+                *lock(&self.link.running) = false;
             }
             out.push(ev(Some(format!("agy:{}:rpc:{id}", self.scope)), EngineEventKind::Notice { text: format!("Antigravity refused {label}: {}", text(error, "message")) }));
             if prompt {
@@ -177,7 +178,7 @@ impl Parser {
         let Some(stop) = result.get("stopReason").and_then(Value::as_str) else { return Vec::new() };
         let cancelled = stop == "cancelled";
         let mut out: Vec<EngineEvent> = self.flush(if cancelled { "tool_use" } else { "end_turn" }).into_iter().collect();
-        *self.link.running.lock().unwrap() = false;
+        *lock(&self.link.running) = false;
         self.ended.extend(self.called.drain());
         self.finished.clear();
         if let Some(u) = result.get("usage") {

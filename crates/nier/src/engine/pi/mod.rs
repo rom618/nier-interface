@@ -1,5 +1,6 @@
 pub mod transcript;
 
+use crate::util::sync::lock;
 use crate::engine::claude_code::tmux::{self, TmuxRunner};
 use crate::engine::claude_code::transcript::Tailer;
 use crate::engine::{Engine, EngineError, EngineEvent, EngineEventKind, EngineResult, Key, WorkerHandle, WorkerSpec, handoff_prompt};
@@ -101,7 +102,7 @@ impl PiEngine {
     }
 
     fn rt(&self, h: &WorkerHandle) -> EngineResult<Arc<Rt>> {
-        self.workers.lock().unwrap().get(&h.name).cloned().ok_or_else(|| EngineError::NoWorker(h.name.clone()))
+        lock(&self.workers).get(&h.name).cloned().ok_or_else(|| EngineError::NoWorker(h.name.clone()))
     }
 
     async fn run(&self, args: Vec<String>, stdin: Option<Vec<u8>>) -> EngineResult<tmux::TmuxOutput> {
@@ -123,7 +124,7 @@ impl PiEngine {
 
     fn spawn_tail(&self, rt: &Arc<Rt>, dir: PathBuf) {
         let (tx, rx) = mpsc::channel(1024);
-        *rt.rx.lock().unwrap() = Some(rx);
+        *lock(&rt.rx) = Some(rx);
         let (poll, retry_wait, id) = (self.cfg.poll, self.cfg.retry_wait, rt.session_id.clone());
         let task = tokio::spawn(async move {
             let path = loop {
@@ -167,13 +168,13 @@ impl PiEngine {
                 tokio::time::sleep(poll).await;
             }
         });
-        *rt.task.lock().unwrap() = Some(task);
+        *lock(&rt.task) = Some(task);
     }
 
     async fn stop_now(&self, h: &WorkerHandle) -> EngineResult<()> {
         self.kill(&h.name).await?;
-        if let Some(rt) = self.workers.lock().unwrap().remove(&h.name)
-            && let Some(t) = rt.task.lock().unwrap().take()
+        if let Some(rt) = lock(&self.workers).remove(&h.name)
+            && let Some(t) = lock(&rt.task).take()
         {
             t.abort();
         }
@@ -225,7 +226,7 @@ impl Engine for PiEngine {
             return Err(EngineError::StartBlocked);
         }
         let rt = Arc::new(Rt { session_id, rx: Mutex::new(None), task: Mutex::new(None) });
-        self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
+        lock(&self.workers).insert(spec.name.clone(), rt.clone());
         self.spawn_tail(&rt, dir);
         if let Some(text) = &spec.bootstrap
             && let Err(e) = self.paste(&spec.name, text).await
@@ -239,7 +240,7 @@ impl Engine for PiEngine {
     async fn attach(&self, name: &str, cwd: &Path, session_id: Option<&str>) -> EngineResult<WorkerHandle> {
         let id = session_id.ok_or_else(|| EngineError::Failed("no session id to attach to".into()))?;
         let rt = Arc::new(Rt { session_id: id.to_string(), rx: Mutex::new(None), task: Mutex::new(None) });
-        self.workers.lock().unwrap().insert(name.to_string(), rt.clone());
+        lock(&self.workers).insert(name.to_string(), rt.clone());
         self.spawn_tail(&rt, session_dir(&self.cfg.sessions_root, cwd));
         Ok(WorkerHandle { name: name.to_string() })
     }
@@ -250,7 +251,7 @@ impl Engine for PiEngine {
     }
 
     async fn events(&self, h: &WorkerHandle) -> EngineResult<mpsc::Receiver<EngineEvent>> {
-        self.rt(h)?.rx.lock().unwrap().take().ok_or_else(|| EngineError::Failed("events already taken".into()))
+        lock(&self.rt(h)?.rx).take().ok_or_else(|| EngineError::Failed("events already taken".into()))
     }
 
     async fn request_handoff(&self, h: &WorkerHandle, path: &Path) -> EngineResult<()> {

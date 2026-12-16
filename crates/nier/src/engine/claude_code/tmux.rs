@@ -1,3 +1,4 @@
+use crate::util::sync::lock;
 use async_trait::async_trait;
 use std::sync::Mutex;
 use tokio::io::AsyncWriteExt;
@@ -54,19 +55,19 @@ pub struct FakeTmux {
 
 impl FakeTmux {
     pub fn calls(&self) -> Vec<Call> {
-        self.calls.lock().unwrap().clone()
+        lock(&self.calls).clone()
     }
 
     pub fn sessions(&self) -> Vec<String> {
-        self.sessions.lock().unwrap().clone()
+        lock(&self.sessions).clone()
     }
 
     pub fn add_session(&self, name: &str) {
-        self.sessions.lock().unwrap().push(name.to_string());
+        lock(&self.sessions).push(name.to_string());
     }
 
     pub fn set_pane(&self, text: &str) {
-        *self.pane.lock().unwrap() = text.to_string();
+        *lock(&self.pane) = text.to_string();
     }
 }
 
@@ -78,8 +79,8 @@ fn target_name(args: &[String]) -> Option<String> {
 #[async_trait]
 impl TmuxRunner for FakeTmux {
     async fn run(&self, args: Vec<String>, stdin: Option<Vec<u8>>) -> std::io::Result<TmuxOutput> {
-        self.calls.lock().unwrap().push(Call { args: args.clone(), stdin: stdin.map(|s| String::from_utf8_lossy(&s).into_owned()) });
-        let mut sessions = self.sessions.lock().unwrap();
+        lock(&self.calls).push(Call { args: args.clone(), stdin: stdin.map(|s| String::from_utf8_lossy(&s).into_owned()) });
+        let mut sessions = lock(&self.sessions);
         let mut out = TmuxOutput { success: true, stdout: String::new() };
         match args.first().map(String::as_str) {
             Some("new-session") => {
@@ -94,7 +95,7 @@ impl TmuxRunner for FakeTmux {
                 sessions.retain(|s| Some(s) != name.as_ref());
             }
             Some("list-sessions") => out.stdout = sessions.iter().map(|s| format!("{s}\n")).collect(),
-            Some("capture-pane") => out.stdout = self.pane.lock().unwrap().clone(),
+            Some("capture-pane") => out.stdout = lock(&self.pane).clone(),
             _ => {}
         }
         Ok(out)

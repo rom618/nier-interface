@@ -1,3 +1,4 @@
+use crate::util::sync::lock;
 use crate::engine::claude_code::transcript::LineParser;
 use crate::engine::{EngineEvent, EngineEventKind};
 use serde_json::{Value, json};
@@ -67,12 +68,12 @@ impl Parser {
     }
 
     fn server_request(&mut self, id: &Value, method: &str) -> Vec<EngineEvent> {
-        self.link.requests.lock().unwrap().push((id.clone(), method.to_string()));
+        lock(&self.link.requests).push((id.clone(), method.to_string()));
         vec![notice(format!("codex:{}:req:{id}", self.scope), format!("Codex asked {method}; Nier runs it in Auto and declined"))]
     }
 
     fn response(&mut self, id: &Value, v: &Value) -> Vec<EngineEvent> {
-        let method = id.as_i64().and_then(|i| self.link.methods.lock().unwrap().remove(&i));
+        let method = id.as_i64().and_then(|i| lock(&self.link.methods).remove(&i));
         if let Some(error) = v.get("error") {
             let mut out = vec![notice(format!("codex:{}:rpc:{id}", self.scope), format!("Codex refused {}: {}", method.unwrap_or("a request"), text(error, "message")))];
             if method == Some("turn/start") {
@@ -96,7 +97,7 @@ impl Parser {
         let turn_id = text(params, "turnId");
         match method {
             "turn/started" => {
-                *self.link.turn.lock().unwrap() = Some(text(&params["turn"], "id").to_string());
+                *lock(&self.link.turn) = Some(text(&params["turn"], "id").to_string());
                 Vec::new()
             }
             "turn/completed" => self.turn_completed(&params["turn"]),
@@ -113,7 +114,7 @@ impl Parser {
     }
 
     fn turn_completed(&mut self, turn: &Value) -> Vec<EngineEvent> {
-        *self.link.turn.lock().unwrap() = None;
+        *lock(&self.link.turn) = None;
         let base = format!("codex:{}:{}", self.session, text(turn, "id"));
         let ts = turn.get("completedAt").and_then(Value::as_i64).map(|s| s * 1000);
         match text(turn, "status") {

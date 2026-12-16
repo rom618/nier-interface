@@ -1,3 +1,4 @@
+use crate::util::sync::lock;
 use crate::AppState;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -136,7 +137,7 @@ pub fn redact_body(kind: &str, body: &Value, paths: &[String]) -> (Value, bool) 
 pub fn live_paths(state: &AppState) -> Vec<String> {
     let file = state.config.private_paths_file.clone();
     let mtime = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = lock(&CACHE);
     if let Some(c) = cache.iter().find(|c| c.file == file && c.mtime == mtime && (mtime.is_some() || c.missing_logged)) {
         return c.forms.clone();
     }

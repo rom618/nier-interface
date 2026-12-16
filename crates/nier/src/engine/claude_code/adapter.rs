@@ -1,3 +1,4 @@
+use crate::util::sync::lock;
 use super::tmux::{self, TmuxRunner};
 use super::transcript::{Tailer, project_dir};
 use crate::config::PermissionJudge;
@@ -259,8 +260,8 @@ impl ClaudeCodeEngine {
 
     async fn stop_now(&self, handle: &WorkerHandle) -> EngineResult<()> {
         self.kill(&handle.name).await?;
-        let Some(rt) = self.workers.lock().unwrap().remove(&handle.name) else { return Ok(()) };
-        if let Some(task) = rt.task.lock().unwrap().take() {
+        let Some(rt) = lock(&self.workers).remove(&handle.name) else { return Ok(()) };
+        if let Some(task) = lock(&rt.task).take() {
             task.abort();
         }
         if let Some(path) = &rt.discard {
@@ -326,13 +327,13 @@ impl ClaudeCodeEngine {
         }
         let discard = spec.ephemeral.then(|| path.clone());
         let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session)), rx: Mutex::new(None), task: Mutex::new(None), discard });
-        self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
+        lock(&self.workers).insert(spec.name.clone(), rt.clone());
         self.spawn_tail(&rt, path, offset);
         Ok(handle)
     }
 
     fn rt(&self, handle: &WorkerHandle) -> EngineResult<Arc<WorkerRt>> {
-        self.workers.lock().unwrap().get(&handle.name).cloned().ok_or_else(|| EngineError::NoWorker(handle.name.clone()))
+        lock(&self.workers).get(&handle.name).cloned().ok_or_else(|| EngineError::NoWorker(handle.name.clone()))
     }
 
     async fn input_ready(&self, name: &str) -> EngineResult<bool> {
@@ -370,7 +371,7 @@ impl ClaudeCodeEngine {
 
     fn spawn_tail(&self, rt: &Arc<WorkerRt>, path: PathBuf, offset: u64) {
         let (tx, rx) = mpsc::channel(1024);
-        *rt.rx.lock().unwrap() = Some(rx);
+        *lock(&rt.rx) = Some(rx);
         let poll = self.cfg.poll;
         let task = tokio::spawn(async move {
             let mut tailer = Tailer::starting_at(path, offset);
@@ -399,7 +400,7 @@ impl ClaudeCodeEngine {
                 tokio::time::sleep(poll).await;
             }
         });
-        *rt.task.lock().unwrap() = Some(task);
+        *lock(&rt.task) = Some(task);
     }
 }
 
@@ -439,7 +440,7 @@ impl Engine for ClaudeCodeEngine {
             tokio::time::sleep(self.cfg.poll).await;
         }
         let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.clone())), rx: Mutex::new(None), task: Mutex::new(None), discard: None });
-        self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
+        lock(&self.workers).insert(spec.name.clone(), rt.clone());
         let transcript = dir.join(format!("{session}.jsonl"));
         self.spawn_tail(&rt, transcript.clone(), 0);
         if let Some(text) = &spec.bootstrap {
@@ -463,7 +464,7 @@ impl Engine for ClaudeCodeEngine {
         let session = session_id.ok_or_else(|| EngineError::Failed("no session id to attach to".into()))?;
         let path = project_dir(&self.cfg.projects_dir, cwd).join(format!("{session}.jsonl"));
         let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.to_string())), rx: Mutex::new(None), task: Mutex::new(None), discard: None });
-        self.workers.lock().unwrap().insert(name.to_string(), rt.clone());
+        lock(&self.workers).insert(name.to_string(), rt.clone());
         self.spawn_tail(&rt, path, 0);
         Ok(WorkerHandle { name: name.to_string() })
     }
@@ -474,7 +475,7 @@ impl Engine for ClaudeCodeEngine {
     }
 
     async fn events(&self, handle: &WorkerHandle) -> EngineResult<mpsc::Receiver<EngineEvent>> {
-        self.rt(handle)?.rx.lock().unwrap().take().ok_or_else(|| EngineError::Failed("events already taken".into()))
+        lock(&self.rt(handle)?.rx).take().ok_or_else(|| EngineError::Failed("events already taken".into()))
     }
 
     async fn request_handoff(&self, handle: &WorkerHandle, path: &Path) -> EngineResult<()> {
@@ -524,11 +525,11 @@ impl Engine for ClaudeCodeEngine {
     }
 
     async fn session_id(&self, handle: &WorkerHandle) -> Option<String> {
-        self.rt(handle).ok()?.session_id.lock().unwrap().clone()
+        lock(&self.rt(handle).ok()?.session_id).clone()
     }
 
     async fn context(&self, handle: &WorkerHandle, cwd: &Path) -> Option<ContextRead> {
-        let session = self.rt(handle).ok()?.session_id.lock().unwrap().clone()?;
+        let session = lock(&self.rt(handle).ok()?.session_id).clone()?;
         let path = project_dir(&self.cfg.projects_dir, cwd).join(format!("{session}.jsonl"));
         tokio::task::spawn_blocking(move || super::transcript::last_main_context(&path)).await.ok()?
     }

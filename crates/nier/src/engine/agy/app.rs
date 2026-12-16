@@ -1,3 +1,4 @@
+use crate::util::sync::lock;
 use super::wire::{self, Link};
 use crate::engine::claude_code::tmux::{self, TmuxRunner, shell_quote};
 use crate::engine::claude_code::transcript::Tailer;
@@ -97,14 +98,14 @@ impl Core {
 
     async fn call_echo(&self, method: &'static str, label: &'static str, params: Value, echo: Option<&str>) -> EngineResult<()> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        self.link.methods.lock().unwrap().insert(id, label);
+        lock(&self.link.methods).insert(id, label);
         if let Some(text) = echo {
-            self.link.prompts.lock().unwrap().push((id, text.to_string()));
+            lock(&self.link.prompts).push((id, text.to_string()));
         }
         let sent = self.fifo.write(&request(id, method, params)).await;
         if sent.is_err() {
-            self.link.methods.lock().unwrap().remove(&id);
-            self.link.prompts.lock().unwrap().retain(|(i, _)| *i != id);
+            lock(&self.link.methods).remove(&id);
+            lock(&self.link.prompts).retain(|(i, _)| *i != id);
         }
         sent
     }
@@ -115,16 +116,16 @@ impl Core {
         let params = json!({"sessionId": self.session_id, "prompt": [{"type": "text", "text": text}]});
         let sent = self.call_echo("session/prompt", label, params, (!compact).then_some(text)).await;
         if sent.is_err() {
-            *self.link.running.lock().unwrap() = false;
+            *lock(&self.link.running) = false;
         }
         sent
     }
 
     async fn send(&self, text: &str) -> EngineResult<()> {
         {
-            let mut running = self.link.running.lock().unwrap();
+            let mut running = lock(&self.link.running);
             if *running {
-                self.queued.lock().unwrap().push(text.to_string());
+                lock(&self.queued).push(text.to_string());
                 return Ok(());
             }
             *running = true;
@@ -134,8 +135,8 @@ impl Core {
 
     async fn drain(&self) -> EngineResult<()> {
         let text = {
-            let mut running = self.link.running.lock().unwrap();
-            let mut queued = self.queued.lock().unwrap();
+            let mut running = lock(&self.link.running);
+            let mut queued = lock(&self.queued);
             if *running || queued.is_empty() {
                 return Ok(());
             }
@@ -229,7 +230,7 @@ impl AgyEngine {
     }
 
     fn rt(&self, h: &WorkerHandle) -> EngineResult<Arc<Rt>> {
-        self.workers.lock().unwrap().get(&h.name).cloned().ok_or_else(|| EngineError::NoWorker(h.name.clone()))
+        lock(&self.workers).get(&h.name).cloned().ok_or_else(|| EngineError::NoWorker(h.name.clone()))
     }
 
     async fn run(&self, args: Vec<String>) -> EngineResult<tmux::TmuxOutput> {
@@ -273,7 +274,7 @@ impl AgyEngine {
 
     fn spawn_tail(&self, rt: &Arc<Rt>, name: &str, dir: &Path, skip: u64) {
         let (tx, rx) = mpsc::channel(1024);
-        *rt.rx.lock().unwrap() = Some(rx);
+        *lock(&rt.rx) = Some(rx);
         let (poll, core) = (self.cfg.poll, rt.core.clone());
         let followed = dir.join(FOLLOWED);
         let mut tailer = Tailer::with_parser(dir.join("out.jsonl"), wire::Parser::new(core.session_id.clone(), name.to_string(), rt.model.clone(), core.link.clone()));
@@ -283,7 +284,7 @@ impl AgyEngine {
                 if let Err(e) = tailer.skip_to(skip) {
                     let _ = tx.send(EngineEvent::new(None, EngineEventKind::Unreadable { message: e.to_string() })).await;
                 }
-                core.link.requests.lock().unwrap().clear();
+                lock(&core.link.requests).clear();
             }
             loop {
                 match tailer.poll() {
@@ -307,7 +308,7 @@ impl AgyEngine {
                         }
                     }
                 }
-                let pending = std::mem::take(&mut *core.link.requests.lock().unwrap());
+                let pending = std::mem::take(&mut *lock(&core.link.requests));
                 for (id, reply) in pending {
                     if let Err(e) = core.fifo.write(&answer(&id, &reply)).await
                         && tx.send(EngineEvent::new(None, EngineEventKind::Unreadable { message: format!("could not answer a request of agy: {e}") })).await.is_err()
@@ -326,7 +327,7 @@ impl AgyEngine {
                 tokio::time::sleep(poll).await;
             }
         });
-        *rt.task.lock().unwrap() = Some(task);
+        *lock(&rt.task) = Some(task);
     }
 
     async fn blocked(&self, name: &str, dir: &Path) -> EngineError {
@@ -382,8 +383,8 @@ impl AgyEngine {
 
     async fn stop_now(&self, name: &str) -> EngineResult<()> {
         self.kill(name).await?;
-        if let Some(rt) = self.workers.lock().unwrap().remove(name)
-            && let Some(t) = rt.task.lock().unwrap().take()
+        if let Some(rt) = lock(&self.workers).remove(name)
+            && let Some(t) = lock(&rt.task).take()
         {
             t.abort();
         }
@@ -447,7 +448,7 @@ impl Engine for AgyEngine {
             return Err(EngineError::Failed(format!("agy answered {method} without a session id")));
         };
         let rt = self.new_rt(session.to_string(), spec.model.clone(), spec.effort.clone(), &dir);
-        self.workers.lock().unwrap().insert(spec.name.clone(), rt.clone());
+        lock(&self.workers).insert(spec.name.clone(), rt.clone());
         self.spawn_tail(&rt, &spec.name, &dir, 0);
         if let Some(effort) = &rt.effort {
             let params = json!({"sessionId": session, "configId": "thought_level", "value": effort});
@@ -471,7 +472,7 @@ impl Engine for AgyEngine {
         let worker = name.strip_prefix(NAME_PREFIX).ok_or_else(|| EngineError::Failed(format!("{name} is not an agy worker name")))?;
         let dir = self.cfg.workers_dir.join(worker);
         let rt = self.new_rt(id.to_string(), String::new(), None, &dir);
-        self.workers.lock().unwrap().insert(name.to_string(), rt.clone());
+        lock(&self.workers).insert(name.to_string(), rt.clone());
         let skip = std::fs::read_to_string(dir.join(FOLLOWED)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         self.spawn_tail(&rt, name, &dir, skip);
         Ok(WorkerHandle { name: name.to_string() })
@@ -486,7 +487,7 @@ impl Engine for AgyEngine {
     }
 
     async fn events(&self, h: &WorkerHandle) -> EngineResult<mpsc::Receiver<EngineEvent>> {
-        self.rt(h)?.rx.lock().unwrap().take().ok_or_else(|| EngineError::Failed("events already taken".into()))
+        lock(&self.rt(h)?.rx).take().ok_or_else(|| EngineError::Failed("events already taken".into()))
     }
 
     async fn request_handoff(&self, h: &WorkerHandle, path: &Path) -> EngineResult<()> {
@@ -508,7 +509,7 @@ impl Engine for AgyEngine {
         let rt = self.rt(h)?;
         match key {
             Key::Escape => {
-                if !*rt.core.link.running.lock().unwrap() {
+                if !*lock(&rt.core.link.running) {
                     return Ok(());
                 }
                 rt.core.fifo.write(&json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": rt.core.session_id}})).await
