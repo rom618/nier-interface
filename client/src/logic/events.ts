@@ -1,4 +1,3 @@
-import { type MessageState, lastAgentSeq, tickOf } from "./delivery";
 import type { ConversationEvent, Delivery, ShellOutputBody, ToolCallBody, ToolResultBody } from "../api/types";
 
 export interface ToolLine {
@@ -40,7 +39,6 @@ export type Block =
       queued: boolean;
       delivery?: Delivery;
       error?: string;
-      tick?: MessageState | null;
       output?: ShellOutputBody;
     }
   | { type: "answer"; key: string; answers: AnswerLine[] }
@@ -108,30 +106,24 @@ export function matchLocalSend(list: ConversationEvent[], ev: ConversationEvent)
 export function setDelivery(list: ConversationEvent[], id: number, delivery: Delivery | "read", error?: string | null): ConversationEvent[] {
   const i = list.findIndex((e) => e.id === id);
   const cur = list[i];
-  if (!cur || cur.kind !== "user_text") return list;
+  if (!cur || cur.kind !== "user_text" || delivery === "read") return list;
   const next = list.slice();
-  if (delivery === "read") {
-    next[i] = { ...cur, body: { ...cur.body, read: true } };
-    return next;
-  }
   const body = { ...cur.body, delivery, queued: delivery === "failed" ? false : cur.body.queued };
   if (error) body.error = error;
   else delete body.error;
-  if (delivery !== "delivered") delete body.read;
   next[i] = { ...cur, body };
   return next;
 }
 
-function userBlock(e: Extract<ConversationEvent, { kind: "user_text" }>, agentSeq: number): Block {
+function userBlock(e: Extract<ConversationEvent, { kind: "user_text" }>): Block {
   const { body } = e;
-  return { type: "user", key: `e${e.id}`, id: e.id, seq: e.seq, text: body.text, shell: !!body.shell, queued: !!body.queued, delivery: body.delivery, error: body.error, tick: tickOf(body, e.seq, agentSeq) };
+  return { type: "user", key: `e${e.id}`, id: e.id, seq: e.seq, text: body.text, shell: !!body.shell, queued: !!body.queued, delivery: body.delivery, error: body.error };
 }
 
 export function groupEvents(events: ConversationEvent[], now: number): Block[] {
   const out: Block[] = [];
   const results = new Map<string, ToolResultBody>();
   for (const e of events) if (e.kind === "tool_result") results.set(e.body.call_id, e.body);
-  const agentSeq = lastAgentSeq(events);
   let lastDay = "";
   let agent: Extract<Block, { type: "agent" }> | null = null;
   let tools: ToolLine[] | null = null;
@@ -156,7 +148,7 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
           out.push({ type: "answer", key: `e${e.id}`, answers });
           break;
         }
-        out.push(userBlock(e, agentSeq));
+        out.push(userBlock(e));
         break;
       }
       case "assistant_text":

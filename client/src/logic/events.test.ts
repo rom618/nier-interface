@@ -137,21 +137,11 @@ describe("answers", () => {
   });
 });
 
-describe("read ticks", () => {
-  it("setDelivery with read marks the message read and a later queued state clears it", () => {
+describe("read state", () => {
+  it("a read event changes nothing and a later queued state stays plain", () => {
     const list = [ev(5, "user_text", { text: "hi", delivery: "delivered" })];
-    const read = setDelivery(list, 5, "read");
-    expect(read[0].kind === "user_text" && read[0].body).toMatchObject({ delivery: "delivered", read: true });
-    const again = setDelivery(read, 5, "queued");
-    expect(again[0].kind === "user_text" && again[0].body.read).toBeUndefined();
-  });
-  it("a block carries its tick: sent, read, then answered once an agent text follows", () => {
-    const tickOf = (events: ConversationEvent[]) => {
-      const b = groupEvents(events, T).find((x) => x.type === "user");
-      return b?.type === "user" ? b.tick : undefined;
-    };
-    expect(tickOf([ev(1, "user_text", { text: "a", delivery: "delivered" })])).toBe("sent");
-    expect(tickOf([ev(1, "user_text", { text: "a", delivery: "delivered", read: true })])).toBe("read");
-    expect(tickOf([ev(1, "user_text", { text: "a", delivery: "delivered", read: true }), ev(2, "assistant_text", { text: "ok" })])).toBe("answered");
+    expect(setDelivery(list, 5, "read")).toBe(list);
+    const block = groupEvents(list, T).find((x) => x.type === "user");
+    expect(block && "tick" in block).toBe(false);
   });
 });
