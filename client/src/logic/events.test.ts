@@ -85,6 +85,11 @@ describe("rewindTargets and markers", () => {
     const blocks = groupEvents([ev(1, "marker", { kind: "compact", text: "Conversation compacted" })], 0);
     expect(blocks.find((b) => b.type === "marker")).toMatchObject({ kind: "compact", text: "Conversation compacted" });
   });
+
+  it("a resume marker is a divider with its own text, not a swap marker", () => {
+    const blocks = groupEvents([ev(1, "marker", { kind: "resume", text: "Resumed the full session", session_id: "s1" })], 0);
+    expect(blocks.find((b) => b.type === "marker")).toMatchObject({ kind: "resume", text: "Resumed the full session" });
+  });
 });
 
 describe("sending without waiting", () => {
