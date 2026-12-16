@@ -120,14 +120,14 @@ type Table = Record<string, number>;
 const BIG_FILES: Table = {
   "api/types.ts": 927,
   "components/Composer.tsx": 620,
-  "store/actions.ts": 2099,
+  "store/slices/nav.ts": 2099,
 };
 const BIG_FUNCTIONS: Table = {
   "App.tsx:App": 106,
   "components/Composer.tsx:onKeyDown": 166,
   "keyboard.ts:onKeyDown": 136,
   "logic/events.ts:groupEvents": 105,
-  "store/actions.ts:runSlash": 81,
+  "store/slices/nav.ts:runSlash": 81,
 };
 const BIG_COMPONENTS: Table = {
   "components/ChatHead.tsx:ChatHead": 254,
