@@ -84,8 +84,7 @@ pub(super) async fn wait_backgrounded(state: &AppState, running: &Running, befor
 pub(super) async fn stop_without_handoff(state: &AppState, running: &Running) {
     running.apply(WorkerEvent::StopBegin, now_ms());
     let _ = state.engine.stop(&running.handle).await;
-    mark_dead(state, running).await;
-    broadcast_state(state, running.thread_id, "cold");
+    mark_dead(state, running, "cold").await;
 }
 
 pub async fn restart_after_rewind(state: &AppState, thread_id: i64) -> ServiceResult<()> {

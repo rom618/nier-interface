@@ -46,12 +46,12 @@ pub(super) async fn set_dead(state: &AppState, worker_id: i64) -> ServiceResult<
     crate::services::agent_keys::revoke_for_worker(&state.pool, worker_id).await
 }
 
-pub(super) async fn mark_dead(state: &AppState, r: &Running) {
+pub(super) async fn mark_dead(state: &AppState, r: &Running, announce: &str) {
     if let Err(e) = set_dead(state, r.worker_id).await {
         tracing::error!(error = %e, "worker state write failed");
     }
     state.workers.remove(r);
-    broadcast_state(state, r.thread_id, "dead");
+    broadcast_state(state, r.thread_id, announce);
 }
 
 pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Running>> {
@@ -76,7 +76,7 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
         }
         let was_warm = q::get(&state.pool, running.worker_id).await?.is_some_and(|w| w.state == "warm");
         let context = if was_warm { Some(died_context(state, running.worker_id, "its tmux session was found gone when a message was sent").await) } else { None };
-        mark_dead(state, &running).await;
+        mark_dead(state, &running, "dead").await;
         if let Some(context) = context {
             bugs::report_with(state, BugKind::WorkerDied, None, &format!("worker {} of thread {thread_id} is gone", running.worker_id), context).await;
         }

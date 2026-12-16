@@ -1208,3 +1208,40 @@ async fn a_swap_aborted_for_a_missing_handoff_reports_a_failed_warm_write() {
     assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 1);
     assert_eq!(env.sink.count_of(BugKind::DbWriteFailed), 1);
 }
+
+fn worker_states(rx: &mut tokio::sync::broadcast::Receiver<nier::services::stream::StreamMsg>, thread: i64) -> Vec<String> {
+    let mut out = Vec::new();
+    while let Ok(m) = rx.try_recv() {
+        if let nier::services::stream::StreamMsg::Worker { thread_id, state } = m
+            && thread_id == thread
+        {
+            out.push(state);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn a_swap_announces_the_end_of_the_worker_once() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    let mut rx = env.state.bus.subscribe();
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+    let states = worker_states(&mut rx, t);
+    assert_eq!(states.last().map(String::as_str), Some("cold"));
+    assert!(!states.contains(&"dead".to_string()), "{states:?}");
+}
+
+#[tokio::test]
+async fn a_worker_found_gone_is_announced_dead_once() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    let mut rx = env.state.bus.subscribe();
+    env.engine.die("nier-1");
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms()).await.died, 1);
+    assert_eq!(worker_states(&mut rx, t), vec!["dead"]);
+}

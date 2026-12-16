@@ -97,8 +97,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
         return Err(e.into());
     }
     let _ = state.engine.stop(&running.handle).await;
-    mark_dead(state, running).await;
-    broadcast_state(state, running.thread_id, "cold");
+    mark_dead(state, running, "cold").await;
     Ok(())
 }
 
