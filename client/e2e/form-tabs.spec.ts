@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openTopic, post, start } from "./helpers";
 
-const SHOTS = "/home/dev/.cache/nier/topics/75/tmp/form-tabs";
+const SHOTS = "test-results/shots";
 const QS = [
   "La Poste U1 : les messages réels de Paul et David sont arrivés dans Nier. Je sors la MR du brouillon ?",
   "comprehension 2.0 : la MR !722 est verte. Je la fusionne et je publie en préprod ?",

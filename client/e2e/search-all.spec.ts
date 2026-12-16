@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openTopic, start } from "./helpers";
 
-const SHOTS = "/home/dev/.cache/nier/topics/75/tmp/search-all";
+const SHOTS = "test-results/shots";
 
 test.describe("search in all conversations", () => {
   test.skip(({ isMobile }) => isMobile, "desktop surface");
