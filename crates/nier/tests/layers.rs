@@ -55,8 +55,6 @@ const RANKS: &[(&str, u8)] = &[
     ("side", 6),
     ("slots", 4),
     ("snapshot", 3),
-    ("sort", 4),
-    ("sort_sessions", 4),
     ("stable_exe", 3),
     ("stream", 3),
     ("tasks", 5),
@@ -69,7 +67,6 @@ const RANKS: &[(&str, u8)] = &[
     ("topic_messages", 6),
     ("topic_ops", 4),
     ("topics", 4),
-    ("transcript_change", 4),
     ("transcripts", 4),
     ("update", 7),
     ("upkeep", 7),
@@ -87,15 +84,8 @@ const ALLOWED_BACK_EDGES: &[(&str, usize)] = &[
     ("items->proposals", 1),
     ("items->routing", 1),
     ("pending->items", 1),
-    ("sort->sort_sessions", 1),
-    ("sort->topic_change", 1),
-    ("sort_sessions->sort", 1),
-    ("sort_sessions->topic_change", 1),
-    ("sort_sessions->transcript_change", 1),
     ("topic_ops->topic_change", 1),
     ("topics->topic_change", 1),
-    ("transcript_change->agent", 1),
-    ("transcript_change->sort_sessions", 1),
 ];
 
 const DB_IMPORTS_SERVICES: &[(&str, usize)] = &[];
