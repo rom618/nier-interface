@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 export default defineConfig({
   testDir: ".",
+  testMatch: "*.spec.ts",
   outputDir: join(process.env.NIER_TEST_DIR ?? join(homedir(), ".cache/nier-test"), "results"),
   timeout: 300000,
   workers: 1,

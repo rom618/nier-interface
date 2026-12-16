@@ -18,7 +18,7 @@ async function healthy(): Promise<boolean> {
 export default async function globalSetup() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
   const dir = process.env.NIER_TEST_DIR ?? join(homedir(), ".cache/nier-test");
-  const bin = join(root, "target/release/nier");
+  const bin = process.env.NIER_BIN ?? join(root, "target/release/nier");
   if (!existsSync(bin)) {
     throw new Error(`live e2e needs a release build: run "cargo build --release -p nier" in ${root} (missing ${bin})`);
   }
