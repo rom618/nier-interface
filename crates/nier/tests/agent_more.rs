@@ -155,7 +155,7 @@ async fn attach_imports_into_the_topic_history_and_undo_detaches() {
 #[tokio::test]
 async fn uc_attach_thread_1_attach_to_a_chosen_thread_and_undo_detaches() {
     let (fx, ids, key) = ready().await;
-    let second = nier::db::topics::insert_thread(&fx.env.state.pool, ids.beta.0, None, "Second line", 0, 1).await.unwrap();
+    let second = nier::db::topics::insert_thread(&fx.env.state.pool, ids.beta.0, None, "Second line", 0, "claude-code", 1).await.unwrap();
     let row = fx.row("c-unsorted").await;
     let path = format!("/api/agent/transcripts/{}/attach", row.id);
     let (s, plan) = fx.call(&key, "POST", &path, Some(json!({"topic": "beta", "thread": "Second line"}))).await;

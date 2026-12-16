@@ -6529,10 +6529,13 @@ components:
       - created
       - updated
       - private
+      - default_engine
       properties:
         created:
           type: integer
           format: int64
+        default_engine:
+          type: string
         doc_page:
           type:
           - string

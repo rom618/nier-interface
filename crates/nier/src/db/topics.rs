@@ -17,6 +17,7 @@ pub struct TopicRow {
     pub notes: Option<String>,
     pub doc_page: Option<String>,
     pub private: bool,
+    pub default_engine: String,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow, ToSchema)]
@@ -58,7 +59,7 @@ pub struct ThreadRow {
 
 macro_rules! topic_select {
     ($tail:literal) => {
-        concat!("SELECT id, name, kind, state, folder, perm_mode, created, updated, goal, notes, doc_page, private FROM topics ", $tail)
+        concat!("SELECT id, name, kind, state, folder, perm_mode, created, updated, goal, notes, doc_page, private, default_engine FROM topics ", $tail)
     };
 }
 
@@ -68,13 +69,14 @@ macro_rules! thread_select {
     };
 }
 
-pub async fn insert_topic(pool: &Pool, name: &str, kind: &str, folder: &str, perm_mode: &str, now: i64) -> Result<TopicRow, DbError> {
+pub async fn insert_topic(pool: &Pool, name: &str, kind: &str, folder: &str, perm_mode: &str, default_engine: &str, now: i64) -> Result<TopicRow, DbError> {
     let mut tx = super::begin_write(pool).await?;
-    let id = sqlx::query("INSERT INTO topics (name, kind, folder, perm_mode, created, updated) VALUES (?, ?, ?, ?, ?, ?)")
+    let id = sqlx::query("INSERT INTO topics (name, kind, folder, perm_mode, default_engine, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .bind(name)
         .bind(kind)
         .bind(folder)
         .bind(perm_mode)
+        .bind(default_engine)
         .bind(now)
         .bind(now)
         .execute(&mut *tx)
@@ -85,12 +87,13 @@ pub async fn insert_topic(pool: &Pool, name: &str, kind: &str, folder: &str, per
     get_topic(pool, id).await?.ok_or(DbError::RowNotFound)
 }
 
-pub async fn create_in(pool: &Pool, name: &str, kind: &str, topics_dir: &std::path::Path, perm_mode: &str, now: i64) -> Result<TopicRow, DbError> {
+pub async fn create_in(pool: &Pool, name: &str, kind: &str, topics_dir: &std::path::Path, perm_mode: &str, default_engine: &str, now: i64) -> Result<TopicRow, DbError> {
     let mut tx = super::begin_write(pool).await?;
-    let id = sqlx::query("INSERT INTO topics (name, kind, folder, perm_mode, created, updated) VALUES (?, ?, '', ?, ?, ?)")
+    let id = sqlx::query("INSERT INTO topics (name, kind, folder, perm_mode, default_engine, created, updated) VALUES (?, ?, '', ?, ?, ?, ?)")
         .bind(name)
         .bind(kind)
         .bind(perm_mode)
+        .bind(default_engine)
         .bind(now)
         .bind(now)
         .execute(&mut *tx)
@@ -235,12 +238,13 @@ pub async fn set_topic_state(pool: &Pool, id: i64, state: &str, now: i64) -> Res
     Ok(())
 }
 
-pub async fn insert_thread(pool: &Pool, topic_id: i64, parent: Option<i64>, title: &str, depth: i64, now: i64) -> Result<ThreadRow, DbError> {
-    let id = sqlx::query("INSERT INTO threads (topic_id, parent_thread_id, title, depth, created) VALUES (?, ?, ?, ?, ?)")
+pub async fn insert_thread(pool: &Pool, topic_id: i64, parent: Option<i64>, title: &str, depth: i64, engine: &str, now: i64) -> Result<ThreadRow, DbError> {
+    let id = sqlx::query("INSERT INTO threads (topic_id, parent_thread_id, title, depth, engine, created) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(topic_id)
         .bind(parent)
         .bind(title)
         .bind(depth)
+        .bind(engine)
         .bind(now)
         .execute(pool)
         .await?
@@ -291,6 +295,11 @@ pub async fn set_thread_engine(pool: &Pool, thread_id: i64, engine: &str, now: i
     let topic_id: i64 = sqlx::query_scalar("UPDATE threads SET engine = ? WHERE id = ? RETURNING topic_id").bind(engine).bind(thread_id).fetch_one(&mut *tx).await?;
     sqlx::query("UPDATE topics SET updated = ? WHERE id = ?").bind(now).bind(topic_id).execute(&mut *tx).await?;
     tx.commit().await?;
+    Ok(())
+}
+
+pub async fn set_topic_default_engine(pool: &Pool, topic_id: i64, engine: &str, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE topics SET default_engine = ?, updated = ? WHERE id = ?").bind(engine).bind(now).bind(topic_id).execute(pool).await?;
     Ok(())
 }
 

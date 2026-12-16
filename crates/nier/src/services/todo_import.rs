@@ -634,6 +634,7 @@ mod tests {
             notes: None,
             doc_page: None,
             private: false,
+            default_engine: "claude-code".into(),
         };
         let lookup = Lookup { topics: vec![topic(7, "alpha")] };
         let m = MapOverrides { entries: HashMap::new() };

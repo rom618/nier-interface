@@ -181,7 +181,7 @@ async fn an_open_item_of_another_thread_of_the_topic_covers_it_too() {
     let env = auto_env().await;
     let (t, worker) = busy(&env, "job").await;
     let topic_id = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
-    let other = nier::db::topics::insert_thread(&env.state.pool, topic_id, None, "other", 0, nier::db::now_ms()).await.unwrap();
+    let other = nier::db::topics::insert_thread(&env.state.pool, topic_id, None, "other", 0, "claude-code", nier::db::now_ms()).await.unwrap();
     let open = nier::db::items::insert(
         &env.state.pool,
         &nier::db::items::NewItem { kind: "later".into(), text: "Prévenir  Mathieu".into(), short: "Prévenir Mathieu".into(), topic_id: Some(topic_id), thread_id: Some(other.id), ..Default::default() },
@@ -295,7 +295,7 @@ async fn an_item_made_by_another_thread_of_the_topic_during_the_turn_does_not_st
     let (t, worker) = busy(&env, "job").await;
     let topic = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
     let topic_name = nier::db::topics::get_topic(&env.state.pool, topic).await.unwrap().unwrap().name;
-    let other = nier::db::topics::insert_thread(&env.state.pool, topic, None, "other", 0, nier::db::now_ms()).await.unwrap();
+    let other = nier::db::topics::insert_thread(&env.state.pool, topic, None, "other", 0, "claude-code", nier::db::now_ms()).await.unwrap();
     let key = worker_key_of_thread(&env, other.id).await;
     add_item_as(&env, &key, &topic_name).await;
     assert_eq!(items(&env, other.id).await.len(), 1);

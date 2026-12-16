@@ -313,15 +313,16 @@ async fn move_thread_in(tx: &mut sqlx::SqliteConnection, thread_id: i64, to_topi
     Ok(())
 }
 
-async fn insert_thread_in(tx: &mut sqlx::SqliteConnection, topic_id: i64, title: &str, now: i64) -> Result<i64, DbError> {
-    Ok(sqlx::query("INSERT INTO threads (topic_id, parent_thread_id, title, depth, created) VALUES (?, NULL, ?, 0, ?)").bind(topic_id).bind(title).bind(now).execute(&mut *tx).await?.last_insert_rowid())
+async fn insert_thread_in(tx: &mut sqlx::SqliteConnection, topic_id: i64, title: &str, engine: &str, now: i64) -> Result<i64, DbError> {
+    Ok(sqlx::query("INSERT INTO threads (topic_id, parent_thread_id, title, depth, engine, created) VALUES (?, NULL, ?, 0, ?, ?)").bind(topic_id).bind(title).bind(engine).bind(now).execute(&mut *tx).await?.last_insert_rowid())
 }
 
 pub async fn split_apply(pool: &Pool, source: i64, range_from: &[i64], parts: &[SplitPartRows], topics_dir: &std::path::Path, perm_mode: &str, now: i64) -> Result<(Vec<SplitMade>, bool), DbError> {
     let mut tx = super::begin_write(pool).await?;
     let mut made = Vec::new();
+    let source_engine: String = sqlx::query_scalar("SELECT default_engine FROM topics WHERE id = ?").bind(source).fetch_one(&mut *tx).await?;
     for p in parts {
-        let id = sqlx::query("INSERT INTO topics (name, kind, folder, goal, perm_mode, created, updated) VALUES (?, 'task', '', ?, ?, ?, ?)").bind(&p.name).bind(&p.goal).bind(perm_mode).bind(now).bind(now).execute(&mut *tx).await?.last_insert_rowid();
+        let id = sqlx::query("INSERT INTO topics (name, kind, folder, goal, perm_mode, default_engine, created, updated) VALUES (?, 'task', '', ?, ?, ?, ?, ?)").bind(&p.name).bind(&p.goal).bind(perm_mode).bind(&source_engine).bind(now).bind(now).execute(&mut *tx).await?.last_insert_rowid();
         let folder = topics_dir.join(id.to_string()).to_string_lossy().into_owned();
         sqlx::query("UPDATE topics SET folder = ? WHERE id = ?").bind(&folder).bind(id).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO topic_folders (topic_id, path, kind) VALUES (?, ?, 'current')").bind(id).bind(&folder).execute(&mut *tx).await?;
@@ -331,7 +332,8 @@ pub async fn split_apply(pool: &Pool, source: i64, range_from: &[i64], parts: &[
         let mut created_threads = Vec::new();
         let mut range_thread = None;
         if !p.range.is_empty() {
-            let nt = insert_thread_in(&mut tx, id, &p.name, now).await?;
+            let range_engine: String = sqlx::query_scalar("SELECT t.engine FROM events e JOIN threads t ON t.id = e.thread_id WHERE e.id = ?").bind(p.range[0]).fetch_one(&mut *tx).await?;
+            let nt = insert_thread_in(&mut tx, id, &p.name, &range_engine, now).await?;
             for (n, e) in p.range.iter().enumerate() {
                 sqlx::query("UPDATE events SET thread_id = ?, seq = ? WHERE id = ?").bind(nt).bind(n as i64 + 1).bind(e).execute(&mut *tx).await?;
                 sqlx::query("UPDATE events_fts SET thread_id = ?, topic_id = ? WHERE rowid = ?").bind(nt).bind(id).bind(e).execute(&mut *tx).await?;
@@ -343,7 +345,7 @@ pub async fn split_apply(pool: &Pool, source: i64, range_from: &[i64], parts: &[
         let open_thread = match range_thread.or(p.threads.first().copied()) {
             Some(t) => t,
             None => {
-                let t = insert_thread_in(&mut tx, id, &p.name, now).await?;
+                let t = insert_thread_in(&mut tx, id, &p.name, &source_engine, now).await?;
                 created_threads.push(t);
                 t
             }

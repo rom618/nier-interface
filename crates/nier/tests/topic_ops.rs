@@ -341,7 +341,7 @@ async fn model_is_per_thread() {
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let topic = t["id"].as_i64().unwrap();
     let first = t["threads"][0]["id"].as_i64().unwrap();
-    let second = nier::db::topics::insert_thread(&env.state.pool, topic, None, "other", 0, nier::db::now_ms()).await.unwrap().id;
+    let second = nier::db::topics::insert_thread(&env.state.pool, topic, None, "other", 0, "claude-code", nier::db::now_ms()).await.unwrap().id;
     let (s, v) = env.call("POST", &format!("/api/threads/{first}/model"), Some(json!({"model": "haiku"}))).await;
     assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("next_start")));
     for t in [first, second] {
@@ -415,7 +415,7 @@ async fn two_threads_of_one_topic_run_two_engines() {
     let env = common::env().await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
     let (topic, first) = (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap());
-    let second = nier::db::topics::insert_thread(&env.state.pool, topic, None, "second", 0, 1).await.unwrap();
+    let second = nier::db::topics::insert_thread(&env.state.pool, topic, None, "second", 0, "claude-code", 1).await.unwrap();
     assert_eq!(second.engine, "claude-code");
     env.call("POST", &format!("/api/threads/{}/engine", second.id), Some(json!({"engine": "pi"}))).await;
     env.call("POST", &format!("/api/threads/{first}/messages"), Some(json!({"text": "hi"}))).await;
@@ -435,7 +435,7 @@ async fn moving_a_thread_keeps_its_engine() {
     let (_, a) = env.call("POST", "/api/topics", Some(json!({"name": "a", "kind": "task"}))).await;
     let (_, b) = env.call("POST", "/api/topics", Some(json!({"name": "b", "kind": "task"}))).await;
     let (topic_a, tb) = (a["id"].as_i64().unwrap(), b["id"].as_i64().unwrap());
-    let ta = nier::db::topics::insert_thread(&env.state.pool, topic_a, None, "second", 0, 1).await.unwrap().id;
+    let ta = nier::db::topics::insert_thread(&env.state.pool, topic_a, None, "second", 0, "claude-code", 1).await.unwrap().id;
     env.call("POST", &format!("/api/threads/{ta}/engine"), Some(json!({"engine": "pi"}))).await;
     let (s, v) = env.call("POST", &format!("/api/threads/{ta}/move"), Some(json!({"topic_id": tb, "dry_run": false}))).await;
     assert_eq!(s, 200, "{v}");
@@ -806,7 +806,7 @@ async fn a_move_whose_worker_keeps_running_gives_the_reason() {
     let env = common::env().await;
     let (topic, thread) = warm_topic(&env).await;
     env.idle(thread).await;
-    nier::db::topics::insert_thread(&env.state.pool, topic, None, "second", 0, 1).await.unwrap();
+    nier::db::topics::insert_thread(&env.state.pool, topic, None, "second", 0, "claude-code", 1).await.unwrap();
     let (_, b) = env.call("POST", "/api/topics", Some(json!({"name": "b", "kind": "task"}))).await;
     env.engine.set_no_handoff(true);
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/move"), Some(json!({"topic_id": b["id"], "dry_run": false}))).await;

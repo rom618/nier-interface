@@ -180,6 +180,7 @@ mod tests {
             notes: None,
             doc_page: None,
             private: false,
+            default_engine: "claude-code".into(),
         }
     }
 

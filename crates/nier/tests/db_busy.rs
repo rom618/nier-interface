@@ -37,12 +37,12 @@ async fn a_large_merge_commits_while_live_sessions_keep_writing_events_and_none_
     let dir = tempfile::tempdir().unwrap();
     let pool = nier::db::connect(&dir.path().join("nier.db")).await.unwrap();
     let now = now_ms();
-    let from = topics::insert_topic(&pool, "brainstorm", "task", "/t/from", "auto", now).await.unwrap();
-    let into = topics::insert_topic(&pool, "radis", "task", "/t/into", "auto", now).await.unwrap();
-    let live = topics::insert_topic(&pool, "live", "task", "/t/live", "auto", now).await.unwrap();
-    let from_thread = topics::insert_thread(&pool, from.id, None, "from", 0, now).await.unwrap().id;
-    let into_thread = topics::insert_thread(&pool, into.id, None, "into", 0, now).await.unwrap().id;
-    let live_thread = topics::insert_thread(&pool, live.id, None, "live", 0, now).await.unwrap().id;
+    let from = topics::insert_topic(&pool, "brainstorm", "task", "/t/from", "auto", "claude-code", now).await.unwrap();
+    let into = topics::insert_topic(&pool, "radis", "task", "/t/into", "auto", "claude-code", now).await.unwrap();
+    let live = topics::insert_topic(&pool, "live", "task", "/t/live", "auto", "claude-code", now).await.unwrap();
+    let from_thread = topics::insert_thread(&pool, from.id, None, "from", 0, "claude-code", now).await.unwrap().id;
+    let into_thread = topics::insert_thread(&pool, into.id, None, "into", 0, "claude-code", now).await.unwrap().id;
+    let live_thread = topics::insert_thread(&pool, live.id, None, "live", 0, "claude-code", now).await.unwrap().id;
     seed(&pool, into_thread, into.id, 150_000, 0).await;
     seed(&pool, from_thread, from.id, 2_000, 1).await;
 

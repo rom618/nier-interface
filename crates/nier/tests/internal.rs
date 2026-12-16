@@ -443,7 +443,7 @@ async fn uc_todo_6_item_done_closes_agent_items_of_its_topic_only() {
     let foreign = todo_item(&rig, other, "later", "not mine").await;
     let decision = todo_item(&rig, own, "decision", "pick one").await;
     let api = todo_item(&rig, own, "later", "added through the agent API").await;
-    let sibling = nier::db::topics::insert_thread(&rig.env.state.pool, own, None, "Earlier session", 0, 1).await.unwrap();
+    let sibling = nier::db::topics::insert_thread(&rig.env.state.pool, own, None, "Earlier session", 0, "claude-code", 1).await.unwrap();
     let n = nier::db::items::NewItem { kind: "check".into(), short: "from a sibling".into(), text: "from a sibling".into(), topic_id: Some(own), thread_id: Some(sibling.id), allow_other: true, ..Default::default() };
     let theirs_here = nier::services::items::create(&rig.env.state, n).await.unwrap().id;
     let n = nier::db::items::NewItem { kind: "check".into(), short: "imported".into(), text: "imported".into(), topic_id: Some(own), allow_other: true, source_file: Some("topics/alpha.md".into()), source_line: Some(3), source_text: Some("- [ ] imported".into()), ..Default::default() };

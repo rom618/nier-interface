@@ -629,7 +629,7 @@ async fn haiku_suggests_a_topic_by_its_conversation_and_the_helper_declines_the_
 async fn haiku_suggests_a_topic_and_thread_once_per_message_and_send_there_delivers_into_that_thread() {
     let lp = lp_env(|_| {}).await;
     let vertige = lp.topic("vertige").await;
-    let invoices = nier::db::topics::insert_thread(&lp.env.state.pool, vertige, None, "invoice export", 0, nier::db::now_ms()).await.unwrap().id;
+    let invoices = nier::db::topics::insert_thread(&lp.env.state.pool, vertige, None, "invoice export", 0, "claude-code", nier::db::now_ms()).await.unwrap().id;
     lp.env.engine.set_silent(true);
     lp.live().await;
     lp.daemon.arrive("s1", "Mathieu", "the invoice export of vertige fails", None);
@@ -1072,7 +1072,7 @@ async fn a_dead_resume_suggests_the_topic_that_took_the_old_folder_and_send_ther
     let pool = &lp.env.state.pool;
     let radis = lp.topic("radis").await;
     let cicd = lp.topic("radis_cicd").await;
-    let cicd_thread = nier::db::topics::insert_thread(pool, radis, None, "cicd", 0, nier::db::now_ms()).await.unwrap().id;
+    let cicd_thread = nier::db::topics::insert_thread(pool, radis, None, "cicd", 0, "claude-code", nier::db::now_ms()).await.unwrap().id;
     nier::db::topics::insert_folder(pool, radis, "/home/dev/issues/radis", "legacy", Some(1)).await.unwrap();
     nier::db::topics::insert_folder(pool, cicd, "/home/dev/issues/radis_cicd", "legacy", Some(1)).await.unwrap();
     nier::db::topics::set_moved_to(pool, cicd, Some(cicd_thread)).await.unwrap();

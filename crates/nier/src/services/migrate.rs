@@ -20,8 +20,8 @@ pub async fn import_folders(state: &AppState) -> ServiceResult<usize> {
     for (name, path) in unimported(state).await? {
         let folder = path.to_string_lossy().to_string();
         let now = now_ms();
-        let topic = q::insert_topic(&state.pool, &name, TopicKind::Task.as_str(), &folder, state.config.permission_judge.new_topic_mode(), now).await?;
-        q::insert_thread(&state.pool, topic.id, None, &name, 0, now).await?;
+        let topic = q::insert_topic(&state.pool, &name, TopicKind::Task.as_str(), &folder, state.config.permission_judge.new_topic_mode(), "claude-code", now).await?;
+        q::insert_thread(&state.pool, topic.id, None, &name, 0, "claude-code", now).await?;
         imported += 1;
     }
     Ok(imported)
@@ -306,7 +306,7 @@ async fn migrate_topic(state: &AppState, opts: &Opts, log: &mut Log, t: &q::Topi
     log.push(format!("TOPIC {} {}  {} -> {} (scratch {})", t.id, t.name, short(&old, &opts.home), short(&new, &opts.home), short(&areas.scratch, &opts.home)));
     let handoff_thread = match q::threads_of_topic(&state.pool, t.id).await?.first() {
         Some(th) => th.id.to_string(),
-        None if !opts.dry_run && old.join(entries::HANDOFF).is_file() && !sort => q::insert_thread(&state.pool, t.id, None, &t.name, 0, now_ms()).await?.id.to_string(),
+        None if !opts.dry_run && old.join(entries::HANDOFF).is_file() && !sort => q::insert_thread(&state.pool, t.id, None, &t.name, 0, "claude-code", now_ms()).await?.id.to_string(),
         None => "<new thread>".to_string(),
     };
     let plan = if old.exists() { plan_topic(&old, &areas, sort, state.config.large_file_bytes, &handoff_thread) } else { TopicPlan { steps: Vec::new(), clashes: Vec::new() } };
@@ -474,9 +474,9 @@ async fn orphans(state: &AppState, opts: &Opts, log: &mut Log, found: &[crate::s
         let topic = match q::get_topic_by_name(&state.pool, &name).await? {
             Some(t) => t,
             None => {
-                let t = q::create_in(&state.pool, &name, TopicKind::Task.as_str(), &state.config.topics_dir, state.config.permission_judge.new_topic_mode(), now).await?;
+                let t = q::create_in(&state.pool, &name, TopicKind::Task.as_str(), &state.config.topics_dir, state.config.permission_judge.new_topic_mode(), "claude-code", now).await?;
                 topic_files::ensure_layout(&topic_files::Areas::of(&state.config, t.id, &t.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
-                q::insert_thread(&state.pool, t.id, None, &name, 0, now).await?;
+                q::insert_thread(&state.pool, t.id, None, &name, 0, "claude-code", now).await?;
                 q::set_topic_state(&state.pool, t.id, "archived", now).await?;
                 t
             }
