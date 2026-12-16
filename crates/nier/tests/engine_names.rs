@@ -8,7 +8,6 @@ const ALLOWED: &[(&str, usize)] = &[
     ("config.rs", 2),
     ("services/agent_spec.rs", 1),
     ("services/ccflare.rs", 2),
-    ("services/culled_cleanup.rs", 4),
     ("services/live.rs", 1),
     ("services/migrate.rs", 6),
     ("services/models.rs", 3),
@@ -17,7 +16,6 @@ const ALLOWED: &[(&str, usize)] = &[
     ("services/topic_export.rs", 1),
     ("services/topic_import.rs", 2),
     ("services/topics.rs", 1),
-    ("services/transcripts.rs", 11),
 ];
 
 #[test]

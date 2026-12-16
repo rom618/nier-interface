@@ -36,12 +36,7 @@ fn under_roots(path: &Path, roots: &[&Path]) -> bool {
 }
 
 fn roots_of<'a>(engine: &str, cfg: &'a crate::config::Config) -> Vec<&'a Path> {
-    match engine {
-        "claude-code" => vec![cfg.claude_projects_dir.as_path()],
-        "pi" => vec![cfg.pi_sessions_dir.as_path()],
-        "codex" => cfg.codex_sessions_dirs.iter().map(PathBuf::as_path).collect(),
-        _ => Vec::new(),
-    }
+    crate::engine::profile_of(engine).map_or_else(Vec::new, |p| (p.session_dirs)(cfg))
 }
 
 fn targets_of(row: &TranscriptRow, cfg: &crate::config::Config) -> Targets {
@@ -57,7 +52,7 @@ fn targets_of(row: &TranscriptRow, cfg: &crate::config::Config) -> Targets {
     if is_plain(&path, false) {
         t.files.push(path.clone());
     }
-    if row.engine == "claude-code" && row.parent_id.is_none() {
+    if crate::engine::capabilities_of(&row.engine).contains(&"background") && row.parent_id.is_none() {
         let sibling = path.with_extension("");
         if sibling != path && under_roots(&sibling, &roots) && is_plain(&sibling, true) {
             t.dirs.push(sibling);

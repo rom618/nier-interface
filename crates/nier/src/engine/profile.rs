@@ -198,6 +198,10 @@ pub fn profile_of(id: &str) -> Option<&'static EngineProfile> {
     EngineKind::parse(id).map(profile)
 }
 
+pub fn is_message_line(engine: &str, v: &Value) -> bool {
+    profile_of(engine).map_or(claude_message_line(v), |p| (p.message_line)(v))
+}
+
 pub fn profiles() -> &'static [EngineProfile] {
     &PROFILES
 }

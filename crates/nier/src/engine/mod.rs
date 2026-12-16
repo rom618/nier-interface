@@ -196,6 +196,8 @@ mod tests {
         assert_eq!(context_window("unknown", "m"), 200_000);
         assert_eq!(context_window("unknown", "m[1m]"), 1_000_000);
         assert!(capabilities_of("unknown").is_empty());
+        let background: Vec<bool> = ["claude-code", "pi", "codex", "agy", "unknown"].iter().map(|e| capabilities_of(e).contains(&"background")).collect();
+        assert_eq!(background, [true, false, false, false, false]);
         assert!(capabilities_of("claude-code").contains(&"fork") && capabilities_of("agy").contains(&"compact") && capabilities_of("pi").contains(&"steer") && capabilities_of("codex").contains(&"resume"));
     }
 }

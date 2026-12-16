@@ -3,7 +3,7 @@ use crate::db::events::{self as events_q, NewImported};
 use crate::db::transcripts::{self as q, NewTranscript, Seen, TranscriptRow};
 use crate::db::{now_ms, topics as topics_q, workers as workers_q};
 use crate::engine::claude_code::transcript::parse_timestamp_ms;
-use crate::engine::{EngineEvent, EngineEventKind, codex, transcript_parser};
+use crate::engine::{EngineEvent, EngineEventKind, EngineKind, codex, profile_of, transcript_parser};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::conversation::{EventView, searchable_text};
 use crate::services::redact::{self, redact};
@@ -223,7 +223,7 @@ fn discover_claude(root: &Path, out: &mut Vec<Found>) {
         for entry in sorted_entries(&project) {
             if entry.is_file() && is_jsonl(&entry) {
                 let (cwd, started) = claude_head(&entry);
-                out.extend(found_of("claude-code", stem(&entry), String::new(), entry, cwd, started));
+                out.extend(found_of(EngineKind::ClaudeCode.id(), stem(&entry), String::new(), entry, cwd, started));
             } else if entry.is_dir() {
                 let session = entry.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 for file in sorted_entries(&entry.join("subagents")) {
@@ -232,7 +232,7 @@ fn discover_claude(root: &Path, out: &mut Vec<Found>) {
                         continue;
                     }
                     let (cwd, started) = claude_head(&file);
-                    out.extend(found_of("claude-code", session.clone(), agent, file, cwd, started));
+                    out.extend(found_of(EngineKind::ClaudeCode.id(), session.clone(), agent, file, cwd, started));
                 }
             }
         }
@@ -253,7 +253,7 @@ fn discover_pi(root: &Path, out: &mut Vec<Found>) {
             if id.is_empty() {
                 continue;
             }
-            out.extend(found_of("pi", id, String::new(), file, cwd, started));
+            out.extend(found_of(EngineKind::Pi.id(), id, String::new(), file, cwd, started));
         }
     }
 }
@@ -285,7 +285,7 @@ fn discover_codex(root: &Path, out: &mut Vec<Found>) {
                     Some((m, false)) => (m.id, m.cwd, m.timestamp),
                     None => (stem(&entry), None, None),
                 };
-                out.extend(found_of("codex", id, String::new(), entry, cwd, started));
+                out.extend(found_of(EngineKind::Codex.id(), id, String::new(), entry, cwd, started));
             }
         }
     }
@@ -293,10 +293,9 @@ fn discover_codex(root: &Path, out: &mut Vec<Found>) {
 
 pub fn discover(cfg: &crate::config::Config) -> Vec<Found> {
     let mut out = Vec::new();
-    discover_claude(&cfg.claude_projects_dir, &mut out);
-    discover_pi(&cfg.pi_sessions_dir, &mut out);
-    for dir in &cfg.codex_sessions_dirs {
-        discover_codex(dir, &mut out);
+    for profile in crate::engine::profile::profiles() {
+        let find: fn(&Path, &mut Vec<Found>) = match profile.kind { EngineKind::ClaudeCode => discover_claude, EngineKind::Pi => discover_pi, EngineKind::Codex => discover_codex, EngineKind::Agy => continue };
+        (profile.session_dirs)(cfg).into_iter().for_each(|dir| find(dir, &mut out));
     }
     out.sort_by(|a, b| a.path.cmp(&b.path));
     out
@@ -546,8 +545,7 @@ pub fn mirror_seed_end(path: &Path, engine: &str) -> std::io::Result<Option<u64>
             return Ok(None);
         }
         if let Ok(v) = serde_json::from_slice::<Value>(&buf) {
-            let kind = v.get("type").and_then(Value::as_str).unwrap_or_default();
-            let is_message = if engine == "pi" { kind == "message" } else { matches!(kind, "user" | "assistant") && v.get("isMeta").and_then(Value::as_bool) != Some(true) };
+            let is_message = crate::engine::profile::is_message_line(engine, &v);
             if is_message {
                 let ts = v.get("timestamp").and_then(Value::as_str).unwrap_or_default().to_string();
                 match &first {
@@ -562,7 +560,7 @@ pub fn mirror_seed_end(path: &Path, engine: &str) -> std::io::Result<Option<u64>
 }
 
 async fn mirror_step(state: &AppState, env: &Env, f: &Found, existing: Option<&TranscriptRow>) -> ServiceResult<Option<Outcome>> {
-    if !matches!(f.engine, "claude-code" | "pi") {
+    if !profile_of(f.engine).is_some_and(|p| p.mirrors_history) {
         return Ok(None);
     }
     if let Some(r) = existing
@@ -842,7 +840,7 @@ pub fn imported_event(e: &EngineEvent, row: &TranscriptRow, line_offset: u64, id
         body["content"] = Value::String(clipped);
     }
     let uuid = match &e.uuid {
-        Some(u) if row.engine == "claude-code" => u.clone(),
+        Some(u) if profile_of(&row.engine).is_some_and(|p| p.bare_uuids) => u.clone(),
         Some(u) => format!("{}:{}:{u}", row.engine, row.session_id),
         None => format!("imp:{}:{line_offset}:{idx}", row.id),
     };
@@ -930,7 +928,7 @@ pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<ScanReport> 
 
 pub async fn record_nier_session(state: &AppState, worker_id: i64, session: &str) {
     let Ok(Some(worker)) = workers_q::get(&state.pool, worker_id).await else { return };
-    if !matches!(worker.engine.as_str(), "claude-code" | "pi" | "codex") {
+    if !profile_of(&worker.engine).is_some_and(|p| p.records_sessions) {
         return;
     }
     let Ok(Some(thread)) = topics_q::get_thread(&state.pool, worker.thread_id).await else { return };
