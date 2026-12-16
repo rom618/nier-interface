@@ -25,6 +25,7 @@ pub struct Parser {
     text: Option<(String, String)>,
     called: HashSet<String>,
     finished: HashSet<String>,
+    ended: HashSet<String>,
     window: i64,
 }
 
@@ -71,7 +72,7 @@ pub fn permission_reply(params: &Value) -> Value {
 
 impl Parser {
     pub fn new(session: String, scope: String, model: String, link: Link) -> Self {
-        Self { session, scope, link, model, text: None, called: HashSet::new(), finished: HashSet::new(), window: 0 }
+        Self { session, scope, link, model, text: None, called: HashSet::new(), finished: HashSet::new(), ended: HashSet::new(), window: 0 }
     }
 
     fn flush(&mut self, stop: &str) -> Option<EngineEvent> {
@@ -98,9 +99,12 @@ impl Parser {
     }
 
     fn tool(&mut self, update: &Value) -> Vec<EngineEvent> {
+        let id = text(update, "toolCallId").to_string();
+        if self.ended.contains(&id) {
+            return Vec::new();
+        }
         *self.link.running.lock().unwrap() = true;
         let mut out: Vec<EngineEvent> = self.flush("tool_use").into_iter().collect();
-        let id = text(update, "toolCallId").to_string();
         if self.called.insert(id.clone()) {
             let name = [text(update, "name"), text(update, "kind"), text(update, "title")].into_iter().find(|s| !s.is_empty()).unwrap_or("tool");
             let input = update.get("rawInput").or_else(|| update.get("args")).cloned().unwrap_or(Value::Null);
@@ -168,7 +172,7 @@ impl Parser {
         let cancelled = stop == "cancelled";
         let mut out: Vec<EngineEvent> = self.flush(if cancelled { "tool_use" } else { "end_turn" }).into_iter().collect();
         *self.link.running.lock().unwrap() = false;
-        self.called.clear();
+        self.ended.extend(self.called.drain());
         self.finished.clear();
         if let Some(u) = result.get("usage") {
             let kind = EngineEventKind::Usage {
@@ -324,6 +328,19 @@ mod tests {
         assert!(matches!(&e[0].kind, EngineEventKind::Usage { input: 2161, output: 561, cache_read: 8121, cache_write: 0, model, .. } if model == "gemini-4-hydrogen"), "{e:?}");
         assert_eq!(kinds(&e)[1], &EngineEventKind::UserText { text: INTERRUPTED.into() });
         assert_eq!(e.len(), 2);
+    }
+
+    #[test]
+    fn a_tool_update_after_a_cancel_neither_restarts_the_turn_nor_repeats_the_call() {
+        let (mut p, link) = parser();
+        link.methods.lock().unwrap().insert(7, PROMPT);
+        let call = update(json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "name": "run_command", "status": "in_progress", "rawInput": {"CommandLine": "sleep 60"}}));
+        assert_eq!(feed(&mut p, call).len(), 1);
+        feed(&mut p, json!({"jsonrpc": "2.0", "id": 7, "result": {"stopReason": "cancelled"}}));
+        assert!(!*link.running.lock().unwrap());
+        let late = update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "failed", "args": {"CommandLine": "sleep 60"}}));
+        assert!(feed(&mut p, late).is_empty());
+        assert!(!*link.running.lock().unwrap(), "a late update must not mark the worker busy again");
     }
 
     #[test]
