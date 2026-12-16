@@ -1,7 +1,6 @@
 use crate::AppState;
-use crate::db::topics::ThreadRow;
 use crate::error::ServiceResult;
-use crate::services::topics::{self, TopicKind, TopicView};
+use crate::services::topics::{self, ThreadRow, TopicKind, TopicView};
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::Deserialize;
