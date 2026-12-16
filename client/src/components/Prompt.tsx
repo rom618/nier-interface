@@ -1,69 +1,25 @@
-import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { Item } from "../api/types";
 import { diffOf } from "../logic/diff";
 import { ageStr, minutesSince } from "../logic/format";
-import {
-  type FormState,
-  answerText,
-  choicesOf,
-  chatOffered,
-  cursorOf,
-  formSends,
-  initialForm,
-  isAnswered,
-  loneFree,
-  isPicked,
-  readyAnswers,
-  takesComment,
-  showsFree,
-} from "../logic/promptForm";
-import {
-  promptChat,
-  promptClamp,
-  promptFree,
-  promptGo,
-  promptSelect,
-  promptTab,
-  dismissItem,
-  runScript,
-  sendAnswers,
-  toast,
-  uploadAttachments,
-} from "../store/actions";
+import { type FormState, choicesOf, chatOffered, cursorOf, formSends, initialForm, isAnswered, loneFree, readyAnswers, takesComment, showsFree } from "../logic/promptForm";
+import { promptChat, promptClamp, promptGo, promptTab, dismissItem, runScript, sendAnswers } from "../store/actions";
 import { promptKey } from "../keyboard";
 import { scriptLabel } from "../logic/topics";
 import { blockerList, blockersOf, currentTopicId } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
 import { Btn, useNow } from "./Primitives";
 import { DiffView } from "./DiffView";
-import { IconAttach } from "./Icon";
-import { fitHeight } from "../logic/autosize";
-import { clipboardImages, insertAt, mentionText } from "../logic/attach";
 import { ScriptText } from "./ScriptText";
+import { FormField } from "./PromptField";
+import { OptionList, ReviewList, previewOf } from "./PromptOptions";
+import { DROP_AT, TABN, tabLabelsOf } from "./PromptTabs";
 
-const TABN: Record<string, string> = {
-  question: "Question",
-  permission: "Permission",
-  script: "Script",
-  check: "Check",
-  decision: "Decision",
-  later: "Check",
-  proposal: "Proposal",
-};
-
-const DROP_AT = 6;
-const WORDS = 4;
-
-function tabLabelsOf(items: Item[]): string[] {
-  const names = items.map((t) => (t.form ? t.form.header : TABN[t.kind]));
-  return items.map((t, i) => {
-    if (!t.form || new Set(names).size === names.length) return names[i];
-    const w = t.form.question.trim().split(/\s+/);
-    return `${w.slice(0, WORDS).join(" ")}${w.length > WORDS ? "\u2026" : ""}`;
-  });
-}
-
-export function usePrompt(): { items: Item[]; form: FormState; topic: number | null } {
+export function usePrompt(): {
+  items: Item[];
+  form: FormState;
+  topic: number | null;
+} {
   const topic = useStore(currentTopicId);
   const all = useStore((s) => s.items);
   const sending = useStore((s) => s.sending);
@@ -201,11 +157,7 @@ export function Prompt() {
             <p className="prq">{item.text}</p>
           )}
           <span className="prw prage">waiting {ageStr(minutesSince(item.created, now))}</span>
-          {item.kind === "permission" && item.tool && diffOf(item.tool) ? (
-            <DiffView tool={item.tool} />
-          ) : (
-            item.kind === "permission" && item.cmd?.trim() && <pre className="cmd">{item.cmd}</pre>
-          )}
+          {item.kind === "permission" && item.tool && diffOf(item.tool) ? <DiffView tool={item.tool} /> : item.kind === "permission" && item.cmd?.trim() && <pre className="cmd">{item.cmd}</pre>}
           {item.kind === "script" ? (
             item.run ? (
               <pre className="out">{item.run.lines.slice(-4).join("\n") || "starting..."}</pre>
@@ -215,7 +167,14 @@ export function Prompt() {
                   <Btn small variant="primary" onClick={() => void runScript(item)}>
                     {item.sudo ? "Run as root" : "Run"}
                   </Btn>
-                  <Btn small onClick={() => set({ viewScriptId: viewScript === item.id ? null : item.id })}>
+                  <Btn
+                    small
+                    onClick={() =>
+                      set({
+                        viewScriptId: viewScript === item.id ? null : item.id,
+                      })
+                    }
+                  >
                     {viewScript === item.id ? "Hide script" : "View script"}
                   </Btn>
                   <Btn small variant="ghost" data-act="dismiss" onClick={() => dismissItem(item.id)}>
@@ -231,43 +190,7 @@ export function Prompt() {
             <>
               {item.form?.multi && <div className="prhint">Select all that apply</div>}
               <div className={`optwrap${preview !== undefined ? " withpv" : ""}`}>
-                {!loneFree(item) && (
-                <div className="opts" role={item.form?.multi ? "group" : "radiogroup"}>
-                  {choicesOf(item).map((c, i) => {
-                    const on = isPicked(item, form, i);
-                    const kb = cursorOf(form, item) === i;
-                    if (c.next)
-                      return (
-                        <button key="next" className={`opt${kb ? " cur" : ""}`} data-act="next" onClick={() => promptSelect(i)}>
-                          <span className="optt">
-                            <span className="optl">
-                              <span className="optn">{i + 1}.</span>
-                              {c.label}
-                            </span>
-                          </span>
-                        </button>
-                      );
-                    return (
-                      <button
-                        key={c.label}
-                        className={`opt${on ? " on" : ""}${kb ? " cur" : ""}${c.desc ? " hasd" : ""}`}
-                        role={item.form?.multi ? "checkbox" : "radio"}
-                        aria-checked={on}
-                        onClick={() => promptSelect(i)}
-                      >
-                        <i className={item.form?.multi ? "cb" : "rd"} />
-                        <span className="optt">
-                          <span className="optl">
-                            {item.form ? <span className="optn">{i + 1}.</span> : null}
-                            {c.label}
-                          </span>
-                          {c.desc && <span className="optd">{c.desc}</span>}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                )}
+                {!loneFree(item) && <OptionList item={item} form={form} />}
                 {preview !== undefined && <pre className="optpv">{preview || " "}</pre>}
               </div>
               {wantsInput && <FormField item={item} inputRef={inputRef} className="pfin" label="Your answer" placeholder="Your answer" value={form.answers[item.id]?.free ?? ""} />}
@@ -289,100 +212,10 @@ export function Prompt() {
           )}
         </>
       ) : (
-        <div className="rvl">
-          {items.map((t, i) => {
-            const a = t.kind === "script" ? (t.run ? "running" : "not run yet") : isAnswered(t, form) ? answerText(t, form) : "not answered";
-            return (
-              <button key={t.id} className={`rvr${form.rcur === i ? " cur" : ""}`} onClick={() => promptTab(i)}>
-                <span className="rvq">{t.kind === "script" ? scriptLabel(t).name || t.text : t.text}</span>
-                <span className={`rva${a === "not answered" || a === "not run yet" ? " none" : ""}`}>{a}</span>
-              </button>
-            );
-          })}
-        </div>
+        <ReviewList items={items} form={form} />
       )}
     </div>
   );
-}
-
-function FormField({ item, value, className, label, placeholder, inputRef }: { item: Item; value: string; className: string; label: string; placeholder: string; inputRef?: RefObject<HTMLTextAreaElement | null> }) {
-  const own = useRef<HTMLTextAreaElement>(null);
-  const box = inputRef ?? own;
-  const fileIn = useRef<HTMLInputElement>(null);
-  const attach = async (files: File[]) => {
-    const topic = currentTopicId(getState());
-    if (topic === null || !files.length) return;
-    const pos = box.current?.selectionStart ?? value.length;
-    const saved = await uploadAttachments(topic, files);
-    if (!saved.length) return;
-    const now = box.current?.value ?? value;
-    const next = insertAt(now, Math.min(pos, now.length), mentionText(saved));
-    promptFree(item.id, next.value);
-    setTimeout(() => {
-      box.current?.focus();
-      box.current?.setSelectionRange(next.caret, next.caret);
-    }, 0);
-  };
-  useLayoutEffect(() => {
-    if (box.current) fitHeight(box.current, value, 200);
-  }, [value, box]);
-  return (
-    <div className="pfrow">
-      <textarea
-        ref={box}
-        rows={1}
-        className={className}
-        placeholder={placeholder}
-        aria-label={label}
-        value={value}
-        onChange={(e) => promptFree(item.id, e.target.value)}
-        onPaste={(e) => {
-          const files = Array.from(e.clipboardData.files);
-          if (files.length) {
-            e.preventDefault();
-            void attach(files);
-            return;
-          }
-          if (e.clipboardData.types.includes("text/plain")) return;
-          e.preventDefault();
-          navigator.clipboard
-            .read()
-            .then(clipboardImages)
-            .then(attach, (err: unknown) => toast(`Paste: ${err instanceof Error ? err.message : "clipboard not readable"}`));
-        }}
-        onDragOver={(e) => {
-          if (e.dataTransfer.types.includes("Files")) e.preventDefault();
-        }}
-        onDrop={(e) => {
-          const files = Array.from(e.dataTransfer.files);
-          if (!files.length) return;
-          e.preventDefault();
-          void attach(files);
-        }}
-      />
-      <button type="button" className="attachb pfat" aria-label="Attach files to the form" title="Add files (or paste, or drop them on the box)" onClick={() => fileIn.current?.click()}>
-        <IconAttach />
-      </button>
-      <input
-        ref={fileIn}
-        type="file"
-        multiple
-        hidden
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = "";
-          void attach(files);
-        }}
-      />
-    </div>
-  );
-}
-
-function previewOf(item: Item | null, form: FormState): string | undefined {
-  if (!item?.form || item.form.multi) return undefined;
-  const cs = choicesOf(item);
-  if (!cs.some((c) => c.preview)) return undefined;
-  return cs[cursorOf(form, item)]?.preview ?? "";
 }
 
 export function promptOpen(): boolean {
