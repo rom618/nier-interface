@@ -30,6 +30,7 @@ const RANKS: &[(&str, u8)] = &[
     ("http", 8),
     ("internal", 8),
     ("item_change", 4),
+    ("item_actions", 6),
     ("items", 4),
     ("laposte", 6),
     ("large_files", 7),
@@ -79,11 +80,6 @@ const RANKS: &[(&str, u8)] = &[
 
 const ALLOWED_BACK_EDGES: &[(&str, usize)] = &[
     ("error->db", 1),
-    ("items->laposte", 1),
-    ("items->pending", 1),
-    ("items->proposals", 1),
-    ("items->routing", 1),
-    ("pending->items", 1),
 ];
 
 const DB_IMPORTS_SERVICES: &[(&str, usize)] = &[];

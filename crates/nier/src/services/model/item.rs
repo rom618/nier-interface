@@ -92,3 +92,7 @@ pub struct SimilarTopic {
     pub topic_id: i64,
     pub name: String,
 }
+
+pub fn choice_label(choices: &[Choice], id: &str) -> String {
+    choices.iter().find(|c| c.id == id).map(|c| c.label.clone()).unwrap_or_else(|| id.to_string())
+}
