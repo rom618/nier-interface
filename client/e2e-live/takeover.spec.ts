@@ -4,7 +4,7 @@ const ASK =
   "Use the AskUserQuestion tool to ask me one question (header Color): which color, options Red and Blue. " +
   "Do nothing else until I answer.";
 
-const denied = (lines: any[]) => lines.some((l) => l.type === "user" && JSON.stringify(l.message?.content ?? "").includes("The person wrote a message instead of answering this form"));
+const denied = (lines: any[]) => lines.some((l) => l.type === "user" && JSON.stringify(l.message?.content ?? "").includes("[Request interrupted by user for tool use]"));
 
 async function run(page: any, uc: string) {
   const { topicId, name } = await newTopic("takeover");
