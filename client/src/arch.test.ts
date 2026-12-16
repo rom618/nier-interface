@@ -119,11 +119,9 @@ type Table = Record<string, number>;
 
 const BIG_FILES: Table = {
   "api/types.ts": 927,
-  "components/composer/Composer.tsx": 620,
 };
 const BIG_FUNCTIONS: Table = {
   "App.tsx:App": 106,
-  "components/composer/Composer.tsx:onKeyDown": 166,
   "keyboard.ts:onKeyDown": 136,
   "logic/events.ts:groupEvents": 105,
   "store/slices/send.ts:runSlash": 81,
@@ -131,7 +129,6 @@ const BIG_FUNCTIONS: Table = {
 const BIG_COMPONENTS: Table = {
   "components/ChatHead.tsx:ChatHead": 254,
   "components/Switcher.tsx:Switcher": 252,
-  "components/composer/Composer.tsx:Composer": 525,
 };
 const ENGINE_LITERALS: Table = {
   "api/adapt.ts": 1,
@@ -149,7 +146,7 @@ const API_CLIENT_IN_COMPONENTS: Table = {
   "components/Sort.tsx": 1,
   "components/Switcher.tsx": 1,
   "components/Undo.tsx": 1,
-  "components/composer/Composer.tsx": 1,
+  "components/composer/useAutocomplete.ts": 1,
 };
 
 function measure() {
