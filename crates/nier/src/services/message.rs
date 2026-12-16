@@ -103,11 +103,7 @@ pub fn check_message(text: &str) -> ServiceResult<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Origin {
-    Person,
-    App,
-}
+pub use crate::services::model::event::Origin;
 
 #[cfg(test)]
 mod tests {
