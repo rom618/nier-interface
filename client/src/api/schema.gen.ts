@@ -511,6 +511,8 @@ export interface ItemView {
   name?: string | null;
   origin?: string | null;
   owner: string;
+  plain?: string | null;
+  plan?: string | null;
   questions?: unknown;
   result?: ItemResult | null;
   run?: RunView | null;
