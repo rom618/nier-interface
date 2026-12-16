@@ -220,7 +220,40 @@ async fn a_message_pasted_during_a_running_tool_is_not_reported_until_the_tool_e
         s.tools_idle_since = nier::db::now_ms() + 5000;
     }
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await.undelivered, 0);
+    running.status_for_tests().working = false;
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 6000).await.undelivered, 1);
+}
+
+#[tokio::test]
+async fn a_message_pasted_while_the_model_writes_text_is_not_reported_until_the_turn_ends_or_is_stuck() {
+    let env = common::env_with(|c| {
+        c.undelivered_secs = 0;
+        c.stuck_secs = 3600;
+    })
+    .await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "boot").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_silent(true);
+    say(&env, t, "pasted mid turn").await;
+    env.wait_echoed(t, "pasted mid turn").await;
+    sqlx::query("UPDATE events SET source_uuid = NULL WHERE json_extract(body_json, '$.text') = 'pasted mid turn'").execute(&env.state.pool).await.unwrap();
+    let running = env.state.workers.get(t).unwrap();
+    {
+        let mut s = running.status_for_tests();
+        s.working = true;
+        s.stuck_reported = false;
+        s.tools_idle_since = 0;
+    }
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 41_000).await.undelivered, 0);
+    running.status_for_tests().stuck_reported = true;
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 42_000).await.undelivered, 1);
+    {
+        let mut s = running.status_for_tests();
+        s.stuck_reported = false;
+        s.working = false;
+    }
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 43_000).await.undelivered, 1);
 }
 
 #[tokio::test]
