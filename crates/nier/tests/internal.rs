@@ -617,6 +617,7 @@ async fn uc_takeover_2_overtaking_denies_a_held_permission_and_closes_its_item()
     let payload = json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "ls"}, "session_id": "s"}).to_string();
     let run = tokio::spawn(async move { hook::run(&payload, &c).await });
     let id = open_pending_via_db(&rig).await;
+    blocking_item(&rig).await;
     let done = nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap();
     assert_eq!(done.len(), 1);
     assert_eq!((done[0].pending_id, done[0].context.clone()), (id, None));
@@ -641,6 +642,7 @@ async fn uc_takeover_2_overtaking_a_form_denies_the_hook_and_a_late_answer_confl
     let payload = json!({"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": {"questions": questions}, "session_id": "s"}).to_string();
     let run = tokio::spawn(async move { hook::run(&payload, &c).await });
     let id = open_pending_via_db(&rig).await;
+    blocking_item(&rig).await;
     let done = nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap();
     assert_eq!(done[0].context, None);
     assert_eq!(run.await.unwrap()["hookSpecificOutput"]["decision"]["behavior"], "deny");

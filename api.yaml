@@ -1925,7 +1925,7 @@ paths:
           description: unknown, blocked or client-only command
         '404': {}
         '409':
-          description: agent busy or no worker
+          description: 'agent busy, no worker, or (compact, clear) a form of the thread is open: answer or close the form first'
   /api/threads/{id}/commands:
     get:
       tags:
@@ -4841,6 +4841,11 @@ components:
           - integer
           - 'null'
           format: int64
+        overtaken:
+          type: array
+          items:
+            type: integer
+            format: int64
     ModeIn:
       type: object
       required:

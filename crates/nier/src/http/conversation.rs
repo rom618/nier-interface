@@ -62,13 +62,15 @@ pub struct MessageOut {
     pub event_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overtaken: Vec<i64>,
 }
 
 #[utoipa::path(post, path = "/api/threads/{id}/messages", params(("id" = i64, Path)), request_body = MessageIn, responses((status = 200, body = MessageOut), (status = 400, description = "empty, over 100000 bytes, or a Nier or blocked slash command"), (status = 404), (status = 409, description = "thread done or paused")))]
 pub async fn post_message(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<MessageIn>) -> ServiceResult<Json<MessageOut>> {
     Ok(Json(match crate::services::workers::post_message(&state, id, &body.text, body.now.unwrap_or(false)).await? {
-        crate::services::workers::Posted::Sent(e) => MessageOut { event_id: Some(e.id), held_id: None },
-        crate::services::workers::Posted::Held(h) => MessageOut { event_id: None, held_id: Some(h) },
+        crate::services::workers::Posted::Sent(e, overtaken) => MessageOut { event_id: Some(e.id), held_id: None, overtaken },
+        crate::services::workers::Posted::Held(h) => MessageOut { event_id: None, held_id: Some(h), overtaken: Vec::new() },
     }))
 }
 
@@ -140,7 +142,7 @@ pub async fn commands(State(state): State<AppState>, Path(id): Path<i64>) -> Ser
     Ok(Json(commands::list(&state, id).await?))
 }
 
-#[utoipa::path(post, path = "/api/threads/{id}/command", params(("id" = i64, Path)), request_body = CommandIn, responses((status = 200, body = CommandOut), (status = 400, description = "unknown, blocked or client-only command"), (status = 404), (status = 409, description = "agent busy or no worker")))]
+#[utoipa::path(post, path = "/api/threads/{id}/command", params(("id" = i64, Path)), request_body = CommandIn, responses((status = 200, body = CommandOut), (status = 400, description = "unknown, blocked or client-only command"), (status = 404), (status = 409, description = "agent busy, no worker, or (compact, clear) a form of the thread is open: answer or close the form first")))]
 pub async fn command(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<CommandIn>) -> ServiceResult<Json<CommandOut>> {
     Ok(Json(commands::run(&state, id, &body.name, body.arg.as_deref()).await?))
 }

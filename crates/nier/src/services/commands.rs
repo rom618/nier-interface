@@ -64,6 +64,9 @@ pub async fn run(state: &AppState, thread_id: i64, name: &str, arg: Option<&str>
     if is_blocked(name) {
         return Err(ServiceError::BadRequest(format!("/{name} is not available in Nier: it opens a Claude Code dialog Nier cannot show")));
     }
+    if matches!(name, "compact" | "clear") && crate::services::pending_overtake::has_open(state, thread_id).await? {
+        return Err(ServiceError::Conflict("answer or close the form first".into()));
+    }
     match name {
         "compact" => {
             state.compact(thread_id, arg).await?;
