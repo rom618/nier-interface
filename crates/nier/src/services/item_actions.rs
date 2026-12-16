@@ -17,7 +17,7 @@ pub async fn answer(state: &AppState, id: i64, a: ItemAnswer, session: &str) -> 
             let allow = match a.choice.as_deref() {
                 Some("allow") | Some("allow_always") => true,
                 Some("deny") => false,
-                _ => return Err(ServiceError::BadRequest("choice must be allow, allow_always or deny".into())),
+                other => crate::services::form_view::plan_allows(other).ok_or_else(|| ServiceError::BadRequest("choice must be allow, allow_always or deny (a plan: accept_edits, manual or keep_planning)".into()))?,
             };
             AnswerIn { allow: Some(allow), choice: a.choice.clone(), text: a.note.clone(), answers: None }
         } else {
