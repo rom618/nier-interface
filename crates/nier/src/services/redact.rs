@@ -1,5 +1,6 @@
 use crate::util::sync::lock;
 use crate::AppState;
+use crate::error::{ServiceError, ServiceResult};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -142,7 +143,7 @@ pub fn live_paths(state: &AppState) -> Vec<String> {
         return c.forms.clone();
     }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let (forms, missing) = match crate::services::transcripts::load_private_paths(&file, &home) {
+    let (forms, missing) = match load_private_paths(&file, &home) {
         Ok(p) => (self::forms(&p, &home), false),
         Err(_) => (Vec::new(), true),
     };
@@ -152,6 +153,29 @@ pub fn live_paths(state: &AppState) -> Vec<String> {
     cache.retain(|c| c.file != file);
     cache.push(Cached { file, mtime, forms: forms.clone(), missing_logged: missing });
     forms
+}
+
+fn expand_home(path: &str, home: &Path) -> PathBuf {
+    match path {
+        "~" => home.to_path_buf(),
+        p => p.strip_prefix("~/").map(|rest| home.join(rest)).unwrap_or_else(|| PathBuf::from(p)),
+    }
+}
+
+pub fn load_private_paths(file: &Path, home: &Path) -> ServiceResult<Vec<String>> {
+    let text = std::fs::read_to_string(file).map_err(|_| ServiceError::Conflict(format!("private paths file {} is missing or unreadable; the scan does not run without it", file.display())))?;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let expanded = expand_home(line, home).to_string_lossy().trim_end_matches('/').to_string();
+        if !expanded.is_empty() {
+            out.push(expanded);
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

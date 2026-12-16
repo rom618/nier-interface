@@ -2,29 +2,22 @@ use crate::AppState;
 use crate::db::events::{self as q, AllHit, EventRow, NewEvent, SearchHit};
 use crate::db::{now_ms, topics};
 use crate::error::{ServiceError, ServiceResult};
+use crate::db::events as events_q;
+use crate::services::bugs::{self, BugKind};
 use crate::services::redact;
 use crate::services::stream::StreamMsg;
 use serde::Serialize;
 use serde_json::Value;
 use utoipa::ToSchema;
+use crate::services::ports::WorkerControl;
 
-pub use crate::services::model::event::EventView;
+pub use crate::services::model::event::{Append, EventView};
 
 impl From<EventRow> for EventView {
     fn from(r: EventRow) -> Self {
         let body = serde_json::from_str(&r.body_json).unwrap_or(Value::Null);
         EventView { id: r.id, thread_id: r.thread_id, seq: r.seq, ts: r.ts, kind: r.kind, role: r.role, body }
     }
-}
-
-pub struct Append {
-    pub thread_id: i64,
-    pub kind: &'static str,
-    pub role: &'static str,
-    pub body: Value,
-    pub internal: bool,
-    pub source_uuid: Option<String>,
-    pub ts: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -45,10 +38,7 @@ pub async fn rewind(state: &AppState, thread_id: i64, event_id: i64, dry_run: bo
     let hidden = q::count_messages_from(&state.pool, thread_id, target.seq).await?;
     let text = serde_json::from_str::<Value>(&target.body_json).ok().and_then(|b| b.get("text").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
     let out = RewindOut { dry_run, hidden, text };
-    let running_busy = match state.workers.get(thread_id) {
-        Some(r) => crate::services::workers::busy(state, &r).await,
-        None => false,
-    };
+    let running_busy = state.busy(thread_id).await;
     let busy = running_busy || state.lanes.busy(thread_id) || crate::db::pending::count_open_for_thread(&state.pool, thread_id).await? > 0;
     if busy {
         return Err(ServiceError::Conflict("the agent is working; rewind when it is idle".into()));
@@ -58,11 +48,11 @@ pub async fn rewind(state: &AppState, thread_id: i64, event_id: i64, dry_run: bo
     }
     q::mark_rewound(&state.pool, thread_id, target.seq, now_ms()).await?;
     append(state, Append { thread_id, kind: "marker", role: "system", body: serde_json::json!({"kind": "rewind", "text": "Rewound to an earlier message"}), internal: false, source_uuid: None, ts: None }).await?;
-    crate::services::workers::restart_after_rewind(state, thread_id).await?;
+    state.restart_after_rewind(thread_id).await?;
     Ok(out)
 }
 
-pub const MAX_MESSAGE_BYTES: usize = 100_000;
+pub use crate::services::message::MAX_MESSAGE_BYTES;
 
 pub fn searchable_text(kind: &str, body: &Value) -> Option<String> {
     if matches!(kind, "user_text" | "assistant_text" | "button") {
@@ -113,7 +103,7 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
         return Ok(Some(id));
     }
     if let Some(id) = q::claim_unconfirmed_user_text(&state.pool, thread_id, &text, uuid).await? {
-        crate::services::delivery::confirm_restarted(state, thread_id, &[id]).await;
+        confirm_restarted(state, thread_id, &[id]).await;
         return Ok(Some(id));
     }
     let candidates = q::unclaimed_user_texts(&state.pool, thread_id, MERGED_ECHO_CANDIDATES).await?;
@@ -121,7 +111,7 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
         Some(ids) => {
             let claimed = q::claim_run(&state.pool, &ids, uuid).await?;
             if claimed.is_some() {
-                crate::services::delivery::confirm_restarted(state, thread_id, &ids).await;
+                confirm_restarted(state, thread_id, &ids).await;
             }
             Ok(claimed)
         }
@@ -146,6 +136,27 @@ pub fn merged_run(candidates: &[(i64, String)], text: &str) -> Option<Vec<i64>> 
         }
     }
     None
+}
+
+pub async fn publish(state: &AppState, thread_id: i64, event_id: i64, delivery: &str, error: Option<&str>) {
+    if let Err(e) = events_q::set_delivery(&state.pool, event_id, delivery, error).await {
+        bugs::report(state, BugKind::DbWriteFailed, None, &format!("delivery state write failed: {e}")).await;
+    }
+    state.bus.send(StreamMsg::Delivery { thread_id, event_id, state: delivery.to_string(), error: error.map(str::to_string) });
+}
+
+pub const WHY_RESTARTED: &str = "Nier restarted before delivery";
+pub const WHY_HELD_RESENT: &str = "Nier restarted; the held messages will be sent again";
+
+pub async fn confirm_restarted(state: &AppState, thread_id: i64, ids: &[i64]) {
+    match events_q::failed_with(&state.pool, ids, WHY_RESTARTED).await {
+        Ok(found) => {
+            for id in found {
+                publish(state, thread_id, id, "delivered", None).await;
+            }
+        }
+        Err(e) => bugs::report(state, BugKind::DbWriteFailed, None, &format!("delivery state read failed: {e}")).await,
+    }
 }
 
 #[cfg(test)]

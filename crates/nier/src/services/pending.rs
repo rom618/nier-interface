@@ -5,13 +5,13 @@ use crate::db::now_ms;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugKind};
 use crate::services::stream::StreamMsg;
-use crate::services::workers;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use tokio::sync::oneshot;
 use utoipa::ToSchema;
+use crate::services::ports::WorkerControl;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
 pub struct AnswerIn {
@@ -342,7 +342,7 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
                 let sent = tx.send(Decision { allow, message, updated_permissions, updated_input: None }).is_ok();
                 if sent && allow && let Some(note) = a.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
                     let text = format!("Comment on the permission you just got: {note}");
-                    if let Err(e) = workers::send_message(state, row.thread_id, &text).await {
+                    if let Err(e) = state.send_message(row.thread_id, &text).await {
                         tracing::warn!(error = %e, pending_id = id, "comment on an allowed permission was not delivered");
                     }
                 }
@@ -355,14 +355,14 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
             None => {
                 let (paste, context) = form_answers_paste(id, &payload, &a);
                 match paste {
-                    Some(text) => workers::send_with_context(state, row.thread_id, &text, &context).await.is_ok(),
-                    None => workers::send_from_app(state, row.thread_id, &context).await.is_ok(),
+                    Some(text) => state.send_with_context(row.thread_id, &text, &context).await.is_ok(),
+                    None => state.send_from_app(row.thread_id, &context).await.is_ok(),
                 }
             }
         },
         _ => {
             let text = question_answer_text(id, &payload, &a);
-            workers::send_with_context(state, row.thread_id, &text, &question_context(id, &payload)).await.is_ok()
+            state.send_with_context(row.thread_id, &text, &question_context(id, &payload)).await.is_ok()
         }
     };
     let line = match (row.kind.as_str(), permission_allow) {

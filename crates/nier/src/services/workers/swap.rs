@@ -1,45 +1,13 @@
 use super::projection::{self, DbState};
 use crate::AppState;
 use crate::db::{now_ms, pending as pending_q, topics as topics_q};
-use crate::error::{ServiceError, ServiceResult};
+use crate::error::ServiceResult;
 use crate::services::bootstrap::{self};
 use crate::services::bugs::{self, BugKind};
 use crate::services::conversation::{self, Append};
 use serde_json::json;
 use std::sync::Arc;
 use super::*;
-
-#[derive(Debug)]
-pub enum SwapError {
-    Busy(&'static str),
-    NoSummary,
-    Failed(ServiceError),
-}
-
-impl std::fmt::Display for SwapError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            SwapError::Busy(why) => f.write_str(why),
-            SwapError::NoSummary => f.write_str("the agent did not write its summary"),
-            SwapError::Failed(e) => e.fmt(f),
-        }
-    }
-}
-
-impl From<crate::db::DbError> for SwapError {
-    fn from(e: crate::db::DbError) -> Self {
-        SwapError::Failed(e.into())
-    }
-}
-
-impl From<SwapError> for ServiceError {
-    fn from(e: SwapError) -> Self {
-        match e {
-            SwapError::Failed(e) => e,
-            refused => ServiceError::Conflict(refused.to_string()),
-        }
-    }
-}
 
 pub async fn swap(state: &AppState, running: &Arc<Running>) -> Result<(), SwapError> {
     swap_to(state, running, None).await
@@ -134,12 +102,5 @@ pub async fn stop_thread(state: &AppState, thread_id: i64) -> ServiceResult<()> 
     match state.workers.get(thread_id) {
         Some(running) => Ok(swap(state, &running).await?),
         None => Ok(()),
-    }
-}
-
-pub fn not_stopped(who: &str, e: ServiceError) -> ServiceError {
-    match e {
-        ServiceError::Conflict(why) => ServiceError::Conflict(format!("{who} could not be stopped: {why}")),
-        e => e,
     }
 }

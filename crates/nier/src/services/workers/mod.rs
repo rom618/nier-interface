@@ -3,6 +3,7 @@ mod lifecycle;
 mod messages;
 mod meta;
 mod observer;
+mod ports_impl;
 mod projection;
 mod registry;
 mod state;
@@ -10,6 +11,7 @@ mod sweeper;
 mod swap;
 
 pub use crate::services::message::{Origin, message_parts};
+pub use crate::services::ports::{Accepted, Restart, SwapError, not_stopped};
 pub use control::*;
 pub use lifecycle::*;
 pub use messages::*;
