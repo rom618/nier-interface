@@ -11,7 +11,7 @@ async function open(page: Page) {
   await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
 }
 
-const field = (page: Page) => page.locator("#prompt input.pfin");
+const field = (page: Page) => page.locator("#prompt textarea.pfin");
 
 test.describe("Other field", () => {
   test("click on Other, then type straight away", async ({ page }) => {

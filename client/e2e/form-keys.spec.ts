@@ -122,7 +122,7 @@ test.describe("form keys", () => {
     await expect(tab(page)).toContainText("Extras");
   });
 
-  test("D2: Space toggles; Enter checks the highlighted entry, keeps the others and moves on, and never unchecks", async ({ page }) => {
+  test("D2: Space and Enter toggle the highlighted entry; the Next row moves on", async ({ page }) => {
     await openForm(page, [DB, EXTRAS]);
     await page.keyboard.press("Tab");
     await page.keyboard.press("Space");
@@ -134,10 +134,16 @@ test.describe("form keys", () => {
     await page.keyboard.press("ArrowDown");
     await page.locator("#prompt").screenshot({ path: "test-results/form-multi.png" });
     await page.keyboard.press("Enter");
+    await expect(page.getByRole("checkbox", { name: "3.Metrics" })).toHaveAttribute("aria-checked", "true");
+    await expect(tab(page)).toContainText("Extras");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expect(cur(page)).toContainText("Next");
+    await page.keyboard.press("Enter");
     await expect(tab(page)).toHaveText("Review");
     await expect(page.locator(".rvr", { hasText: "Which extras?" })).toContainText("Auth, Metrics");
     await page.keyboard.press("ArrowLeft");
-    await expect(cur(page)).toContainText("Metrics");
+    await expect(cur(page)).toContainText("Next");
     await page.keyboard.press("Enter");
     await expect(tab(page)).toHaveText("Review");
     await expect(page.locator(".rvr", { hasText: "Which extras?" })).toContainText("Auth, Metrics");
@@ -155,6 +161,8 @@ test.describe("form keys", () => {
   test("D1: a digit on a one-question form sends too; a one-question multi-select form keeps the review", async ({ page }) => {
     await openForm(page, [EXTRAS]);
     await page.keyboard.press("Enter");
+    await expect(tab(page)).toContainText("Extras");
+    await page.keyboard.press("Tab");
     await expect(tab(page)).toHaveText("Review");
     expect(await answersOf(page)).toHaveLength(0);
     await page.keyboard.press("Enter");
@@ -182,6 +190,7 @@ test.describe("form keys", () => {
     expect(await docEsc(page)).toBe(0);
     expect(await answersOf(page)).toHaveLength(0);
     await input.click();
+    await page.keyboard.press("Control+Home");
     await page.keyboard.press("ArrowUp");
     await expect(input).not.toBeFocused();
     await expect(cur(page)).toContainText("MySQL");
@@ -198,7 +207,9 @@ test.describe("form keys", () => {
   test("Other in multi-select: Enter checks it and opens the field, empty text is refused with a message", async ({ page }) => {
     await openForm(page, [DB, EXTRAS]);
     await page.keyboard.press("Tab");
-    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     const input = page.getByRole("textbox", { name: "Your answer" });
     await expect(input).toBeFocused();
@@ -223,6 +234,7 @@ test.describe("form keys", () => {
     await expect(tab(page)).toContainText("Extras");
     await expect(page.locator("#prompt .prmsg")).toContainText("Answer this question first");
     await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
     await expect(tab(page)).toHaveText("Review");
     await page.locator("#prompt").screenshot({ path: "test-results/form-review.png" });
     await page.keyboard.press("Enter");

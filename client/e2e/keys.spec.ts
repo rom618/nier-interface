@@ -273,7 +273,7 @@ test.describe("keyboard", () => {
     await page.keyboard.press("?");
     await expect(page.locator("#help")).toHaveCount(0);
     await expect(page.locator("#prompt .opt.cur")).toContainText("Other");
-    await expect(page.locator("#prompt input.pfin")).toHaveValue("?");
+    await expect(page.locator("#prompt textarea.pfin")).toHaveValue("?");
   });
 
   test("Go through blocking walks other topics' blocking items, one at a time, then review and send", async ({ page }) => {
