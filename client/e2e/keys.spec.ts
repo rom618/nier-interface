@@ -272,7 +272,7 @@ test.describe("keyboard", () => {
     await page.locator("body").click({ position: { x: 5, y: 450 } });
     await page.keyboard.press("?");
     await expect(page.locator("#help")).toHaveCount(0);
-    await expect(page.locator("#prompt .opt.cur")).toContainText("Other");
+    await expect(page.locator("#prompt .pfin.cur")).toBeVisible();
     await expect(page.locator("#prompt textarea.pfin")).toHaveValue("?");
   });
 

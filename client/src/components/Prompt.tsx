@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { Item } from "../api/types";
 import { diffOf } from "../logic/diff";
 import { ageStr, minutesSince } from "../logic/format";
-import { type FormState, choicesOf, chatOffered, cursorOf, formSends, initialForm, isAnswered, loneFree, readyAnswers, takesComment, showsFree } from "../logic/promptForm";
+import { type FormState, choicesOf, chatOffered, cursorOf, formSends, initialForm, isAnswered, isPicked, loneFree, readyAnswers, takesComment, showsFree } from "../logic/promptForm";
 import { promptChat, promptClamp, promptGo, promptTab, dismissItem, runScript, sendAnswers } from "../store/actions";
 import { promptKey } from "../keyboard";
 import { scriptLabel } from "../logic/topics";
@@ -12,7 +12,7 @@ import { Btn, useNow } from "./Primitives";
 import { DiffView } from "./DiffView";
 import { ScriptText } from "./ScriptText";
 import { FormField } from "./PromptField";
-import { OptionList, ReviewList, previewOf } from "./PromptOptions";
+import { NextRow, OptionList, ReviewList, ownsField, previewOf } from "./PromptOptions";
 import { DROP_AT, TABN, tabLabelsOf } from "./PromptTabs";
 
 export function usePrompt(): {
@@ -199,7 +199,17 @@ export function Prompt() {
                 {!loneFree(item) && <OptionList item={item} form={form} />}
                 {preview !== undefined && <pre className="optpv">{preview || " "}</pre>}
               </div>
-              {wantsInput && <FormField item={item} inputRef={inputRef} className="pfin" label="Your answer" placeholder="Your answer" value={form.answers[item.id]?.free ?? ""} />}
+              {(wantsInput || ownsField(item)) && (
+                <FormField
+                  item={item}
+                  inputRef={inputRef}
+                  className={`pfin${cursorOn(item, form) ? " cur" : ""}${isPickedFree(item, form) ? " on" : ""}`}
+                  label="Your answer"
+                  placeholder={loneFree(item) ? "Your answer" : "Or write your own answer"}
+                  value={form.answers[item.id]?.free ?? ""}
+                />
+              )}
+              <NextRow item={item} form={form} />
               {form.msg && (
                 <div className="prmsg" role="status">
                   {form.msg}
@@ -213,7 +223,8 @@ export function Prompt() {
                   </span>
                 </button>
               )}
-              {takesComment(item) && <FormField item={item} className="pfin pcom" label="Comment" placeholder="Add a comment (optional)" value={form.answers[item.id]?.free ?? ""} />}
+              {takesComment(item) && <FormField item={item} className="pfin pcom" label="Comment" placeholder="Why not, or what to do instead (optional)" value={form.answers[item.id]?.free ?? ""} />}
+              <KeyHints item={item} lone={lone} />
             </>
           )}
         </>
@@ -223,6 +234,45 @@ export function Prompt() {
     </div>
   );
 }
+
+function KeyHints({ item, lone }: { item: Item; lone: boolean }) {
+  const own = ownsField(item);
+  const count = choicesOf(item).filter((c) => !c.next && !(own && c.free)).length;
+  return (
+    <div className="pkeys" aria-hidden="true">
+      {!loneFree(item) && count > 0 && (
+        <span>
+          <kbd>1</kbd>
+          {count > 1 && (
+            <>
+              -<kbd>{count}</kbd>
+            </>
+          )}{" "}
+          pick
+        </span>
+      )}
+      <span>
+        <kbd>{"\u2191"}</kbd>
+        <kbd>{"\u2193"}</kbd> move
+      </span>
+      {!lone && (
+        <span>
+          <kbd>Tab</kbd> next
+        </span>
+      )}
+      <span>
+        <kbd>Enter</kbd> submit
+      </span>
+      <span>
+        <kbd>Esc</kbd> close
+      </span>
+    </div>
+  );
+}
+
+const freeIndex = (item: Item): number => choicesOf(item).findIndex((c) => c.free);
+const cursorOn = (item: Item, form: FormState): boolean => freeIndex(item) >= 0 && cursorOf(form, item) === freeIndex(item) && !loneFree(item);
+const isPickedFree = (item: Item, form: FormState): boolean => freeIndex(item) >= 0 && isPicked(item, form, freeIndex(item)) && !loneFree(item);
 
 export function promptOpen(): boolean {
   const s = getState();

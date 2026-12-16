@@ -16,7 +16,7 @@ const field = (page: Page) => page.locator("#prompt textarea.pfin");
 test.describe("Other field", () => {
   test("click on Other, then type straight away", async ({ page }) => {
     await open(page);
-    await page.locator("#prompt .opt", { hasText: "Other" }).click();
+    await field(page).click();
     await expect(field(page)).toBeFocused();
     await page.keyboard.type("MariaDB");
     await expect(field(page)).toHaveValue("MariaDB");
@@ -29,7 +29,7 @@ test.describe("Other field", () => {
       await open(page);
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("ArrowDown");
-      await expect(page.locator("#prompt .opt.cur")).toContainText("Other");
+      await expect(field(page)).toHaveClass(/\bcur\b/);
       await expect(field(page)).toBeFocused();
       await page.keyboard.type("Oracle");
       await expect(field(page)).toHaveValue("Oracle");
@@ -40,7 +40,7 @@ test.describe("Other field", () => {
     test("typing from an option jumps to Other with that character", async ({ page }) => {
       await open(page);
       await page.keyboard.type("Redis");
-      await expect(page.locator("#prompt .opt.cur")).toContainText("Other");
+      await expect(field(page)).toHaveClass(/\bcur\b/);
       await expect(field(page)).toHaveValue("Redis");
       await expect(field(page)).toBeFocused();
     });
@@ -76,7 +76,6 @@ test.describe("a question with no options", () => {
     const tab = page.locator("#prompt .ptab", { hasText: "Question" });
     await expect(tab).toBeVisible();
     await tab.click();
-    await expect(page.locator("#prompt .opt", { hasText: "Other" })).toHaveCount(0);
     await expect(page.locator("#prompt [role=radio]")).toHaveCount(0);
     await expect(field(page)).toBeVisible();
     await field(page).fill("Nina");

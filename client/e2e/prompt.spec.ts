@@ -49,7 +49,7 @@ test.describe("blocking prompt", () => {
 
   test("Other needs text before it counts as answered", async ({ page }) => {
     await start(page);
-    await page.getByRole("radio", { name: "Other" }).click();
+    await page.locator("#prompt textarea.pfin").click();
     await expect(page.locator("#prompt .ptab").first()).not.toContainText("\u2713");
     await page.locator(".pfin").fill("noon");
     await expect(page.locator("#prompt .ptab").first()).toContainText("\u2713");
@@ -60,7 +60,7 @@ test.describe("blocking prompt", () => {
     await start(page);
     await page.locator("body").click({ position: { x: 5, y: 450 } });
     await page.keyboard.press("ArrowDown");
-    await expect(page.locator(".opt.cur")).toHaveText("02:00, as before");
+    await expect(page.locator(".opt.cur .optl")).toHaveText("02:00, as before");
     await page.keyboard.press("Space");
     await expect(page.getByRole("radio", { name: "02:00, as before" })).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press("ArrowRight");
@@ -257,7 +257,7 @@ test.describe("ask forms", () => {
   test("UC-ask-6: a long answer wraps onto more lines and the arrows move inside it", async ({ page }) => {
     await start(page);
     await addPermission(page, FORM);
-    await page.locator("#prompt .opt", { hasText: "Other" }).click();
+    await page.locator("#prompt textarea.pfin").click();
     const input = page.getByRole("textbox", { name: "Your answer" });
     const h1 = (await input.boundingBox())?.height ?? 0;
     await input.fill("word ".repeat(80).trim());
@@ -273,7 +273,7 @@ test.describe("ask forms", () => {
   test("UC-ask-2: Other puts the answer box right under the options, as wide as they are", async ({ page }) => {
     await start(page);
     await addPermission(page, FORM);
-    await page.locator("#prompt .opt", { hasText: "Other" }).click();
+    await page.locator("#prompt textarea.pfin").click();
     const input = page.getByRole("textbox", { name: "Your answer" });
     await expect(input).toBeVisible();
     const ib = await input.boundingBox();
@@ -326,10 +326,10 @@ test.describe("ask forms", () => {
     await page.keyboard.press("2");
     await expect(page.locator("#prompt .ptab.on")).toContainText("Extras");
     await page.keyboard.press("1");
-    await expect(page.getByRole("checkbox", { name: "1.Auth" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("checkbox", { name: "Auth" })).toHaveAttribute("aria-checked", "true");
     await page.getByRole("tab", { name: /Database/ }).click();
-    await expect(page.getByRole("radio", { name: "2.Postgres" })).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByRole("radio")).toHaveCount(3);
+    await expect(page.getByRole("radio", { name: "Postgres" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("radio")).toHaveCount(2);
     await page.getByRole("tab", { name: "Review" }).click();
     await expect(page.locator(".rvr", { hasText: "Which database?" })).toContainText("Postgres");
   });
@@ -338,7 +338,7 @@ test.describe("ask forms", () => {
     await start(page);
     const q = "Messages between Claude sessions on kiosk and desk: may a session on kiosk message a session on desk on its own? Today kiosk can never start anything on desk.";
     await addPermission(page, { ...FORM, questions: [{ question: q, header: "Direction", options: [{ label: "Replies only" }, { label: "Two-way" }] }, FORM.questions[1]] });
-    await page.locator("#prompt .opt", { hasText: "Other" }).click();
+    await page.locator("#prompt textarea.pfin").click();
     await page.getByRole("textbox", { name: "Your answer" }).fill("start from the beginning. both machines use claude code, so the relay should be generic and not specific to kiosk, as desk may want to talk to other machines too.");
     await page.getByRole("tab", { name: "Review" }).click();
     const row = page.locator(".rvr").first();

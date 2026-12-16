@@ -3,23 +3,16 @@ import { type FormState, answerText, choicesOf, cursorOf, isAnswered, isPicked }
 import { promptSelect, promptTab } from "../store/actions";
 import { scriptLabel } from "../logic/topics";
 
+export const ownsField = (item: Item): boolean => (!!item.form || item.kind === "question") && choicesOf(item).some((c) => c.free);
+
 export function OptionList({ item, form }: { item: Item; form: FormState }) {
+  const own = ownsField(item);
   return (
     <div className="opts" role={item.form?.multi ? "group" : "radiogroup"}>
       {choicesOf(item).map((c, i) => {
+        if (c.next || (own && c.free)) return null;
         const on = isPicked(item, form, i);
         const kb = cursorOf(form, item) === i;
-        if (c.next)
-          return (
-            <button key="next" className={`opt${kb ? " cur" : ""}`} data-act="next" onClick={() => promptSelect(i)}>
-              <span className="optt">
-                <span className="optl">
-                  <span className="optn">{i + 1}.</span>
-                  {c.label}
-                </span>
-              </span>
-            </button>
-          );
         return (
           <button
             key={c.label}
@@ -28,18 +21,29 @@ export function OptionList({ item, form }: { item: Item; form: FormState }) {
             aria-checked={on}
             onClick={() => promptSelect(i)}
           >
-            <i className={item.form?.multi ? "cb" : "rd"} />
+            <span className="optn" aria-hidden="true">{i + 1}</span>
             <span className="optt">
-              <span className="optl">
-                {item.form ? <span className="optn">{i + 1}.</span> : null}
-                {c.label}
-              </span>
+              <span className="optl">{c.label}</span>
               {c.desc && <span className="optd">{c.desc}</span>}
             </span>
+            {item.form?.multi && <i className="cb" />}
           </button>
         );
       })}
     </div>
+  );
+}
+
+export function NextRow({ item, form }: { item: Item; form: FormState }) {
+  const i = choicesOf(item).findIndex((c) => c.next);
+  if (i < 0) return null;
+  return (
+    <button className={`opt nextrow${cursorOf(form, item) === i ? " cur" : ""}`} data-act="next" onClick={() => promptSelect(i)}>
+      <span className="optn" aria-hidden="true">{i + 1}</span>
+      <span className="optt">
+        <span className="optl">{choicesOf(item)[i].label}</span>
+      </span>
+    </button>
   );
 }
 

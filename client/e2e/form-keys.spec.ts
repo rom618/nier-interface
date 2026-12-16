@@ -51,7 +51,7 @@ test.describe("form keys", () => {
     await page.keyboard.press("ArrowUp");
     await expect(cur(page)).toContainText("Chat about this");
     await page.keyboard.press("ArrowUp");
-    await expect(cur(page)).toContainText("Other");
+    await expect(page.locator("#prompt .pfin.cur")).toBeVisible();
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
     await expect(cur(page)).toContainText("SQLite");
@@ -71,12 +71,12 @@ test.describe("form keys", () => {
     await expect(tab(page)).toContainText("Extras");
     await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toContainText("✓");
     await page.keyboard.press("Shift+Tab");
-    await expect(page.getByRole("radio", { name: "1.SQLite" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("radio", { name: "SQLite" })).toHaveAttribute("aria-checked", "true");
   });
 
   test("a click moves the cursor there, and Enter acts on the highlighted option", async ({ page }) => {
     await openForm(page, [DB, EXTRAS]);
-    await page.getByRole("radio", { name: "2.Postgres" }).click();
+    await page.getByRole("radio", { name: "Postgres" }).click();
     await expect(cur(page)).toContainText("Postgres");
     await page.keyboard.press("ArrowDown");
     await expect(cur(page)).toContainText("MySQL");
@@ -84,7 +84,7 @@ test.describe("form keys", () => {
     await page.keyboard.press("Enter");
     await expect(tab(page)).toContainText("Extras");
     await page.keyboard.press("ArrowLeft");
-    await expect(page.getByRole("radio", { name: "3.MySQL" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("radio", { name: "MySQL" })).toHaveAttribute("aria-checked", "true");
   });
 
   test("keys still work after clicking a tab", async ({ page }) => {
@@ -95,7 +95,7 @@ test.describe("form keys", () => {
     await page.keyboard.press("Enter");
     await expect(tab(page)).toContainText("Extras");
     await page.getByRole("tab", { name: /Database/ }).click();
-    await expect(page.getByRole("radio", { name: "2.Postgres" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("radio", { name: "Postgres" })).toHaveAttribute("aria-checked", "true");
   });
 
   test("digits pick on single-select and toggle on multi-select", async ({ page }) => {
@@ -104,10 +104,10 @@ test.describe("form keys", () => {
     await expect(tab(page)).toContainText("Extras");
     await page.keyboard.press("1");
     await page.keyboard.press("3");
-    await expect(page.getByRole("checkbox", { name: "1.Auth" })).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByRole("checkbox", { name: "3.Metrics" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("checkbox", { name: "Auth" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("checkbox", { name: "Metrics" })).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press("1");
-    await expect(page.getByRole("checkbox", { name: "1.Auth" })).toHaveAttribute("aria-checked", "false");
+    await expect(page.getByRole("checkbox", { name: "Auth" })).toHaveAttribute("aria-checked", "false");
     await expect(tab(page)).toContainText("Extras");
   });
 
@@ -128,15 +128,15 @@ test.describe("form keys", () => {
     await openForm(page, [DB, EXTRAS]);
     await page.keyboard.press("Tab");
     await page.keyboard.press("Space");
-    await expect(page.getByRole("checkbox", { name: "1.Auth" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("checkbox", { name: "Auth" })).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press("Space");
-    await expect(page.getByRole("checkbox", { name: "1.Auth" })).toHaveAttribute("aria-checked", "false");
+    await expect(page.getByRole("checkbox", { name: "Auth" })).toHaveAttribute("aria-checked", "false");
     await page.keyboard.press("Space");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
     await page.locator("#prompt").screenshot({ path: "test-results/form-multi.png" });
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("checkbox", { name: "3.Metrics" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("checkbox", { name: "Metrics" })).toHaveAttribute("aria-checked", "true");
     await expect(tab(page)).toContainText("Extras");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
@@ -200,7 +200,7 @@ test.describe("form keys", () => {
     await page.keyboard.press("Enter");
     await expect(tab(page)).toContainText("Extras");
     await page.keyboard.press("ArrowLeft");
-    await expect(page.getByRole("radio", { name: "Other" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.locator("#prompt textarea.pfin")).toHaveClass(/\bon\b/);
     await input.click();
     await page.keyboard.press("Enter");
     await expect(tab(page)).toContainText("Extras");
@@ -325,9 +325,9 @@ test.describe("UC-forms-6: a sample of the recorded key table", () => {
     expect(actionOf("question.multi", " ")).toBe("toggle");
     await openForm(page, [EXTRAS]);
     await page.keyboard.press(" ");
-    await expect(page.getByRole("checkbox", { name: "1.Auth" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("checkbox", { name: "Auth" })).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press(" ");
-    await expect(page.getByRole("checkbox", { name: "1.Auth" })).toHaveAttribute("aria-checked", "false");
+    await expect(page.getByRole("checkbox", { name: "Auth" })).toHaveAttribute("aria-checked", "false");
   });
 
   test("UC-forms-6 question.single: Escape cancels the dialog", async ({ page }) => {
