@@ -6,7 +6,7 @@ use crate::db::now_ms;
 use crate::db::topics as tq;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::items;
-use crate::services::topic_change::record_external;
+use crate::services::change_log::record_external;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]

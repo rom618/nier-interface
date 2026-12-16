@@ -3,6 +3,7 @@ use crate::db::topics as topics_q;
 use crate::error::{ServiceError, ServiceResult};
 use crate::db::now_ms;
 use serde::Serialize;
+use crate::services::ports::WorkerControl;
 
 pub const HEADER_PREFIX: &str = "Message from the agent of topic ";
 pub const MAX_PER_WINDOW: i64 = 10;
@@ -87,7 +88,7 @@ pub async fn send(state: &AppState, from_thread_id: i64, target: Target<'_>, tex
     }
     let from_slot = slots.iter().find(|(_, t)| *t == Some(from_topic.id)).map(|(s, _)| *s);
     let body = format!("{}\n\n{text}", header(&from_topic, from_slot, &from_thread));
-    let event = crate::services::workers::send_from_app(state, thread_id, &body).await?;
+    let event = state.send_from_app(thread_id, &body).await?;
     let thread_title = threads.iter().find(|t| t.id == thread_id).map(|t| t.title.clone()).unwrap_or_default();
     Ok(Sent { topic_id: topic.id, topic_name: topic.name, thread_id, thread_title, event_id: event.id })
 }

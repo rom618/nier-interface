@@ -4,12 +4,14 @@ use crate::db::now_ms;
 use crate::db::sort::{self as sq, EventSnap, SplitPartRows, SplitUndo, ThreadSnap};
 use crate::db::topics as tq;
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::topic_change::{busy, carry_handoff, record_external};
-use crate::services::{slots, topic_files, topics, workers};
+use crate::services::change_log::{busy, carry_handoff, record_external};
+use crate::services::{slots, topic_files, topics};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
 use utoipa::ToSchema;
+use crate::services::ports::WorkerControl;
+use crate::services::ports::not_stopped;
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 pub struct SplitRange {
@@ -178,7 +180,7 @@ pub async fn apply(state: &AppState, source_id: i64, parts: Vec<SplitPart>, acto
         read_seqs.push((*t, sq::read_seq(&state.pool, *t).await?));
     }
     for t in moved.iter().chain(ranged.iter()) {
-        workers::stop_thread(state, *t).await.map_err(|e| workers::not_stopped("a worker of the split", e))?;
+        state.stop_thread(*t).await.map_err(|e| not_stopped("a worker of the split", e))?;
     }
     let rows: Vec<SplitPartRows> = planned.iter().map(|p| SplitPartRows { name: p.name.clone(), goal: p.goal.clone(), threads: p.threads.clone(), range: p.range.iter().map(|e| e.id).collect() }).collect();
     let sources: Vec<i64> = ranged.iter().copied().collect();
@@ -256,7 +258,7 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
         return Ok(());
     }
     for t in &all {
-        workers::retire_thread(state, *t).await;
+        state.retire_thread(*t).await;
     }
     let u = SplitUndo {
         source: source.id,

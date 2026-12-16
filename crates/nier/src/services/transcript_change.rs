@@ -6,8 +6,9 @@ use crate::db::topics as topics_q;
 use crate::db::transcripts::{self as q, TranscriptRow};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::agent::{clamp_limit, resolve_topic};
-use crate::services::{topic_change, transcripts};
-use serde::{Deserialize, Serialize};
+use crate::services::transcripts::{Before, snap};
+use crate::services::{change_log, transcripts};
+use serde::Serialize;
 use std::collections::HashSet;
 use utoipa::ToSchema;
 
@@ -45,21 +46,6 @@ pub struct TranscriptChangeOut {
     pub hint: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct RowSnap {
-    id: i64,
-    state: String,
-    cull_reason: Option<String>,
-    topic_id: Option<i64>,
-    thread_id: Option<i64>,
-    imported_offset: i64,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct Before {
-    rows: Vec<RowSnap>,
-}
-
 fn view(r: TranscriptRow) -> AgentTranscript {
     let first_user = r.first_user.as_deref().and_then(|j| serde_json::from_str::<Vec<String>>(j).ok()).unwrap_or_default();
     AgentTranscript { id: r.id, engine: r.engine, session_id: r.session_id, origin: r.origin, state: r.state, cull_reason: r.cull_reason, topic_id: r.topic_id, thread_id: r.thread_id, start_cwd: r.start_cwd, started: r.started, ended: r.ended, title: r.title, user_msgs: r.user_msgs, bytes: r.bytes, first_user }
@@ -91,10 +77,6 @@ pub async fn list(state: &AppState, topic: Option<&str>, state_filter: Option<&s
 
 pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<transcripts::ScanReport> {
     transcripts::scan(state, dry_run).await
-}
-
-fn snap(r: &TranscriptRow) -> RowSnap {
-    RowSnap { id: r.id, state: r.state.clone(), cull_reason: r.cull_reason.clone(), topic_id: r.topic_id, thread_id: r.thread_id, imported_offset: r.imported_offset }
 }
 
 async fn with_children(state: &AppState, ids: &[i64]) -> ServiceResult<Vec<TranscriptRow>> {
@@ -136,17 +118,6 @@ fn out(dry_run: bool, id: Option<i64>, changed: bool, action: &str, ids: Vec<i64
 async fn detach_events(state: &AppState, row: &TranscriptRow) -> ServiceResult<()> {
     events_q::delete_of_transcript(&state.pool, row.id).await?;
     q::advance_offset(&state.pool, row.id, q::mirror_seed_end(&state.pool, row.id).await?.unwrap_or(0)).await?;
-    Ok(())
-}
-
-pub async fn record_mirror(state: &AppState, row: &TranscriptRow, culled: bool) -> ServiceResult<()> {
-    let before = Before { rows: vec![snap(row)] };
-    let (action, summary) = if culled {
-        ("cull_session", format!("culled session {}: a mirror made by agent-resume", row.id))
-    } else {
-        ("trim_mirror", format!("session {}: the mirrored seed is dropped, only turns added after it stay", row.id))
-    };
-    topic_change::record_external(state, None, action, None, &before, &summary, vec![], "scan", None).await?;
     Ok(())
 }
 
@@ -203,7 +174,7 @@ pub async fn attach_with(state: &AppState, ids: &[i64], topic_ref: &str, thread_
             transcripts::import(state, &fresh, now, &paths).await?;
         }
     }
-    let applied = topic_change::record_external(state, Some(topic.id), "attach_session", Some(&topic.name), &before, &summary, vec![topic.id], actor, proposal_id).await?;
+    let applied = change_log::record_external(state, Some(topic.id), "attach_session", Some(&topic.name), &before, &summary, vec![topic.id], actor, proposal_id).await?;
     Ok(out(false, Some(applied), true, "attach_session", ids, summary, plan))
 }
 
@@ -247,7 +218,7 @@ pub async fn cull_many(state: &AppState, ids: &[i64], reason: &str, actor: &str,
         q::set_state(&state.pool, r.id, "culled", Some(reason), None, None).await?;
         q::set_culled_by(&state.pool, r.id, culled_by(actor)).await?;
     }
-    let applied = topic_change::record_external(state, None, "cull_session", None, &before, &summary, vec![], actor, proposal_id).await?;
+    let applied = change_log::record_external(state, None, "cull_session", None, &before, &summary, vec![], actor, proposal_id).await?;
     Ok(out(false, Some(applied), true, "cull_session", ids, summary, plan))
 }
 

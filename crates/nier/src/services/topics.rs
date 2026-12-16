@@ -4,6 +4,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::topic_change::{self, FileMove};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use crate::services::ports::WorkerControl;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -111,7 +112,7 @@ pub async fn change_archived(state: &AppState, topic_id: i64, archived: bool) ->
     }
     crate::services::slots::release(state, topic_id).await?;
     for t in q::threads_of_topic(&state.pool, topic_id).await? {
-        crate::services::workers::retire_thread(state, t.id).await;
+        state.retire_thread(t.id).await;
     }
     crate::services::laposte::topics_changed(state);
     Ok(trashed)
@@ -364,7 +365,7 @@ pub async fn open(state: &AppState, name: &str, create_missing: bool) -> Service
 
 pub async fn set_thread_state(state: &AppState, thread_id: i64, new_state: &str) -> ServiceResult<q::ThreadRow> {
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    if new_state != "active" && crate::services::workers::has_open_tool_call(state, thread_id).await {
+    if new_state != "active" && state.has_open_tool_call(thread_id).await {
         return Err(ServiceError::Conflict("a tool is running".into()));
     }
     if thread.state != new_state {
@@ -374,7 +375,7 @@ pub async fn set_thread_state(state: &AppState, thread_id: i64, new_state: &str)
     }
     if new_state != "active" {
         let state = state.clone();
-        tokio::spawn(async move { crate::services::workers::retire_thread(&state, thread_id).await });
+        tokio::spawn(async move { state.retire_thread(thread_id).await });
     }
     q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)
 }

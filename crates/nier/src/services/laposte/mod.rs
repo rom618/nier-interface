@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use utoipa::ToSchema;
+use crate::services::ports::WorkerControl;
 
 /// La Poste items are the existing `later` kind, told apart by `laposte_mid`; agents never see them. A La Poste card waiting for the person, in Chat or in a topic, is blocking (it needs the person now).
 pub const KIND: &str = "later";
@@ -797,7 +798,7 @@ async fn forward(state: &AppState, topic_id: i64, mid: &str, text: &str) -> Serv
     }
     let sent = async {
         let thread = thread_for(state, topic_id, mid).await?;
-        crate::services::workers::send_from_app(state, thread, &forward_text(text)).await
+        state.send_from_app(thread, &forward_text(text)).await
     }
     .await;
     let event = match sent {

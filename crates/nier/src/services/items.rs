@@ -6,11 +6,11 @@ use crate::services::conversation::Append;
 use crate::services::pending::{self, AnswerIn, Choice};
 use crate::services::routing::{self, SimilarTopic};
 use crate::services::stream::StreamMsg;
-use crate::services::workers;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::Path;
 use utoipa::ToSchema;
+use crate::services::ports::WorkerControl;
 
 pub use crate::services::model::item::{Selected, SourceRef, RunView, ClosedView, ItemResult, ItemView, ToolView};
 
@@ -534,7 +534,7 @@ pub fn results_block(rows: &[ItemRow]) -> String {
 pub fn results_sent(rows: &[ItemRow]) -> String {
     let (mine, app) = results_parts(rows);
     match mine {
-        Some(m) => crate::services::workers::message_parts(&m, None, app.as_deref().into_iter().collect::<Vec<_>>().as_slice()),
+        Some(m) => crate::services::message::message_parts(&m, None, app.as_deref().into_iter().collect::<Vec<_>>().as_slice()),
         None => app.map(|a| crate::engine::from_app(&a)).unwrap_or_default(),
     }
 }
@@ -583,7 +583,7 @@ pub async fn deliver_now(state: &AppState, topic_id: i64, rows: Vec<ItemRow>) ->
     let thread_id = thread_for(state, topic_id, &rows).await?;
     let block = results_block(&rows);
     let sent = results_sent(&rows);
-    workers::send_raw(state, thread_id, &sent, results_event(thread_id, &block, &rows, Some(&sent))).await?;
+    state.send_raw(thread_id, &sent, results_event(thread_id, &block, &rows, Some(&sent))).await?;
     finalize_sent(state, &rows).await?;
     Ok(rows.len())
 }
