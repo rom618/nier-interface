@@ -1068,6 +1068,7 @@ mod agy {
 
         append(&out, &chunk("step-1", "hi"));
         append(&out, &end_turn(3));
+        assert!(matches!(next(&mut rx).await.kind, EngineEventKind::UserText { ref text } if text == "hello"), "the sent prompt comes back first");
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::AssistantText { ref text, .. } if text == "hi"));
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::Usage { input: 10, cache_read: 5, .. }));
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::TurnEnd));

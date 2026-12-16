@@ -34,7 +34,7 @@ describe("engine capabilities", () => {
   it("hide the commands an engine cannot run", () => {
     const pi = capsOf(engines, "pi");
     const list = ["btw", "compact", "tasks", "model", "effort", "context", "permissions", "agents", "help", "rewind", "clear", "deploy"].map(cmd);
-    expect(allowedCommands(list, pi).map((c) => c.name)).toEqual(["agents", "help", "rewind", "clear", "deploy"]);
+    expect(allowedCommands(list, pi).map((c) => c.name)).toEqual(["help", "rewind", "clear", "deploy"]);
     expect(allowedCommands(list, capsOf(engines, "claude-code"))).toHaveLength(list.length);
     expect(commandAllowed("context", new Set(["statusline"]))).toBe(true);
     expect(commandAllowed("permissions", new Set(["permission_hold"]))).toBe(true);

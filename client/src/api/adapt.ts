@@ -62,6 +62,8 @@ type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
 const str = (v: unknown): string => (typeof v === "string" ? v : v === undefined || v === null ? "" : JSON.stringify(v));
 
+const MAIN_ARG_KEYS = ["CommandLine", "command", "cmd", "AbsolutePath", "TargetFile", "Path", "DirectoryPath", "SearchPath", "file_path", "path", "Url", "url", "Query", "query", "pattern"];
+
 export function toolArg(name: string, input: unknown): string {
   const i = obj(input);
   if (name === "Bash") return str(i.command);
@@ -69,6 +71,8 @@ export function toolArg(name: string, input: unknown): string {
   if (name === "Grep") return str(i.pattern);
   if (name === "Glob") return str(i.pattern);
   if (name === "Agent" || name === "Task") return str(i.description ?? i.prompt);
+  const key = MAIN_ARG_KEYS.find((k) => typeof i[k] === "string" && i[k]);
+  if (key) return str(i[key]);
   const flat = Object.values(i)
     .filter((x) => typeof x === "string")
     .join(" ");

@@ -9,6 +9,10 @@ describe("wire adapters", () => {
     expect(toolArg("Read", { file_path: "src/a.rs" })).toBe("src/a.rs");
     expect(toolArg("Grep", { pattern: "spawn" })).toBe("spawn");
     expect(toolArg("Custom", {})).toBe("");
+    expect(toolArg("run_command", { CommandLine: "echo hi", Description: "Run echo command" })).toBe("echo hi");
+    expect(toolArg("write_file", { Content: "hi\n", Path: "/t/hello.txt", Overwrite: true })).toBe("/t/hello.txt");
+    expect(toolArg("view_file", { AbsolutePath: "/t/a.md" })).toBe("/t/a.md");
+    expect(toolArg("other", { a: "x", b: "y" })).toBe("x y");
   });
   it("adapts real event bodies", () => {
     expect(adaptEvent(raw("tool_call", { id: "t1", name: "Bash", input: { command: "ls" } }))).toMatchObject({

@@ -49,6 +49,7 @@ export function capsOf(engines: Record<string, EngineView>, engine: string | und
 const COMMAND_CAPS: Record<string, string[]> = {
   btw: ["fork"],
   tasks: ["tasks"],
+  agents: ["background"],
   compact: ["compact"],
   model: ["models"],
   effort: ["effort"],

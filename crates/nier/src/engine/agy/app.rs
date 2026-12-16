@@ -92,19 +92,28 @@ struct Core {
 
 impl Core {
     async fn call(&self, method: &'static str, label: &'static str, params: Value) -> EngineResult<()> {
+        self.call_echo(method, label, params, None).await
+    }
+
+    async fn call_echo(&self, method: &'static str, label: &'static str, params: Value, echo: Option<&str>) -> EngineResult<()> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         self.link.methods.lock().unwrap().insert(id, label);
+        if let Some(text) = echo {
+            self.link.prompts.lock().unwrap().push((id, text.to_string()));
+        }
         let sent = self.fifo.write(&request(id, method, params)).await;
         if sent.is_err() {
             self.link.methods.lock().unwrap().remove(&id);
+            self.link.prompts.lock().unwrap().retain(|(i, _)| *i != id);
         }
         sent
     }
 
     async fn prompt(&self, text: &str) -> EngineResult<()> {
-        let label = if text.starts_with("/compact") { wire::COMPACT } else { wire::PROMPT };
+        let compact = text.starts_with("/compact");
+        let label = if compact { wire::COMPACT } else { wire::PROMPT };
         let params = json!({"sessionId": self.session_id, "prompt": [{"type": "text", "text": text}]});
-        let sent = self.call("session/prompt", label, params).await;
+        let sent = self.call_echo("session/prompt", label, params, (!compact).then_some(text)).await;
         if sent.is_err() {
             *self.link.running.lock().unwrap() = false;
         }

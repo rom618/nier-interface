@@ -15,6 +15,7 @@ pub struct Link {
     pub running: Arc<Mutex<bool>>,
     pub methods: Arc<Mutex<HashMap<i64, &'static str>>>,
     pub requests: Arc<Mutex<Vec<(Value, Value)>>>,
+    pub prompts: Arc<Mutex<Vec<(i64, String)>>>,
 }
 
 pub struct Parser {
@@ -96,6 +97,11 @@ impl Parser {
             None => self.text = Some((id, piece.to_string())),
         }
         out
+    }
+
+    fn echoes(&mut self) -> Vec<EngineEvent> {
+        let sent = std::mem::take(&mut *self.link.prompts.lock().unwrap());
+        sent.into_iter().map(|(id, text)| ev(Some(format!("agy:{}:{id}:prompt", self.session)), EngineEventKind::UserText { text })).collect()
     }
 
     fn tool(&mut self, update: &Value) -> Vec<EngineEvent> {
@@ -210,13 +216,15 @@ impl LineParser for Parser {
         if params.get("sessionId").and_then(Value::as_str).is_some_and(|s| s != self.session) {
             return Vec::new();
         }
-        match (v.get("method").and_then(Value::as_str), v.get("id")) {
+        let mut out = self.echoes();
+        out.extend(match (v.get("method").and_then(Value::as_str), v.get("id")) {
             (Some(method), Some(id)) => self.request(id, method, params),
             (Some("session/update"), None) => self.update(&params["update"]),
             (Some(_), None) => Vec::new(),
             (None, Some(id)) => self.response(id, &v),
             (None, None) => Vec::new(),
-        }
+        });
+        out
     }
 }
 
@@ -328,6 +336,18 @@ mod tests {
         assert!(matches!(&e[0].kind, EngineEventKind::Usage { input: 2161, output: 561, cache_read: 8121, cache_write: 0, model, .. } if model == "gemini-4-hydrogen"), "{e:?}");
         assert_eq!(kinds(&e)[1], &EngineEventKind::UserText { text: INTERRUPTED.into() });
         assert_eq!(e.len(), 2);
+    }
+
+    #[test]
+    fn a_sent_prompt_comes_back_as_user_text_before_the_reply() {
+        let (mut p, link) = parser();
+        link.prompts.lock().unwrap().push((5, "hello there".into()));
+        let e = feed(&mut p, chunk("m1", "hi"));
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EngineEventKind::UserText { text: "hello there".into() });
+        assert_eq!(e[0].uuid.as_deref(), Some(format!("agy:{S}:5:prompt").as_str()));
+        assert!(link.prompts.lock().unwrap().is_empty());
+        assert!(feed(&mut p, chunk("m1", " again")).is_empty());
     }
 
     #[test]
