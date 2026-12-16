@@ -5,7 +5,8 @@ import { forPerson } from "../../logic/closed";
 import { routeItem } from "../../logic/itemRef";
 import { currentTopicId } from "../selectors";
 import { getState, set } from "../store";
-import { fail, localEvent, openThread, openWaitItem, showSide, toast } from "./nav";
+import { fail, localEvent, openThread, openWaitItem, toast } from "./nav";
+import { showSide } from "./side";
 
 export interface ItemsSlice {
   items: Item[];

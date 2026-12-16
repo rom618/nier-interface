@@ -10,12 +10,11 @@ import {
   turnThread,
   waitTargets,
 } from "../../logic/threads";
-import { type SideTab, withSideView } from "../../logic/sideView";
 import { type Jump, jumpOf } from "../../logic/searchAll";
 import * as api from "../../api/client";
 import { matchLocalSend, mergeEvent, mergeLoaded, replaceLocal, setDelivery } from "../../logic/events";
 import { isPendingId } from "../../logic/pending";
-import { blockersOf, currentCaps, currentTopicId } from "../selectors";
+import { blockersOf, currentTopicId } from "../selectors";
 import { rt } from "../runtime";
 import { attachmentName } from "../../logic/attach";
 import { Modal, ThemeChoice, ToastAction, getState, loadLocal, saveLocal, set } from "../store";
@@ -272,11 +271,6 @@ export function patchDelivery(thread: number, eventId: number, state: Delivery, 
   });
 }
 
-export function showTasks() {
-  if (!currentCaps(getState()).has("tasks")) return;
-  showSide("agents");
-}
-
 export function setFind(find: boolean) {
   set({ find });
 }
@@ -295,22 +289,6 @@ export function fillComposer(text: string) {
 
 export function setRail(on: boolean) {
   set({ rail: on });
-}
-
-export function openAgents(key?: string) {
-  if (key) {
-    set({ agSel: key, agPhone: false });
-    return;
-  }
-  showSide("agents");
-}
-
-export function showSide(tab: SideTab) {
-  const s = getState();
-  const mobile = window.matchMedia("(max-width:767px)").matches;
-  const sideViews = s.current === null ? s.sideViews : withSideView(s.sideViews, s.current, tab);
-  set(mobile ? { sideViews, agPhone: true, agSel: null } : { sideViews, agSel: null });
-  saveLocal("nier-side-view", JSON.stringify(sideViews));
 }
 
 export function openTopicInfo() {
@@ -400,17 +378,5 @@ export function formOf(topic: number) {
 
 export function setForm(topic: number, f: FormState, msg?: string) {
   set((s) => ({ forms: { ...s.forms, [topic]: { ...f, msg } } }));
-}
-
-export async function askSide(thread: number, question: string) {
-  set({ modal: "side", side: { thread, question } });
-  try {
-    const out = await api.askSide(thread, question);
-    const cur = getState().side;
-    if (cur && cur.question === question) set({ side: { ...cur, answer: out.answer } });
-  } catch (e) {
-    const cur = getState().side;
-    if (cur && cur.question === question) set({ side: { ...cur, error: fail(e) } });
-  }
 }
 

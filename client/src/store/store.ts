@@ -15,8 +15,8 @@ import {
 import { syncPicks } from "../logic/outbox";
 import { emptySlots, normalizePinned } from "../logic/slots";
 import { deriveStates } from "../logic/threads";
-import { type SideTab, parseSideViews } from "../logic/sideView";
 import { type Jump } from "../logic/searchAll";
+import { SideSlice, sideInitial } from "./slices/side";
 import { SlotsSlice, slotsInitial } from "./slices/slots";
 import { ItemsSlice, itemsInitial } from "./slices/items";
 import { StreamSlice, streamInitial } from "./slices/stream";
@@ -76,7 +76,7 @@ export const initialReader: ReaderState = {
 
 
 
-export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice, StreamSlice, ItemsSlice, SlotsSlice {
+export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice, StreamSlice, ItemsSlice, SlotsSlice, SideSlice {
   stats: StatsView | null;
   events: Record<number, ConversationEvent[]>;
   fetched: Record<number, boolean>;
@@ -90,13 +90,11 @@ export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSli
   modal: Modal;
   lightbox: { topic: number; paths: string[]; index: number } | null;
   rewindPick: number | null;
-  side: { thread: number; question: string; answer?: string; error?: string } | null;
   switcherNeeds: boolean;
   jump: Jump | null;
   assignSlot: number | null;
   rail: boolean;
   agPhone: boolean;
-  sideViews: Record<number, SideTab>;
   history: Record<number, HistoryEntry[]>;
   agSel: string | null;
   detail: boolean;
@@ -112,6 +110,7 @@ export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSli
 
 function buildInitial(): State {
   return {
+    ...sideInitial(),
     ...slotsInitial(),
     ...itemsInitial(),
     ...streamInitial(),
@@ -134,13 +133,11 @@ function buildInitial(): State {
     modal: null,
     lightbox: null,
     rewindPick: null,
-    side: null,
     switcherNeeds: false,
     jump: null,
     assignSlot: null,
     rail: false,
     agPhone: false,
-    sideViews: parseSideViews(loadLocal("nier-side-view")),
     history: {},
     agSel: null,
     detail: false,
