@@ -1,4 +1,6 @@
 :root{
+  --chat-w:760px;
+  --chat-edge:20px;
   --bg:#f6f4ef;
   --surface:#fffefb;
   --surface-2:#eeebe3;

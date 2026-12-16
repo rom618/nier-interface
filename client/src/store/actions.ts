@@ -1198,6 +1198,7 @@ function applyPrefs(p: Prefs) {
     root.style.removeProperty("--glass-surface");
   }
   root.style.fontSize = `${TEXT_PX[p.textSize]}px`;
+  root.toggleAttribute("data-wide-chat", p.wideChat);
   if (api.isDesktop()) void import("@tauri-apps/api/core").then((m) => m.invoke("set_window_blur", { blur: p.blur })).catch(() => undefined);
 }
 
@@ -1206,6 +1207,10 @@ export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
   set(key === "detailOpen" ? { prefs, detail: value as boolean } : { prefs });
   applyPrefs(prefs);
   saveLocal("nier-prefs", JSON.stringify(prefs));
+}
+
+export function toggleWideChat() {
+  setPref("wideChat", !getState().prefs.wideChat);
 }
 
 export function showSettings(on: boolean) {

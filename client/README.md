@@ -93,6 +93,7 @@ The look follows mockup a8 (kept outside this repo): tokens in
   focuses the box. `/permissions` without argument opens `PermPanel` (mode radio, saved rules from
   `GET /api/topics/{id}/permissions` with Remove = `DELETE .../{rule_id}`); `/permissions plan` still sets
   the mode directly. Fake server: `/dev/item` adds a pending item, `/dev/state` returns `answers`.
+- Wide conversation (`ChatEdges`, docs `docs/use-cases/wide-chat.md`): every element of the conversation column uses `max-width: var(--chat-w)` (token, 760px). The pref `wideChat` (`logic/prefs.ts`, saved in `nier-prefs`) sets `data-wide-chat` on the root, which makes `--chat-w` 100% on desktops; the two `.chatedge` buttons on the sides of `.convo` (chevron on hover, hidden on the phone and in the agent view) call `toggleWideChat`. Spec `e2e/wide-chat.spec.ts` (UC-wide-chat-1).
 - Left column (`AgentColumn`): always shown on the desktop, nothing opens or closes it. It shows one
   view at a time: "Tasks & background" (default) or "Files" (`FilesPanel`). The header chips
   `#agChip` ("background N") and `#filesChip` ("files"), the tabs at its top, Alt+T, `/tasks`, Left in

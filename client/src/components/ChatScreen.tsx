@@ -3,6 +3,7 @@ import { setRail } from "../store/actions";
 import { useCurrent } from "../store/selectors";
 import { useStore } from "../store/store";
 import { AgentColumn, AgentView, useAgentsOpen } from "./AgentColumn";
+import { ChatEdges } from "./ChatEdges";
 import { ChatHead } from "./ChatHead";
 import { Composer } from "./Composer";
 import { FindBar } from "./FindBar";
@@ -42,6 +43,7 @@ export function ChatScreen() {
         )}
         <FindBar />
         <Composer />
+        <ChatEdges />
       </section>
       <Rail />
       <MarginLater />
