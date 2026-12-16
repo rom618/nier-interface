@@ -46,7 +46,10 @@ export function Prompt() {
 
   const wantsInput = idx < n && showsFree(items[idx], form);
   useEffect(() => {
-    if (wantsInput) inputRef.current?.focus();
+    const field = inputRef.current;
+    if (!wantsInput || !field || document.activeElement === field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
   }, [wantsInput, idx, form.msg]);
 
   useEffect(() => {
