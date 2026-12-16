@@ -4,13 +4,11 @@ use crate::db::now_ms;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::conversation::{self, Append};
 use crate::services::stream::StreamMsg;
-use serde::Serialize;
 use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use utoipa::ToSchema;
 
 pub const FULL_BELOW: u64 = 256 << 20;
 pub const LOW_BELOW: u64 = 5 << 30;
@@ -58,13 +56,7 @@ impl DiskProbe for FakeDiskProbe {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, ToSchema)]
-pub struct DiskView {
-    pub full: bool,
-    pub low: bool,
-    pub free_bytes: u64,
-    pub path: String,
-}
+pub use crate::services::model::disk::DiskView;
 
 #[derive(Clone, Debug, Default)]
 pub struct DiskStatus {

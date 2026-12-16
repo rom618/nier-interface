@@ -53,30 +53,7 @@ impl Default for StatusView {
     }
 }
 
-/// What a La Poste item holds (stored as its body): a new message to sort in Chat (`triage`), or one La Poste delivered to a topic (`topic`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct LaposteView {
-    pub mid: String,
-    pub short: String,
-    pub stage: String,
-    pub from: Option<wire::Sender>,
-    pub header: Option<String>,
-    #[serde(rename = "type")]
-    pub kind: Option<String>,
-    pub body: String,
-    pub summary: Option<String>,
-    pub attachments: Vec<wire::Attachment>,
-    pub transfer: bool,
-    pub useful_until: Option<i64>,
-    pub suggested: Option<SimilarTopic>,
-    #[serde(default)]
-    pub advice: Option<advice::Advice>,
-    pub replies: Vec<String>,
-    #[serde(default, skip_serializing)]
-    pub full: Option<String>,
-    #[serde(default)]
-    pub expired: bool,
-}
+pub use crate::services::model::laposte::LaposteView;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Stored {
