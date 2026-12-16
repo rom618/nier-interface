@@ -142,6 +142,15 @@ main{flex:1;min-height:0;position:relative}
 .chip2:hover{color:var(--text)}
 .chip2[aria-pressed="true"]{color:var(--text);box-shadow:inset 0 0 0 1.5px var(--text-muted)}
 .chip2 svg{width:16px;height:16px}
+.chip2[aria-checked="true"]{color:var(--text);box-shadow:inset 0 0 0 1.5px var(--text-muted)}
+.chip2[aria-disabled="true"]{opacity:0.5;cursor:not-allowed}
+.enginepick{display:flex;flex-wrap:wrap;gap:var(--space-2);padding:var(--space-1) 0}
+.enginepick .epk{color:var(--text-muted);font-variant-numeric:tabular-nums}
+.newstep{display:flex;flex-direction:column;gap:var(--space-3);padding:var(--space-4) var(--space-5)}
+.newstep .swg{padding:0}
+.newstep .hint{font-size:var(--text-s);color:var(--text-muted)}
+.newstep .acts{display:flex;gap:var(--space-2)}
+.swr.pending .swopen,.tlist button.pending{opacity:0.6}
 .edge{display:none!important}
 .cnt.alert{color:var(--attn);font-weight:600}
 .cnt.alert::after{content:"";position:absolute;top:9px;right:7px;width:8px;height:8px;border-radius:50%;background:var(--attn)}

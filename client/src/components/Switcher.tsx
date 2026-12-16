@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as api from "../api/client";
 import type { AllHit, Topic } from "../api/types";
-import { engineTags } from "../logic/engines";
+import { engineTags, initialEngine, pickable } from "../logic/engines";
 import { dayLabel } from "../logic/events";
 import { hitPlace, wantsConversationSearch } from "../logic/searchAll";
 import { fuzzy } from "../logic/keys";
 import { firstFree, slotOf } from "../logic/slots";
 import { type Group, byWaiting, groupOf, markOf, topicState } from "../logic/threads";
 import { listedTopics, newTopicSlot, openCount, sortTopics, topicLabel } from "../logic/topics";
-import { cancelPick, chooseMoveTarget, createTopicNamed, moveTopic, openHit, openTopic, pinTopic, placeTopic, setModal, showSort, closeSlot } from "../store/actions";
+import { cancelPick, chooseMoveTarget, createTopicNamed, moveTopic, openHit, openTopic, pinTopic, placeTopic, setModal, showSort, closeSlot, takeRetryName } from "../store/actions";
 import { useStore } from "../store/store";
-import { Chip, Ind, Modal } from "./Primitives";
+import { Btn, Chip, Ind, Modal } from "./Primitives";
+import { EnginePick } from "./EnginePick";
 
 const LABELS: Record<Group, string> = {
   needs: "Needs you",
@@ -44,11 +45,11 @@ export function Switcher() {
     return pt && "thread" in pt ? s.topics.find((t) => t.threads.some((x) => x.id === pt.thread)) : undefined;
   });
   const needsOnly = useStore((s) => s.switcherNeeds);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(() => takeRetryName("topic"));
   const [sel, setSel] = useState(0);
   const [onlyNeeds, setOnlyNeeds] = useState(false);
   const [naming, setNaming] = useState(false);
-  const [error, setError] = useState("");
+  const [step, setStep] = useState<{ name: string; engine: string } | null>(null);
   const [hits, setHits] = useState<{ q: string; list: AllHit[] }>({ q: "", list: [] });
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
@@ -99,7 +100,7 @@ export function Switcher() {
     }
     const target = assign;
     close();
-    if (target !== null) void placeTopic(t.id, target);
+    if (target !== null && !t.pending) void placeTopic(t.id, target);
     openTopic(t.id);
   };
   const jump = (h: AllHit) => {
@@ -113,20 +114,21 @@ export function Switcher() {
   const hitAt = rows.length + (canNew ? 1 : 0);
   const total = hitAt + found.length;
   const name = q.trim();
-  const create = async () => {
+  const create = () => {
     if (!name) {
       setNaming(true);
       input.current?.focus();
       return;
     }
-    setError("");
-    const made = await createTopicNamed(name);
-    if (typeof made === "string") setError(made);
-    else open(made);
+    setStep({ name, engine: initialEngine(pickable(engines), "claude-code") });
+  };
+  const submit = () => {
+    if (!step) return;
+    createTopicNamed(step.name, step.engine, assign);
   };
   const newEntry = canNew && (
     <div key="new" className={`swr${newAt === sel ? " sel" : ""}`} data-i={newAt}>
-      <button className="swopen" id="swNew" onClick={() => void create()}>
+      <button className="swopen" id="swNew" onClick={create}>
         <span>{name ? `New topic \u201c${name}\u201d` : "New topic\u2026"}</span>
       </button>
     </div>
@@ -136,17 +138,32 @@ export function Switcher() {
   return (
     <Modal id="sw" onClose={close}>
       <div className="mbox">
-        {pick && (
+        {step && (
+          <div className="newstep" id="newTopicStep">
+            <div className="swg">{`New topic \u201c${step.name}\u201d: which engine?`}</div>
+            <EnginePick value={step.engine} onChange={(engine) => setStep({ ...step, engine })} onSubmit={submit} autoFocus />
+            <div className="hint">Arrows or 1 to {pickable(engines).length} to choose, Enter creates, Esc cancels. You can change it per thread later.</div>
+            <div className="acts">
+              <Btn variant="primary" id="newTopicCreate" onClick={submit}>
+                Create
+              </Btn>
+              <Btn id="newTopicBack" onClick={() => setStep(null)}>
+                Back
+              </Btn>
+            </div>
+          </div>
+        )}
+        {!step && pick && (
           <div className="swg" id="swPick">
             {"route" in pick ? "Send this message to which topic?" : "laposte" in pick ? "Send this La Poste message to which topic?" : "Move this thread to which topic?"}
           </div>
         )}
-        {assign !== null && (
+        {!step && assign !== null && (
           <div className="swg" id="swAssign">
             Slot {assign + 1} is empty: choose the topic that goes here
           </div>
         )}
-        <input
+        {!step && <input
           ref={input}
           id="swq"
           type="search"
@@ -157,7 +174,6 @@ export function Switcher() {
           onChange={(e) => {
             setQ(e.target.value);
             setSel(0);
-            setError("");
           }}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -166,18 +182,18 @@ export function Switcher() {
               if (n) setSel((sel + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
             }
             if (e.key === "Enter") {
-              if (canNew && sel === newAt) void create();
+              if (canNew && sel === newAt) create();
               else if (sel >= hitAt && found[sel - hitAt]) jump(found[sel - hitAt]);
               else if (rows[sel - off]) open(rows[sel - off]);
             }
           }}
-        />
-        <div className="swfilter">
+        />}
+        {!step && <div className="swfilter">
           <Chip id="swNeeds" pressed={onlyNeeds} onClick={() => { setOnlyNeeds(!onlyNeeds); setSel(0); }}>
             Needs you
           </Chip>
-        </div>
-        <div className="swres" id="swres">
+        </div>}
+        {!step && <div className="swres" id="swres">
           {newAt === 0 && newEntry}
           {groups.map(({ g, list }) => (
             <div key={g}>
@@ -191,7 +207,7 @@ export function Switcher() {
                 const count = openCount(t, items);
                 const label = topicLabel(t);
                 return (
-                  <div key={t.id} className={`swr${i === sel ? " sel" : ""}`} data-i={i}>
+                  <div key={t.id} className={`swr${i === sel ? " sel" : ""}${t.pending ? " pending" : ""}`} data-i={i} title={t.pending ? "Creating" : undefined}>
                     <button className="swopen" data-open={t.name} onClick={() => open(t)}>
                       <Ind mark={markOf(topicState(t, items))} />
                       <span>{t.name}</span>
@@ -213,7 +229,7 @@ export function Switcher() {
                       )}
                       {last && <span className="swn swlast">{last}</span>}
                     </button>
-                    {pick || readOnly ? null : pos > -1 ? (
+                    {pick || readOnly || t.pending ? null : pos > -1 ? (
                       <>
                         {free > -1 && (
                           <button className="swpin" onClick={() => moveTopic(t.id)}>
@@ -256,13 +272,12 @@ export function Switcher() {
               ))}
             </div>
           )}
-          {error && <div className="swg bad" id="swNewError">{error}</div>}
           {!pick && !readOnly && (
             <button className="swopen swsort" id="swSort" onClick={showSort}>
               Sort topics
             </button>
           )}
-        </div>
+        </div>}
       </div>
     </Modal>
   );

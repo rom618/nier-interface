@@ -68,6 +68,7 @@ import {
 import { firstFree, moveToFree, normalize, normalizePinned, place, reopenIndex, slotOf, swap, unpin } from "../logic/slots";
 import { type WaitTarget, defaultThread, findThread, nextWait, touchThread, turnThread, waitTargets, workerTurnUpdate } from "../logic/threads";
 import { isChatTopic, listedTopics } from "../logic/topics";
+import { dropPending, isPendingId, keepPending, pendingThread, pendingTopic, rekey, settleThread, settleTopic, withPendingThread } from "../logic/pending";
 import { withSideView } from "../logic/sideView";
 import { advance, back, pickedCount, startTriage } from "../logic/triage";
 import { blockersOf, currentCaps, currentThread, currentTopicId } from "./selectors";
@@ -79,6 +80,10 @@ import { type Modal, type SideTab, type SplitSheet, type ThemeChoice, type Toast
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 let localId = -1;
+let pendingSeq = -1;
+const creations = new Map<number, Promise<number>>();
+let creating = 0;
+let refreshWanted = false;
 let stream: { close(): void } | null = null;
 let streamSeen = false;
 let refreshing: Promise<void> | null = null;
@@ -247,7 +252,7 @@ async function runRefresh() {
   set({ fetched: {} });
   try {
     const topics = await api.listTopics();
-    set({ topics });
+    set((s) => ({ topics: keepPending(topics, s.topics) }));
     set({ items: await loadItems() });
     await loadWorkers();
     await loadSlots();
@@ -262,6 +267,10 @@ async function runRefresh() {
 }
 
 export async function refresh() {
+  if (creating > 0) {
+    refreshWanted = true;
+    return;
+  }
   while (refreshing) await refreshing;
   refreshing = runRefresh();
   try {
@@ -296,6 +305,10 @@ export async function loadOlder(id: number): Promise<number> {
 }
 
 export async function loadThread(id: number, force = false) {
+  if (isPendingId(id)) {
+    set((st) => ({ fetched: { ...st.fetched, [id]: true } }));
+    return;
+  }
   const s = getState();
   if (force || !s.fetched[id]) {
     try {
@@ -358,8 +371,8 @@ function loadCommands(id: number) {
 export async function openThread(id: number, jump: Jump | null = null) {
   const f = findThread(getState().topics, id);
   if (!f) return;
-  saveLocal("nier-thread", String(id));
-  if (!getState().readOnly) void api.markRead(id).catch(() => undefined);
+  if (!isPendingId(id)) saveLocal("nier-thread", String(id));
+  if (!getState().readOnly && !isPendingId(id)) void api.markRead(id).catch(() => undefined);
   set((s) => ({
     turn: { ...s.turn, [id]: false },
     current: id,
@@ -370,7 +383,7 @@ export async function openThread(id: number, jump: Jump | null = null) {
     lastThread: { ...s.lastThread, [f.topic.id]: id },
     forms: { ...s.forms, [f.topic.id]: { ...(s.forms[f.topic.id] ?? initialForm()), idx: 0 } },
   }));
-  saveLocal("nier-last-thread", JSON.stringify(getState().lastThread));
+  saveLastThreads();
   await loadThread(id);
 }
 
@@ -667,30 +680,35 @@ const inFlight = new Map<number, { thread: number; text: string; shell: boolean;
 function postLocal(thread: number, id: number) {
   const job = inFlight.get(id);
   if (!job) return;
-  api
-    .sendMessage(thread, { text: job.shell ? `!${job.text}` : job.text, ...(job.now ? { now: true } : {}) })
+  let target = thread;
+  const ready = isPendingId(thread) ? (creations.get(thread) ?? Promise.reject(new Error("the thread was not created"))) : Promise.resolve(thread);
+  ready
+    .then((real) => {
+      target = real;
+      return api.sendMessage(real, { text: job.shell ? `!${job.text}` : job.text, ...(job.now ? { now: true } : {}) });
+    })
     .then((out) => {
       inFlight.delete(id);
-      const list = getState().events[thread] ?? [];
+      const list = getState().events[target] ?? [];
       const mine = list.find((e) => e.id === id);
       if (out.held_id !== undefined) {
         const heldItem = { id: out.held_id, text: job.text, created: Date.now() };
         set((s) => ({
-          events: { ...s.events, [thread]: (s.events[thread] ?? []).filter((e) => e.id !== id) },
-          held: { ...s.held, [thread]: withHeld(s.held[thread] ?? [], heldItem) },
-          hold: { ...s.hold, [thread]: true },
+          events: { ...s.events, [target]: (s.events[target] ?? []).filter((e) => e.id !== id) },
+          held: { ...s.held, [target]: withHeld(s.held[target] ?? [], heldItem) },
+          hold: { ...s.hold, [target]: true },
         }));
         return;
       }
       const realId = out.event_id;
       if (realId !== undefined && mine && mine.kind === "user_text") {
         const body = { ...mine.body, delivery: mine.body.delivery === "delivered" ? "delivered" : "queued" } as typeof mine.body;
-        set((s) => ({ events: { ...s.events, [thread]: replaceLocal(list, id, { ...mine, id: realId, body }) } }));
+        set((s) => ({ events: { ...s.events, [target]: replaceLocal(list, id, { ...mine, id: realId, body }) } }));
       }
     })
     .catch((e) => {
       inFlight.delete(id);
-      patchDelivery(thread, id, "failed", fail(e));
+      patchDelivery(target, id, "failed", fail(e));
     });
 }
 
@@ -702,6 +720,10 @@ export function sendComposer(text: string, shell: boolean, now = false): boolean
   if (!v) return false;
   const thread = cur.thread.id;
   if (v.startsWith("/") && !shell) {
+    if (isPendingId(thread)) {
+      toast("Still creating this thread");
+      return true;
+    }
     void runSlash(v, thread);
     return true;
   }
@@ -1423,28 +1445,128 @@ export async function renameThread(thread: number, title: string): Promise<strin
   }
 }
 
-export async function createTopicNamed(name: string): Promise<Topic | string> {
-  try {
-    const made = await api.createTopic({ name, kind: "task" });
-    await refresh();
-    return getState().topics.find((t) => t.id === made.id) ?? made;
-  } catch (e) {
-    return fail(e);
+function saveLastThreads() {
+  const last = Object.fromEntries(Object.entries(getState().lastThread).filter(([k, v]) => Number(k) > 0 && v > 0));
+  saveLocal("nier-last-thread", JSON.stringify(last));
+}
+
+function moveLocalState(fromThread: number, toThread: number, fromTopic: number | null, toTopic: number) {
+  const draft = drafts.get(fromThread);
+  if (draft) {
+    drafts.set(toThread, draft);
+    drafts.set(fromThread, "");
+  }
+  set((st) => ({
+    events: rekey(st.events, fromThread, toThread),
+    fetched: rekey(st.fetched, fromThread, toThread),
+    workers: rekey(st.workers, fromThread, toThread),
+    turn: rekey(st.turn, fromThread, toThread),
+    current: st.current === fromThread ? toThread : st.current,
+    forms: fromTopic === null ? st.forms : rekey(st.forms, fromTopic, toTopic),
+    lastThread: Object.fromEntries(
+      Object.entries(rekey(st.lastThread, fromTopic ?? 0, toTopic)).map(([k, v]) => [k, v === fromThread ? toThread : v]),
+    ),
+  }));
+  if (getState().current === toThread) saveLocal("nier-thread", String(toThread));
+  saveLastThreads();
+}
+
+function afterCreation() {
+  creating--;
+  if (creating === 0 && refreshWanted) {
+    refreshWanted = false;
+    void refresh();
   }
 }
 
-export async function createThreadNamed(title: string): Promise<string | null> {
-  const cur = currentThread(getState());
-  if (!cur) return null;
-  try {
-    const made = await api.createTopic({ name: title, kind: "task", parent_topic: cur.topic.id });
-    await refresh();
-    const thread = made.threads.find((t) => t.title === title.trim());
-    if (thread) await openThread(thread.id);
-    return null;
-  } catch (e) {
-    return fail(e);
+function failCreation(kind: "topic" | "thread", name: string, localTopic: number | null, localThread: number, back: number | null, e: unknown) {
+  creations.delete(localThread);
+  const wasCurrent = getState().current === localThread;
+  set((st) => ({
+    topics: dropPending(st.topics, localTopic, localThread),
+    events: Object.fromEntries(Object.entries(st.events).filter(([k]) => Number(k) !== localThread)),
+    retryName: { kind, name },
+  }));
+  if (wasCurrent) {
+    const fallback = back !== null && findThread(getState().topics, back) ? back : null;
+    if (fallback !== null) void openThread(fallback);
+    else set({ current: null });
   }
+  toast(`Not created: ${fail(e)}`);
+}
+
+export function takeRetryName(kind: "topic" | "thread"): string {
+  const r = getState().retryName;
+  if (!r || r.kind !== kind) return "";
+  set({ retryName: null });
+  return r.name;
+}
+
+export function createTopicNamed(name: string, engine: string, slot: number | null = null) {
+  const prev = getState().current;
+  const localTopic = pendingSeq--;
+  const localThread = pendingSeq--;
+  const topic = pendingTopic(localTopic, localThread, name, engine, Date.now());
+  set((s) => ({ topics: [...s.topics, topic], modal: null, assignSlot: null, retryName: null }));
+  void openThread(localThread);
+  focusComposer();
+  creating++;
+  const job = api
+    .createTopic({ name: name.trim(), kind: "task", engine })
+    .then((made) => {
+      const real = made.threads[0]?.id;
+      if (real === undefined) throw new Error("the server returned no thread");
+      set((st) => ({ topics: settleTopic(st.topics, localTopic, made) }));
+      moveLocalState(localThread, real, localTopic, made.id);
+      creations.delete(localThread);
+      if (slot !== null) void placeTopic(made.id, slot);
+      return real;
+    });
+  creations.set(localThread, job);
+  job.then(
+    () => {
+      afterCreation();
+      void refresh();
+    },
+    (e) => {
+      failCreation("topic", name, localTopic, localThread, prev, e);
+      afterCreation();
+    },
+  );
+}
+
+export function createThreadNamed(title: string, engine: string) {
+  const cur = currentThread(getState());
+  if (!cur) return;
+  const prev = cur.thread.id;
+  const topicId = cur.topic.id;
+  const localThread = pendingSeq--;
+  const thread = pendingThread(localThread, topicId, title, engine, Date.now());
+  set((s) => ({ topics: withPendingThread(s.topics, topicId, thread), modal: null, retryName: null }));
+  void openThread(localThread);
+  focusComposer();
+  creating++;
+  const job = api
+    .createTopic({ name: title.trim(), kind: "task", parent_topic: topicId, engine })
+    .then((made) => {
+      const real = made.threads.find((t) => t.title === title.trim());
+      if (!real) throw new Error("the server returned no thread");
+      set((st) => ({ topics: settleThread(st.topics, localThread, made) }));
+      moveLocalState(localThread, real.id, null, made.id);
+      creations.delete(localThread);
+      return real.id;
+    });
+  creations.set(localThread, job);
+  job.then(
+    () => {
+      afterCreation();
+      void refresh();
+    },
+    (e) => {
+      failCreation("thread", title, null, localThread, prev, e);
+      afterCreation();
+    },
+  );
 }
 
 export function startSplit(topic: number, range: SplitSheet["range"] = null) {
@@ -1966,10 +2088,29 @@ export async function triRun() {
 }
 
 export async function changeEngine(topicId: number, threadId: number, engine: string) {
+  const patch = (value: string) => set((s) => ({ topics: s.topics.map((t) => (t.id === topicId ? { ...t, threads: t.threads.map((x) => (x.id === threadId ? { ...x, engine: value } : x)) } : t)) }));
+  const before = findThread(getState().topics, threadId)?.thread.engine;
+  if (before === undefined || before === engine) return;
+  patch(engine);
   try {
     const r = await api.setEngine(threadId, engine);
-    set((s) => ({ topics: s.topics.map((t) => (t.id === topicId ? { ...t, threads: t.threads.map((x) => (x.id === threadId ? { ...x, engine: r.engine } : x)) } : t)) }));
+    if (r.engine !== engine) patch(r.engine);
   } catch (e) {
+    patch(before);
+    toast(`Not changed: ${fail(e)}`);
+  }
+}
+
+export async function changeTopicEngine(topicId: number, engine: string) {
+  const patch = (value: string) => set((s) => ({ topics: s.topics.map((t) => (t.id === topicId ? { ...t, default_engine: value } : t)) }));
+  const before = getState().topics.find((t) => t.id === topicId)?.default_engine;
+  if (before === undefined || before === engine) return;
+  patch(engine);
+  try {
+    const r = await api.setTopicEngine(topicId, engine);
+    if (r.default_engine !== engine) patch(r.default_engine);
+  } catch (e) {
+    patch(before);
     toast(`Not changed: ${fail(e)}`);
   }
 }

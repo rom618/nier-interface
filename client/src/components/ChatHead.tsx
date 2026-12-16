@@ -1,9 +1,9 @@
 import { flat } from "../logic/threads";
 import { forPerson } from "../logic/closed";
-import { changeEngine, createThreadNamed, openThread, openWaitOthers, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks, toggleThreadArchive } from "../store/actions";
+import { changeEngine, changeTopicEngine, createThreadNamed, takeRetryName, openThread, openWaitOthers, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks, toggleThreadArchive } from "../store/actions";
 import { useState } from "react";
 import type { Thread, Topic, WorkerState } from "../api/types";
-import { autoNotice, engineBadge, isAuto } from "../logic/engines";
+import { autoNotice, engineBadge, initialEngine, isAuto, pickable } from "../logic/engines";
 import { canAddThread, isChatTopic } from "../logic/topics";
 import { useCaps, useCurrent, useCurrentAgents, useSideView } from "../store/selectors";
 import { openTasks } from "../logic/tasks";
@@ -11,6 +11,7 @@ import { openDocPage } from "../store/reader";
 import { set, useStore } from "../store/store";
 import { IconAgent, IconBook, IconCheck, IconChevDown, IconFiles, IconLeft, IconMore, IconTodo } from "./Icon";
 import { LaterChip } from "./LaterList";
+import { EnginePick } from "./EnginePick";
 import { Chip, IconBtn, Ind, MenuWrap, useMobile } from "./Primitives";
 import { useAgentsOpen } from "./AgentColumn";
 
@@ -224,8 +225,8 @@ export function ChatHead() {
                 </button>
               </>
             )}
-            <span className="mh">Engine</span>
-            {Object.values(engines).map((e) => (
+            {!thread.pending && <span className="mh">Engine</span>}
+            {!thread.pending && Object.values(engines).map((e) => (
               <button
                 key={e.name}
                 role="menuitemradio"
@@ -241,6 +242,27 @@ export function ChatHead() {
                 <IconCheck className="ck" />
               </button>
             ))}
+            {!chat && !topic.pending && (
+              <>
+                <span className="mh">New threads in this topic</span>
+                {Object.values(engines).map((e) => (
+                  <button
+                    key={e.name}
+                    role="menuitemradio"
+                    aria-checked={topic.default_engine === e.name}
+                    data-topic-engine={e.name}
+                    title={`New threads of this topic start on ${e.label}; existing threads keep theirs`}
+                    onClick={() => void changeTopicEngine(topic.id, e.name)}
+                  >
+                    <span className="mr">
+                      {e.label}
+                      {isAuto(engines, e.name) && <span className="tag">Auto</span>}
+                    </span>
+                    <IconCheck className="ck" />
+                  </button>
+                ))}
+              </>
+            )}
           </>
         )}
       </MenuWrap>
@@ -259,10 +281,26 @@ function EngineTag({ thread }: { thread: Thread }) {
   );
 }
 
-function NewThread({ close }: { close: () => void }) {
-  const [naming, setNaming] = useState(false);
-  const [title, setTitle] = useState("");
-  const [error, setError] = useState("");
+function NewThread({ close, topic }: { close: () => void; topic: Topic }) {
+  const engines = useStore((s) => s.engines);
+  const [title, setTitle] = useState(() => takeRetryName("thread"));
+  const [naming, setNaming] = useState(() => title !== "");
+  const [engine, setEngine] = useState<string | null>(null);
+  const preselect = () => initialEngine(pickable(engines), topic.default_engine);
+  const create = (name: string, chosen: string) => {
+    createThreadNamed(name, chosen);
+    close();
+  };
+  if (engine !== null)
+    return (
+      <div className="newname" id="newThreadStep">
+        <small>{`\u201c${title.trim()}\u201d: which engine?`}</small>
+        <EnginePick value={engine} onChange={setEngine} onSubmit={() => create(title, engine)} autoFocus />
+        <button id="newThreadCreate" className="btn primary sm" onClick={() => create(title, engine)}>
+          Create
+        </button>
+      </div>
+    );
   if (!naming)
     return (
       <button id="newThread" onClick={() => setNaming(true)}>
@@ -284,14 +322,10 @@ function NewThread({ close }: { close: () => void }) {
             e.stopPropagation();
             setNaming(false);
             setTitle("");
-            setError("");
           }
-          if (e.key === "Enter" && title.trim()) {
-            void createThreadNamed(title).then((err) => (err ? setError(err) : close()));
-          }
+          if (e.key === "Enter" && title.trim()) setEngine(preselect());
         }}
       />
-      {error && <small className="bad">{error}</small>}
     </div>
   );
 }
@@ -304,7 +338,8 @@ function ThreadPicker({ topic, thread, workers }: { topic: Topic; thread: Thread
     <button
       key={x.thread.id}
       data-thread={x.thread.id}
-      className={x.thread.id === thread.id ? "cur" : ""}
+      className={`${x.thread.id === thread.id ? "cur" : ""}${x.thread.pending ? " pending" : ""}`}
+      title={x.thread.pending ? "Creating" : undefined}
       style={{ paddingLeft: 12 + x.depth * 20 }}
       onClick={() => {
         close();
@@ -335,7 +370,7 @@ function ThreadPicker({ topic, thread, workers }: { topic: Topic; thread: Thread
     >
       {(close) => (
         <>
-          {canAddThread(topic) && <NewThread close={close} />}
+          {canAddThread(topic) && <NewThread close={close} topic={topic} />}
           {list.map(row(close))}
           {archived.length > 0 && (
             <button id="archivedThreads" className="tarch" aria-expanded={showArchived} onClick={() => setShowArchived(!showArchived)}>

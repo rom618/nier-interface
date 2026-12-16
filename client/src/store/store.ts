@@ -167,6 +167,7 @@ export interface State {
   serverApi: number | null;
   disk: DiskView | null;
   updateBanner: boolean;
+  retryName: { kind: "topic" | "thread"; name: string } | null;
 }
 
 const initial: State = {
@@ -244,6 +245,7 @@ const initial: State = {
   serverApi: null,
   disk: null,
   updateBanner: false,
+  retryName: null,
 };
 
 let state: State = initial;

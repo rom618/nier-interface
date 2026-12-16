@@ -50,12 +50,12 @@ test.describe("sort, engine and usage", () => {
     expect(topics.find((t: { name: string }) => t.name === "kiosk").threads[0].engine).toBe("claude-code");
   });
 
-  test("the engine menu lists the three engines with the Auto warning and choosing Codex shows its badge and note", async ({ page }) => {
+  test("the engine menu lists the four engines with the Auto warning and choosing Codex shows its badge and note", async ({ page }) => {
     await start(page);
     await openTopic(page, "camera");
     await expect(page.locator(".chead .tag.eng")).toHaveCount(0);
     await page.locator("#more").click();
-    await expect(page.locator("button[role=menuitemradio][data-engine]")).toHaveText(["Claude Code", "piAuto", "CodexAuto"]);
+    await expect(page.locator("button[role=menuitemradio][data-engine]")).toHaveText(["Claude Code", "piAuto", "CodexAuto", "AntigravityAuto"]);
     await expect(page.locator('button[data-engine="codex"]')).toHaveAttribute("title", /Switching writes a summary, stops this agent and resumes on Codex\. Codex runs in Auto/);
     await expect(page.locator('button[data-engine="claude-code"]')).not.toHaveAttribute("title", /Auto/);
     await page.locator('button[data-engine="codex"]').click();
