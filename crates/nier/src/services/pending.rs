@@ -343,6 +343,9 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
                     tracing::warn!(error = %e, pending_id = id, "allow always rules were not saved for the topic");
                 }
                 let sent = tx.send(Decision { allow, message, updated_permissions, updated_input: None, interrupt: false }).is_ok();
+                if sent && allow && plan && let Some(key) = crate::services::form_view::plan_dialog_key(a.choice.as_deref()) {
+                    crate::services::plan_dialog::close_after_allow(state, row.thread_id, key);
+                }
                 if sent && allow && let Some(note) = a.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
                     let text = format!("Comment on the permission you just got: {note}");
                     if let Err(e) = state.send_message(row.thread_id, &text).await {
