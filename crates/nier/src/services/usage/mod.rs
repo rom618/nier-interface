@@ -1,3 +1,6 @@
+pub mod ccflare;
+pub mod stats;
+
 use crate::AppState;
 use crate::config::{KeySource, UsageConfig};
 use crate::error::{ServiceError, ServiceResult};
