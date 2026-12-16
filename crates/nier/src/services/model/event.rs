@@ -22,3 +22,9 @@ pub struct Append {
     pub source_uuid: Option<String>,
     pub ts: Option<i64>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Person,
+    App,
+}
