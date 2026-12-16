@@ -64,91 +64,19 @@ export type ModelOut = With<G.ModelOut, { applies: "now" | "after_turn" | "next_
 export type WorkerSnapshot = With<G.WorkerSnapshot, { state: WorkerState; meta?: WorkerMeta | null; hold?: boolean }>;
 export type NewTopicIn = G.CreateTopic;
 
-export type EventKind =
-  | "user_text"
-  | "assistant_text"
-  | "tool_call"
-  | "tool_result"
-  | "shell_output"
-  | "chip"
-  | "system"
-  | "flow"
-  | "results"
-  | "marker";
-
-export interface UserTextBody {
-  text: string;
-  shell?: boolean;
-  queued?: boolean;
-  sent_text?: string;
-  delivery?: Delivery;
-  error?: string;
-}
+export type EventKind = "user_text" | "assistant_text" | "tool_call" | "tool_result" | "shell_output" | "chip" | "system" | "flow" | "results" | "marker";
 export type Delivery = "sending" | "queued" | "delivered" | "failed";
-export interface AssistantTextBody {
-  text: string;
-}
-export interface ToolCallBody {
-  call_id: string;
-  name: string;
-  arg: string;
-  agent?: boolean;
-}
-export interface ToolResultBody {
-  call_id: string;
-  res: string;
-  out: string;
-  ok: boolean;
-}
-export interface ShellOutputBody {
-  stdout: string;
-  stderr: string;
-  cwd: string | null;
-}
-export interface ChipBody {
-  text: string;
-  link?: string;
-}
-export interface SystemBody {
-  text: string;
-}
-export interface MarkerBody {
-  kind: string;
-  text: string;
-  session_id?: string | null;
-  context_tokens?: number | null;
-  engine?: string | null;
-}
 
-export interface ModelChoice {
-  id: string;
-  label: string;
-  group: string;
-  provider: string | null;
-}
-
-export interface EngineView {
-  name: string;
-  label: string;
-  capabilities: string[];
-  models: ModelChoice[];
-  efforts: string[];
-  default_model: string | null;
-  default_effort: string | null;
-  models_error: string | null;
-}
-export interface ResultsBody {
-  text: string;
-  items: { id: number; line: string }[];
-}
-
-export interface FlowBody {
-  item_id: number;
-  line: string;
-  state: "sent" | "pending";
-  fail?: boolean;
-  log?: string[];
-}
+export interface UserTextBody { text: string; shell?: boolean; queued?: boolean; sent_text?: string; delivery?: Delivery; error?: string; }
+export interface AssistantTextBody { text: string; }
+export interface ToolCallBody { call_id: string; name: string; arg: string; agent?: boolean; }
+export interface ToolResultBody { call_id: string; res: string; out: string; ok: boolean; }
+export interface ShellOutputBody { stdout: string; stderr: string; cwd: string | null; }
+export interface ChipBody { text: string; link?: string; }
+export interface SystemBody { text: string; }
+export interface MarkerBody { kind: string; text: string; session_id?: string | null; context_tokens?: number | null; engine?: string | null; }
+export interface ResultsBody { text: string; items: { id: number; line: string }[]; }
+export interface FlowBody { item_id: number; line: string; state: "sent" | "pending"; fail?: boolean; log?: string[]; }
 
 export interface EventBodies {
   user_text: UserTextBody;
@@ -175,155 +103,45 @@ export type ConversationEvent = {
   };
 }[EventKind];
 
-export interface RewindOut {
-  dry_run: boolean;
-  hidden: number;
-  text: string;
-}
-
-export interface CommandView {
-  name: string;
-  desc: string;
-  kind: "nier" | "skill";
-  client: boolean;
-}
-export interface CommandOut {
-  done: boolean;
-  note?: string | null;
-}
-
-export interface SendMessageIn {
-  text: string;
-  now?: boolean;
-}
-export interface SendMessageOut {
-  event_id?: number;
-  held_id?: number;
-}
-export interface Held {
-  id: number;
-  text: string;
-  created: number;
-}
-
+export type ModelChoice = G.ModelChoice;
+export type EngineView = G.EngineView;
+export type RewindOut = G.RewindOut;
+export type CommandView = With<G.CommandView, { kind: "nier" | "skill" }>;
+export type CommandOut = G.CommandOut;
+export type SendMessageIn = G.MessageIn;
+export type SendMessageOut = With<G.MessageOut, { event_id?: number; held_id?: number }>;
+export type Held = G.HeldRow;
 export type ItemKind = string;
+export type ItemOwner = G.Owner;
+export type Choice = G.Choice;
+export type ItemRun = G.RunView;
+export type ItemClosed = G.ClosedView;
+export type ItemResult = G.ItemResult;
+export type ChangeOut = G.ChangeOut;
+export type SplitRangeIn = G.SplitRange;
+export type SplitPartIn = G.SplitPart;
+export type SplitOut = G.SplitOut;
+export type ChatOut = G.ChatOut;
 
-export interface Choice {
-  id: string;
-  label: string;
-}
+export interface ItemPreview { summary: string; }
 
-export interface ItemRun {
-  state: string;
-  exit_code?: number | null;
-  log_path?: string | null;
-  lines: string[];
-}
+export type Item = With<
+  G.ItemView,
+  {
+    owner?: ItemOwner;
+    tool?: ToolInput | null;
+    laposte?: LaposteView | null;
+    state?: string;
+    choices?: Choice[];
+    allow_other?: boolean;
+    sudo?: boolean;
+    topic_closed?: boolean;
+    questions?: AskQuestion[] | null;
+    form?: FormPart;
+  }
+>;
 
-export interface ItemClosed {
-  line: string;
-  fail: boolean;
-  blocking: boolean;
-  log: string[];
-}
-
-export interface ItemResult {
-  summary: string;
-  name?: string | null;
-  topic_id?: number | null;
-  thread_id?: number | null;
-  created?: boolean;
-}
-
-export interface ChangeOut {
-  id: number | null;
-  dry_run: boolean;
-  changed: boolean;
-  action: string;
-  topic_id: number | null;
-  summary: string;
-  plan: string[];
-  hint?: string | null;
-}
-
-export interface SplitRangeIn {
-  thread_id: number;
-  from_event: number;
-  to_event?: number;
-}
-
-export interface SplitPartIn {
-  name: string;
-  goal?: string;
-  threads?: number[];
-  range?: SplitRangeIn;
-}
-
-export interface SplitOut {
-  id?: number | null;
-  dry_run: boolean;
-  summary: string;
-  plan: string[];
-  topics: { topic_id: number; name: string; thread_id: number }[];
-}
-
-export interface ChatOut {
-  topic_id: number;
-  thread_id: number;
-}
-
-export interface ItemPreview {
-  summary: string;
-}
-
-export interface Item {
-  id: number;
-  kind: ItemKind;
-  text: string;
-  short: string;
-  topic_id: number;
-  thread_id: number;
-  blocking: boolean;
-  created: Ms;
-  state?: string;
-  choices?: Choice[];
-  allow_other?: boolean;
-  cmd?: string | null;
-  name?: string | null;
-  what?: string | null;
-  sudo?: boolean;
-  body?: string | null;
-  selected?: { choice?: string | null; note?: string | null } | null;
-  source?: { file: string; line: number } | null;
-  topic_closed?: boolean;
-  run?: ItemRun | null;
-  closed?: ItemClosed | null;
-  result?: ItemResult | null;
-  questions?: AskQuestion[] | null;
-  tool?: ToolInput | null;
-  form?: FormPart;
-  similar?: SimilarTopic | null;
-  lane?: string | null;
-  laposte?: LaposteView | null;
-  owner?: ItemOwner;
-}
-
-export type ItemOwner = "person" | "agent";
-
-export interface ClosedItem {
-  id: number;
-  kind: ItemKind;
-  short: string;
-  text: string;
-  topic_id: number;
-  state: "closed" | "dismissed";
-  line: string;
-  fail: boolean;
-  by: "person" | "agent" | "nier" | null;
-  owner: ItemOwner;
-  at: Ms;
-}
-
+export type ClosedItem = With<G.ClosedItem, { state: "closed" | "dismissed"; by: "person" | "agent" | "nier" | null; owner: ItemOwner }>;
 export interface LaposteSender {
   person: string;
   device: string;
