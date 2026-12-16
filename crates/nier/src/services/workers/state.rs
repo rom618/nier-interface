@@ -69,7 +69,7 @@ pub struct Status {
     pub estimate_cache: (Option<i64>, Option<i64>),
     pub expect_bg: HashSet<String>,
     pub expect_stop: HashSet<String>,
-    pub reply: crate::services::auto_items::TurnReply,
+    pub reply: crate::services::model::turn::TurnReply,
 }
 
 impl Status {
@@ -128,7 +128,7 @@ pub struct Effects {
     pub compact_timeout: bool,
     pub restart: bool,
     pub activity_due: bool,
-    pub reply: Option<crate::services::auto_items::TurnReply>,
+    pub reply: Option<crate::services::model::turn::TurnReply>,
     pub meta_changed: Option<WorkerMeta>,
     pub need_estimate: bool,
 }

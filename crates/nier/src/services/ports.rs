@@ -1,5 +1,6 @@
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::model::event::{Append, EventView, Origin};
+use crate::services::model::turn::TurnReply;
 
 #[derive(Debug)]
 pub enum SwapError {
@@ -77,4 +78,8 @@ pub trait WorkerControl {
     fn active_threads(&self) -> Vec<i64>;
     fn note_disk_growth(&self, now: i64);
     fn note_turn_closed(&self, thread_id: i64, now: i64);
+}
+
+pub trait TurnHooks {
+    fn after_turn(&self, thread_id: i64, reply: TurnReply);
 }

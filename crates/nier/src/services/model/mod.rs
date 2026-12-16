@@ -5,4 +5,6 @@ pub mod item;
 pub mod laposte;
 pub mod subagent;
 pub mod task;
+pub mod turn;
+pub mod verb;
 pub mod worker;
