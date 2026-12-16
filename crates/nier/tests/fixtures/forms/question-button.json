@@ -1,0 +1,32 @@
+{
+  "name": "question-button",
+  "claude_version": "2.1.350 (Claude Code)",
+  "hook_payload": {
+    "verb": "question",
+    "text": "Ship it now?",
+    "data": null,
+    "blocking": true,
+    "choices": [],
+    "allow_other": true
+  },
+  "item": {
+    "kind": "question",
+    "text": "Ship it now?",
+    "short": "Ship it now?",
+    "blocking": true,
+    "allow_other": true,
+    "choices": [],
+    "cmd": null,
+    "questions": null,
+    "tool": null
+  },
+  "answer": {
+    "note": "yes, ship it"
+  },
+  "decision": {
+    "paste": "Answer to question #<id>: yes, ship it"
+  },
+  "accepted": {
+    "evidence": "Answer to question #71: yes, ship it\n\n<nier-app>Sent by the Nier app, not typed by the person.</nier-app>\nQuestion #71 was: \"Ship it now?\""
+  }
+}

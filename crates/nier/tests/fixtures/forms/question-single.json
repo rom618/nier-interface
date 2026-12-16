@@ -1,0 +1,89 @@
+{
+  "name": "question-single",
+  "claude_version": "2.1.350 (Claude Code)",
+  "hook_payload": {
+    "verb": "question",
+    "text": "Which color?",
+    "questions": [
+      {
+        "question": "Which color?",
+        "header": "Color",
+        "options": [
+          {
+            "label": "Red",
+            "description": "Choose red"
+          },
+          {
+            "label": "Blue",
+            "description": "Choose blue"
+          }
+        ],
+        "multiSelect": false
+      }
+    ],
+    "blocking": true,
+    "choices": [],
+    "allow_other": true,
+    "session_id": "SESSION"
+  },
+  "item": {
+    "kind": "question",
+    "text": "Which color?",
+    "short": "Which color?",
+    "blocking": true,
+    "allow_other": true,
+    "choices": [],
+    "cmd": null,
+    "questions": [
+      {
+        "question": "Which color?",
+        "header": "Color",
+        "options": [
+          {
+            "label": "Red",
+            "description": "Choose red"
+          },
+          {
+            "label": "Blue",
+            "description": "Choose blue"
+          }
+        ],
+        "multiSelect": false
+      }
+    ],
+    "tool": null
+  },
+  "answer": {
+    "answers": {
+      "Which color?": "Blue"
+    }
+  },
+  "decision": {
+    "allow": true,
+    "updated_input": {
+      "questions": [
+        {
+          "question": "Which color?",
+          "header": "Color",
+          "options": [
+            {
+              "label": "Red",
+              "description": "Choose red"
+            },
+            {
+              "label": "Blue",
+              "description": "Choose blue"
+            }
+          ],
+          "multiSelect": false
+        }
+      ],
+      "answers": {
+        "Which color?": "Blue"
+      }
+    }
+  },
+  "accepted": {
+    "evidence": "Your questions have been answered: \"Which color?\"=\"Blue\". You can now continue with these answers in mind."
+  }
+}

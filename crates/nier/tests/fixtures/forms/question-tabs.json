@@ -1,0 +1,136 @@
+{
+  "name": "question-tabs",
+  "claude_version": "2.1.350 (Claude Code)",
+  "hook_payload": {
+    "verb": "question",
+    "text": "2 questions: Color, Shape",
+    "questions": [
+      {
+        "question": "Which color do you pick?",
+        "header": "Color",
+        "options": [
+          {
+            "label": "Red",
+            "description": "Choose red."
+          },
+          {
+            "label": "Blue",
+            "description": "Choose blue."
+          }
+        ],
+        "multiSelect": false
+      },
+      {
+        "question": "Which shape do you pick?",
+        "header": "Shape",
+        "options": [
+          {
+            "label": "Circle",
+            "description": "Choose circle."
+          },
+          {
+            "label": "Square",
+            "description": "Choose square."
+          }
+        ],
+        "multiSelect": false
+      }
+    ],
+    "blocking": true,
+    "choices": [],
+    "allow_other": true,
+    "session_id": "SESSION"
+  },
+  "item": {
+    "kind": "question",
+    "text": "2 questions: Color, Shape",
+    "short": "2 questions: Color, Shape",
+    "blocking": true,
+    "allow_other": true,
+    "choices": [],
+    "cmd": null,
+    "questions": [
+      {
+        "question": "Which color do you pick?",
+        "header": "Color",
+        "options": [
+          {
+            "label": "Red",
+            "description": "Choose red."
+          },
+          {
+            "label": "Blue",
+            "description": "Choose blue."
+          }
+        ],
+        "multiSelect": false
+      },
+      {
+        "question": "Which shape do you pick?",
+        "header": "Shape",
+        "options": [
+          {
+            "label": "Circle",
+            "description": "Choose circle."
+          },
+          {
+            "label": "Square",
+            "description": "Choose square."
+          }
+        ],
+        "multiSelect": false
+      }
+    ],
+    "tool": null
+  },
+  "answer": {
+    "answers": {
+      "Which color do you pick?": "Blue",
+      "Which shape do you pick?": "Square"
+    }
+  },
+  "decision": {
+    "allow": true,
+    "updated_input": {
+      "questions": [
+        {
+          "question": "Which color do you pick?",
+          "header": "Color",
+          "options": [
+            {
+              "label": "Red",
+              "description": "Choose red."
+            },
+            {
+              "label": "Blue",
+              "description": "Choose blue."
+            }
+          ],
+          "multiSelect": false
+        },
+        {
+          "question": "Which shape do you pick?",
+          "header": "Shape",
+          "options": [
+            {
+              "label": "Circle",
+              "description": "Choose circle."
+            },
+            {
+              "label": "Square",
+              "description": "Choose square."
+            }
+          ],
+          "multiSelect": false
+        }
+      ],
+      "answers": {
+        "Which color do you pick?": "Blue",
+        "Which shape do you pick?": "Square"
+      }
+    }
+  },
+  "accepted": {
+    "evidence": "Your questions have been answered: \"Which color do you pick?\"=\"Blue\", \"Which shape do you pick?\"=\"Square\". You can now continue with these answers in mind."
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "name": "permission-mcp",
+  "claude_version": "2.1.349 (Claude Code)",
+  "hook_payload": {
+    "session_id": "SESSION",
+    "transcript_path": "/work/test/transcript.jsonl",
+    "cwd": "/work/topic",
+    "prompt_id": "PROMPT",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PermissionRequest",
+    "tool_name": "mcp__formsrec__echo",
+    "tool_input": {
+      "text": "hello"
+    },
+    "permission_suggestions": [
+      {
+        "type": "addRules",
+        "rules": [
+          {
+            "toolName": "mcp__formsrec__echo"
+          }
+        ],
+        "behavior": "allow",
+        "destination": "localSettings"
+      }
+    ],
+    "mcp_server": {
+      "name": "formsrec",
+      "source": "project"
+    }
+  },
+  "item": {
+    "kind": "permission",
+    "text": "Use mcp__formsrec__echo: hello",
+    "short": "Use mcp__formsrec__echo: hello",
+    "blocking": true,
+    "allow_other": true,
+    "choices": [
+      {
+        "id": "allow",
+        "label": "Allow"
+      },
+      {
+        "id": "allow_always",
+        "label": "Allow always: mcp__formsrec__echo"
+      },
+      {
+        "id": "deny",
+        "label": "Deny"
+      }
+    ],
+    "cmd": null,
+    "questions": null,
+    "tool": {
+      "name": "mcp__formsrec__echo",
+      "input": {
+        "text": "hello"
+      }
+    }
+  },
+  "answer": {
+    "choice": "allow"
+  },
+  "decision": {
+    "allow": true
+  },
+  "accepted": {
+    "evidence": "hello"
+  }
+}
