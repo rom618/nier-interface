@@ -8,7 +8,7 @@
     "fake": "tsx dev/fake-server.ts",
     "build": "tsc --noEmit -p . && vite build",
     "check": "tsc --noEmit -p .",
-    "test": "vitest run src",
+    "test": "vitest run src e2e-live/forms",
     "e2e": "playwright test",
     "forms:record": "tsx e2e-live/forms/record.ts",
     "e2e:live": "playwright test -c e2e-live/playwright.config.ts",

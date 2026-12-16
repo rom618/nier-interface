@@ -35,9 +35,6 @@
       "2": {
         "action": "type_other"
       },
-      "ArrowDown": {
-        "action": "move:down"
-      },
       "g": {
         "action": "type_other"
       },
@@ -82,9 +79,6 @@
       "2": {
         "action": "toggle"
       },
-      "ArrowRight": {
-        "action": "next_tab"
-      },
       " ": {
         "action": "toggle"
       },
@@ -93,15 +87,12 @@
       },
       "Enter": {
         "action": "toggle"
+      },
+      "ArrowRight": {
+        "action": "next_tab"
       }
     },
     "question.multi_next": {
-      "ArrowRight": {
-        "action": "next_tab"
-      },
-      "ArrowDown": {
-        "action": "move:down"
-      },
       "Enter": {
         "action": "next_tab"
       }
@@ -110,9 +101,6 @@
       "2": {
         "action": "pick:2",
         "label": "Cancel"
-      },
-      "ArrowRight": {
-        "action": "next_tab"
       },
       "ArrowDown": {
         "action": "move:down"

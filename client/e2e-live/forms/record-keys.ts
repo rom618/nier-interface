@@ -80,12 +80,13 @@ export async function recordKeys(only: string[] | null, outDir: string): Promise
         const after = parsePane(pane);
         const problem = verify(step.action, before, after);
         if (problem) throw new Error(`${sc.id}: key ${JSON.stringify(step.key)} declared ${step.action}: ${problem}\n--- before\n${beforePane}\n--- after\n${pane}`);
-        const ctx = (table.contexts[sc.context] ??= {});
+        const contextName = step.context ?? sc.context;
+        const ctx = (table.contexts[contextName] ??= {});
         const entry: KeyAction = { action: step.action };
         const [kind, arg] = step.action.split(":");
         if ((kind === "pick" || kind === "allow_always") && before.cursor !== null) entry.label = labelOf(before, Number(/^\d$/.test(step.key) ? step.key : arg))?.split(cwd).join("/work/topic");
         const known = ctx[step.key];
-        if (known && known.action !== entry.action) throw new Error(`${sc.context} key ${JSON.stringify(step.key)}: ${known.action} and ${entry.action} in one context`);
+        if (known && known.action !== entry.action) throw new Error(`${contextName} key ${JSON.stringify(step.key)}: ${known.action} and ${entry.action} in one context`);
         ctx[step.key] = entry;
         steps.push({ key: step.key, action: step.action, before: scrubPane(beforePane, cwd), after: scrubPane(pane, cwd) });
         if (!after.open) {

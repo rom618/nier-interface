@@ -7,25 +7,25 @@
     {
       "key": "ArrowDown",
       "action": "move:down",
-      "before": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n  ❯ 1. Red\n       Choose red\n    2. Blue\n       Choose blue\n    3. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel",
-      "after": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n    1. Red\n       Choose red\n  ❯ 2. Blue\n       Choose blue\n    3. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel"
+      "before": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n  ❯ 1. Red\n       Choose Red\n    2. Blue\n       Choose Blue\n    3. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel",
+      "after": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n    1. Red\n       Choose Red\n  ❯ 2. Blue\n       Choose Blue\n    3. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel"
     },
     {
       "key": "ArrowDown",
       "action": "move:down",
-      "before": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n    1. Red\n       Choose red\n  ❯ 2. Blue\n       Choose blue\n    3. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel",
-      "after": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n    1. Red\n       Choose red\n    2. Blue\n       Choose blue\n  ❯ 3. Type something else\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in nano · esc to cancel"
+      "before": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n    1. Red\n       Choose Red\n  ❯ 2. Blue\n       Choose Blue\n    3. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel",
+      "after": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n    1. Red\n       Choose Red\n    2. Blue\n       Choose Blue\n  ❯ 3. Type something else\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in nano · esc to cancel"
     },
     {
       "key": "g",
       "action": "type_other",
-      "before": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n    1. Red\n       Choose red\n    2. Blue\n       Choose blue\n  ❯ 3. Type something else\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in nano · esc to cancel",
-      "after": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n    1. Red\n       Choose red\n    2. Blue\n       Choose blue\n  ❯ 3. g\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in nano · esc to cancel"
+      "before": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n    1. Red\n       Choose Red\n    2. Blue\n       Choose Blue\n  ❯ 3. Type something else\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in nano · esc to cancel",
+      "after": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n    1. Red\n       Choose Red\n    2. Blue\n       Choose Blue\n  ❯ 3. g\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in nano · esc to cancel"
     },
     {
       "key": "Escape",
       "action": "cancel",
-      "before": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n    1. Red\n       Choose red\n    2. Blue\n       Choose blue\n  ❯ 3. g\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in nano · esc to cancel",
+      "before": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n    1. Red\n       Choose Red\n    2. Blue\n       Choose Blue\n  ❯ 3. g\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in nano · esc to cancel",
       "after": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ g\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on"
     }
   ]

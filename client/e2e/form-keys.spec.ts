@@ -1,4 +1,5 @@
 import { type Page, expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { openTopic, post, start } from "./helpers";
 
 const DB = { question: "Which database?", header: "Database", options: [{ label: "SQLite" }, { label: "Postgres" }, { label: "MySQL" }] };
@@ -290,5 +291,60 @@ test.describe("form keys", () => {
     await expect.poll(async () => (await answersOf(page)).length).toBe(1);
     expect((await answersOf(page))[0]).toMatchObject({ choice: "deny" });
     await expect(page.locator("#prompt .ptab")).toHaveText(["Database", "Extras", "Review"]);
+  });
+});
+
+const TABLE = JSON.parse(readFileSync(new URL("../../crates/nier/tests/fixtures/forms/keys.json", import.meta.url), "utf8")) as { contexts: Record<string, Record<string, { action: string }>> };
+
+const actionOf = (context: string, key: string): string => TABLE.contexts[context][key].action;
+
+test.describe("UC-forms-6: a sample of the recorded key table", () => {
+  test("UC-forms-6 question.single: ArrowDown moves, a digit picks and sends", async ({ page }) => {
+    expect(actionOf("question.single", "ArrowDown")).toBe("move:down");
+    expect(actionOf("question.single", "2")).toBe("pick:2");
+    await openForm(page, [DB]);
+    await page.keyboard.press("ArrowDown");
+    await expect(cur(page)).toContainText("Postgres");
+    await page.keyboard.press("2");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    expect((await answersOf(page))[0]).toMatchObject({ has_answers: true });
+  });
+
+  test("UC-forms-6 question.tabs: ArrowRight is the next tab, Shift+Tab the previous", async ({ page }) => {
+    expect(actionOf("question.tabs", "ArrowRight")).toBe("next_tab");
+    expect(actionOf("question.tabs", "Shift+Tab")).toBe("prev_tab");
+    await openForm(page, [DB, EXTRAS]);
+    await page.keyboard.press("ArrowRight");
+    await expect(tab(page)).toContainText("Extras");
+    await page.keyboard.press("Shift+Tab");
+    await expect(tab(page)).toContainText("Database");
+  });
+
+  test("UC-forms-6 question.multi: Space toggles the highlighted option", async ({ page }) => {
+    expect(actionOf("question.multi", " ")).toBe("toggle");
+    await openForm(page, [EXTRAS]);
+    await page.keyboard.press(" ");
+    await expect(page.getByRole("checkbox", { name: "1.Auth" })).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press(" ");
+    await expect(page.getByRole("checkbox", { name: "1.Auth" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  test("UC-forms-6 question.single: Escape cancels the dialog", async ({ page }) => {
+    expect(actionOf("question.single", "Escape")).toBe("cancel");
+    await openForm(page, [DB]);
+    await page.keyboard.press("Escape");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    await expect(page.locator("#prompt")).toHaveCount(0);
+  });
+
+  test("UC-forms-6 permission: 1 picks the first row and sends Allow", async ({ page }) => {
+    expect(actionOf("permission", "1")).toBe("pick:1");
+    await start(page);
+    await post(page, "/dev/item", { topic_id: 5, item: { text: "Run ls", short: "run ls", cmd: "ls -la" } });
+    await openTopic(page, "nier");
+    await page.locator("#prompt").focus();
+    await page.keyboard.press("1");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    expect((await answersOf(page))[0]).toMatchObject({ choice: "allow" });
   });
 });

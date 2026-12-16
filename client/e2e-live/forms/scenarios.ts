@@ -1,6 +1,7 @@
 export interface Step {
   key: string;
   action: string;
+  context?: string;
 }
 
 export interface Scenario {
@@ -18,7 +19,7 @@ const bash = (n: string) => `Use the Bash tool to run exactly this command: mkdi
 
 const PLAN = "Plan in two short steps how to create a file plan.txt containing hi, then present the plan for my approval.";
 
-const s = (key: string, action: string): Step => ({ key, action });
+const s = (key: string, action: string, context?: string): Step => (context ? { key, action, context } : { key, action });
 
 export const SCENARIOS: Scenario[] = [
   {
@@ -36,21 +37,21 @@ export const SCENARIOS: Scenario[] = [
     context: "question.other_field",
     mode: "default",
     prompt: ONE,
-    steps: [s("ArrowDown", "move:down"), s("ArrowDown", "move:down"), s("g", "type_other"), s("2", "type_other"), s("ArrowLeft", "none"), s("ArrowUp", "move:up")],
+    steps: [s("ArrowDown", "move:down", "question.single"), s("ArrowDown", "move:down", "question.single"), s("g", "type_other"), s("2", "type_other"), s("ArrowLeft", "none"), s("ArrowUp", "move:up")],
   },
   {
     id: "other-enter",
     context: "question.other_field",
     mode: "default",
     prompt: ONE,
-    steps: [s("ArrowDown", "move:down"), s("ArrowDown", "move:down"), s("g", "type_other"), s("Enter", "submit")],
+    steps: [s("ArrowDown", "move:down", "question.single"), s("ArrowDown", "move:down", "question.single"), s("g", "type_other"), s("Enter", "submit")],
   },
   {
     id: "other-escape",
     context: "question.other_field",
     mode: "default",
     prompt: ONE,
-    steps: [s("ArrowDown", "move:down"), s("ArrowDown", "move:down"), s("g", "type_other"), s("Escape", "cancel")],
+    steps: [s("ArrowDown", "move:down", "question.single"), s("ArrowDown", "move:down", "question.single"), s("g", "type_other"), s("Escape", "cancel")],
   },
   {
     id: "tabs-keys",
@@ -64,28 +65,28 @@ export const SCENARIOS: Scenario[] = [
     context: "question.multi",
     mode: "default",
     prompt: TWO,
-    steps: [s("ArrowRight", "next_tab"), s(" ", "toggle"), s("ArrowDown", "move:down"), s("Enter", "toggle"), s("2", "toggle"), s("ArrowDown", "move:down"), s("ArrowDown", "move:down"), s("ArrowDown", "move:down")],
+    steps: [s("ArrowRight", "next_tab", "question.tabs"), s(" ", "toggle"), s("ArrowDown", "move:down"), s("Enter", "toggle"), s("2", "toggle"), s("ArrowDown", "move:down"), s("ArrowDown", "move:down"), s("ArrowDown", "move:down")],
   },
   {
     id: "multi-next",
     context: "question.multi_next",
     mode: "default",
     prompt: TWO,
-    steps: [s("ArrowRight", "next_tab"), s("ArrowDown", "move:down"), s("ArrowDown", "move:down"), s("ArrowDown", "move:down"), s("ArrowDown", "move:down"), s("Enter", "next_tab")],
+    steps: [s("ArrowRight", "next_tab", "question.tabs"), s("ArrowDown", "move:down", "question.multi"), s("ArrowDown", "move:down", "question.multi"), s("ArrowDown", "move:down", "question.multi"), s("ArrowDown", "move:down", "question.multi"), s("Enter", "next_tab")],
   },
   {
     id: "review-keys",
     context: "question.review",
     mode: "default",
     prompt: TWO,
-    steps: [s("ArrowRight", "next_tab"), s("ArrowRight", "next_tab"), s("ArrowDown", "move:down"), s("ArrowUp", "move:up"), s("2", "pick:2")],
+    steps: [s("ArrowRight", "next_tab", "question.tabs"), s("ArrowRight", "next_tab", "question.multi"), s("ArrowDown", "move:down"), s("ArrowUp", "move:up"), s("2", "pick:2")],
   },
   {
     id: "review-submit",
     context: "question.review",
     mode: "default",
     prompt: TWO,
-    steps: [s("ArrowRight", "next_tab"), s("ArrowRight", "next_tab"), s("Enter", "submit")],
+    steps: [s("ArrowRight", "next_tab", "question.tabs"), s("ArrowRight", "next_tab", "question.multi"), s("Enter", "submit")],
   },
   { id: "perm-keys", context: "permission", mode: "default", prompt: bash("fa"), steps: [s("ArrowDown", "move:down"), s("ArrowUp", "move:up"), s("ArrowRight", "none"), s("1", "pick:1")] },
   { id: "perm-amend", context: "permission", mode: "default", prompt: bash("ff"), steps: [s("Tab", "amend"), s("Escape", "cancel")] },

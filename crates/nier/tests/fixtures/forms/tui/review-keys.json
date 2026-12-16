@@ -7,13 +7,13 @@
     {
       "key": "ArrowRight",
       "action": "next_tab",
-      "before": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Which color?\n  ❯ 1. Red\n       Select Red\n    2. Blue\n       Select Blue\n    3. Type something else\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel",
-      "after": "\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Which fruits?\n  ❯ 1. [ ] Apple\n           Select Apple\n    2. [ ] Pear\n           Select Pear\n    3. [ ] Plum\n           Select Plum\n    4. [ ] Type something else\n       Next\n\n  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel"
+      "before": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Which color?\n  ❯ 1. Red\n       Choose red\n    2. Blue\n       Choose blue\n    3. Type something else\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel",
+      "after": "\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Which fruits?\n  ❯ 1. [ ] Apple\n           Choose apple\n    2. [ ] Pear\n           Choose pear\n    3. [ ] Plum\n           Choose plum\n    4. [ ] Type something else\n       Next\n\n  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel"
     },
     {
       "key": "ArrowRight",
       "action": "next_tab",
-      "before": "\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Which fruits?\n  ❯ 1. [ ] Apple\n           Select Apple\n    2. [ ] Pear\n           Select Pear\n    3. [ ] Plum\n           Select Plum\n    4. [ ] Type something else\n       Next\n\n  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel",
+      "before": "\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Which fruits?\n  ❯ 1. [ ] Apple\n           Choose apple\n    2. [ ] Pear\n           Choose pear\n    3. [ ] Plum\n           Choose plum\n    4. [ ] Type something else\n       Next\n\n  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel",
       "after": "\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Color:  Not answered\n  Fruit:  Not answered\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"
     },
     {
