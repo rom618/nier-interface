@@ -30,6 +30,7 @@ pub mod topic_match;
 pub mod topics;
 pub mod dev;
 pub mod item_change;
+pub mod item_actions;
 pub mod items;
 pub mod laposte;
 pub mod migrate;

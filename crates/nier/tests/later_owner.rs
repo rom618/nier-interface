@@ -177,7 +177,7 @@ async fn an_agent_withdraws_its_own_question_but_not_the_users_nor_an_answered_o
     let (env, c, thread) = worker_rig().await;
     let topic = env.call("GET", "/api/topics", None).await.1[0]["id"].as_i64().unwrap();
     let pending_id = nier::services::pending::open(&env.state, thread, Some(77), "question", &json!({"text": "Deploy now?"})).await.unwrap();
-    nier::services::items::mirror_pending(&env.state, thread, pending_id, "question", &json!({"text": "Deploy now?"})).await.unwrap();
+    nier::services::pending::mirror_pending(&env.state, thread, pending_id, "question", &json!({"text": "Deploy now?"})).await.unwrap();
     let id: i64 = sqlx::query_scalar("SELECT id FROM items WHERE pending_id = ?").bind(pending_id).fetch_one(&env.state.pool).await.unwrap();
     let (st, r) = c.call("POST", "/internal/button", Some(json!({"verb": "item-done", "text": "no longer relevant", "data": {"id": id}}))).await.unwrap();
     assert_eq!(st, 200, "{r}");

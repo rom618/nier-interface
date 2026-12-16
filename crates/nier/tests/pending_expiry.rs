@@ -3,7 +3,7 @@ use nier::cli::hook;
 use nier::cli::uclient::SocketCaller;
 use nier::db::{now_ms, pending as pq};
 use nier::services::pending::{self, AnswerIn};
-use nier::services::{items, live, workers};
+use nier::services::{live, workers};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ async fn warm(env: &common::Env, name: &str) -> (i64, i64, String) {
 
 async fn left_open(env: &common::Env, thread: i64, worker: i64, kind: &str, payload: &Value) -> i64 {
     let id = pq::insert(&env.state.pool, thread, Some(worker), kind, &payload.to_string(), now_ms()).await.unwrap();
-    items::mirror_pending(&env.state, thread, id, kind, payload).await.unwrap();
+    pending::mirror_pending(&env.state, thread, id, kind, payload).await.unwrap();
     id
 }
 

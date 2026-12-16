@@ -1,7 +1,8 @@
 use crate::AppState;
 use crate::util::text::clip_chars;
 use crate::db::pending::{self as q, PendingRow};
-use crate::db::now_ms;
+use crate::db::items::{self as items_q, By, NewItem};
+use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugKind};
 use crate::services::stream::StreamMsg;
@@ -116,7 +117,7 @@ impl Waiters {
 pub async fn open(state: &AppState, thread_id: i64, worker_id: Option<i64>, kind: &str, payload: &Value) -> ServiceResult<i64> {
     let id = q::insert(&state.pool, thread_id, worker_id, kind, &payload.to_string(), now_ms()).await?;
     state.bus.send(StreamMsg::Pending { pending_id: id, thread_id, kind: kind.to_string(), open: true });
-    crate::services::items::mirror_pending(state, thread_id, id, kind, payload).await?;
+    mirror_pending(state, thread_id, id, kind, payload).await?;
     Ok(id)
 }
 
@@ -156,7 +157,7 @@ pub async fn expire(state: &AppState, row: PendingRow, why: &str) -> ServiceResu
     state.pending_waiters.take(row.id);
     let (id, thread_id, kind) = (row.id, row.thread_id, row.kind.clone());
     state.bus.send(StreamMsg::Pending { pending_id: id, thread_id, kind, open: false });
-    crate::services::items::close_for_pending(state, id, "expired", crate::db::items::By::Nier).await?;
+    close_for_pending(state, id, "expired", crate::db::items::By::Nier).await?;
     let summary = PendingView::from(row).summary;
     let notice = crate::services::conversation::Append { thread_id, kind: "notice", role: "system", body: json!({"text": expired_notice(&summary, why)}), internal: false, source_uuid: None, ts: None };
     crate::services::conversation::append(state, notice).await?;
@@ -242,7 +243,7 @@ pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i6
     let mut guard = HoldGuard { state: state.clone(), id, armed: true };
     if fresh {
         state.bus.send(StreamMsg::Pending { pending_id: id, thread_id: worker_thread, kind: kind.into(), open: true });
-        crate::services::items::mirror_pending(state, worker_thread, id, kind, &stored).await?;
+        mirror_pending(state, worker_thread, id, kind, &stored).await?;
     }
     let decision = rx.await;
     guard.armed = false;
@@ -271,9 +272,7 @@ pub fn form_answers_text(a: &AnswerIn) -> String {
     }
 }
 
-pub fn choice_label(choices: &[Choice], id: &str) -> String {
-    choices.iter().find(|c| c.id == id).map(|c| c.label.clone()).unwrap_or_else(|| id.to_string())
-}
+pub use crate::services::model::item::choice_label;
 
 pub fn question_answer_text(id: i64, payload: &Value, a: &AnswerIn) -> String {
     let choices = normalize_choices(Some(payload));
@@ -372,7 +371,7 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
         _ if is_form => form_answers_text(&a),
         _ => a.choice.clone().or(a.text.clone()).unwrap_or_default(),
     };
-    crate::services::items::close_for_pending(state, id, &line, crate::db::items::By::Person).await?;
+    close_for_pending(state, id, &line, crate::db::items::By::Person).await?;
     Ok(AnswerOut { answered: true, delivered })
 }
 
@@ -463,6 +462,44 @@ pub fn decision_json(d: &Decision) -> Value {
         v["updated_input"] = i.clone();
     }
     v
+}
+
+pub async fn mirror_pending(state: &AppState, thread_id: i64, pending_id: i64, kind: &str, payload: &serde_json::Value) -> ServiceResult<()> {
+    let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let text = if kind == "permission" { permission_summary(payload) } else { payload.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string() };
+    let mut choices = normalize_choices(Some(payload));
+    if kind == "permission" {
+        choices = vec![
+            Choice { id: "allow".into(), label: "Allow".into() },
+            Choice { id: ALLOW_ALWAYS.into(), label: always_label(payload) },
+            Choice { id: "deny".into(), label: "Deny".into() },
+        ];
+    }
+    let item = NewItem {
+        kind: kind.into(),
+        short: crate::services::items::short_of(&text),
+        text,
+        topic_id: Some(thread.topic_id),
+        thread_id: Some(thread_id),
+        blocking: true,
+        choices_json: (!choices.is_empty()).then(|| serde_json::to_string(&choices).unwrap_or_default()),
+        allow_other: payload.get("allow_other").and_then(|v| v.as_bool()).unwrap_or(true),
+        pending_id: Some(pending_id),
+        cmd: (kind == "permission").then(|| payload.pointer("/tool_input/command").and_then(|c| c.as_str()).map(str::to_string)).flatten(),
+        ..Default::default()
+    };
+    crate::services::items::create(state, item).await?;
+    Ok(())
+}
+
+pub async fn close_for_pending(state: &AppState, pending_id: i64, line: &str, by: By) -> ServiceResult<()> {
+    if let Some(item) = items_q::by_pending(&state.pool, pending_id).await? {
+        items_q::close(&state.pool, item.id, line, false, by, now_ms()).await?;
+        if let Some(row) = items_q::get(&state.pool, item.id).await? {
+            crate::services::items::publish(state, row).await?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
