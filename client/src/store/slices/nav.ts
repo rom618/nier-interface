@@ -1,49 +1,29 @@
-import { GLASS, TEXT_PX, parsePrefs, type Prefs } from "../../logic/prefs";
-import { accountsFromRows, routesFromRows } from "../../logic/accounts";
-import * as api from "../../api/client";
-import { adaptEvent } from "../../api/adapt";
-import { openStream } from "../../api/stream";
-import type {
-  AllHit,
-  SplitOut,
-  SplitPartIn,
-  ConversationEvent,
-  Delivery,
-  InfoPatch,
-  ItemAnswerIn,
-  SlotsView,
-  Item,
-  PermMode,
-  RewindOut,
-  StreamMessage,
-  WorkerMeta,
-  WorkerState,
-  Thread,
-  Topic,
+import { type Prefs, GLASS, TEXT_PX, parsePrefs } from "../../logic/prefs";
+import {
+  type WorkerState,
+  type ConversationEvent,
+  type Item,
+  type Topic,
+  type WorkerMeta,
+  type AllHit,
+  type SplitOut,
+  type SplitPartIn,
+  type Delivery,
+  type InfoPatch,
+  type ItemAnswerIn,
+  type SlotsView,
+  type PermMode,
+  type RewindOut,
+  type StreamMessage,
+  type Thread,
 } from "../../api/types";
-import { routeFor } from "../../logic/commands";
-import { routeAnswer } from "../../logic/route";
-import { answer as laposteAnswer } from "../../logic/laposte";
-import { forPerson } from "../../logic/closed";
-import { routeItem } from "../../logic/itemRef";
-import { capsOf, commandAllowed, enginesMap } from "../../logic/engines";
-import { drafts } from "../../logic/drafts";
-import { appliesNote } from "../../logic/meta";
-import { takeBackTarget, withHeld, withoutHeld } from "../../logic/queue";
-import { matchLocalSend, mergeEvent, mergeLoaded, replaceLocal, setDelivery } from "../../logic/events";
+import { accountsFromRows, routesFromRows } from "../../logic/accounts";
+import { type Pick, clearPick, closedLine, planSendBlocking, rowChoices, setPick } from "../../logic/outbox";
 import {
-  type Pick,
-  clearPick,
-  closedLine,
-  planSendBlocking,
-  rowChoices,
-  setPick,
-} from "../../logic/outbox";
-import {
+  type FormState,
   CHAT_TEXT,
   afterSend,
   choicesOf,
-  type FormState,
   clampIdx,
   clearAnswer,
   cursorOf,
@@ -65,19 +45,60 @@ import {
   typeFree,
   typeOther,
 } from "../../logic/promptForm";
-import { firstFree, moveToFree, normalize, normalizePinned, place, reopenIndex, slotOf, swap, unpin } from "../../logic/slots";
-import { type WaitTarget, defaultThread, findThread, nextWait, touchThread, turnThread, waitTargets, workerTurnUpdate } from "../../logic/threads";
-import { isChatTopic, listedTopics } from "../../logic/topics";
-import { dropPending, isPendingId, keepPending, pendingThread, pendingTopic, rekey, settleThread, settleTopic, withPendingThread } from "../../logic/pending";
-import { withSideView } from "../../logic/sideView";
-import { advance, back, pickedCount, startTriage } from "../../logic/triage";
-import { blockersOf, currentCaps, currentThread, currentTopicId } from "../selectors";
+import {
+  normalizePinned,
+  firstFree,
+  moveToFree,
+  normalize,
+  place,
+  reopenIndex,
+  slotOf,
+  swap,
+  unpin,
+} from "../../logic/slots";
+import {
+  type WaitTarget,
+  defaultThread,
+  findThread,
+  nextWait,
+  touchThread,
+  turnThread,
+  waitTargets,
+  workerTurnUpdate,
+} from "../../logic/threads";
+import { type SideTab, withSideView } from "../../logic/sideView";
 import { type Jump, jumpOf } from "../../logic/searchAll";
+import * as api from "../../api/client";
+import { adaptEvent } from "../../api/adapt";
+import { openStream } from "../../api/stream";
+import { routeFor } from "../../logic/commands";
+import { routeAnswer } from "../../logic/route";
+import { answer as laposteAnswer } from "../../logic/laposte";
+import { forPerson } from "../../logic/closed";
+import { routeItem } from "../../logic/itemRef";
+import { capsOf, commandAllowed, enginesMap } from "../../logic/engines";
+import { drafts } from "../../logic/drafts";
+import { appliesNote } from "../../logic/meta";
+import { takeBackTarget, withHeld, withoutHeld } from "../../logic/queue";
+import { matchLocalSend, mergeEvent, mergeLoaded, replaceLocal, setDelivery } from "../../logic/events";
+import { isChatTopic, listedTopics } from "../../logic/topics";
+import {
+  dropPending,
+  isPendingId,
+  keepPending,
+  pendingThread,
+  pendingTopic,
+  rekey,
+  settleThread,
+  settleTopic,
+  withPendingThread,
+} from "../../logic/pending";
+import { blockersOf, currentCaps, currentThread, currentTopicId } from "../selectors";
 import { type Me, meChanged } from "../../logic/readonly";
 import { rt } from "../runtime";
 import { checkUpdate } from "../update";
 import { attachmentName } from "../../logic/attach";
-import { type Modal, type SideTab, type SplitSheet, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "../store";
+import { Modal, SplitSheet, ThemeChoice, ToastAction, getState, loadLocal, saveLocal, set } from "../store";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 
@@ -339,7 +360,6 @@ export async function loadThread(id: number, force = false) {
     .catch(() => undefined);
 }
 
-
 function liveStamp(kind: string, thread: number): number {
   return rt.liveStamps[`${kind}:${thread}`] ?? 0;
 }
@@ -396,7 +416,6 @@ export async function openHit(hit: AllHit) {
   }
   if (getState().current === jump.thread) set({ jump });
 }
-
 
 async function openWait(t: WaitTarget) {
   rt.waitLast = t.key;
@@ -660,7 +679,6 @@ function patchDelivery(thread: number, eventId: number, state: Delivery, error?:
     return next === list ? {} : { events: { ...s.events, [thread]: next } };
   });
 }
-
 
 function postLocal(thread: number, id: number) {
   const job = rt.inFlight.get(id);
@@ -1058,7 +1076,6 @@ export async function pinTopic(id: number) {
 
 export const moveTopic = (id: number) => commitSlots(moveToFree(getState().slots, id));
 
-
 export async function closeSlot(i: number) {
   const s = getState();
   const topic = s.slots[i];
@@ -1134,12 +1151,6 @@ export function openRewindAt(eventId: number) {
 
 export function fillComposer(text: string) {
   window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: text }));
-}
-
-export function openTriage() {
-  const s = getState();
-  const tri = startTriage(s.items, currentTopicId(s));
-  if (tri) set({ triage: tri, modal: "triage" });
 }
 
 export function setRail(on: boolean) {
@@ -1235,7 +1246,6 @@ export function showStats(on: boolean) {
   set({ view: on ? "stats" : "chat" });
   if (on) refreshStats();
 }
-
 
 export async function toggleChat() {
   const s = getState();
@@ -1930,7 +1940,7 @@ export async function unpick(id: number) {
   }
 }
 
-async function commitPicks(sends: { item: Item; pick: Pick }[]) {
+export async function commitPicks(sends: { item: Item; pick: Pick }[]) {
   for (const { item, pick } of sends) {
     set((s) => ({ picks: clearPick(s.picks, item.id) }));
     await commitAnswer(item, pick);
@@ -2023,51 +2033,6 @@ export async function openItemRef(id: number) {
 
 export function toggleOpenItem(id: number) {
   set((s) => ({ openItemId: s.openItemId === id ? null : id, railCur: id }));
-}
-
-export function triPick(i: number) {
-  const s = getState();
-  if (!s.triage) return;
-  const item = s.items.find((t) => t.id === s.triage!.queue[s.triage!.i]);
-  if (!item || item.kind === "script") return;
-  pickItem(item, i, "");
-  set((st) => ({ triage: st.triage ? advance(st.triage) : null }));
-}
-
-export function triSkip() {
-  set((s) => ({ triage: s.triage ? advance(s.triage) : null }));
-}
-
-export function triBack() {
-  set((s) => ({ triage: s.triage ? back(s.triage) : null }));
-}
-
-export async function triSend() {
-  const s = getState();
-  if (!s.triage || !pickedCount(s.triage, s.picks)) return;
-  const sends = s.triage.queue
-    .map((id) => s.items.find((t) => t.id === id))
-    .filter((t): t is Item => !!t && !!s.picks[t.id])
-    .map((item) => ({ item, pick: s.picks[item.id] }));
-  set({ triage: null, modal: null });
-  await commitPicks(sends);
-}
-
-export function triDismiss() {
-  const s = getState();
-  if (!s.triage) return;
-  const id = s.triage.queue[s.triage.i];
-  const item = s.items.find((t) => t.id === id);
-  if (item) dismissItem(item.id);
-  set((st) => ({ triage: st.triage ? advance(st.triage) : null }));
-}
-
-export async function triRun() {
-  const s = getState();
-  if (!s.triage) return;
-  const item = s.items.find((t) => t.id === s.triage!.queue[s.triage!.i]);
-  if (item) void runScript(item);
-  set((st) => ({ triage: st.triage ? advance(st.triage) : null }));
 }
 
 export async function changeEngine(topicId: number, threadId: number, engine: string) {

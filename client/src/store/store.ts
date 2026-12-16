@@ -1,39 +1,37 @@
 import { DEFAULT_PREFS, type Prefs } from "../logic/prefs";
 import { useSyncExternalStore } from "react";
-import type {
-  Activity,
-  CommandView,
-  EngineView,
-  WorkerState,
-  ConversationEvent,
-  HistoryEntry,
-  ChangeOut,
-  Held,
-  Item,
-  LaposteStatus,
-  ReaderCommit,
-  ReaderHit,
-  ReaderIndex,
-  ReaderPage,
-  ReaderRepo,
-  StatsView,
-  TaskLine,
-  SubAgent,
-  Topic,
-  UsageView,
-  WorkerMeta,
+import {
+  type Activity,
+  type CommandView,
+  type EngineView,
+  type WorkerState,
+  type ConversationEvent,
+  type HistoryEntry,
+  type ChangeOut,
+  type Held,
+  type Item,
+  type LaposteStatus,
+  type ReaderCommit,
+  type ReaderHit,
+  type ReaderIndex,
+  type ReaderPage,
+  type ReaderRepo,
+  type StatsView,
+  type TaskLine,
+  type SubAgent,
+  type Topic,
+  type UsageView,
+  type WorkerMeta,
+  type DiskView,
 } from "../api/types";
-import type { ThreadAccounts, ThreadRoutes } from "../logic/accounts";
-import type { Picks } from "../logic/outbox";
-import type { FormState } from "../logic/promptForm";
-import type { DiskView } from "../api/types";
-import type { Slots } from "../logic/slots";
-import { emptySlots, normalizePinned } from "../logic/slots";
-import { syncPicks } from "../logic/outbox";
+import { type ThreadAccounts, type ThreadRoutes } from "../logic/accounts";
+import { type Picks, syncPicks } from "../logic/outbox";
+import { type FormState } from "../logic/promptForm";
+import { type Slots, emptySlots, normalizePinned } from "../logic/slots";
 import { deriveStates } from "../logic/threads";
 import { type SideTab, parseSideViews } from "../logic/sideView";
-import type { TriageState } from "../logic/triage";
-import type { Jump } from "../logic/searchAll";
+import { type Jump } from "../logic/searchAll";
+import { TriageSlice, triageInitial } from "./slices/triage";
 
 export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename" | "closed";
 export type ThemeChoice = "light" | "auto" | "dark";
@@ -92,7 +90,7 @@ export interface MoveSheet {
   out: ChangeOut;
 }
 
-export interface State {
+export interface State extends TriageSlice {
   loaded: boolean;
   live: boolean;
   loadError: string | null;
@@ -123,7 +121,6 @@ export interface State {
   picks: Picks;
   forms: Record<number, FormState>;
   sending: Record<number, true>;
-  triage: TriageState | null;
   view: "chat" | "stats" | "sort" | "reader" | "settings";
   reader: ReaderState;
   modal: Modal;
@@ -170,102 +167,114 @@ export interface State {
   retryName: { kind: "topic" | "thread"; name: string } | null;
 }
 
-const initial: State = {
-  loaded: false,
-  live: true,
-  loadError: null,
-  topics: [],
-  items: [],
-  slots: emptySlots(),
-  usage: { model: "none" },
-  threadAccounts: {},
-  threadRoutes: {},
-  stats: null,
-  events: {},
-  fetched: {},
-  workers: {},
-  turn: {},
-  activity: {},
-  itemNote: {},
-  pinned: normalizePinned([]),
-  subagents: {},
-  tasks: {},
-  meta: {},
-  metaApplies: {},
-  held: {},
-  hold: {},
-  commands: {},
-  engines: {},
-  current: null,
-  lastThread: loadLastThreads(),
-  picks: {},
-  forms: {},
-  sending: {},
-  triage: null,
-  view: "chat",
-  reader: initialReader,
-  modal: null,
-  lightbox: null,
-  rewindPick: null,
-  side: null,
-  switcherNeeds: false,
-  jump: null,
-  assignSlot: null,
-  rail: false,
-  agPhone: false,
-  sideViews: parseSideViews(loadLocal("nier-side-view")),
-  history: {},
-  agSel: null,
-  detail: false,
-  shell: false,
-  find: false,
-  alt: false,
-  theme: "auto",
-  prefs: { ...DEFAULT_PREFS },
-  newItemId: null,
-  railCur: null,
-  openItemId: null,
-  closedFocus: null,
-  noteOpenId: null,
-  viewScriptId: null,
-  toast: null,
-  previews: {},
-  pickTarget: null,
-  move: null,
-  split: null,
-  sortTab: "proposals",
-  obOpen: {},
-  moreOpen: {},
-  buttonNote: {},
-  readOnly: false,
-  mirror: false,
-  asOf: null,
-  hostLabel: null,
-  laposte: null,
-  serverApi: null,
-  disk: null,
-  updateBanner: false,
-  retryName: null,
-};
+function buildInitial(): State {
+  return {
+    ...triageInitial(),
+    loaded: false,
+    live: true,
+    loadError: null,
+    topics: [],
+    items: [],
+    slots: emptySlots(),
+    usage: { model: "none" },
+    threadAccounts: {},
+    threadRoutes: {},
+    stats: null,
+    events: {},
+    fetched: {},
+    workers: {},
+    turn: {},
+    activity: {},
+    itemNote: {},
+    pinned: normalizePinned([]),
+    subagents: {},
+    tasks: {},
+    meta: {},
+    metaApplies: {},
+    held: {},
+    hold: {},
+    commands: {},
+    engines: {},
+    current: null,
+    lastThread: loadLastThreads(),
+    picks: {},
+    forms: {},
+    sending: {},
+    view: "chat",
+    reader: initialReader,
+    modal: null,
+    lightbox: null,
+    rewindPick: null,
+    side: null,
+    switcherNeeds: false,
+    jump: null,
+    assignSlot: null,
+    rail: false,
+    agPhone: false,
+    sideViews: parseSideViews(loadLocal("nier-side-view")),
+    history: {},
+    agSel: null,
+    detail: false,
+    shell: false,
+    find: false,
+    alt: false,
+    theme: "auto",
+    prefs: { ...DEFAULT_PREFS },
+    newItemId: null,
+    railCur: null,
+    openItemId: null,
+    closedFocus: null,
+    noteOpenId: null,
+    viewScriptId: null,
+    toast: null,
+    previews: {},
+    pickTarget: null,
+    move: null,
+    split: null,
+    sortTab: "proposals",
+    obOpen: {},
+    moreOpen: {},
+    buttonNote: {},
+    readOnly: false,
+    mirror: false,
+    asOf: null,
+    hostLabel: null,
+    laposte: null,
+    serverApi: null,
+    disk: null,
+    updateBanner: false,
+    retryName: null,
+  };
+}
 
-let state: State = initial;
+let initialState: State | null = null;
+
+function initial(): State {
+  return (initialState ??= buildInitial());
+}
+
+let state: State | null = null;
 const listeners = new Set<() => void>();
 
-export const getState = () => state;
+export function getState(): State {
+  return (state ??= initial());
+}
 
 export function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
-  const p = typeof patch === "function" ? patch(state) : patch;
-  state = { ...state, ...p };
-  if ("items" in p) state = { ...state, picks: syncPicks(state.items, state.picks) };
+  let next = getState();
+  const p = typeof patch === "function" ? patch(next) : patch;
+  next = { ...next, ...p };
+  if ("items" in p) next = { ...next, picks: syncPicks(next.items, next.picks) };
   if ("topics" in p || "items" in p || "workers" in p || "turn" in p) {
-    const topics = deriveStates(state.topics, state.items, state.workers, state.turn);
-    if (topics !== state.topics) state = { ...state, topics };
+    const topics = deriveStates(next.topics, next.items, next.workers, next.turn);
+    if (topics !== next.topics) next = { ...next, topics };
   }
+  state = next;
   listeners.forEach((l) => l());
 }
 
 export function resetStore() {
-  state = { ...initial, slots: emptySlots(), pinned: normalizePinned([]) };
+  state = { ...initial(), slots: emptySlots(), pinned: normalizePinned([]) };
   listeners.forEach((l) => l());
 }
 
@@ -275,7 +284,7 @@ function subscribe(l: () => void) {
 }
 
 export function useStore<T>(selector: (s: State) => T): T {
-  return useSyncExternalStore(subscribe, () => selector(state));
+  return useSyncExternalStore(subscribe, () => selector(getState()));
 }
 
 export function saveLocal(key: string, value: string) {
