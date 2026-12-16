@@ -124,10 +124,10 @@ export function Messages({ thread, events, activity }: { thread: number; events:
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const on = () => {
+    const on = (e: Event) => {
       const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
       if (dist < 40) stick.current = true;
-      else if (el.scrollTop < lastTop.current - 1) stick.current = false;
+      else if (el.scrollTop < lastTop.current - 1 || !e.isTrusted) stick.current = false;
       lastTop.current = el.scrollTop;
       setAway(dist > 200);
       if (lastThread.current === null) return;
