@@ -150,12 +150,14 @@ describe("fuzzy", () => {
 });
 
 describe("escAction, first matching rule wins", () => {
-  const base = { menuOpen: false, modalOpen: false, agentView: false, promptShown: false, working: false, shell: false, boxEmpty: true, doubleEsc: false };
+  const base = { menuOpen: false, modalOpen: false, agentView: false, promptShown: false, inBox: false, working: false, shell: false, boxEmpty: true, doubleEsc: false };
   it.each([
     ["1 a menu is open: close it", { menuOpen: true, modalOpen: true, working: true }, "closeMenu"],
     ["2 a modal is open: close it", { modalOpen: true, agentView: true, working: true }, "closeModal"],
     ["3 an agent view is open: go back", { agentView: true, promptShown: true, working: true }, "back"],
     ["4 a prompt is shown: deny or clear the selection, even while working", { promptShown: true, working: true }, "denyPrompt"],
+    ["4b a prompt is shown and the box has the focus: Esc never refuses it, it only leaves the box", { promptShown: true, inBox: true, working: true, boxEmpty: false }, "blur"],
+    ["4c a prompt is shown, shell mode in the box: leave shell", { promptShown: true, inBox: true, shell: true }, "exitShell"],
     ["5 shell mode: leave shell, never interrupt, even with text or while working", { shell: true, working: true, boxEmpty: false, doubleEsc: true }, "exitShell"],
     ["6 working: interrupt, even with text in the box", { working: true, boxEmpty: false }, "interrupt"],
     ["7 Esc Esc idle with text: clear the box", { doubleEsc: true, boxEmpty: false }, "clearDraft"],

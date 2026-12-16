@@ -118,7 +118,7 @@ const undoers = new Map<number, () => void>();
 let db: Db = seed();
 const diskState = { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" };
 const ENGINE_NAMES = ["claude-code", "pi", "codex", "agy"];
-const hooks = { delay: 0, failDelivery: false, holdDelivery: false, hold: false };
+const hooks = { delay: 0, failDelivery: false, holdDelivery: false, hold: false, failPost: false };
 const laposte = { state: "off", detail: null as string | null, sent: [] as { topic: number; to: string; type: string; body: string }[], replies: [] as { mid: string; text: string }[], refused: [] as { mid: string; reason: string }[] };
 const update = { enabled: false, current: "fake", latest: null as string | null, available: false, state: null as null | { state: string; build: string; step: string; error?: string; at: number } };
 const me = { read_only: false, mirror: false, as_of: null as number | null, host_label: null as string | null };
@@ -1044,6 +1044,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       hooks.delay = 0;
       hooks.failDelivery = false;
       hooks.holdDelivery = false;
+      hooks.failPost = false;
       hooks.hold = false;
       Object.assign(diskState, { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" });
       Object.assign(laposte, { state: "off", detail: null, sent: [], replies: [], refused: [] });
@@ -1146,6 +1147,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/dev/fail-delivery") {
       hooks.failDelivery = b.on !== false;
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/fail-post") {
+      hooks.failPost = b.on !== false;
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/hold-delivery") {
@@ -1377,9 +1382,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const slash = slashName(text);
     if (slash && FAKE_NIER_COMMANDS.some((c) => c[0] === slash)) return json(res, 400, { error: `/${slash} is a Nier command` });
     if (slash && FAKE_BLOCKED.includes(slash)) return json(res, 400, { error: `/${slash} is not available in Nier: it opens a Claude Code dialog Nier cannot show` });
+    if (hooks.failPost) return json(res, 500, { error: "the server could not store the message" });
+    const forms = db.items.filter((i) => !i.closed && isPending(i) && i.thread_id === id);
+    for (const form of forms) closeItem(form, "overtaken by your message");
+    const overtaken = forms.length ? { overtaken: forms.map((i) => i.id) } : {};
     const queued = id === WORKING_THREAD && db.turn.running;
     const shell = text.startsWith("!");
-    if (hooks.hold && queued && !shell && b.now !== true) {
+    if (!forms.length && hooks.hold && queued && !shell && b.now !== true) {
       const h = { id: heldId++, text, created: Date.now() };
       held.push(h);
       emit("held", { type: "held", thread_id: id, items: held });
@@ -1390,13 +1399,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (hooks.failDelivery) {
       failing.add(ev.id);
       later(150, () => setDelivery(id, ev, "failed", "the worker did not start"));
-      return json(res, 200, { event_id: ev.id });
+      return json(res, 200, { event_id: ev.id, ...overtaken });
     }
-    if (hooks.holdDelivery) return json(res, 200, { event_id: ev.id });
+    if (hooks.holdDelivery) return json(res, 200, { event_id: ev.id, ...overtaken });
     later(100, () => setDelivery(id, ev, "delivered"));
     deliver(f.topic.id, outboxOf(f.topic.id).filter((i) => !i.blocking));
     if (!queued) reply(id, text);
-    return json(res, 200, { event_id: ev.id });
+    return json(res, 200, { event_id: ev.id, ...overtaken });
   }
   if ((r = /^\/api\/threads\/(\d+)\/held$/.exec(path)) && m === "GET") {
     return json(res, 200, Number(r[1]) === WORKING_THREAD ? held : []);

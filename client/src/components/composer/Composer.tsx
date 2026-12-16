@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import type { Held } from "../../api/types";
 import { expandLabels } from "../../logic/attach";
 import { drafts, recallList } from "../../logic/drafts";
@@ -13,7 +13,7 @@ import { set, useStore } from "../../store/store";
 import { IconAttach, IconSend } from "../Icon";
 import { MetaChip } from "../MetaMenu";
 import { Outbox } from "../Rail";
-import { Prompt, usePrompt } from "../Prompt";
+import { Prompt } from "../Prompt";
 import { PastedChips } from "./PastedChips";
 import { type Ac, useAutocomplete } from "./useAutocomplete";
 import { useAttachments } from "./useAttachments";
@@ -100,11 +100,9 @@ export function Composer() {
   const caps = useCaps();
   const heldList = useStore((s) => (s.current === null ? NO_HELD : s.held[s.current] ?? NO_HELD));
   const readOnly = useStore((s) => s.readOnly);
-  const { items: blockers } = usePrompt();
   const ta = useRef<HTMLTextAreaElement>(null);
   const threadId = cur?.thread.id ?? null;
   const topicId = cur?.topic.id ?? null;
-  const asking = blockers.length > 0;
   const draft = useDraft(threadId, ta);
   const { value, setValue, stashed, setStashed, hist } = draft;
   const { ac, setAc, updateAc, pick } = useAutocomplete({ ta, threadId, topicId, shell, commands, caps, value, setValue });
@@ -129,7 +127,6 @@ export function Composer() {
     threadId,
     shell,
     canJump: caps.has("jump"),
-    asking,
     heldList,
     hasAgents: agents.length > 0,
     history,
@@ -139,11 +136,6 @@ export function Composer() {
     submit,
     draft,
   });
-
-  useEffect(() => {
-    // WebKitGTK keeps the focus in the hidden box, where the form's keys would type into or send the draft
-    if (asking && document.activeElement === ta.current) ta.current?.blur();
-  }, [asking]);
 
   if (readOnly) {
     return (
@@ -157,7 +149,7 @@ export function Composer() {
   }
 
   return (
-    <div className={`composer${asking ? " asking" : ""}`}>
+    <div className="composer">
       <Outbox />
       <Prompt />
       <ComposerMeta mode={cur?.topic.perm_mode ?? "auto"} shell={shell} detail={detail} stashed={stashed} ultra={isUltrathink(value)} jumpArmed={jumpArmed} />

@@ -159,13 +159,13 @@ test.describe("permission prompts", () => {
     await page.getByRole("radio", { name: "Deny" }).click();
     await page.getByLabel("Comment").fill("use rg instead");
     await expect(page.getByRole("tab", { name: "Review" })).toHaveCount(0);
-    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await page.locator("#prompt").getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(async () => (await answersOf(page)).length).toBe(1);
     expect((await answersOf(page))[0]).toMatchObject({ choice: "deny", note: "use rg instead" });
     await post(page, "/dev/item", { topic_id: 5, item: { text: "Run pwd", short: "run pwd", cmd: "pwd" } });
     await page.getByRole("radio", { name: "Allow", exact: true }).click();
     await page.getByLabel("Comment").fill("fine, but only here");
-    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await page.locator("#prompt").getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(async () => (await answersOf(page)).length).toBe(2);
     expect((await answersOf(page))[1]).toMatchObject({ choice: "allow", note: "fine, but only here" });
   });
@@ -299,15 +299,16 @@ test.describe("ask forms", () => {
     await expect(page.locator(".msg.agent").last()).toContainText("what would you like to discuss");
   });
 
-  test("UC-ask-4: a draft typed before a form survives the form, even where the hidden box keeps the focus", async ({ page, isMobile }) => {
+  test("UC-ask-4: a draft typed before a form survives the form; the form's keys act once the form has the focus", async ({ page, isMobile }) => {
     test.skip(!!isMobile, "keyboard flow");
     await start(page);
-    await page.addStyleTag({ content: ".composer.asking .cbw{display:block!important;height:0;overflow:hidden}" });
     await openTopic(page, "music");
     await page.locator("#msgbox").click();
     await page.keyboard.type("half a prompt");
     await post(page, "/dev/item", { topic_id: 8, item: FORM });
     await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
+    await expect(page.locator("#msgbox")).toBeFocused();
+    await page.locator("#prompt").focus();
     await page.keyboard.press("2");
     await page.keyboard.press("1");
     await page.keyboard.press("Control+Enter");
@@ -348,5 +349,36 @@ test.describe("ask forms", () => {
     expect(ab && rb && ab.width > rb.width * 0.8).toBe(true);
     expect(await row.locator(".rva").evaluate((el) => getComputedStyle(el).textAlign)).toBe("left");
     await page.locator("#prompt").screenshot({ path: "test-results/prompt-review.png" });
+  });
+
+  test("UC-takeover-1: the box stays usable while a form waits; its keys and Escape never answer or refuse", async ({ page }) => {
+    await start(page);
+    const box = page.locator("#msgbox");
+    await expect(page.locator("#prompt")).toBeVisible();
+    await expect(box).toBeVisible();
+    await box.click();
+    await page.keyboard.type("12 r");
+    await expect(box).toHaveValue("12 r");
+    await expect(box).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#prompt")).toBeVisible();
+    await expect(page.locator(".fl")).toHaveCount(0);
+  });
+
+  test("UC-takeover-2: sending a message closes the form at once", async ({ page }) => {
+    await start(page);
+    await sendMessage(page, "stop, use green instead");
+    await expect(page.locator("#prompt .ptab", { hasText: /Question|Permission/ })).toHaveCount(0);
+    await expect(page.locator(".msg.user").last()).toContainText("stop, use green instead");
+    const open = await (await page.request.get("/api/items?blocking=true")).json();
+    expect(open.filter((i: { thread_id: number; state: string; kind: string }) => i.thread_id === 1 && i.state === "open" && (i.kind === "question" || i.kind === "permission"))).toHaveLength(0);
+  });
+
+  test("UC-takeover-3: when the send fails the form comes back with a toast", async ({ page }) => {
+    await start(page);
+    await post(page, "/dev/fail-post", { on: true });
+    await sendMessage(page, "stop, use green instead");
+    await expect(page.locator("#toastT")).toContainText("the form is back");
+    await expect(page.locator("#prompt")).toBeVisible();
   });
 });

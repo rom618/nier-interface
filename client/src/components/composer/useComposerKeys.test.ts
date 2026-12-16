@@ -4,7 +4,6 @@ import { type KeyCtx, type KeyEv, composerKey } from "./useComposerKeys";
 const ctx: KeyCtx = {
   jumpArmed: false,
   canJump: true,
-  asking: false,
   shell: false,
   hasThread: true,
   heldCount: 0,
@@ -35,7 +34,6 @@ const rows: Row[] = [
   ["Meta+Enter sends now", ev("Enter", { meta: true }), {}, { t: "submit-now", prevent: true, stop: true }],
   ["Ctrl+Enter on a blank box sends the held message", ev("Enter", { ctrl: true }), { boxBlank: true, heldCount: 2 }, { t: "send-held", prevent: true, stop: true }],
   ["Ctrl+Enter on a blank box with nothing held does nothing", ev("Enter", { ctrl: true }), { boxBlank: true }, { t: "noop", prevent: true, stop: true }],
-  ["Ctrl+Enter while a prompt asks falls through to submit", ev("Enter", { ctrl: true }), { asking: true }, { t: "submit", prevent: true }],
   ["Ctrl+C with text clears", ev("c", { ctrl: true }), {}, { t: "clear", prevent: true }],
   ["Ctrl+C on an empty box while working interrupts", ev("c", { ctrl: true }), { boxEmpty: true, working: true }, { t: "interrupt", prevent: true }],
   ["Ctrl+C with a selection is left to the browser", ev("c", { ctrl: true }), { selStart: 0, selEnd: 3 }, { t: "noop" }],

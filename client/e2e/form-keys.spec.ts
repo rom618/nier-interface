@@ -24,6 +24,7 @@ async function openForm(page: Page, questions: unknown[], before: Record<string,
   for (const item of before) await post(page, "/dev/item", { topic_id: 5, item });
   await post(page, "/dev/item", { topic_id: 5, item: form(questions) });
   await expect(page.locator("#prompt .ptab", { hasText: (questions[0] as { header: string }).header })).toBeVisible();
+  await page.locator("#prompt").focus();
 }
 
 const docEsc = (page: Page) => page.evaluate(() => (window as unknown as { docEsc?: number }).docEsc ?? 0);

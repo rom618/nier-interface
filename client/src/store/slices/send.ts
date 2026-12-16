@@ -10,6 +10,7 @@ import { isPendingId } from "../../logic/pending";
 import { currentCaps, currentThread } from "../selectors";
 import { rt } from "../runtime";
 import { getState, set } from "../store";
+import { setSending } from "./items";
 import { fail, loadThread, localEvent, patchDelivery, toast } from "./nav";
 import { askSide, openAgents } from "./side";
 import { PERM_MODES, applyMode, openPerms } from "./perms";
@@ -26,6 +27,24 @@ export function sendInitial(): SendSlice {
   };
 }
 
+export function hideForms(thread: number): number[] {
+  const ids = getState()
+    .items.filter((t) => !t.closed && t.blocking && t.thread_id === thread && (t.kind === "permission" || t.kind === "question"))
+    .map((t) => t.id);
+  if (ids.length) setSending(ids, true);
+  return ids;
+}
+
+export function settleForms(ids: number[], overtaken: boolean) {
+  if (ids.length && !overtaken) setSending(ids, false);
+}
+
+export function formsBack(ids: number[], e: unknown) {
+  if (!ids.length) return;
+  setSending(ids, false);
+  toast(`Message not sent, the form is back: ${fail(e)}`);
+}
+
 function postLocal(thread: number, id: number) {
   const job = rt.inFlight.get(id);
   if (!job) return;
@@ -38,6 +57,7 @@ function postLocal(thread: number, id: number) {
     })
     .then((out) => {
       rt.inFlight.delete(id);
+      settleForms(job.hidden ?? [], (out.overtaken?.length ?? 0) > 0);
       const list = getState().events[target] ?? [];
       const mine = list.find((e) => e.id === id);
       if (out.held_id !== undefined) {
@@ -57,6 +77,7 @@ function postLocal(thread: number, id: number) {
     })
     .catch((e) => {
       rt.inFlight.delete(id);
+      formsBack(job.hidden ?? [], e);
       patchDelivery(target, id, "failed", fail(e));
     });
 }
@@ -77,7 +98,7 @@ export function sendComposer(text: string, shell: boolean, now = false): boolean
     return true;
   }
   const id = rt.localId;
-  rt.inFlight.set(id, { thread, text: v, shell, now });
+  rt.inFlight.set(id, { thread, text: v, shell, now, hidden: hideForms(thread) });
   localEvent(thread, "user_text", { text: v, shell, queued: s.workers[thread] === "working", delivery: "sending" }, "user");
   set((st) => ({ turn: { ...st.turn, [thread]: false } }));
   postLocal(thread, id);
@@ -202,9 +223,16 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
     );
     return true;
   }
+  return sendSkill(thread, v);
+}
+
+async function sendSkill(thread: number, v: string): Promise<boolean> {
+  const hidden = hideForms(thread);
   try {
-    await api.sendMessage(thread, { text: v });
+    const out = await api.sendMessage(thread, { text: v });
+    settleForms(hidden, (out.overtaken?.length ?? 0) > 0);
   } catch (e) {
+    formsBack(hidden, e);
     toast(`Command not sent: ${fail(e)}`);
     return false;
   }
