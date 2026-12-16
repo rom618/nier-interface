@@ -62,12 +62,8 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
         "paused" => return Err(ServiceError::Conflict("thread is paused".into())),
         _ => {}
     }
-    let waited = std::time::Instant::now();
-    while state.workers.get(thread_id).is_some_and(|r| r.read(|s| s.stopping)) {
-        if waited.elapsed() > Duration::from_secs(300) {
-            return Err(ServiceError::Conflict("worker swap did not finish".into()));
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+    if !state.workers.wait_not_stopping(thread_id, Duration::from_secs(300)).await {
+        return Err(ServiceError::Conflict("worker swap did not finish".into()));
     }
     let _guard = state.workers.start_lock.lock().await;
     if let Some(running) = state.workers.get(thread_id) {

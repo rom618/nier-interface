@@ -45,6 +45,7 @@ pub struct Registry {
     pub(super) running: Mutex<HashMap<i64, Arc<Running>>>,
     pub(super) start_lock: tokio::sync::Mutex<()>,
     pub(super) side: Mutex<HashSet<String>>,
+    changed: tokio::sync::Notify,
 }
 
 impl Registry {
@@ -88,6 +89,27 @@ impl Registry {
         let mut map = lock(&self.running);
         if map.get(&r.thread_id).is_some_and(|x| x.worker_id == r.worker_id) {
             map.remove(&r.thread_id);
+        }
+        drop(map);
+        self.changed.notify_waiters();
+    }
+
+    pub(super) fn notify_changed(&self) {
+        self.changed.notify_waiters();
+    }
+
+    pub(super) async fn wait_not_stopping(&self, thread_id: i64, limit: std::time::Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            let notified = self.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self.get(thread_id).is_some_and(|r| r.read(|s| s.stopping)) {
+                return true;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return false;
+            }
         }
     }
 }
@@ -141,6 +163,48 @@ mod tests {
         assert!(t.observe(&assistant(None)));
         assert!(t.observe(&user(&crate::engine::handoff_prompt(std::path::Path::new("/t/h.md")))));
         assert!(!t.observe(&user(&format!("{APP_LABEL}\nScripts the user ran from Nier:"))));
+    }
+
+    fn stopping_worker(reg: &Registry) -> Arc<Running> {
+        let r = Running::new(1, 7, "claude-code", WorkerHandle { name: "w".into() }, 0, false);
+        r.apply(WorkerEvent::StopBegin, 0);
+        reg.insert(r.clone());
+        r
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_wait_for_a_stopping_worker_ends_on_its_removal_without_a_timer_tick() {
+        let reg = Arc::new(Registry::default());
+        let r = stopping_worker(&reg);
+        let start = tokio::time::Instant::now();
+        let waiter = tokio::spawn({
+            let reg = reg.clone();
+            async move { reg.wait_not_stopping(7, std::time::Duration::from_secs(300)).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        reg.remove(&r);
+        assert!(waiter.await.unwrap());
+        assert_eq!(start.elapsed(), std::time::Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_wait_for_a_stopping_worker_ends_when_the_swap_is_aborted_and_gives_up_at_the_limit() {
+        let reg = Arc::new(Registry::default());
+        let r = stopping_worker(&reg);
+        let start = tokio::time::Instant::now();
+        let waiter = tokio::spawn({
+            let reg = reg.clone();
+            async move { reg.wait_not_stopping(7, std::time::Duration::from_secs(300)).await }
+        });
+        tokio::task::yield_now().await;
+        r.apply(WorkerEvent::SwapAborted, 0);
+        reg.notify_changed();
+        assert!(waiter.await.unwrap());
+        assert_eq!(start.elapsed(), std::time::Duration::ZERO);
+        r.apply(WorkerEvent::StopBegin, 0);
+        assert!(!reg.wait_not_stopping(7, std::time::Duration::from_secs(300)).await);
+        assert_eq!(start.elapsed(), std::time::Duration::from_secs(300));
     }
 
     #[test]

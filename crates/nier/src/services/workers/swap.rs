@@ -63,13 +63,13 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     let folder = match swap_folder(state, running).await {
         Ok(folder) => folder,
         Err(e) => {
-            running.apply(WorkerEvent::SwapAborted, now_ms());
+            abort_swap(state, running);
             return Err(e);
         }
     };
     if let Err(e) = projection::project(&state.pool, running.worker_id, DbState::Stopping).await {
         bugs::report(state, BugKind::DbWriteFailed, None, &format!("stopping state write failed during swap of thread {}: {e}", running.thread_id)).await;
-        running.apply(WorkerEvent::SwapAborted, now_ms());
+        abort_swap(state, running);
         return Err(e.into());
     }
     broadcast_state(state, running.thread_id, "stopping");
@@ -82,7 +82,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     };
     if let Err(why) = written {
         bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} kept its worker: no handoff file ({why})", running.thread_id)).await;
-        running.apply(WorkerEvent::SwapAborted, now_ms());
+        abort_swap(state, running);
         restore_warm(state, running).await;
         broadcast_state(state, running.thread_id, "warm");
         return Err(SwapError::NoSummary);
@@ -91,7 +91,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
         && let Err(e) = topics_q::set_thread_engine(&state.pool, running.thread_id, engine, now_ms()).await
     {
         bugs::report(state, BugKind::DbWriteFailed, None, &format!("engine write failed during swap of thread {}: {e}", running.thread_id)).await;
-        running.apply(WorkerEvent::SwapAborted, now_ms());
+        abort_swap(state, running);
         restore_warm(state, running).await;
         broadcast_state(state, running.thread_id, "warm");
         return Err(e.into());
@@ -99,6 +99,11 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     let _ = state.engine.stop(&running.handle).await;
     mark_dead(state, running, "cold").await;
     Ok(())
+}
+
+fn abort_swap(state: &AppState, running: &Running) {
+    running.apply(WorkerEvent::SwapAborted, now_ms());
+    state.workers.notify_changed();
 }
 
 async fn restore_warm(state: &AppState, running: &Running) {
