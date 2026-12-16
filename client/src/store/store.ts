@@ -1,10 +1,7 @@
 import { DEFAULT_PREFS, type Prefs } from "../logic/prefs";
 import { useSyncExternalStore } from "react";
 import {
-  type Activity,
   type CommandView,
-  type EngineView,
-  type WorkerState,
   type ConversationEvent,
   type HistoryEntry,
   type Item,
@@ -14,17 +11,14 @@ import {
   type ReaderPage,
   type ReaderRepo,
   type StatsView,
-  type TaskLine,
-  type SubAgent,
-  type UsageView,
   type WorkerMeta,
-  type DiskView,
 } from "../api/types";
 import { syncPicks } from "../logic/outbox";
 import { type Slots, emptySlots, normalizePinned } from "../logic/slots";
 import { deriveStates } from "../logic/threads";
 import { type SideTab, parseSideViews } from "../logic/sideView";
 import { type Jump } from "../logic/searchAll";
+import { StreamSlice, streamInitial } from "./slices/stream";
 import { PicksSlice, picksInitial } from "./slices/picks";
 import { SendSlice, sendInitial } from "./slices/send";
 import { PromptSlice, promptInitial } from "./slices/prompt";
@@ -81,27 +75,17 @@ export const initialReader: ReaderState = {
 
 
 
-export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice {
-  loaded: boolean;
-  live: boolean;
-  loadError: string | null;
+export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice, StreamSlice {
   items: Item[];
   slots: Slots;
-  usage: UsageView;
   stats: StatsView | null;
   events: Record<number, ConversationEvent[]>;
   fetched: Record<number, boolean>;
-  workers: Record<number, WorkerState>;
-  turn: Record<number, boolean>;
-  activity: Record<number, Activity | null>;
   itemNote: Record<number, string>;
   pinned: boolean[];
-  subagents: Record<number, SubAgent[]>;
-  tasks: Record<number, TaskLine[]>;
   meta: Record<number, WorkerMeta>;
   metaApplies: Record<number, string>;
   commands: Record<number, CommandView[]>;
-  engines: Record<string, EngineView>;
   current: number | null;
   lastThread: Record<number, number>;
   sending: Record<number, true>;
@@ -137,43 +121,27 @@ export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSli
   obOpen: Record<number, boolean>;
   moreOpen: Record<string, boolean>;
   buttonNote: Record<number, string>;
-  readOnly: boolean;
-  mirror: boolean;
-  asOf: number | null;
-  hostLabel: string | null;
-  serverApi: number | null;
-  disk: DiskView | null;
-  updateBanner: boolean;
 }
 
 function buildInitial(): State {
   return {
+    ...streamInitial(),
     ...picksInitial(),
     ...sendInitial(),
     ...promptInitial(),
     ...topicsInitial(),
     ...laposteInitial(),
     ...triageInitial(),
-    loaded: false,
-    live: true,
-    loadError: null,
     items: [],
     slots: emptySlots(),
-    usage: { model: "none" },
     stats: null,
     events: {},
     fetched: {},
-    workers: {},
-    turn: {},
-    activity: {},
     itemNote: {},
     pinned: normalizePinned([]),
-    subagents: {},
-    tasks: {},
     meta: {},
     metaApplies: {},
     commands: {},
-    engines: {},
     current: null,
     lastThread: loadLastThreads(),
     sending: {},
@@ -209,13 +177,6 @@ function buildInitial(): State {
     obOpen: {},
     moreOpen: {},
     buttonNote: {},
-    readOnly: false,
-    mirror: false,
-    asOf: null,
-    hostLabel: null,
-    serverApi: null,
-    disk: null,
-    updateBanner: false,
   };
 }
 

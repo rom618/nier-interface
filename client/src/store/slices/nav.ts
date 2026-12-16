@@ -1,18 +1,13 @@
 import { type Prefs, GLASS, TEXT_PX, parsePrefs } from "../../logic/prefs";
 import {
-  type WorkerState,
   type ConversationEvent,
   type Item,
-  type Topic,
-  type WorkerMeta,
   type AllHit,
   type Delivery,
   type ItemAnswerIn,
   type SlotsView,
   type PermMode,
-  type StreamMessage,
 } from "../../api/types";
-import { accountsFromRows, routesFromRows } from "../../logic/accounts";
 import { type Pick, closedLine } from "../../logic/outbox";
 import { type FormState, goTo, initialForm } from "../../logic/promptForm";
 import {
@@ -34,23 +29,16 @@ import {
   touchThread,
   turnThread,
   waitTargets,
-  workerTurnUpdate,
 } from "../../logic/threads";
 import { type SideTab, withSideView } from "../../logic/sideView";
 import { type Jump, jumpOf } from "../../logic/searchAll";
 import * as api from "../../api/client";
-import { adaptEvent } from "../../api/adapt";
-import { openStream } from "../../api/stream";
 import { forPerson } from "../../logic/closed";
 import { routeItem } from "../../logic/itemRef";
-import { enginesMap } from "../../logic/engines";
 import { matchLocalSend, mergeEvent, mergeLoaded, replaceLocal, setDelivery } from "../../logic/events";
-import { listedTopics } from "../../logic/topics";
-import { isPendingId, keepPending } from "../../logic/pending";
+import { isPendingId } from "../../logic/pending";
 import { blockersOf, currentCaps, currentThread, currentTopicId } from "../selectors";
-import { type Me, meChanged } from "../../logic/readonly";
 import { rt } from "../runtime";
-import { checkUpdate } from "../update";
 import { attachmentName } from "../../logic/attach";
 import { Modal, ThemeChoice, ToastAction, getState, loadLocal, saveLocal, set } from "../store";
 
@@ -93,163 +81,11 @@ export function toast(text: string, action?: ToastAction) {
   }, 4200);
 }
 
-async function loadItems(): Promise<Item[]> {
-  try {
-    return await api.listItems();
-  } catch {
-    return getState().items;
-  }
-}
-
-function applyMe(me: Me) {
-  api.setReadOnly(me.read_only);
-  document.body.classList.toggle("ro", me.read_only);
-  set({ readOnly: me.read_only, mirror: me.mirror, asOf: me.as_of, hostLabel: me.host_label });
-}
-
-async function loadMe() {
-  applyMe(await api.getMe());
-}
-
-async function pollMe() {
-  const s = getState();
-  if (!s.mirror) return;
-  const before: Me = { read_only: s.readOnly, mirror: s.mirror, as_of: s.asOf, host_label: s.hostLabel };
-  const me = await api.getMe();
-  applyMe(me);
-  if (meChanged(before, me)) await refresh();
-}
-
-async function refreshTurn(thread: number) {
-  try {
-    const snap = await api.getWorkers();
-    const w = snap[thread];
-    set((s) => ({ turn: { ...s.turn, [thread]: !!w?.turn && thread !== s.current } }));
-  } catch {
-    return;
-  }
-}
-
 export function markCurrentRead() {
   const t = getState().current;
   if (t === null || getState().readOnly) return;
   set((s) => ({ turn: { ...s.turn, [t]: false } }));
   void api.markRead(t).catch(() => undefined);
-}
-
-async function loadEngines() {
-  try {
-    set({ engines: enginesMap(await api.getEngines()) });
-  } catch (e) {
-    toast(`Engine features unknown: ${fail(e)}`);
-  }
-}
-
-async function loadWorkers() {
-  try {
-    const snap = await api.getWorkers();
-    const workers: Record<number, WorkerState> = {};
-    const turn: Record<number, boolean> = {};
-    const meta: Record<number, WorkerMeta> = {};
-    const hold: Record<number, boolean> = {};
-    for (const [id, w] of Object.entries(snap)) {
-      workers[Number(id)] = w.state;
-      turn[Number(id)] = w.turn && Number(id) !== getState().current;
-      hold[Number(id)] = !!w.hold;
-      if (w.meta) meta[Number(id)] = w.meta;
-    }
-    set({ workers, turn, meta, hold });
-  } catch {
-    return;
-  }
-}
-
-export async function init() {
-  await loadMe();
-  const pollUsage = () => {
-    api.getUsage().then((usage) => set({ usage })).catch(() => undefined);
-    api.getThreadAccounts().then((rows) => set({ threadAccounts: accountsFromRows(rows), threadRoutes: routesFromRows(rows) })).catch(() => undefined);
-  };
-  void pollUsage();
-  clearInterval(rt.usageTimer);
-  clearInterval(rt.meTimer);
-  clearInterval(rt.laposteTimer);
-  rt.usageTimer = setInterval(pollUsage, 60000);
-  rt.meTimer = setInterval(() => void pollMe(), 60000);
-  void loadLaposte();
-  rt.laposteTimer = setInterval(() => void loadLaposte(), 60000);
-  try {
-    const topics = await api.listTopics();
-    set({ topics });
-    const items = await loadItems();
-    set({ items });
-    await loadEngines();
-    await loadWorkers();
-    await loadSlots();
-    api.getStats().then((stats) => set({ stats })).catch(() => undefined);
-    const first = pickStart(topics, getState().slots);
-    set({ loaded: true, loadError: null, rail: false });
-    if (first !== null) await openThread(first);
-  } catch (e) {
-    set({ loaded: true, loadError: fail(e) });
-  }
-  rt.stream?.close();
-  rt.stream = openStream(handleStream, (live) => {
-    const was = getState().live;
-    set({ live });
-    if (live && (!was || !rt.streamSeen)) void refresh();
-    if (live) rt.streamSeen = true;
-  });
-}
-
-function pickStart(topics: Topic[], slots: (number | null)[]): number | null {
-  const saved = Number(loadLocal("nier-thread"));
-  if (saved && findThread(topics, saved)) return saved;
-  const shown = listedTopics(topics);
-  const first = shown.find((t) => t.id === slots[0]) ?? shown.find((t) => t.state === "active") ?? shown[0];
-  return first ? defaultThread(first, undefined) : null;
-}
-
-async function runRefresh() {
-  const buf: StreamMessage[] = [];
-  rt.refreshBuf = buf;
-  set({ fetched: {} });
-  try {
-    const topics = await api.listTopics();
-    set((s) => ({ topics: keepPending(topics, s.topics) }));
-    set({ items: await loadItems() });
-    await loadWorkers();
-    await loadSlots();
-    const cur = getState().current;
-    if (cur !== null) await loadThread(cur, true);
-  } catch {
-    return;
-  } finally {
-    rt.refreshBuf = null;
-    for (const m of buf) handleStream(m);
-  }
-}
-
-export async function refresh() {
-  if (rt.creating > 0) {
-    rt.refreshWanted = true;
-    return;
-  }
-  while (rt.refreshing) await rt.refreshing;
-  rt.refreshing = runRefresh();
-  try {
-    await rt.refreshing;
-  } finally {
-    rt.refreshing = null;
-  }
-}
-
-export function stopStream() {
-  clearInterval(rt.usageTimer);
-  clearInterval(rt.meTimer);
-  clearInterval(rt.laposteTimer);
-  rt.stream?.close();
-  rt.stream = null;
 }
 
 export const PAGE = 200;
@@ -318,11 +154,11 @@ function liveStamp(kind: string, thread: number): number {
   return rt.liveStamps[`${kind}:${thread}`] ?? 0;
 }
 
-function markLive(kind: string, thread: number) {
+export function markLive(kind: string, thread: number) {
   rt.liveStamps[`${kind}:${thread}`] = ++rt.liveCounter;
 }
 
-function loadCommands(id: number) {
+export function loadCommands(id: number) {
   api
     .getCommands(id)
     .then((list) => set((st) => ({ commands: { ...st.commands, [id]: list } })))
@@ -441,7 +277,7 @@ export function placeCurrent(index: number) {
   if (topic !== null) void placeTopic(topic, index);
 }
 
-function setLastLine(thread: number, text: string) {
+export function setLastLine(thread: number, text: string) {
   const line = text.split("\n").find((l) => l.trim()) ?? "";
   if (!line) return;
   set((s) => ({
@@ -449,7 +285,7 @@ function setLastLine(thread: number, text: string) {
   }));
 }
 
-function applyEvent(ev: ConversationEvent) {
+export function applyEvent(ev: ConversationEvent) {
   set((s) => {
     const cur = s.events[ev.thread_id] ?? [];
     const local = matchLocalSend(cur, ev);
@@ -502,96 +338,11 @@ function announceNew(item: Item) {
   }, 7000);
 }
 
-export function handleStream(m: StreamMessage) {
-  rt.refreshBuf?.push(m);
-  switch (m.type) {
-    case "event": {
-      const ev = adaptEvent(m.data.event);
-      if (ev) applyEvent(ev);
-      break;
-    }
-    case "pending":
-      break;
-    case "held":
-      markLive("held", m.data.thread_id);
-      set((s) => ({
-        held: { ...s.held, [m.data.thread_id]: m.data.items },
-        hold: m.data.items.length ? { ...s.hold, [m.data.thread_id]: true } : s.hold,
-      }));
-      break;
-    case "delivery":
-      patchDelivery(m.data.thread_id, m.data.event_id, m.data.state, m.data.error);
-      break;
-    case "item":
-      applyItem(m.data);
-      break;
-    case "button":
-      set((s) => ({ buttonNote: { ...s.buttonNote, [m.data.thread_id]: m.data.text } }));
-      setLastLine(m.data.thread_id, m.data.text);
-      break;
-    case "activity":
-      set((s) => ({ activity: { ...s.activity, [m.data.thread_id]: m.data.running ? m.data : null } }));
-      break;
-    case "subagents":
-      markLive("subagents", m.data.thread_id);
-      set((s) => ({ subagents: { ...s.subagents, [m.data.thread_id]: m.data.agents } }));
-      break;
-    case "worker_meta":
-      set((s) => ({ meta: { ...s.meta, [m.data.thread_id]: m.data.meta } }));
-      break;
-    case "tasks":
-      markLive("tasks", m.data.thread_id);
-      set((s) => ({ tasks: { ...s.tasks, [m.data.thread_id]: m.data.tasks } }));
-      break;
-    case "snapshot":
-      void pollMe();
-      break;
-    case "hello":
-      set({ serverApi: m.data.api, disk: m.data.disk });
-      void checkUpdate().catch((e) => console.warn("update check", e));
-      break;
-    case "disk":
-      set({ disk: m.data });
-      break;
-    case "slots":
-      applySlots(m.data);
-      break;
-    case "lagged":
-      void refresh();
-      break;
-    case "topics":
-      void loadTopics();
-      break;
-    case "worker": {
-      const t = m.data.thread_id;
-      const ended = getState().workers[t] === "working" && m.data.state !== "working";
-      set((s) => ({
-        workers: { ...s.workers, [t]: m.data.state },
-        turn: workerTurnUpdate(s.workers[t], m.data.state, s.turn, t),
-      }));
-      if (ended) {
-        if (t === getState().current && document.hasFocus() && !getState().readOnly) void api.markRead(t).catch(() => undefined);
-        else void refreshTurn(t);
-      }
-      if (m.data.state === "warm" && m.data.thread_id === getState().current) loadCommands(m.data.thread_id);
-      break;
-    }
-  }
-}
-
-function applySlots(v: SlotsView) {
+export function applySlots(v: SlotsView) {
   set({ slots: normalize(v.slots), pinned: normalizePinned(v.pinned) });
 }
 
-async function loadTopics() {
-  try {
-    set({ topics: await api.listTopics() });
-  } catch {
-    return;
-  }
-}
-
-async function loadSlots() {
+export async function loadSlots() {
   try {
     applySlots(await api.getSlots());
   } catch {
@@ -845,14 +596,6 @@ export function showSort() {
 
 export function showApplied() {
   set({ view: "sort", modal: null, sortTab: "applied" });
-}
-
-export async function loadLaposte() {
-  try {
-    set({ laposte: await api.getLaposte() });
-  } catch {
-    return;
-  }
 }
 
 export function saveLastThreads() {

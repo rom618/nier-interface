@@ -1,0 +1,326 @@
+import {
+  type Activity,
+  type EngineView,
+  type WorkerState,
+  type Item,
+  type TaskLine,
+  type SubAgent,
+  type Topic,
+  type UsageView,
+  type WorkerMeta,
+  type DiskView,
+  type StreamMessage,
+} from "../../api/types";
+import { accountsFromRows, routesFromRows } from "../../logic/accounts";
+import { defaultThread, findThread, workerTurnUpdate } from "../../logic/threads";
+import * as api from "../../api/client";
+import { adaptEvent } from "../../api/adapt";
+import { openStream } from "../../api/stream";
+import { enginesMap } from "../../logic/engines";
+import { listedTopics } from "../../logic/topics";
+import { keepPending } from "../../logic/pending";
+import { type Me, meChanged } from "../../logic/readonly";
+import { rt } from "../runtime";
+import { checkUpdate } from "../update";
+import { getState, loadLocal, set } from "../store";
+import {
+  applyEvent,
+  applyItem,
+  applySlots,
+  fail,
+  loadCommands,
+  loadSlots,
+  loadThread,
+  markLive,
+  openThread,
+  patchDelivery,
+  setLastLine,
+  toast,
+} from "./nav";
+
+export interface StreamSlice {
+  loaded: boolean;
+  live: boolean;
+  loadError: string | null;
+  usage: UsageView;
+  workers: Record<number, WorkerState>;
+  turn: Record<number, boolean>;
+  activity: Record<number, Activity | null>;
+  subagents: Record<number, SubAgent[]>;
+  tasks: Record<number, TaskLine[]>;
+  engines: Record<string, EngineView>;
+  readOnly: boolean;
+  mirror: boolean;
+  asOf: number | null;
+  hostLabel: string | null;
+  serverApi: number | null;
+  disk: DiskView | null;
+  updateBanner: boolean;
+}
+
+export function streamInitial(): StreamSlice {
+  return {
+    loaded: false,
+    live: true,
+    loadError: null,
+    usage: { model: "none" },
+    workers: {},
+    turn: {},
+    activity: {},
+    subagents: {},
+    tasks: {},
+    engines: {},
+    readOnly: false,
+    mirror: false,
+    asOf: null,
+    hostLabel: null,
+    serverApi: null,
+    disk: null,
+    updateBanner: false,
+  };
+}
+
+function applyMe(me: Me) {
+  api.setReadOnly(me.read_only);
+  document.body.classList.toggle("ro", me.read_only);
+  set({ readOnly: me.read_only, mirror: me.mirror, asOf: me.as_of, hostLabel: me.host_label });
+}
+
+async function loadMe() {
+  applyMe(await api.getMe());
+}
+
+async function pollMe() {
+  const s = getState();
+  if (!s.mirror) return;
+  const before: Me = { read_only: s.readOnly, mirror: s.mirror, as_of: s.asOf, host_label: s.hostLabel };
+  const me = await api.getMe();
+  applyMe(me);
+  if (meChanged(before, me)) await refresh();
+}
+
+async function refreshTurn(thread: number) {
+  try {
+    const snap = await api.getWorkers();
+    const w = snap[thread];
+    set((s) => ({ turn: { ...s.turn, [thread]: !!w?.turn && thread !== s.current } }));
+  } catch {
+    return;
+  }
+}
+
+async function loadEngines() {
+  try {
+    set({ engines: enginesMap(await api.getEngines()) });
+  } catch (e) {
+    toast(`Engine features unknown: ${fail(e)}`);
+  }
+}
+
+async function loadWorkers() {
+  try {
+    const snap = await api.getWorkers();
+    const workers: Record<number, WorkerState> = {};
+    const turn: Record<number, boolean> = {};
+    const meta: Record<number, WorkerMeta> = {};
+    const hold: Record<number, boolean> = {};
+    for (const [id, w] of Object.entries(snap)) {
+      workers[Number(id)] = w.state;
+      turn[Number(id)] = w.turn && Number(id) !== getState().current;
+      hold[Number(id)] = !!w.hold;
+      if (w.meta) meta[Number(id)] = w.meta;
+    }
+    set({ workers, turn, meta, hold });
+  } catch {
+    return;
+  }
+}
+
+export async function init() {
+  await loadMe();
+  const pollUsage = () => {
+    api.getUsage().then((usage) => set({ usage })).catch(() => undefined);
+    api.getThreadAccounts().then((rows) => set({ threadAccounts: accountsFromRows(rows), threadRoutes: routesFromRows(rows) })).catch(() => undefined);
+  };
+  void pollUsage();
+  clearInterval(rt.usageTimer);
+  clearInterval(rt.meTimer);
+  clearInterval(rt.laposteTimer);
+  rt.usageTimer = setInterval(pollUsage, 60000);
+  rt.meTimer = setInterval(() => void pollMe(), 60000);
+  void loadLaposte();
+  rt.laposteTimer = setInterval(() => void loadLaposte(), 60000);
+  try {
+    const topics = await api.listTopics();
+    set({ topics });
+    const items = await loadItems();
+    set({ items });
+    await loadEngines();
+    await loadWorkers();
+    await loadSlots();
+    api.getStats().then((stats) => set({ stats })).catch(() => undefined);
+    const first = pickStart(topics, getState().slots);
+    set({ loaded: true, loadError: null, rail: false });
+    if (first !== null) await openThread(first);
+  } catch (e) {
+    set({ loaded: true, loadError: fail(e) });
+  }
+  rt.stream?.close();
+  rt.stream = openStream(handleStream, (live) => {
+    const was = getState().live;
+    set({ live });
+    if (live && (!was || !rt.streamSeen)) void refresh();
+    if (live) rt.streamSeen = true;
+  });
+}
+
+function pickStart(topics: Topic[], slots: (number | null)[]): number | null {
+  const saved = Number(loadLocal("nier-thread"));
+  if (saved && findThread(topics, saved)) return saved;
+  const shown = listedTopics(topics);
+  const first = shown.find((t) => t.id === slots[0]) ?? shown.find((t) => t.state === "active") ?? shown[0];
+  return first ? defaultThread(first, undefined) : null;
+}
+
+async function runRefresh() {
+  const buf: StreamMessage[] = [];
+  rt.refreshBuf = buf;
+  set({ fetched: {} });
+  try {
+    const topics = await api.listTopics();
+    set((s) => ({ topics: keepPending(topics, s.topics) }));
+    set({ items: await loadItems() });
+    await loadWorkers();
+    await loadSlots();
+    const cur = getState().current;
+    if (cur !== null) await loadThread(cur, true);
+  } catch {
+    return;
+  } finally {
+    rt.refreshBuf = null;
+    for (const m of buf) handleStream(m);
+  }
+}
+
+export async function refresh() {
+  if (rt.creating > 0) {
+    rt.refreshWanted = true;
+    return;
+  }
+  while (rt.refreshing) await rt.refreshing;
+  rt.refreshing = runRefresh();
+  try {
+    await rt.refreshing;
+  } finally {
+    rt.refreshing = null;
+  }
+}
+
+export function stopStream() {
+  clearInterval(rt.usageTimer);
+  clearInterval(rt.meTimer);
+  clearInterval(rt.laposteTimer);
+  rt.stream?.close();
+  rt.stream = null;
+}
+
+export function handleStream(m: StreamMessage) {
+  rt.refreshBuf?.push(m);
+  switch (m.type) {
+    case "event": {
+      const ev = adaptEvent(m.data.event);
+      if (ev) applyEvent(ev);
+      break;
+    }
+    case "pending":
+      break;
+    case "held":
+      markLive("held", m.data.thread_id);
+      set((s) => ({
+        held: { ...s.held, [m.data.thread_id]: m.data.items },
+        hold: m.data.items.length ? { ...s.hold, [m.data.thread_id]: true } : s.hold,
+      }));
+      break;
+    case "delivery":
+      patchDelivery(m.data.thread_id, m.data.event_id, m.data.state, m.data.error);
+      break;
+    case "item":
+      applyItem(m.data);
+      break;
+    case "button":
+      set((s) => ({ buttonNote: { ...s.buttonNote, [m.data.thread_id]: m.data.text } }));
+      setLastLine(m.data.thread_id, m.data.text);
+      break;
+    case "activity":
+      set((s) => ({ activity: { ...s.activity, [m.data.thread_id]: m.data.running ? m.data : null } }));
+      break;
+    case "subagents":
+      markLive("subagents", m.data.thread_id);
+      set((s) => ({ subagents: { ...s.subagents, [m.data.thread_id]: m.data.agents } }));
+      break;
+    case "worker_meta":
+      set((s) => ({ meta: { ...s.meta, [m.data.thread_id]: m.data.meta } }));
+      break;
+    case "tasks":
+      markLive("tasks", m.data.thread_id);
+      set((s) => ({ tasks: { ...s.tasks, [m.data.thread_id]: m.data.tasks } }));
+      break;
+    case "snapshot":
+      void pollMe();
+      break;
+    case "hello":
+      set({ serverApi: m.data.api, disk: m.data.disk });
+      void checkUpdate().catch((e) => console.warn("update check", e));
+      break;
+    case "disk":
+      set({ disk: m.data });
+      break;
+    case "slots":
+      applySlots(m.data);
+      break;
+    case "lagged":
+      void refresh();
+      break;
+    case "topics":
+      void loadTopics();
+      break;
+    case "worker": {
+      const t = m.data.thread_id;
+      const ended = getState().workers[t] === "working" && m.data.state !== "working";
+      set((s) => ({
+        workers: { ...s.workers, [t]: m.data.state },
+        turn: workerTurnUpdate(s.workers[t], m.data.state, s.turn, t),
+      }));
+      if (ended) {
+        if (t === getState().current && document.hasFocus() && !getState().readOnly) void api.markRead(t).catch(() => undefined);
+        else void refreshTurn(t);
+      }
+      if (m.data.state === "warm" && m.data.thread_id === getState().current) loadCommands(m.data.thread_id);
+      break;
+    }
+  }
+}
+
+async function loadTopics() {
+  try {
+    set({ topics: await api.listTopics() });
+  } catch {
+    return;
+  }
+}
+
+export async function loadLaposte() {
+  try {
+    set({ laposte: await api.getLaposte() });
+  } catch {
+    return;
+  }
+}
+
+async function loadItems(): Promise<Item[]> {
+  try {
+    return await api.listItems();
+  } catch {
+    return getState().items;
+  }
+}

@@ -29,12 +29,12 @@ import {
   openThread,
   openWait,
   placeTopic,
-  refresh,
   saveLastThreads,
   showApplied,
   toast,
   unpinSlot,
 } from "./nav";
+import { refresh } from "./stream";
 
 export interface TopicsSlice {
   topics: Topic[];
