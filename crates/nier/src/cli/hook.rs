@@ -12,6 +12,9 @@ pub fn hook_output(answer: &Value) -> Option<Value> {
     }
     if !allow {
         decision["message"] = answer.get("message").cloned().unwrap_or_else(|| json!("The user refused in the Nier interface."));
+        if answer.get("interrupt").and_then(Value::as_bool) == Some(true) {
+            decision["interrupt"] = json!(true);
+        }
     }
     Some(json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}))
 }
@@ -141,6 +144,9 @@ mod tests {
         assert_eq!(allow["hookSpecificOutput"]["hookEventName"], "PermissionRequest");
         let deny = hook_output(&json!({"allow": false, "message": "no way"})).unwrap();
         assert_eq!(deny["hookSpecificOutput"]["decision"], json!({"behavior": "deny", "message": "no way"}));
+        let stop = hook_output(&json!({"allow": false, "message": "x", "interrupt": true})).unwrap();
+        assert_eq!(stop["hookSpecificOutput"]["decision"]["interrupt"], true);
+        assert!(deny["hookSpecificOutput"]["decision"].get("interrupt").is_none());
         assert!(hook_output(&json!({})).is_none());
         let always = hook_output(&json!({"allow": true, "updated_permissions": [{"type": "addRules"}]})).unwrap();
         assert_eq!(always["hookSpecificOutput"]["decision"]["updatedPermissions"][0]["type"], "addRules");
