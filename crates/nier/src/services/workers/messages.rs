@@ -117,7 +117,7 @@ pub(super) async fn send_as(state: &AppState, thread_id: i64, text: &str, origin
 }
 
 pub enum Posted {
-    Sent(EventView),
+    Sent(EventView, Vec<i64>),
     Held(i64),
 }
 
@@ -125,8 +125,12 @@ pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: boo
     state.disk.ensure_room()?;
     validate_message(text)?;
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    if !now && !text.starts_with('!') && crate::services::held::should_hold(state, &thread).await? {
+    let overtaken = if matches!(thread.state.as_str(), "done" | "paused") { Vec::new() } else { crate::services::pending_overtake::overtake_thread(state, thread_id).await? };
+    if overtaken.is_empty() && !now && !text.starts_with('!') && crate::services::held::should_hold(state, &thread).await? {
         return Ok(Posted::Held(crate::services::held::hold(state, thread_id, text).await?));
     }
-    Ok(Posted::Sent(send_message(state, thread_id, text).await?))
+    let ids = overtaken.iter().map(|o| o.pending_id).collect();
+    let context = overtaken.iter().filter_map(|o| o.context.as_deref()).collect::<Vec<_>>().join("\n");
+    let event = if context.is_empty() { send_message(state, thread_id, text).await? } else { send_with_context(state, thread_id, text, &context).await? };
+    Ok(Posted::Sent(event, ids))
 }

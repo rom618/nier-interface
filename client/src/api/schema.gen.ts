@@ -587,6 +587,7 @@ export interface MessageIn {
 export interface MessageOut {
   event_id?: number | null;
   held_id?: number | null;
+  overtaken?: number[];
 }
 
 export interface ModeIn {
