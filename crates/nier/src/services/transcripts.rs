@@ -610,7 +610,7 @@ async fn mirror_step(state: &AppState, env: &Env, f: &Found, existing: Option<&T
             && first_time
             && r.state == "linked"
         {
-            record_mirror(state, r, seed.is_none()).await?;
+            crate::services::change_log::record_mirror(state, r, seed.is_none()).await?;
         }
     }
     Ok(Some(o))
@@ -960,36 +960,6 @@ pub fn spawn_scanner(state: AppState) -> tokio::task::JoinHandle<()> {
             tokio::time::sleep(std::time::Duration::from_secs(SCAN_INTERVAL_SECS)).await;
         }
     })
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct RowSnap {
-    pub id: i64,
-    pub state: String,
-    pub cull_reason: Option<String>,
-    pub topic_id: Option<i64>,
-    pub thread_id: Option<i64>,
-    pub imported_offset: i64,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Before {
-    pub rows: Vec<RowSnap>,
-}
-
-pub fn snap(r: &TranscriptRow) -> RowSnap {
-    RowSnap { id: r.id, state: r.state.clone(), cull_reason: r.cull_reason.clone(), topic_id: r.topic_id, thread_id: r.thread_id, imported_offset: r.imported_offset }
-}
-
-pub async fn record_mirror(state: &AppState, row: &TranscriptRow, culled: bool) -> ServiceResult<()> {
-    let before = Before { rows: vec![snap(row)] };
-    let (action, summary) = if culled {
-        ("cull_session", format!("culled session {}: a mirror made by agent-resume", row.id))
-    } else {
-        ("trim_mirror", format!("session {}: the mirrored seed is dropped, only turns added after it stay", row.id))
-    };
-    crate::services::change_log::record_external(state, None, action, None, &before, &summary, vec![], "scan", None).await?;
-    Ok(())
 }
 
 #[cfg(test)]
