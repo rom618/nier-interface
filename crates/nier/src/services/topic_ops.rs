@@ -7,48 +7,11 @@ use std::path::Path;
 use crate::services::ports::WorkerControl;
 use crate::services::ports::{Restart, SwapError};
 
+pub use crate::services::worker_spec::{AUTO_OFF_NOTICE, Notice, claude_mode, effective_effort, effective_model, engine_label, guarded_notice, unchecked_notice, unchecked_text, worker_mode};
+
 pub const MODES: &[&str] = &["default", "accept edits", "plan", "auto"];
 pub const FILE_LIMIT: usize = 50;
 const SCAN_LIMIT: usize = 20_000;
-
-pub fn claude_mode(mode: &str) -> &str {
-    match mode {
-        "accept edits" => "acceptEdits",
-        other => other,
-    }
-}
-
-pub const AUTO_OFF_NOTICE: &str = "Auto mode is off with the external permission judge: this agent runs in Default mode and the judge answers its tool permissions.";
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Notice {
-    None,
-    AutoOff,
-    Unchecked,
-}
-
-pub fn unchecked_notice(label: &str) -> String {
-    format!("{label} runs in Auto: nothing checks its commands, neither Nier nor the permission judge.")
-}
-
-pub fn guarded_notice(label: &str) -> String {
-    format!("{label} runs in Auto: it approves every action itself, and only the guard hook checks them.")
-}
-
-pub fn unchecked_text(state: &AppState, engine: &str) -> String {
-    let label = engine_label(engine);
-    if profile_of(engine).is_some_and(|p| (p.guarded)(&state.config)) { guarded_notice(label) } else { unchecked_notice(label) }
-}
-
-pub fn worker_mode<'a>(state: &AppState, topic: &'a q::TopicRow, engine: &str) -> (&'a str, Notice) {
-    if !state.engine.has(engine, "permission_modes") {
-        return ("auto", Notice::Unchecked);
-    }
-    if topic.perm_mode == "auto" && state.config.permission_judge == crate::config::PermissionJudge::External {
-        return ("default", Notice::AutoOff);
-    }
-    (claude_mode(&topic.perm_mode), Notice::None)
-}
 
 pub async fn set_mode(state: &AppState, thread_id: i64, mode: &str) -> ServiceResult<(String, String)> {
     if !MODES.contains(&mode) {
@@ -117,14 +80,6 @@ pub fn engine_ids() -> Vec<&'static str> {
     EngineKind::ALL.iter().map(|k| k.id()).collect()
 }
 
-pub fn effective_model(state: &AppState, thread: &q::ThreadRow) -> Option<String> {
-    thread.model.clone().or_else(|| profile_of(&thread.engine).and_then(|p| (p.default_model)(&state.config)))
-}
-
-pub fn effective_effort(state: &AppState, thread: &q::ThreadRow) -> Option<String> {
-    thread.effort.clone().or_else(|| Some(state.config.default_effort.clone()).filter(|e| profile_of(&thread.engine).is_some_and(|p| p.config_effort) && !e.is_empty()))
-}
-
 pub async fn set_model_effort(state: &AppState, thread_id: i64, model: Option<Option<String>>, effort: Option<Option<String>>) -> ServiceResult<ModelOut> {
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     if let Some(Some(m)) = &model {
@@ -187,10 +142,6 @@ pub async fn set_default_engine(state: &AppState, topic_id: i64, engine: &str) -
         state.bus.send(crate::services::stream::StreamMsg::Topics);
     }
     Ok(DefaultEngineOut { default_engine: engine.to_string() })
-}
-
-pub fn engine_label(name: &str) -> &'static str {
-    profile_of(name).map_or("unknown engine", |p| p.label)
 }
 
 pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> ServiceResult<EngineOut> {
@@ -387,11 +338,5 @@ mod tests {
         for bad in ["", "gpt-5", "claude-", "claude-Opus", "opus 4", "claude-x;rm", "[1m]"] {
             assert!(!valid_model(bad), "{bad}");
         }
-    }
-
-    #[test]
-    fn mode_mapping() {
-        assert_eq!(claude_mode("accept edits"), "acceptEdits");
-        assert_eq!(claude_mode("plan"), "plan");
     }
 }
