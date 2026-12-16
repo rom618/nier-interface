@@ -1,0 +1,181 @@
+{
+  "claude_version": "2.1.350 (Claude Code)",
+  "contexts": {
+    "question.single": {
+      "2": {
+        "action": "pick:2",
+        "label": "Blue"
+      },
+      "ArrowDown": {
+        "action": "move:down"
+      },
+      "ArrowUp": {
+        "action": "move:up"
+      },
+      "ArrowRight": {
+        "action": "none"
+      },
+      "ArrowLeft": {
+        "action": "none"
+      },
+      "Tab": {
+        "action": "none"
+      },
+      "h": {
+        "action": "type_other"
+      },
+      "Escape": {
+        "action": "cancel"
+      },
+      "Enter": {
+        "action": "submit"
+      }
+    },
+    "question.other_field": {
+      "2": {
+        "action": "type_other"
+      },
+      "ArrowDown": {
+        "action": "move:down"
+      },
+      "g": {
+        "action": "type_other"
+      },
+      "ArrowLeft": {
+        "action": "none"
+      },
+      "ArrowUp": {
+        "action": "move:up"
+      },
+      "Enter": {
+        "action": "submit"
+      },
+      "Escape": {
+        "action": "cancel"
+      }
+    },
+    "question.tabs": {
+      "1": {
+        "action": "pick:1",
+        "label": "Red"
+      },
+      "ArrowRight": {
+        "action": "next_tab"
+      },
+      "ArrowLeft": {
+        "action": "prev_tab"
+      },
+      "Tab": {
+        "action": "next_tab"
+      },
+      "Shift+Tab": {
+        "action": "prev_tab"
+      },
+      "ArrowDown": {
+        "action": "move:down"
+      },
+      "ArrowUp": {
+        "action": "move:up"
+      }
+    },
+    "question.multi": {
+      "2": {
+        "action": "toggle"
+      },
+      "ArrowRight": {
+        "action": "next_tab"
+      },
+      " ": {
+        "action": "toggle"
+      },
+      "ArrowDown": {
+        "action": "move:down"
+      },
+      "Enter": {
+        "action": "toggle"
+      }
+    },
+    "question.multi_next": {
+      "ArrowRight": {
+        "action": "next_tab"
+      },
+      "ArrowDown": {
+        "action": "move:down"
+      },
+      "Enter": {
+        "action": "next_tab"
+      }
+    },
+    "question.review": {
+      "2": {
+        "action": "pick:2",
+        "label": "Cancel"
+      },
+      "ArrowRight": {
+        "action": "next_tab"
+      },
+      "ArrowDown": {
+        "action": "move:down"
+      },
+      "ArrowUp": {
+        "action": "move:up"
+      },
+      "Enter": {
+        "action": "submit"
+      }
+    },
+    "permission": {
+      "1": {
+        "action": "pick:1",
+        "label": "Yes"
+      },
+      "2": {
+        "action": "allow_always",
+        "label": "Yes, and always allow access to /work/topic/fb from this project"
+      },
+      "4": {
+        "action": "pick:4",
+        "label": "No"
+      },
+      "ArrowDown": {
+        "action": "move:down"
+      },
+      "ArrowUp": {
+        "action": "move:up"
+      },
+      "ArrowRight": {
+        "action": "none"
+      },
+      "Tab": {
+        "action": "amend"
+      },
+      "Escape": {
+        "action": "cancel"
+      },
+      "Enter": {
+        "action": "submit"
+      }
+    },
+    "plan": {
+      "2": {
+        "action": "pick:2",
+        "label": "Yes, manually approve edits"
+      },
+      "ArrowDown": {
+        "action": "move:down"
+      },
+      "ArrowUp": {
+        "action": "move:up"
+      },
+      "ArrowRight": {
+        "action": "none"
+      },
+      "Escape": {
+        "action": "cancel"
+      },
+      "Enter": {
+        "action": "submit"
+      }
+    }
+  }
+}

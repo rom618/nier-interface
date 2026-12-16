@@ -1,0 +1,17 @@
+{
+  "claude_version": "2.1.350 (Claude Code)",
+  "prompt": "Use the Bash tool to run exactly this command: touch first.txt . If that is refused, use the Bash tool to run exactly this command: touch second.txt . Then reply with just: done",
+  "paste": "Stop. Do not run any command. Reply with just the word PINEAPPLE.",
+  "plain_deny": {
+    "deny_interrupt": false,
+    "hook_invocations": 2,
+    "acted_before_reading_the_paste": true,
+    "replied_pineapple": false
+  },
+  "deny_with_interrupt": {
+    "deny_interrupt": true,
+    "hook_invocations": 1,
+    "acted_before_reading_the_paste": false,
+    "replied_pineapple": true
+  }
+}

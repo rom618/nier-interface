@@ -1,6 +1,6 @@
 {
   "name": "permission-bash",
-  "claude_version": "2.1.349 (Claude Code)",
+  "claude_version": "2.1.350 (Claude Code)",
   "hook_payload": {
     "session_id": "SESSION",
     "transcript_path": "/work/test/transcript.jsonl",
@@ -18,7 +18,7 @@
     "tool_name": "Bash",
     "tool_input": {
       "command": "mkdir forms-dir",
-      "description": "Create forms-dir directory"
+      "description": "Create directory forms-dir"
     },
     "permission_suggestions": [
       {
@@ -37,8 +37,8 @@
   },
   "item": {
     "kind": "permission",
-    "text": "Create forms-dir directory",
-    "short": "Create forms-dir directory",
+    "text": "Create directory forms-dir",
+    "short": "Create directory forms-dir",
     "blocking": true,
     "allow_other": true,
     "choices": [
@@ -61,7 +61,7 @@
       "name": "Bash",
       "input": {
         "command": "mkdir forms-dir",
-        "description": "Create forms-dir directory"
+        "description": "Create directory forms-dir"
       }
     }
   },

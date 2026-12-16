@@ -36,7 +36,7 @@ async function ensureInstance() {
 const tmuxNier = (args: string[]): string => execFileSync("tmux", ["-L", "nier", ...args], { env: { ...process.env, TMUX_TMPDIR: join(testDir(), "tmux") }, encoding: "utf8" });
 
 function newestSession(): string {
-  const rows = tmuxNier(["list-sessions", "-F", "#{session_created} #{session_name}"]).split("\n").filter(Boolean).map((l) => ({ at: Number(l.split(" ")[0]), name: l.split(" ").slice(1).join(" ") }));
+  const rows = tmuxNier(["list-sessions", "-F", "#{session_created} #{session_name}"]).split("\n").filter(Boolean).map((l) => ({ at: Number(l.split(" ")[0]), name: l.split(" ").slice(1).join(" ") })).filter((r) => /^nier-\d+$/.test(r.name));
   return rows.sort((a, b) => b.at - a.at)[0].name;
 }
 
