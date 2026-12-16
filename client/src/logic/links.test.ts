@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { externalHref } from "./links";
+import { externalHref, opensInBackground } from "./links";
+
+describe("background opening", () => {
+  it("opens in the background only with Ctrl or Cmd held", () => {
+    expect(opensInBackground({ ctrlKey: true })).toBe(true);
+    expect(opensInBackground({ metaKey: true })).toBe(true);
+    expect(opensInBackground({})).toBe(false);
+    expect(opensInBackground({ ctrlKey: false, metaKey: false })).toBe(false);
+  });
+});
 
 describe("external links", () => {
   it("accepts only web and mail links", () => {

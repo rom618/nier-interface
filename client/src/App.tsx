@@ -52,7 +52,13 @@ export function App() {
     loadTheme();
     void init();
     const off = installKeyboard();
-    const offLinks = isDesktop() ? installExternalLinks((url) => import("@tauri-apps/plugin-opener").then((m) => m.openUrl(url))) : () => undefined;
+    const offLinks = isDesktop()
+      ? installExternalLinks((url, background) =>
+          background
+            ? import("@tauri-apps/api/core").then((m) => m.invoke("open_url_background", { url }))
+            : import("@tauri-apps/plugin-opener").then((m) => m.openUrl(url)),
+        )
+      : () => undefined;
     const offNotes = installNotifications();
     const offUpdates = installUpdates();
     window.addEventListener("focus", markCurrentRead);
