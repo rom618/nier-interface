@@ -131,7 +131,7 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
     if ended {
         if matches!(event.kind, EngineEventKind::TurnEnd) && !observed.internal {
             let reply = running.apply(WorkerEvent::ReplyTaken, now).reply.unwrap_or_default();
-            crate::services::auto_items::after_turn(state, thread_id, reply);
+            crate::services::ports::TurnHooks::after_turn(state, thread_id, reply);
         }
         on_turn_end(state, running);
     }

@@ -123,7 +123,6 @@ const ALLOWED_BACK_EDGES: &[(&str, usize)] = &[
     ("warming->live", 1),
     ("warming->workers", 1),
     ("workers->activity", 1),
-    ("workers->auto_items", 1),
     ("workers->live", 1),
     ("workers->subagents", 1),
     ("workers->warming", 1),
