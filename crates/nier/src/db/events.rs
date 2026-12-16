@@ -325,6 +325,22 @@ pub async fn delivered_unechoed(pool: &Pool, thread_id: i64, before_ts: i64) -> 
         .await
 }
 
+pub async fn set_read(pool: &Pool, ids: &[i64], at: i64, by: &str) -> Result<Vec<i64>, DbError> {
+    let mut changed = Vec::new();
+    for id in ids {
+        let done = sqlx::query("UPDATE events SET body_json = json_set(body_json, '$.read_at', ?, '$.read_by', ?) WHERE id = ? AND kind = 'user_text' AND json_extract(body_json, '$.read_at') IS NULL")
+            .bind(at)
+            .bind(by)
+            .bind(id)
+            .execute(pool)
+            .await?;
+        if done.rows_affected() == 1 {
+            changed.push(*id);
+        }
+    }
+    Ok(changed)
+}
+
 pub async fn set_delivery(pool: &Pool, id: i64, delivery: &str, error: Option<&str>) -> Result<(), DbError> {
     match error {
         Some(e) => sqlx::query("UPDATE events SET body_json = json_set(body_json, '$.delivery', ?, '$.error', ?) WHERE id = ?").bind(delivery).bind(e).bind(id).execute(pool).await?,

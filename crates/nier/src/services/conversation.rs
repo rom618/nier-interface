@@ -105,6 +105,7 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
     }
     if let Some(id) = q::claim_unconfirmed_user_text(&state.pool, thread_id, &text, uuid).await? {
         confirm_restarted(state, thread_id, &[id]).await;
+        publish_read(state, thread_id, &[id], "echo").await;
         return Ok(Some(id));
     }
     let candidates = q::unclaimed_user_texts(&state.pool, thread_id, MERGED_ECHO_CANDIDATES).await?;
@@ -113,6 +114,7 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
             let claimed = q::claim_run(&state.pool, &ids, uuid).await?;
             if claimed.is_some() {
                 confirm_restarted(state, thread_id, &ids).await;
+                publish_read(state, thread_id, &ids, "echo").await;
             }
             Ok(claimed)
         }
@@ -144,6 +146,17 @@ pub async fn publish(state: &AppState, thread_id: i64, event_id: i64, delivery: 
         bugs::report(state, BugKind::DbWriteFailed, None, &format!("delivery state write failed: {e}")).await;
     }
     state.bus.send(StreamMsg::Delivery { thread_id, event_id, state: delivery.to_string(), error: error.map(str::to_string) });
+}
+
+pub async fn publish_read(state: &AppState, thread_id: i64, ids: &[i64], by: &str) {
+    match events_q::set_read(&state.pool, ids, now_ms(), by).await {
+        Ok(changed) => {
+            for event_id in changed {
+                state.bus.send(StreamMsg::Delivery { thread_id, event_id, state: "read".to_string(), error: None });
+            }
+        }
+        Err(e) => bugs::report(state, BugKind::DbWriteFailed, None, &format!("read state write failed: {e}")).await,
+    }
 }
 
 pub const WHY_RESTARTED: &str = "Nier restarted before delivery";

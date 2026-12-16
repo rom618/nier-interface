@@ -182,3 +182,49 @@ async fn search_all_covers_every_topic_but_private_ones_with_topics_and_sessions
     let (_, hits) = env.call("GET", "/api/search/all?q=gitlab&limit=2", None).await;
     assert_eq!(hits.as_array().unwrap().len(), 2);
 }
+
+async fn read_marks(env: &common::Env, thread: i64) -> Vec<(Option<i64>, Option<String>)> {
+    let bodies: Vec<String> = sqlx::query_scalar("SELECT body_json FROM events WHERE thread_id = ? AND kind = 'user_text' ORDER BY seq").bind(thread).fetch_all(&env.state.pool).await.unwrap();
+    bodies
+        .iter()
+        .map(|b| {
+            let v: serde_json::Value = serde_json::from_str(b).unwrap();
+            (v["read_at"].as_i64(), v["read_by"].as_str().map(String::from))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_claimed_echo_marks_the_message_read_and_streams_it() {
+    let env = common::env().await;
+    let t = thread(&env, "a").await;
+    let mut rx = env.state.bus.subscribe();
+    let ev = conversation::append(&env.state, text(t, "user_text", "hello", false, None)).await.unwrap().unwrap();
+    assert_eq!(read_marks(&env, t).await, vec![(None, None)]);
+    conversation::claim_echo(&env.state, t, "hello", "u1").await.unwrap();
+    let marks = read_marks(&env, t).await;
+    assert!(marks[0].0.is_some_and(|at| at > 0));
+    assert_eq!(marks[0].1.as_deref(), Some("echo"));
+    let mut seen = None;
+    while let Ok(msg) = rx.try_recv() {
+        if let nier::services::stream::StreamMsg::Delivery { event_id, state, .. } = msg {
+            seen = Some((event_id, state));
+        }
+    }
+    assert_eq!(seen, Some((ev.id, "read".to_string())));
+    conversation::claim_echo(&env.state, t, "hello", "u1").await.unwrap();
+    assert_eq!(read_marks(&env, t).await, marks);
+}
+
+#[tokio::test]
+async fn every_message_of_a_merged_echo_is_read() {
+    let env = common::env().await;
+    let t = thread(&env, "a").await;
+    conversation::append(&env.state, text(t, "user_text", "a", false, None)).await.unwrap();
+    conversation::append(&env.state, text(t, "user_text", "b", false, None)).await.unwrap();
+    conversation::append(&env.state, text(t, "user_text", "c", false, None)).await.unwrap();
+    conversation::claim_echo(&env.state, t, "a\nb", "u1").await.unwrap();
+    let marks = read_marks(&env, t).await;
+    assert!(marks[0].1.is_some() && marks[1].1.is_some());
+    assert_eq!(marks[2], (None, None));
+}
