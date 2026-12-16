@@ -25,14 +25,11 @@ export function ChatHead() {
   const picks = useStore((s) => s.picks);
   const workers = useStore((s) => s.workers);
   const sideTab = useSideView();
-  const laposte = useStore((s) => s.laposte);
   const mobile = useMobile();
   const caps = useCaps();
-  const engines = useStore((s) => s.engines);
   const tasks = useStore((s) => (s.current === null ? undefined : s.tasks[s.current]));
   if (!cur) return <div className="chead" />;
   const { thread, topic } = cur;
-  const archived = topic.state === "archived";
   const ag = agSel ? agents.find((a) => a.id === agSel) : null;
   const others = items.filter((t) => t.topic_id !== topic.id && !t.closed && forPerson(t));
   const bn = others.filter((t) => t.blocking && !picks[t.id]).length;
@@ -130,143 +127,153 @@ export function ChatHead() {
           {done ? "Reopen" : "Done"}
         </button>
       )}
-      <MenuWrap
-        trigger={({ open, toggle }) => (
-          <IconBtn id="more" aria-label="More" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
-            <IconMore />
-          </IconBtn>
-        )}
-      >
-        {(close) => (
-          <>
-            {!chat && (
-              <>
-                <button
-                  id="topicInfo"
-                  role="menuitem"
-                  onClick={() => {
-                    close();
-                    openTopicInfo();
-                  }}
-                >
-                  Topic info
-                </button>
-                <button
-                  id="renameThread"
-                  role="menuitem"
-                  onClick={() => {
-                    close();
-                    setModal("rename");
-                  }}
-                >
-                  Rename thread
-                </button>
-                <button
-                  id="archiveThread"
-                  role="menuitem"
-                  onClick={() => {
-                    close();
-                    void toggleThreadArchive();
-                  }}
-                >
-                  {thread.archived ? "Unarchive thread" : "Archive thread"}
-                </button>
-                <button
-                  id="moveThread"
-                  role="menuitem"
-                  onClick={() => {
-                    close();
-                    startMove();
-                  }}
-                >
-                  Move to topic
-                </button>
-                {laposte && laposte.state !== "off" && (
-                  <button
-                    id="laposteSend"
-                    role="menuitem"
-                    onClick={() => {
-                      close();
-                      setModal("laposte");
-                    }}
-                  >
-                    Send La Poste message
-                  </button>
-                )}
-                <button
-                  id="splitTopic"
-                  role="menuitem"
-                  onClick={() => {
-                    close();
-                    startSplit(topic.id);
-                  }}
-                >
-                  Split topic...
-                </button>
-                <button
-                  id="pause"
-                  role="menuitem"
-                  onClick={() => {
-                    close();
-                    void togglePause();
-                  }}
-                >
-                  {paused ? "Resume" : "Pause"}
-                </button>
-                <button
-                  id="archive"
-                  role="menuitem"
-                  onClick={() => {
-                    close();
-                    void toggleArchive();
-                  }}
-                >
-                  {archived ? "Unarchive" : "Archive"}
-                </button>
-              </>
-            )}
-            {!thread.pending && <span className="mh">Engine</span>}
-            {!thread.pending && Object.values(engines).map((e) => (
-              <button
-                key={e.name}
-                role="menuitemradio"
-                aria-checked={thread.engine === e.name}
-                data-engine={e.name}
-                title={`Switching writes a summary, stops this agent and resumes on ${e.label}${isAuto(engines, e.name) ? `. ${autoNotice(e.label)}` : ""}`}
-                onClick={() => void changeEngine(topic.id, thread.id, e.name)}
-              >
-                <span className="mr">
-                  {e.label}
-                  {isAuto(engines, e.name) && <span className="tag">Auto</span>}
-                </span>
-                <IconCheck className="ck" />
-              </button>
-            ))}
-            {!chat && !topic.pending && (
-              <>
-                <span className="mh">New threads in this topic</span>
-                {Object.values(engines).map((e) => (
-                  <button
-                    key={e.name}
-                    role="menuitemradio"
-                    aria-checked={topic.default_engine === e.name}
-                    data-topic-engine={e.name}
-                    title={`New threads of this topic start on ${e.label}; existing threads keep theirs`}
-                    onClick={() => void changeTopicEngine(topic.id, e.name)}
-                  >
-                    <span className="mr">
-                      {e.label}
-                      {isAuto(engines, e.name) && <span className="tag">Auto</span>}
-                    </span>
-                    <IconCheck className="ck" />
-                  </button>
-                ))}
-              </>
-            )}
-          </>
-        )}
-      </MenuWrap>
+      <MoreMenu topic={topic} thread={thread} chat={chat} />
     </div>
+  );
+}
+
+function MoreMenu({ topic, thread, chat }: { topic: Topic; thread: Thread; chat: boolean }) {
+  const engines = useStore((s) => s.engines);
+  const laposte = useStore((s) => s.laposte);
+  const archived = topic.state === "archived";
+  const paused = thread.base === "paused";
+  return (
+    <MenuWrap
+      trigger={({ open, toggle }) => (
+        <IconBtn id="more" aria-label="More" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
+          <IconMore />
+        </IconBtn>
+      )}
+    >
+      {(close) => (
+        <>
+          {!chat && (
+            <>
+              <button
+                id="topicInfo"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  openTopicInfo();
+                }}
+              >
+                Topic info
+              </button>
+              <button
+                id="renameThread"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  setModal("rename");
+                }}
+              >
+                Rename thread
+              </button>
+              <button
+                id="archiveThread"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  void toggleThreadArchive();
+                }}
+              >
+                {thread.archived ? "Unarchive thread" : "Archive thread"}
+              </button>
+              <button
+                id="moveThread"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  startMove();
+                }}
+              >
+                Move to topic
+              </button>
+              {laposte && laposte.state !== "off" && (
+                <button
+                  id="laposteSend"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    setModal("laposte");
+                  }}
+                >
+                  Send La Poste message
+                </button>
+              )}
+              <button
+                id="splitTopic"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  startSplit(topic.id);
+                }}
+              >
+                Split topic...
+              </button>
+              <button
+                id="pause"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  void togglePause();
+                }}
+              >
+                {paused ? "Resume" : "Pause"}
+              </button>
+              <button
+                id="archive"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  void toggleArchive();
+                }}
+              >
+                {archived ? "Unarchive" : "Archive"}
+              </button>
+            </>
+          )}
+          {!thread.pending && <span className="mh">Engine</span>}
+          {!thread.pending && Object.values(engines).map((e) => (
+            <button
+              key={e.name}
+              role="menuitemradio"
+              aria-checked={thread.engine === e.name}
+              data-engine={e.name}
+              title={`Switching writes a summary, stops this agent and resumes on ${e.label}${isAuto(engines, e.name) ? `. ${autoNotice(e.label)}` : ""}`}
+              onClick={() => void changeEngine(topic.id, thread.id, e.name)}
+            >
+              <span className="mr">
+                {e.label}
+                {isAuto(engines, e.name) && <span className="tag">Auto</span>}
+              </span>
+              <IconCheck className="ck" />
+            </button>
+          ))}
+          {!chat && !topic.pending && (
+            <>
+              <span className="mh">New threads in this topic</span>
+              {Object.values(engines).map((e) => (
+                <button
+                  key={e.name}
+                  role="menuitemradio"
+                  aria-checked={topic.default_engine === e.name}
+                  data-topic-engine={e.name}
+                  title={`New threads of this topic start on ${e.label}; existing threads keep theirs`}
+                  onClick={() => void changeTopicEngine(topic.id, e.name)}
+                >
+                  <span className="mr">
+                    {e.label}
+                    {isAuto(engines, e.name) && <span className="tag">Auto</span>}
+                  </span>
+                  <IconCheck className="ck" />
+                </button>
+              ))}
+            </>
+          )}
+        </>
+      )}
+    </MenuWrap>
   );
 }
 
