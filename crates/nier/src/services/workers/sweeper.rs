@@ -24,12 +24,9 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             continue;
         }
         if !state.engine.alive(&running.handle).await {
-            let was_warm = q::get(&state.pool, running.worker_id).await.ok().flatten().is_some_and(|w| w.state == "warm");
-            let context = if was_warm { Some(died_context(state, running.worker_id, "its tmux session was gone at the periodic liveness check").await) } else { None };
+            let context = died_context(state, running.worker_id, "its tmux session was gone at the periodic liveness check").await;
             mark_dead(state, &running, "dead").await;
-            if let Some(context) = context {
-                bugs::report_with(state, BugKind::WorkerDied, None, &format!("worker {} of thread {} is gone", running.worker_id, running.thread_id), context).await;
-            }
+            bugs::report_with(state, BugKind::WorkerDied, None, &format!("worker {} of thread {} is gone", running.worker_id, running.thread_id), context).await;
             report.died += 1;
             continue;
         }

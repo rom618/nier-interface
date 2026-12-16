@@ -74,8 +74,7 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
         if state.engine.alive(&running.handle).await {
             return Ok(running);
         }
-        let was_warm = q::get(&state.pool, running.worker_id).await?.is_some_and(|w| w.state == "warm");
-        let context = if was_warm { Some(died_context(state, running.worker_id, "its tmux session was found gone when a message was sent").await) } else { None };
+        let context = if running.read(|s| !s.stopping) { Some(died_context(state, running.worker_id, "its tmux session was found gone when a message was sent").await) } else { None };
         mark_dead(state, &running, "dead").await;
         if let Some(context) = context {
             bugs::report_with(state, BugKind::WorkerDied, None, &format!("worker {} of thread {thread_id} is gone", running.worker_id), context).await;

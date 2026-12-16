@@ -1245,3 +1245,27 @@ async fn a_worker_found_gone_is_announced_dead_once() {
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms()).await.died, 1);
     assert_eq!(worker_states(&mut rx, t), vec!["dead"]);
 }
+
+#[tokio::test]
+async fn a_registered_worker_found_gone_is_reported_whatever_its_row_says() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    sqlx::query("UPDATE workers SET state = 'starting'").execute(&env.state.pool).await.unwrap();
+    env.engine.die("nier-1");
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms()).await.died, 1);
+    assert_eq!(env.sink.count_of(BugKind::WorkerDied), 1);
+}
+
+#[tokio::test]
+async fn a_message_to_a_registered_worker_found_gone_reports_it_whatever_its_row_says() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    sqlx::query("UPDATE workers SET state = 'starting'").execute(&env.state.pool).await.unwrap();
+    env.engine.die("nier-1");
+    say(&env, t, "again").await;
+    assert_eq!(env.sink.count_of(BugKind::WorkerDied), 1);
+}
