@@ -35,6 +35,14 @@ pub fn project_dir_name(cwd: &Path) -> String {
 const MAX_CONTEXT_READ: u64 = 16 << 20;
 
 pub fn last_main_context(path: &Path) -> Option<ContextRead> {
+    last_main_turn(path).map(|(read, _)| read)
+}
+
+pub fn last_main_usage_ts(path: &Path) -> Option<i64> {
+    last_main_turn(path).and_then(|(_, ts)| ts)
+}
+
+fn last_main_turn(path: &Path) -> Option<(ContextRead, Option<i64>)> {
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     let mut window: u64 = 1 << 20;
@@ -50,8 +58,9 @@ pub fn last_main_context(path: &Path) -> Option<ContextRead> {
         }
         let found = lines.rev().find_map(|line| {
             let v: Value = serde_json::from_str(line).ok()?;
+            let ts = v["timestamp"].as_str().and_then(parse_timestamp_ms);
             if v["type"] == "system" && v["subtype"] == "compact_boundary" {
-                return Some(ContextRead { model: String::new(), tokens: 0 });
+                return Some((ContextRead { model: String::new(), tokens: 0 }, ts));
             }
             if v["type"] != "assistant" || v["isSidechain"] == true {
                 return None;
@@ -59,7 +68,7 @@ pub fn last_main_context(path: &Path) -> Option<ContextRead> {
             let model = v["message"]["model"].as_str().filter(|m| !m.starts_with('<'))?;
             let usage = v["message"].get("usage")?;
             let n = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
-            Some(ContextRead { model: model.to_string(), tokens: n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens") })
+            Some((ContextRead { model: model.to_string(), tokens: n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens") }, ts))
         });
         if found.is_some() || start == 0 {
             return found;
@@ -548,6 +557,25 @@ mod tests {
         assert_eq!(last_main_context(&path), Some(ContextRead { model: String::new(), tokens: 0 }));
         std::fs::write(&path, [body.join("\n"), boundary, line(false, "claude-opus-5-5", 30_000)].join("\n") + "\n").unwrap();
         assert_eq!(last_main_context(&path), Some(ContextRead { model: "claude-opus-5-5".into(), tokens: 30_102 }));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_last_usage_time_is_the_last_main_turn_timestamp() {
+        let line = |side: bool, ts: &str| {
+            json!({"type": "assistant", "isSidechain": side, "timestamp": ts, "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 1}}}).to_string()
+        };
+        let dir = std::env::temp_dir().join(format!("nier-ctx-ts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let body = [line(false, "2026-12-01T10:00:00.000Z"), line(false, "2026-12-01T10:05:30.250Z"), line(true, "2026-12-01T11:00:00.000Z")];
+        std::fs::write(&path, body.join("\n") + "\n").unwrap();
+        let expected = parse_timestamp_ms("2026-12-01T10:05:30.250Z");
+        assert!(expected.is_some());
+        assert_eq!(last_main_usage_ts(&path), expected);
+        assert_eq!(last_main_usage_ts(&dir.join("missing.jsonl")), None);
+        std::fs::write(&path, "{\"type\":\"user\"}\n").unwrap();
+        assert_eq!(last_main_usage_ts(&path), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
