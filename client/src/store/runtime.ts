@@ -16,7 +16,7 @@ export const rt = {
   liveStamps: {} as Record<string, number>,
   liveCounter: 0,
   waitLast: null as string | null,
-  inFlight: new Map<number, { thread: number; text: string; shell: boolean; now: boolean }>(),
+  inFlight: new Map<number, { thread: number; text: string; shell: boolean; now: boolean; hidden?: number[] }>(),
   closedSlots: [] as { topic: number; index: number; pinned: boolean }[],
   beforeChat: null as number | null,
 };

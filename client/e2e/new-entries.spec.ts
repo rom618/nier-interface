@@ -183,6 +183,7 @@ test.describe("new topic and new thread entries", () => {
     await expect(page.locator("#toastT")).toContainText("Not created");
     await expect(page.locator("#toastT")).toContainText("exists");
     await expect(page.locator("#crumb")).toContainText("rabbit");
+    await page.locator("body").click({ position: { x: 5, y: 450 } });
     await page.keyboard.press("Control+k");
     await expect(page.locator("#swq")).toHaveValue("rabbit");
     await expect(page.locator("#swres .swr.pending")).toHaveCount(0);

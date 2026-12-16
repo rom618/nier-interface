@@ -197,7 +197,7 @@ function onKeyDown(e: KeyboardEvent) {
   const hasPrompt = blockersOf(s, currentTopicId(s)).length > 0;
   const inComposer = target?.id === "msgbox";
 
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && hasPrompt && !modalOpen) {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && hasPrompt && !modalOpen && !inComposer) {
     e.preventDefault();
     promptSubmit();
     return;
@@ -226,7 +226,7 @@ function onKeyDown(e: KeyboardEvent) {
       menuOpen: !!document.getElementById("ac"),
       modalOpen,
       agentView: !!s.agSel,
-      promptShown: hasPrompt,
+      promptShown: hasPrompt, inBox: inComposer,
       working,
       shell: s.shell,
       boxEmpty: !value.trim(),

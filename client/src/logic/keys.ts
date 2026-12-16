@@ -38,6 +38,7 @@ export interface EscContext {
   modalOpen: boolean;
   agentView: boolean;
   promptShown: boolean;
+  inBox: boolean;
   working: boolean;
   shell: boolean;
   boxEmpty: boolean;
@@ -50,7 +51,10 @@ export function escAction(c: EscContext): EscAction {
   if (c.menuOpen) return "closeMenu";
   if (c.modalOpen) return "closeModal";
   if (c.agentView) return "back";
-  if (c.promptShown) return "denyPrompt";
+  if (c.promptShown) {
+    if (!c.inBox) return "denyPrompt";
+    return c.shell ? "exitShell" : "blur";
+  }
   if (c.shell) return "exitShell";
   if (c.working) return "interrupt";
   if (c.doubleEsc) return c.boxEmpty ? "rewind" : "clearDraft";

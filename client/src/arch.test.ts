@@ -123,7 +123,6 @@ const BIG_FUNCTIONS: Table = {
   "App.tsx:App": 106,
   "keyboard.ts:onKeyDown": 136,
   "logic/events.ts:groupEvents": 96,
-  "store/slices/send.ts:runSlash": 81,
 };
 const BIG_COMPONENTS: Table = {
 };

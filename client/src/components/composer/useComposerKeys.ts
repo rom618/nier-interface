@@ -20,7 +20,6 @@ export interface KeyEv {
 export interface KeyCtx {
   jumpArmed: boolean;
   canJump: boolean;
-  asking: boolean;
   shell: boolean;
   hasThread: boolean;
   heldCount: number;
@@ -80,7 +79,7 @@ const jumpRule: Rule = (e, c) => {
 const modRule: Rule = (e, c) => {
   if (!(e.ctrl || e.meta) || e.alt) return null;
   const k = e.key.toLowerCase();
-  if (e.key === "Enter" && !c.asking) {
+  if (e.key === "Enter") {
     if (!c.boxBlank) return { t: "submit-now", prevent: true, stop: true };
     return { t: c.hasThread && c.heldCount > 0 ? "send-held" : "noop", prevent: true, stop: true };
   }
@@ -145,7 +144,6 @@ interface Deps {
   threadId: number | null;
   shell: boolean;
   canJump: boolean;
-  asking: boolean;
   heldList: Held[];
   hasAgents: boolean;
   history: string[];
@@ -322,7 +320,6 @@ export function useComposerKeys(d: Deps) {
     return {
       jumpArmed: armed,
       canJump: d.canJump,
-      asking: d.asking,
       shell: d.shell,
       hasThread: threadId !== null,
       heldCount: d.heldList.length,
