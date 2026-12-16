@@ -102,7 +102,7 @@ pub async fn change_archived(state: &AppState, topic_id: i64, archived: bool) ->
     }
     if !archived {
         q::set_topic_state(&state.pool, topic_id, target, now_ms()).await?;
-        crate::services::laposte::topics_changed(state);
+        crate::services::model::laposte::topics_changed(state);
         return Ok(Vec::new());
     }
     let trashed = topic_change::trash_tmp(&crate::services::topic_files::scratch_dir(&state.config, topic.id), now_ms())?;
@@ -114,7 +114,7 @@ pub async fn change_archived(state: &AppState, topic_id: i64, archived: bool) ->
     for t in q::threads_of_topic(&state.pool, topic_id).await? {
         state.retire_thread(t.id).await;
     }
-    crate::services::laposte::topics_changed(state);
+    crate::services::model::laposte::topics_changed(state);
     Ok(trashed)
 }
 
@@ -297,7 +297,7 @@ async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic:
     let topic = q::create_in(&state.pool, &name, kind.as_str(), &state.config.topics_dir, state.config.permission_judge.new_topic_mode(), engine.unwrap_or(crate::engine::EngineKind::DEFAULT.id()), now).await?;
     crate::services::topic_files::ensure_layout(&crate::services::topic_files::Areas::of(&state.config, topic.id, &topic.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
     q::insert_thread(&state.pool, topic.id, None, &name, 0, &topic.default_engine, now).await?;
-    crate::services::laposte::topics_changed(state);
+    crate::services::model::laposte::topics_changed(state);
     state.bus.send(crate::services::stream::StreamMsg::Topics);
     view(state, topic).await
 }

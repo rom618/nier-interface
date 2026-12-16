@@ -127,7 +127,7 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
             .and_then(|p| Some(ToolView { name: p.get("tool_name")?.as_str()?.to_string(), input: p.get("tool_input").cloned().unwrap_or(serde_json::Value::Null) })),
         _ => None,
     };
-    let mut laposte = if r.laposte_mid.is_some() { r.body.as_deref().and_then(crate::services::laposte::parse_view) } else { None };
+    let mut laposte = if r.laposte_mid.is_some() { r.body.as_deref().and_then(crate::services::model::laposte::parse_view) } else { None };
     if let Some(l) = laposte.as_mut() {
         l.expired = l.stage == "triage" && r.state == "open" && l.useful_until.is_some_and(|u| u < crate::db::now_ms() / 1000);
     }
