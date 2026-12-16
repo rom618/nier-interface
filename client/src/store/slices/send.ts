@@ -10,18 +10,8 @@ import { isPendingId } from "../../logic/pending";
 import { currentCaps, currentThread } from "../selectors";
 import { rt } from "../runtime";
 import { getState, set } from "../store";
-import {
-  PERM_MODES,
-  applyMode,
-  askSide,
-  fail,
-  loadThread,
-  localEvent,
-  openAgents,
-  openPerms,
-  patchDelivery,
-  toast,
-} from "./nav";
+import { askSide, fail, loadThread, localEvent, openAgents, patchDelivery, toast } from "./nav";
+import { PERM_MODES, applyMode, openPerms } from "./perms";
 
 export interface SendSlice {
   held: Record<number, Held[]>;

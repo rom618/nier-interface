@@ -1,11 +1,5 @@
 import { type Prefs, GLASS, TEXT_PX, parsePrefs } from "../../logic/prefs";
-import {
-  type ConversationEvent,
-  type Item,
-  type AllHit,
-  type Delivery,
-  type PermMode,
-} from "../../api/types";
+import { type ConversationEvent, type Item, type AllHit, type Delivery } from "../../api/types";
 import { type FormState, goTo, initialForm } from "../../logic/promptForm";
 import {
   type WaitTarget,
@@ -21,12 +15,10 @@ import { type Jump, jumpOf } from "../../logic/searchAll";
 import * as api from "../../api/client";
 import { matchLocalSend, mergeEvent, mergeLoaded, replaceLocal, setDelivery } from "../../logic/events";
 import { isPendingId } from "../../logic/pending";
-import { blockersOf, currentCaps, currentThread, currentTopicId } from "../selectors";
+import { blockersOf, currentCaps, currentTopicId } from "../selectors";
 import { rt } from "../runtime";
 import { attachmentName } from "../../logic/attach";
 import { Modal, ThemeChoice, ToastAction, getState, loadLocal, saveLocal, set } from "../store";
-
-export const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
 
 export function fail(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -280,27 +272,9 @@ export function patchDelivery(thread: number, eventId: number, state: Delivery, 
   });
 }
 
-export async function applyMode(thread: number, mode: PermMode) {
-  const f = findThread(getState().topics, thread);
-  if (!f) return;
-  set((s) => ({ topics: s.topics.map((t) => (t.id === f.topic.id ? { ...t, perm_mode: mode } : t)) }));
-  try {
-    await api.setPermMode(thread, mode);
-  } catch {
-    return;
-  }
-}
-
 export function showTasks() {
   if (!currentCaps(getState()).has("tasks")) return;
   showSide("agents");
-}
-
-export function cycleMode() {
-  const cur = currentThread(getState());
-  if (!cur) return;
-  const i = PERM_MODES.indexOf(cur.topic.perm_mode);
-  void applyMode(cur.thread.id, PERM_MODES[(i + 1) % PERM_MODES.length]);
 }
 
 export function setFind(find: boolean) {
@@ -426,25 +400,6 @@ export function formOf(topic: number) {
 
 export function setForm(topic: number, f: FormState, msg?: string) {
   set((s) => ({ forms: { ...s.forms, [topic]: { ...f, msg } } }));
-}
-
-export function chooseMode(mode: PermMode) {
-  const cur = currentThread(getState());
-  if (cur) void applyMode(cur.thread.id, mode);
-}
-
-export function openPerms() {
-  set({ modal: "perms" });
-}
-
-export async function removeRule(topic: number, rule: number): Promise<string | null> {
-  try {
-    const out = await api.removePermRule(topic, rule);
-    return out.applies ?? null;
-  } catch (e) {
-    toast(`Rule not removed: ${fail(e)}`);
-    return null;
-  }
 }
 
 export async function askSide(thread: number, question: string) {
