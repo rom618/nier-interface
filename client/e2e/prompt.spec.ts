@@ -304,7 +304,7 @@ test.describe("ask forms", () => {
     await start(page);
     await openTopic(page, "music");
     await page.locator("#msgbox").click();
-    await page.keyboard.type("half a prompt");
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: "half a prompt" })));
     await post(page, "/dev/item", { topic_id: 8, item: FORM });
     await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
     await expect(page.locator("#msgbox")).toBeFocused();
@@ -380,5 +380,41 @@ test.describe("ask forms", () => {
     await sendMessage(page, "stop, use green instead");
     await expect(page.locator("#toastT")).toContainText("the form is back");
     await expect(page.locator("#prompt")).toBeVisible();
+  });
+
+  test("UC-takeover-4: a form arriving while you type waits for 20 s without typing; a form on screen stays", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "nier");
+    await page.clock.install();
+    await page.locator("#msgbox").click();
+    await page.keyboard.type("stop, use green");
+    await post(page, "/dev/item", { topic_id: 5, item: FORM });
+    await page.waitForTimeout(700);
+    await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toHaveCount(0);
+    await page.clock.fastForward(19000);
+    await page.waitForTimeout(300);
+    await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toHaveCount(0);
+    await page.clock.fastForward(2000);
+    await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
+    await expect(page.locator("#msgbox")).toHaveValue("stop, use green");
+    await expect(page.locator("#msgbox")).toBeFocused();
+    await page.keyboard.type(" now");
+    await page.waitForTimeout(700);
+    await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
+  });
+
+  test("UC-takeover-4: sending closes a hidden form too", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "nier");
+    await page.clock.install();
+    await page.locator("#msgbox").click();
+    await page.keyboard.type("stop");
+    await post(page, "/dev/item", { topic_id: 5, item: FORM });
+    await page.waitForTimeout(700);
+    await page.keyboard.press("Enter");
+    await page.clock.fastForward(25000);
+    await page.waitForTimeout(500);
+    await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toHaveCount(0);
+    await expect(page.locator(".msg.user").last()).toContainText("stop");
   });
 });

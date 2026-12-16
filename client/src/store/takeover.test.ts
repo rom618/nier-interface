@@ -61,3 +61,54 @@ describe("UC-takeover-3: sending closes the forms of the thread at once", () => 
     expect(blockers()).toEqual([1, 2, 3, 4]);
   });
 });
+
+describe("UC-takeover-4: the store holds a form that arrives while the person types", () => {
+  it("hides it for 20 s after the last keystroke, then shows it and keeps it", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100000);
+    store.set({ items: [], typedAt: {}, formHold: {} });
+    actions.noteTyping(46, "stop");
+    actions.applyItem(item(7));
+    expect(blockers()).toEqual([]);
+    expect(store.getState().formHold).toEqual({ 7: 46 });
+    vi.setSystemTime(100000 + 19999);
+    actions.releaseHeldForms();
+    expect(blockers()).toEqual([]);
+    vi.setSystemTime(100000 + 20000);
+    actions.releaseHeldForms();
+    expect(blockers()).toEqual([7]);
+    actions.noteTyping(46, "stop again");
+    expect(blockers()).toEqual([7]);
+    vi.useRealTimers();
+  });
+
+  it("a keystroke keeps pushing the end, and a form arriving after a quiet pause shows at once", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    store.set({ items: [], typedAt: {}, formHold: {} });
+    actions.noteTyping(46, "a");
+    vi.setSystemTime(15000);
+    actions.noteTyping(46, "ab");
+    actions.applyItem(item(8));
+    vi.setSystemTime(30000);
+    actions.releaseHeldForms();
+    expect(blockers()).toEqual([]);
+    vi.setSystemTime(35000);
+    actions.releaseHeldForms();
+    expect(blockers()).toEqual([8]);
+    actions.applyItem(item(9));
+    expect(blockers()).toEqual([8, 9]);
+    vi.useRealTimers();
+  });
+
+  it("emptying the box or sending ends the typing", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1000);
+    store.set({ items: [], typedAt: {}, formHold: {} });
+    actions.noteTyping(46, "a");
+    actions.noteTyping(46, "");
+    actions.applyItem(item(10));
+    expect(blockers()).toEqual([10]);
+    vi.useRealTimers();
+  });
+});

@@ -1,4 +1,5 @@
 import { type Held, type RewindOut } from "../../api/types";
+import { type FormHeld, isForm, released } from "../../logic/formHold";
 import { findThread } from "../../logic/threads";
 import * as api from "../../api/client";
 import { routeFor } from "../../logic/commands";
@@ -18,13 +19,37 @@ import { PERM_MODES, applyMode, openPerms } from "./perms";
 export interface SendSlice {
   held: Record<number, Held[]>;
   hold: Record<number, boolean>;
+  typedAt: Record<number, number>;
+  formHold: FormHeld;
 }
 
 export function sendInitial(): SendSlice {
   return {
     held: {},
     hold: {},
+    typedAt: {},
+    formHold: {},
   };
+}
+
+export function noteTyping(thread: number | null, text: string) {
+  if (thread === null) return;
+  set((s) => {
+    const typedAt = { ...s.typedAt };
+    if (text) typedAt[thread] = Date.now();
+    else delete typedAt[thread];
+    return { typedAt };
+  });
+}
+
+export function releaseHeldForms() {
+  const s = getState();
+  const open = new Set(s.items.filter(isForm).map((i) => i.id));
+  const ids = released(s.formHold, s.typedAt, Date.now());
+  const gone = Object.keys(s.formHold).map(Number).filter((id) => !open.has(id));
+  const drop = new Set([...ids, ...gone]);
+  if (!drop.size) return;
+  set((st) => ({ formHold: Object.fromEntries(Object.entries(st.formHold).filter(([id]) => !drop.has(Number(id)))) }));
 }
 
 export function hideForms(thread: number): number[] {
@@ -98,6 +123,7 @@ export function sendComposer(text: string, shell: boolean, now = false): boolean
     return true;
   }
   const id = rt.localId;
+  noteTyping(thread, "");
   rt.inFlight.set(id, { thread, text: v, shell, now, hidden: hideForms(thread) });
   localEvent(thread, "user_text", { text: v, shell, queued: s.workers[thread] === "working", delivery: "sending" }, "user");
   set((st) => ({ turn: { ...st.turn, [thread]: false } }));

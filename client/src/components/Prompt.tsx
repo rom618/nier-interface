@@ -24,7 +24,10 @@ export function usePrompt(): {
   const all = useStore((s) => s.items);
   const sending = useStore((s) => s.sending);
   const forms = useStore((s) => s.forms);
-  const items = blockerList(all, sending, topic);
+  const thread = useStore((s) => s.current);
+  const lastKeyAt = useStore((s) => (s.current === null ? undefined : s.typedAt[s.current]));
+  const held = useStore((s) => s.formHold);
+  const items = blockerList(all, sending, topic, { thread, lastKeyAt, held, now: Date.now() });
   const form = (topic !== null && forms[topic]) || initialForm();
   return { items, form, topic };
 }
