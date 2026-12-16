@@ -7,7 +7,7 @@ const NAMES: &[&str] = &["\"agy\"", "\"claude-code\"", "\"codex\"", "\"pi\""];
 const ALLOWED: &[(&str, usize)] = &[
     ("config.rs", 2),
     ("services/agent_spec.rs", 1),
-    ("services/ccflare.rs", 2),
+    ("services/usage/ccflare.rs", 2),
 ];
 
 #[test]
