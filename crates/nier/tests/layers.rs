@@ -105,7 +105,6 @@ const ALLOWED_BACK_EDGES: &[(&str, usize)] = &[
     ("sort_sessions->transcript_change", 1),
     ("subagents->workers", 1),
     ("topic_ops->topic_change", 1),
-    ("topics->laposte", 1),
     ("topics->live", 1),
     ("topics->slots", 1),
     ("topics->sort", 1),

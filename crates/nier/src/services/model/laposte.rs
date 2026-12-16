@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::item::SimilarTopic;
+use crate::AppState;
 
 /// Haiku's suggested destination for a new message: a topic and maybe one of its threads, or a new topic.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -57,4 +58,27 @@ pub struct Attachment {
     pub name: String,
     pub mime: String,
     pub bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stored {
+    #[serde(flatten)]
+    view: LaposteView,
+    full: Option<String>,
+}
+
+pub fn parse_view(body: &str) -> Option<LaposteView> {
+    let s: Stored = serde_json::from_str(body).ok()?;
+    Some(LaposteView { full: s.full, ..s.view })
+}
+
+pub fn stored(v: &LaposteView) -> String {
+    serde_json::to_string(&Stored { view: LaposteView { full: None, ..v.clone() }, full: v.full.clone() }).unwrap_or_default()
+}
+
+/// A topic was created, archived or unarchived: its La Poste address follows at once (the sweep catches any other change within a minute).
+pub fn topics_changed(state: &AppState) {
+    if state.config.laposte.is_some() {
+        state.laposte.wake.notify_one();
+    }
 }

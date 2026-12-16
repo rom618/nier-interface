@@ -56,21 +56,7 @@ impl Default for StatusView {
 
 pub use crate::services::model::laposte::LaposteView;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Stored {
-    #[serde(flatten)]
-    view: LaposteView,
-    full: Option<String>,
-}
-
-pub fn parse_view(body: &str) -> Option<LaposteView> {
-    let s: Stored = serde_json::from_str(body).ok()?;
-    Some(LaposteView { full: s.full, ..s.view })
-}
-
-fn stored(v: &LaposteView) -> String {
-    serde_json::to_string(&Stored { view: LaposteView { full: None, ..v.clone() }, full: v.full.clone() }).unwrap_or_default()
-}
+pub use crate::services::model::laposte::{parse_view, stored};
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct SentView {
@@ -94,7 +80,7 @@ pub struct Hub {
     helpers: Mutex<HashMap<i64, Arc<Helper>>>,
     starting: tokio::sync::Mutex<()>,
     harness_version: Mutex<Option<String>>,
-    wake: tokio::sync::Notify,
+    pub(crate) wake: tokio::sync::Notify,
 }
 
 impl Hub {
@@ -156,12 +142,7 @@ fn holds_address(topic: &tq::TopicRow) -> bool {
     topic.kind != TopicKind::Chat.as_str() && topic.state != "archived"
 }
 
-/// A topic was created, archived or unarchived: its La Poste address follows at once (the sweep catches any other change within a minute).
-pub fn topics_changed(state: &AppState) {
-    if state.config.laposte.is_some() {
-        state.laposte.wake.notify_one();
-    }
-}
+pub use crate::services::model::laposte::topics_changed;
 
 fn cfg(state: &AppState) -> ServiceResult<LaposteConfig> {
     state.config.laposte.clone().ok_or_else(|| ServiceError::Conflict("La Poste is off on this Nier (NIER_LAPOSTE)".into()))
