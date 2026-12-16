@@ -1,7 +1,6 @@
 use crate::AppState;
-use crate::db::agent::WriteRow;
 use crate::error::{AgentError, ServiceResult};
-use crate::services::agent_log;
+use crate::services::agent_log::{self, WriteRow};
 use axum::Json;
 use axum::extract::{Query, State};
 use serde::Deserialize;

@@ -1,6 +1,7 @@
 use crate::AppState;
 use crate::util::text::clip_chars;
-use crate::db::agent::{self as q, WriteRow};
+use crate::db::agent::{self as q};
+pub use crate::db::agent::WriteRow;
 use crate::db::now_ms;
 use crate::error::ServiceResult;
 
