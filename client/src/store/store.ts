@@ -7,7 +7,6 @@ import {
   type WorkerState,
   type ConversationEvent,
   type HistoryEntry,
-  type Held,
   type Item,
   type ReaderCommit,
   type ReaderHit,
@@ -26,6 +25,7 @@ import { type Slots, emptySlots, normalizePinned } from "../logic/slots";
 import { deriveStates } from "../logic/threads";
 import { type SideTab, parseSideViews } from "../logic/sideView";
 import { type Jump } from "../logic/searchAll";
+import { SendSlice, sendInitial } from "./slices/send";
 import { PromptSlice, promptInitial } from "./slices/prompt";
 import { TopicsSlice, topicsInitial } from "./slices/topics";
 import { LaposteSlice, laposteInitial } from "./slices/laposte";
@@ -80,7 +80,7 @@ export const initialReader: ReaderState = {
 
 
 
-export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice {
+export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice {
   loaded: boolean;
   live: boolean;
   loadError: string | null;
@@ -99,8 +99,6 @@ export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSli
   tasks: Record<number, TaskLine[]>;
   meta: Record<number, WorkerMeta>;
   metaApplies: Record<number, string>;
-  held: Record<number, Held[]>;
-  hold: Record<number, boolean>;
   commands: Record<number, CommandView[]>;
   engines: Record<string, EngineView>;
   current: number | null;
@@ -150,6 +148,7 @@ export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSli
 
 function buildInitial(): State {
   return {
+    ...sendInitial(),
     ...promptInitial(),
     ...topicsInitial(),
     ...laposteInitial(),
@@ -172,8 +171,6 @@ function buildInitial(): State {
     tasks: {},
     meta: {},
     metaApplies: {},
-    held: {},
-    hold: {},
     commands: {},
     engines: {},
     current: null,
