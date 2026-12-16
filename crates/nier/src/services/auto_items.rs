@@ -312,7 +312,7 @@ fn after_turn(state: &AppState, thread_id: i64, reply: TurnReply) {
 pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64, turn_started: i64) -> ServiceResult<Vec<i64>> {
     let Some(thread) = topics_q::get_thread(&state.pool, thread_id).await? else { return Ok(Vec::new()) };
     let Some(topic) = topics_q::get_topic(&state.pool, thread.topic_id).await? else { return Ok(Vec::new()) };
-    if topic.kind == TopicKind::Chat.as_str() || crate::services::sort::is_run_topic(state, topic.id).await || !items_q::auto_items_on(&state.pool, topic.id).await? {
+    if topic.kind == TopicKind::Chat.as_str() || crate::services::run_topic::is_run_topic(state, topic.id).await || !items_q::auto_items_on(&state.pool, topic.id).await? {
         return Ok(Vec::new());
     }
     if !items_q::made_for_person_since(&state.pool, topic.id, thread_id, turn_started).await?.is_empty() {

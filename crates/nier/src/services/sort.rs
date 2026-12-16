@@ -212,9 +212,7 @@ pub async fn on_done(state: &AppState, worker_thread: i64) -> ServiceResult<()> 
     Ok(())
 }
 
-pub async fn is_run_topic(state: &AppState, topic_id: i64) -> bool {
-    matches!(q::run_of_topic(&state.pool, topic_id).await, Ok(Some(_)))
-}
+pub use crate::services::run_topic::is_run_topic;
 
 pub async fn retire_run_topic(state: &AppState, topic_id: i64) {
     if let Err(e) = crate::services::topics::set_topic_archived(state, topic_id, true).await {
