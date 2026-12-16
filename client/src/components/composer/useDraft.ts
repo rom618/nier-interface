@@ -3,6 +3,7 @@ import { type ImageLabels } from "../../logic/attach";
 import { fitHeight } from "../../logic/autosize";
 import { drafts } from "../../logic/drafts";
 import { type Pastes } from "../../logic/paste";
+import { noteTyping } from "../../store/actions";
 import { type UndoStack, newStack, record, redo, undo } from "../../logic/undo";
 
 const LABELS_KEY = "nier-image-labels";
@@ -115,6 +116,7 @@ export function useDraft(threadId: number | null, ta: RefObject<HTMLTextAreaElem
 
   const setValue = (v: string, typed = false) => {
     record(stackOf(threadId), drafts.get(threadId), v, Date.now(), typed);
+    if (typed) noteTyping(threadId, v);
     setValueRaw(v);
     drafts.set(threadId, v);
   };

@@ -20,8 +20,8 @@ async function openForm(page: Page, questions: unknown[], before: Record<string,
   });
   await page.reload();
   await openTopic(page, "nier");
-  await page.locator("#msgbox").click();
-  await page.keyboard.type("draft");
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: "draft" })));
+  await expect(page.locator("#msgbox")).toHaveValue("draft");
   for (const item of before) await post(page, "/dev/item", { topic_id: 5, item });
   await post(page, "/dev/item", { topic_id: 5, item: form(questions) });
   await expect(page.locator("#prompt .ptab", { hasText: (questions[0] as { header: string }).header })).toBeVisible();

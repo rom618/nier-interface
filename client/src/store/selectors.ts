@@ -4,6 +4,7 @@ import type { ConversationEvent, SubAgent } from "../api/types";
 import { findThread } from "../logic/threads";
 import { type State, useStore } from "./store";
 import { expandForms } from "../logic/promptForm";
+import { type FormHeld, visibleForms } from "../logic/formHold";
 import { type Caps, NO_CAPS, capsOf, providerOf } from "../logic/engines";
 import { sideViewOf } from "../logic/sideView";
 
@@ -37,11 +38,21 @@ export function currentTopicId(s: State): number | null {
   return currentThread(s)?.topic.id ?? null;
 }
 
-export function blockerList(items: Item[], sending: Record<number, true>, topic: number | null): Item[] {
-  return expandForms(items.filter((t) => !t.closed && !sending[t.id] && t.blocking && !t.laposte && t.topic_id === topic).sort((a, b) => a.created - b.created));
+export interface FormHoldCtx {
+  thread: number | null;
+  lastKeyAt: number | undefined;
+  held: FormHeld;
+  now: number;
 }
 
-export const blockersOf = (s: State, topic: number | null): Item[] => blockerList(s.items, s.sending, topic);
+export function blockerList(items: Item[], sending: Record<number, true>, topic: number | null, hold?: FormHoldCtx): Item[] {
+  const open = items.filter((t) => !t.closed && !sending[t.id] && t.blocking && !t.laposte && t.topic_id === topic).sort((a, b) => a.created - b.created);
+  return expandForms(hold ? visibleForms(open, hold.thread, hold.lastKeyAt, hold.held, hold.now) : open);
+}
+
+export const holdOf = (s: State): FormHoldCtx => ({ thread: s.current, lastKeyAt: s.current === null ? undefined : s.typedAt[s.current], held: s.formHold, now: Date.now() });
+
+export const blockersOf = (s: State, topic: number | null): Item[] => blockerList(s.items, s.sending, topic, holdOf(s));
 
 export const NO_EVENTS: ConversationEvent[] = [];
 export const NO_AGENTS: SubAgent[] = [];

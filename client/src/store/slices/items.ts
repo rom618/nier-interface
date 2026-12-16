@@ -2,6 +2,7 @@ import { type Item, type ItemAnswerIn } from "../../api/types";
 import { type Pick, closedLine } from "../../logic/outbox";
 import * as api from "../../api/client";
 import { forPerson } from "../../logic/closed";
+import { holdsOnArrival } from "../../logic/formHold";
 import { routeItem } from "../../logic/itemRef";
 import { currentTopicId } from "../selectors";
 import { getState, set } from "../store";
@@ -56,6 +57,7 @@ export function applyItem(item: Item) {
   }
   const items = known ? s.items.map((i) => (i.id === item.id ? item : i)) : [item].concat(s.items);
   set({ items });
+  if (!known && holdsOnArrival(item, s.typedAt[item.thread_id], Date.now())) set((st) => ({ formHold: { ...st.formHold, [item.id]: item.thread_id } }));
   if (item.closed) addLocalFlow(item);
   if (!known && !item.closed && !isCurrent && forPerson(item)) announceNew(item);
   if (item.closed && !item.closed.fail) {

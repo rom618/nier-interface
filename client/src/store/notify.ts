@@ -1,4 +1,5 @@
 import { isDesktop } from "../api/client";
+import { withoutHeld } from "../logic/formHold";
 import { dueNotes, emptyMemo } from "../logic/notify";
 import { openTopic } from "./actions";
 import { currentTopicId } from "./selectors";
@@ -34,7 +35,7 @@ export function installNotifications(): () => void {
     const s = getState();
     if (!s.loaded) return;
     const focused = document.hasFocus() && document.visibilityState === "visible" && s.view === "chat" ? currentTopicId(s) : null;
-    const notes = dueNotes(s.topics, s.items, s.events, Date.now(), s.prefs.notifyAfter, focused, memo);
+    const notes = dueNotes(s.topics, withoutHeld(s.items, s.formHold), s.events, Date.now(), s.prefs.notifyAfter, focused, memo);
     if (!primed) {
       primed = true;
       return;

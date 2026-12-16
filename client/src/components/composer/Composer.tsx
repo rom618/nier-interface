@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { Held } from "../../api/types";
 import { expandLabels } from "../../logic/attach";
 import { drafts, recallList } from "../../logic/drafts";
@@ -7,7 +7,7 @@ import { autoNotice, engineLabel } from "../../logic/engines";
 import { userMessages } from "../../logic/events";
 import { isUltrathink } from "../../logic/keys";
 import { expandPastes } from "../../logic/paste";
-import { cycleMode, openAgents, sendComposer } from "../../store/actions";
+import { cycleMode, openAgents, releaseHeldForms, sendComposer } from "../../store/actions";
 import { useCaps, useCurrent, useCurrentAgents } from "../../store/selectors";
 import { set, useStore } from "../../store/store";
 import { IconAttach, IconSend } from "../Icon";
@@ -103,6 +103,10 @@ export function Composer() {
   const ta = useRef<HTMLTextAreaElement>(null);
   const threadId = cur?.thread.id ?? null;
   const topicId = cur?.topic.id ?? null;
+  useEffect(() => {
+    const timer = setInterval(releaseHeldForms, 500);
+    return () => clearInterval(timer);
+  }, []);
   const draft = useDraft(threadId, ta);
   const { value, setValue, stashed, setStashed, hist } = draft;
   const { ac, setAc, updateAc, pick } = useAutocomplete({ ta, threadId, topicId, shell, commands, caps, value, setValue });
