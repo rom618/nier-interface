@@ -1,6 +1,5 @@
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::message::Origin;
-use crate::services::model::event::{Append, EventView};
+use crate::services::model::event::{Append, EventView, Origin};
 
 #[derive(Debug)]
 pub enum SwapError {
