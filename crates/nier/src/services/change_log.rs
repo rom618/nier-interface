@@ -1,6 +1,7 @@
 use crate::AppState;
 use crate::db::agent as aq;
 use crate::db::now_ms;
+use crate::db::transcripts::TranscriptRow;
 use crate::error::{ServiceError, ServiceResult};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -42,3 +43,32 @@ pub fn carry_handoff(from: &Path, to: &Path, thread_id: i64) {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RowSnap {
+    pub id: i64,
+    pub state: String,
+    pub cull_reason: Option<String>,
+    pub topic_id: Option<i64>,
+    pub thread_id: Option<i64>,
+    pub imported_offset: i64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Before {
+    pub rows: Vec<RowSnap>,
+}
+
+pub fn snap(r: &TranscriptRow) -> RowSnap {
+    RowSnap { id: r.id, state: r.state.clone(), cull_reason: r.cull_reason.clone(), topic_id: r.topic_id, thread_id: r.thread_id, imported_offset: r.imported_offset }
+}
+
+pub async fn record_mirror(state: &AppState, row: &TranscriptRow, culled: bool) -> ServiceResult<()> {
+    let before = Before { rows: vec![snap(row)] };
+    let (action, summary) = if culled {
+        ("cull_session", format!("culled session {}: a mirror made by agent-resume", row.id))
+    } else {
+        ("trim_mirror", format!("session {}: the mirrored seed is dropped, only turns added after it stay", row.id))
+    };
+    crate::services::change_log::record_external(state, None, action, None, &before, &summary, vec![], "scan", None).await?;
+    Ok(())
+}

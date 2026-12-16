@@ -6,7 +6,7 @@ use crate::db::topics as topics_q;
 use crate::db::transcripts::{self as q, TranscriptRow};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::agent::{clamp_limit, resolve_topic};
-use crate::services::transcripts::{Before, snap};
+use crate::services::change_log::{Before, snap};
 use crate::services::{change_log, transcripts};
 use serde::Serialize;
 use std::collections::HashSet;
