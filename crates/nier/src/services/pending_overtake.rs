@@ -4,11 +4,10 @@ use crate::db::now_ms;
 use crate::db::pending as q;
 use crate::error::ServiceResult;
 use crate::services::conversation::{self, Append};
-use crate::services::pending::{self, Decision, PendingView};
+use crate::services::pending::{self, Decision, PendingView, OVERTAKEN_LINE};
 use crate::services::stream::StreamMsg;
 use serde_json::{Value, json};
 
-pub const OVERTAKEN_LINE: &str = "overtaken by your message";
 pub const TAKEOVER_DENY: &str = "The person wrote a message instead of answering this form. Read it next, before anything else; ask again only if it still applies.";
 pub const TAKEOVER_INTERRUPT: bool = false;
 

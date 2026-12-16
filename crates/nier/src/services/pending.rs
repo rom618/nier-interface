@@ -215,6 +215,8 @@ impl Drop for HoldGuard {
     }
 }
 
+pub const OVERTAKEN_LINE: &str = "overtaken by your message";
+
 pub const ASK_TOOL: &str = "AskUserQuestion";
 
 pub fn ask_form(payload: &Value) -> Option<Value> {
@@ -493,6 +495,12 @@ pub async fn mirror_pending(state: &AppState, thread_id: i64, pending_id: i64, k
         ..Default::default()
     };
     crate::services::items::create(state, item).await?;
+    if let Some(row) = q::get(&state.pool, pending_id).await?
+        && let Some(answer) = row.answer_json.as_deref().filter(|_| row.answered.is_some())
+    {
+        let line = if answer.contains("overtaken") { OVERTAKEN_LINE } else { "closed" };
+        close_for_pending(state, pending_id, line, By::Person).await?;
+    }
     Ok(())
 }
 
