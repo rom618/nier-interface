@@ -10,7 +10,7 @@ const FILES_OVER: &[(&str, usize)] = &[
     ("services/laposte/mod.rs", 1115),
     ("services/migrate.rs", 664),
     ("services/reader.rs", 727),
-    ("services/topic_change.rs", 838),
+    ("services/topic_change.rs", 835),
     ("services/transcripts.rs", 985),
 ];
 
