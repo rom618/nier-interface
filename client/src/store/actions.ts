@@ -74,23 +74,12 @@ import { advance, back, pickedCount, startTriage } from "../logic/triage";
 import { blockersOf, currentCaps, currentThread, currentTopicId } from "./selectors";
 import { type Jump, jumpOf } from "../logic/searchAll";
 import { type Me, meChanged } from "../logic/readonly";
+import { rt } from "./runtime";
 import { checkUpdate } from "./update";
 import { attachmentName } from "../logic/attach";
 import { type Modal, type SideTab, type SplitSheet, type ThemeChoice, type ToastAction, getState, loadLocal, saveLocal, set } from "./store";
 
 const PERM_MODES: PermMode[] = ["default", "accept edits", "plan", "auto"];
-let localId = -1;
-let pendingSeq = -1;
-const creations = new Map<number, Promise<number>>();
-let creating = 0;
-let refreshWanted = false;
-let stream: { close(): void } | null = null;
-let streamSeen = false;
-let refreshing: Promise<void> | null = null;
-let refreshBuf: StreamMessage[] | null = null;
-let usageTimer: ReturnType<typeof setInterval> | undefined;
-let meTimer: ReturnType<typeof setInterval> | undefined;
-let laposteTimer: ReturnType<typeof setInterval> | undefined;
 
 function fail(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -207,13 +196,13 @@ export async function init() {
     api.getThreadAccounts().then((rows) => set({ threadAccounts: accountsFromRows(rows), threadRoutes: routesFromRows(rows) })).catch(() => undefined);
   };
   void pollUsage();
-  clearInterval(usageTimer);
-  clearInterval(meTimer);
-  clearInterval(laposteTimer);
-  usageTimer = setInterval(pollUsage, 60000);
-  meTimer = setInterval(() => void pollMe(), 60000);
+  clearInterval(rt.usageTimer);
+  clearInterval(rt.meTimer);
+  clearInterval(rt.laposteTimer);
+  rt.usageTimer = setInterval(pollUsage, 60000);
+  rt.meTimer = setInterval(() => void pollMe(), 60000);
   void loadLaposte();
-  laposteTimer = setInterval(() => void loadLaposte(), 60000);
+  rt.laposteTimer = setInterval(() => void loadLaposte(), 60000);
   try {
     const topics = await api.listTopics();
     set({ topics });
@@ -229,12 +218,12 @@ export async function init() {
   } catch (e) {
     set({ loaded: true, loadError: fail(e) });
   }
-  stream?.close();
-  stream = openStream(handleStream, (live) => {
+  rt.stream?.close();
+  rt.stream = openStream(handleStream, (live) => {
     const was = getState().live;
     set({ live });
-    if (live && (!was || !streamSeen)) void refresh();
-    if (live) streamSeen = true;
+    if (live && (!was || !rt.streamSeen)) void refresh();
+    if (live) rt.streamSeen = true;
   });
 }
 
@@ -248,7 +237,7 @@ function pickStart(topics: Topic[], slots: (number | null)[]): number | null {
 
 async function runRefresh() {
   const buf: StreamMessage[] = [];
-  refreshBuf = buf;
+  rt.refreshBuf = buf;
   set({ fetched: {} });
   try {
     const topics = await api.listTopics();
@@ -261,31 +250,31 @@ async function runRefresh() {
   } catch {
     return;
   } finally {
-    refreshBuf = null;
+    rt.refreshBuf = null;
     for (const m of buf) handleStream(m);
   }
 }
 
 export async function refresh() {
-  if (creating > 0) {
-    refreshWanted = true;
+  if (rt.creating > 0) {
+    rt.refreshWanted = true;
     return;
   }
-  while (refreshing) await refreshing;
-  refreshing = runRefresh();
+  while (rt.refreshing) await rt.refreshing;
+  rt.refreshing = runRefresh();
   try {
-    await refreshing;
+    await rt.refreshing;
   } finally {
-    refreshing = null;
+    rt.refreshing = null;
   }
 }
 
 export function stopStream() {
-  clearInterval(usageTimer);
-  clearInterval(meTimer);
-  clearInterval(laposteTimer);
-  stream?.close();
-  stream = null;
+  clearInterval(rt.usageTimer);
+  clearInterval(rt.meTimer);
+  clearInterval(rt.laposteTimer);
+  rt.stream?.close();
+  rt.stream = null;
 }
 
 export const PAGE = 200;
@@ -350,15 +339,13 @@ export async function loadThread(id: number, force = false) {
     .catch(() => undefined);
 }
 
-const liveStamps: Record<string, number> = {};
-let liveCounter = 0;
 
 function liveStamp(kind: string, thread: number): number {
-  return liveStamps[`${kind}:${thread}`] ?? 0;
+  return rt.liveStamps[`${kind}:${thread}`] ?? 0;
 }
 
 function markLive(kind: string, thread: number) {
-  liveStamps[`${kind}:${thread}`] = ++liveCounter;
+  rt.liveStamps[`${kind}:${thread}`] = ++rt.liveCounter;
 }
 
 function loadCommands(id: number) {
@@ -410,10 +397,9 @@ export async function openHit(hit: AllHit) {
   if (getState().current === jump.thread) set({ jump });
 }
 
-let waitLast: string | null = null;
 
 async function openWait(t: WaitTarget) {
-  waitLast = t.key;
+  rt.waitLast = t.key;
   const opened = openThread(t.thread);
   if (t.item !== null) {
     const list = blockersOf(getState(), t.topic);
@@ -438,7 +424,7 @@ export function openWaitOthers() {
   const s = getState();
   const cur = currentTopicId(s);
   const all = s.topics.filter((t) => t.id !== cur).flatMap((t) => waitTargets(t, s.items, s.picks)).sort((a, b) => a.created - b.created);
-  const t = nextWait(all, waitLast, s.current);
+  const t = nextWait(all, rt.waitLast, s.current);
   if (t) void openWait(t);
 }
 
@@ -446,7 +432,7 @@ export function openTopic(topicId: number) {
   const s = getState();
   const topic = s.topics.find((t) => t.id === topicId);
   if (!topic) return;
-  const wait = nextWait(waitTargets(topic, s.items, s.picks), waitLast, s.current);
+  const wait = nextWait(waitTargets(topic, s.items, s.picks), rt.waitLast, s.current);
   if (wait) {
     void openWait(wait);
     return;
@@ -559,7 +545,7 @@ function announceNew(item: Item) {
 }
 
 export function handleStream(m: StreamMessage) {
-  refreshBuf?.push(m);
+  rt.refreshBuf?.push(m);
   switch (m.type) {
     case "event": {
       const ev = adaptEvent(m.data.event);
@@ -663,7 +649,7 @@ function localEvent<K extends ConversationEvent["kind"]>(
 ) {
   const list = getState().events[thread] ?? [];
   const seq = (list.length ? list[list.length - 1].seq : 0) + 1;
-  applyEvent({ id: localId--, thread_id: thread, seq, ts: Date.now(), kind, role, body } as ConversationEvent);
+  applyEvent({ id: rt.localId--, thread_id: thread, seq, ts: Date.now(), kind, role, body } as ConversationEvent);
 }
 
 function patchDelivery(thread: number, eventId: number, state: Delivery, error?: string | null) {
@@ -675,20 +661,19 @@ function patchDelivery(thread: number, eventId: number, state: Delivery, error?:
   });
 }
 
-const inFlight = new Map<number, { thread: number; text: string; shell: boolean; now: boolean }>();
 
 function postLocal(thread: number, id: number) {
-  const job = inFlight.get(id);
+  const job = rt.inFlight.get(id);
   if (!job) return;
   let target = thread;
-  const ready = isPendingId(thread) ? (creations.get(thread) ?? Promise.reject(new Error("the thread was not created"))) : Promise.resolve(thread);
+  const ready = isPendingId(thread) ? (rt.creations.get(thread) ?? Promise.reject(new Error("the thread was not created"))) : Promise.resolve(thread);
   ready
     .then((real) => {
       target = real;
       return api.sendMessage(real, { text: job.shell ? `!${job.text}` : job.text, ...(job.now ? { now: true } : {}) });
     })
     .then((out) => {
-      inFlight.delete(id);
+      rt.inFlight.delete(id);
       const list = getState().events[target] ?? [];
       const mine = list.find((e) => e.id === id);
       if (out.held_id !== undefined) {
@@ -707,7 +692,7 @@ function postLocal(thread: number, id: number) {
       }
     })
     .catch((e) => {
-      inFlight.delete(id);
+      rt.inFlight.delete(id);
       patchDelivery(target, id, "failed", fail(e));
     });
 }
@@ -727,8 +712,8 @@ export function sendComposer(text: string, shell: boolean, now = false): boolean
     void runSlash(v, thread);
     return true;
   }
-  const id = localId;
-  inFlight.set(id, { thread, text: v, shell, now });
+  const id = rt.localId;
+  rt.inFlight.set(id, { thread, text: v, shell, now });
   localEvent(thread, "user_text", { text: v, shell, queued: s.workers[thread] === "working", delivery: "sending" }, "user");
   set((st) => ({ turn: { ...st.turn, [thread]: false } }));
   postLocal(thread, id);
@@ -760,7 +745,7 @@ export function retrySend(thread: number, eventId: number) {
     const list = getState().events[thread] ?? [];
     const ev = list.find((e) => e.id === eventId);
     if (!ev || ev.kind !== "user_text") return;
-    inFlight.set(eventId, { thread, text: ev.body.text, shell: !!ev.body.shell, now: false });
+    rt.inFlight.set(eventId, { thread, text: ev.body.text, shell: !!ev.body.shell, now: false });
     patchDelivery(thread, eventId, "sending");
     postLocal(thread, eventId);
     return;
@@ -1073,27 +1058,26 @@ export async function pinTopic(id: number) {
 
 export const moveTopic = (id: number) => commitSlots(moveToFree(getState().slots, id));
 
-const closedSlots: { topic: number; index: number; pinned: boolean }[] = [];
 
 export async function closeSlot(i: number) {
   const s = getState();
   const topic = s.slots[i];
   if (topic == null) return;
-  closedSlots.push({ topic, index: i, pinned: !!s.pinned[i] });
-  if (closedSlots.length > 20) closedSlots.shift();
+  rt.closedSlots.push({ topic, index: i, pinned: !!s.pinned[i] });
+  if (rt.closedSlots.length > 20) rt.closedSlots.shift();
   await unpinSlot(i);
 }
 
 export function reopenClosedSlot(): boolean {
   const s = getState();
-  while (closedSlots.length) {
-    const c = closedSlots.pop()!;
+  while (rt.closedSlots.length) {
+    const c = rt.closedSlots.pop()!;
     const t = s.topics.find((x) => x.id === c.topic);
     if (!t || t.state === "archived") continue;
     const at = reopenIndex(s.slots, c.topic, c.index);
     if (at < 0) {
       toast("No free slot to reopen it in");
-      closedSlots.push(c);
+      rt.closedSlots.push(c);
       return true;
     }
     void (async () => {
@@ -1252,7 +1236,6 @@ export function showStats(on: boolean) {
   if (on) refreshStats();
 }
 
-let beforeChat: number | null = null;
 
 export async function toggleChat() {
   const s = getState();
@@ -1260,13 +1243,13 @@ export async function toggleChat() {
   const onChat = !!cur && isChatTopic(cur.topic);
   set({ modal: null, view: "chat" });
   if (onChat) {
-    if (beforeChat !== null && findThread(getState().topics, beforeChat)) await openThread(beforeChat);
+    if (rt.beforeChat !== null && findThread(getState().topics, rt.beforeChat)) await openThread(rt.beforeChat);
     focusComposer();
     return;
   }
-  if (cur) beforeChat = cur.thread.id;
+  if (cur) rt.beforeChat = cur.thread.id;
   const chat = s.topics.find(isChatTopic);
-  const wait = chat ? nextWait(waitTargets(chat, s.items, s.picks), waitLast, s.current) : null;
+  const wait = chat ? nextWait(waitTargets(chat, s.items, s.picks), rt.waitLast, s.current) : null;
   if (wait) return openWait(wait);
   const thread = await chatThread();
   if (thread === null) return;
@@ -1293,7 +1276,7 @@ async function chatThread(): Promise<number | null> {
 
 export async function openChatWith(text: string) {
   const cur = currentThread(getState());
-  if (cur && !isChatTopic(cur.topic)) beforeChat = cur.thread.id;
+  if (cur && !isChatTopic(cur.topic)) rt.beforeChat = cur.thread.id;
   const thread = await chatThread();
   if (thread === null) return;
   const old = drafts.get(thread).trim();
@@ -1472,15 +1455,15 @@ function moveLocalState(fromThread: number, toThread: number, fromTopic: number 
 }
 
 function afterCreation() {
-  creating--;
-  if (creating === 0 && refreshWanted) {
-    refreshWanted = false;
+  rt.creating--;
+  if (rt.creating === 0 && rt.refreshWanted) {
+    rt.refreshWanted = false;
     void refresh();
   }
 }
 
 function failCreation(kind: "topic" | "thread", name: string, localTopic: number | null, localThread: number, back: number | null, e: unknown) {
-  creations.delete(localThread);
+  rt.creations.delete(localThread);
   const wasCurrent = getState().current === localThread;
   set((st) => ({
     topics: dropPending(st.topics, localTopic, localThread),
@@ -1504,13 +1487,13 @@ export function takeRetryName(kind: "topic" | "thread"): string {
 
 export function createTopicNamed(name: string, engine: string, slot: number | null = null) {
   const prev = getState().current;
-  const localTopic = pendingSeq--;
-  const localThread = pendingSeq--;
+  const localTopic = rt.pendingSeq--;
+  const localThread = rt.pendingSeq--;
   const topic = pendingTopic(localTopic, localThread, name, engine, Date.now());
   set((s) => ({ topics: [...s.topics, topic], modal: null, assignSlot: null, retryName: null }));
   void openThread(localThread);
   focusComposer();
-  creating++;
+  rt.creating++;
   const job = api
     .createTopic({ name: name.trim(), kind: "task", engine })
     .then((made) => {
@@ -1518,11 +1501,11 @@ export function createTopicNamed(name: string, engine: string, slot: number | nu
       if (real === undefined) throw new Error("the server returned no thread");
       set((st) => ({ topics: settleTopic(st.topics, localTopic, made) }));
       moveLocalState(localThread, real, localTopic, made.id);
-      creations.delete(localThread);
+      rt.creations.delete(localThread);
       if (slot !== null) void placeTopic(made.id, slot);
       return real;
     });
-  creations.set(localThread, job);
+  rt.creations.set(localThread, job);
   job.then(
     () => {
       afterCreation();
@@ -1540,12 +1523,12 @@ export function createThreadNamed(title: string, engine: string) {
   if (!cur) return;
   const prev = cur.thread.id;
   const topicId = cur.topic.id;
-  const localThread = pendingSeq--;
+  const localThread = rt.pendingSeq--;
   const thread = pendingThread(localThread, topicId, title, engine, Date.now());
   set((s) => ({ topics: withPendingThread(s.topics, topicId, thread), modal: null, retryName: null }));
   void openThread(localThread);
   focusComposer();
-  creating++;
+  rt.creating++;
   const job = api
     .createTopic({ name: title.trim(), kind: "task", parent_topic: topicId, engine })
     .then((made) => {
@@ -1553,10 +1536,10 @@ export function createThreadNamed(title: string, engine: string) {
       if (!real) throw new Error("the server returned no thread");
       set((st) => ({ topics: settleThread(st.topics, localThread, made) }));
       moveLocalState(localThread, real.id, null, made.id);
-      creations.delete(localThread);
+      rt.creations.delete(localThread);
       return real.id;
     });
-  creations.set(localThread, job);
+  rt.creations.set(localThread, job);
   job.then(
     () => {
       afterCreation();
