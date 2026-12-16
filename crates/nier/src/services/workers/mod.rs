@@ -1,3 +1,7 @@
+pub mod activity;
+pub mod live;
+pub mod subagents;
+pub mod warming;
 mod control;
 mod lifecycle;
 mod messages;
