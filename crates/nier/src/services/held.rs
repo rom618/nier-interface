@@ -80,7 +80,7 @@ pub async fn sweep(state: &AppState, now: i64) -> usize {
         }
         bugs::report(state, BugKind::HeldFlushedLate, None, &format!("held messages of thread {thread_id} waited over {} s without a turn end", state.config.held_flush_secs)).await;
         if let Some(r) = state.workers.get(thread_id) {
-            r.status.lock().unwrap().turn_open = false;
+            r.apply(crate::services::workers::WorkerEvent::TurnClosed, crate::db::now_ms());
         }
         crate::services::delivery::flush(state, thread_id).await;
         flushed += 1;

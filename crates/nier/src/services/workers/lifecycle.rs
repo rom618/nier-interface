@@ -241,7 +241,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
     };
     let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
     let running = Running::new(worker_id, thread.id, &thread.engine, handle.clone(), now, false);
-    running.status.lock().unwrap().awaiting_bootstrap = spec_had_bootstrap;
+    running.apply(WorkerEvent::AwaitBootstrap(spec_had_bootstrap), now);
     state.workers.insert(running.clone());
     q::set_state(&state.pool, worker_id, "warm").await?;
     save_session(state, &running).await;
@@ -264,9 +264,7 @@ pub(super) async fn save_session(state: &AppState, running: &Running) {
     if let Some(session) = state.engine.session_id(&running.handle).await {
         if q::set_session(&state.pool, running.worker_id, &session).await.is_ok() {
             crate::services::transcripts::record_nier_session(state, running.worker_id, &session).await;
-            let mut s = running.status.lock().unwrap();
-            s.session_saved = true;
-            s.session_id = Some(session);
+            running.apply(WorkerEvent::SessionSaved(session), now_ms());
         }
     }
 }
@@ -354,7 +352,7 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
         let handle = state.engine.attach(&row.tmux_name, &cwd, row.session_id.as_deref()).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
         let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
         let running = Running::new(row.id, row.thread_id, &row.engine, handle, now_ms(), row.session_id.is_some());
-        running.status.lock().unwrap().session_id = row.session_id.clone();
+        running.apply(WorkerEvent::SessionRestored(row.session_id.clone()), now_ms());
         state.workers.insert(running.clone());
         if let Err(e) = q::set_state(&state.pool, row.id, "warm").await {
             tracing::warn!(worker = row.id, error = %e, "re-attached worker state not saved");

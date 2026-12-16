@@ -6,11 +6,9 @@ use crate::services::bugs::{self, BugKind};
 use crate::services::conversation::{self, Append};
 use crate::services::stream::StreamMsg;
 use crate::util::text::clip_bytes_cut;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 use super::*;
-
-pub(super) const INTERRUPT_NOTICE: &str = "[Request interrupted by user";
 
 pub(super) const MAX_TOOL_RESULT_BYTES: usize = 20_000;
 
@@ -22,147 +20,10 @@ pub(super) fn spawn_pump(state: AppState, running: Arc<Running>, mut rx: tokio::
     });
 }
 
-pub(super) struct Observed {
-    internal: bool,
-    working_changed: Option<bool>,
-    tasks_changed: bool,
-    shells_changed: bool,
-    drift: Option<(&'static str, String)>,
-}
-
-pub(super) fn observe(running: &Running, kind: &EngineEventKind, now: i64) -> Observed {
-    let mut s = running.status.lock().unwrap();
-    let internal = s.tracker.observe(kind);
-    let before = s.working;
-    let mut tasks_changed = false;
-    let mut shells_changed = false;
-    let mut drift = None;
-    s.last_activity = now;
-    s.last_growth = now;
-    match kind {
-        EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
-            s.awaiting_bootstrap = false;
-            s.working = false;
-            s.open_tools.clear();
-            s.fg_bash.clear();
-        }
-        EngineEventKind::UserText { .. } => {
-            if !before {
-                s.turn.start(now);
-                s.reply.start(now);
-            }
-            s.reply.user_text();
-            s.working = true;
-            s.turn_open = true;
-            s.stuck_reported = false;
-        }
-        EngineEventKind::AssistantText { text, stop_reason, .. } if stop_reason.as_deref() != Some("tool_use") => {
-            if !internal {
-                s.reply.said(text);
-            }
-            s.working = false;
-            s.turn_open = true;
-        }
-        EngineEventKind::ToolCall { id, name, input } => {
-            s.reply.tool(name, input);
-            s.open_tools.insert(id.clone());
-            if crate::services::tasks::is_task_tool(name) {
-                s.task_calls.insert(id.clone());
-            }
-            if name == "Bash" {
-                if input.get("run_in_background").and_then(Value::as_bool) != Some(true) {
-                    s.fg_bash.insert(id.clone(), now);
-                }
-                s.bash_cmds.insert(id.clone(), input.get("command").and_then(Value::as_str).unwrap_or("").to_string());
-            }
-            if name == "Monitor" {
-                s.bash_cmds.insert(id.clone(), format!("monitor: {}", input.get("description").and_then(Value::as_str).unwrap_or("")));
-            }
-            if name == "Monitor" || (name == "Bash" && input.get("run_in_background").and_then(Value::as_bool) == Some(true)) {
-                s.expect_bg.insert(id.clone());
-            }
-            if matches!(name.as_str(), "TaskStop" | "KillShell") {
-                s.expect_stop.insert(id.clone());
-            }
-            s.turn.tool_call(id, name, input);
-            s.working = true;
-            s.turn_open = true;
-        }
-        EngineEventKind::ToolResult { tool_use_id, content, is_error } => {
-            let (wants_bg, wants_stop) = (s.expect_bg.remove(tool_use_id), s.expect_stop.remove(tool_use_id));
-            if !is_error && wants_bg && crate::services::activity::background_id(content).is_none() {
-                drift = Some(("background-start", format!("a background command or monitor result has no background id: {}", clip_bytes_cut(content, 300))));
-            }
-            if !is_error && wants_stop && crate::services::activity::stopped_id(content).is_none() {
-                drift = Some(("background-stop", format!("a stop result names no stopped shell or task: {}", clip_bytes_cut(content, 300))));
-            }
-            if s.open_tools.remove(tool_use_id) && s.open_tools.is_empty() {
-                s.tools_idle_since = now;
-            }
-            s.fg_bash.remove(tool_use_id);
-            tasks_changed = s.task_calls.remove(tool_use_id);
-            let command = s.bash_cmds.remove(tool_use_id);
-            if content.starts_with(crate::services::activity::BG_RESULT_PREFIX) {
-                s.bg_confirmed += 1;
-            }
-            if let Some(id) = crate::services::activity::background_id(content)
-                && !s.bg_shells.iter().any(|b| b.id == id)
-            {
-                s.bg_shells.push(BgShell { id, command: command.unwrap_or_default(), started: now, ended: None });
-                if s.bg_shells.len() > MAX_BG_SHELLS {
-                    s.bg_shells.remove(0);
-                }
-                shells_changed = true;
-            }
-            if let Some(stopped) = crate::services::activity::stopped_id(content)
-                && let Some(shell) = s.bg_shells.iter_mut().find(|b| b.id == stopped && b.ended.is_none())
-            {
-                shell.ended = Some(now);
-                shells_changed = true;
-            }
-            s.turn.tool_result(tool_use_id, content);
-            s.turn_open = true;
-        }
-        EngineEventKind::HarnessText { text } => {
-            if crate::services::activity::notification_drift(text) {
-                drift = Some(("task-notification", format!("a task notification has no task id or status: {}", clip_bytes_cut(text, 300))));
-            }
-            if let Some(done) = crate::services::activity::notification_done(text)
-                && let Some(shell) = s.bg_shells.iter_mut().find(|b| b.id == done && b.ended.is_none())
-            {
-                shell.ended = Some(now);
-                shells_changed = true;
-            }
-        }
-        EngineEventKind::Skills { list } => s.skills = list.clone(),
-        EngineEventKind::Compacted => s.compacting_since = None,
-        EngineEventKind::TurnEnd => {
-            s.awaiting_bootstrap = false;
-            s.working = false;
-        }
-        EngineEventKind::Usage { model, input, cache_write, cache_read, output, .. } => {
-            s.last_model = Some(model.clone());
-            s.context_tokens = input + cache_write + cache_read;
-            s.turn.tokens += output;
-        }
-        EngineEventKind::ContextWindow { tokens } => s.ctx_window = Some(*tokens),
-        _ => {}
-    }
-    Observed { internal, working_changed: (s.working != before).then_some(s.working), tasks_changed, shells_changed, drift }
-}
-
 pub(super) async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
     let now = now_ms();
-    let observed = observe(running, &event.kind, now);
-    let estimate = match event.kind {
-        EngineEventKind::Usage { .. } => {
-            let mut s = running.status.lock().unwrap();
-            s.last_usage = s.last_usage.max(event.ts.unwrap_or(now));
-            s.meta.is_none()
-        }
-        EngineEventKind::ContextWindow { .. } => running.status.lock().unwrap().meta.is_none(),
-        _ => false,
-    };
+    let observed = running.apply(WorkerEvent::Engine { kind: &event.kind, ts: event.ts }, now);
+    let estimate = observed.estimate;
     let thread_id = running.thread_id;
     let uuid = event.uuid.clone();
     let appended = match &event.kind {
@@ -229,19 +90,14 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
     };
     if let Some(a) = appended {
         match conversation::append(state, a).await {
-            Ok(Some(view)) if view.kind == "assistant_text" && !observed.internal => running.status.lock().unwrap().reply.event_id = Some(view.id),
+            Ok(Some(view)) if view.kind == "assistant_text" && !observed.internal => {
+                running.apply(WorkerEvent::ReplyStored(view.id), now);
+            }
             Ok(_) => {}
             Err(e) => bugs::report(state, BugKind::DbWriteFailed, None, &format!("event write failed: {e}")).await,
         }
     }
-    let write_activity = {
-        let mut s = running.status.lock().unwrap();
-        let due = now - s.last_activity_write >= ACTIVITY_WRITE_MS;
-        if due {
-            s.last_activity_write = now;
-        }
-        due
-    };
+    let write_activity = running.apply(WorkerEvent::ActivityDue, now).activity_due;
     if write_activity && let Err(e) = q::touch(&state.pool, running.worker_id, now).await {
         tracing::error!(error = %e, "worker activity write failed");
     }
@@ -274,7 +130,7 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
     };
     if ended {
         if matches!(event.kind, EngineEventKind::TurnEnd) && !observed.internal {
-            let reply = std::mem::take(&mut running.status.lock().unwrap().reply);
+            let reply = running.apply(WorkerEvent::ReplyTaken, now).reply.unwrap_or_default();
             crate::services::auto_items::after_turn(state, thread_id, reply);
         }
         on_turn_end(state, running);
@@ -284,7 +140,12 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::WorkerHandle;
+    use crate::engine::{EngineEventKind, WorkerHandle};
+    use serde_json::{Value, json};
+
+    fn observe(r: &Running, kind: &EngineEventKind, now: i64) -> Effects {
+        r.apply(WorkerEvent::Engine { kind, ts: None }, now)
+    }
     use crate::services::activity::{BG_RESULT_PREFIX, BG_START_PREFIX};
 
     #[derive(Debug, PartialEq)]

@@ -57,26 +57,13 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     if background_agents_run(state, running).await {
         return Err(SwapError::Busy("background agents are still running; try again when they finish"));
     }
-    {
-        let mut s = running.status.lock().unwrap();
-        let refused = if s.stopping {
-            Some("the worker is already stopping")
-        } else if s.working || !s.open_tools.is_empty() {
-            Some("the agent is working; try again when it is idle")
-        } else if s.bg_shells.iter().any(|b| b.ended.is_none()) {
-            Some("a background command is still running; try again when it ends")
-        } else {
-            None
-        };
-        if let Some(why) = refused {
-            return Err(SwapError::Busy(why));
-        }
-        s.stopping = true;
+    if let Some(why) = running.apply(WorkerEvent::SwapBegin, now_ms()).refused {
+        return Err(SwapError::Busy(why));
     }
     let folder = match swap_folder(state, running).await {
         Ok(folder) => folder,
         Err(e) => {
-            running.status.lock().unwrap().stopping = false;
+            running.apply(WorkerEvent::SwapAborted, now_ms());
             return Err(e);
         }
     };
@@ -91,7 +78,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     };
     if let Err(why) = written {
         bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} kept its worker: no handoff file ({why})", running.thread_id)).await;
-        running.status.lock().unwrap().stopping = false;
+        running.apply(WorkerEvent::SwapAborted, now_ms());
         let _ = q::set_state(&state.pool, running.worker_id, "warm").await;
         broadcast_state(state, running.thread_id, "warm");
         return Err(SwapError::NoSummary);
@@ -100,7 +87,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
         && let Err(e) = topics_q::set_thread_engine(&state.pool, running.thread_id, engine, now_ms()).await
     {
         bugs::report(state, BugKind::DbWriteFailed, None, &format!("engine write failed during swap of thread {}: {e}", running.thread_id)).await;
-        running.status.lock().unwrap().stopping = false;
+        running.apply(WorkerEvent::SwapAborted, now_ms());
         let _ = q::set_state(&state.pool, running.worker_id, "warm").await;
         broadcast_state(state, running.thread_id, "warm");
         return Err(e.into());

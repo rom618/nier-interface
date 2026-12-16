@@ -6,7 +6,6 @@ use crate::services::bugs::{self, BugKind};
 use std::time::Duration;
 use super::*;
 
-pub(super) const COMPACT_TIMEOUT_MS: i64 = 10 * 60_000;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct SweepReport {
@@ -35,30 +34,12 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             continue;
         }
         let waiting_on_user = crate::db::pending::count_open_for_thread(&state.pool, running.thread_id).await.unwrap_or(0) > 0;
-        let stuck = {
-            let mut s = running.status.lock().unwrap();
-            if waiting_on_user {
-                s.last_growth = now;
-            }
-            let stuck = !disk_full && !waiting_on_user && s.working && !s.stuck_reported && now - s.last_growth >= state.config.stuck_secs * 1000;
-            if stuck {
-                s.stuck_reported = true;
-            }
-            stuck
-        };
-        if stuck {
+        let tick = running.apply(WorkerEvent::SweepTick { waiting_on_user, disk_full, stuck_secs: state.config.stuck_secs }, now);
+        if tick.stuck {
             bugs::report(state, BugKind::WorkerStuck, None, &format!("thread {} works without transcript growth", running.thread_id)).await;
             report.stuck += 1;
         }
-        let compact_stuck = {
-            let mut s = running.status.lock().unwrap();
-            let stuck = s.compacting_since.is_some_and(|since| now - since >= COMPACT_TIMEOUT_MS);
-            if stuck {
-                s.compacting_since = None;
-            }
-            stuck
-        };
-        if compact_stuck {
+        if tick.compact_timeout {
             bugs::report(state, BugKind::CompactNoBoundary, None, &format!("thread {} asked for /compact and no compact boundary came", running.thread_id)).await;
         }
         let cutoff = now - state.config.undelivered_secs * 1000;

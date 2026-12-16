@@ -7,19 +7,7 @@ use super::*;
 use crate::services::message::validate_message;
 
 pub(super) fn mark_working(running: &Running) -> bool {
-    let mut s = running.status.lock().unwrap();
-    let now = now_ms();
-    let was = s.working;
-    if !s.working {
-        s.turn.start(now);
-        s.reply.start(now);
-    }
-    s.working = true;
-    s.turn_open = true;
-    s.last_activity = now;
-    s.last_growth = now;
-    s.stuck_reported = false;
-    was
+    running.apply(WorkerEvent::MessageSent, now_ms()).was_working
 }
 
 pub async fn send_raw(state: &AppState, thread_id: i64, text: &str, event: Append) -> ServiceResult<EventView> {
@@ -36,7 +24,7 @@ pub(super) async fn wait_bootstrap_turn(state: &AppState, running: &Running) {
     let deadline = std::time::Instant::now() + Duration::from_millis(state.config.bootstrap_wait_ms);
     while running.status.lock().unwrap().awaiting_bootstrap {
         if std::time::Instant::now() >= deadline {
-            running.status.lock().unwrap().awaiting_bootstrap = false;
+            running.apply(WorkerEvent::AwaitBootstrap(false), now_ms());
             return;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -51,7 +39,7 @@ pub async fn deliver_text(state: &AppState, thread_id: i64, text: &str) -> Servi
     broadcast_state(state, thread_id, "working");
     if let Err(e) = state.engine.send(&running.handle, text).await {
         if !was_working {
-            running.status.lock().unwrap().working = false;
+            running.apply(WorkerEvent::SendFailed { was_working }, now_ms());
             broadcast_state(state, thread_id, "warm");
         }
         return Err(ServiceError::Internal(format!("message not sent: {e}")));

@@ -201,7 +201,7 @@ async fn note_lost_replies(state: &AppState, since: Option<i64>) {
         tracing::warn!("messages sent during the disk outage were not marked: {e}");
     }
     for running in state.workers.all() {
-        running.status.lock().unwrap().last_growth = end;
+        running.apply(crate::services::workers::WorkerEvent::Growth, end);
     }
     let threads = std::mem::take(&mut *state.disk.affected.lock().unwrap());
     let text = format!("Disk was full from {} to {} UTC: what the agent did meanwhile was not saved here; ask it to sum up.", stamp(start), stamp(end));

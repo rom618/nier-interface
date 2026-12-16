@@ -207,12 +207,7 @@ async fn warm_one(state: &AppState, running: &Arc<Running>, session: &str, now: 
     };
     q::insert(&state.pool, &NewWarmup { thread_id: running.thread_id, topic_id: thread.topic_id, session_id: session, ts: now, ok, cache_read, input, output, reason: reason.as_deref() }).await?;
     {
-        let mut s = running.status.lock().unwrap();
-        s.last_warm = now;
-        s.warm_failed = !ok;
-        if ok {
-            s.warm_ok_at = now;
-        }
+        running.apply(crate::services::workers::WorkerEvent::Warmed { ok }, now);
     }
     crate::services::workers::refresh_cache_view(state, running, guards_ok(state, now)).await;
     Ok(ok)
@@ -226,7 +221,7 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
             Ok(Some(thread)) => thread.state != "active" || crate::db::pending::count_open_for_thread(&state.pool, thread.id).await.unwrap_or(1) > 0,
             _ => true,
         };
-        running.status.lock().unwrap().warm_paused = paused;
+        running.apply(crate::services::workers::WorkerEvent::WarmPaused(paused), now);
         crate::services::workers::refresh_cache_view(state, &running, guards).await;
     }
     if !guards {

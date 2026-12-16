@@ -92,7 +92,7 @@ pub(super) async fn wait_backgrounded(state: &AppState, running: &Running, befor
 }
 
 pub(super) async fn stop_without_handoff(state: &AppState, running: &Running) {
-    running.status.lock().unwrap().stopping = true;
+    running.apply(WorkerEvent::StopBegin, now_ms());
     let _ = state.engine.stop(&running.handle).await;
     mark_dead(state, running).await;
     broadcast_state(state, running.thread_id, "cold");
@@ -136,19 +136,15 @@ pub async fn compact(state: &AppState, thread_id: i64, focus: Option<&str>) -> S
     if busy(state, &running).await || pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
         return Err(ServiceError::Conflict("the agent is working; run /compact when it is idle".into()));
     }
-    {
-        let mut s = running.status.lock().unwrap();
-        if s.compacting_since.is_some() {
-            return Err(ServiceError::Conflict("the conversation is already being compacted".into()));
-        }
-        s.compacting_since = Some(now_ms());
+    if let Some(why) = running.apply(WorkerEvent::CompactRequested, now_ms()).refused {
+        return Err(ServiceError::Conflict(why.into()));
     }
     let text = match focus.map(str::trim).filter(|f| !f.is_empty()) {
         Some(f) => format!("/compact {f}"),
         None => "/compact".to_string(),
     };
     if let Err(e) = state.engine.send(&running.handle, &text).await {
-        running.status.lock().unwrap().compacting_since = None;
+        running.apply(WorkerEvent::CompactFailed, now_ms());
         return Err(ServiceError::Internal(format!("compact not sent: {e}")));
     }
     Ok(())
@@ -230,10 +226,10 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
     let Some(running) = state.workers.get(thread_id) else { return Ok(Restart::NoWorker) };
     let waiting = pending_q::count_open_for_thread(&state.pool, thread_id).await? > 0;
     if busy(state, &running).await || waiting {
-        running.status.lock().unwrap().restart_pending = true;
+        running.apply(WorkerEvent::RestartWanted(true), now_ms());
         return Ok(Restart::AfterTurn);
     }
-    running.status.lock().unwrap().restart_pending = false;
+    running.apply(WorkerEvent::RestartWanted(false), now_ms());
     let session = running.status.lock().unwrap().session_id.clone();
     match session {
         Some(session) if running.engine == thread.engine && can(state, &running, "resume") => {
@@ -249,7 +245,7 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
         _ => match swap(state, &running).await {
             Ok(()) => {}
             Err(SwapError::Busy(_)) => {
-                running.status.lock().unwrap().restart_pending = true;
+                running.apply(WorkerEvent::RestartWanted(true), now_ms());
                 return Ok(Restart::AfterTurn);
             }
             Err(SwapError::NoSummary) => return Ok(Restart::NextStart),

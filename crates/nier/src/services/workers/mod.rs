@@ -4,6 +4,7 @@ mod messages;
 mod meta;
 mod observer;
 mod registry;
+mod state;
 mod sweeper;
 mod swap;
 
@@ -14,5 +15,6 @@ pub use messages::*;
 pub use meta::*;
 use observer::*;
 pub use registry::*;
+pub use state::*;
 pub use sweeper::*;
 pub use swap::*;

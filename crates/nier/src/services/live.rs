@@ -126,9 +126,7 @@ pub async fn meta_of(state: &AppState, running: &crate::services::workers::Runni
     };
     let mut meta = estimate_meta(&running.engine, &model, &effort, ctx, ctx_window);
     let guards = crate::services::warming::guards_ok(state, crate::db::now_ms());
-    let mut s = running.status.lock().unwrap();
-    crate::services::warming::apply_estimate_cache(&s, &mut meta, guards, ctx);
-    s.estimate_cache = (meta.cache_until, meta.warm_until);
+    running.apply(crate::services::workers::WorkerEvent::EstimateCache { meta: &mut meta, guards, context_tokens: ctx }, crate::db::now_ms());
     meta
 }
 
