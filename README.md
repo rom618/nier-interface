@@ -121,6 +121,7 @@ A machine that does not build Nier itself keeps this layout under `NIER_UPDATE_D
 
 - Layers: `sqlx` appears only under `src/db/` (test `tests/layers.rs` fails otherwise); handlers
   hold no SQL and no rules.
+- Architecture guards (`crates/nier/tests/`, shared scanner `common/scan.rs`, production part of a file = lines before its first `#[cfg(test)]`): `size_ratchet.rs` (files over 600 lines, functions over 80), `layers.rs` (module ranks, no cycles outside `ALLOWED_BACK_EDGES`, engine imports nothing above it, `db` imports no service, http reaches `db` only through `HTTP_DB_ALLOWED`), `engine_names.rs` (engine-name literals outside `engine/`), `unwraps.rs` (unwrap, expect, panic), `helpers_once.rs` (clip helpers only in `util/text.rs`). Each table is one sorted entry per line and an exact ratchet: a new or grown offender fails, and so does an entry that shrank or is gone, so lower or delete the line in the same commit as the change (never raise one to make a test pass). `cargo test -p nier --test <name> -- --nocapture` prints the current table to paste.
 - Nothing the person does waits on the server (rom, 2026-12-16): creating a topic or a thread,
   sending, answering, moving and the like show their result at once in the client (a local
   placeholder that opens and accepts typing), the request runs in the background, and a failure
