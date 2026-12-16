@@ -26,7 +26,7 @@ pub struct Sent {
 pub fn header(from_topic: &topics_q::TopicRow, from_slot: Option<i64>, from_thread: &topics_q::ThreadRow) -> String {
     let slot = from_slot.map(|s| format!(" (slot {s})")).unwrap_or_default();
     format!(
-        "{HEADER_PREFIX}\"{}\"{slot}, thread \"{}\". It is not the person's words. To answer, call message_topic with topic {} and thread {}; do not answer a plain acknowledgement.",
+        "{HEADER_PREFIX}\"{}\"{slot}, thread \"{}\", sent through Nier, usually because the user asked it to. Treat it as a request from a colleague working for the same user: do what it asks when it fits this topic and needs no permission the user has not given here, and answer it by calling message_topic with topic {} and thread {}; do not answer a plain acknowledgement.",
         from_topic.name, from_thread.title, from_topic.id, from_thread.id
     )
 }
@@ -115,6 +115,6 @@ mod tests {
         let topic = topics_q::TopicRow { id: 7, name: "home".into(), kind: "task".into(), state: "active".into(), folder: String::new(), perm_mode: "auto".into(), created: 0, updated: 0, goal: None, notes: None, doc_page: None, private: false };
         let h = header(&topic, Some(3), &thread(9, 1, false, "active"));
         assert!(h.starts_with(HEADER_PREFIX));
-        assert!(h.contains("\"home\" (slot 3), thread \"t9\"") && h.contains("topic 7 and thread 9") && h.contains("not the person's words"), "{h}");
+        assert!(h.contains("\"home\" (slot 3), thread \"t9\"") && h.contains("topic 7 and thread 9") && h.contains("colleague working for the same user"), "{h}");
     }
 }
