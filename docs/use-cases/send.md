@@ -32,3 +32,29 @@ worker start never makes the interface feel stuck.
   (tooltip: exact bytes). Under 5 GB it only warns ("Disk almost full"). When space is back the line goes
   and Retry works. Settings says "not healthy, disk full (N free)" instead of "not reachable" when
   `/api/health` answers 503.
+
+## Delivery ticks and quiet repair
+
+As rom, I want each message to show whether the agent got it, so that I never wonder if a message was lost,
+and I want Nier to fix a lost Enter by itself, so that a red message means the agent really never read it.
+
+- UC-send-10 (e2e `conversation.spec.ts`, unit `delivery.test.ts`) Each of my messages shows one state:
+  queued, sending, sent (tmux accepted it), read (the agent's transcript echoed it), answered (an agent
+  text came after it) or not delivered (red, with Resend and Edit). Ticks carry aria-labels "Sent", "Read
+  by the agent" and "Answered".
+- UC-send-11 (unit, live) A skill command such as `/dataviz hi` counts as read when Claude Code records
+  its command line: Nier rebuilds `/dataviz hi` from the command name and arguments and claims it like an
+  echo. Without it the message would turn red although the agent started the skill.
+- UC-send-12 (unit) A message delivered while a form of the thread was open counts as read, by reaction, at
+  the first agent text or tool call after it. Messages merged into one echo are all read.
+- UC-send-13 (unit, live `delivery.spec.ts`) Text typed into the agent's box whose Enter was lost is
+  repaired 30 s after delivery with one Enter, and is read within about 70 s. A message never repaired
+  while a turn is in progress, a tool call is open or the disk is full.
+- UC-send-14 (unit) When the box is empty, the repair sends the message once more through the thread's
+  delivery lane; when the box holds other text, nothing is sent and the message turns red at once (Nier
+  never submits text it did not write). An engine whose box cannot be read counts as empty.
+- UC-send-15 (unit) If no echo comes 30 s after the repair, the message turns red: "not delivered: the
+  agent never read it", with the usual Retry and Edit. Each repair is logged.
+- UC-send-16 (unit) Each red message sends exactly one MessageNotDelivered bug event (one Ciel issue
+  through a shared fingerprint, one event per message, outside the hourly limit) with thread, topic, event
+  and the repair that was tried.
