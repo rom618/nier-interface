@@ -20,11 +20,12 @@ import {
   type WorkerMeta,
   type DiskView,
 } from "../api/types";
-import { type Picks, syncPicks } from "../logic/outbox";
+import { syncPicks } from "../logic/outbox";
 import { type Slots, emptySlots, normalizePinned } from "../logic/slots";
 import { deriveStates } from "../logic/threads";
 import { type SideTab, parseSideViews } from "../logic/sideView";
 import { type Jump } from "../logic/searchAll";
+import { PicksSlice, picksInitial } from "./slices/picks";
 import { SendSlice, sendInitial } from "./slices/send";
 import { PromptSlice, promptInitial } from "./slices/prompt";
 import { TopicsSlice, topicsInitial } from "./slices/topics";
@@ -80,7 +81,7 @@ export const initialReader: ReaderState = {
 
 
 
-export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice {
+export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSlice, SendSlice, PicksSlice {
   loaded: boolean;
   live: boolean;
   loadError: string | null;
@@ -103,7 +104,6 @@ export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSli
   engines: Record<string, EngineView>;
   current: number | null;
   lastThread: Record<number, number>;
-  picks: Picks;
   sending: Record<number, true>;
   view: "chat" | "stats" | "sort" | "reader" | "settings";
   reader: ReaderState;
@@ -148,6 +148,7 @@ export interface State extends TriageSlice, LaposteSlice, TopicsSlice, PromptSli
 
 function buildInitial(): State {
   return {
+    ...picksInitial(),
     ...sendInitial(),
     ...promptInitial(),
     ...topicsInitial(),
@@ -175,7 +176,6 @@ function buildInitial(): State {
     engines: {},
     current: null,
     lastThread: loadLastThreads(),
-    picks: {},
     sending: {},
     view: "chat",
     reader: initialReader,

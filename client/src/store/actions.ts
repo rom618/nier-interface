@@ -4,3 +4,4 @@ export * from "./slices/laposte";
 export * from "./slices/topics";
 export * from "./slices/prompt";
 export * from "./slices/send";
+export * from "./slices/picks";

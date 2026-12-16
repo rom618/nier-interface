@@ -120,7 +120,7 @@ type Table = Record<string, number>;
 const BIG_FILES: Table = {
   "api/types.ts": 927,
   "components/Composer.tsx": 620,
-  "store/slices/nav.ts": 1100,
+  "store/slices/nav.ts": 1032,
 };
 const BIG_FUNCTIONS: Table = {
   "App.tsx:App": 106,

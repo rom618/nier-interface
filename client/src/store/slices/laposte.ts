@@ -5,7 +5,8 @@ import { routeAnswer } from "../../logic/route";
 import { answer as laposteAnswer } from "../../logic/laposte";
 import { currentThread } from "../selectors";
 import { getState, set } from "../store";
-import { applyItem, fail, resultToast, toast } from "./nav";
+import { applyItem, fail, toast } from "./nav";
+import { resultToast } from "./picks";
 
 export interface LaposteSlice {
   pickTarget: PickTarget | null;
