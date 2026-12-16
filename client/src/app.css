@@ -192,6 +192,12 @@ code{font-size:var(--text-s);background:var(--surface-2);padding:1px 6px;border-
 .prq.scr{display:flex;flex-direction:column;gap:var(--space-1);font-weight:400}
 .prq.scr span{color:var(--text-muted)}
 .prname{font-family:var(--font-mono);font-size:var(--text-m);font-weight:600;color:var(--text);background:none;padding:0}
+.prq.plain{font-size:var(--text-m);font-weight:500}
+.pkind{margin:0;font-size:var(--text-s);text-transform:uppercase;letter-spacing:.04em;color:var(--attn);font-weight:600}
+.planbody{max-height:40dvh;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-s);padding:var(--space-1) var(--space-4);background:var(--bg);flex-shrink:0}
+.planbody>:first-child{margin-top:var(--space-3)}
+.planbody>:last-child{margin-bottom:var(--space-3)}
+.prompt .cmd{font-size:var(--text-s);color:var(--text-muted)}
 .prage{display:none}
 @media (max-width:767px){.prnav2 .prw{display:none}.prage{display:block}}
 .practs{align-items:center}

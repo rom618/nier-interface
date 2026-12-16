@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "../api/types";
-import { answerText, choicesOf, cursorOf, expandForms, firstGap, formSends, go, initialForm, isAnswered, moveCursor, moveReview, readyAnswers, select, sendsAlone, setFree, showsFree, typeFree, typeOther, wantsFree } from "./promptForm";
+import { answerText, choicesOf, cursorOf, expandForms, firstGap, formSends, go, initialForm, isAnswered, isPlan, planOf, moveCursor, moveReview, readyAnswers, select, sendsAlone, setFree, showsFree, typeFree, typeOther, wantsFree } from "./promptForm";
 
 const ask: Item = {
   id: 7,
@@ -118,5 +118,16 @@ describe("typing into Other", () => {
     const l = list();
     expect(typeFree(initialForm(), l, l[0].id, "  ").answers[l[0].id]?.sel).toBeUndefined();
     expect(typeFree(initialForm(), l, l[0].id, "hi").answers[l[0].id]?.sel).toBe(2);
+  });
+});
+
+describe("plan approval items", () => {
+  const plan = (extra: object) => ({ id: 1, kind: "permission", text: "x", short: "x", tool: { name: "ExitPlanMode", input: { plan: "# P" } }, ...extra }) as unknown as Item;
+  it("reads the plan from the item, then from the tool input", () => {
+    expect(isPlan(plan({}))).toBe(true);
+    expect(planOf(plan({ plan: "# From server" }))).toBe("# From server");
+    expect(planOf(plan({}))).toBe("# P");
+    expect(planOf(plan({ plan: " ", tool: { name: "ExitPlanMode", input: {} } }))).toBeNull();
+    expect(planOf({ ...plan({}), tool: { name: "Bash", input: { plan: "x" } } } as unknown as Item)).toBeNull();
   });
 });

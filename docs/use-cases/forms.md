@@ -30,6 +30,10 @@ Fixtures live in `crates/nier/tests/fixtures/forms/`: one `<name>.json` per form
   listed fails the test).
 - UC-forms-6 (e2e) `e2e/form-keys.spec.ts` plays a sample of the table in the browser at the desktop
   and the iPhone viewport.
+- UC-forms-9 (e2e) A permission card shows the plain line (`ItemView.plain`) above the raw command,
+  which is smaller and muted.
+- UC-forms-10 (e2e) A plan approval shows `ItemView.plan` as a markdown page inside the card, with the
+  choices the server offers and a feedback field; "Keep planning" sends the feedback as the note.
 - UC-forms-7 (unit) `npm run forms:check` re-records and compares shapes (keys and types, not
   wording) against the committed fixtures and fails naming each changed form; the comparison itself
   is a pure function with tests.

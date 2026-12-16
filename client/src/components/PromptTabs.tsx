@@ -1,4 +1,5 @@
 import type { Item } from "../api/types";
+import { isPlan } from "../logic/promptForm";
 
 export const TABN: Record<string, string> = {
   question: "Question",
@@ -14,7 +15,7 @@ export const DROP_AT = 6;
 const WORDS = 4;
 
 export function tabLabelsOf(items: Item[]): string[] {
-  const names = items.map((t) => (t.form ? t.form.header : TABN[t.kind]));
+  const names = items.map((t) => (t.form ? t.form.header : isPlan(t) ? "Plan" : TABN[t.kind]));
   return items.map((t, i) => {
     if (!t.form || new Set(names).size === names.length) return names[i];
     const w = t.form.question.trim().split(/\s+/);

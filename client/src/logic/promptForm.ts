@@ -264,6 +264,15 @@ export function payloadFor(_item: Item, ready: ReadyAnswer): ItemAnswerIn {
 
 export const CHAT_TEXT = "The user wants to talk about these questions in the chat first.";
 
+export const isPlan = (item: Item): boolean => item.kind === "permission" && item.tool?.name === "ExitPlanMode";
+
+export function planOf(item: Item): string | null {
+  if (!isPlan(item)) return null;
+  const fromTool = item.tool?.input?.plan;
+  const text = item.plan ?? (typeof fromTool === "string" ? fromTool : null);
+  return text && text.trim() ? text : null;
+}
+
 export const takesComment = (item: Item): boolean => item.kind === "permission";
 
 export const chatOffered = (item: Item): boolean => !!item.form && !item.form.multi;

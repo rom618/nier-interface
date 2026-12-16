@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { Item } from "../api/types";
 import { diffOf } from "../logic/diff";
 import { ageStr, minutesSince } from "../logic/format";
-import { type FormState, choicesOf, chatOffered, cursorOf, formSends, initialForm, isAnswered, isPicked, loneFree, readyAnswers, takesComment, showsFree } from "../logic/promptForm";
+import { type FormState, choicesOf, chatOffered, cursorOf, formSends, initialForm, isAnswered, isPicked, loneFree, readyAnswers, takesComment, showsFree, planOf } from "../logic/promptForm";
 import { promptChat, promptClamp, promptGo, promptTab, dismissItem, runScript, sendAnswers } from "../store/actions";
 import { promptKey } from "../keyboard";
 import { scriptLabel } from "../logic/topics";
@@ -10,6 +10,7 @@ import { blockerList, blockersOf, currentTopicId } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
 import { Btn, useNow } from "./Primitives";
 import { DiffView } from "./DiffView";
+import { PlanPage } from "./PlanPage";
 import { ScriptText } from "./ScriptText";
 import { FormField } from "./PromptField";
 import { NextRow, OptionList, ReviewList, ownsField, previewOf } from "./PromptOptions";
@@ -74,6 +75,7 @@ export function Prompt() {
   const preview = previewOf(item, form);
   const tabLabels = tabLabelsOf(items);
   const tabNums = new Set(items.map((t) => (t.form ? t.form.header : TABN[t.kind]))).size < n;
+  const plan = item ? planOf(item) : null;
 
   return (
     <div
@@ -159,11 +161,19 @@ export function Prompt() {
               <code className="prname">{scriptLabel(item).name}</code>
               <span>{scriptLabel(item).what}</span>
             </div>
+          ) : plan !== null ? (
+            <p className="pkind">Plan to approve</p>
           ) : (
-            <p className="prq">{item.text}</p>
+            <p className={`prq${item.kind === "permission" && item.plain ? " plain" : ""}`}>{item.kind === "permission" && item.plain ? item.plain : item.text}</p>
           )}
           <span className="prw prage">waiting {ageStr(minutesSince(item.created, now))}</span>
-          {item.kind === "permission" && item.tool && diffOf(item.tool) ? <DiffView tool={item.tool} /> : item.kind === "permission" && item.cmd?.trim() && <pre className="cmd">{item.cmd}</pre>}
+          {plan !== null ? (
+            <PlanPage source={plan} />
+          ) : item.kind === "permission" && item.tool && diffOf(item.tool) ? (
+            <DiffView tool={item.tool} />
+          ) : (
+            item.kind === "permission" && item.cmd?.trim() && <pre className="cmd">{item.cmd}</pre>
+          )}
           {item.kind === "script" ? (
             item.run ? (
               <pre className="out">{item.run.lines.slice(-4).join("\n") || "starting..."}</pre>
@@ -223,7 +233,7 @@ export function Prompt() {
                   </span>
                 </button>
               )}
-              {takesComment(item) && <FormField item={item} className="pfin pcom" label="Comment" placeholder="Why not, or what to do instead (optional)" value={form.answers[item.id]?.free ?? ""} />}
+              {takesComment(item) && <FormField item={item} className="pfin pcom" label="Comment" placeholder={plan !== null ? "What to change in the plan" : "Why not, or what to do instead (optional)"} value={form.answers[item.id]?.free ?? ""} />}
               <KeyHints item={item} lone={lone} />
             </>
           )}

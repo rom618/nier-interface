@@ -153,6 +153,42 @@ test.describe("permission prompts", () => {
     await expect(page.getByRole("radio", { name: "Allow always: edits for this session" })).toBeVisible();
   });
 
+  test("UC-forms-9: a permission shows the plain line above the smaller raw command", async ({ page }) => {
+    await start(page);
+    await addPermission(page, { text: "Run: rm -rf client/dist", short: "run rm", plain: "Delete the build folder", cmd: "rm -rf client/dist && npm run build", tool: { name: "Bash", input: { command: "rm -rf client/dist && npm run build" } } });
+    const plain = page.locator("#prompt .prq.plain");
+    const cmd = page.locator("#prompt .cmd");
+    await expect(plain).toHaveText("Delete the build folder");
+    await expect(cmd).toHaveText("rm -rf client/dist && npm run build");
+    const pb = await plain.boundingBox();
+    const cb = await cmd.boundingBox();
+    expect(pb && cb && pb.y < cb.y).toBe(true);
+    const size = (l: typeof cmd) => l.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(await size(cmd)).toBeLessThan(await size(plain));
+  });
+
+  test("UC-forms-10: plan approval is a readable page with the three choices and a feedback field", async ({ page }) => {
+    await start(page);
+    const plan = "# Add CSV export\n\n1. Add a route.\n2. Add a button.\n\n## Not in scope\n\n- Other formats\n";
+    const choices = [
+      { id: "yes_auto", label: "Yes, and use auto mode" },
+      { id: "yes_manual", label: "Yes, manually approve edits" },
+      { id: "deny", label: "Keep planning" },
+    ];
+    await addPermission(page, { text: "Use ExitPlanMode", short: "plan", plan, cmd: null, choices, tool: { name: "ExitPlanMode", input: { plan } } });
+    const body = page.locator("#prompt [data-testid=plan]");
+    await expect(body.getByRole("heading", { name: "Add CSV export" })).toBeVisible();
+    await expect(body.locator("ol li")).toHaveCount(2);
+    await expect(page.locator("#prompt .ptab.on")).toHaveText("Plan");
+    await expect(page.locator("#prompt .cmd")).toHaveCount(0);
+    await expect(page.locator("#prompt [role=radio]")).toHaveText(["1Yes, and use auto mode", "2Yes, manually approve edits", "3Keep planning"]);
+    await page.getByRole("radio", { name: "Keep planning" }).click();
+    await page.getByLabel("Comment").fill("split step 1");
+    await page.keyboard.press("Control+Enter");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    expect((await answersOf(page))[0]).toMatchObject({ choice: "deny", note: "split step 1" });
+  });
+
   test("UC-perm-2: a comment goes with Deny, and with Allow", async ({ page }) => {
     await start(page);
     await addPermission(page, { text: "Run ls", short: "run ls", cmd: "ls -la" });
