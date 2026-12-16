@@ -300,7 +300,46 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
         }
         set_dead(state, row.id).await?;
     }
-    start_worker(state, &thread, None).await
+    let previous = previous_session(state, &thread).await?;
+    let started = start_worker(state, &thread, previous.clone()).await?;
+    if let Some(session) = previous
+        && started.status.lock().unwrap().session_id.as_deref() == Some(session.as_str())
+    {
+        mark_resume(state, thread_id, &session).await;
+    }
+    Ok(started)
+}
+
+pub const RESUME_TEXT: &str = "Resumed the full session";
+
+async fn previous_session(state: &AppState, thread: &topics_q::ThreadRow) -> ServiceResult<Option<String>> {
+    if !state.engine.has(&thread.engine, "resume") {
+        return Ok(None);
+    }
+    let Some(row) = q::last_with_session(&state.pool, thread.id).await? else { return Ok(None) };
+    let Some(session) = row.session_id.clone() else { return Ok(None) };
+    let reset_after = events_q::last_reset(&state.pool, thread.id).await?.is_some_and(|(_, ts, _)| ts >= row.started);
+    let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let read = state.engine.session_read(&row.engine, &session, std::path::Path::new(&topic.folder)).await;
+    let window = read.as_ref().map(|r| crate::engine::context_window(&row.engine, &r.context.model)).unwrap_or(0);
+    let choice = crate::services::warming::resume_choice(crate::services::warming::ResumeInput {
+        now_ms: now_ms(),
+        last_usage_ms: read.as_ref().and_then(|r| r.last_ts),
+        last_warm_ok_ms: crate::db::warmups::last_ok_ts_of_session(&state.pool, &session).await?,
+        context_tokens: read.as_ref().map(|r| r.context.tokens),
+        context_window: window,
+        has_resume_cap: true,
+        same_engine: row.engine == thread.engine,
+        reset_after,
+    });
+    Ok((choice == crate::services::warming::ResumeChoice::Resume).then_some(session))
+}
+
+async fn mark_resume(state: &AppState, thread_id: i64, session: &str) {
+    let body = json!({"kind": "resume", "text": RESUME_TEXT, "session_id": session});
+    if let Err(e) = conversation::append(state, Append { thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await {
+        bugs::report(state, BugKind::DbWriteFailed, None, &format!("resume marker write failed: {e}")).await;
+    }
 }
 
 async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRow, topic: &topics_q::TopicRow, folder: &std::path::Path) -> ServiceResult<String> {

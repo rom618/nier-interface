@@ -91,6 +91,15 @@ impl Engine for MultiEngine {
         self.route(&handle.name).context(handle, cwd).await
     }
 
+    async fn session_read(&self, engine: &str, session: &str, cwd: &Path) -> Option<SessionRead> {
+        match engine {
+            "pi" => self.pi.session_read(engine, session, cwd).await,
+            "codex" => self.codex.session_read(engine, session, cwd).await,
+            "agy" => self.agy.session_read(engine, session, cwd).await,
+            _ => self.claude.session_read(engine, session, cwd).await,
+        }
+    }
+
     async fn live_names(&self) -> Vec<String> {
         let mut names = self.claude.live_names().await;
         for n in self.pi.live_names().await.into_iter().chain(self.codex.live_names().await).chain(self.agy.live_names().await) {

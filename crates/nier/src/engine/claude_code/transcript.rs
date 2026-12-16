@@ -38,11 +38,7 @@ pub fn last_main_context(path: &Path) -> Option<ContextRead> {
     last_main_turn(path).map(|(read, _)| read)
 }
 
-pub fn last_main_usage_ts(path: &Path) -> Option<i64> {
-    last_main_turn(path).and_then(|(_, ts)| ts)
-}
-
-fn last_main_turn(path: &Path) -> Option<(ContextRead, Option<i64>)> {
+pub fn last_main_turn(path: &Path) -> Option<(ContextRead, Option<i64>)> {
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     let mut window: u64 = 1 << 20;
@@ -572,10 +568,10 @@ mod tests {
         std::fs::write(&path, body.join("\n") + "\n").unwrap();
         let expected = parse_timestamp_ms("2026-12-01T10:05:30.250Z");
         assert!(expected.is_some());
-        assert_eq!(last_main_usage_ts(&path), expected);
-        assert_eq!(last_main_usage_ts(&dir.join("missing.jsonl")), None);
+        assert_eq!(last_main_turn(&path).and_then(|(_, ts)| ts), expected);
+        assert_eq!(last_main_turn(&dir.join("missing.jsonl")).and_then(|(_, ts)| ts), None);
         std::fs::write(&path, "{\"type\":\"user\"}\n").unwrap();
-        assert_eq!(last_main_usage_ts(&path), None);
+        assert_eq!(last_main_turn(&path).and_then(|(_, ts)| ts), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

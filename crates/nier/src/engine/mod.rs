@@ -152,6 +152,12 @@ pub struct ContextRead {
     pub tokens: i64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionRead {
+    pub context: ContextRead,
+    pub last_ts: Option<i64>,
+}
+
 #[async_trait]
 pub trait Engine: Send + Sync {
     fn capabilities(&self, engine: &str) -> &'static [&'static str] {
@@ -173,6 +179,9 @@ pub trait Engine: Send + Sync {
     async fn alive(&self, handle: &WorkerHandle) -> bool;
     async fn session_id(&self, handle: &WorkerHandle) -> Option<String>;
     async fn context(&self, _handle: &WorkerHandle, _cwd: &Path) -> Option<ContextRead> {
+        None
+    }
+    async fn session_read(&self, _engine: &str, _session: &str, _cwd: &Path) -> Option<SessionRead> {
         None
     }
     async fn live_names(&self) -> Vec<String>;

@@ -84,6 +84,10 @@ pub async fn session_start(pool: &Pool, thread_id: i64) -> Result<Option<i64>, D
     .await
 }
 
+pub async fn last_with_session(pool: &Pool, thread_id: i64) -> Result<Option<WorkerRow>, DbError> {
+    sqlx::query_as(worker_select!("WHERE thread_id = ? AND session_id IS NOT NULL ORDER BY id DESC LIMIT 1")).bind(thread_id).fetch_optional(pool).await
+}
+
 pub async fn count_for_thread(pool: &Pool, thread_id: i64) -> Result<i64, DbError> {
     sqlx::query_scalar("SELECT count(*) FROM workers WHERE thread_id = ?").bind(thread_id).fetch_one(pool).await
 }

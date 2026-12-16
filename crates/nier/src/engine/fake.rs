@@ -24,6 +24,7 @@ pub struct FakeEngine {
     hold_turn_end: std::sync::atomic::AtomicBool,
     contexts: Mutex<HashMap<String, ContextRead>>,
     context_reads: AtomicU64,
+    session_reads: Mutex<HashMap<String, SessionRead>>,
 }
 
 impl FakeEngine {
@@ -37,6 +38,10 @@ impl FakeEngine {
 
     pub fn set_context(&self, name: &str, model: &str, tokens: i64) {
         self.contexts.lock().unwrap().insert(name.to_string(), ContextRead { model: model.to_string(), tokens });
+    }
+
+    pub fn set_session_read(&self, session: &str, model: &str, tokens: i64, last_ts: Option<i64>) {
+        self.session_reads.lock().unwrap().insert(session.to_string(), SessionRead { context: ContextRead { model: model.to_string(), tokens }, last_ts });
     }
 
     pub fn set_silent(&self, silent: bool) {
@@ -214,6 +219,10 @@ impl Engine for FakeEngine {
     async fn context(&self, handle: &WorkerHandle, _cwd: &Path) -> Option<ContextRead> {
         self.context_reads.fetch_add(1, Ordering::SeqCst);
         self.contexts.lock().unwrap().get(&handle.name).cloned()
+    }
+
+    async fn session_read(&self, _engine: &str, session: &str, _cwd: &Path) -> Option<SessionRead> {
+        self.session_reads.lock().unwrap().get(session).cloned()
     }
 
     async fn live_names(&self) -> Vec<String> {

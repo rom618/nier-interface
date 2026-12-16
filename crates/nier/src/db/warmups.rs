@@ -51,6 +51,10 @@ pub async fn last_ts(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError
     sqlx::query_scalar("SELECT MAX(ts) FROM warmups WHERE thread_id = ? AND ok = 1").bind(thread_id).fetch_one(pool).await
 }
 
+pub async fn last_ok_ts_of_session(pool: &Pool, session: &str) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT MAX(ts) FROM warmups WHERE session_id = ? AND ok = 1").bind(session).fetch_one(pool).await
+}
+
 #[derive(Debug, FromRow)]
 pub struct TokenSums {
     pub session_id: String,

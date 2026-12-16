@@ -1085,3 +1085,80 @@ async fn a_burst_of_engine_lines_writes_the_worker_activity_once() {
     assert!(last > 0);
     assert!(log < 3, "wal frames after 11 engine lines: {log}");
 }
+
+fn resume_markers(events: &[serde_json::Value]) -> usize {
+    events.iter().filter(|e| e["kind"] == "marker" && e["body"]["kind"] == "resume").count()
+}
+
+#[tokio::test]
+async fn a_message_within_the_cache_ttl_after_a_swap_resumes_the_real_session() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember 42").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_session_read("session-nier-1", "claude-opus-5-5", 100_000, Some(nier::db::now_ms()));
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+    say(&env, t, "what was it").await;
+    let spec = env.engine.spec("nier-2").unwrap();
+    assert_eq!(spec.resume, Some(nier::engine::Resume { session: "session-nier-1".into(), fork: false }));
+    assert_eq!(spec.bootstrap, None);
+    let events = env.events(t).await;
+    assert_eq!(resume_markers(&events), 1);
+    let marker = events.iter().find(|e| e["body"]["kind"] == "resume").unwrap();
+    assert_eq!(marker["body"]["text"], "Resumed the full session");
+}
+
+#[tokio::test]
+async fn a_message_after_the_cache_ttl_starts_cold_with_the_summary() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember 42").await;
+    env.wait_events(t, 2).await;
+    let old = nier::db::now_ms() - nier::services::warming::CACHE_TTL_MS - 60_000;
+    env.engine.set_session_read("session-nier-1", "claude-opus-5-5", 100_000, Some(old));
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+    say(&env, t, "what was it").await;
+    let spec = env.engine.spec("nier-2").unwrap();
+    assert_eq!(spec.resume, None);
+    assert!(spec.bootstrap.is_some());
+    assert_eq!(resume_markers(&env.events(t).await), 0);
+}
+
+#[tokio::test]
+async fn a_large_context_starts_cold_even_while_the_cache_is_warm() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember 42").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_session_read("session-nier-1", "claude-opus-5-5", 900_000, Some(nier::db::now_ms()));
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+    say(&env, t, "what was it").await;
+    assert!(env.engine.spec("nier-2").unwrap().bootstrap.is_some());
+}
+
+#[tokio::test]
+async fn a_dead_worker_within_the_cache_ttl_resumes_its_session() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember 42").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_session_read("session-nier-1", "claude-opus-5-5", 50_000, Some(nier::db::now_ms()));
+    env.engine.kill("nier-1").await.unwrap();
+    say(&env, t, "still there").await;
+    let spec = env.engine.spec("nier-2").unwrap();
+    assert_eq!(spec.resume, Some(nier::engine::Resume { session: "session-nier-1".into(), fork: false }));
+    assert_eq!(resume_markers(&env.events(t).await), 1);
+}
+
+#[tokio::test]
+async fn a_clear_after_the_session_forbids_the_resume() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember 42").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_session_read("session-nier-1", "claude-opus-5-5", 50_000, Some(nier::db::now_ms()));
+    env.idle(t).await;
+    env.call("POST", &format!("/api/threads/{t}/command"), Some(json!({"name": "clear"}))).await;
+    say(&env, t, "fresh").await;
+    assert_eq!(env.engine.spec("nier-2").unwrap().resume, None);
+}
