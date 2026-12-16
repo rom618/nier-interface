@@ -23,7 +23,24 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/items", get(topic_items))
         .route("/internal/status", post(status))
         .route("/internal/topics", get(topic_list))
+        .route("/internal/message", post(message_topic))
         .with_state(state)
+}
+
+#[derive(Deserialize)]
+struct MessageIn {
+    topic: Option<Value>,
+    slot: Option<i64>,
+    thread: Option<i64>,
+    text: String,
+}
+
+async fn message_topic(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<MessageIn>) -> ServiceResult<Json<Value>> {
+    let worker = worker_of(&state, &headers).await?;
+    let topic = body.topic.as_ref().map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()));
+    let target = crate::services::topic_messages::Target { topic: topic.as_deref(), slot: body.slot, thread: body.thread };
+    let sent = crate::services::topic_messages::send(&state, worker.thread_id, target, &body.text).await?;
+    Ok(Json(json!(sent)))
 }
 
 async fn worker_of(state: &AppState, headers: &HeaderMap) -> ServiceResult<WorkerRow> {

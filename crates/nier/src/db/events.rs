@@ -290,6 +290,16 @@ pub async fn count_undelivered(pool: &Pool, thread_id: i64, older_than_ts: i64) 
         .await
 }
 
+pub async fn count_user_texts_with_prefix_since(pool: &Pool, thread_id: i64, prefix: &str, since_ts: i64) -> Result<i64, DbError> {
+    sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND kind = 'user_text' AND ts >= ? AND substr(json_extract(body_json, '$.text'), 1, ?) = ?")
+        .bind(thread_id)
+        .bind(since_ts)
+        .bind(prefix.chars().count() as i64)
+        .bind(prefix)
+        .fetch_one(pool)
+        .await
+}
+
 pub async fn count_missing_echo(pool: &Pool, thread_id: i64, older_than_ts: i64) -> Result<i64, DbError> {
     sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'user_text' AND internal = 0 AND rewound_at IS NULL AND source_uuid IS NULL AND COALESCE(json_extract(body_json, '$.delivery'), 'delivered') = 'delivered' AND json_extract(body_json, '$.echo_lost') IS NULL AND ts < ?")
         .bind(thread_id)

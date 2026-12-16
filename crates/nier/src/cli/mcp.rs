@@ -30,9 +30,15 @@ pub fn tools() -> Value {
         },
         {
             "name": "topic_list",
-            "description": "List the user's active topics (id, name, slot, kind, goal) so you can find the one a request names, by name or by its slot number. Used in the Chat conversation with signal verb propose-route; from a topic, hand something to another topic as a later item there (nier skill, items.add).",
+            "description": "List the user's active topics (id, name, slot, kind, goal) so you can find the one a request names, by name or by its slot number. Used in the Chat conversation with signal verb propose-route; from a topic, talk to another topic with message_topic.",
             "inputSchema": {"type": "object", "properties": {}},
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
+        },
+        {
+            "name": "message_topic",
+            "description": "Send a message to the agent of another topic, now: \"tell the <name> topic\", \"ask the session in slot N\", \"send it to slot N\". Give topic (id or exact name, from topic_list) or slot (1 to 20), optionally thread (an id of that topic; default its most recently active open thread), and text. The message lands in that conversation at once (the person sees it there, marked as from you), its agent is started if asleep and reads it, and it can answer you the same way. Answers arrive as a new message in your conversation. Do not answer a plain acknowledgement; 10 agent messages per thread per 10 minutes at most. Use a later item there (nier skill, items.add, owner agent) only for work that should wait until that topic next runs on its own.",
+            "inputSchema": {"type": "object", "properties": {"topic": {"type": ["string", "integer"]}, "slot": {"type": "integer"}, "thread": {"type": "integer"}, "text": {"type": "string"}}, "required": ["text"]},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}
         },
         {
             "name": "search_all",
@@ -134,6 +140,17 @@ pub async fn call_tool(name: &str, args: &Value, caller: &dyn InternalCaller) ->
             Ok((status, _)) => text_result(format!("listing failed ({status})"), true),
             Err(e) => text_result(format!("nier is not reachable: {e}"), true),
         },
+        "message_topic" => {
+            let body = json!({"topic": args.get("topic"), "slot": args.get("slot"), "thread": args.get("thread"), "text": args.get("text").and_then(Value::as_str).unwrap_or("")});
+            match caller.call("POST", "/internal/message", Some(body)).await {
+                Ok((200, v)) => text_result(
+                    format!("sent to {} > {} (topic {}, thread {}, message #{}); its agent reads it now, and an answer comes back here as a message", v["topic_name"].as_str().unwrap_or(""), v["thread_title"].as_str().unwrap_or(""), v["topic_id"], v["thread_id"], v["event_id"]),
+                    false,
+                ),
+                Ok((status, v)) => text_result(format!("not sent ({status}): {}", v.get("error").and_then(Value::as_str).unwrap_or("")), true),
+                Err(e) => text_result(format!("nier is not reachable: {e}"), true),
+            }
+        }
         other => text_result(format!("unknown tool {other}"), true),
     }
 }
@@ -191,7 +208,7 @@ mod tests {
         for tool in tools().as_array().unwrap() {
             let a = &tool["annotations"];
             assert!(a.is_object(), "{}", tool["name"]);
-            if tool["name"] == "signal" {
+            if tool["name"] == "signal" || tool["name"] == "message_topic" {
                 assert!(
                     a["readOnlyHint"] == false
                         && a["destructiveHint"] == false
@@ -212,7 +229,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 7);
         let call = handle(
             &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "topic_items", "arguments": {}}}),
             &caller,

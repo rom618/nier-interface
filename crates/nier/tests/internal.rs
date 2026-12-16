@@ -303,7 +303,7 @@ async fn mcp_server_talks_to_the_socket() {
     assert_eq!(replies.len(), 7);
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "nier");
     let names: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["signal", "history_search", "history_event", "topic_items", "topic_list", "search_all"]);
+    assert_eq!(names, ["signal", "history_search", "history_event", "topic_items", "topic_list", "message_topic", "search_all"]);
     assert_eq!(replies[2]["result"]["isError"], false);
     assert_eq!(replies[3]["result"]["isError"], true);
     assert!(replies[4]["result"]["content"][0]["text"].as_str().unwrap().contains("(seq 1, "), "{:?}", replies[4]);
@@ -311,6 +311,48 @@ async fn mcp_server_talks_to_the_socket() {
     assert_eq!(replies[5]["error"]["code"], -32601);
     assert_eq!(replies[6]["result"]["isError"], false);
     assert_eq!(replies[6]["result"]["content"][0]["text"], "no open items");
+}
+
+#[tokio::test]
+async fn message_topic_reaches_the_other_topics_agent_by_name_or_slot_and_refuses_loops() {
+    let rig = rig().await;
+    let beta = rig.env.new_thread("beta").await;
+    let c = caller(&rig, "tok-alpha");
+    let (s, v) = c.call("POST", "/internal/message", Some(json!({"topic": "Beta", "text": "hello beta"}))).await.unwrap();
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["topic_name"].as_str(), v["thread_id"].as_i64()), (Some("beta"), Some(beta)));
+    let events = rig.env.wait_events(beta, 1).await;
+    let text = events.iter().find(|e| e["kind"] == "user_text").unwrap()["body"]["text"].as_str().unwrap().to_string();
+    assert!(text.starts_with(nier::services::topic_messages::HEADER_PREFIX) && text.contains("\"alpha\"") && text.ends_with("hello beta"), "{text}");
+    let mut tmux: Option<String> = None;
+    for _ in 0..200 {
+        tmux = sqlx::query_scalar("SELECT tmux_name FROM workers WHERE thread_id = ? ORDER BY id DESC LIMIT 1").bind(beta).fetch_optional(&rig.env.state.pool).await.unwrap();
+        if tmux.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(tmux.is_some(), "the asleep topic got a worker");
+
+    let beta_topic: i64 = sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(beta).fetch_one(&rig.env.state.pool).await.unwrap();
+    let slot: i64 = sqlx::query_scalar("SELECT slot FROM slots WHERE topic_id = ?").bind(beta_topic).fetch_one(&rig.env.state.pool).await.unwrap();
+    let (s, v) = c.call("POST", "/internal/message", Some(json!({"slot": slot, "text": "by slot"}))).await.unwrap();
+    assert_eq!((s, v["thread_id"].as_i64()), (200, Some(beta)), "{v}");
+
+    let (s, _) = c.call("POST", "/internal/message", Some(json!({"topic": "alpha", "text": "me"}))).await.unwrap();
+    assert_eq!(s, 400, "a message to its own conversation is refused");
+    let (s, _) = c.call("POST", "/internal/message", Some(json!({"topic": "nowhere", "text": "x"}))).await.unwrap();
+    assert_eq!(s, 400);
+    let (s, _) = c.call("POST", "/internal/message", Some(json!({"slot": 20, "text": "x"}))).await.unwrap();
+    assert_eq!(s, 400);
+    for i in 2..10 {
+        let (s, _) = c.call("POST", "/internal/message", Some(json!({"topic": beta_topic, "text": format!("n{i}")}))).await.unwrap();
+        assert_eq!(s, 200);
+    }
+    let (s, v) = c.call("POST", "/internal/message", Some(json!({"topic": beta_topic, "text": "one too many"}))).await.unwrap();
+    assert_eq!(s, 409, "{v}");
+    let (s, _) = caller(&rig, "tok-nobody").call("POST", "/internal/message", Some(json!({"topic": "beta", "text": "x"}))).await.unwrap();
+    assert_eq!(s, 401);
 }
 
 #[tokio::test]

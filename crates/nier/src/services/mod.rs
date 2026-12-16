@@ -25,6 +25,7 @@ pub mod topic_bundle;
 pub mod topic_change;
 pub mod topic_export;
 pub mod topic_import;
+pub mod topic_messages;
 pub mod transcript_change;
 pub mod topic_ops;
 pub mod topics;
