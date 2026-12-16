@@ -118,7 +118,6 @@ function functions(text: string): Fn[] {
 type Table = Record<string, number>;
 
 const BIG_FILES: Table = {
-  "api/types.ts": 927,
   "components/Composer.tsx": 620,
 };
 const BIG_FUNCTIONS: Table = {

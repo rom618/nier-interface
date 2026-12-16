@@ -202,261 +202,41 @@ export type StreamMessage =
   | { type: "topics"; data: Record<string, never> }
   | { type: "held"; data: { thread_id: number; items: Held[] } }
   | { type: "delivery"; data: { thread_id: number; event_id: number; state: Delivery; error?: string | null } };
-export interface UsageRow {
-  l: string;
-  p: number;
-  r: string;
-}
-export interface UsageAccount {
-  name: string;
-  rows: UsageRow[];
-}
-export interface PoolCap {
-  name: string;
-  used_pct: number;
-  resets_at: number | null;
-}
-export interface PoolForecast {
-  left_accounts: number;
-  dry_at: number | null;
-  shortfall_pct: number | null;
-  holds_with_banked: boolean;
-  next_week_needed: number | null;
-  next_week_have: number | null;
-}
-export interface PoolDay {
-  ts: number;
-  account_pct: number;
-  eur: number;
-}
-export type PoolStatus = "green" | "amber" | "red";
-export interface PoolFamily {
-  name: string;
-  today_pct: number;
-  today_eur: number;
-  week_pct: number;
-  week_eur: number;
-  days: PoolDay[];
-  serving: number;
-  total: number;
-  on_credits: number;
-  banked: number;
-  caps: PoolCap[];
-  forecast: PoolForecast | null;
-  status: PoolStatus;
-  why: string | null;
-}
-export interface PoolModelCost {
-  model: string;
-  account_pct: number;
-  eur: number;
-}
-export interface PoolTopicRow {
-  family: string;
-  name: string;
-  account_pct: number;
-  eur: number;
-  warm_eur: number;
-  conversations: number;
-  models: PoolModelCost[] | null;
-}
-export interface PoolDayTopic {
-  family: string;
-  ts: number;
-  name: string;
-  account_pct: number;
-  eur: number;
-}
-export interface PoolStats {
-  families: PoolFamily[];
-  week_start_ms: number;
-  pending: boolean;
-  topics: PoolTopicRow[];
-  day_topics: PoolDayTopic[];
-}
+
+export type TaskLine = G.TaskLine;
+export type UsageRow = G.UsageRow;
+export type UsageAccount = G.UsageAccount;
+export type PoolCap = G.PoolCap;
+export type PoolForecast = With<G.PoolForecast, { dry_at: number | null; shortfall_pct: number | null; next_week_needed: number | null; next_week_have: number | null }>;
+export type PoolDay = G.PoolDay;
+export type PoolStatus = G.PoolStatus;
+export type PoolFamily = With<G.PoolFamily, { forecast: PoolForecast | null; why: string | null }>;
+export type PoolModelCost = G.PoolModelCost;
+export type PoolTopicRow = G.PoolTopicRow;
+export type PoolDayTopic = G.PoolDayTopic;
+export type PoolStats = With<G.PoolStats, { families: PoolFamily[] }>;
 export type UsageView = { model: "none" } | { model: "accounts"; accounts: UsageAccount[] } | { model: "pool"; families: PoolFamily[] };
-
-export interface TaskLine {
-  id: string;
-  state: "done" | "run" | "todo";
-  text: string;
-  progress?: number | null;
-  note?: string | null;
-}
-
-export interface StatsTopicRow {
-  name: string;
-  points: number;
-  models: [number, number, number];
-  warm_points: number;
-}
-export interface StatsAccount {
-  key: string;
-  label: string;
-  days: number;
-  counter: number;
-  outside: number;
-  outside_other: number;
-  week_start_ms: number;
-  week_reset_ms: number;
-  month_used: number;
-  bonus: number;
-  unused: number;
-  price_eur: number;
-  month_label: string;
-  month_end_ms: number;
-  topics: StatsTopicRow[];
-}
+export type StatsTopicRow = With<G.StatsTopicRow, { models: [number, number, number]; cache_write_points?: number }>;
+export type StatsAccount = With<G.StatsAccount, { topics: StatsTopicRow[] }>;
 export type StatsView = { model: "none" } | { model: "accounts"; accounts: StatsAccount[] } | { model: "pool"; pool: PoolStats };
 
 export type FolderDir = "in" | "out" | "pending" | "work" | "scratch-out" | "outputs";
-
-export interface FileEntry {
-  path: string;
-  size: number;
-  mtime: Ms;
-  dir: string;
-  backed_up: boolean;
-}
-
-export interface Saved {
-  path: string;
-  size: number;
-}
-
-export interface InfoPatch {
-  goal?: string | null;
-  notes?: string | null;
-  doc_page?: string | null;
-}
-
-export interface HistoryEntry {
-  transcript_id: number;
-  engine: string;
-  session_id: string;
-  origin: string;
-  started: Ms;
-  ended?: Ms | null;
-  title?: string | null;
-  user_msgs: number;
-  events: number;
-  import_state?: "done" | "settling" | "queued" | "merged";
-  last_change?: Ms | null;
-  settles_at?: Ms | null;
-}
-
-export interface AppliedView {
-  id: number;
-  action: string;
-  actor: string;
-  applied: Ms;
-  summary: string;
-  proposal_id?: number | null;
-  target?: string | null;
-  topic?: string | null;
-  topic_id?: number | null;
-  undone?: Ms | null;
-}
-
-export interface UndoOut {
-  applied_id: number;
-  dry_run: boolean;
-  undone: boolean;
-  changes: string[];
-  hint?: string | null;
-}
-
-export interface WriteRow {
-  id: number;
-  ts: Ms;
-  key_name: string;
-  route: string;
-  status: number;
-  summary: string;
-  applied_id?: number | null;
-}
-
-export interface RunRow {
-  id: number;
-  state: string;
-  folders: number;
-  created: Ms;
-  finished?: Ms | null;
-  kind: string;
-  topic_id?: number | null;
-}
-
-export interface AcceptAllLine {
-  proposal_id: number;
-  action: string;
-  target?: string | null;
-  result: string;
-}
-
-export interface ReaderFront {
-  name?: string | null;
-  summary?: string | null;
-  status?: string | null;
-}
-
-export interface ReaderRepo {
-  name: string;
-  available: boolean;
-  kind: "briques" | "docs" | "nier";
-}
-
-export interface ReaderChild {
-  path: string;
-  title: string;
-  summary?: string | null;
-}
-
-export interface ReaderEntry {
-  path: string;
-  title: string;
-  summary?: string | null;
-  status?: string | null;
-  audience?: string | null;
-  tools?: string[];
-  children: ReaderChild[];
-}
-
-export interface ReaderSection {
-  id: string;
-  title: string;
-  entries: ReaderEntry[];
-}
-
-export interface ReaderIndex {
-  repo: string;
-  sections: ReaderSection[];
-}
-
-export interface ReaderPage {
-  repo: string;
-  path: string;
-  title: string;
-  front?: ReaderFront | null;
-  text: string;
-  size: number;
-  mtime: Ms;
-}
-
-export interface ReaderHit {
-  path: string;
-  title: string;
-  snippet?: string | null;
-  score: number;
-}
-
-export interface ReaderCommit {
-  hash: string;
-  subject: string;
-  date: Ms;
-}
-
-export interface ReaderRefresh {
-  ok: boolean;
-  outcome: string;
-}
-
+export type FileEntry = G.FileEntry;
+export type Saved = G.Saved;
+export type InfoPatch = G.InfoPatch;
+export type HistoryEntry = With<G.HistoryEntry, { import_state?: "done" | "settling" | "queued" | "merged" }>;
+export type AppliedView = G.AppliedView;
+export type UndoOut = G.UndoOut;
+export type WriteRow = G.WriteRow;
+export type RunRow = G.RunRow;
+export type AcceptAllLine = G.AcceptAllLine;
+export type ReaderFront = G.Front;
+export type ReaderRepo = With<G.RepoInfo, { kind: "briques" | "docs" | "nier" }>;
+export type ReaderChild = G.ChildPage;
+export type ReaderEntry = G.IndexEntry;
+export type ReaderSection = G.IndexSection;
+export type ReaderIndex = G.RepoIndex;
+export type ReaderPage = G.PageView;
+export interface ReaderHit { path: string; title: string; snippet?: string | null; score: number; }
+export type ReaderCommit = G.CommitView;
+export type ReaderRefresh = G.RefreshOut;
