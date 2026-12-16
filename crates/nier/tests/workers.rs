@@ -1162,3 +1162,21 @@ async fn a_clear_after_the_session_forbids_the_resume() {
     say(&env, t, "fresh").await;
     assert_eq!(env.engine.spec("nier-2").unwrap().resume, None);
 }
+
+#[tokio::test]
+async fn a_failed_warm_write_at_start_leaves_no_registered_worker_and_the_next_message_starts_one() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    sqlx::query("CREATE TRIGGER no_warm BEFORE UPDATE ON workers WHEN NEW.state = 'warm' BEGIN SELECT RAISE(ABORT, 'no room'); END").execute(&env.state.pool).await.unwrap();
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hello"}))).await;
+    assert_eq!(s, 200);
+    env.settle(t).await;
+    assert_eq!(env.state.workers.len(), 0);
+    assert!(nier::db::workers::live_for_thread(&env.state.pool, t).await.unwrap().is_none());
+    assert!(env.engine.live_names().await.is_empty());
+    sqlx::query("DROP TRIGGER no_warm").execute(&env.state.pool).await.unwrap();
+    say(&env, t, "again").await;
+    assert_eq!(env.state.workers.len(), 1);
+    let events = env.wait_events(t, 3).await;
+    assert!(kinds(&events).contains(&"assistant_text:echo: again".to_string()), "{:?}", kinds(&events));
+}

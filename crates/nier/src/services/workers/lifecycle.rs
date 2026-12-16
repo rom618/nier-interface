@@ -243,8 +243,12 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
     let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
     let running = Running::new(worker_id, thread.id, &thread.engine, handle.clone(), now, false);
     running.apply(WorkerEvent::AwaitBootstrap(spec_had_bootstrap), now);
+    if let Err(e) = projection::project(&state.pool, worker_id, DbState::Warm).await {
+        let _ = state.engine.stop(&handle).await;
+        let _ = set_dead(state, worker_id).await;
+        return Err(e.into());
+    }
     state.workers.insert(running.clone());
-    projection::project(&state.pool, worker_id, DbState::Warm).await?;
     save_session(state, &running).await;
     spawn_pump(state.clone(), running.clone(), rx);
     broadcast_state(state, thread.id, "warm");
