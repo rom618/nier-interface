@@ -18,6 +18,7 @@ pub enum Job {
     Message { event_id: i64, text: String, outbox: Option<Vec<ItemRow>> },
     Flush,
     Restart,
+    Repair { event_id: i64 },
 }
 
 #[derive(Default)]
@@ -106,12 +107,25 @@ async fn run_lane(state: AppState, thread_id: i64, mut rx: mpsc::UnboundedReceiv
                 }
             }
             Job::Flush => flush(&state, thread_id).await,
+            Job::Repair { event_id } => resend(&state, thread_id, event_id).await,
             Job::Restart => {
                 if let Err(e) = state.restart_resume(thread_id).await {
                     tracing::warn!(error = %e, thread_id, "restart after the turn failed");
                 }
             }
         }
+    }
+}
+
+async fn resend(state: &AppState, thread_id: i64, event_id: i64) {
+    let Ok(Some(row)) = events_q::live_user_text(&state.pool, thread_id, event_id).await else { return };
+    let body: Value = serde_json::from_str(&row.body_json).unwrap_or(Value::Null);
+    if body.get("delivery").and_then(Value::as_str) != Some("delivered") || row.source_uuid.is_some() {
+        return;
+    }
+    let text = body.get("sent_text").or_else(|| body.get("text")).and_then(Value::as_str).unwrap_or("").to_string();
+    if let Err(e) = state.deliver_text(thread_id, &text).await {
+        tracing::warn!(error = %e, thread_id, event_id, "resend of a message with no echo failed");
     }
 }
 
@@ -240,6 +254,9 @@ pub async fn retry(state: &AppState, thread_id: i64, event_id: i64) -> ServiceRe
     } else {
         None
     };
+    if let Err(e) = events_q::clear_repair(&state.pool, event_id).await {
+        tracing::warn!(error = %e, event_id, "repair marks not cleared before a retry");
+    }
     publish(state, thread_id, event_id, "queued", None).await;
     enqueue(state, thread_id, Job::Message { event_id, text: sent_text.unwrap_or(text), outbox });
     Ok(())

@@ -1,5 +1,4 @@
 use crate::AppState;
-use crate::db::events as events_q;
 use crate::db::workers::{self as q};
 use crate::db::now_ms;
 use crate::services::bugs::{self, BugKind};
@@ -13,6 +12,7 @@ pub struct SweepReport {
     pub orphans: usize,
     pub stuck: usize,
     pub undelivered: usize,
+    pub repaired: usize,
     pub swapped: usize,
 }
 
@@ -41,9 +41,10 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
         }
         let cutoff = now - state.config.undelivered_secs * 1000;
         let tool_holds = running.read(|s| !s.open_tools.is_empty() || s.tools_idle_since >= cutoff || (s.working && !s.stuck_reported && s.turn_open_in_transcript()));
-        if !disk_full && !tool_holds && events_q::count_missing_echo(&state.pool, running.thread_id, cutoff).await.unwrap_or(0) > 0 {
-            bugs::report(state, BugKind::MessageNotDelivered, None, &format!("a message of thread {} has no echo in the transcript", running.thread_id)).await;
-            report.undelivered += 1;
+        if !disk_full && !tool_holds {
+            let repairs = super::repair::repair_thread(state, &running, now, cutoff).await;
+            report.repaired += repairs.repaired;
+            report.undelivered += repairs.red;
         }
     }
     crate::services::held::sweep(state, now).await;

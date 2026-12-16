@@ -167,6 +167,7 @@ pub async fn mark_reacted(state: &AppState, thread_id: i64, at: i64) {
     }
 }
 
+pub const WHY_NOT_DELIVERED: &str = "not delivered: the agent never read it";
 pub const WHY_RESTARTED: &str = "Nier restarted before delivery";
 pub const WHY_HELD_RESENT: &str = "Nier restarted; the held messages will be sent again";
 

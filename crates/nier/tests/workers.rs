@@ -189,12 +189,14 @@ async fn undelivered_and_stuck_are_reported() {
     say(&env, t, "no reply to this").await;
     env.wait_echoed(t, "no reply to this").await;
     sqlx::query("UPDATE events SET source_uuid = NULL WHERE json_extract(body_json, '$.text') = 'no reply to this'").execute(&env.state.pool).await.unwrap();
+    env.engine.set_no_echo(true);
     let report = workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await;
-    assert_eq!(report.stuck, 1);
-    assert_eq!(report.undelivered, 1);
+    assert_eq!((report.stuck, report.repaired, report.undelivered), (1, 1, 0));
     assert_eq!(env.sink.count_of(BugKind::WorkerStuck), 1);
+    assert_eq!(env.sink.count_of(BugKind::MessageNotDelivered), 0);
+    let report = workers::sweep_once(&env.state, nier::db::now_ms() + 6000).await;
+    assert_eq!(report.undelivered, 1);
     assert_eq!(env.sink.count_of(BugKind::MessageNotDelivered), 1);
-    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 6000).await.stuck, 0);
 }
 
 #[tokio::test]
@@ -211,6 +213,7 @@ async fn a_message_pasted_during_a_running_tool_is_not_reported_until_the_tool_e
     say(&env, t, "pasted while a tool runs").await;
     env.wait_echoed(t, "pasted while a tool runs").await;
     sqlx::query("UPDATE events SET source_uuid = NULL WHERE json_extract(body_json, '$.text') = 'pasted while a tool runs'").execute(&env.state.pool).await.unwrap();
+    env.engine.set_no_echo(true);
     let running = env.state.workers.get(t).unwrap();
     running.status_for_tests().open_tools.insert("tool-1".into());
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await.undelivered, 0);
@@ -221,7 +224,7 @@ async fn a_message_pasted_during_a_running_tool_is_not_reported_until_the_tool_e
     }
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await.undelivered, 0);
     running.status_for_tests().working = false;
-    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 6000).await.undelivered, 1);
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 6000).await.repaired, 1);
 }
 
 #[tokio::test]
@@ -238,6 +241,7 @@ async fn a_message_pasted_while_the_model_writes_text_is_not_reported_until_the_
     say(&env, t, "pasted mid turn").await;
     env.wait_echoed(t, "pasted mid turn").await;
     sqlx::query("UPDATE events SET source_uuid = NULL WHERE json_extract(body_json, '$.text') = 'pasted mid turn'").execute(&env.state.pool).await.unwrap();
+    env.engine.set_no_echo(true);
     let running = env.state.workers.get(t).unwrap();
     {
         let mut s = running.status_for_tests();
@@ -245,9 +249,9 @@ async fn a_message_pasted_while_the_model_writes_text_is_not_reported_until_the_
         s.stuck_reported = false;
         s.tools_idle_since = 0;
     }
-    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 41_000).await.undelivered, 0);
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 41_000).await.repaired, 0);
     running.status_for_tests().stuck_reported = true;
-    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 42_000).await.undelivered, 1);
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 42_000).await.repaired, 1);
     {
         let mut s = running.status_for_tests();
         s.stuck_reported = false;
@@ -269,7 +273,7 @@ async fn an_enter_lost_after_the_agent_went_idle_is_a_candidate_without_waiting_
     env.engine.set_no_echo(true);
     say(&env, t, "typed but never entered").await;
     assert!(env.state.workers.get(t).unwrap().read(|s| s.working && !s.stuck_reported && !s.turn_open_in_transcript()));
-    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await.undelivered, 1);
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await.repaired, 1);
 }
 
 #[tokio::test]

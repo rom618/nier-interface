@@ -10,6 +10,7 @@ mod observer;
 mod ports_impl;
 mod projection;
 mod registry;
+mod repair;
 mod state;
 mod sweeper;
 mod swap;

@@ -125,7 +125,7 @@ async fn sweep_quiet_while_disk_full() {
     env.disk.set_free(0);
     check_once(&env.state).await;
     let report = nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await;
-    assert_eq!((report.undelivered, report.stuck), (0, 0));
+    assert_eq!((report.undelivered, report.repaired, report.stuck), (0, 0, 0));
     assert_eq!(env.sink.count_of(nier::services::bugs::BugKind::MessageNotDelivered), 0);
     assert_eq!(env.sink.count_of(nier::services::bugs::BugKind::WorkerStuck), 0);
     recover(&env).await;
@@ -282,11 +282,11 @@ async fn a_message_whose_echo_was_lost_to_the_outage_is_not_reported_forever() {
         .execute(&env.state.pool)
         .await
         .unwrap();
-    assert_eq!(nier::db::events::count_missing_echo(&env.state.pool, t, i64::MAX).await.unwrap(), 2);
+    assert_eq!(nier::db::events::missing_echo(&env.state.pool, t, i64::MAX).await.unwrap().len(), 2);
     env.disk.set_free(0);
     check_once(&env.state).await;
     recover(&env).await;
-    assert_eq!(nier::db::events::count_missing_echo(&env.state.pool, t, i64::MAX).await.unwrap(), 1);
+    assert_eq!(nier::db::events::missing_echo(&env.state.pool, t, i64::MAX).await.unwrap().len(), 1);
 }
 
 #[tokio::test]

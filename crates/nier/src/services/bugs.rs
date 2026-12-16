@@ -152,6 +152,26 @@ pub async fn report_with(state: &AppState, kind: BugKind, discriminator: Option<
     }
 }
 
+pub async fn report_each(state: &AppState, kind: BugKind, message: &str, context: BugContext) {
+    if state.config.mirror {
+        tracing::warn!(kind = kind.name(), message = %message, "bug (mirror, not recorded)");
+        return;
+    }
+    let fingerprint = kind.fingerprint(None);
+    let now = now_ms();
+    let count = match q::record(&state.pool, &fingerprint, kind.name(), now).await {
+        Ok(r) => r.count,
+        Err(e) => {
+            tracing::error!(error = %e, kind = kind.name(), "bug could not be recorded");
+            return;
+        }
+    };
+    state.sink.report(&BugReport { kind, fingerprint: fingerprint.clone(), message: format!("{message}{}", context.suffix()), count, context });
+    if let Err(e) = q::mark_reported(&state.pool, &fingerprint, now).await {
+        tracing::error!(error = %e, "bug report time could not be stored");
+    }
+}
+
 pub fn should_send(now_ms: i64, last_reported_ms: i64, repeat_secs: i64) -> bool {
     last_reported_ms == 0 || now_ms - last_reported_ms >= repeat_secs * 1000
 }
