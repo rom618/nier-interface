@@ -10,7 +10,6 @@ import {
   type ChangeOut,
   type Held,
   type Item,
-  type LaposteStatus,
   type ReaderCommit,
   type ReaderHit,
   type ReaderIndex,
@@ -31,10 +30,12 @@ import { type Slots, emptySlots, normalizePinned } from "../logic/slots";
 import { deriveStates } from "../logic/threads";
 import { type SideTab, parseSideViews } from "../logic/sideView";
 import { type Jump } from "../logic/searchAll";
+import { LaposteSlice, laposteInitial } from "./slices/laposte";
 import { TriageSlice, triageInitial } from "./slices/triage";
 
 export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename" | "closed";
 export type ThemeChoice = "light" | "auto" | "dark";
+export type { PickTarget } from "./slices/laposte";
 export type { SideTab } from "../logic/sideView";
 
 export interface ToastAction {
@@ -76,7 +77,6 @@ export const initialReader: ReaderState = {
   refreshNote: null,
 };
 
-export type PickTarget = { thread: number } | { route: number; text?: string } | { laposte: number };
 
 export interface SplitSheet {
   topic: number;
@@ -90,7 +90,7 @@ export interface MoveSheet {
   out: ChangeOut;
 }
 
-export interface State extends TriageSlice {
+export interface State extends TriageSlice, LaposteSlice {
   loaded: boolean;
   live: boolean;
   loadError: string | null;
@@ -149,7 +149,6 @@ export interface State extends TriageSlice {
   viewScriptId: number | null;
   toast: { text: string; key: number; action?: ToastAction } | null;
   previews: Record<number, string>;
-  pickTarget: PickTarget | null;
   move: MoveSheet | null;
   split: SplitSheet | null;
   sortTab: "proposals" | "applied";
@@ -160,7 +159,6 @@ export interface State extends TriageSlice {
   mirror: boolean;
   asOf: number | null;
   hostLabel: string | null;
-  laposte: LaposteStatus | null;
   serverApi: number | null;
   disk: DiskView | null;
   updateBanner: boolean;
@@ -169,6 +167,7 @@ export interface State extends TriageSlice {
 
 function buildInitial(): State {
   return {
+    ...laposteInitial(),
     ...triageInitial(),
     loaded: false,
     live: true,
@@ -228,7 +227,6 @@ function buildInitial(): State {
     viewScriptId: null,
     toast: null,
     previews: {},
-    pickTarget: null,
     move: null,
     split: null,
     sortTab: "proposals",
@@ -239,7 +237,6 @@ function buildInitial(): State {
     mirror: false,
     asOf: null,
     hostLabel: null,
-    laposte: null,
     serverApi: null,
     disk: null,
     updateBanner: false,
