@@ -1,45 +1,13 @@
 use crate::AppState;
 use crate::db::agent::{self as aq, AppliedRow};
 use crate::db::items::{self as iq, ItemRow};
+pub use crate::db::items::ItemSnap;
 use crate::db::now_ms;
 use crate::db::topics as tq;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::items;
 use crate::services::topic_change::record_external;
 use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemSnap {
-    pub id: i64,
-    pub state: String,
-    pub choice: Option<String>,
-    pub note: Option<String>,
-    pub closed_line: Option<String>,
-    pub closed_fail: bool,
-    pub closed_by: Option<String>,
-    pub text: String,
-    pub short: String,
-    pub topic_id: Option<i64>,
-    pub owner: String,
-}
-
-impl ItemSnap {
-    pub fn of(r: &ItemRow) -> Self {
-        ItemSnap {
-            id: r.id,
-            state: r.state.clone(),
-            choice: r.choice.clone(),
-            note: r.note.clone(),
-            closed_line: r.closed_line.clone(),
-            closed_fail: r.closed_fail,
-            closed_by: r.closed_by.clone(),
-            text: r.text.clone(),
-            short: r.short.clone(),
-            topic_id: r.topic_id,
-            owner: r.owner.clone(),
-        }
-    }
-}
 
 #[derive(Serialize, Deserialize)]
 struct ItemRecord {

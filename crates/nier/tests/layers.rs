@@ -154,9 +154,7 @@ const ALLOWED_BACK_EDGES: &[(&str, usize)] = &[
     ("workers->warming", 1),
 ];
 
-const DB_IMPORTS_SERVICES: &[(&str, usize)] = &[
-    ("db/items.rs", 1),
-];
+const DB_IMPORTS_SERVICES: &[(&str, usize)] = &[];
 
 const HTTP_DB_ALLOWED: &[(&str, usize)] = &[
     ("http/agent/items.rs", 1),

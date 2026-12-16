@@ -1,5 +1,5 @@
 use super::{DbError, Pool};
-use crate::services::item_change::ItemSnap;
+use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
 #[derive(Clone, Debug, FromRow)]
@@ -40,6 +40,39 @@ pub struct ItemRow {
     pub event_id: Option<i64>,
     pub created: i64,
     pub updated: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemSnap {
+    pub id: i64,
+    pub state: String,
+    pub choice: Option<String>,
+    pub note: Option<String>,
+    pub closed_line: Option<String>,
+    pub closed_fail: bool,
+    pub closed_by: Option<String>,
+    pub text: String,
+    pub short: String,
+    pub topic_id: Option<i64>,
+    pub owner: String,
+}
+
+impl ItemSnap {
+    pub fn of(r: &ItemRow) -> Self {
+        ItemSnap {
+            id: r.id,
+            state: r.state.clone(),
+            choice: r.choice.clone(),
+            note: r.note.clone(),
+            closed_line: r.closed_line.clone(),
+            closed_fail: r.closed_fail,
+            closed_by: r.closed_by.clone(),
+            text: r.text.clone(),
+            short: r.short.clone(),
+            topic_id: r.topic_id,
+            owner: r.owner.clone(),
+        }
+    }
 }
 
 /// Who an item is for: the person (Later, needs you) or the agent sessions of its topic (their own to-do).
