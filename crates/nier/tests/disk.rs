@@ -298,7 +298,7 @@ async fn no_worker_is_reported_stuck_at_the_first_sweep_after_the_outage() {
     env.engine.set_silent(true);
     env.call("POST", &format!("/api/threads/{t}/messages"), Some(serde_json::json!({"text": "work on it"}))).await;
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    env.state.workers.get(t).unwrap().status.lock().unwrap().last_growth = nier::db::now_ms() - 600_000;
+    env.state.workers.get(t).unwrap().status_for_tests().last_growth = nier::db::now_ms() - 600_000;
     env.disk.set_free(0);
     check_once(&env.state).await;
     recover(&env).await;

@@ -189,10 +189,7 @@ impl TurnState {
 }
 
 pub async fn build(state: &AppState, running: &Running) -> ServiceResult<ActivityView> {
-    let (working, turn) = {
-        let s = running.status.lock().unwrap();
-        (s.working, s.turn.clone())
-    };
+    let (working, turn) = running.read(|s| (s.working, s.turn.clone()));
     let now = crate::db::now_ms();
     let queued = events_q::count_undelivered(&state.pool, running.thread_id, i64::MAX).await?;
     Ok(ActivityView {

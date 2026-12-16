@@ -12,10 +12,19 @@ pub struct Running {
     pub thread_id: i64,
     pub engine: String,
     pub handle: WorkerHandle,
-    pub status: Mutex<Status>,
+    status: Mutex<Status>,
 }
 
 impl Running {
+    pub fn read<R>(&self, f: impl FnOnce(&Status) -> R) -> R {
+        f(&lock(&self.status))
+    }
+
+    #[doc(hidden)]
+    pub fn status_for_tests(&self) -> std::sync::MutexGuard<'_, Status> {
+        lock(&self.status)
+    }
+
     pub fn apply(&self, ev: WorkerEvent, now: i64) -> Effects {
         transition(&mut lock(&self.status), ev, now)
     }
@@ -102,7 +111,7 @@ pub fn count(state: &AppState) -> usize {
 }
 
 pub async fn has_open_tool_call(state: &AppState, thread_id: i64) -> bool {
-    state.workers.get(thread_id).is_some_and(|r| !lock(&r.status).open_tools.is_empty())
+    state.workers.get(thread_id).is_some_and(|r| r.read(|s| !s.open_tools.is_empty()))
 }
 
 #[cfg(test)]

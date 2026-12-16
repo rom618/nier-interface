@@ -181,7 +181,7 @@ async fn idle_worker(env: &common::Env) -> Arc<workers::Running> {
     let running = env.state.workers.get(thread).unwrap();
     for _ in 0..500 {
         let ready = {
-            let s = running.status.lock().unwrap();
+            let s = running.status_for_tests();
             s.session_id.is_some() && !s.working
         };
         if ready {
@@ -190,12 +190,12 @@ async fn idle_worker(env: &common::Env) -> Arc<workers::Running> {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
-    running.status.lock().unwrap().context_tokens = 120_000;
+    running.status_for_tests().context_tokens = 120_000;
     running
 }
 
 fn set_idle(running: &workers::Running, idle_ms: i64, now: i64) {
-    let mut s = running.status.lock().unwrap();
+    let mut s = running.status_for_tests();
     s.last_activity = now - idle_ms;
     s.last_growth = now - idle_ms;
     s.last_warm = 0;

@@ -101,7 +101,7 @@ A machine that does not build Nier itself keeps this layout under `NIER_UPDATE_D
     pending, buttons, bugs, auth, retention, todo_import, migrate).
   - `crates/nier/src/services/workers/`: the worker runtime (re-exported as `services::workers`):
     `state` (pure `transition(&mut Status, WorkerEvent, now) -> Effects`, the only mutator of a worker's
-    status), `registry` (Running, Status, Registry), `lifecycle` (ensure, start, rebuild at boot), `observer`
+    status; read it with `Running::read`, change it with `Running::apply`, the lock is private), `registry` (Running, Status, Registry), `lifecycle` (ensure, start, rebuild at boot), `observer`
     (engine event pump), `messages` (send paths), `control` (interrupt, background, compact,
     restart), `swap`, `sweeper`, `meta`. `services/message.rs` holds message validation and parts.
   - `crates/nier/src/cli/`: handlers of `nier mcp`, `hook`, `open`, `topics`, `migrate`.

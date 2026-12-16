@@ -191,7 +191,7 @@ async fn busy_workers_block_a_merge() {
     let alpha_thread = topics.as_array().unwrap().iter().find(|t| t["name"] == "alpha").unwrap()["threads"][0]["id"].as_i64().unwrap();
     env.call("POST", &format!("/api/threads/{alpha_thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(alpha_thread, 2).await;
-    env.state.workers.get(alpha_thread).unwrap().status.lock().unwrap().working = true;
+    env.state.workers.get(alpha_thread).unwrap().status_for_tests().working = true;
     press(&env, thread, "alpha", "merge_into", Some("beta"), "x").await.unwrap();
     let (_, props) = env.call("GET", "/api/sort/proposals", None).await;
     let id = props[0]["id"].as_i64().unwrap();

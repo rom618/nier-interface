@@ -232,11 +232,10 @@ pub async fn tick(state: &AppState, now: i64) -> usize {
         if !crate::services::workers::can(state, &running, "warming") {
             continue;
         }
-        let (idle, since, session, blocked) = {
-            let s = running.status.lock().unwrap();
+        let (idle, since, session, blocked) = running.read(|s| {
             let since = now - s.last_activity.max(s.last_warm);
             (now - s.last_activity, since, s.session_id.clone(), s.working || s.stopping || !s.open_tools.is_empty() || s.warm_paused)
-        };
+        });
         let Some(session) = session else { continue };
         if blocked {
             continue;

@@ -49,7 +49,7 @@ pub async fn ask(state: &AppState, thread_id: i64, question: &str) -> ServiceRes
     if !state.engine.has(&thread.engine, "fork") {
         return Err(ServiceError::Conflict(format!("{} has no side questions", thread.engine)));
     }
-    let running = state.workers.get(thread_id).and_then(|r| r.status.lock().unwrap().session_id.clone());
+    let running = state.workers.get(thread_id).and_then(|r| r.read(|s| s.session_id.clone()));
     let session = match running {
         Some(s) => s,
         None => workers_q::sessions_for_thread(&state.pool, thread_id).await?.into_iter().next().ok_or_else(|| ServiceError::Conflict("no session yet".into()))?,

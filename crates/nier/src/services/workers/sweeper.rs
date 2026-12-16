@@ -20,7 +20,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
     let mut report = SweepReport::default();
     let disk_full = state.disk.is_full();
     for running in state.workers.all() {
-        if running.status.lock().unwrap().stopping {
+        if running.read(|s| s.stopping) {
             continue;
         }
         if !state.engine.alive(&running.handle).await {
@@ -43,10 +43,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             bugs::report(state, BugKind::CompactNoBoundary, None, &format!("thread {} asked for /compact and no compact boundary came", running.thread_id)).await;
         }
         let cutoff = now - state.config.undelivered_secs * 1000;
-        let tool_holds = {
-            let s = running.status.lock().unwrap();
-            !s.open_tools.is_empty() || s.tools_idle_since >= cutoff
-        };
+        let tool_holds = running.read(|s| !s.open_tools.is_empty() || s.tools_idle_since >= cutoff);
         if !disk_full && !tool_holds && events_q::count_missing_echo(&state.pool, running.thread_id, cutoff).await.unwrap_or(0) > 0 {
             bugs::report(state, BugKind::MessageNotDelivered, None, &format!("a message of thread {} has no echo in the transcript", running.thread_id)).await;
             report.undelivered += 1;
@@ -66,7 +63,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
     }
     for running in state.workers.all() {
         let context = crate::services::live::context_tokens(state, &running).await;
-        let idle = now - running.status.lock().unwrap().last_activity >= crate::services::warming::swap_after_ms(context, state.config.idle_swap_secs);
+        let idle = now - running.read(|s| s.last_activity) >= crate::services::warming::swap_after_ms(context, state.config.idle_swap_secs);
         if !idle {
             continue;
         }

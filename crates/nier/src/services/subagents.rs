@@ -59,7 +59,7 @@ pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgen
     let (cwd, background) = thread_cwd(state, thread_id).await?;
     let mut out = Vec::new();
     let sessions = if background { workers_q::sessions_for_thread(&state.pool, thread_id).await? } else { Vec::new() };
-    let live = state.workers.get(thread_id).and_then(|r| r.status.lock().unwrap().session_id.clone());
+    let live = state.workers.get(thread_id).and_then(|r| r.read(|s| s.session_id.clone()));
     for session in sessions {
         let found = match known_dir(state, &session).await {
             Some(dir) => sa::list_in(&dir),
@@ -69,7 +69,7 @@ pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<SubAgen
         out.extend(found.into_iter().map(|s| orphaned(view(thread_id, s), gone)));
     }
     if let Some(running) = state.workers.get(thread_id) {
-        let shells = running.status.lock().unwrap().bg_shells.clone();
+        let shells = running.read(|s| s.bg_shells.clone());
         out.extend(shells.into_iter().map(|b| shell_view(thread_id, b)));
     }
     out.sort_by_key(|a| a.started);

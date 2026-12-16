@@ -131,10 +131,10 @@ async fn a_compact_without_a_boundary_is_reported_by_the_sweeper() {
     command(&env, t, "compact", None).await;
     env.wait_events(t, 3).await;
     let running = env.state.workers.get(t).unwrap();
-    running.status.lock().unwrap().compacting_since = Some(nier::db::now_ms() - 11 * 60_000);
+    running.status_for_tests().compacting_since = Some(nier::db::now_ms() - 11 * 60_000);
     nier::services::workers::sweep_once(&env.state, nier::db::now_ms()).await;
     assert_eq!(env.sink.count_of(nier::services::bugs::BugKind::CompactNoBoundary), 1);
-    assert!(running.status.lock().unwrap().compacting_since.is_none());
+    assert!(running.status_for_tests().compacting_since.is_none());
 }
 
 #[tokio::test]

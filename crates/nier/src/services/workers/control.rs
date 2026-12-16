@@ -15,8 +15,7 @@ pub fn can(state: &AppState, running: &Running, capability: &str) -> bool {
 }
 
 pub fn turn_active(running: &Running) -> bool {
-    let s = running.status.lock().unwrap();
-    s.working || s.turn_open
+    running.read(|s| s.working || s.turn_open)
 }
 
 pub async fn interrupt(state: &AppState, thread_id: i64) -> ServiceResult<()> {
@@ -30,10 +29,7 @@ pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     if !can(state, &running, "background") {
         return Err(ServiceError::Conflict(format!("{} has no background commands", running.engine)));
     }
-    let (before, oldest) = {
-        let s = running.status.lock().unwrap();
-        (s.bg_confirmed, s.fg_bash.values().min().copied())
-    };
+    let (before, oldest) = running.read(|s| (s.bg_confirmed, s.fg_bash.values().min().copied()));
     let Some(oldest) = oldest else {
         return Err(ServiceError::Conflict("no command is running in the foreground".into()));
     };
@@ -56,20 +52,14 @@ pub fn background_for_message(state: &AppState, thread_id: i64) {
     if !can(state, &running, "background") {
         return;
     }
-    let (ids, oldest) = {
-        let s = running.status.lock().unwrap();
-        (s.fg_bash.keys().cloned().collect::<Vec<_>>(), s.fg_bash.values().min().copied())
-    };
+    let (ids, oldest) = running.read(|s| (s.fg_bash.keys().cloned().collect::<Vec<_>>(), s.fg_bash.values().min().copied()));
     let Some(oldest) = oldest else { return };
     let state = state.clone();
     tokio::spawn(async move {
         let wait = (oldest + CTRL_B_READY_MS - now_ms()).max(0) as u64;
         tokio::time::sleep(Duration::from_millis(wait)).await;
         for _ in 0..3 {
-            let still = state.workers.get(thread_id).is_some_and(|r| {
-                let s = r.status.lock().unwrap();
-                ids.iter().any(|id| s.fg_bash.contains_key(id))
-            });
+            let still = state.workers.get(thread_id).is_some_and(|r| r.read(|s| ids.iter().any(|id| s.fg_bash.contains_key(id))));
             if !still || background(&state, thread_id).await.is_ok() {
                 return;
             }
@@ -81,7 +71,7 @@ pub fn background_for_message(state: &AppState, thread_id: i64) {
 pub(super) async fn wait_backgrounded(state: &AppState, running: &Running, before: u64) -> bool {
     let deadline = std::time::Instant::now() + Duration::from_millis(state.config.background_wait_ms);
     loop {
-        if running.status.lock().unwrap().bg_confirmed > before {
+        if running.read(|s| s.bg_confirmed) > before {
             return true;
         }
         if std::time::Instant::now() >= deadline {
@@ -111,12 +101,11 @@ pub async fn restart_after_rewind(state: &AppState, thread_id: i64) -> ServiceRe
 }
 
 pub(super) fn is_busy(running: &Running) -> bool {
-    let s = running.status.lock().unwrap();
-    s.working || !s.open_tools.is_empty() || s.stopping || s.bg_shells.iter().any(|b| b.ended.is_none())
+    running.read(|s| s.working || !s.open_tools.is_empty() || s.stopping || s.bg_shells.iter().any(|b| b.ended.is_none()))
 }
 
 pub(super) async fn background_agents_run(state: &AppState, running: &Running) -> bool {
-    let session = running.status.lock().unwrap().session_id.clone();
+    let session = running.read(|s| s.session_id.clone());
     let Some(session) = session.filter(|_| can(state, running, "background")) else { return false };
     let Ok(Some(thread)) = topics_q::get_thread(&state.pool, running.thread_id).await else { return false };
     let Ok(Some(topic)) = topics_q::get_topic(&state.pool, thread.topic_id).await else { return false };
@@ -230,7 +219,7 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
         return Ok(Restart::AfterTurn);
     }
     running.apply(WorkerEvent::RestartWanted(false), now_ms());
-    let session = running.status.lock().unwrap().session_id.clone();
+    let session = running.read(|s| s.session_id.clone());
     match session {
         Some(session) if running.engine == thread.engine && can(state, &running, "resume") => {
             let _guard = state.workers.start_lock.lock().await;

@@ -14,7 +14,7 @@ pub async fn thread_live(state: &AppState, thread: &ThreadRow) -> ServiceResult<
     if pending_q::count_open_for_thread(&state.pool, thread.id).await? > 0 || crate::services::items::blocking_open(state, thread.id).await? {
         return Ok("blocked_on_you");
     }
-    if state.workers.get(thread.id).is_some_and(|r| r.status.lock().unwrap().working) {
+    if state.workers.get(thread.id).is_some_and(|r| r.read(|s| s.working)) {
         return Ok("working");
     }
     if events_q::last_text_kind(&state.pool, thread.id).await?.as_deref() == Some("assistant_text") {
@@ -82,7 +82,7 @@ pub async fn main_context(state: &AppState, running: &crate::services::workers::
 pub fn tokens_of(running: &crate::services::workers::Running, read: Option<&crate::engine::ContextRead>) -> i64 {
     match read {
         Some(read) => read.tokens,
-        None => running.status.lock().unwrap().context_tokens,
+        None => running.read(|s| s.context_tokens),
     }
 }
 
@@ -102,10 +102,7 @@ pub fn with_context_read(mut meta: WorkerMeta, read: Option<&crate::engine::Cont
 }
 
 pub async fn meta_of(state: &AppState, running: &crate::services::workers::Running) -> WorkerMeta {
-    let (known, last_model, ctx, ctx_window) = {
-        let s = running.status.lock().unwrap();
-        (s.meta.clone(), s.last_model.clone(), s.context_tokens, s.ctx_window)
-    };
+    let (known, last_model, ctx, ctx_window) = running.read(|s| (s.meta.clone(), s.last_model.clone(), s.context_tokens, s.ctx_window));
     if let Some(m) = known {
         return with_context_read(m, main_context(state, running).await.as_ref());
     }
@@ -133,11 +130,7 @@ pub async fn meta_of(state: &AppState, running: &crate::services::workers::Runni
 pub async fn snapshot(state: &AppState) -> ServiceResult<BTreeMap<i64, WorkerSnapshot>> {
     let mut out = BTreeMap::new();
     for running in state.workers.all() {
-        let (working, stopping) = {
-            let s = running.status.lock().unwrap();
-            (s.working, s.stopping)
-        };
-        let label = if stopping { "stopping" } else if working { "working" } else { "warm" };
+        let label = running.read(crate::services::workers::label);
         let turn = events_q::unread_reply(&state.pool, running.thread_id).await?;
         let meta = meta_of(state, &running).await;
         out.insert(running.thread_id, WorkerSnapshot { state: label.into(), turn, meta, hold: crate::services::held::engine_holds(state, &running.engine) });

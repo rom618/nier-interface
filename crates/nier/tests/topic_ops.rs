@@ -785,7 +785,7 @@ async fn a_late_swap_refusal_gives_its_reason() {
     env.wait_events(thread, 3).await;
     let e = nier::services::workers::swap_to(&env.state, &running, Some("pi")).await.unwrap_err();
     assert_eq!(e.to_string(), "the agent is working; try again when it is idle");
-    assert!(!running.status.lock().unwrap().stopping);
+    assert!(!running.status_for_tests().stopping);
 }
 
 #[tokio::test]
@@ -797,7 +797,7 @@ async fn a_database_error_during_a_swap_is_an_error_not_a_question() {
     sqlx::query("ALTER TABLE pending RENAME TO pending_gone").execute(&env.state.pool).await.unwrap();
     let e = nier::services::workers::swap_to(&env.state, &running, Some("pi")).await.unwrap_err();
     assert!(matches!(e, nier::services::workers::SwapError::Failed(nier::error::ServiceError::Db(_))), "{e}");
-    assert!(!running.status.lock().unwrap().stopping);
+    assert!(!running.status_for_tests().stopping);
     assert!(env.engine.live_names().await.contains(&"nier-1".to_string()));
 }
 
@@ -827,7 +827,7 @@ async fn a_restart_whose_summary_fails_applies_at_the_next_start() {
     env.engine.set_no_handoff(true);
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "ccflare-codex/astra", "effort": "low"}))).await;
     assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("next_start")), "{v}");
-    assert!(!env.state.workers.get(thread).unwrap().status.lock().unwrap().restart_pending);
+    assert!(!env.state.workers.get(thread).unwrap().status_for_tests().restart_pending);
     env.engine.set_no_handoff(false);
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "again"}))).await;
     env.idle(thread).await;

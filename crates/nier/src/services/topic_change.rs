@@ -113,10 +113,7 @@ struct After {
 }
 
 pub(crate) fn busy(state: &AppState, thread_id: i64) -> bool {
-    state.workers.get(thread_id).is_some_and(|r| {
-        let s = r.status.lock().unwrap();
-        s.working || !s.open_tools.is_empty() || s.stopping
-    })
+    state.workers.get(thread_id).is_some_and(|r| r.read(|s| s.working || !s.open_tools.is_empty() || s.stopping))
 }
 
 async fn ensure_idle(state: &AppState, topic_id: i64) -> ServiceResult<()> {

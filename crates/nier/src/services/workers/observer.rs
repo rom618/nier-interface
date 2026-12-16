@@ -82,7 +82,7 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
             thread_id,
             kind: "usage",
             role: "assistant",
-            body: json!({"model": model, "input": input, "cache_write": cache_write, "cache_read": cache_read, "output": output, "message_id": message_id, "session_id": running.status.lock().unwrap().session_id}),
+            body: json!({"model": model, "input": input, "cache_write": cache_write, "cache_read": cache_read, "output": output, "message_id": message_id, "session_id": running.read(|s| s.session_id.clone())}),
             internal: true,
             source_uuid: uuid,
             ts: event.ts,
@@ -178,7 +178,7 @@ mod tests {
     }
 
     fn snap(r: &Running) -> Snap {
-        let s = r.status.lock().unwrap();
+        let s = r.status_for_tests();
         Snap {
             working: s.working,
             turn_open: s.turn_open,
@@ -221,7 +221,7 @@ mod tests {
     #[test]
     fn e4_a_user_line_opens_a_turn_and_clears_the_stuck_flag() {
         let r = fresh();
-        r.status.lock().unwrap().stuck_reported = true;
+        r.status_for_tests().stuck_reported = true;
         let o = observe(&r, &user("hello"), 200);
         let s = snap(&r);
         assert!(s.working && s.turn_open && !s.stuck_reported);
@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn e5_an_interrupt_notice_ends_the_turn_and_forgets_running_tools() {
         let r = fresh();
-        r.status.lock().unwrap().awaiting_bootstrap = true;
+        r.status_for_tests().awaiting_bootstrap = true;
         observe(&r, &user("go"), 200);
         observe(&r, &call("t1", "Bash", json!({"command": "sleep 9"})), 210);
         let o = observe(&r, &user("[Request interrupted by user for tool use]"), 220);
@@ -282,7 +282,7 @@ mod tests {
         assert_eq!(s.expect_bg, vec!["bg", "mon"]);
         assert_eq!(s.expect_stop, vec!["stop"]);
         assert_eq!(s.task_calls, vec!["task"]);
-        let st = r.status.lock().unwrap();
+        let st = r.status_for_tests();
         assert_eq!(st.bash_cmds.get("mon").map(String::as_str), Some("monitor: watch"));
         assert_eq!(st.bash_cmds.get("fg").map(String::as_str), Some("ls"));
         assert_eq!(st.fg_bash.get("fg"), Some(&200));
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn e9_a_turn_end_clears_working_and_the_bootstrap_wait() {
         let r = fresh();
-        r.status.lock().unwrap().awaiting_bootstrap = true;
+        r.status_for_tests().awaiting_bootstrap = true;
         observe(&r, &user("go"), 200);
         let o = observe(&r, &EngineEventKind::TurnEnd, 210);
         let s = snap(&r);
@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn e10_compacted_clears_the_compacting_mark() {
         let r = fresh();
-        r.status.lock().unwrap().compacting_since = Some(150);
+        r.status_for_tests().compacting_since = Some(150);
         observe(&r, &EngineEventKind::Compacted, 200);
         assert_eq!(snap(&r).compacting_since, None);
     }
@@ -389,7 +389,7 @@ mod tests {
         assert_eq!(s.skills, vec![("a".to_string(), "b".to_string())]);
         assert!(!s.working);
         assert_eq!(o.working_changed, None);
-        assert_eq!(r.status.lock().unwrap().turn.tokens, 4);
+        assert_eq!(r.read(|s| s.turn.tokens), 4);
     }
 
     #[test]

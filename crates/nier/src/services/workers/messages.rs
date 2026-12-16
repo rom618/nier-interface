@@ -22,7 +22,7 @@ pub async fn send_raw(state: &AppState, thread_id: i64, text: &str, event: Appen
 
 pub(super) async fn wait_bootstrap_turn(state: &AppState, running: &Running) {
     let deadline = std::time::Instant::now() + Duration::from_millis(state.config.bootstrap_wait_ms);
-    while running.status.lock().unwrap().awaiting_bootstrap {
+    while running.read(|s| s.awaiting_bootstrap) {
         if std::time::Instant::now() >= deadline {
             running.apply(WorkerEvent::AwaitBootstrap(false), now_ms());
             return;

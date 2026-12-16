@@ -317,7 +317,7 @@ async fn busy_workers_block_a_merge_even_as_a_dry_run() {
     env.call("POST", &format!("/api/threads/{}/messages", a.thread), Some(json!({"text": "hi"}))).await;
     env.wait_events(a.thread, 2).await;
     env.idle(a.thread).await;
-    env.state.workers.get(a.thread).unwrap().status.lock().unwrap().working = true;
+    env.state.workers.get(a.thread).unwrap().status_for_tests().working = true;
     let err = topic_change::apply(&env.state, b.id, Change::MergeInto(a.id), "rom", None, true).await.unwrap_err();
     assert!(matches!(err, nier::error::ServiceError::Conflict(_)));
 }
@@ -478,12 +478,12 @@ async fn a_thread_with_a_running_session_is_not_archived_and_an_idle_worker_stop
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 2).await;
     env.idle(thread).await;
-    env.state.workers.get(thread).unwrap().status.lock().unwrap().working = true;
+    env.state.workers.get(thread).unwrap().status_for_tests().working = true;
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/archive"), Some(json!({"dry_run": false}))).await;
     assert_eq!(s, 409, "{v}");
     assert!(v.to_string().contains("running session"), "{v}");
     assert_eq!(thread_of(&topic_row(&env, area.id).await, thread)["archived"], false);
-    env.state.workers.get(thread).unwrap().status.lock().unwrap().working = false;
+    env.state.workers.get(thread).unwrap().status_for_tests().working = false;
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/archive"), Some(json!({"dry_run": false}))).await;
     assert_eq!(s, 200, "{v}");
     assert!(env.state.workers.get(thread).is_none());

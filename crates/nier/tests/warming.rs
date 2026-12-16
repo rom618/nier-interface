@@ -15,7 +15,7 @@ async fn warm_worker(env: &common::Env, ctx: i64) -> (i64, std::sync::Arc<nier::
     let mut stable = 0;
     for _ in 0..1000 {
         {
-            let s = running.status.lock().unwrap();
+            let s = running.status_for_tests();
             let now = (s.last_activity, s.context_tokens);
             if s.session_id.is_some() && !s.working && s.context_tokens > 0 && now == seen {
                 stable += 1;
@@ -31,7 +31,7 @@ async fn warm_worker(env: &common::Env, ctx: i64) -> (i64, std::sync::Arc<nier::
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(ready, "worker never settled with a session id");
-    running.status.lock().unwrap().context_tokens = ctx;
+    running.status_for_tests().context_tokens = ctx;
     (t, running)
 }
 
@@ -59,7 +59,7 @@ fn fresh_limits(env: &common::Env, now: i64) {
 }
 
 fn set_idle(running: &workers::Running, idle_ms: i64, now: i64) {
-    let mut s = running.status.lock().unwrap();
+    let mut s = running.status_for_tests();
     s.last_activity = now - idle_ms;
     s.last_growth = now - idle_ms;
     s.last_warm = 0;
@@ -95,7 +95,7 @@ async fn a_worker_found_again_after_a_restart_is_warmed_by_its_own_context() {
     let fresh = nier::AppState::new(env.state.pool.clone(), env.state.config.clone(), env.engine.clone(), env.sink.clone());
     workers::rebuild(&fresh).await.unwrap();
     let running = fresh.workers.get(t).unwrap();
-    assert_eq!(running.status.lock().unwrap().context_tokens, 0);
+    assert_eq!(running.status_for_tests().context_tokens, 0);
     let now = nier::db::now_ms();
     set_idle(&running, 56 * MIN, now);
     fresh_limits(&env, now);
@@ -111,12 +111,12 @@ async fn small_busy_blocked_late_and_guarded_workers_are_not_warmed() {
     set_idle(&running, 56 * MIN, now);
     fresh_limits(&env, now);
     assert_eq!(warming::tick(&env.state, now).await, 0);
-    running.status.lock().unwrap().context_tokens = 120_000;
-    running.status.lock().unwrap().working = true;
+    running.status_for_tests().context_tokens = 120_000;
+    running.status_for_tests().working = true;
     let reads = env.engine.context_reads();
     assert_eq!(warming::tick(&env.state, now).await, 0);
     assert_eq!(env.engine.context_reads(), reads + 2);
-    running.status.lock().unwrap().working = false;
+    running.status_for_tests().working = false;
     set_idle(&running, 3 * 60 * MIN, now);
     assert_eq!(warming::tick(&env.state, now).await, 0);
     set_idle(&running, 56 * MIN, now);
@@ -228,7 +228,7 @@ async fn an_engine_without_warming_is_never_warmed() {
     let running = env.state.workers.get(t).unwrap();
     for _ in 0..200 {
         let ready = {
-            let s = running.status.lock().unwrap();
+            let s = running.status_for_tests();
             s.session_id.is_some() && !s.working
         };
         if ready {
@@ -236,7 +236,7 @@ async fn an_engine_without_warming_is_never_warmed() {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    running.status.lock().unwrap().context_tokens = 120_000;
+    running.status_for_tests().context_tokens = 120_000;
     let now = nier::db::now_ms();
     set_idle(&running, 56 * MIN, now);
     fresh_limits(&env, now);

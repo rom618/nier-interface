@@ -15,7 +15,7 @@ async fn say(env: &common::Env, thread: i64, text: &str) {
     env.wait_events(thread, n + 2).await;
     env.settle(thread).await;
     for _ in 0..400 {
-        if env.state.workers.get(thread).is_none_or(|w| !w.status.lock().unwrap().working) {
+        if env.state.workers.get(thread).is_none_or(|w| !w.status_for_tests().working) {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;

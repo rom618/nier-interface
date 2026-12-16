@@ -62,7 +62,7 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
         _ => {}
     }
     let waited = std::time::Instant::now();
-    while state.workers.get(thread_id).is_some_and(|r| r.status.lock().unwrap().stopping) {
+    while state.workers.get(thread_id).is_some_and(|r| r.read(|s| s.stopping)) {
         if waited.elapsed() > Duration::from_secs(300) {
             return Err(ServiceError::Conflict("worker swap did not finish".into()));
         }
@@ -91,7 +91,7 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
     let previous = previous_session(state, &thread).await?;
     let started = start_worker(state, &thread, previous.clone()).await?;
     if let Some(session) = previous
-        && started.status.lock().unwrap().session_id.as_deref() == Some(session.as_str())
+        && started.read(|s| s.session_id.as_deref() == Some(session.as_str()))
     {
         mark_resume(state, thread_id, &session).await;
     }
@@ -258,7 +258,7 @@ pub(super) async fn notice_once(state: &AppState, thread_id: i64, text: &str) ->
 }
 
 pub(super) async fn save_session(state: &AppState, running: &Running) {
-    if running.status.lock().unwrap().session_saved {
+    if running.read(|s| s.session_saved) {
         return;
     }
     if let Some(session) = state.engine.session_id(&running.handle).await {
@@ -299,7 +299,7 @@ pub async fn resume_full(state: &AppState, thread_id: i64) -> ServiceResult<()> 
     }
     let _guard = state.workers.start_lock.lock().await;
     if let Some(running) = state.workers.get(thread_id) {
-        if running.status.lock().unwrap().session_id.as_deref() == Some(session.as_str()) {
+        if running.read(|s| s.session_id.as_deref() == Some(session.as_str())) {
             return Err(ServiceError::Conflict("the thread already runs that session".into()));
         }
         stop_without_handoff(state, &running).await;

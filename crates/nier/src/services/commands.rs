@@ -99,7 +99,7 @@ pub fn check_message(text: &str) -> ServiceResult<()> {
 pub async fn list(state: &AppState, thread_id: i64) -> ServiceResult<Vec<CommandView>> {
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let mut out: Vec<CommandView> = NATIVE.iter().map(|(n, d, c)| CommandView { name: (*n).into(), desc: (*d).into(), kind: "nier".into(), client: *c }).collect();
-    let skills = state.workers.get(thread_id).map(|r| r.status.lock().unwrap().skills.clone()).unwrap_or_default();
+    let skills = state.workers.get(thread_id).map(|r| r.read(|s| s.skills.clone())).unwrap_or_default();
     for (name, desc) in skills {
         if is_native(&name) || is_blocked(&name) || out.iter().any(|c| c.name == name) {
             continue;
@@ -115,7 +115,7 @@ async fn status_note(state: &AppState, thread_id: i64) -> ServiceResult<String> 
     let model = crate::services::topic_ops::effective_model(state, &thread).unwrap_or_else(|| "default".into());
     let effort = crate::services::topic_ops::effective_effort(state, &thread).unwrap_or_else(|| "default".into());
     let (context, session) = match state.workers.get(thread_id) {
-        Some(r) => (crate::services::live::context_tokens(state, &r).await, r.status.lock().unwrap().session_id.clone()),
+        Some(r) => (crate::services::live::context_tokens(state, &r).await, r.read(|s| s.session_id.clone())),
         None => (0, None),
     };
     Ok(format!(

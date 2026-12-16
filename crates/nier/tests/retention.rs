@@ -112,7 +112,7 @@ async fn archive_is_refused_while_a_worker_of_the_topic_is_busy() {
     std::fs::write(scratch.join("tmp/live.txt"), "x").unwrap();
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(thread, 2).await;
-    env.state.workers.get(thread).unwrap().status.lock().unwrap().working = true;
+    env.state.workers.get(thread).unwrap().status_for_tests().working = true;
     let (s, v) = env.call("POST", &format!("/api/topics/{id}/archive"), None).await;
     assert_eq!(s, 409, "{v}");
     assert!(v.to_string().contains("busy"), "{v}");

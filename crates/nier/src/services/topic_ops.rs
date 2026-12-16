@@ -212,7 +212,7 @@ pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> Servi
             if working {
                 return Err(ServiceError::Conflict("the agent is working; change the engine when it is idle".into()));
             }
-            session = running.status.lock().unwrap().session_id.clone();
+            session = running.read(|s| s.session_id.clone());
             workers::swap_to(state, &running, Some(engine)).await.map_err(|e| match e {
                 workers::SwapError::Failed(e) => e,
                 refused => ServiceError::Conflict(format!("{refused}; the engine is not changed")),

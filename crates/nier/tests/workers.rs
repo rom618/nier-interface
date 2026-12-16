@@ -119,7 +119,7 @@ async fn swap_without_handoff_reports_bug_and_keeps_the_worker() {
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 0);
     assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 1);
     let running = env.state.workers.get(t).expect("the worker is kept");
-    assert!(!running.status.lock().unwrap().stopping);
+    assert!(!running.status_for_tests().stopping);
     assert!(env.engine.live_names().await.contains(&"nier-1".to_string()));
     say(&env, t, "next").await;
     let events = env.wait_events(t, 4).await;
@@ -212,10 +212,10 @@ async fn a_message_pasted_during_a_running_tool_is_not_reported_until_the_tool_e
     env.wait_echoed(t, "pasted while a tool runs").await;
     sqlx::query("UPDATE events SET source_uuid = NULL WHERE json_extract(body_json, '$.text') = 'pasted while a tool runs'").execute(&env.state.pool).await.unwrap();
     let running = env.state.workers.get(t).unwrap();
-    running.status.lock().unwrap().open_tools.insert("tool-1".into());
+    running.status_for_tests().open_tools.insert("tool-1".into());
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 5000).await.undelivered, 0);
     {
-        let mut s = running.status.lock().unwrap();
+        let mut s = running.status_for_tests();
         s.open_tools.clear();
         s.tools_idle_since = nier::db::now_ms() + 5000;
     }
@@ -276,7 +276,7 @@ async fn the_gauge_reads_the_main_sessions_last_turn_and_survives_a_restart() {
     let sub = EngineEventKind::Usage { model: "claude-haiku-4-5".into(), input: 2, cache_write: 0, cache_read: 184_000, output: 5, message_id: "s".into() };
     env.engine.push("nier-1", sub);
     for _ in 0..200 {
-        if env.state.workers.get(t).unwrap().status.lock().unwrap().context_tokens == 184_002 {
+        if env.state.workers.get(t).unwrap().status_for_tests().context_tokens == 184_002 {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
@@ -747,7 +747,7 @@ async fn ctrl_b_on_an_old_command_presses_again_once_before_giving_up() {
     env.engine.push("nier-1", bash("b1", false));
     env.wait_events(t, 3).await;
     let running = env.state.workers.get(t).unwrap();
-    for v in running.status.lock().unwrap().fg_bash.values_mut() {
+    for v in running.status_for_tests().fg_bash.values_mut() {
         *v = nier::db::now_ms() - 20_000;
     }
     let (s, _) = env.call("POST", &format!("/api/threads/{t}/background"), None).await;
@@ -908,7 +908,7 @@ async fn a_running_background_shell_keeps_the_worker_from_an_idle_swap_until_it_
     assert_eq!(s, 409, "{v}");
     env.engine.push("nier-1", EngineEventKind::HarnessText { text: "<task-notification>\n<task-id>shell7</task-id>\n<status>completed</status>\n</task-notification>".into() });
     for _ in 0..200 {
-        if env.state.workers.get(t).unwrap().status.lock().unwrap().bg_shells.iter().all(|b| b.ended.is_some()) {
+        if env.state.workers.get(t).unwrap().status_for_tests().bg_shells.iter().all(|b| b.ended.is_some()) {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
