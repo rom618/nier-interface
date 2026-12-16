@@ -201,7 +201,7 @@ code{font-size:var(--text-s);background:var(--surface-2);padding:1px 6px;border-
 .prage{display:none}
 @media (max-width:767px){.prnav2 .prw{display:none}.prage{display:block}}
 .practs{align-items:center}
-.prompt .cmd{max-height:40dvh;overflow:auto;white-space:pre;overflow-wrap:normal}
+.prompt .cmd{max-height:40dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .prc{display:flex;flex-wrap:wrap;gap:var(--space-2)}
 .prf{display:flex;gap:var(--space-2)}
 .prf input{flex:1;min-width:0;min-height:var(--tap);border:0;background:var(--bg);border-radius:999px;padding:0 var(--space-4);font-size:var(--text-m)}
