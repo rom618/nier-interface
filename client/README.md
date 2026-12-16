@@ -179,7 +179,7 @@ The look follows mockup a8 (kept outside this repo): tokens in
 - Topic list: the `topics` stream message (any applied topic change or undo on the server, agent routes
   included) reloads `GET /api/topics` (`loadTopics`). Fake server: `/dev/topic {id, state?, name?}`
   changes a topic as an agent route would and emits `topics`; e2e `e2e/todo.spec.ts`.
-- Composer keys (`logic/keys.ts` pure rules, `Composer.tsx` runs them): Ctrl+C clears text (kept in the
+- Composer keys (`logic/keys.ts` pure rules, `components/composer/useComposerKeys.ts` holds the pure `composerKey(e, ctx)` table and runs it; `useDraft`, `useAutocomplete`, `useAttachments` and `PastedChips` own the rest of the box): Ctrl+C clears text (kept in the
   per-thread cleared ring of `logic/drafts.ts`, 20, joined to the Up recall list with the last sent text),
   empty and working interrupts, a selection copies; Ctrl+S stashes the text (back after the next send or
   on Ctrl+S in an empty box); Ctrl+R prompt history modal; Ctrl+F `FindBar` (matches drawn with the CSS
