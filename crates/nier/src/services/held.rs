@@ -1,5 +1,6 @@
 use crate::AppState;
 use crate::db::held as q;
+pub use crate::db::held::HeldRow;
 use crate::db::topics::ThreadRow;
 use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
