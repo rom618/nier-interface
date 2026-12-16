@@ -39,7 +39,7 @@ pub async fn accept_all(State(state): State<AppState>, body: Option<Json<AcceptA
 
 #[utoipa::path(post, path = "/api/sort/weekly", responses((status = 200, body = sort::WeeklyReport), (status = 409, description = "a worker run is still running")))]
 pub async fn weekly(State(state): State<AppState>) -> ServiceResult<Json<sort::WeeklyReport>> {
-    Ok(Json(sort::weekly(&state, crate::db::now_ms()).await?))
+    Ok(Json(sort::weekly(&state, crate::util::time::now_ms()).await?))
 }
 
 #[utoipa::path(get, path = "/api/sort/runs", responses((status = 200, body = Vec<RunRow>)))]

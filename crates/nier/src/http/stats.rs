@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::db::now_ms;
+use crate::util::time::now_ms;
 use crate::db::warmups::WarmupRow;
 use crate::error::ServiceResult;
 use crate::services::stats::ThreadAccount;
