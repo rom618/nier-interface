@@ -58,6 +58,8 @@ describe("swap marker", () => {
   it("offers resume only on the latest swap, with a session and an engine that resumes", () => {
     const blocks = groupEvents([raw(1, { kind: "swap", text: "", session_id: "a" }), raw(2, { kind: "compact", text: "Compacted" }), raw(3, { kind: "swap", text: "", session_id: null })], 0);
     expect(lastSwapKey(blocks)).toBe("e3");
+    const resumed = groupEvents([raw(1, { kind: "swap", text: "", session_id: "a" }), raw(2, { kind: "resume", text: "Resumed the full session", session_id: "a" })], 0);
+    expect(lastSwapKey(resumed)).toBeNull();
     expect(canResume(capsOf(engines, "claude-code"), "a", null, "claude-code")).toBe(true);
     expect(canResume(capsOf(engines, "claude-code"), null, null, "claude-code")).toBe(false);
     expect(canResume(capsOf(engines, "pi"), "a", null, "pi")).toBe(false);
