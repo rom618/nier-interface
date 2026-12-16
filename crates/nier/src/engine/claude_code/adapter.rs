@@ -1,3 +1,4 @@
+use crate::engine::common::rt::{Feed, Workers};
 use crate::util::sync::lock;
 use super::tmux::{self, TmuxRunner};
 use super::transcript::{Tailer, project_dir};
@@ -5,7 +6,6 @@ use crate::config::PermissionJudge;
 use crate::engine::{ContextRead, Engine, SessionRead, EngineError, EngineEvent, EngineEventKind, EngineResult, Key, WorkerHandle, WorkerSpec, handoff_prompt};
 use async_trait::async_trait;
 use serde_json::json;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -83,15 +83,14 @@ impl AdapterConfig {
 
 struct WorkerRt {
     session_id: Mutex<Option<String>>,
-    rx: Mutex<Option<mpsc::Receiver<EngineEvent>>>,
-    task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    feed: Feed,
     discard: Option<PathBuf>,
 }
 
 pub struct ClaudeCodeEngine {
     tmux: Arc<dyn TmuxRunner>,
     cfg: AdapterConfig,
-    workers: Mutex<HashMap<String, Arc<WorkerRt>>>,
+    workers: Workers<WorkerRt>,
 }
 
 pub fn secret_deny_rules(secrets: &[PathBuf], home: Option<&Path>) -> Vec<String> {
@@ -255,13 +254,13 @@ pub fn input_box_shown(pane: &str) -> bool {
 
 impl ClaudeCodeEngine {
     pub fn new(tmux: Arc<dyn TmuxRunner>, cfg: AdapterConfig) -> Self {
-        Self { tmux, cfg, workers: Mutex::new(HashMap::new()) }
+        Self { tmux, cfg, workers: Workers::default() }
     }
 
     async fn stop_now(&self, handle: &WorkerHandle) -> EngineResult<()> {
         self.kill(&handle.name).await?;
-        let Some(rt) = lock(&self.workers).remove(&handle.name) else { return Ok(()) };
-        if let Some(task) = lock(&rt.task).take() {
+        let Some(rt) = self.workers.remove(&handle.name) else { return Ok(()) };
+        if let Some(task) = rt.feed.take_task() {
             task.abort();
         }
         if let Some(path) = &rt.discard {
@@ -326,14 +325,14 @@ impl ClaudeCodeEngine {
             }
         }
         let discard = spec.ephemeral.then(|| path.clone());
-        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session)), rx: Mutex::new(None), task: Mutex::new(None), discard });
-        lock(&self.workers).insert(spec.name.clone(), rt.clone());
+        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session)), feed: Feed::default(), discard });
+        self.workers.insert(&spec.name, rt.clone());
         self.spawn_tail(&rt, path, offset);
         Ok(handle)
     }
 
     fn rt(&self, handle: &WorkerHandle) -> EngineResult<Arc<WorkerRt>> {
-        lock(&self.workers).get(&handle.name).cloned().ok_or_else(|| EngineError::NoWorker(handle.name.clone()))
+        self.workers.get(handle)
     }
 
     async fn input_ready(&self, name: &str) -> EngineResult<bool> {
@@ -371,7 +370,7 @@ impl ClaudeCodeEngine {
 
     fn spawn_tail(&self, rt: &Arc<WorkerRt>, path: PathBuf, offset: u64) {
         let (tx, rx) = mpsc::channel(1024);
-        *lock(&rt.rx) = Some(rx);
+        rt.feed.set_rx(rx);
         let poll = self.cfg.poll;
         let task = tokio::spawn(async move {
             let mut tailer = Tailer::starting_at(path, offset);
@@ -400,7 +399,7 @@ impl ClaudeCodeEngine {
                 tokio::time::sleep(poll).await;
             }
         });
-        *lock(&rt.task) = Some(task);
+        rt.feed.set_task(task);
     }
 }
 
@@ -439,8 +438,8 @@ impl Engine for ClaudeCodeEngine {
             }
             tokio::time::sleep(self.cfg.poll).await;
         }
-        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.clone())), rx: Mutex::new(None), task: Mutex::new(None), discard: None });
-        lock(&self.workers).insert(spec.name.clone(), rt.clone());
+        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.clone())), feed: Feed::default(), discard: None });
+        self.workers.insert(&spec.name, rt.clone());
         let transcript = dir.join(format!("{session}.jsonl"));
         self.spawn_tail(&rt, transcript.clone(), 0);
         if let Some(text) = &spec.bootstrap {
@@ -463,8 +462,8 @@ impl Engine for ClaudeCodeEngine {
     async fn attach(&self, name: &str, cwd: &Path, session_id: Option<&str>) -> EngineResult<WorkerHandle> {
         let session = session_id.ok_or_else(|| EngineError::Failed("no session id to attach to".into()))?;
         let path = project_dir(&self.cfg.projects_dir, cwd).join(format!("{session}.jsonl"));
-        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.to_string())), rx: Mutex::new(None), task: Mutex::new(None), discard: None });
-        lock(&self.workers).insert(name.to_string(), rt.clone());
+        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.to_string())), feed: Feed::default(), discard: None });
+        self.workers.insert(name, rt.clone());
         self.spawn_tail(&rt, path, 0);
         Ok(WorkerHandle { name: name.to_string() })
     }
@@ -475,7 +474,7 @@ impl Engine for ClaudeCodeEngine {
     }
 
     async fn events(&self, handle: &WorkerHandle) -> EngineResult<mpsc::Receiver<EngineEvent>> {
-        lock(&self.rt(handle)?.rx).take().ok_or_else(|| EngineError::Failed("events already taken".into()))
+        self.rt(handle)?.feed.take_events()
     }
 
     async fn request_handoff(&self, handle: &WorkerHandle, path: &Path) -> EngineResult<()> {
