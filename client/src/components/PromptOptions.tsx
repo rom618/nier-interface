@@ -1,6 +1,6 @@
 import type { Item } from "../api/types";
 import { type FormState, answerText, choicesOf, cursorOf, isAnswered, isPicked } from "../logic/promptForm";
-import { promptSelect, promptTab } from "../store/actions";
+import { denyPrompt, promptSelect, promptSubmit, promptTab } from "../store/actions";
 import { scriptLabel } from "../logic/topics";
 
 export const ownsField = (item: Item): boolean => (!!item.form || item.kind === "question") && choicesOf(item).some((c) => c.free);
@@ -59,6 +59,16 @@ export function ReviewList({ items, form }: { items: Item[]; form: FormState }) 
           </button>
         );
       })}
+      <div className="opts rvacts">
+        <button className="opt" data-act="review-submit" onClick={promptSubmit}>
+          <span className="optn" aria-hidden="true">1</span>
+          <span className="optl">Submit answers</span>
+        </button>
+        <button className="opt" data-act="review-cancel" onClick={() => denyPrompt(true)}>
+          <span className="optn" aria-hidden="true">2</span>
+          <span className="optl">Cancel</span>
+        </button>
+      </div>
     </div>
   );
 }

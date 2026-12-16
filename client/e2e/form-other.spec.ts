@@ -45,7 +45,7 @@ test.describe("Other field", () => {
       await expect(field(page)).toBeFocused();
     });
 
-    test("Enter on empty Other does not advance; Escape keeps the text", async ({ page }) => {
+    test("Enter on empty Other does not advance; Up leaves the field with the text kept", async ({ page }) => {
       await open(page);
       await page.keyboard.press("ArrowUp");
       await page.keyboard.press("ArrowUp");
@@ -53,7 +53,7 @@ test.describe("Other field", () => {
       await page.keyboard.press("Enter");
       await expect(page.locator("#prompt .ptab.on")).toContainText("Database");
       await page.keyboard.type("abc");
-      await page.keyboard.press("Escape");
+      await page.keyboard.press("ArrowUp");
       await expect(page.locator("#prompt")).toBeFocused();
       await expect(field(page)).toHaveValue("abc");
     });

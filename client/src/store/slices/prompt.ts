@@ -17,6 +17,7 @@ import {
   moveReview,
   payloadFor,
   readyAnswers,
+  refuseIndex,
   select,
   sendsAlone,
   setCursor,
@@ -270,7 +271,7 @@ export function denyPrompt(refuse = false) {
   }
   if (item.kind === "script") return;
   if (item.kind === "permission") {
-    const i = choicesOf(item).findIndex((c) => c.ans === "deny");
+    const i = refuseIndex(item);
     if (i < 0) return;
     const next = select(form, list, i);
     const r = readyAnswers([item], next)[0];

@@ -171,9 +171,9 @@ test.describe("permission prompts", () => {
     await start(page);
     const plan = "# Add CSV export\n\n1. Add a route.\n2. Add a button.\n\n## Not in scope\n\n- Other formats\n";
     const choices = [
-      { id: "yes_auto", label: "Yes, and use auto mode" },
-      { id: "yes_manual", label: "Yes, manually approve edits" },
-      { id: "deny", label: "Keep planning" },
+      { id: "accept_edits", label: "Yes, and use auto mode" },
+      { id: "manual", label: "Yes, manually approve edits" },
+      { id: "keep_planning", label: "Tell Claude what to change" },
     ];
     await addPermission(page, { text: "Use ExitPlanMode", short: "plan", plan, cmd: null, choices, tool: { name: "ExitPlanMode", input: { plan } } });
     const body = page.locator("#prompt [data-testid=plan]");
@@ -181,12 +181,12 @@ test.describe("permission prompts", () => {
     await expect(body.locator("ol li")).toHaveCount(2);
     await expect(page.locator("#prompt .ptab.on")).toHaveText("Plan");
     await expect(page.locator("#prompt .cmd")).toHaveCount(0);
-    await expect(page.locator("#prompt [role=radio]")).toHaveText(["1Yes, and use auto mode", "2Yes, manually approve edits", "3Keep planning"]);
-    await page.getByRole("radio", { name: "Keep planning" }).click();
+    await expect(page.locator("#prompt [role=radio]")).toHaveText(["1Yes, and use auto mode", "2Yes, manually approve edits", "3Tell Claude what to change"]);
+    await page.getByRole("radio", { name: "Tell Claude what to change" }).click();
     await page.getByLabel("Comment").fill("split step 1");
     await page.keyboard.press("Control+Enter");
     await expect.poll(async () => (await answersOf(page)).length).toBe(1);
-    expect((await answersOf(page))[0]).toMatchObject({ choice: "deny", note: "split step 1" });
+    expect((await answersOf(page))[0]).toMatchObject({ choice: "keep_planning", note: "split step 1" });
   });
 
   test("UC-perm-2: a comment goes with Deny, and with Allow", async ({ page }) => {

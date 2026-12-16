@@ -264,6 +264,8 @@ export function payloadFor(_item: Item, ready: ReadyAnswer): ItemAnswerIn {
 
 export const CHAT_TEXT = "The user wants to talk about these questions in the chat first.";
 
+export const refuseIndex = (item: Item): number => choicesOf(item).findIndex((c) => c.ans === "deny" || c.ans === "keep_planning");
+
 export const isPlan = (item: Item): boolean => item.kind === "permission" && item.tool?.name === "ExitPlanMode";
 
 export function planOf(item: Item): string | null {

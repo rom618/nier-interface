@@ -1638,7 +1638,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const choice = typeof b.choice === "string" ? b.choice : null;
     const note = typeof b.note === "string" ? b.note : null;
     if (isPending(item)) {
-      if (item.kind === "permission" && choice !== "allow" && choice !== "allow_always" && choice !== "deny") return json(res, 400, { error: "choice must be allow, allow_always or deny" });
+      if (item.kind === "permission" && !["allow", "allow_always", "deny", "accept_edits", "manual", "keep_planning"].includes(choice ?? "")) return json(res, 400, { error: "choice must be allow, allow_always or deny (a plan: accept_edits, manual or keep_planning)" });
       const hasAnswers = typeof b.answers === "object" && b.answers !== null;
       if (item.kind === "question" && !choice && !note && !hasAnswers) return json(res, 400, { error: "choice, note or answers is required for a question" });
       item.selected = { choice, note };

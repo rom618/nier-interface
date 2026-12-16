@@ -2,7 +2,7 @@ import { getState, set } from "./store/store";
 import { drafts } from "./logic/drafts";
 import { escAction, globalKeyAction, isTypingTarget, jumpIndex, letterKeys, typesIntoComposer } from "./logic/keys";
 import { rowChoices } from "./logic/outbox";
-import { choicesOf, cursorOf, initialForm, loneFree } from "./logic/promptForm";
+import { choicesOf, cursorOf, initialForm, loneFree, refuseIndex, takesComment } from "./logic/promptForm";
 import {
   backgroundIt,
   denyPrompt,
@@ -23,7 +23,6 @@ import {
   promptReviewMove,
   promptSelect,
   promptSubmit,
-  promptTab,
   runScript,
   setFind,
   setModal,
@@ -81,13 +80,18 @@ export function promptKey(e: KeyboardEvent): boolean {
   };
   if (k === "Enter" && (e.ctrlKey || e.metaKey)) return take(promptSubmit);
   if (e.ctrlKey || e.metaKey || e.altKey) return false;
-  if (k === "Escape") return take(() => (field && (target as HTMLInputElement).value.trim() ? promptLeaveField(false) : denyPrompt(true)));
-  if (k === "Tab") return take(() => promptGo(e.shiftKey ? -1 : 1));
+  if (k === "Escape") return take(() => denyPrompt(true));
+  if (k === "Tab") {
+    const only = n === 1 && !list[0].form?.multi ? list[0] : null;
+    if (only && takesComment(only) && !e.shiftKey) return take(() => (field ? promptLeaveField(false) : document.querySelector<HTMLElement>("#prompt .pcom")?.focus()));
+    return take(() => promptGo(e.shiftKey ? -1 : 1));
+  }
   if (!field && (k === "ArrowRight" || k === "ArrowLeft")) return take(() => promptGo(k === "ArrowRight" ? 1 : -1));
   if (form.idx >= n) {
     if (k === "ArrowDown" || k === "ArrowUp") return take(() => promptReviewMove(k === "ArrowDown" ? 1 : -1));
     if (k === "Enter") return take(promptSubmit);
-    if (/^[1-9]$/.test(k) && Number(k) <= n) return take(() => promptTab(Number(k) - 1));
+    if (k === "1") return take(promptSubmit);
+    if (k === "2") return take(() => denyPrompt(true));
     return false;
   }
   const item = list[form.idx];
@@ -98,14 +102,18 @@ export function promptKey(e: KeyboardEvent): boolean {
   }
   if (field) {
     const fld = target as HTMLTextAreaElement;
-    const atStart = fld.selectionStart === 0 && fld.selectionEnd === 0;
+    const lineH = typeof getComputedStyle === "function" ? parseFloat(getComputedStyle(fld).lineHeight) : NaN;
+    const wrapped = Number.isFinite(lineH) && fld.clientHeight > lineH * 1.8;
+    const firstLine = !fld.value.slice(0, fld.selectionStart ?? 0).includes("\n") && (!wrapped || fld.selectionStart === 0);
     const atEnd = fld.selectionStart === fld.value.length && fld.selectionEnd === fld.value.length;
-    if (k === "ArrowUp" && atStart) return take(() => promptLeaveField(true));
+    if (k === "ArrowUp" && firstLine) return take(() => promptLeaveField(true));
     if (k === "ArrowDown" && atEnd && !target?.classList.contains("pcom")) return take(() => promptLeaveField(false, true));
     if (k === "Enter" && !e.shiftKey) return take(() => (target?.classList.contains("pcom") ? promptCommentEnter() : promptFreeConfirm()));
     return false;
   }
   if (k === "ArrowDown" || k === "ArrowUp") return take(() => promptCursor(k === "ArrowDown" ? 1 : -1));
+  const refuse = refuseIndex(item);
+  if (item.kind === "permission" && k === "4" && choicesOf(item).length < 4 && refuse >= 0) return take(() => promptPick(refuse));
   if (!loneFree(item) && /^[1-9]$/.test(k) && Number(k) <= choicesOf(item).length) return take(() => promptPick(Number(k) - 1));
   if (k === "Enter") return take(promptConfirm);
   if (k === " " && !loneFree(item)) return take(() => promptSelect(cursorOf(form, item)));

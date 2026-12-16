@@ -175,7 +175,7 @@ test.describe("form keys", () => {
     await expect.poll(async () => (await answersOf(page)).length).toBe(2);
   });
 
-  test("Other: Enter needs text, with a message; Up leaves the field; Esc leaves it keeping the text", async ({ page }) => {
+  test("Other: Enter needs text, with a message; Up leaves the field from anywhere in a short answer", async ({ page }) => {
     await openForm(page, [DB, EXTRAS]);
     await page.keyboard.press("4");
     const input = page.getByRole("textbox", { name: "Your answer" });
@@ -185,14 +185,6 @@ test.describe("form keys", () => {
     await expect(tab(page)).toContainText("Database");
     await page.keyboard.type("CockroachDB 2");
     await expect(page.locator("#prompt .prmsg")).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await expect(input).not.toBeFocused();
-    await expect(input).toHaveValue("CockroachDB 2");
-    await expect(page.locator("#prompt")).toBeFocused();
-    expect(await docEsc(page)).toBe(0);
-    expect(await answersOf(page)).toHaveLength(0);
-    await input.click();
-    await page.keyboard.press("Control+Home");
     await page.keyboard.press("ArrowUp");
     await expect(input).not.toBeFocused();
     await expect(cur(page)).toContainText("MySQL");
@@ -204,6 +196,19 @@ test.describe("form keys", () => {
     await input.click();
     await page.keyboard.press("Enter");
     await expect(tab(page)).toContainText("Extras");
+  });
+
+  test("Other: Esc cancels the whole form, with the text typed or not", async ({ page }) => {
+    await openForm(page, [DB, EXTRAS]);
+    await page.keyboard.press("4");
+    const input = page.getByRole("textbox", { name: "Your answer" });
+    await page.keyboard.type("CockroachDB");
+    await page.keyboard.press("Escape");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    expect((await answersOf(page))[0]).toMatchObject({ choice: null, note: null, has_answers: true });
+    expect(await docEsc(page)).toBe(0);
+    await expect(page.locator("#prompt")).toHaveCount(0);
+    await expect(input).toHaveCount(0);
   });
 
   test("Other in multi-select: Enter checks it and opens the field, empty text is refused with a message", async ({ page }) => {
@@ -347,5 +352,36 @@ test.describe("UC-forms-6: a sample of the recorded key table", () => {
     await page.keyboard.press("1");
     await expect.poll(async () => (await answersOf(page)).length).toBe(1);
     expect((await answersOf(page))[0]).toMatchObject({ choice: "allow" });
+  });
+});
+
+test.describe("review and permission rows of the key table", () => {
+  test.skip(({ isMobile }) => !!isMobile, "keyboard flow");
+
+  test("review: 1 submits the answers, 2 cancels the form", async ({ page }) => {
+    await openForm(page, [DB, EXTRAS]);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("1");
+    await page.keyboard.press("Tab");
+    await expect(tab(page)).toHaveText("Review");
+    await page.keyboard.press("2");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    expect((await answersOf(page))[0]).toMatchObject({ has_answers: true });
+  });
+
+  test("permission: 4 refuses, Tab opens the comment field", async ({ page }) => {
+    await start(page);
+    await post(page, "/dev/item", { topic_id: 5, item: { text: "Run ls", short: "run ls", cmd: "ls -la" } });
+    await openTopic(page, "nier");
+    await expect(page.locator("#prompt")).toBeVisible();
+    await page.locator("#prompt").focus();
+    await page.keyboard.press("Tab");
+    await expect(page.getByLabel("Comment")).toBeFocused();
+    await page.keyboard.type("not now");
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#prompt")).toBeFocused();
+    await page.keyboard.press("4");
+    await expect.poll(async () => (await answersOf(page)).length).toBe(1);
+    expect((await answersOf(page))[0]).toMatchObject({ choice: "deny" });
   });
 });

@@ -25,9 +25,8 @@ Fixtures live in `crates/nier/tests/fixtures/forms/`: one `<name>.json` per form
   through `/internal/permission`, reads the item through the item routes, answers it with the recorded
   answer through `POST /api/items/{id}/answer`, and the decision the hook receives equals the recorded
   accepted decision.
-- UC-forms-5 (unit) `formKeys.table.test.ts` drives `promptKey` over every row of `keys.json`; a row
-  Nier does not follow yet is listed in `KNOWN_GAPS`, which only shrinks (a row that passes while
-  listed fails the test).
+- UC-forms-5 (unit) `formKeys.table.test.ts` drives `promptKey` over every row of `keys.json`; every
+  row must follow (`KNOWN_GAPS` is empty); a row that differs fails the test.
 - UC-forms-6 (e2e) `e2e/form-keys.spec.ts` plays a sample of the table in the browser at the desktop
   and the iPhone viewport.
 - UC-forms-9 (e2e) A permission card shows the plain line (`ItemView.plain`) above the raw command,

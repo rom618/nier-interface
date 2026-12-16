@@ -19,14 +19,7 @@ interface Row {
 
 const table = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../crates/nier/tests/fixtures/forms/keys.json"), "utf8")) as { contexts: Record<string, Record<string, Row>> };
 
-export const KNOWN_GAPS: Record<string, string> = {
-  'question.other_field "ArrowUp"': "Up leaves the Other field only with the caret at its start; Claude Code moves up from anywhere in it",
-  'question.other_field "Escape"': "Escape leaves the Other field (or declines when it is empty); Claude Code cancels the whole dialog",
-  'question.review "2"': "the review page has no Cancel row; the digit opens tab 2",
-  'permission "4"': "Nier offers three permission choices; Claude Code's fourth row is No",
-  'permission "Tab"': "no key opens the comment field the way Claude Code's Tab amends",
-  'plan "2"': "plan approval has Nier's Allow, Allow always, Deny; Claude Code's second row is Yes, manually approve edits",
-};
+export const KNOWN_GAPS: Record<string, string> = {};
 
 const TOPIC = 1;
 const COLOR = { question: "Which color?", header: "Color", options: [{ label: "Red" }, { label: "Blue" }] };
@@ -41,15 +34,24 @@ const permItem = (id: number, tool: string) =>
     kind: "permission",
     cmd: "mkdir x",
     tool: { name: tool, input: {} },
-    choices: [
-      { id: "allow", label: "Allow" },
-      { id: "allow_always", label: "Allow always: edits in /work/topic for this session" },
-      { id: "deny", label: "Deny" },
-    ],
+    choices:
+      tool === "ExitPlanMode"
+        ? [
+            { id: "accept_edits", label: "Yes, and use auto mode" },
+            { id: "manual", label: "Yes, manually approve edits" },
+            { id: "keep_planning", label: "Tell Claude what to change" },
+          ]
+        : [
+            { id: "allow", label: "Allow" },
+            { id: "allow_always", label: "Allow always: edits in /work/topic for this session" },
+            { id: "deny", label: "Deny" },
+          ],
   }) as unknown as Item;
 
 const thread = { id: 1, topic_id: TOPIC, parent_thread_id: null, title: "t", base: "active", state: "idle", last_line: "", depth: 0, archived: false, last_activity: 1, engine: "claude-code" } as unknown as Thread;
 const topic = { id: TOPIC, name: "t", state: "active", goal: "", threads: [thread] } as unknown as Topic;
+
+let focused = "";
 
 interface World {
   items: Item[];
@@ -123,7 +125,7 @@ const labelClass = (label: string): string => {
   return label;
 };
 
-const choiceClass = (id: string): string => ({ allow: "yes", allow_always: "always", deny: "no" })[id] ?? id;
+const choiceClass = (id: string): string => ({ allow: "yes", allow_always: "always", deny: "no", accept_edits: "yes_auto", manual: "yes_manual", keep_planning: "no" })[id] ?? id;
 
 function moved(seen: Seen, dir: 1 | -1): string | null {
   if (seen.sent.length) return "it answered instead of moving";
@@ -140,6 +142,7 @@ export async function follows(context: string, key: string, row: Row): Promise<s
   const [kind, arg] = row.action.split(":");
   const w = world(context, row.action, key);
   answerItem.mockReset().mockResolvedValue({ id: 0, closed: { line: "", fail: false, blocking: true, log: [] } });
+  focused = "";
   const seen = await play(w, key);
   const sentOne = (): string | null => (seen.sent.length === 1 ? null : `${seen.sent.length} answers sent`);
   switch (kind) {
@@ -156,7 +159,7 @@ export async function follows(context: string, key: string, row: Row): Promise<s
       return seen.taken && typed.endsWith(key) ? null : "the key is not typed into the Other field";
     }
     case "amend":
-      return "Nier has no key that opens the comment field";
+      return seen.taken && focused.includes("pcom") && !seen.sent.length ? null : "the key does not open the comment field";
     case "toggle": {
       const item = seen.current!;
       const index = /^\d$/.test(key) ? Number(key) - 1 : cursorOf(seen.before, item);
@@ -171,7 +174,7 @@ export async function follows(context: string, key: string, row: Row): Promise<s
     case "cancel": {
       if (sentOne()) return sentOne();
       const body = seen.sent[0].body;
-      return body.choice === "deny" || (body.answers && Object.keys(body.answers).length === 0) ? null : `sent ${JSON.stringify(body)}`;
+      return body.choice === "deny" || body.choice === "keep_planning" || (body.answers && Object.keys(body.answers).length === 0) ? null : `sent ${JSON.stringify(body)}`;
     }
     case "submit":
       return sentOne();
@@ -179,7 +182,12 @@ export async function follows(context: string, key: string, row: Row): Promise<s
       return sentOne() ?? (seen.sent[0].body.choice === "allow_always" ? null : `sent ${JSON.stringify(seen.sent[0].body)}`);
     case "pick": {
       const n = Number(arg);
-      if (context === "question.review") return seen.sent.length === 0 && seen.after.idx === seen.before.idx ? "it did not act on the review row" : `row ${n} (${row.label}) is not answered the same way`;
+      if (context === "question.review") {
+        if (sentOne()) return sentOne();
+        const body = seen.sent[0].body;
+        const cancel = body.answers && Object.keys(body.answers).length === 0;
+        return /cancel/i.test(row.label ?? "") === !!cancel ? null : `row ${n} (${row.label}) is not answered the same way`;
+      }
       if (context === "question.tabs") {
         const sel = seen.after.answers[seen.current!.id]?.sel;
         return sel === n - 1 && seen.after.idx === seen.before.idx + 1 ? null : `option ${n} not picked and the next tab not opened`;
@@ -199,7 +207,7 @@ export async function follows(context: string, key: string, row: Row): Promise<s
 const rows = Object.entries(table.contexts).flatMap(([context, keys]) => Object.entries(keys).map(([key, row]) => ({ id: `${context} ${JSON.stringify(key)} ${row.action}`, context, key, row })));
 
 beforeEach(() => {
-  (globalThis as { document?: unknown }).document = { getElementById: () => null };
+  (globalThis as { document?: unknown }).document = { getElementById: () => null, querySelector: (sel: string) => ({ focus: () => (focused = sel) }) };
 });
 
 describe("Claude Code's key table against promptKey", () => {
