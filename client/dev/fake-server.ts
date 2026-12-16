@@ -124,8 +124,7 @@ const update = { enabled: false, current: "fake", latest: null as string | null,
 const me = { read_only: false, mirror: false, as_of: null as number | null, host_label: null as string | null };
 
 function poolSeed(now: number): PoolStats {
-  const day0 = new Date(now);
-  day0.setHours(0, 0, 0, 0);
+  const day0 = new Date(2026, 11, 16);
   const days = (pcts: number[], rate: number) => pcts.map((p, i) => ({ ts: day0.getTime() - (pcts.length - 1 - i) * 86_400_000, account_pct: p, eur: p * rate }));
   const claude: PoolFamily = {
     name: "claude", today_pct: 38, today_eur: 4.1, week_pct: 115, week_eur: 13.03, days: days([24, 41, 30, 0, 0, 77, 38], 0.1133),
