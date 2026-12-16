@@ -1,17 +1,8 @@
 use super::*;
 use std::sync::Arc;
 
-pub const PI_PREFIX: &str = "nier-pi-";
-pub const CODEX_PREFIX: &str = super::codex::app::NAME_PREFIX;
-pub const AGY_PREFIX: &str = super::agy::app::NAME_PREFIX;
-
 pub fn worker_name(engine: &str, worker_id: i64) -> String {
-    let prefix = match engine {
-        "pi" => PI_PREFIX,
-        "codex" => CODEX_PREFIX,
-        "agy" => AGY_PREFIX,
-        _ => "nier-",
-    };
+    let prefix = profile_of(engine).map_or(profile::FALLBACK_PREFIX, |p| p.name_prefix);
     format!("{prefix}{worker_id}")
 }
 
@@ -27,28 +18,34 @@ impl MultiEngine {
         Self { claude, pi, codex, agy }
     }
 
-    fn route(&self, name: &str) -> &Arc<dyn Engine> {
-        if name.starts_with(PI_PREFIX) {
-            &self.pi
-        } else if name.starts_with(CODEX_PREFIX) {
-            &self.codex
-        } else if name.starts_with(AGY_PREFIX) {
-            &self.agy
-        } else {
-            &self.claude
+    fn of_kind(&self, kind: EngineKind) -> &Arc<dyn Engine> {
+        match kind {
+            EngineKind::ClaudeCode => &self.claude,
+            EngineKind::Pi => &self.pi,
+            EngineKind::Codex => &self.codex,
+            EngineKind::Agy => &self.agy,
         }
+    }
+
+    fn of_engine(&self, engine: &str) -> &Arc<dyn Engine> {
+        self.of_kind(EngineKind::parse(engine).unwrap_or(EngineKind::DEFAULT))
+    }
+
+    fn route(&self, name: &str) -> &Arc<dyn Engine> {
+        let kind = profile::profiles()
+            .iter()
+            .filter(|p| p.kind != EngineKind::DEFAULT && name.starts_with(p.name_prefix))
+            .map(|p| p.kind)
+            .next()
+            .unwrap_or(EngineKind::DEFAULT);
+        self.of_kind(kind)
     }
 }
 
 #[async_trait]
 impl Engine for MultiEngine {
     fn capabilities(&self, engine: &str) -> &'static [&'static str] {
-        match engine {
-            "pi" => self.pi.capabilities(engine),
-            "codex" => self.codex.capabilities(engine),
-            "agy" => self.agy.capabilities(engine),
-            _ => self.claude.capabilities(engine),
-        }
+        self.of_engine(engine).capabilities(engine)
     }
 
     async fn start(&self, spec: WorkerSpec) -> EngineResult<WorkerHandle> {
@@ -92,12 +89,7 @@ impl Engine for MultiEngine {
     }
 
     async fn session_read(&self, engine: &str, session: &str, cwd: &Path) -> Option<SessionRead> {
-        match engine {
-            "pi" => self.pi.session_read(engine, session, cwd).await,
-            "codex" => self.codex.session_read(engine, session, cwd).await,
-            "agy" => self.agy.session_read(engine, session, cwd).await,
-            _ => self.claude.session_read(engine, session, cwd).await,
-        }
+        self.of_engine(engine).session_read(engine, session, cwd).await
     }
 
     async fn live_names(&self) -> Vec<String> {
@@ -184,5 +176,6 @@ mod tests {
         assert_eq!(worker_name("pi", 4), "nier-pi-4");
         assert_eq!(worker_name("codex", 4), "nier-codex-4");
         assert_eq!(worker_name("agy", 4), "nier-agy-4");
+        assert_eq!(worker_name("unknown", 4), "nier-4");
     }
 }

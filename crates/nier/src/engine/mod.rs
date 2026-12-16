@@ -2,8 +2,11 @@ pub mod agy;
 pub mod claude_code;
 pub mod codex;
 pub mod fake;
+pub mod kind;
 pub mod multi;
+pub mod parse;
 pub mod pi;
+pub mod profile;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -11,13 +14,11 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 
-pub fn transcript_parser(engine: &str) -> Option<Box<dyn claude_code::transcript::LineParser + Send>> {
-    match engine {
-        "claude-code" => Some(Box::new(claude_code::transcript::Parser::new())),
-        "pi" => Some(Box::new(pi::transcript::PiParser::new())),
-        "codex" => Some(Box::new(codex::CodexParser::new())),
-        _ => None,
-    }
+pub use kind::EngineKind;
+pub use profile::{EngineProfile, profile_of};
+
+pub fn transcript_parser(engine: &str) -> Option<Box<dyn parse::LineParser + Send>> {
+    profile_of(engine).and_then(|p| p.parser).map(|make| make())
 }
 
 pub const INTERNAL_MARKER: &str = "[nier-internal]";
@@ -41,22 +42,14 @@ pub fn is_internal(text: &str) -> bool {
 }
 
 pub fn context_window(engine: &str, model: &str) -> i64 {
-    match engine {
-        "claude-code" => claude_code::adapter::context_window(model, std::env::var("CLAUDE_CODE_DISABLE_1M_CONTEXT").is_ok_and(|v| v == "1")),
-        "agy" => 1_048_576,
-        _ if model.contains("[1m]") => 1_000_000,
-        _ => 200_000,
+    match profile_of(engine) {
+        Some(p) => (p.context_window)(model),
+        None => profile::fallback_window(model),
     }
 }
 
 pub fn capabilities_of(engine: &str) -> &'static [&'static str] {
-    match engine {
-        "claude-code" => claude_code::adapter::CAPABILITIES,
-        "pi" => pi::CAPABILITIES,
-        "codex" => codex::CAPABILITIES,
-        "agy" => agy::CAPABILITIES,
-        _ => &[],
-    }
+    profile_of(engine).map_or(&[], |p| p.capabilities)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -186,4 +179,22 @@ pub trait Engine: Send + Sync {
     }
     async fn live_names(&self) -> Vec<String>;
     async fn kill(&self, name: &str) -> EngineResult<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrappers_keep_their_fallbacks() {
+        assert!(transcript_parser("claude-code").is_some() && transcript_parser("pi").is_some() && transcript_parser("codex").is_some());
+        assert!(transcript_parser("agy").is_none() && transcript_parser("unknown").is_none());
+        assert_eq!(context_window("agy", "m"), 1_048_576);
+        assert_eq!(context_window("pi", "m"), 200_000);
+        assert_eq!(context_window("codex", "m[1m]"), 1_000_000);
+        assert_eq!(context_window("unknown", "m"), 200_000);
+        assert_eq!(context_window("unknown", "m[1m]"), 1_000_000);
+        assert!(capabilities_of("unknown").is_empty());
+        assert!(capabilities_of("claude-code").contains(&"fork") && capabilities_of("agy").contains(&"compact") && capabilities_of("pi").contains(&"steer") && capabilities_of("codex").contains(&"resume"));
+    }
 }

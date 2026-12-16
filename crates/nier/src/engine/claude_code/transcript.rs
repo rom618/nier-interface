@@ -367,13 +367,7 @@ impl Parser {
     }
 }
 
-pub trait LineParser {
-    fn parse_line(&mut self, line: &str) -> Vec<EngineEvent>;
-
-    fn settle(&mut self) -> Vec<EngineEvent> {
-        Vec::new()
-    }
-}
+pub use crate::engine::parse::LineParser;
 
 impl LineParser for Parser {
     fn parse_line(&mut self, line: &str) -> Vec<EngineEvent> {

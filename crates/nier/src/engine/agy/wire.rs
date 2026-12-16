@@ -1,5 +1,5 @@
 use crate::util::sync::lock;
-use crate::engine::claude_code::transcript::LineParser;
+use crate::engine::parse::LineParser;
 use crate::engine::{EngineEvent, EngineEventKind};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
