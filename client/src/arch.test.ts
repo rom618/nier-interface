@@ -127,8 +127,6 @@ const BIG_FUNCTIONS: Table = {
   "store/slices/send.ts:runSlash": 81,
 };
 const BIG_COMPONENTS: Table = {
-  "components/ChatHead.tsx:ChatHead": 254,
-  "components/Switcher.tsx:Switcher": 252,
 };
 const ENGINE_LITERALS: Table = {
   "api/adapt.ts": 1,

@@ -30,6 +30,71 @@ function score(q: string, t: Topic): number | null {
   return a === null ? b! + 20 : a;
 }
 
+interface RowProps {
+  t: Topic;
+  i: number;
+  sel: number;
+  topics: Topic[];
+  free: number;
+  open: (t: Topic) => void;
+}
+
+function TopicRow({ t, i, sel, topics, free, open }: RowProps) {
+  const items = useStore((s) => s.items);
+  const engines = useStore((s) => s.engines);
+  const slots = useStore((s) => s.slots);
+  const readOnly = useStore((s) => s.readOnly);
+  const pick = useStore((s) => s.pickTarget);
+  const pos = slotOf(slots, t.id);
+  const into = t.moved_to ? topics.find((x) => x.id === t.moved_to?.topic_id)?.name : undefined;
+  const last = t.threads.length ? t.threads[0].last_line : into ? `now in ${into}` : "";
+  const count = openCount(t, items);
+  const label = topicLabel(t);
+  return (
+        <div className={`swr${i === sel ? " sel" : ""}${t.pending ? " pending" : ""}`} data-i={i} title={t.pending ? "Creating" : undefined}>
+          <button className="swopen" data-open={t.name} onClick={() => open(t)}>
+            <Ind mark={markOf(topicState(t, items))} />
+            <span>{t.name}</span>
+            {label && <span className="tag">{label}</span>}
+            {engineTags(t, engines).map((e) => (
+              <span key={e.name} className="tag eng" data-engine={e.name} title={e.label}>
+                {e.label}
+              </span>
+            ))}
+            {count > 0 && (
+              <span className={`swc${topicState(t, items).needs ? " amb" : ""}`} title={`${count} open item${count === 1 ? "" : "s"}`} aria-label={`${count} open item${count === 1 ? "" : "s"}`}>
+                {count}
+              </span>
+            )}
+            {pos > -1 && (
+              <span className="swk" title={`In slot ${pos + 1}`} aria-label={`in slot ${pos + 1}`}>
+                {pos + 1}
+              </span>
+            )}
+            {last && <span className="swn swlast">{last}</span>}
+          </button>
+          {pick || readOnly || t.pending ? null : pos > -1 ? (
+            <>
+              {free > -1 && (
+                <button className="swpin" onClick={() => moveTopic(t.id)}>
+                  Move to {free + 1}
+                </button>
+              )}
+              <button className="swpin" onClick={() => closeSlot(pos)}>
+                Unpin
+              </button>
+            </>
+          ) : (
+            free > -1 && (
+              <button className="swpin" onClick={() => pinTopic(t.id)}>
+                Pin to {free + 1}
+              </button>
+            )
+          )}
+        </div>
+  );
+}
+
 export function Switcher() {
   const allTopics = useStore((s) => s.topics);
   const topics = useMemo(() => listedTopics(allTopics), [allTopics]);
@@ -200,55 +265,7 @@ export function Switcher() {
               {!((needsOnly || onlyNeeds) && !query) && <div className="swg">{LABELS[g]}</div>}
               {list.map((t) => {
                 idx++;
-                const i = idx;
-                const pos = slotOf(slots, t.id);
-                const into = t.moved_to ? topics.find((x) => x.id === t.moved_to?.topic_id)?.name : undefined;
-                const last = t.threads.length ? t.threads[0].last_line : into ? `now in ${into}` : "";
-                const count = openCount(t, items);
-                const label = topicLabel(t);
-                return (
-                  <div key={t.id} className={`swr${i === sel ? " sel" : ""}${t.pending ? " pending" : ""}`} data-i={i} title={t.pending ? "Creating" : undefined}>
-                    <button className="swopen" data-open={t.name} onClick={() => open(t)}>
-                      <Ind mark={markOf(topicState(t, items))} />
-                      <span>{t.name}</span>
-                      {label && <span className="tag">{label}</span>}
-                      {engineTags(t, engines).map((e) => (
-                        <span key={e.name} className="tag eng" data-engine={e.name} title={e.label}>
-                          {e.label}
-                        </span>
-                      ))}
-                      {count > 0 && (
-                        <span className={`swc${topicState(t, items).needs ? " amb" : ""}`} title={`${count} open item${count === 1 ? "" : "s"}`} aria-label={`${count} open item${count === 1 ? "" : "s"}`}>
-                          {count}
-                        </span>
-                      )}
-                      {pos > -1 && (
-                        <span className="swk" title={`In slot ${pos + 1}`} aria-label={`in slot ${pos + 1}`}>
-                          {pos + 1}
-                        </span>
-                      )}
-                      {last && <span className="swn swlast">{last}</span>}
-                    </button>
-                    {pick || readOnly || t.pending ? null : pos > -1 ? (
-                      <>
-                        {free > -1 && (
-                          <button className="swpin" onClick={() => moveTopic(t.id)}>
-                            Move to {free + 1}
-                          </button>
-                        )}
-                        <button className="swpin" onClick={() => closeSlot(pos)}>
-                          Unpin
-                        </button>
-                      </>
-                    ) : (
-                      free > -1 && (
-                        <button className="swpin" onClick={() => pinTopic(t.id)}>
-                          Pin to {free + 1}
-                        </button>
-                      )
-                    )}
-                  </div>
-                );
+                return <TopicRow key={t.id} t={t} i={idx} sel={sel} topics={topics} free={free} open={open} />;
               })}
             </div>
           ))}
