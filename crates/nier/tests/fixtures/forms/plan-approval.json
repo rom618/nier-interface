@@ -29,16 +29,16 @@
     "allow_other": true,
     "choices": [
       {
-        "id": "allow",
-        "label": "Allow"
+        "id": "accept_edits",
+        "label": "Yes, and use auto mode"
       },
       {
-        "id": "allow_always",
-        "label": "Allow always: no rule to remember, same as Allow"
+        "id": "manual",
+        "label": "Yes, manually approve edits"
       },
       {
-        "id": "deny",
-        "label": "Deny"
+        "id": "keep_planning",
+        "label": "Tell Claude what to change"
       }
     ],
     "cmd": null,
@@ -52,7 +52,7 @@
     }
   },
   "answer": {
-    "choice": "allow"
+    "choice": "accept_edits"
   },
   "decision": {
     "allow": true

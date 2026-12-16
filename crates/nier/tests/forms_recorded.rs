@@ -103,7 +103,17 @@ fn assert_item_matches(name: &str, recorded: &Value, live: &Value) {
 }
 
 async fn replay(name: &str) {
-    let fx = load(name);
+    replay_with(name, None, None).await;
+}
+
+async fn replay_with(name: &str, answer: Option<Value>, decision: Option<Value>) {
+    let mut fx = load(name);
+    if let Some(a) = answer {
+        fx["answer"] = a;
+    }
+    if let Some(d) = decision {
+        fx["decision"] = d;
+    }
     let rig = rig().await;
     let caller = SocketCaller { socket: rig.socket.clone(), token: TOKEN.into() };
     let button = name == "question-button";
@@ -156,6 +166,26 @@ recorded! {
     question_other => "question-other",
     question_button => "question-button",
     plan_approval => "plan-approval",
+}
+
+#[tokio::test]
+async fn plan_manual_approval_allows() {
+    replay_with("plan-approval", Some(json!({"choice": "manual"})), Some(json!({"allow": true}))).await;
+}
+
+#[tokio::test]
+async fn plan_keep_planning_denies_with_the_typed_feedback() {
+    replay_with("plan-approval", Some(json!({"choice": "keep_planning", "note": "use python"})), Some(json!({"allow": false, "message": "use python"}))).await;
+}
+
+#[tokio::test]
+async fn plan_keep_planning_without_feedback_says_to_keep_planning() {
+    replay_with("plan-approval", Some(json!({"choice": "keep_planning"})), Some(json!({"allow": false, "message": nier::services::form_view::PLAN_KEEP_PLANNING}))).await;
+}
+
+#[tokio::test]
+async fn plan_old_allow_still_works() {
+    replay_with("plan-approval", Some(json!({"choice": "allow"})), None).await;
 }
 
 #[test]
