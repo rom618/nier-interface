@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const RANKS: &[(&str, u8)] = &[
-    ("activity", 5),
     ("agent", 6),
     ("agent_keys", 3),
     ("agent_log", 3),
@@ -35,7 +34,6 @@ const RANKS: &[(&str, u8)] = &[
     ("laposte", 6),
     ("large_files", 7),
     ("lib", 9),
-    ("live", 5),
     ("main", 9),
     ("me", 6),
     ("model", 2),
@@ -60,7 +58,6 @@ const RANKS: &[(&str, u8)] = &[
     ("sort_sessions", 4),
     ("stable_exe", 3),
     ("stream", 3),
-    ("subagents", 5),
     ("tasks", 5),
     ("todo_import", 6),
     ("topic_bundle", 3),
@@ -77,21 +74,17 @@ const RANKS: &[(&str, u8)] = &[
     ("upkeep", 7),
     ("usage", 6),
     ("util", 0),
-    ("warming", 5),
     ("worker_spec", 4),
     ("workers", 5),
 ];
 
 const ALLOWED_BACK_EDGES: &[(&str, usize)] = &[
-    ("activity->workers", 1),
     ("disk->conversation", 1),
     ("error->db", 1),
     ("items->laposte", 1),
     ("items->pending", 1),
     ("items->proposals", 1),
     ("items->routing", 1),
-    ("live->warming", 1),
-    ("live->workers", 1),
     ("pending->items", 1),
     ("slots->sort", 1),
     ("sort->sort_sessions", 1),
@@ -101,20 +94,12 @@ const ALLOWED_BACK_EDGES: &[(&str, usize)] = &[
     ("sort_sessions->topic_change", 1),
     ("sort_sessions->topics", 1),
     ("sort_sessions->transcript_change", 1),
-    ("subagents->workers", 1),
     ("topic_ops->topic_change", 1),
-    ("topics->live", 1),
     ("topics->slots", 1),
     ("topics->sort", 1),
     ("topics->topic_change", 1),
     ("transcript_change->agent", 1),
     ("transcript_change->sort_sessions", 1),
-    ("warming->live", 1),
-    ("warming->workers", 1),
-    ("workers->activity", 1),
-    ("workers->live", 1),
-    ("workers->subagents", 1),
-    ("workers->warming", 1),
 ];
 
 const DB_IMPORTS_SERVICES: &[(&str, usize)] = &[];
