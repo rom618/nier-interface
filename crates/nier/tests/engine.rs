@@ -484,6 +484,27 @@ async fn ctrl_b_is_sent_as_tmux_c_b() {
     assert!(keys.iter().all(|k| k[3] == "C-b"));
 }
 
+#[tokio::test]
+async fn enter_is_one_bare_tmux_enter_and_the_box_is_read_from_the_pane() {
+    use nier::engine::InputBox;
+    let dir = tempfile::tempdir().unwrap();
+    let tmux = Arc::new(FakeTmux::default());
+    let engine = ClaudeCodeEngine::new(tmux.clone(), config(dir.path()));
+    let sp = spec(dir.path(), None);
+    transcript_soon(dir.path(), &sp, &tmux);
+    let handle = engine.start(sp).await.unwrap();
+    engine.press(&handle, nier::engine::Key::Enter).await.unwrap();
+    let keys: Vec<Vec<String>> = tmux.calls().into_iter().filter(|c| c.args[0] == "send-keys").map(|c| c.args).collect();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0][3], "Enter");
+    tmux.set_pane("────────\n❯ typed but not sent\n────────\n");
+    assert_eq!(engine.input_box(&handle).await, InputBox::Text("typed but not sent".into()));
+    tmux.set_pane("────────\n❯ \n────────\n");
+    assert_eq!(engine.input_box(&handle).await, InputBox::Text(String::new()));
+    tmux.set_pane("Do you want to proceed?\n❯ 1. Yes\n  2. No\n");
+    assert_eq!(engine.input_box(&handle).await, InputBox::Hidden);
+}
+
 mod codex {
     use nier::engine::claude_code::tmux::FakeTmux;
     use nier::engine::codex::{CodexConfig, CodexEngine};

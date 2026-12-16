@@ -72,6 +72,10 @@ impl Engine for MultiEngine {
         self.route(&handle.name).press(handle, key).await
     }
 
+    async fn input_box(&self, handle: &WorkerHandle) -> InputBox {
+        self.route(&handle.name).input_box(handle).await
+    }
+
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {
         self.route(&handle.name).stop(handle).await
     }

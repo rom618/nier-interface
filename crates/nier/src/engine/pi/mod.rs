@@ -276,6 +276,7 @@ impl Engine for PiEngine {
                 Ok(())
             }
             Key::CtrlB => Err(EngineError::Failed("pi has no background commands".into())),
+            Key::Enter => Err(EngineError::Failed("pi takes no bare Enter".into())),
         }
     }
 

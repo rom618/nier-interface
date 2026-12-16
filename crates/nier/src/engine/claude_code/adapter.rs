@@ -3,7 +3,7 @@ use crate::util::sync::lock;
 use super::tmux::{self, TmuxRunner};
 use super::transcript::{Tailer, project_dir};
 use crate::config::PermissionJudge;
-use crate::engine::{ContextRead, Engine, SessionRead, EngineError, EngineEvent, EngineEventKind, EngineResult, Key, WorkerHandle, WorkerSpec, handoff_prompt};
+use crate::engine::{ContextRead, Engine, SessionRead, EngineError, EngineEvent, EngineEventKind, EngineResult, InputBox, Key, WorkerHandle, WorkerSpec, handoff_prompt};
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -250,6 +250,31 @@ pub fn input_box_shown(pane: &str) -> bool {
         let rule = w[0].trim();
         !rule.is_empty() && rule.chars().all(|c| c == '─') && w[1].trim_start().starts_with('❯')
     })
+}
+
+const PLACEHOLDER_HINT: &str = "Try \"";
+
+pub fn input_box_text(pane: &str) -> Option<String> {
+    let lines: Vec<&str> = pane.lines().collect();
+    let is_rule = |l: &str| {
+        let r = l.trim();
+        !r.is_empty() && r.chars().all(|c| c == '─')
+    };
+    let top = (0..lines.len().saturating_sub(1)).rev().find(|&i| is_rule(lines[i]) && lines[i + 1].trim_start().starts_with('❯'))?;
+    let first = lines[top + 1].trim_start().trim_start_matches('❯');
+    let choice = first.trim_start().split_once('.').is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    if choice {
+        return None;
+    }
+    let mut parts = vec![first.trim().to_string()];
+    for line in &lines[top + 2..] {
+        if is_rule(line) {
+            break;
+        }
+        parts.push(line.trim().to_string());
+    }
+    let text = parts.join("\n").trim().to_string();
+    if text.starts_with(PLACEHOLDER_HINT) { Some(String::new()) } else { Some(text) }
 }
 
 impl ClaudeCodeEngine {
@@ -503,8 +528,21 @@ impl Engine for ClaudeCodeEngine {
                     self.tmux(tmux::press(&handle.name, "C-b"), None).await?;
                 }
             }
+            Key::Enter => {
+                self.tmux(tmux::press(&handle.name, "Enter"), None).await?;
+            }
         }
         Ok(())
+    }
+
+    async fn input_box(&self, handle: &WorkerHandle) -> InputBox {
+        if self.rt(handle).is_err() {
+            return InputBox::Hidden;
+        }
+        match self.tmux(tmux::capture(&handle.name), None).await {
+            Ok(out) if out.success => input_box_text(&out.stdout).map_or(InputBox::Hidden, InputBox::Text),
+            _ => InputBox::Hidden,
+        }
     }
 
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {
@@ -642,6 +680,20 @@ mod tests {
         let trust = "Do you trust the files in this folder?\n\n❯ 1. Yes, proceed\n  2. No, exit\n";
         assert!(!input_box_shown(trust));
         assert!(!input_box_shown(""));
+    }
+
+    #[test]
+    fn the_input_box_text_is_read_from_a_captured_pane() {
+        let rule = "──────────────────────────";
+        let pane = |body: &str| format!(" ▐▛███▛█   Claude Code v2.1.337\n  ~/t/4\n\n● earlier answer\n{rule}\n{body}\n{rule}\n  ⏸ manual mode on\n");
+        assert_eq!(input_box_text(&pane("❯ ")), Some(String::new()));
+        assert_eq!(input_box_text(&pane("❯")), Some(String::new()));
+        assert_eq!(input_box_text(&pane("❯ hello there")), Some("hello there".to_string()));
+        assert_eq!(input_box_text(&pane("❯ a long message that wraps onto\n  a second line of the box")), Some("a long message that wraps onto\na second line of the box".to_string()));
+        assert_eq!(input_box_text(&pane("❯ Try \"fix lint errors\"")), Some(String::new()));
+        assert_eq!(input_box_text(&pane("❯ 1. Yes\n  2. No")), None);
+        assert_eq!(input_box_text("Do you trust the files in this folder?\n❯ 1. Yes, proceed\n"), None);
+        assert_eq!(input_box_text(""), None);
     }
 
     #[test]

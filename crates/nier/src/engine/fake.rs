@@ -25,11 +25,16 @@ pub struct FakeEngine {
     contexts: Mutex<HashMap<String, ContextRead>>,
     context_reads: AtomicU64,
     session_reads: Mutex<HashMap<String, SessionRead>>,
+    boxes: Mutex<HashMap<String, InputBox>>,
 }
 
 impl FakeEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn set_input_box(&self, name: &str, text: InputBox) {
+        self.boxes.lock().unwrap().insert(name.to_string(), text);
     }
 
     pub fn context_reads(&self) -> u64 {
@@ -195,6 +200,10 @@ impl Engine for FakeEngine {
         let w = workers.get_mut(&handle.name).ok_or_else(|| EngineError::NoWorker(handle.name.clone()))?;
         w.pressed.push(key);
         Ok(())
+    }
+
+    async fn input_box(&self, handle: &WorkerHandle) -> InputBox {
+        self.boxes.lock().unwrap().get(&handle.name).cloned().unwrap_or(InputBox::Unreadable)
     }
 
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {

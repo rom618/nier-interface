@@ -93,6 +93,14 @@ pub struct Resume {
 pub enum Key {
     Escape,
     CtrlB,
+    Enter,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InputBox {
+    Unreadable,
+    Hidden,
+    Text(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,6 +176,9 @@ pub trait Engine: Send + Sync {
     async fn press(&self, handle: &WorkerHandle, key: Key) -> EngineResult<()>;
     async fn interrupt(&self, handle: &WorkerHandle) -> EngineResult<()> {
         self.press(handle, Key::Escape).await
+    }
+    async fn input_box(&self, _handle: &WorkerHandle) -> InputBox {
+        InputBox::Unreadable
     }
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()>;
     async fn alive(&self, handle: &WorkerHandle) -> bool;

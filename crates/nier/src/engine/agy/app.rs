@@ -490,6 +490,7 @@ impl Engine for AgyEngine {
                 rt.core.fifo.write(&json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": rt.core.session_id}})).await
             }
             Key::CtrlB => Err(EngineError::Failed("agy has no background commands".into())),
+            Key::Enter => Err(EngineError::Failed("agy takes no bare Enter".into())),
         }
     }
 
