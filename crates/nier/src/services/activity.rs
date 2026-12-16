@@ -4,9 +4,7 @@ use crate::db::events as events_q;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::stream::StreamMsg;
 use crate::services::workers::Running;
-use serde::Serialize;
 use serde_json::Value;
-use utoipa::ToSchema;
 
 const OUT_TAIL_LINES: usize = 5;
 const MAX_TOOLS: usize = 30;
@@ -81,28 +79,7 @@ pub struct TurnState {
     pub tools: Vec<ToolAct>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
-pub struct ActivityTool {
-    pub id: String,
-    pub name: String,
-    pub arg: String,
-    pub res: String,
-    pub out: Vec<String>,
-    pub running: bool,
-    pub background: bool,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
-pub struct ActivityView {
-    pub thread_id: i64,
-    pub running: bool,
-    pub verb: String,
-    pub started: i64,
-    pub elapsed_ms: i64,
-    pub tokens: i64,
-    pub tools: Vec<ActivityTool>,
-    pub queued: i64,
-}
+pub use crate::services::model::activity::{ActivityTool, ActivityView};
 
 fn first_str<'a>(input: &'a Value, keys: &[&str]) -> &'a str {
     keys.iter().find_map(|k| input.get(*k).and_then(Value::as_str)).unwrap_or("")

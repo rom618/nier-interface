@@ -7,22 +7,7 @@ pub struct HelloResult {
     pub version: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct Sender {
-    pub person: String,
-    pub device: String,
-    pub machine: String,
-    pub harness: Option<String>,
-    pub conv_title: Option<String>,
-    pub mine: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct Attachment {
-    pub name: String,
-    pub mime: String,
-    pub bytes: u64,
-}
+pub use crate::services::model::laposte::{Sender, Attachment};
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Candidate {

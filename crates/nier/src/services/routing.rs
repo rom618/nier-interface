@@ -5,7 +5,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::sort::{names_close, normalized_name};
 use crate::services::topics::{self, TopicKind};
 use crate::services::workers;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::HashSet;
 use utoipa::ToSchema;
 
@@ -18,11 +18,7 @@ pub struct RouteOut {
     pub created: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct SimilarTopic {
-    pub topic_id: i64,
-    pub name: String,
-}
+pub use crate::services::model::item::SimilarTopic;
 
 const STOP_WORDS: &[&str] = &["about", "also", "could", "from", "have", "into", "just", "like", "make", "more", "need", "only", "over", "should", "some", "than", "that", "their", "them", "then", "there", "they", "this", "topic", "what", "when", "will", "with", "would", "your"];
 

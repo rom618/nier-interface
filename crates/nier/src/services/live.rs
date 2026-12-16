@@ -1,9 +1,7 @@
 use crate::AppState;
 use crate::db::{events as events_q, pending as pending_q, topics::ThreadRow};
 use crate::error::ServiceResult;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use utoipa::ToSchema;
 
 pub async fn thread_live(state: &AppState, thread: &ThreadRow) -> ServiceResult<&'static str> {
     match thread.state.as_str() {
@@ -23,27 +21,7 @@ pub async fn thread_live(state: &AppState, thread: &ThreadRow) -> ServiceResult<
     Ok("idle")
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct WorkerMeta {
-    pub model_id: String,
-    pub model_name: String,
-    pub effort: String,
-    pub ctx_used: i64,
-    pub ctx_size: i64,
-    pub ctx_pct: f64,
-    pub cache_warm: bool,
-    pub cache_expires_at: Option<i64>,
-    #[serde(default)]
-    pub cache_until: Option<i64>,
-    #[serde(default)]
-    pub warm_until: Option<i64>,
-    #[serde(default = "status_source")]
-    pub source: String,
-}
-
-fn status_source() -> String {
-    "status".into()
-}
+pub use crate::services::model::worker::{WorkerMeta, WorkerSnapshot};
 
 pub fn estimate_meta(engine: &str, model: &str, effort: &str, ctx_used: i64, ctx_window: Option<i64>) -> WorkerMeta {
     let ctx_size = ctx_window.unwrap_or_else(|| crate::engine::context_window(engine, model));
@@ -60,14 +38,6 @@ pub fn estimate_meta(engine: &str, model: &str, effort: &str, ctx_used: i64, ctx
         warm_until: None,
         source: "estimate".into(),
     }
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema)]
-pub struct WorkerSnapshot {
-    pub state: String,
-    pub turn: bool,
-    pub meta: WorkerMeta,
-    pub hold: bool,
 }
 
 pub async fn main_context(state: &AppState, running: &crate::services::workers::Running) -> Option<crate::engine::ContextRead> {

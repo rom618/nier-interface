@@ -4,27 +4,10 @@ use crate::db::topics as topics_q;
 use crate::db::workers as workers_q;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::stream::StreamMsg;
-use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
-use utoipa::ToSchema;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TaskState {
-    Todo,
-    Run,
-    Done,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
-pub struct TaskLine {
-    pub id: String,
-    pub text: String,
-    pub state: TaskState,
-    pub progress: Option<u8>,
-    pub note: Option<String>,
-}
+pub use crate::services::model::task::{TaskState, TaskLine};
 
 pub const PROGRESS_STEPS: u8 = 5;
 const NOTE_MAX: usize = 300;
