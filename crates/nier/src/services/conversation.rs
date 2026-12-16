@@ -1,5 +1,6 @@
 use crate::AppState;
-use crate::db::events::{self as q, AllHit, EventRow, NewEvent, SearchHit};
+use crate::db::events::{self as q, EventRow, NewEvent};
+pub use crate::db::events::{AllHit, SearchHit};
 use crate::db::{now_ms, topics};
 use crate::error::{ServiceError, ServiceResult};
 use crate::db::events as events_q;

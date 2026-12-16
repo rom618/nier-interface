@@ -1,8 +1,7 @@
 use crate::AppState;
-use crate::db::events::{AllHit, SearchHit};
 use crate::error::ServiceResult;
 use crate::services::commands::{self, CommandOut, CommandView};
-use crate::services::conversation::{self, EventView, RewindOut};
+use crate::services::conversation::{self, AllHit, EventView, RewindOut, SearchHit};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;

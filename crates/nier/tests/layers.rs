@@ -122,9 +122,7 @@ const DB_IMPORTS_SERVICES: &[(&str, usize)] = &[];
 const HTTP_DB_ALLOWED: &[(&str, usize)] = &[
     ("http/agent/items.rs", 1),
     ("http/agent/sort.rs", 1),
-    ("http/agent/topics.rs", 1),
     ("http/agent/writes.rs", 1),
-    ("http/conversation.rs", 1),
     ("http/held.rs", 1),
     ("http/sort.rs", 1),
     ("http/stats.rs", 1),

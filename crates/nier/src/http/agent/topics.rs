@@ -2,7 +2,7 @@ use super::{AgentJson, WriteKey, actor, done, write, yes};
 use crate::AppState;
 use crate::error::{AgentError, ServiceError};
 use crate::services::agent::{self, AgentTopic, TopicOut};
-use crate::services::conversation::EventView;
+use crate::services::conversation::{AllHit, EventView};
 use crate::services::topic_files::{FileEntry};
 use crate::services::topics::InfoPatch;
 use axum::http::header;
@@ -214,8 +214,8 @@ pub struct SearchAllQuery {
     pub limit: Option<i64>,
 }
 
-#[utoipa::path(get, path = "/api/agent/search", tag = "agent", operation_id = "agent_search", params(SearchAllQuery), responses((status = 200, body = Vec<crate::db::events::AllHit>)))]
-pub async fn search_all(State(state): State<AppState>, Query(q): Query<SearchAllQuery>) -> Result<Json<Vec<crate::db::events::AllHit>>, AgentError> {
+#[utoipa::path(get, path = "/api/agent/search", tag = "agent", operation_id = "agent_search", params(SearchAllQuery), responses((status = 200, body = Vec<AllHit>)))]
+pub async fn search_all(State(state): State<AppState>, Query(q): Query<SearchAllQuery>) -> Result<Json<Vec<AllHit>>, AgentError> {
     Ok(Json(crate::services::conversation::search_all(&state, &q.q, q.limit).await?))
 }
 
