@@ -39,8 +39,9 @@ pub fn parse(engine: &str, out: &str) -> Result<Vec<ModelChoice>, String> {
             let model = m["model"].as_str().ok_or("a model has no id")?;
             let label = m["label"].as_str().unwrap_or(model);
             let provider = m["provider"].as_str().map(String::from);
-            let id = match (engine, &provider) {
-                ("pi", Some(p)) => format!("{p}/{model}"),
+            let prefixed = crate::engine::profile_of(engine).is_some_and(|p| p.provider_prefixed_models);
+            let id = match (prefixed, &provider) {
+                (true, Some(p)) => format!("{p}/{model}"),
                 _ => model.to_string(),
             };
             let group = if label != model { "main" } else { "older" };
@@ -61,11 +62,11 @@ async fn run(command: &[String], engine: &str) -> Result<Vec<ModelChoice>, Strin
 }
 
 pub async fn list(state: &AppState, engine: &str, refresh: bool) -> Result<Vec<ModelChoice>, String> {
-    if engine == "claude-code" {
-        return Ok(claude_models());
-    }
-    if engine == "agy" {
-        return Ok(agy_models());
+    use crate::engine::EngineKind;
+    match EngineKind::parse(engine) {
+        Some(EngineKind::ClaudeCode) => return Ok(claude_models()),
+        Some(EngineKind::Agy) => return Ok(agy_models()),
+        Some(EngineKind::Pi | EngineKind::Codex) | None => {}
     }
     let mut cache = state.models.lock().await;
     if refresh {
@@ -90,6 +91,14 @@ mod tests {
         let list = parse("pi", PI).unwrap();
         let view: Vec<(&str, &str, &str)> = list.iter().map(|m| (m.id.as_str(), m.group.as_str(), m.provider.as_deref().unwrap())).collect();
         assert_eq!(view, [("ccflare-codex/sol", "main", "ccflare-codex"), ("ccflare-codex/gpt-6.2-sol", "older", "ccflare-codex"), ("ccflare-openai/qwen", "main", "ccflare-openai")]);
+    }
+
+    #[test]
+    fn only_the_pi_profile_prefixes_ids_and_unknown_engines_stay_bare() {
+        for engine in ["codex", "unknown", "agy", "claude-code"] {
+            let list = parse(engine, &PI.replace("\"pi\"", &format!("\"{engine}\""))).unwrap();
+            assert_eq!(list[0].id, "sol", "{engine}");
+        }
     }
 
     #[test]

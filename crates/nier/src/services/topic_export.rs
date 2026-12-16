@@ -181,7 +181,7 @@ async fn export_from(cfg: &Config, opts: &ExportOpts, topics: &[i64], pool: &db:
         let engine = get_str(row, "engine").unwrap_or("");
         let path = get_str(row, "path").unwrap_or("");
         let id = get_i64(row, "id").unwrap_or(0);
-        if engine != "claude-code" {
+        if !crate::engine::profile_of(engine).is_some_and(|p| p.projects_layout) {
             report.lines.push(format!("WARN transcript {id} ({engine}): its file is not bundled, only the row and its events"));
             continue;
         }

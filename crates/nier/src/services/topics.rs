@@ -293,7 +293,7 @@ async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic:
     if q::get_topic_by_name(&state.pool, &name).await?.is_some() {
         return Err(ServiceError::Conflict("topic exists".into()));
     }
-    let topic = q::create_in(&state.pool, &name, kind.as_str(), &state.config.topics_dir, state.config.permission_judge.new_topic_mode(), engine.unwrap_or("claude-code"), now).await?;
+    let topic = q::create_in(&state.pool, &name, kind.as_str(), &state.config.topics_dir, state.config.permission_judge.new_topic_mode(), engine.unwrap_or(crate::engine::EngineKind::DEFAULT.id()), now).await?;
     crate::services::topic_files::ensure_layout(&crate::services::topic_files::Areas::of(&state.config, topic.id, &topic.folder)).map_err(|e| ServiceError::Internal(format!("create folder: {e}")))?;
     q::insert_thread(&state.pool, topic.id, None, &name, 0, &topic.default_engine, now).await?;
     crate::services::laposte::topics_changed(state);

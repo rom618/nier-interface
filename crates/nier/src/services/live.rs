@@ -71,7 +71,7 @@ pub struct WorkerSnapshot {
 }
 
 pub async fn main_context(state: &AppState, running: &crate::services::workers::Running) -> Option<crate::engine::ContextRead> {
-    if running.engine != "claude-code" {
+    if !crate::engine::profile_of(&running.engine).is_some_and(|p| p.reads_context) {
         return None;
     }
     let thread = crate::db::topics::get_thread(&state.pool, running.thread_id).await.ok()??;

@@ -48,7 +48,7 @@ async fn thread_cwd(state: &AppState, thread_id: i64) -> ServiceResult<(PathBuf,
 }
 
 async fn known_dir(state: &AppState, session: &str) -> Option<PathBuf> {
-    let row = transcripts_q::find(&state.pool, "claude-code", session, "").await.ok().flatten()?;
+    let row = transcripts_q::find(&state.pool, crate::engine::EngineKind::ClaudeCode.id(), session, "").await.ok().flatten()?;
     if row.path.is_empty() {
         return None;
     }

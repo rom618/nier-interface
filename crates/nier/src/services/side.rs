@@ -82,7 +82,7 @@ pub async fn throwaway(state: &AppState, name: String, model: &str, env: Vec<(St
         cwd: PathBuf::from(&chat.folder),
         model: model.into(),
         effort: None,
-        perm_mode: crate::services::topic_ops::worker_mode(state, &chat, "claude-code").0.to_string(),
+        perm_mode: crate::services::topic_ops::worker_mode(state, &chat, crate::engine::EngineKind::DEFAULT.id()).0.to_string(),
         env,
         bootstrap: Some(prompt.to_string()),
         extra_dirs: Vec::new(),
@@ -90,7 +90,7 @@ pub async fn throwaway(state: &AppState, name: String, model: &str, env: Vec<(St
         resume: None,
         ephemeral: true,
     };
-    one_turn(state, spec, prompt, &chat, "claude-code", thread, wait).await
+    one_turn(state, spec, prompt, &chat, crate::engine::EngineKind::DEFAULT.id(), thread, wait).await
 }
 
 /// Runs a throwaway worker for one answer to `prompt` (its bootstrap), then stops it and removes its settings; its session is Nier's own, tied to `thread_id`.

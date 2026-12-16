@@ -282,7 +282,7 @@ async fn import_rows(tx: &mut q::Tx, root: &Path, map: &mut PathMap, report: &mu
         let new = q::insert_row(tx, "transcripts", &row).await?;
         ids.transcripts.insert(old, new);
         bump(&mut report.counts, "transcripts");
-        if engine == "claude-code" {
+        if crate::engine::profile_of(&engine).is_some_and(|p| p.projects_layout) {
             if let Some(rel) = map.projects_relative(&path).filter(|r| safe_relative(r)) {
                 files.push(TranscriptFile { rel: rel.to_string(), dst: PathBuf::from(&new_path), main: agent_empty });
             }
@@ -319,7 +319,7 @@ async fn import_rows(tx: &mut q::Tx, root: &Path, map: &mut PathMap, report: &mu
         set_opt(&mut row, "thread_id", Some(thread));
         row.insert("state".into(), Value::String("dead".into()));
         row.insert("token_hash".into(), Value::String("imported".into()));
-        let engine = get_str(&row, "engine").unwrap_or("claude-code").to_string();
+        let engine = get_str(&row, "engine").unwrap_or(crate::engine::EngineKind::DEFAULT.id()).to_string();
         let new = q::insert_row(tx, "workers", &row).await?;
         q::set_text(tx, "workers", "tmux_name", new, &crate::engine::multi::worker_name(&engine, new)).await?;
         ids.workers.insert(old, new);

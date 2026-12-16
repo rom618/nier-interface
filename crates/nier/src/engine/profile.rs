@@ -17,7 +17,6 @@ pub struct EngineProfile {
     pub session_dirs: for<'a> fn(&'a Config) -> Vec<&'a Path>,
     pub default_model: fn(&Config) -> Option<String>,
     pub default_effort: fn(&Config) -> Option<String>,
-    pub models_builtin: bool,
     pub provider_prefixed_models: bool,
     pub free_model_ids: bool,
     pub projects_layout: bool,
@@ -105,7 +104,6 @@ static PROFILES: [EngineProfile; 4] = [
         session_dirs: claude_dirs,
         default_model: |c| Some(c.default_model.clone()),
         default_effort: |c| Some(c.default_effort.clone()).filter(|e| !e.is_empty()),
-        models_builtin: true,
         provider_prefixed_models: false,
         free_model_ids: true,
         projects_layout: true,
@@ -129,7 +127,6 @@ static PROFILES: [EngineProfile; 4] = [
         session_dirs: pi_dirs,
         default_model: |c| c.pi_model.clone(),
         default_effort: |_| None,
-        models_builtin: false,
         provider_prefixed_models: true,
         free_model_ids: false,
         projects_layout: false,
@@ -153,7 +150,6 @@ static PROFILES: [EngineProfile; 4] = [
         session_dirs: codex_dirs,
         default_model: |c| c.codex_model.clone(),
         default_effort: |_| None,
-        models_builtin: false,
         provider_prefixed_models: false,
         free_model_ids: false,
         projects_layout: false,
@@ -177,7 +173,6 @@ static PROFILES: [EngineProfile; 4] = [
         session_dirs: no_dirs,
         default_model: |c| c.agy_model.clone(),
         default_effort: |_| Some(AGY_DEFAULT_EFFORT.to_string()),
-        models_builtin: true,
         provider_prefixed_models: false,
         free_model_ids: false,
         projects_layout: false,
@@ -246,7 +241,6 @@ mod tests {
     #[test]
     fn flags_pin_old_name_checks() {
         let flags = |f: fn(&EngineProfile) -> bool| profiles().iter().map(f).collect::<Vec<_>>();
-        assert_eq!(flags(|p| p.models_builtin), [true, false, false, true]);
         assert_eq!(flags(|p| p.provider_prefixed_models), [false, true, false, false]);
         assert_eq!(flags(|p| p.free_model_ids), [true, false, false, false]);
         assert_eq!(flags(|p| p.projects_layout), [true, false, false, false]);
