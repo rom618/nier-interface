@@ -39,6 +39,42 @@ pub fn swap_after_ms(context_tokens: i64, small_secs: i64) -> i64 {
     }
 }
 
+pub const RESUME_MAX_CONTEXT_PERCENT: f64 = 80.0;
+
+pub struct ResumeInput {
+    pub now_ms: i64,
+    pub last_usage_ms: Option<i64>,
+    pub last_warm_ok_ms: Option<i64>,
+    pub context_tokens: Option<i64>,
+    pub context_window: i64,
+    pub has_resume_cap: bool,
+    pub same_engine: bool,
+    pub reset_after: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResumeChoice {
+    Resume,
+    Bootstrap,
+}
+
+pub fn resume_choice(i: ResumeInput) -> ResumeChoice {
+    if !i.has_resume_cap || !i.same_engine || i.reset_after {
+        return ResumeChoice::Bootstrap;
+    }
+    let Some(last) = i.last_usage_ms.into_iter().chain(i.last_warm_ok_ms).max() else { return ResumeChoice::Bootstrap };
+    if i.now_ms >= last + CACHE_TTL_MS {
+        return ResumeChoice::Bootstrap;
+    }
+    if let Some(tokens) = i.context_tokens
+        && i.context_window > 0
+        && tokens as f64 * 100.0 >= i.context_window as f64 * RESUME_MAX_CONTEXT_PERCENT
+    {
+        return ResumeChoice::Bootstrap;
+    }
+    ResumeChoice::Resume
+}
+
 pub fn guards_allow(limits_json: &str, now_secs: i64) -> bool {
     let Ok(v) = serde_json::from_str::<Value>(limits_json) else { return false };
     let Some(updated) = v.get("updated_at").and_then(Value::as_i64) else { return false };
@@ -318,5 +354,46 @@ mod tests {
         assert!(!guards_allow(&format!(r#"{{"five_hour":{{"used_percentage":10}},"updated_at":{}}}"#, now - 5000), now), "stale limits refuse");
         assert!(!guards_allow(r#"{"five_hour":{"used_percentage":10}}"#, now), "no date refuses");
         assert!(!guards_allow("not json", now));
+    }
+
+    fn resume_input() -> ResumeInput {
+        ResumeInput { now_ms: 10_000_000, last_usage_ms: Some(9_000_000), last_warm_ok_ms: None, context_tokens: Some(100_000), context_window: 1_000_000, has_resume_cap: true, same_engine: true, reset_after: false }
+    }
+
+    #[test]
+    fn resume_when_warm() {
+        assert_eq!(resume_choice(resume_input()), ResumeChoice::Resume);
+    }
+
+    #[test]
+    fn bootstrap_when_cold() {
+        let i = ResumeInput { last_usage_ms: Some(10_000_000 - CACHE_TTL_MS), ..resume_input() };
+        assert_eq!(resume_choice(i), ResumeChoice::Bootstrap);
+    }
+
+    #[test]
+    fn bootstrap_without_resume_conditions() {
+        assert_eq!(resume_choice(ResumeInput { has_resume_cap: false, ..resume_input() }), ResumeChoice::Bootstrap);
+        assert_eq!(resume_choice(ResumeInput { same_engine: false, ..resume_input() }), ResumeChoice::Bootstrap);
+        assert_eq!(resume_choice(ResumeInput { reset_after: true, ..resume_input() }), ResumeChoice::Bootstrap);
+    }
+
+    #[test]
+    fn bootstrap_when_context_is_large() {
+        assert_eq!(resume_choice(ResumeInput { context_tokens: Some(800_000), ..resume_input() }), ResumeChoice::Bootstrap);
+        assert_eq!(resume_choice(ResumeInput { context_tokens: Some(799_999), ..resume_input() }), ResumeChoice::Resume);
+    }
+
+    #[test]
+    fn warm_up_time_stands_in_for_missing_usage() {
+        let i = ResumeInput { last_usage_ms: None, last_warm_ok_ms: Some(9_500_000), ..resume_input() };
+        assert_eq!(resume_choice(i), ResumeChoice::Resume);
+        let old = ResumeInput { last_usage_ms: Some(1_000_000), last_warm_ok_ms: Some(9_500_000), ..resume_input() };
+        assert_eq!(resume_choice(old), ResumeChoice::Resume);
+    }
+
+    #[test]
+    fn bootstrap_when_both_times_missing() {
+        assert_eq!(resume_choice(ResumeInput { last_usage_ms: None, last_warm_ok_ms: None, ..resume_input() }), ResumeChoice::Bootstrap);
     }
 }
