@@ -142,147 +142,47 @@ export type Item = With<
 >;
 
 export type ClosedItem = With<G.ClosedItem, { state: "closed" | "dismissed"; by: "person" | "agent" | "nier" | null; owner: ItemOwner }>;
-export interface LaposteSender {
-  person: string;
-  device: string;
-  machine: string;
-  harness?: string | null;
-  conv_title?: string | null;
-  mine: boolean;
-}
 
-export interface LaposteAttachment {
-  name: string;
-  mime: string;
-  bytes: number;
-}
-
-export interface LaposteView {
-  mid: string;
-  short: string;
-  stage: "triage" | "topic";
-  from?: LaposteSender | null;
-  header?: string | null;
-  type?: string | null;
-  body: string;
-  summary?: string | null;
-  attachments: LaposteAttachment[];
-  transfer: boolean;
-  useful_until?: number | null;
-  suggested?: SimilarTopic | null;
-  advice?: LaposteAdvice | null;
-  replies: string[];
-  expired: boolean;
-}
-
-/** Haiku's suggested destination for a new La Poste message: a topic (and maybe a thread of it), or a new topic. */
-export interface LaposteAdvice {
-  topic_id?: number | null;
-  topic?: string | null;
-  thread_id?: number | null;
-  thread?: string | null;
-  new_topic?: string | null;
-  reason: string;
-  /** La Poste could not resume the old conversation: the topic that took its place, not Haiku's guess. */
-  resume?: boolean;
-}
-
+export type LaposteSender = G.Sender;
+export type LaposteAttachment = G.Attachment;
+export type LaposteAdvice = G.Advice;
+export type LaposteView = With<G.LaposteView, { stage: "triage" | "topic" }>;
 export type LaposteState = "off" | "connecting" | "live" | "popup" | "down" | "incompatible";
-
-export interface LaposteStatus {
-  state: LaposteState;
-  detail?: string | null;
-}
-
-export interface LapostePerson {
-  address: string;
-  name: string;
-  machines: string[];
-  you: boolean;
-}
-
-export interface LaposteSent {
-  short: string;
-  to: string;
-}
-
+export type LaposteStatus = With<G.StatusView, { state: LaposteState }>;
+export type LapostePerson = G.Person;
+export type LaposteSent = G.SentView;
 export type LaposteType = "question" | "info" | "action";
+export type SimilarTopic = G.SimilarTopic;
+export type ToolInput = With<G.ToolView, { input: Record<string, unknown> }>;
+export type PermRule = G.RuleView;
+export type PermissionsView = With<G.PermissionsView, { mode: PermMode }>;
 
-export interface SimilarTopic {
-  topic_id: number;
-  name: string;
-}
+export interface AskOption { label: string; description?: string; preview?: string; }
 
-export interface ToolInput {
-  name: string;
-  input: Record<string, unknown>;
-}
+export interface AskQuestion { question: string; header?: string; options: AskOption[]; multiSelect?: boolean; }
 
-export interface PermRule {
-  id: number;
-  rule: string;
-}
+export interface FormPart { parent: number; index: number; count: number; question: string; header: string; multi: boolean; options: AskOption[]; }
 
-export interface PermissionsView {
-  mode: PermMode;
-  rules: PermRule[];
-}
-
-export interface AskOption {
-  label: string;
-  description?: string;
-  preview?: string;
-}
-
-export interface AskQuestion {
-  question: string;
-  header?: string;
-  options: AskOption[];
-  multiSelect?: boolean;
-}
-
-export interface FormPart {
-  parent: number;
-  index: number;
-  count: number;
-  question: string;
-  header: string;
-  multi: boolean;
-  options: AskOption[];
-}
-
-export interface ItemAnswerIn {
-  choice?: string;
-  note?: string;
-  answers?: Record<string, string>;
-  topic_id?: number;
-  thread_id?: number;
-  text?: string;
-  until?: number;
-}
-
-export interface SearchHit {
-  event_id: number;
-  thread_id: number;
-  topic_id: number;
-  seq: number;
-  ts: Ms;
-  snippet: string;
-}
-
-export interface AllHit {
-  kind: "topic" | "session" | "message";
-  topic_id: number;
-  topic_name: string;
-  thread_id: number | null;
-  thread_title: string | null;
-  event_id: number | null;
-  seq: number | null;
-  transcript_id: number | null;
-  ts: Ms;
-  snippet: string;
-  archived: boolean;
-}
+export type ItemAnswerIn = G.ItemAnswer;
+export type SearchHit = G.SearchHit;
+export type AllHit = With<
+  G.AllHit,
+  {
+    kind: "topic" | "session" | "message";
+    thread_id: number | null;
+    thread_title: string | null;
+    event_id: number | null;
+    seq: number | null;
+    transcript_id: number | null;
+  }
+>;
+export type DiskView = G.DiskView;
+export type SlotsView = G.SlotsView;
+export type ActivityTool = G.ActivityTool;
+export type Activity = G.ActivityView;
+export type SubAgent = With<G.SubAgentView, { state: "running" | "done" | "failed"; kind?: "agent" | "shell" }>;
+export type ProposalView = With<G.ProposalView, { subject?: string }>;
+export type SubAgentStep = G.Step;
 
 export type StreamMessage =
   | { type: "event"; data: { thread_id: number; event: RawEvent } }
@@ -302,87 +202,6 @@ export type StreamMessage =
   | { type: "topics"; data: Record<string, never> }
   | { type: "held"; data: { thread_id: number; items: Held[] } }
   | { type: "delivery"; data: { thread_id: number; event_id: number; state: Delivery; error?: string | null } };
-
-export interface DiskView {
-  full: boolean;
-  low: boolean;
-  free_bytes: number;
-  path: string;
-}
-
-export interface SlotsView {
-  slots: (number | null)[];
-  pinned: boolean[];
-}
-
-export interface ActivityTool {
-  id: string;
-  name: string;
-  arg: string;
-  res: string;
-  out: string[];
-  running: boolean;
-  background: boolean;
-}
-
-export interface Activity {
-  thread_id: number;
-  running: boolean;
-  verb: string;
-  started: Ms;
-  elapsed_ms: number;
-  tokens: number;
-  queued: number;
-  tools: ActivityTool[];
-}
-
-export interface ProposalView {
-  id: number;
-  run_id: number;
-  topic_id: number | null;
-  topic: string;
-  subject?: string;
-  group_key?: string | null;
-  transcript_ids?: string | null;
-  topic_state?: string | null;
-  action: string;
-  target?: string | null;
-  reason: string;
-  state: string;
-  applied_note?: string | null;
-  created: Ms;
-  decided?: Ms | null;
-}
-
-export interface SubAgent {
-  id: string;
-  thread_id: number;
-  type: string;
-  desc: string;
-  prompt: string;
-  model: string;
-  state: "running" | "done" | "failed";
-  started: Ms;
-  ended: Ms | null;
-  tokens: number;
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens: number;
-  cache_write_tokens: number;
-  background: boolean;
-  now: string;
-  kind?: "agent" | "shell";
-}
-
-export interface SubAgentStep {
-  m?: string;
-  tool?: string;
-  arg?: string;
-  res?: string;
-  out?: string;
-  note?: string;
-}
-
 export interface UsageRow {
   l: string;
   p: number;
