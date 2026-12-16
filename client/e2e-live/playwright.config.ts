@@ -12,16 +12,16 @@ export default defineConfig({
   reporter: [["list"]],
   globalSetup: "./global-setup.ts",
   use: {
-    baseURL: "http://localhost:5173",
+    baseURL: `http://localhost:${process.env.NIER_TEST_VITE ?? "5173"}`,
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "npx vite --port 5173 --strictPort",
+    command: `npx vite --port ${process.env.NIER_TEST_VITE ?? "5173"} --strictPort`,
     cwd: "..",
-    url: "http://localhost:5173",
+    url: `http://localhost:${process.env.NIER_TEST_VITE ?? "5173"}`,
     reuseExistingServer: true,
-    env: { VITE_API_TARGET: "http://127.0.0.1:7349" },
+    env: { VITE_API_TARGET: `http://127.0.0.1:${process.env.NIER_TEST_PORT ?? "7349"}` },
   },
   projects: [
     { name: "desktop", use: { viewport: { width: 1440, height: 900 } } },

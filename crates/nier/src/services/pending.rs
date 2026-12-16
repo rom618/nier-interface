@@ -317,7 +317,8 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
         return Err(ServiceError::Conflict("already answered".into()));
     }
     let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or(Value::Null);
-    let permission_allow = permission_allow(&a);
+    let plan = crate::services::form_view::is_plan(&payload);
+    let permission_allow = if plan { crate::services::form_view::plan_allows(a.choice.as_deref()).or_else(|| permission_allow(&a)) } else { permission_allow(&a) };
     if row.kind == "permission" && permission_allow.is_none() {
         return Err(ServiceError::BadRequest("allow, or choice allow, allow_always or deny, is required for a permission".into()));
     }
@@ -335,13 +336,16 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
         "permission" => match state.pending_waiters.take(id) {
             Some(tx) => {
                 let allow = permission_allow.unwrap_or(false);
-                let message = (!allow).then(|| a.text.clone().unwrap_or_else(|| "The user refused in the Nier interface.".into()));
+                let message = (!allow).then(|| a.text.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| if plan { crate::services::form_view::PLAN_KEEP_PLANNING.into() } else { "The user refused in the Nier interface.".into() }));
                 let always = allow && a.choice.as_deref() == Some(ALLOW_ALWAYS);
                 let updated_permissions = if always { always_rules(&payload) } else { Vec::new() };
                 if always && let Err(e) = remember_rules(state, row.thread_id, &payload).await {
                     tracing::warn!(error = %e, pending_id = id, "allow always rules were not saved for the topic");
                 }
                 let sent = tx.send(Decision { allow, message, updated_permissions, updated_input: None, interrupt: false }).is_ok();
+                if sent && allow && plan && let Some(key) = crate::services::form_view::plan_dialog_key(a.choice.as_deref()) {
+                    crate::services::plan_dialog::close_after_allow(state, row.thread_id, key);
+                }
                 if sent && allow && let Some(note) = a.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
                     let text = format!("Comment on the permission you just got: {note}");
                     if let Err(e) = state.send_message(row.thread_id, &text).await {
@@ -370,6 +374,7 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
     let line = match (row.kind.as_str(), permission_allow) {
         ("permission", Some(true)) if a.choice.as_deref() == Some(ALLOW_ALWAYS) => "allowed always".to_string(),
         ("permission", Some(true)) => "allowed".to_string(),
+        ("permission", Some(false)) if plan => "kept planning".to_string(),
         ("permission", _) => "denied".to_string(),
         _ if is_form => form_answers_text(&a),
         _ => a.choice.clone().or(a.text.clone()).unwrap_or_default(),
@@ -474,7 +479,9 @@ pub async fn mirror_pending(state: &AppState, thread_id: i64, pending_id: i64, k
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let text = if kind == "permission" { permission_summary(payload) } else { payload.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string() };
     let mut choices = normalize_choices(Some(payload));
-    if kind == "permission" {
+    if kind == "permission" && crate::services::form_view::is_plan(payload) {
+        choices = crate::services::form_view::PLAN_CHOICES.iter().map(|(id, label, _)| Choice { id: (*id).into(), label: (*label).into() }).collect();
+    } else if kind == "permission" {
         choices = vec![
             Choice { id: "allow".into(), label: "Allow".into() },
             Choice { id: ALLOW_ALWAYS.into(), label: always_label(payload) },

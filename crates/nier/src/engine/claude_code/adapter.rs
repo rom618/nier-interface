@@ -531,6 +531,13 @@ impl Engine for ClaudeCodeEngine {
             Key::Enter => {
                 self.tmux(tmux::press(&handle.name, "Enter"), None).await?;
             }
+            Key::PlanChoice(n) => {
+                let shown = self.tmux(tmux::capture(&handle.name), None).await?;
+                if !shown.success || !crate::engine::claude_code::plan::dialog_shown(&shown.stdout) {
+                    return Err(EngineError::Failed("the plan dialog is not on screen".into()));
+                }
+                self.tmux(tmux::press(&handle.name, &n.to_string()), None).await?;
+            }
         }
         Ok(())
     }
@@ -592,6 +599,7 @@ impl Engine for ClaudeCodeEngine {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
 
     #[test]

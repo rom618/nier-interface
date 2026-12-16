@@ -491,6 +491,7 @@ impl Engine for AgyEngine {
             }
             Key::CtrlB => Err(EngineError::Failed("agy has no background commands".into())),
             Key::Enter => Err(EngineError::Failed("agy takes no bare Enter".into())),
+            Key::PlanChoice(_) => Err(EngineError::Failed("agy has no plan dialog".into())),
         }
     }
 
