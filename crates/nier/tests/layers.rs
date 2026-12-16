@@ -83,6 +83,7 @@ const RANKS: &[(&str, u8)] = &[
     ("util", 0),
     ("warming", 5),
     ("web", 8),
+    ("worker_spec", 4),
     ("workers", 5),
 ];
 

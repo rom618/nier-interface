@@ -68,3 +68,4 @@ pub mod todo_import;
 pub mod transcripts;
 pub mod warming;
 pub mod workers;
+pub mod worker_spec;

@@ -76,7 +76,7 @@ pub async fn thread_views(state: &AppState, rows: Vec<q::ThreadRow>, activity: &
     for thread in rows {
         let live = crate::services::live::thread_live(state, &thread).await?.to_string();
         let last_activity = activity.iter().find(|(id, _)| *id == thread.id).map(|(_, ts)| *ts);
-        let (model_effective, effort_effective) = (crate::services::topic_ops::effective_model(state, &thread), crate::services::topic_ops::effective_effort(state, &thread));
+        let (model_effective, effort_effective) = (crate::services::worker_spec::effective_model(state, &thread), crate::services::worker_spec::effective_effort(state, &thread));
         out.push(ThreadView { thread, live, last_activity, model_effective, effort_effective });
     }
     Ok(out)

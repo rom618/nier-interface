@@ -205,17 +205,17 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
     let name = crate::engine::multi::worker_name(&thread.engine, worker_id);
     let spec_had_bootstrap = text.is_some();
     let agent_key = crate::services::agent_keys::create_for_worker(&state.pool, worker_id).await?;
-    let (perm_mode, notice) = crate::services::topic_ops::worker_mode(state, &topic, &thread.engine);
+    let (perm_mode, notice) = crate::services::worker_spec::worker_mode(state, &topic, &thread.engine);
     match notice {
-        crate::services::topic_ops::Notice::None => {}
-        crate::services::topic_ops::Notice::AutoOff => notice_once(state, thread.id, crate::services::topic_ops::AUTO_OFF_NOTICE).await?,
-        crate::services::topic_ops::Notice::Unchecked => notice_once(state, thread.id, &crate::services::topic_ops::unchecked_text(state, &thread.engine)).await?,
+        crate::services::worker_spec::Notice::None => {}
+        crate::services::worker_spec::Notice::AutoOff => notice_once(state, thread.id, crate::services::worker_spec::AUTO_OFF_NOTICE).await?,
+        crate::services::worker_spec::Notice::Unchecked => notice_once(state, thread.id, &crate::services::worker_spec::unchecked_text(state, &thread.engine)).await?,
     }
     let spec = WorkerSpec {
         name: name.clone(),
         cwd: folder,
-        model: crate::services::topic_ops::effective_model(state, thread).unwrap_or_default(),
-        effort: crate::services::topic_ops::effective_effort(state, thread),
+        model: crate::services::worker_spec::effective_model(state, thread).unwrap_or_default(),
+        effort: crate::services::worker_spec::effective_effort(state, thread),
         perm_mode: perm_mode.to_string(),
         env: vec![("NIER_WORKER_TOKEN".into(), token), ("NIER_AGENT_KEY".into(), agent_key)],
         settings_dir: state.config.workers_dir.join(worker_id.to_string()),
