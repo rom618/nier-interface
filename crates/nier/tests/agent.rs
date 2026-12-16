@@ -1082,3 +1082,19 @@ async fn a_topic_undo_refuses_when_a_later_item_move_stands() {
     assert_eq!(s, 200, "{v}");
     assert_eq!(nier::db::items::get(&env.state.pool, id).await.unwrap().unwrap().topic_id, Some(topic_id(&env, "alpha").await));
 }
+
+#[tokio::test]
+async fn the_agent_route_creates_a_topic_on_a_chosen_engine() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let (s, v) = call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "on-agy", "kind": "task", "engine": "agy"}))).await;
+    assert_eq!(s, 200, "{v}");
+    let id = v["topic"]["id"].as_i64().unwrap();
+    assert_eq!(v["topic"]["default_engine"], "agy");
+    let row = nier::db::topics::threads_of_topic(&env.state.pool, id).await.unwrap();
+    assert_eq!(row[0].engine, "agy");
+    let (s, _) = call(&env, &w, "POST", "/api/agent/topics", Some(json!({"name": "bad", "kind": "task", "engine": "gemini"}))).await;
+    assert_eq!(s, 400);
+    let (s, v) = call(&env, &w, "GET", &format!("/api/agent/topics/{id}"), None).await;
+    assert_eq!((s, v["default_engine"].as_str()), (200, Some("agy")));
+}

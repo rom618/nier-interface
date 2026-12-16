@@ -262,3 +262,46 @@ async fn migration_0008_backfills_current_folders_on_a_real_shaped_db() {
     let (goal, private): (Option<String>, i64) = sqlx::query_as("SELECT goal, private FROM topics WHERE id = 1").fetch_one(&pool).await.unwrap();
     assert_eq!((goal, private), (None, 0));
 }
+
+#[tokio::test]
+async fn a_topic_created_on_agy_has_it_as_default_and_for_its_first_thread() {
+    let env = common::env().await;
+    let (s, t) = env.call("POST", "/api/topics", Some(json!({"name": "agy-topic", "kind": "task", "engine": "agy"}))).await;
+    assert_eq!(s, 200, "{t}");
+    assert_eq!(t["default_engine"], "agy");
+    assert_eq!(t["threads"][0]["engine"], "agy");
+    let (_, plain) = env.call("POST", "/api/topics", Some(json!({"name": "plain", "kind": "task"}))).await;
+    assert_eq!((plain["default_engine"].as_str(), plain["threads"][0]["engine"].as_str()), (Some("claude-code"), Some("claude-code")));
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    let found = list.as_array().unwrap().iter().find(|x| x["name"] == "agy-topic").unwrap();
+    assert_eq!(found["default_engine"], "agy");
+}
+
+#[tokio::test]
+async fn a_new_thread_takes_the_topic_default_unless_it_names_an_engine() {
+    let env = common::env().await;
+    let (_, area) = env.call("POST", "/api/topics", Some(json!({"name": "nas", "kind": "area", "engine": "pi"}))).await;
+    let (s, t) = env.call("POST", "/api/topics", Some(json!({"name": "disk", "kind": "task", "parent_topic": area["id"]}))).await;
+    assert_eq!(s, 200, "{t}");
+    assert_eq!(t["threads"][1]["engine"], "pi");
+    let (s, t) = env.call("POST", "/api/topics", Some(json!({"name": "net", "kind": "task", "parent_topic": area["id"], "engine": "codex"}))).await;
+    assert_eq!(s, 200, "{t}");
+    assert_eq!(t["threads"][2]["engine"], "codex");
+    assert_eq!(t["default_engine"], "pi");
+}
+
+#[tokio::test]
+async fn an_unknown_engine_at_creation_is_400_and_creates_nothing() {
+    let env = common::env().await;
+    let (s, v) = env.call("POST", "/api/topics", Some(json!({"name": "x", "kind": "task", "engine": "gemini"}))).await;
+    assert_eq!(s, 400);
+    assert!(v["error"].as_str().unwrap_or_default().contains("unknown engine gemini"), "{v}");
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    assert!(list.as_array().unwrap().iter().all(|t| t["name"] != "x"));
+    let (_, area) = env.call("POST", "/api/topics", Some(json!({"name": "a", "kind": "area"}))).await;
+    let (s, _) = env.call("POST", "/api/topics", Some(json!({"name": "t", "kind": "task", "parent_topic": area["id"], "engine": "nope"}))).await;
+    assert_eq!(s, 400);
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    let a = list.as_array().unwrap().iter().find(|t| t["name"] == "a").unwrap();
+    assert_eq!(a["threads"].as_array().unwrap().len(), 1);
+}

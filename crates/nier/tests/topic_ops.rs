@@ -860,3 +860,38 @@ async fn claude_to_pi_and_back_leaves_two_markers_and_the_old_exchange() {
     assert_eq!(engine_markers(&events).len(), 2);
     assert!(events.iter().any(|e| e["body"].to_string().contains("echo: hi")));
 }
+
+#[tokio::test]
+async fn changing_the_topic_default_leaves_existing_threads_and_feeds_the_next_one() {
+    let env = common::env().await;
+    let (_, area) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "area"}))).await;
+    let id = area["id"].as_i64().unwrap();
+    let mut rx = env.state.bus.subscribe();
+    let (s, v) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "agy"}))).await;
+    assert_eq!((s.as_u16(), v["default_engine"].as_str()), (200, Some("agy")), "{v}");
+    let mut topics_sent = 0;
+    while let Ok(m) = rx.try_recv() {
+        if matches!(m, nier::services::stream::StreamMsg::Topics) {
+            topics_sent += 1;
+        }
+    }
+    assert_eq!(topics_sent, 1);
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "next", "kind": "task", "parent_topic": id}))).await;
+    assert_eq!(t["default_engine"], "agy");
+    assert_eq!((t["threads"][0]["engine"].as_str(), t["threads"][1]["engine"].as_str()), (Some("claude-code"), Some("agy")));
+}
+
+#[tokio::test]
+async fn the_topic_default_route_checks_topic_engine_and_kind() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let id = t["id"].as_i64().unwrap();
+    let (s, _) = env.call("POST", &format!("/api/topics/{id}/engine"), Some(json!({"engine": "gemini"}))).await;
+    assert_eq!(s, 400);
+    let (s, _) = env.call("POST", "/api/topics/999/engine", Some(json!({"engine": "pi"}))).await;
+    assert_eq!(s, 404);
+    nier::services::topics::ensure_chat(&env.state).await.unwrap();
+    let chat = nier::db::topics::chat_topic(&env.state.pool).await.unwrap().unwrap();
+    let (s, _) = env.call("POST", &format!("/api/topics/{}/engine", chat.id), Some(json!({"engine": "pi"}))).await;
+    assert_eq!(s, 409);
+}

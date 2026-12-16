@@ -228,3 +228,31 @@ async fn uc_split_9_an_accepted_split_proposal_moves_the_threads_it_names() {
     let (_, list) = env.call("GET", "/api/sort/applied", None).await;
     assert_eq!(list[0]["action"], "split");
 }
+
+#[tokio::test]
+async fn a_split_keeps_the_engines_of_the_threads_and_gives_the_new_topic_the_source_default() {
+    let env = common::env().await;
+    let (_, area) = env.call("POST", "/api/topics", Some(json!({"name": "area", "kind": "area", "engine": "agy"}))).await;
+    let area_id = area["id"].as_i64().unwrap();
+    let (_, with_second) = env.call("POST", "/api/topics", Some(json!({"name": "second", "kind": "area", "parent_topic": area_id, "engine": "codex"}))).await;
+    let second = with_second["threads"][1]["id"].as_i64().unwrap();
+    let (s, v) = split(&env, area_id, json!([{"name": "moved", "threads": [second]}]), false).await;
+    assert_eq!(s, 200, "{v}");
+    let new_topic = v["topics"][0]["topic_id"].as_i64().unwrap();
+    let t = topic_json(&env, new_topic).await;
+    assert_eq!(t["default_engine"], "agy");
+    let moved = nier::db::topics::get_thread(&env.state.pool, second).await.unwrap().unwrap();
+    assert_eq!((moved.topic_id, moved.engine.as_str()), (new_topic, "codex"));
+
+    let (big, thread) = topic(&env, "big", "task").await;
+    nier::db::topics::set_thread_engine(&env.state.pool, thread, "pi", 1).await.unwrap();
+    nier::db::topics::set_topic_default_engine(&env.state.pool, big, "agy", 1).await.unwrap();
+    say(&env, thread, "one").await;
+    say(&env, thread, "two").await;
+    let from = env.events(thread).await.into_iter().find(|e| e["kind"] == "user_text" && e["body"]["text"] == "two").unwrap();
+    let (s, v) = split(&env, big, json!([{"name": "big-two", "range": {"thread_id": thread, "from_event": from["id"]}}]), false).await;
+    assert_eq!(s, 200, "{v}");
+    let range_thread = nier::db::topics::get_thread(&env.state.pool, v["topics"][0]["thread_id"].as_i64().unwrap()).await.unwrap().unwrap();
+    assert_eq!(range_thread.engine, "pi");
+    assert_eq!(topic_json(&env, v["topics"][0]["topic_id"].as_i64().unwrap()).await["default_engine"], "agy");
+}
