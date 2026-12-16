@@ -1,5 +1,6 @@
 mod common;
 use nier::engine::EngineEventKind;
+use nier::services::ports::WorkerControl;
 use serde_json::{Value, json};
 
 async fn send(env: &common::Env, thread: i64, text: &str) -> i64 {
@@ -40,7 +41,7 @@ async fn a_message_sent_while_a_form_was_open_is_read_at_the_first_agent_text_af
     let env = common::env().await;
     let (thread, name) = warm_thread(&env).await;
     nier::db::pending::insert(&env.state.pool, thread, None, "permission", "{}", nier::db::now_ms()).await.unwrap();
-    let id = send(&env, thread, "use green instead").await;
+    let id = env.state.send_from_app(thread, "use green instead").await.unwrap().id;
     let body = env.wait_delivery(thread, id, "delivered").await["body"].clone();
     assert_eq!(body["during_form"], true);
     assert!(body.get("read_at").is_none());
@@ -53,7 +54,7 @@ async fn a_tool_call_also_counts_as_a_reaction() {
     let env = common::env().await;
     let (thread, name) = warm_thread(&env).await;
     nier::db::pending::insert(&env.state.pool, thread, None, "permission", "{}", nier::db::now_ms()).await.unwrap();
-    let id = send(&env, thread, "stop").await;
+    let id = env.state.send_from_app(thread, "stop").await.unwrap().id;
     env.wait_delivery(thread, id, "delivered").await;
     env.engine.push(&name, EngineEventKind::ToolCall { id: "t1".into(), name: "Bash".into(), input: json!({"command": "ls"}) });
     common::wait_for("read by reaction", async || body_of(&env, thread, id).await["read_by"] == "reaction").await;

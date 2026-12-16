@@ -625,7 +625,7 @@ async fn uc_takeover_2_overtaking_denies_a_held_permission_and_closes_its_item()
     let d = &out["hookSpecificOutput"]["decision"];
     assert_eq!(d["behavior"], "deny");
     assert!(d["message"].as_str().unwrap().starts_with("The person wrote a message instead of answering this form."));
-    assert!(d.get("interrupt").is_none());
+    assert_eq!(d["interrupt"], true);
     assert_eq!(closed_line(&rig, id).await, ("overtaken by your message".to_string(), "person".to_string()));
     let answer: String = sqlx::query_scalar("SELECT answer_json FROM pending WHERE id = ?").bind(id).fetch_one(&rig.env.state.pool).await.unwrap();
     assert_eq!(serde_json::from_str::<Value>(&answer).unwrap(), json!({"overtaken": true}));

@@ -694,7 +694,7 @@ async fn a_delivery_message_is_streamed_with_its_state() {
     let mut got = None;
     for _ in 0..200 {
         match tokio::time::timeout(std::time::Duration::from_millis(50), rx.recv()).await {
-            Ok(Ok(StreamMsg::Delivery { thread_id, event_id, state, error })) if event_id == id => {
+            Ok(Ok(StreamMsg::Delivery { thread_id, event_id, state, error })) if event_id == id && state == "delivered" => {
                 got = Some((thread_id, state, error));
                 break;
             }

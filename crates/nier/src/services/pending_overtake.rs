@@ -9,7 +9,7 @@ use crate::services::stream::StreamMsg;
 use serde_json::{Value, json};
 
 pub const TAKEOVER_DENY: &str = "The person wrote a message instead of answering this form. Read it next, before anything else; ask again only if it still applies.";
-pub const TAKEOVER_INTERRUPT: bool = false;
+pub const TAKEOVER_INTERRUPT: bool = true;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Overtaken {
