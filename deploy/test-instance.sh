@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 T="${NIER_TEST_DIR:-$HOME/.cache/nier-test}"
-BIN="$(cd "$(dirname "$0")/.." && pwd)/target/release/nier"
+BIN="${NIER_BIN:-$(cd "$(dirname "$0")/.." && pwd)/target/release/nier}"
 mkdir -p "$T/data" "$T/topics" "$T/scratch" "$T/state" "$T/tmux" "$T/warm" "$T/docs" "$T/legacy-none"
 chmod 700 "$T/tmux"
 ENV=(

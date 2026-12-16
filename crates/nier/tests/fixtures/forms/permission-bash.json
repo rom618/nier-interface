@@ -1,0 +1,77 @@
+{
+  "name": "permission-bash",
+  "claude_version": "2.1.349 (Claude Code)",
+  "hook_payload": {
+    "session_id": "SESSION",
+    "transcript_path": "/work/test/transcript.jsonl",
+    "cwd": "/work/topic",
+    "prompt_id": "PROMPT",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PermissionRequest",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "mkdir forms-dir",
+      "description": "Create forms-dir directory"
+    },
+    "permission_suggestions": [
+      {
+        "type": "addDirectories",
+        "directories": [
+          "/work/topic"
+        ],
+        "destination": "session"
+      },
+      {
+        "type": "setMode",
+        "mode": "acceptEdits",
+        "destination": "session"
+      }
+    ]
+  },
+  "item": {
+    "kind": "permission",
+    "text": "Create forms-dir directory",
+    "short": "Create forms-dir directory",
+    "blocking": true,
+    "allow_other": true,
+    "choices": [
+      {
+        "id": "allow",
+        "label": "Allow"
+      },
+      {
+        "id": "allow_always",
+        "label": "Allow always: edits in /work/topic for this ..."
+      },
+      {
+        "id": "deny",
+        "label": "Deny"
+      }
+    ],
+    "cmd": "mkdir forms-dir",
+    "questions": null,
+    "tool": {
+      "name": "Bash",
+      "input": {
+        "command": "mkdir forms-dir",
+        "description": "Create forms-dir directory"
+      }
+    }
+  },
+  "answer": {
+    "choice": "allow"
+  },
+  "decision": {
+    "allow": true
+  },
+  "accepted": {
+    "evidence": "(Bash completed with no output)"
+  }
+}

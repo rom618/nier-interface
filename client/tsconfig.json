@@ -13,5 +13,5 @@
     "noEmit": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "dev", "e2e", "playwright.config.ts", "vite.config.ts"]
+  "include": ["src", "dev", "e2e", "e2e-live/forms", "playwright.config.ts", "vite.config.ts"]
 }

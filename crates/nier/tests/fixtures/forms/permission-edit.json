@@ -1,0 +1,74 @@
+{
+  "name": "permission-edit",
+  "claude_version": "2.1.349 (Claude Code)",
+  "hook_payload": {
+    "session_id": "SESSION",
+    "transcript_path": "/work/test/transcript.jsonl",
+    "cwd": "/work/topic",
+    "prompt_id": "PROMPT",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PermissionRequest",
+    "tool_name": "Edit",
+    "tool_input": {
+      "file_path": "/work/topic/notes.txt",
+      "old_string": "one",
+      "new_string": "two",
+      "replace_all": false
+    },
+    "permission_suggestions": [
+      {
+        "type": "setMode",
+        "mode": "acceptEdits",
+        "destination": "session"
+      }
+    ]
+  },
+  "item": {
+    "kind": "permission",
+    "text": "Use Edit: /work/topic/notes.txt",
+    "short": "Use Edit: /work/topic/notes.txt",
+    "blocking": true,
+    "allow_other": true,
+    "choices": [
+      {
+        "id": "allow",
+        "label": "Allow"
+      },
+      {
+        "id": "allow_always",
+        "label": "Allow always: edits for this session"
+      },
+      {
+        "id": "deny",
+        "label": "Deny"
+      }
+    ],
+    "cmd": null,
+    "questions": null,
+    "tool": {
+      "name": "Edit",
+      "input": {
+        "file_path": "/work/topic/notes.txt",
+        "old_string": "one",
+        "new_string": "two",
+        "replace_all": false
+      }
+    }
+  },
+  "answer": {
+    "choice": "allow"
+  },
+  "decision": {
+    "allow": true
+  },
+  "accepted": {
+    "evidence": "The file /work/topic/notes.txt has been updated successfully. (file state is current in your context — no need to Read it back)"
+  }
+}
