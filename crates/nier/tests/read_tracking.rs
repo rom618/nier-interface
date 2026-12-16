@@ -69,3 +69,20 @@ async fn an_ordinary_message_is_not_read_by_an_agent_text() {
     env.wait_events(thread, 4).await;
     assert!(body_of(&env, thread, id).await.get("read_at").is_none());
 }
+
+#[tokio::test]
+async fn a_skill_command_right_after_the_bootstrap_is_read_and_its_answer_is_shown() {
+    let env = common::env().await;
+    let thread = env.new_thread("job").await;
+    env.engine.set_no_echo(true);
+    let id = send(&env, thread, "/ping hello there").await;
+    env.wait_delivery(thread, id, "delivered").await;
+    let name = env.engine.names()[0].clone();
+    env.engine.push(&name, EngineEventKind::UserText { text: format!("{}\n{} bootstrap", nier::engine::APP_LABEL, nier::engine::INTERNAL_MARKER) });
+    env.engine.push(&name, EngineEventKind::AssistantText { text: "ok".into(), message_id: None, stop_reason: None });
+    env.engine.push(&name, EngineEventKind::TurnEnd);
+    env.engine.push(&name, EngineEventKind::HarnessText { text: "<command-message>ping</command-message>\n<command-name>/ping</command-name>\n<command-args>hello there</command-args>".into() });
+    env.engine.push(&name, EngineEventKind::AssistantText { text: "pong-ok".into(), message_id: None, stop_reason: None });
+    common::wait_for("the answer shown", async || env.events(thread).await.iter().any(|e| e["body"]["text"] == "pong-ok")).await;
+    assert_eq!(body_of(&env, thread, id).await["read_by"], "echo");
+}

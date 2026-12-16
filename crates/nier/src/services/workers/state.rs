@@ -18,6 +18,11 @@ impl InternalTracker {
             self.active = crate::engine::is_internal(text);
             return self.active;
         }
+        if let EngineEventKind::HarnessText { text } = kind
+            && crate::engine::claude_code::transcript::command_text(text).is_some()
+        {
+            self.active = false;
+        }
         self.active
     }
 }
@@ -532,6 +537,18 @@ mod tests {
         step(&mut s, WorkerEvent::StopBegin, 200);
         assert!(s.stopping);
         assert_eq!(label(&s), "stopping");
+    }
+
+    #[test]
+    fn a_skill_command_line_starts_a_turn_of_the_person_after_an_internal_one() {
+        let mut t = InternalTracker::default();
+        assert!(t.observe(&EngineEventKind::UserText { text: format!("{}\n{} handoff", crate::engine::APP_LABEL, crate::engine::INTERNAL_MARKER) }));
+        assert!(t.observe(&EngineEventKind::AssistantText { text: "ok".into(), message_id: None, stop_reason: None }));
+        let command = EngineEventKind::HarnessText { text: "<command-message>ping</command-message>\n<command-name>/ping</command-name>\n<command-args>hi</command-args>".into() };
+        assert!(!t.observe(&command));
+        assert!(!t.observe(&EngineEventKind::AssistantText { text: "pong".into(), message_id: None, stop_reason: None }));
+        let other = EngineEventKind::HarnessText { text: "<task-notification>x</task-notification>".into() };
+        assert!(!t.observe(&other));
     }
 
     #[test]
