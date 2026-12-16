@@ -125,7 +125,7 @@ async fn serve_mirror() -> anyhow::Result<()> {
     nier::services::mirror_watch::spawn(state.clone(), swap);
     tracing::info!(addr = %config.http_addr, db = %config.db_path.display(), "nier mirror listening");
     if let Some(addr) = config.extra_http_addr.clone() {
-        nier::services::extra_listener::spawn(addr, nier::extra_router(state.clone()));
+        nier::http::extra_listener::spawn(addr, nier::extra_router(state.clone()));
     }
     let router = nier::router(state);
     axum::serve(listener, router).await?;
@@ -162,7 +162,7 @@ async fn serve() -> anyhow::Result<()> {
     });
     let router = nier::router(state.clone());
     if let Some(addr) = state.config.extra_http_addr.clone() {
-        nier::services::extra_listener::spawn(addr, nier::extra_router(state.clone()));
+        nier::http::extra_listener::spawn(addr, nier::extra_router(state.clone()));
     }
     axum::serve(listener, router).await?;
     Ok(())
