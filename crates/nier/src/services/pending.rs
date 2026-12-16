@@ -91,6 +91,7 @@ pub struct Decision {
     pub allow: bool,
     pub message: Option<String>,
     pub updated_input: Option<Value>,
+    pub interrupt: bool,
 }
 
 #[derive(Default)]
@@ -105,7 +106,7 @@ impl Waiters {
         rx
     }
 
-    fn take(&self, id: i64) -> Option<oneshot::Sender<Decision>> {
+    pub fn take(&self, id: i64) -> Option<oneshot::Sender<Decision>> {
         self.map.lock().unwrap().remove(&id)
     }
 
@@ -338,7 +339,7 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
                 if always && let Err(e) = remember_rules(state, row.thread_id, &payload).await {
                     tracing::warn!(error = %e, pending_id = id, "allow always rules were not saved for the topic");
                 }
-                let sent = tx.send(Decision { allow, message, updated_permissions, updated_input: None }).is_ok();
+                let sent = tx.send(Decision { allow, message, updated_permissions, updated_input: None, interrupt: false }).is_ok();
                 if sent && allow && let Some(note) = a.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
                     let text = format!("Comment on the permission you just got: {note}");
                     if let Err(e) = state.send_message(row.thread_id, &text).await {
@@ -461,6 +462,9 @@ pub fn decision_json(d: &Decision) -> Value {
     if let Some(i) = &d.updated_input {
         v["updated_input"] = i.clone();
     }
+    if d.interrupt {
+        v["interrupt"] = json!(true);
+    }
     v
 }
 
@@ -580,9 +584,9 @@ mod tests {
 
     #[test]
     fn decision_shapes() {
-        assert_eq!(decision_json(&Decision { allow: true, message: None, updated_permissions: vec![], updated_input: None }), json!({"allow": true}));
-        assert_eq!(decision_json(&Decision { allow: false, message: Some("no".into()), updated_permissions: vec![], updated_input: None }), json!({"allow": false, "message": "no"}));
-        let always = decision_json(&Decision { allow: true, message: None, updated_permissions: vec![json!({"type": "setMode"})], updated_input: None });
+        assert_eq!(decision_json(&Decision { allow: true, message: None, updated_permissions: vec![], updated_input: None, interrupt: false }), json!({"allow": true}));
+        assert_eq!(decision_json(&Decision { allow: false, message: Some("no".into()), updated_permissions: vec![], updated_input: None, interrupt: false }), json!({"allow": false, "message": "no"}));
+        let always = decision_json(&Decision { allow: true, message: None, updated_permissions: vec![json!({"type": "setMode"})], updated_input: None, interrupt: false });
         assert_eq!(always["updated_permissions"][0]["type"], "setMode");
     }
 }

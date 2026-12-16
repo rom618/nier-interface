@@ -605,3 +605,70 @@ async fn a_repeated_button_returns_the_open_item_and_adds_no_line() {
     let renew = open.as_array().unwrap().iter().filter(|i| i["kind"] == "later" && i["text"] == "renew the domain").count();
     assert_eq!(renew, 1);
 }
+
+async fn closed_line(rig: &Rig, pending_id: i64) -> (String, String) {
+    sqlx::query_as("SELECT closed_line, closed_by FROM items WHERE pending_id = ? AND state = 'closed'").bind(pending_id).fetch_one(&rig.env.state.pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn uc_takeover_2_overtaking_denies_a_held_permission_and_closes_its_item() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let payload = json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "ls"}, "session_id": "s"}).to_string();
+    let run = tokio::spawn(async move { hook::run(&payload, &c).await });
+    let id = open_pending_via_db(&rig).await;
+    let done = nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap();
+    assert_eq!(done.len(), 1);
+    assert_eq!((done[0].pending_id, done[0].context.clone()), (id, None));
+    let out = run.await.unwrap();
+    let d = &out["hookSpecificOutput"]["decision"];
+    assert_eq!(d["behavior"], "deny");
+    assert!(d["message"].as_str().unwrap().starts_with("The person wrote a message instead of answering this form."));
+    assert!(d.get("interrupt").is_none());
+    assert_eq!(closed_line(&rig, id).await, ("overtaken by your message".to_string(), "person".to_string()));
+    let answer: String = sqlx::query_scalar("SELECT answer_json FROM pending WHERE id = ?").bind(id).fetch_one(&rig.env.state.pool).await.unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&answer).unwrap(), json!({"overtaken": true}));
+    let events = rig.env.wait_events(rig.thread, 1).await;
+    assert!(events.iter().any(|e| e["kind"] == "notice" && e["body"]["text"].as_str().unwrap().contains("instead of answering")));
+    assert!(nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn uc_takeover_2_overtaking_a_form_denies_the_hook_and_a_late_answer_conflicts() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let questions = json!([{"question": "Pick a color?", "header": "Color", "options": [{"label": "Red"}, {"label": "Blue"}], "multiSelect": false}]);
+    let payload = json!({"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": {"questions": questions}, "session_id": "s"}).to_string();
+    let run = tokio::spawn(async move { hook::run(&payload, &c).await });
+    let id = open_pending_via_db(&rig).await;
+    let done = nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap();
+    assert_eq!(done[0].context, None);
+    assert_eq!(run.await.unwrap()["hookSpecificOutput"]["decision"]["behavior"], "deny");
+    assert_eq!(closed_line(&rig, id).await.0, "overtaken by your message");
+    let late = pending::answer(&rig.env.state, id, AnswerIn { answers: Some([("Pick a color?".to_string(), "Red".to_string())].into()), ..Default::default() }, "s").await;
+    assert!(matches!(late, Err(nier::error::ServiceError::Conflict(_))));
+}
+
+#[tokio::test]
+async fn uc_takeover_3_overtaking_a_button_question_hands_its_text_back_as_context() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let (_, v) = c.call("POST", "/internal/button", Some(json!({"verb": "question", "text": "Which db?"}))).await.unwrap();
+    let id = v["pending_id"].as_i64().unwrap();
+    let done = nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap();
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].context.as_deref(), Some(format!("Question #{id} was: \"Which db?\"").as_str()));
+    assert_eq!(closed_line(&rig, id).await.0, "overtaken by your message");
+}
+
+#[tokio::test]
+async fn overtaking_leaves_other_threads_alone() {
+    let rig = rig().await;
+    let other = rig.env.new_thread("beta").await;
+    add_worker(&rig.env, other, 78, "tok-beta").await;
+    let c = caller(&rig, "tok-beta");
+    tokio::spawn(async move { c.call("POST", "/internal/permission", Some(json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}))).await });
+    open_pending_via_db(&rig).await;
+    assert!(nier::services::pending_overtake::overtake_thread(&rig.env.state, rig.thread).await.unwrap().is_empty());
+    assert_eq!(nier::services::pending_overtake::overtake_thread(&rig.env.state, other).await.unwrap().len(), 1);
+}

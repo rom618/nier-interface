@@ -41,6 +41,10 @@ pub async fn list_open(pool: &Pool) -> Result<Vec<PendingRow>, DbError> {
     sqlx::query_as(pending_select!("WHERE answered IS NULL ORDER BY id")).fetch_all(pool).await
 }
 
+pub async fn list_open_for_thread(pool: &Pool, thread_id: i64) -> Result<Vec<PendingRow>, DbError> {
+    sqlx::query_as(pending_select!("WHERE thread_id = ? AND answered IS NULL ORDER BY id")).bind(thread_id).fetch_all(pool).await
+}
+
 pub async fn count_open_for_thread(pool: &Pool, thread_id: i64) -> Result<i64, DbError> {
     sqlx::query_scalar("SELECT count(*) FROM pending WHERE thread_id = ? AND answered IS NULL").bind(thread_id).fetch_one(pool).await
 }
