@@ -10,6 +10,7 @@ ENV=(
   NIER_SOCKET="$T/state/nier.sock"
   NIER_TOPICS="$T/topics"
   NIER_SCRATCH="$T/scratch"
+  NIER_REPOS="$T/repos"
   NIER_LEGACY_ISSUES="$T/legacy-none"
   NIER_CLIENT_TOKEN="$T/state/test-token"
   NIER_CIEL_DSN="$T/state/no-dsn"

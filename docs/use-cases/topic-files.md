@@ -24,6 +24,8 @@ Scratch `<scratch_dir>/<id>` (`NIER_SCRATCH`, default `~/.cache/nier/topics/<id>
 | `tmp/` | `tmp/` | throwaway files, deleted 30 days after their newest mtime, moved to `trash/` on archive |
 | `out/` | `scratch-out/` | large outputs for rom (videos, big images, archives) |
 
+Shared clones `<repos_dir>/<name>` (`NIER_REPOS`, default `~/.cache/nier/repos`): one clone per repository, each topic's worktrees live in its `work/`; Nier never cleans it.
+
 `topic_files.rs` owns both areas: `resolve` maps the prefixes `in out pending handoffs` into the
 topic folder and `work tmp scratch-out` into scratch, with the same safety checks.
 

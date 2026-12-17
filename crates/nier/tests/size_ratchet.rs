@@ -15,7 +15,7 @@ const FILES_OVER: &[(&str, usize)] = &[
 
 const FNS_OVER: &[(&str, usize)] = &[
     ("cli/mcp.rs:call_tool", 82),
-    ("config.rs:from_env", 85),
+    ("config.rs:from_env", 82),
     ("lib.rs:person_routes", 100),
     ("services/buttons.rs:press", 123),
     ("services/migrate.rs:migrate_topic", 81),

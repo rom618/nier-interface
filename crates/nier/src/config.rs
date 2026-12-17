@@ -7,6 +7,7 @@ pub struct Config {
     pub socket_path: PathBuf,
     pub topics_dir: PathBuf,
     pub scratch_dir: PathBuf,
+    pub repos_dir: PathBuf,
     pub large_file_bytes: u64,
     pub legacy_issues_dir: Option<PathBuf>,
     pub upload_max_bytes: u64,
@@ -120,6 +121,14 @@ pub enum UsageConfig {
 pub enum KeySource {
     File { path: PathBuf, private: bool },
     Command(Vec<String>),
+}
+
+fn parse_polkit_agent(v: Option<String>) -> Option<bool> {
+    v.and_then(|v| match v.trim() {
+        "1" | "true" | "yes" => Some(true),
+        "0" | "false" | "no" => Some(false),
+        _ => None,
+    })
 }
 
 pub fn parse_usage(kind: Option<&str>, var: impl Fn(&str) -> Option<String>, home: &std::path::Path) -> Result<UsageConfig, String> {
@@ -305,6 +314,7 @@ impl Config {
             socket_path: env_path("NIER_SOCKET", || runtime.join("nier/nier.sock")),
             topics_dir: env_path("NIER_TOPICS", || data.join("topics")),
             scratch_dir: env_path("NIER_SCRATCH", || home.join(".cache/nier/topics")),
+            repos_dir: env_path("NIER_REPOS", || home.join(".cache/nier/repos")),
             large_file_bytes: 50 * 1024 * 1024,
             legacy_issues_dir: std::env::var_os("NIER_LEGACY_ISSUES").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()),
             upload_max_bytes: 500 * 1024 * 1024,
@@ -344,11 +354,7 @@ impl Config {
             reader_repos: std::env::var("NIER_READER_REPOS")
                 .map(|v| parse_reader_repos(&v).unwrap_or_else(|e| panic!("NIER_READER_REPOS: {e}")))
                 .unwrap_or_else(|_| vec![ReaderRepo { name: "replicant".into(), root: home.join(".local/state/ccflare-concierge/briques"), kind: ReaderKind::Briques }]),
-            polkit_agent: std::env::var("NIER_POLKIT_AGENT").ok().and_then(|v| match v.trim() {
-                "1" | "true" | "yes" => Some(true),
-                "0" | "false" | "no" => Some(false),
-                _ => None,
-            }),
+            polkit_agent: parse_polkit_agent(std::env::var("NIER_POLKIT_AGENT").ok()),
             warm_dir: env_path("NIER_WARM_DIR", || runtime.join("cache-keepalive-fork")),
             worker_plugin_dirs: worker_plugin_dirs(std::env::var("NIER_WORKER_PLUGIN_DIRS").ok(), std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).as_deref()),
             rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
@@ -386,6 +392,7 @@ impl Config {
         c.socket_path = dir.join("run/nier.sock");
         c.topics_dir = dir.join("topics");
         c.scratch_dir = dir.join("scratch");
+        c.repos_dir = dir.join("repos");
         c.legacy_issues_dir = Some(dir.join("issues"));
         c.client_token_path = dir.join("state/client-token");
         c.claude_projects_dir = dir.join("projects");
