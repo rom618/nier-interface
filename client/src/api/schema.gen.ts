@@ -614,6 +614,13 @@ export interface ModelOut {
   model?: string | null;
 }
 
+export interface MoveEventsIn {
+  dry_run?: boolean;
+  from_event: number;
+  to_event?: number | null;
+  to_thread: number;
+}
+
 export interface MoveIn {
   area: string;
   dry_run?: boolean;
@@ -1136,7 +1143,7 @@ export interface TopicRow {
   updated: number;
 }
 
-export type TopicView = TopicRow & ({ blocking_items: number; last_activity?: number | null; last_line?: string | null; moved_to?: MovedTo | null; needs_you: boolean; open_items: number; started: boolean; threads: ThreadView[] });
+export type TopicView = TopicRow & ({ blocking_items: number; home: string; last_activity?: number | null; last_line?: string | null; moved_to?: MovedTo | null; needs_you: boolean; open_items: number; scratch: string; started: boolean; threads: ThreadView[] });
 
 export interface TranscriptChangeOut {
   action: string;

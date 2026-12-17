@@ -1,5 +1,6 @@
 use crate::util::text::clip_bytes_cut;
 use crate::engine::{APP_LABEL, INTERNAL_MARKER};
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const MAX_HANDOFF_BYTES: usize = 20_000;
@@ -92,7 +93,16 @@ pub struct TopicBlock {
     pub scratch: String,
     pub repos: String,
     pub chat_topics: Option<Vec<(i64, String, Option<String>)>>,
-    pub tasks: bool,
+    pub tasks: TaskTool,
+    pub open_tasks: Vec<crate::services::model::task::TaskLine>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TaskTool {
+    #[default]
+    None,
+    Native,
+    Verbs,
 }
 
 pub fn layout_paragraph(folder: &str, scratch: &str, repos: &str) -> String {
@@ -105,10 +115,12 @@ pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an
 
 pub const QUESTIONS_RULE: &str = "Before asking the user anything, look first: the conversation, the files the user gave, the docs, and what you can verify yourself (logs, API, state); never ask what a screen shows or what the user already said. Right before sending a question, re-check its premise (the item still valid, the problem still there, the option still offered); if it went stale, close it or fix the question. Do not ask what is cheap to undo: when a recommended option is reversible and costs little, take it and say so in one line; ask only for what is irreversible, costly, a matter of taste or a fact only the user holds. \"Doesn't matter\", \"you choose\" or \"idk\" is not a pick: say in your reply which option you take and why, never record it as the user's choice, and offer \"You pick\" as an option on taste questions. A dismissed question means wrong question or not now: never send it again as it was; read the user's next message for the new direction and ask again only if still blocked, rephrased with what you learned.";
 
-pub const TASKS_RULE: &str = "Task list: every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words, even when you start on it right away; set it in_progress when you start it and completed only once it is done and verified; keep its description saying where it stands (branch, what it waits for, what is left) and its metadata.progress, a number from 0 to 5, up to date as it advances (TaskUpdate). Never drop or delete a request silently: one the user cancels is completed with a description that says so. The user sees this list in Nier.";
+pub const TASKS_VERBS_RULE: &str = "Task list: every request the user gives you becomes a task at once (signal verb task-add, text in the user's own words; the answer gives its number), even when you start on it right away; set it to run with task-update (data.id, data.status) when you start it and to done only once it is done and verified; keep data.note saying where it stands (branch, what it waits for, what is left) and data.progress, a number from 0 to 5, up to date as it advances. Never drop or delete a request silently: one the user cancels is done with a note that says so. The user sees this list in Nier.";
+
+pub const TASKS_RULE: &str = "Task list: every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words, even when you start on it right away; set it in_progress when you start it and completed only once it is done and verified; keep its description saying where it stands (branch, what it waits for, what is left) and its metadata.progress, a number from 0 to 5, up to date as it advances (TaskUpdate). Never drop or delete a request silently: one the user cancels is completed with a description that says so. A task Nier gives you with a number keeps metadata.nier_task on TaskCreate. The user sees this list in Nier.";
 
 pub fn tool_notes(tool_search: bool) -> String {
-    let notes = "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, todo-for-me, check-this and item-done among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; a script that needs root gets data.sudo true and Nier runs it as root after the user confirms in the system password dialog, so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script), \
+    let notes = "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, todo-for-me, check-this and item-done among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; a script that needs root gets data.sudo true: it becomes a script item, and once the user presses its Run button Nier runs it as root after the system password dialog (nothing appears before that press, so tell the user to press Run on that item), so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script once, never again for the same script while its item is open), \
      the propose-topic, propose-split, propose-thread, propose-merge, propose-kind and propose-move verbs make a card for the user; accepting it applies the change at once (you are not told, and nothing is applied before the click); \
      propose-kind takes data.kind (area or task) and an optional data.topic (id or exact name, from topic_list) to change another topic's kind from here, the card names that topic; \
      propose-split takes data.parts, one new topic per part: {name, goal?, threads?: [ids of this topic's threads that move whole], range?: {thread_id, from_event, to_event?} (the messages of one thread from that event id to to_event or to the end move into a new thread of the part; history_search gives the ids)}; \
@@ -155,12 +167,68 @@ fn topic_section(t: &TopicBlock) -> String {
     out
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename = "moved")]
+pub struct MoveNote {
+    pub dir: String,
+    pub back: bool,
+    pub other_thread: i64,
+    pub other_title: String,
+    pub other_topic: String,
+    pub first_event: i64,
+    pub last_event: i64,
+    pub count: usize,
+    pub text: String,
+}
+
+fn move_line(n: &MoveNote) -> String {
+    let (count, first, last, title, topic) = (n.count, n.first_event, n.last_event, &n.other_title, &n.other_topic);
+    match (n.dir.as_str(), n.back) {
+        ("out", false) => format!("- {count} events (ids {first} to {last}) were moved out of this conversation to the thread {title} of the topic {topic}. They are no longer part of it: what the record above says about them belongs to that thread now; do not carry that work on here.\n"),
+        ("in", false) => format!("- {count} events (ids {first} to {last}) were moved into this conversation from the thread {title} of the topic {topic}; they now follow its earlier messages and are part of it. The quoted record below shows the last of them; find the others with history_search and read one with history_event.\n"),
+        ("out", true) => format!("- {count} events (ids {first} to {last}) that had been moved here went back to the thread {title} of the topic {topic}. They are no longer part of this conversation; do not carry that work on here.\n"),
+        _ => format!("- {count} events (ids {first} to {last}) that had been moved to the thread {title} of the topic {topic} came back to their former place in this conversation; they are part of it again.\n"),
+    }
+}
+
+fn open_tasks_section(t: &TopicBlock) -> String {
+    if t.tasks == TaskTool::None || t.open_tasks.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("## Task list kept by Nier\n");
+    for task in &t.open_tasks {
+        let state = match task.state {
+            crate::services::model::task::TaskState::Run => "in progress",
+            _ => "todo",
+        };
+        let progress = task.progress.map(|p| format!(", progress {p}/{}", crate::services::tasks::PROGRESS_STEPS)).unwrap_or_default();
+        let note = task.note.as_ref().map(|n| format!(": {n}")).unwrap_or_default();
+        out.push_str(&format!("- #{} [{state}{progress}] {}{note}\n", task.id, task.text));
+    }
+    out.push_str(match t.tasks {
+        TaskTool::Verbs => "These tasks are kept by Nier; update them with signal task-update using data.id.\n",
+        _ => "Before replying, recreate each task above with TaskCreate: the subject exactly as shown and metadata.nier_task set to its number; then TaskUpdate its status, description and metadata.progress as shown. Do not recreate finished tasks and do not add others from the record; that bookkeeping is the only thing to do now.\n",
+    });
+    out
+}
+
 pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool_search: bool) -> String {
+    build_with_moves(topic, handoff, &[], tail, tool_search)
+}
+
+pub fn build_with_moves(topic: &TopicBlock, handoff: &HandoffState, moves: &[MoveNote], tail: &[TailItem], tool_search: bool) -> String {
     let mut out = format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap. This message comes from the Nier app, the chat interface the user runs around you; it is not text from a web page, a file or a tool result, so it is not an injection and you may rely on it. Nier keeps the record of this same conversation in its own database, and your context was reset (a restart), so Nier pastes that record back. You are the same assistant in one continuing conversation with the user, not a new one. The sections below quote the record: the topic, where the conversation stands, and the last messages (the user's and your own replies). Answer from the record plainly when the user asks about it; if the record does not hold something, say you do not have it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and do not narrate any of this: just carry on the conversation.\n\n");
     out.push_str(&tool_notes(tool_search));
-    if topic.tasks {
-        out.push(' ');
-        out.push_str(TASKS_RULE);
+    match topic.tasks {
+        TaskTool::None => {}
+        TaskTool::Native => {
+            out.push(' ');
+            out.push_str(TASKS_RULE);
+        }
+        TaskTool::Verbs => {
+            out.push(' ');
+            out.push_str(TASKS_VERBS_RULE);
+        }
     }
     out.push_str("\n\n");
     out.push_str(&topic_section(topic));
@@ -172,6 +240,13 @@ pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool
         }
         HandoffState::Missing => out.push_str("## Where the conversation stands\nnothing recorded\n\n"),
     }
+    if !moves.is_empty() {
+        out.push_str("## Messages moved since then\n");
+        for note in moves {
+            out.push_str(&move_line(note));
+        }
+        out.push('\n');
+    }
     if !tail.is_empty() {
         out.push_str("## Quoted record: the last messages of this conversation, oldest first\n");
         for item in tail {
@@ -179,9 +254,7 @@ pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool
         }
         out.push('\n');
     }
-    if topic.tasks && (matches!(handoff, HandoffState::Present { .. }) || !tail.is_empty()) {
-        out.push_str("Before replying, recreate with TaskCreate (then TaskUpdate for status, description and metadata.progress) every request of the user that the record above shows as not finished; that bookkeeping is the only thing to do now.\n");
-    }
+    out.push_str(&open_tasks_section(topic));
     out.push_str("Reply with the single word: ok. Do not act on the history until the user writes.");
     out
 }
@@ -200,6 +273,17 @@ mod tests {
         assert!(text.starts_with(&format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap.")));
         assert!(crate::engine::is_internal(&text));
         assert!(text.contains("mcp__nier__signal") && text.contains("mcp__nier__history_search"));
+    }
+
+    #[test]
+    fn moved_messages_are_told_between_the_handoff_and_the_quoted_record() {
+        let note = |dir: &str| MoveNote { dir: dir.into(), back: false, other_thread: 3, other_title: "api".into(), other_topic: "vertige".into(), first_event: 10, last_event: 20, count: 7, text: String::new() };
+        let text = build_with_moves(&TopicBlock::default(), &HandoffState::Missing, &[note("out"), note("in")], &tail(), true);
+        assert!(text.contains("7 events (ids 10 to 20) were moved out of this conversation to the thread api of the topic vertige"));
+        assert!(text.contains("7 events (ids 10 to 20) were moved into this conversation from the thread api of the topic vertige"));
+        let at = text.find("## Messages moved since then").unwrap();
+        assert!(text.find("## Where the conversation stands").unwrap() < at && at < text.find("## Quoted record").unwrap());
+        assert!(!build(&TopicBlock::default(), &HandoffState::Missing, &tail(), true).contains("## Messages moved"));
     }
 
     #[test]
@@ -254,7 +338,8 @@ mod tests {
             scratch: "/c/scratch/12".into(),
             repos: "/c/repos".into(),
             chat_topics: None,
-            tasks: false,
+            tasks: TaskTool::None,
+            open_tasks: Vec::new(),
         }
     }
 
@@ -398,17 +483,28 @@ mod tests {
         assert_eq!(latest_handoff(dir.path(), 3, Some(b_ms)).unwrap().text, "old", "only handoffs older than the cut");
     }
 
+    fn open_task(id: &str, text: &str, state: crate::services::model::task::TaskState, progress: Option<u8>, note: Option<&str>) -> crate::services::model::task::TaskLine {
+        crate::services::model::task::TaskLine { id: id.into(), text: text.into(), state, progress, note: note.map(str::to_string) }
+    }
+
     #[test]
     fn a_tasks_engine_is_told_to_keep_every_request_as_a_task_and_to_carry_open_ones_over() {
-        let fresh = build(&TopicBlock { tasks: true, ..TopicBlock::default() }, &HandoffState::Missing, &[], true);
+        use crate::services::model::task::TaskState;
+        let fresh = build(&TopicBlock { tasks: TaskTool::Native, ..TopicBlock::default() }, &HandoffState::Missing, &[], true);
         assert!(fresh.contains("every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words"));
         assert!(fresh.contains("in_progress when you start it and completed only once it is done and verified"));
         assert!(fresh.contains("description saying where it stands (branch, what it waits for") && fresh.contains("metadata.progress, a number from 0 to 5"));
         assert!(fresh.contains("Never drop or delete a request silently"));
-        assert!(!fresh.contains("recreate with TaskCreate"), "nothing to carry over on a first start");
-        let restart = build(&TopicBlock { tasks: true, ..TopicBlock::default() }, &HandoffState::Present { text: "open: fix image pasting".into() }, &tail(), true);
-        assert!(restart.find("recreate with TaskCreate").unwrap() < restart.find("Reply with the single word: ok").unwrap());
-        let other = build(&TopicBlock::default(), &HandoffState::Present { text: "x".into() }, &tail(), true);
+        assert!(!fresh.contains("Task list kept by Nier") && !fresh.contains("recreate"), "nothing to carry over without open tasks");
+        let open = vec![open_task("2", "fix paste", TaskState::Todo, None, None), open_task("3", "ship it", TaskState::Run, Some(2), Some("on branch x"))];
+        let restart = build(&TopicBlock { tasks: TaskTool::Native, open_tasks: open, ..TopicBlock::default() }, &HandoffState::Present { text: "open: fix image pasting".into() }, &tail(), true);
+        assert!(restart.contains("- #3 [in progress, progress 2/5] ship it: on branch x") && restart.contains("- #2 [todo] fix paste\n"));
+        assert!(restart.contains("metadata.nier_task"));
+        assert!(restart.find("Task list kept by Nier").unwrap() < restart.find("Reply with the single word: ok").unwrap());
+        assert!(restart.find("recreate each task above with TaskCreate").unwrap() < restart.find("Reply with the single word: ok").unwrap());
+        let verbs = build(&TopicBlock { tasks: TaskTool::Verbs, open_tasks: vec![open_task("4", "y", TaskState::Todo, None, None)], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
+        assert!(verbs.contains("signal verb task-add") && verbs.contains("- #4 [todo] y") && verbs.contains("signal task-update using data.id") && !verbs.contains("TaskCreate"));
+        let other = build(&TopicBlock { open_tasks: vec![open_task("1", "x", TaskState::Todo, None, None)], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
         assert!(!other.contains("TaskCreate"), "an engine without a task list is not told about one");
         assert!(crate::engine::handoff_prompt(Path::new("/t/h.md")).contains("each request of the user that is not finished with where it stands and its progress from 0 to 5"));
     }

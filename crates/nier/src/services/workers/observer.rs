@@ -125,8 +125,8 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
     if let Some((what, message)) = &observed.drift {
         bugs::report(state, BugKind::EngineWordingDrift, Some(*what), message).await;
     }
-    if observed.tasks_changed {
-        crate::services::tasks::publish(state, thread_id).await;
+    if let Some(id) = &observed.task_result {
+        crate::services::tasks::on_result(state, thread_id, running.read(|s| s.session_id.clone()), id).await;
     }
     if observed.shells_changed {
         crate::services::subagents::publish(state, thread_id).await;
@@ -310,7 +310,7 @@ mod tests {
         observe(&r, &call("a", "Bash", json!({"command": "sleep 1", "run_in_background": true})), 200);
         observe(&r, &call("b", "Read", json!({})), 205);
         let o = observe(&r, &result("a", &format!("{BG_START_PREFIX}sh_1"), false), 210);
-        assert!(o.shells_changed && o.drift.is_none() && !o.tasks_changed);
+        assert!(o.shells_changed && o.drift.is_none() && o.task_result.is_none());
         let s = snap(&r);
         assert_eq!(s.open_tools, vec!["b"]);
         assert_eq!(s.bg_shells, vec![("sh_1".to_string(), "sleep 1".to_string(), None)]);
@@ -356,7 +356,7 @@ mod tests {
         let r = fresh();
         observe(&r, &call("t", "TaskCreate", json!({})), 200);
         let o = observe(&r, &result("t", "ok", false), 210);
-        assert!(o.tasks_changed);
+        assert!(o.task_result.is_some());
         assert!(snap(&r).task_calls.is_empty());
     }
 

@@ -48,6 +48,8 @@ pub struct TopicView {
     pub started: bool,
     pub last_activity: Option<i64>,
     pub moved_to: Option<q::MovedTo>,
+    pub scratch: String,
+    pub home: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
@@ -100,6 +102,7 @@ pub fn needs_you(blocking: i64, stale: i64) -> bool {
 }
 
 pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicView> {
+    let id = topic.id;
     let last_line = q::last_line(&state.pool, topic.id).await?;
     let activity = q::thread_activity(&state.pool, topic.id).await?;
     let threads = thread_views(state, q::threads_of_topic(&state.pool, topic.id).await?, &activity).await?;
@@ -116,6 +119,8 @@ pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicVi
         started: last_activity.is_some(),
         last_activity,
         moved_to,
+        scratch: crate::services::topic_files::scratch_dir(&state.config, id).to_string_lossy().into_owned(),
+        home: crate::config::home().to_string_lossy().into_owned(),
     })
 }
 
@@ -162,7 +167,7 @@ fn doc_page_changed(page: &str, topic: &q::TopicRow) -> bool {
     topic.doc_page.as_deref() != Some(page)
 }
 
-pub async fn topic_block(state: &AppState, topic: &q::TopicRow, engine: &str) -> ServiceResult<crate::services::bootstrap::TopicBlock> {
+pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, engine: &str) -> ServiceResult<crate::services::bootstrap::TopicBlock> {
     let items = q::open_todo_items(&state.pool, topic.id, BLOCK_ITEMS).await?;
     let open_total = q::open_todo_total(&state.pool, topic.id).await?;
     let chat_topics = if topic.kind == TopicKind::Chat.as_str() { Some(chat_topic_list(state, crate::services::bootstrap::MAX_CHAT_TOPICS).await?.into_iter().map(|t| (t.id, t.name, t.goal)).collect()) } else { None };
@@ -177,7 +182,12 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow, engine: &str) ->
         folder: topic.folder.clone(),
         scratch: crate::services::topic_files::scratch_dir(&state.config, topic.id).to_string_lossy().into_owned(),
         repos: state.config.repos_dir.to_string_lossy().into_owned(),
-        tasks: chat_topics.is_none() && state.engine.has(engine, "tasks"),
+        tasks: match (chat_topics.is_none(), state.engine.has(engine, "tasks")) {
+            (true, true) => crate::services::bootstrap::TaskTool::Native,
+            (true, false) => crate::services::bootstrap::TaskTool::Verbs,
+            _ => crate::services::bootstrap::TaskTool::None,
+        },
+        open_tasks: if chat_topics.is_none() { crate::services::tasks::open_for_thread(state, thread_id).await? } else { Vec::new() },
         chat_topics,
     })
 }

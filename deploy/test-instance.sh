@@ -45,6 +45,11 @@ case "${1:-start}" in
     ;;
   stop)
     systemctl --user stop "${NIER_TEST_UNIT:-nier-test}" || true
+    systemctl --user reset-failed "${NIER_TEST_UNIT:-nier-test}" 2>/dev/null || true
+    for _ in $(seq 50); do
+      [ "$(systemctl --user show -p LoadState --value "${NIER_TEST_UNIT:-nier-test}")" = "not-found" ] && break
+      sleep 0.2
+    done
     TMUX_TMPDIR="$T/tmux" tmux -L nier kill-server 2>/dev/null || true
     ;;
 esac

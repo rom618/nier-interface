@@ -279,6 +279,14 @@ pub async fn read_seq(pool: &Pool, thread_id: i64) -> Result<i64, DbError> {
     sqlx::query_scalar("SELECT read_seq FROM threads WHERE id = ?").bind(thread_id).fetch_one(pool).await
 }
 
+pub async fn max_seq(pool: &Pool, thread_id: i64) -> Result<i64, DbError> {
+    sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) FROM events WHERE thread_id = ?").bind(thread_id).fetch_one(pool).await
+}
+
+pub async fn max_seq_of(pool: &Pool, thread_id: i64, event_ids: &[i64]) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT MAX(seq) FROM events WHERE thread_id = ? AND id IN (SELECT value FROM json_each(?))").bind(thread_id).bind(json_list(event_ids.iter().map(|e| e.to_string()))).fetch_one(pool).await
+}
+
 pub async fn seqs_taken(pool: &Pool, thread_id: i64, events: &[EventSnap]) -> Result<bool, DbError> {
     for e in events {
         let n: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND seq = ? AND id <> ? AND internal = 0").bind(thread_id).bind(e.seq).bind(e.id).fetch_one(pool).await?;
@@ -375,6 +383,29 @@ pub struct SplitUndo<'a> {
     pub created_topics: &'a [i64],
 }
 
+async fn put_events_back_in(tx: &mut sqlx::SqliteConnection, events: &[EventSnap], topic_id: i64) -> Result<(), DbError> {
+    for e in events {
+        sqlx::query("UPDATE events SET seq = -id WHERE id = ?").bind(e.id).execute(&mut *tx).await?;
+    }
+    let mut displaced = Vec::new();
+    for e in events {
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM events WHERE thread_id = ? AND seq = ? AND id <> ? AND internal = 1").bind(e.thread_id).bind(e.seq).bind(e.id).fetch_all(&mut *tx).await?;
+        for id in ids {
+            sqlx::query("UPDATE events SET seq = -id WHERE id = ?").bind(id).execute(&mut *tx).await?;
+            displaced.push(id);
+        }
+    }
+    for e in events {
+        sqlx::query("UPDATE events SET thread_id = ?, seq = ? WHERE id = ?").bind(e.thread_id).bind(e.seq).bind(e.id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE events_fts SET thread_id = ?, topic_id = ? WHERE rowid = ?").bind(e.thread_id).bind(topic_id).bind(e.id).execute(&mut *tx).await?;
+    }
+    displaced.sort();
+    for id in displaced {
+        sqlx::query("UPDATE events SET seq = (SELECT MAX(seq) FROM events AS other WHERE other.thread_id = events.thread_id) + 1 WHERE id = ?").bind(id).execute(&mut *tx).await?;
+    }
+    Ok(())
+}
+
 pub async fn split_undo(pool: &Pool, u: &SplitUndo<'_>, now: i64) -> Result<(), DbError> {
     let mut tx = super::begin_write(pool).await?;
     for t in u.moved {
@@ -383,25 +414,7 @@ pub async fn split_undo(pool: &Pool, u: &SplitUndo<'_>, now: i64) -> Result<(), 
     for t in u.threads {
         sqlx::query("UPDATE threads SET topic_id = ?, parent_thread_id = ?, state = ?, depth = ? WHERE id = ?").bind(t.topic_id).bind(t.parent_thread_id).bind(&t.state).bind(t.depth).bind(t.id).execute(&mut *tx).await?;
     }
-    for e in u.events {
-        sqlx::query("UPDATE events SET seq = -id WHERE id = ?").bind(e.id).execute(&mut *tx).await?;
-    }
-    let mut displaced = Vec::new();
-    for e in u.events {
-        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM events WHERE thread_id = ? AND seq = ? AND id <> ? AND internal = 1").bind(e.thread_id).bind(e.seq).bind(e.id).fetch_all(&mut *tx).await?;
-        for id in ids {
-            sqlx::query("UPDATE events SET seq = -id WHERE id = ?").bind(id).execute(&mut *tx).await?;
-            displaced.push(id);
-        }
-    }
-    for e in u.events {
-        sqlx::query("UPDATE events SET thread_id = ?, seq = ? WHERE id = ?").bind(e.thread_id).bind(e.seq).bind(e.id).execute(&mut *tx).await?;
-        sqlx::query("UPDATE events_fts SET thread_id = ?, topic_id = ? WHERE rowid = ?").bind(e.thread_id).bind(u.source).bind(e.id).execute(&mut *tx).await?;
-    }
-    displaced.sort();
-    for id in displaced {
-        sqlx::query("UPDATE events SET seq = (SELECT MAX(seq) FROM events AS other WHERE other.thread_id = events.thread_id) + 1 WHERE id = ?").bind(id).execute(&mut *tx).await?;
-    }
+    put_events_back_in(&mut tx, u.events, u.source).await?;
     for (thread, seq) in u.read_seqs {
         sqlx::query("UPDATE threads SET read_seq = MAX(read_seq, ?) WHERE id = ?").bind(seq).bind(thread).execute(&mut *tx).await?;
     }
@@ -412,5 +425,104 @@ pub async fn split_undo(pool: &Pool, u: &SplitUndo<'_>, now: i64) -> Result<(), 
         sqlx::query("UPDATE topics SET state = 'archived', updated = ? WHERE id = ?").bind(now).bind(t).execute(&mut *tx).await?;
     }
     sqlx::query("UPDATE topics SET state = ?, moved_to_thread = NULL, updated = ? WHERE id = ?").bind(u.source_state).bind(now).bind(u.source).execute(&mut *tx).await?;
+    tx.commit().await
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, FromRow)]
+pub struct ItemSnap {
+    pub id: i64,
+    pub thread_id: Option<i64>,
+    pub topic_id: Option<i64>,
+}
+
+pub async fn item_snaps_of_events(pool: &Pool, thread_id: i64, event_ids: &[i64]) -> Result<Vec<ItemSnap>, DbError> {
+    let ids = json_list(event_ids.iter().map(|e| e.to_string()));
+    sqlx::query_as("SELECT id, thread_id, topic_id FROM items WHERE thread_id = ? AND event_id IN (SELECT value FROM json_each(?)) ORDER BY id").bind(thread_id).bind(ids).fetch_all(pool).await
+}
+
+pub async fn has_messages_after(pool: &Pool, thread_id: i64, seq: i64) -> Result<bool, DbError> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM events WHERE thread_id = ? AND seq > ? AND internal = 0 AND transcript_id IS NULL)").bind(thread_id).bind(seq).fetch_one(pool).await
+}
+
+pub async fn holds_reset(pool: &Pool, event_ids: &[i64]) -> Result<bool, DbError> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM events WHERE id IN (SELECT value FROM json_each(?)) AND kind = 'marker' AND json_extract(body_json, '$.kind') IN ('clear', 'rewind'))").bind(json_list(event_ids.iter().map(|e| e.to_string()))).fetch_one(pool).await
+}
+
+pub async fn keeps_a_message(pool: &Pool, thread_id: i64, event_ids: &[i64]) -> Result<bool, DbError> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND kind IN ('user_text', 'assistant_text') AND id NOT IN (SELECT value FROM json_each(?)))").bind(thread_id).bind(json_list(event_ids.iter().map(|e| e.to_string()))).fetch_one(pool).await
+}
+
+async fn insert_move_mark_in(tx: &mut sqlx::SqliteConnection, thread_id: i64, body: &str, now: i64) -> Result<(), DbError> {
+    sqlx::query("INSERT INTO events (thread_id, seq, ts, kind, role, body_json, internal) VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE thread_id = ?1), ?2, 'marker', 'system', ?3, 1)").bind(thread_id).bind(now).bind(body).execute(&mut *tx).await?;
+    Ok(())
+}
+
+pub struct EventsMove<'a> {
+    pub source_thread: i64,
+    pub target_thread: i64,
+    pub target_topic: i64,
+    pub events: &'a [EventSnap],
+    pub items: &'a [i64],
+    pub unarchive: bool,
+    pub read_count: i64,
+    pub target_was_read: bool,
+    pub source_mark: &'a str,
+    pub target_mark: &'a str,
+    pub now: i64,
+    pub applied: super::agent::NewApplied<'a>,
+}
+
+pub async fn move_events(pool: &Pool, m: &EventsMove<'_>) -> Result<Option<i64>, DbError> {
+    let mut tx = super::begin_write(pool).await?;
+    let first: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE thread_id = ?").bind(m.target_thread).fetch_one(&mut *tx).await?;
+    for (n, e) in m.events.iter().enumerate() {
+        let moved = sqlx::query("UPDATE events SET thread_id = ?, seq = ? WHERE id = ? AND thread_id = ? AND seq = ?").bind(m.target_thread).bind(first + n as i64).bind(e.id).bind(m.source_thread).bind(e.seq).execute(&mut *tx).await?;
+        if moved.rows_affected() != 1 {
+            return Ok(None);
+        }
+        sqlx::query("UPDATE events_fts SET thread_id = ?, topic_id = ? WHERE rowid = ?").bind(m.target_thread).bind(m.target_topic).bind(e.id).execute(&mut *tx).await?;
+    }
+    for i in m.items {
+        sqlx::query("UPDATE items SET thread_id = ?, topic_id = ? WHERE id = ?").bind(m.target_thread).bind(m.target_topic).bind(i).execute(&mut *tx).await?;
+    }
+    sqlx::query("UPDATE threads SET read_seq = MIN(read_seq, (SELECT COALESCE(MAX(seq), 0) FROM events WHERE thread_id = ?1)) WHERE id = ?1").bind(m.source_thread).execute(&mut *tx).await?;
+    sqlx::query("UPDATE threads SET read_seq = ?2 WHERE id = ?1 AND ?3").bind(m.target_thread).bind(first - 1 + m.read_count).bind(m.target_was_read).execute(&mut *tx).await?;
+    if m.unarchive {
+        sqlx::query("UPDATE threads SET archived = 0 WHERE id = ?").bind(m.target_thread).execute(&mut *tx).await?;
+    }
+    insert_move_mark_in(&mut tx, m.source_thread, m.source_mark, m.now).await?;
+    insert_move_mark_in(&mut tx, m.target_thread, m.target_mark, m.now).await?;
+    let id = super::agent::insert_applied_in(&mut tx, &m.applied).await?;
+    tx.commit().await?;
+    Ok(Some(id))
+}
+
+pub struct EventsBack<'a> {
+    pub source_topic: i64,
+    pub source_thread: i64,
+    pub source_read_seq: i64,
+    pub target_thread: i64,
+    pub target_read_seq: i64,
+    pub rearchive: bool,
+    pub events: &'a [EventSnap],
+    pub items: &'a [ItemSnap],
+    pub source_mark: &'a str,
+    pub target_mark: &'a str,
+    pub now: i64,
+}
+
+pub async fn move_events_undo(pool: &Pool, b: &EventsBack<'_>) -> Result<(), DbError> {
+    let mut tx = super::begin_write(pool).await?;
+    put_events_back_in(&mut tx, b.events, b.source_topic).await?;
+    for i in b.items {
+        sqlx::query("UPDATE items SET thread_id = ?, topic_id = ? WHERE id = ?").bind(i.thread_id).bind(i.topic_id).bind(i.id).execute(&mut *tx).await?;
+    }
+    sqlx::query("UPDATE threads SET read_seq = MAX(read_seq, ?) WHERE id = ?").bind(b.source_read_seq).bind(b.source_thread).execute(&mut *tx).await?;
+    sqlx::query("UPDATE threads SET read_seq = MIN(read_seq, ?) WHERE id = ?").bind(b.target_read_seq).bind(b.target_thread).execute(&mut *tx).await?;
+    if b.rearchive {
+        sqlx::query("UPDATE threads SET archived = 1 WHERE id = ?").bind(b.target_thread).execute(&mut *tx).await?;
+    }
+    insert_move_mark_in(&mut tx, b.source_thread, b.source_mark, b.now).await?;
+    insert_move_mark_in(&mut tx, b.target_thread, b.target_mark, b.now).await?;
     tx.commit().await
 }

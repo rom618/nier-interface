@@ -232,7 +232,7 @@ pub fn parse_reader_repos(value: &str) -> Result<Vec<ReaderRepo>, String> {
     Ok(out)
 }
 
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 

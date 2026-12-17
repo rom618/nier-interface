@@ -36,6 +36,11 @@ export function updateLine(st: UpdateStatus): string | null {
   return `${s.state === "rolled_back" ? "Update rolled back" : "Update failed"}: ${s.error ?? s.step}`;
 }
 
+export function claudeLine(st: UpdateStatus): string | null {
+  if (!st.claude_newer || !st.claude_version) return null;
+  return `Claude Code ${st.claude_version} is newer than the version this Nier was checked with (${st.checked_with}). Forms may look different until Nier updates.`;
+}
+
 function UpdateRow() {
   const [st, setSt] = useState<UpdateStatus | null>(null);
   const [starting, setStarting] = useState(false);
@@ -66,7 +71,7 @@ function UpdateRow() {
       setStarting(false);
     }
   };
-  const line = err ?? updateLine(st);
+  const line = [err ?? updateLine(st), claudeLine(st)].filter(Boolean).join(" ") || null;
   return (
     <Row title={`Version ${st.current}`} hint={line ?? undefined}>
       {(st.available || running) && (

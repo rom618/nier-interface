@@ -1,4 +1,4 @@
-use nier::engine::Engine;
+use nier::engine::{Engine, EngineEventKind};
 mod common;
 use serde_json::json;
 
@@ -168,4 +168,37 @@ async fn a_handoff_written_after_the_rewound_message_is_skipped() {
     assert_eq!(s, 200);
     let first = env.engine.sent("nier-2").remove(0);
     assert!(first.contains("remember A") && !first.contains("fake conversation state") && !first.contains("remember B"), "{first}");
+}
+
+#[tokio::test]
+async fn a_task_created_after_the_cut_is_hidden_after_a_rewind() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember A").await;
+    env.wait_events(t, 2).await;
+    let b = say(&env, t, "remember B").await;
+    env.wait_events(t, 4).await;
+    env.engine.push("nier-1", EngineEventKind::ToolCall { id: "c1".into(), name: "TaskCreate".into(), input: json!({"subject": "late"}) });
+    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "c1".into(), content: "Task #1 created successfully: late".into(), is_error: false });
+    env.wait_events(t, 6).await;
+    for _ in 0..200 {
+        let (_, v) = env.call("GET", &format!("/api/threads/{t}/tasks"), None).await;
+        if v.as_array().is_some_and(|a| a.len() == 1) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    env.engine.push("nier-1", EngineEventKind::TurnEnd);
+    env.settle(t).await;
+    let mut status = 409;
+    for _ in 0..200 {
+        status = rewind(&env, t, b, false).await.0;
+        if status == 200 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(status, 200);
+    let (_, v) = env.call("GET", &format!("/api/threads/{t}/tasks"), None).await;
+    assert_eq!(v, json!([]));
 }

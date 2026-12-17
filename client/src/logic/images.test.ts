@@ -4,10 +4,10 @@ import { fitView, imagePaths, splitImages, zoomAt } from "./images";
 describe("imagePaths", () => {
   it("finds topic images in a message, with or without @ and the folder prefix", () => {
     const text = "look @in/pasted-20261203-121039.png and out/chart.jpg, also /home/x/topics/12/in/a.webp twice in/a.webp";
-    expect(imagePaths(text, "/home/x/topics/12")).toEqual(["in/pasted-20261203-121039.png", "out/chart.jpg", "in/a.webp"]);
+    expect(imagePaths(text, { folder: "/home/x/topics/12" })).toEqual(["in/pasted-20261203-121039.png", "out/chart.jpg", "in/a.webp"]);
   });
   it("ignores non-images, paths outside the topic and parent jumps", () => {
-    expect(imagePaths("in/notes.md /etc/x.png ../in/a.png src/logo.png", "/home/x/topics/12")).toEqual([]);
+    expect(imagePaths("in/notes.md /etc/x.png ../in/a.png src/logo.png", { folder: "/home/x/topics/12" })).toEqual([]);
   });
 });
 
@@ -26,7 +26,7 @@ describe("zoom", () => {
 
 describe("splitImages", () => {
   it("turns image paths into numbered parts and keeps the rest as text", () => {
-    expect(splitImages("look @in/a.png then out/b.jpg and in/a.png", "/t")).toEqual([
+    expect(splitImages("look @in/a.png then out/b.jpg and in/a.png", { folder: "/t" })).toEqual([
       { kind: "text", text: "look " },
       { kind: "image", index: 0, path: "in/a.png" },
       { kind: "text", text: " then " },
@@ -34,6 +34,6 @@ describe("splitImages", () => {
       { kind: "text", text: " and " },
       { kind: "image", index: 0, path: "in/a.png" },
     ]);
-    expect(splitImages("no images here", "/t")).toEqual([{ kind: "text", text: "no images here" }]);
+    expect(splitImages("no images here", { folder: "/t" })).toEqual([{ kind: "text", text: "no images here" }]);
   });
 });

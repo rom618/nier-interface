@@ -163,6 +163,15 @@ async fn view_counts_items_and_activity() {
 }
 
 #[tokio::test]
+async fn view_carries_scratch_and_home_for_file_links() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "links", "kind": "task"}))).await;
+    let id = t["id"].as_i64().unwrap();
+    assert!(t["scratch"].as_str().unwrap().ends_with(&format!("/{id}")));
+    assert!(!t["home"].as_str().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn old_non_blocking_item_without_activity_since_needs_you() {
     let env = common::env().await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "stale", "kind": "task"}))).await;

@@ -77,6 +77,47 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   `unarchive_thread` with Undo; archiving stops the thread's idle worker and answers 409 while the
   thread has a running session. Topic views give each thread `archived` and `last_activity` (its
   last visible message), the topic's `last_activity` is the latest of them.
+- UC-move-events-1 (cargo) `POST /api/agent/threads/{id}/events/move {from_event, to_event?,
+  to_thread, dry_run=true}` moves a span of a thread's messages (to its end without `to_event`)
+  after the last message of another existing thread, in the same topic or another; the dry run
+  changes nothing; recorded as `move_events` with Undo, which puts them back in place.
+- UC-move-events-2 (cargo) An archived target thread is unarchived in the same change, and items
+  made from the moved messages follow them; Undo archives the thread again and moves the items back.
+- UC-move-events-3 (cargo) The same thread, a span that is not in the thread (400), an archived
+  target topic, a done target thread, a thread of the move that works or waits for an answer (409)
+  are refused and change nothing.
+- UC-move-events-4 (cargo) Undo is refused once the target thread has new messages or a new
+  message of the source took the place of a moved one.
+- UC-move-events-5 (cargo) The route defaults to a dry run, a read key gets 403, an unknown thread
+  404, the write is logged in agent writes, and `POST /api/agent/undo/{id}` takes it back.
+- UC-move-events-6 (cargo) A thread that is receiving a message (held before delivery) is refused
+  with 409 and nothing moves.
+- UC-move-events-7 (cargo) Undo refuses (409) while a worker cannot be stopped (a running
+  background shell) or a thread waits for an answer, and puts the messages back once both are free.
+- UC-move-events-8 (cargo) Moved messages keep their read state: the target thread's read
+  position advances only over moved messages the source had read, and no message becomes unread.
+- UC-move-events-9 (cargo) An item made from a moved message that already left the thread stays
+  where it is and is not in the plan.
+- UC-move-events-10 (cargo) A move whose undo record cannot be written changes nothing; once it can, the
+  same move succeeds and is undone.
+- UC-move-events-11 (cargo) A span that holds a clear or a rewind of the conversation is refused (400)
+  and nothing moves.
+- UC-move-events-12 (cargo) A move that would leave the Chat without a message is refused (400);
+  moving only a part of it works.
+- UC-move-events-13 (cargo) After a move, the next start of each thread's worker is told what left or
+  came in, after its handoff and before the quoted record.
+- UC-move-events-14 (cargo) After an undo, the source thread is told the messages left and then came back.
+- UC-move-events-15 (cargo) Resume of a swapped session is refused (409) once messages moved into or
+  out of the thread after the swap.
+- UC-move-events-16 (cargo) The agent reads a thread in conversation order: moved messages come at
+  their place, and the cursor `after` follows that order (400 for an id of another thread).
+- UC-move-events-17 (cargo) A session still warm in the cache is not resumed over a move: both threads start
+  cold and read the moved-messages section.
+- UC-move-events-18 (cargo) A second identical move is refused and records nothing; the first one
+  still undoes. A change of the messages or a worker started while the workers stop also answers 409.
+- UC-move-events-19 (cargo) The database move refuses snapshots whose sequence number no longer matches:
+  it returns nothing, no message moves, no record is written.
+- UC-move-events-20 (cargo) The client page shows a discreet marker for a move; the agent reader does not.
 
 Alternative and failure scenarios: a busy worker of either topic answers 409 (also on a dry run);
 a target that is not an area for a move answers 400; an item reopen that would duplicate an open

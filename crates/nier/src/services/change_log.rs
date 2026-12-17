@@ -14,6 +14,10 @@ pub struct After {
     pub kind: Option<String>,
 }
 
+pub fn after_json(summary: &str, touched: Vec<i64>) -> ServiceResult<String> {
+    serde_json::to_string(&After { summary: summary.into(), touched, name: None, kind: None }).map_err(|e| ServiceError::Internal(e.to_string()))
+}
+
 pub fn busy(state: &AppState, thread_id: i64) -> bool {
     state.workers.get(thread_id).is_some_and(|r| r.read(|s| s.working || !s.open_tools.is_empty() || s.stopping))
 }
@@ -21,8 +25,7 @@ pub fn busy(state: &AppState, thread_id: i64) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub async fn record_external<B: Serialize>(state: &AppState, topic_id: Option<i64>, action: &str, target: Option<&str>, before: &B, summary: &str, touched: Vec<i64>, actor: &str, proposal_id: Option<i64>) -> ServiceResult<i64> {
     let before_json = serde_json::to_string(before).map_err(|e| ServiceError::Internal(e.to_string()))?;
-    let after = After { summary: summary.into(), touched, name: None, kind: None };
-    let after_json = serde_json::to_string(&after).map_err(|e| ServiceError::Internal(e.to_string()))?;
+    let after_json = after_json(summary, touched)?;
     Ok(aq::insert_applied(&state.pool, proposal_id, action, topic_id, target, &before_json, &after_json, actor, now_ms()).await?)
 }
 

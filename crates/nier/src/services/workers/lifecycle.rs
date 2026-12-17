@@ -102,7 +102,7 @@ pub(super) async fn previous_session(state: &AppState, thread: &topics_q::Thread
     }
     let Some(row) = q::last_with_session(&state.pool, thread.id).await? else { return Ok(None) };
     let Some(session) = row.session_id.clone() else { return Ok(None) };
-    let reset_after = events_q::last_reset(&state.pool, thread.id).await?.is_some_and(|(_, ts, _)| ts >= row.started);
+    let reset_after = events_q::last_reset(&state.pool, thread.id).await?.is_some_and(|(_, ts, _)| ts >= row.started) || events_q::last_move_ts(&state.pool, thread.id).await?.is_some_and(|ts| ts >= row.started);
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
     let read = state.engine.session_read(&row.engine, &session, std::path::Path::new(&topic.folder)).await;
     let window = read.as_ref().map(|r| crate::engine::context_window(&row.engine, &r.context.model)).unwrap_or(0);
@@ -136,9 +136,11 @@ pub(super) async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRo
     let cut = if rewound { events_q::last_rewind_cut(&state.pool, thread.id).await? } else { None };
     let cleared = reset.as_ref().filter(|(_, _, kind)| kind == "clear");
     let handoff = bootstrap::latest_handoff(folder, thread.id, cut).filter(|h| cleared.is_none_or(|(_, ts, _)| h.modified_ms >= *ts) && terminal_end.is_none_or(|t| h.modified_ms >= t));
+    let since = handoff.as_ref().map_or(0, |h| h.modified_ms);
+    let moves: Vec<bootstrap::MoveNote> = events_q::moves_since(&state.pool, thread.id, since).await?.iter().map(|b| serde_json::from_str(b).map_err(|e| ServiceError::Internal(format!("move marker unreadable: {e}")))).collect::<Result<_, _>>()?;
     if let Some(h) = &handoff {
         let last_ts = events_q::last_visible_ts(&state.pool, thread.id).await?;
-        if bootstrap::is_stale(h.modified_ms, last_ts) {
+        if !moves.iter().any(|m| m.dir == "in") && bootstrap::is_stale(h.modified_ms, last_ts) {
             let newer = events_q::count_visible_since(&state.pool, thread.id, h.modified_ms).await?;
             if newer > live_rows {
                 bugs::report(state, BugKind::HandoffStale, None, &format!("handoff {} is older than the last visible event and the bootstrap tail lost {} newer events", h.path.display(), newer - live_rows)).await;
@@ -151,8 +153,8 @@ pub(super) async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRo
         Some(h) => HandoffState::Present { text: h.text },
         None => HandoffState::Missing,
     };
-    let block = crate::services::topics::topic_block(state, topic, &thread.engine).await?;
-    Ok(bootstrap::build(&block, &handoff_state, &tail, state.engine.has(&thread.engine, "tool_search")))
+    let block = crate::services::topics::topic_block(state, topic, thread.id, &thread.engine).await?;
+    Ok(bootstrap::build_with_moves(&block, &handoff_state, &moves, &tail, state.engine.has(&thread.engine, "tool_search")))
 }
 
 pub(super) async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow, resume: Option<String>) -> ServiceResult<Arc<Running>> {
@@ -292,6 +294,9 @@ pub async fn resume_full(state: &AppState, thread_id: i64) -> ServiceResult<()> 
     }
     if events_q::last_reset(&state.pool, thread_id).await?.is_some_and(|(reset, _, _)| reset > seq) {
         return Err(ServiceError::Conflict("the conversation was cleared or rewound after the swap".into()));
+    }
+    if events_q::last_move_seq(&state.pool, thread_id).await?.is_some_and(|m| m > seq) {
+        return Err(ServiceError::Conflict("messages were moved into or out of this conversation after the swap".into()));
     }
     if let Some(running) = state.workers.get(thread_id)
         && busy(state, &running).await
