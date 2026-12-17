@@ -1,5 +1,6 @@
 mod common;
 use nier::config::Config;
+use nier::services::bugs::BugKind;
 use nier::db::{items as iq, topics as tq, transcripts as trq, workers as wq};
 use nier::services::migrate::preflight::{ProcInfo, ProcessLister};
 use nier::services::migrate::{self, Opts};
@@ -449,6 +450,27 @@ fn trust_backups(fx: &Fx) -> Vec<String> {
     let path = &fx.env.state.config.claude_json_path;
     let prefix = format!("{}.before-nier-", path.file_name().unwrap().to_string_lossy());
     std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().starts_with(&prefix)).map(|e| std::fs::read_to_string(e.path()).unwrap()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trust_at_start_writes_when_no_claude_runs_and_reports_otherwise() {
+    let fx = fixture().await;
+    fx.claude_json(r#"{"projects":{}}"#);
+    migrate::trust::at_start(&fx.env.state, &FakeProcs::default(), Duration::ZERO).await;
+    let text = std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap();
+    assert_eq!(text.matches("\"hasTrustDialogAccepted\": true").count(), 3, "{text}");
+    assert_eq!(trust_backups(&fx).len(), 1);
+    fx.claude_json(r#"{"projects":{}}"#);
+    let running = FakeProcs { procs: vec![ProcInfo { pid: 777, comm: "claude".into(), cwd: PathBuf::from("/x") }], tmux: vec![] };
+    migrate::trust::at_start(&fx.env.state, &running, Duration::ZERO).await;
+    assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), r#"{"projects":{}}"#);
+    assert_eq!(fx.env.sink.count_of(BugKind::WorkerStartBlocked), 1);
+    fx.claude_json(&json!({"projects": {fx.root.to_string_lossy(): {"hasTrustDialogAccepted": true}}}).to_string());
+    let before = std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap();
+    migrate::trust::at_start(&fx.env.state, &FakeProcs::default(), Duration::ZERO).await;
+    assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), before);
+    assert_eq!(trust_backups(&fx).len(), 1);
+    assert_eq!(fx.env.sink.count_of(BugKind::WorkerStartBlocked), 1);
 }
 
 #[tokio::test]

@@ -1322,3 +1322,30 @@ async fn a_message_to_a_registered_worker_found_gone_reports_it_whatever_its_row
     say(&env, t, "again").await;
     assert_eq!(env.sink.count_of(BugKind::WorkerDied), 1);
 }
+
+#[tokio::test]
+async fn a_claude_code_worker_is_not_started_while_a_folder_is_untrusted() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    std::fs::write(&env.state.config.claude_json_path, r#"{"projects":{}}"#).unwrap();
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    env.settle(t).await;
+    assert!(env.engine.names().is_empty());
+    assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 1);
+    let msg = env.sink.reports.lock().unwrap()[0].message.clone();
+    assert!(msg.contains("nier migrate trust"), "{msg}");
+    assert!(msg.contains(&env.state.config.repos_dir.to_string_lossy().into_owned()), "{msg}");
+    assert_eq!(s, 200);
+}
+
+#[tokio::test]
+async fn a_trusted_parent_covers_the_three_folders() {
+    let env = common::env().await;
+    let before = std::fs::read_to_string(&env.state.config.claude_json_path).unwrap();
+    let t = env.new_thread("job").await;
+    say(&env, t, "hello").await;
+    env.wait_events(t, 2).await;
+    assert_eq!(env.engine.names().len(), 1);
+    assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 0);
+    assert_eq!(std::fs::read_to_string(&env.state.config.claude_json_path).unwrap(), before);
+}

@@ -1,10 +1,14 @@
+use crate::AppState;
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::bugs::{self, BugKind};
 use serde_json::{Map, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const KEY: &str = "hasTrustDialogAccepted";
 const ATTEMPTS: usize = 3;
+
+pub const HINT: &str = "quit every claude process, then run `nier migrate trust`";
 
 pub fn folders(c: &crate::config::Config) -> [&std::path::PathBuf; 3] {
     [&c.topics_dir, &c.scratch_dir, &c.repos_dir]
@@ -78,6 +82,52 @@ pub fn ensure(path: &Path, folder: &str, dry_run: bool, verify_wait: Duration) -
     Err(ServiceError::Conflict(format!("{} lost the trust key {ATTEMPTS} times (another process rewrites it); run `nier migrate trust` again", path.display())))
 }
 
+fn covered(doc: &Value, folder: &Path) -> bool {
+    folder.ancestors().any(|a| is_trusted(doc, &a.to_string_lossy()))
+}
+
+pub fn missing(path: &Path, folders: &[&PathBuf]) -> ServiceResult<Vec<String>> {
+    let doc = read(path)?;
+    Ok(folders.iter().filter(|f| !covered(&doc, f)).map(|f| f.to_string_lossy().into_owned()).collect())
+}
+
+pub async fn check_worker_start(state: &AppState, engine: &str) -> ServiceResult<()> {
+    if engine != "claude-code" {
+        return Ok(());
+    }
+    let missing = missing(&state.config.claude_json_path, &folders(&state.config))?;
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let msg = format!("Claude Code does not trust {}; {HINT}", missing.join(", "));
+    bugs::report(state, BugKind::WorkerStartBlocked, Some("trust"), &msg).await;
+    Err(ServiceError::Conflict(msg))
+}
+
+pub async fn at_start(state: &AppState, procs: &dyn super::preflight::ProcessLister, verify_wait: Duration) {
+    let missing = match missing(&state.config.claude_json_path, &folders(&state.config)) {
+        Ok(m) if m.is_empty() => return,
+        Ok(m) => m,
+        Err(e) => {
+            tracing::warn!(error = %e, "trust check at start failed");
+            return;
+        }
+    };
+    let mut opts = super::Opts::new(false);
+    opts.verify_wait = verify_wait;
+    opts.echo = false;
+    match tokio::task::block_in_place(|| super::trust_only(state, procs, &opts)) {
+        Ok(r) if r.ok => r.lines.iter().for_each(|l| tracing::info!("{l}")),
+        other => {
+            match other {
+                Ok(r) => r.lines.iter().for_each(|l| tracing::warn!("{l}")),
+                Err(e) => tracing::warn!(error = %e, "trust write at start failed"),
+            }
+            bugs::report(state, BugKind::WorkerStartBlocked, Some("trust"), &format!("Claude Code does not trust {}; {HINT}", missing.join(", "))).await;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +164,13 @@ mod tests {
         std::fs::write(&p, r#"{"a":2}"#).unwrap();
         assert!(backup(&p, 42).is_err());
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), r#"{"a":1}"#);
+    }
+
+    #[test]
+    fn missing_lists_only_folders_without_trust_on_themselves_or_a_parent() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("c.json");
+        std::fs::write(&f, r#"{"projects":{"/a":{"hasTrustDialogAccepted":true},"/p":{"hasTrustDialogAccepted":true}}}"#).unwrap();
+        assert_eq!(missing(&f, &[&PathBuf::from("/a"), &PathBuf::from("/b"), &PathBuf::from("/p/q/r")]).unwrap(), vec!["/b"]);
     }
 }

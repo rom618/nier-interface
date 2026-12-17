@@ -140,6 +140,8 @@ async fn serve() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&state.config.http_addr).await.map_err(|e| anyhow::anyhow!("{}: {e} (is another nier serve running?)", state.config.http_addr))?;
     nier::services::delivery::fail_left_queued(&state).await?;
     nier::services::workers::rebuild(&state).await?;
+    let st = state.clone();
+    tokio::spawn(async move { nier::services::migrate::trust::at_start(&st, &nier::services::migrate::preflight::ProcFs, std::time::Duration::from_secs(5)).await });
     nier::services::pending::spawn_restart_expiry(state.clone());
     nier::services::topics::ensure_chat(&state).await?;
     nier::services::workers::spawn_sweeper(state.clone());

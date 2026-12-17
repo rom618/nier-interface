@@ -77,6 +77,7 @@ Actor: rom in a terminal, service stopped.
   process runs, the moves stay done, the trust write is skipped and the run prints `TRUST skipped: N
   claude process(es) running (pid ...); run `nier migrate trust` once they are closed` and exits 0
   (a dry run prints `TRUST would be skipped: ...`). `--only` never writes trust and prints the same hint.
+- UC-migrate-7b: at each `nier serve` start (so after `nier update apply`, which restarts it), a folder among the three that is neither trusted nor under a trusted parent is written the same way when no `claude` process runs; otherwise a `WorkerStartBlocked` bug names the folders, and every Claude Code worker start is refused (409, same message) until `nier migrate trust` has run, instead of hanging on the trust dialog.
 - UC-migrate-8: a project or pi dir whose folder no longer exists gets an archived topic named after the
   folder (`orphan` folder row); its memory moves; the next transcript scan links its sessions.
 - UC-migrate-9: `nier migrate docs [--dry-run] <repo>...` rewrites mapped paths line by line; lines that
