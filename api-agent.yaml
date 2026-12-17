@@ -598,7 +598,7 @@ routes:
 - id: threads.events.move
   method: POST
   path: /api/agent/threads/{id}/events/move
-  does: move a span of a thread's messages (from_event to to_event, default to its end) after the last message of another existing thread, in the same topic or another, with the items made from them; an archived target thread is unarchived in the same change; both workers restart with a handoff; recorded for undo
+  does: move a span of a thread's messages (from_event to to_event, default to its end) after the last message of another existing thread, in the same topic or another, with the items made from them; an archived target thread is unarchived in the same change; both workers restart with a handoff; events of an imported session inside the span stay in the source thread; files that the messages name by relative path (out/…, in/…) stay in the source topic's folder; each thread gets a hidden note of the move that its next worker reads; recorded for undo
   when: part of a conversation belongs to another thread that already exists
   params:
     id: thread id the messages come from
