@@ -329,6 +329,95 @@ async fn an_agy_bootstrap_with_open_tasks_asks_for_update_steps() {
     let block = nier::services::topics::topic_block(&env.state, &topic, t, "agy").await.unwrap();
     assert_eq!(block.tasks, nier::services::bootstrap::TaskTool::Steps);
     let text = nier::services::bootstrap::build(&block, &nier::services::bootstrap::HandoffState::Missing, &[], false);
-    assert!(text.contains("update_steps") && text.contains("- #1 [in progress] a") && text.contains("call update_steps once"));
+    assert!(text.contains("update_steps") && text.contains("- #1 [in progress] \"a\"") && text.contains("call update_steps once"));
     assert!(!text.contains("TaskCreate") && !text.contains("task-add"));
+}
+
+async fn snapshot_rows(env: &common::Env) -> (Vec<(i64, String, i64)>, Vec<(i64, String)>) {
+    let links = sqlx::query_as("SELECT rowid, local_id, num FROM thread_task_links ORDER BY rowid").fetch_all(&env.state.pool).await.unwrap();
+    let tasks = sqlx::query_as("SELECT updated, text FROM thread_tasks ORDER BY num").fetch_all(&env.state.pool).await.unwrap();
+    (links, tasks)
+}
+
+async fn after_thread_marker(env: &common::Env, t: i64, id: &str) {
+    for _ in 0..200 {
+        if nier::db::tasks::has_steps(&env.state.pool, t).await.unwrap() && sqlx::query_scalar::<_, i64>("SELECT count(*) FROM thread_task_steps WHERE tool_use_id = ?").bind(id).fetch_one(&env.state.pool).await.unwrap() == 1 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("{id} not applied");
+}
+
+#[tokio::test]
+async fn a_step_snapshot_that_returns_the_exact_title_adopts_the_task_without_a_duplicate() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    nier::db::tasks::insert(&env.state.pool, t, "a", "run", Some(2), Some("on branch x"), None, 1).await.unwrap();
+    feed(&env.engine, "nier-1", steps_pair("s1", json!([{"title": "a", "status": "in_progress"}])));
+    after_thread_marker(&env, t, "s1").await;
+    wait_rows(&env, t, vec![("1", "a", "run")]).await;
+}
+
+#[tokio::test]
+async fn a_position_never_takes_a_done_task() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    feed(&env.engine, "nier-1", steps_pair("s1", json!([{"title": "A", "status": "done"}, {"title": "B", "status": "pending"}, {"title": "C", "status": "pending"}])));
+    wait_rows(&env, t, vec![("1", "A", "done"), ("2", "B", "todo"), ("3", "C", "todo")]).await;
+    feed(&env.engine, "nier-1", steps_pair("s2", json!([{"title": "B2", "status": "pending"}, {"title": "C2", "status": "pending"}])));
+    wait_rows(&env, t, vec![("1", "A", "done"), ("4", "B2", "todo"), ("5", "C2", "todo")]).await;
+}
+
+#[tokio::test]
+async fn a_position_applies_only_when_the_count_is_unchanged() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    feed(&env.engine, "nier-1", steps_pair("s1", json!([{"title": "A", "status": "pending"}, {"title": "B", "status": "pending"}, {"title": "C", "status": "pending"}])));
+    wait_rows(&env, t, vec![("1", "A", "todo"), ("2", "B", "todo"), ("3", "C", "todo")]).await;
+    feed(&env.engine, "nier-1", steps_pair("s2", json!([{"title": "X", "status": "pending"}, {"title": "A2", "status": "pending"}, {"title": "B", "status": "pending"}, {"title": "C", "status": "pending"}])));
+    wait_rows(&env, t, vec![("2", "B", "todo"), ("3", "C", "todo"), ("4", "X", "todo"), ("5", "A2", "todo")]).await;
+}
+
+#[tokio::test]
+async fn an_empty_step_list_changes_nothing() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    feed(&env.engine, "nier-1", steps_pair("s1", json!([{"title": "a", "status": "pending"}, {"title": "b", "status": "done"}])));
+    wait_rows(&env, t, vec![("1", "a", "todo"), ("2", "b", "done")]).await;
+    feed(&env.engine, "nier-1", steps_pair("s2", json!([])));
+    after_thread_marker(&env, t, "s2").await;
+    wait_rows(&env, t, vec![("1", "a", "todo"), ("2", "b", "done")]).await;
+}
+
+#[tokio::test]
+async fn an_identical_step_snapshot_writes_nothing() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    let steps = json!([{"title": "a", "status": "in_progress"}, {"title": "b", "status": "pending"}]);
+    feed(&env.engine, "nier-1", steps_pair("s1", steps.clone()));
+    wait_rows(&env, t, vec![("1", "a", "run"), ("2", "b", "todo")]).await;
+    let before = snapshot_rows(&env).await;
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    feed(&env.engine, "nier-1", steps_pair("s2", steps));
+    after_thread_marker(&env, t, "s2").await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(snapshot_rows(&env).await, before);
+}
+
+#[tokio::test]
+async fn one_snapshot_never_adopts_the_same_open_task_twice() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    nier::db::tasks::insert(&env.state.pool, t, "a", "todo", None, None, None, 1).await.unwrap();
+    nier::db::tasks::insert(&env.state.pool, t, "a", "todo", None, None, None, 1).await.unwrap();
+    feed(&env.engine, "nier-1", steps_pair("s1", json!([{"title": "a", "status": "in_progress"}, {"title": "a", "status": "pending"}])));
+    wait_rows(&env, t, vec![("1", "a", "run"), ("2", "a", "todo")]).await;
 }

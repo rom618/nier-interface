@@ -199,6 +199,11 @@ fn open_tasks_section(t: &TopicBlock) -> String {
     }
     let mut out = String::from("## Task list kept by Nier\n");
     for task in &t.open_tasks {
+        if t.tasks == TaskTool::Steps {
+            let state = if task.state == crate::services::model::task::TaskState::Run { "in progress" } else { "todo" };
+            out.push_str(&format!("- #{} [{state}] \"{}\"\n", task.id, task.text));
+            continue;
+        }
         let state = match task.state {
             crate::services::model::task::TaskState::Run => "in progress",
             _ => "todo",
@@ -501,7 +506,9 @@ mod tests {
         assert!(verbs.contains("signal verb task-add") && verbs.contains("- #4 [todo] y") && verbs.contains("signal task-update using data.id") && !verbs.contains("TaskCreate"));
         let steps = build(&TopicBlock { tasks: TaskTool::Steps, open_tasks: vec![open_task("5", "z", TaskState::Run, None, None)], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
         assert!(steps.contains("update_steps") && !steps.contains("TaskCreate") && !steps.contains("task-add"));
-        assert!(steps.contains("- #5 [in progress] z") && steps.contains("call update_steps once"));
+        assert!(steps.contains("- #5 [in progress] \"z\"") && steps.contains("call update_steps once"));
+        let noted = build(&TopicBlock { tasks: TaskTool::Steps, open_tasks: vec![open_task("6", "w", TaskState::Todo, Some(2), Some("secret note"))], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
+        assert!(noted.contains("- #6 [todo] \"w\"\n") && !noted.contains("secret note") && !noted.contains("progress 2/5"));
         let other = build(&TopicBlock { open_tasks: vec![open_task("1", "x", TaskState::Todo, None, None)], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
         assert!(!other.contains("TaskCreate"), "an engine without a task list is not told about one");
         assert!(crate::engine::handoff_prompt(Path::new("/t/h.md")).contains("each request of the user that is not finished with where it stands and its progress from 0 to 5"));

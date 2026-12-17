@@ -1,5 +1,5 @@
 use super::{DbError, Pool};
-use sqlx::FromRow;
+use sqlx::{FromRow, SqliteConnection};
 
 #[derive(Clone, Debug, FromRow)]
 pub struct TaskRow {
@@ -24,7 +24,7 @@ macro_rules! task_select {
     };
 }
 
-pub async fn insert(pool: &Pool, thread_id: i64, text: &str, state: &str, progress: Option<i64>, note: Option<&str>, created_by: Option<&str>, now: i64) -> Result<i64, DbError> {
+pub async fn insert_in(c: &mut SqliteConnection, thread_id: i64, text: &str, state: &str, progress: Option<i64>, note: Option<&str>, created_by: Option<&str>, now: i64) -> Result<i64, DbError> {
     let done_at = (state == "done").then_some(now);
     sqlx::query_scalar(
         "INSERT INTO thread_tasks (thread_id, num, text, state, progress, note, created_by, created, updated, done_at)
@@ -39,12 +39,12 @@ pub async fn insert(pool: &Pool, thread_id: i64, text: &str, state: &str, progre
     .bind(created_by)
     .bind(now)
     .bind(done_at)
-    .fetch_one(pool)
+    .fetch_one(&mut *c)
     .await
 }
 
-pub async fn get(pool: &Pool, thread_id: i64, num: i64) -> Result<Option<TaskRow>, DbError> {
-    sqlx::query_as(task_select!("WHERE thread_id = ? AND num = ?")).bind(thread_id).bind(num).fetch_optional(pool).await
+pub async fn get_in(c: &mut SqliteConnection, thread_id: i64, num: i64) -> Result<Option<TaskRow>, DbError> {
+    sqlx::query_as(task_select!("WHERE thread_id = ? AND num = ?")).bind(thread_id).bind(num).fetch_optional(&mut *c).await
 }
 
 pub async fn list(pool: &Pool, thread_id: i64) -> Result<Vec<TaskRow>, DbError> {
@@ -55,12 +55,13 @@ pub async fn list_open(pool: &Pool, thread_id: i64) -> Result<Vec<TaskRow>, DbEr
     sqlx::query_as(task_select!("WHERE thread_id = ? AND state IN ('todo', 'run') ORDER BY num")).bind(thread_id).fetch_all(pool).await
 }
 
-pub async fn find_open_by_text(pool: &Pool, thread_id: i64, text: &str) -> Result<Option<TaskRow>, DbError> {
-    sqlx::query_as(task_select!("WHERE thread_id = ? AND text = ? AND state IN ('todo', 'run') ORDER BY num LIMIT 1")).bind(thread_id).bind(text).fetch_optional(pool).await
+pub async fn find_open_by_text_in(c: &mut SqliteConnection, thread_id: i64, text: &str, exclude: &[i64]) -> Result<Option<TaskRow>, DbError> {
+    let taken = format!("[{}]", exclude.iter().map(i64::to_string).collect::<Vec<_>>().join(","));
+    sqlx::query_as(task_select!("WHERE thread_id = ? AND text = ? AND state IN ('todo', 'run') AND num NOT IN (SELECT value FROM json_each(?)) ORDER BY num LIMIT 1")).bind(thread_id).bind(text).bind(taken).fetch_optional(&mut *c).await
 }
 
-pub async fn update(pool: &Pool, thread_id: i64, num: i64, patch: &TaskPatch, now: i64) -> Result<(), DbError> {
-    let Some(old) = get(pool, thread_id, num).await? else { return Ok(()) };
+pub async fn update_in(c: &mut SqliteConnection, thread_id: i64, num: i64, patch: &TaskPatch, now: i64) -> Result<(), DbError> {
+    let Some(old) = get_in(c, thread_id, num).await? else { return Ok(()) };
     let state = patch.state.clone().unwrap_or(old.state.clone());
     let text = patch.text.clone().unwrap_or(old.text);
     let progress = patch.progress.unwrap_or(old.progress);
@@ -79,13 +80,13 @@ pub async fn update(pool: &Pool, thread_id: i64, num: i64, patch: &TaskPatch, no
     .bind(now)
     .bind(thread_id)
     .bind(num)
-    .execute(pool)
+    .execute(&mut *c)
     .await?;
     Ok(())
 }
 
-pub async fn link(pool: &Pool, thread_id: i64, session_id: &str, local_id: &str, num: i64) -> Result<(), DbError> {
-    sqlx::query("INSERT OR REPLACE INTO thread_task_links (thread_id, session_id, local_id, num) VALUES (?, ?, ?, ?)").bind(thread_id).bind(session_id).bind(local_id).bind(num).execute(pool).await?;
+pub async fn link_in(c: &mut SqliteConnection, thread_id: i64, session_id: &str, local_id: &str, num: i64) -> Result<(), DbError> {
+    sqlx::query("INSERT OR REPLACE INTO thread_task_links (thread_id, session_id, local_id, num) VALUES (?, ?, ?, ?)").bind(thread_id).bind(session_id).bind(local_id).bind(num).execute(&mut *c).await?;
     Ok(())
 }
 
@@ -120,11 +121,36 @@ pub async fn threads_without_marker(pool: &Pool, marker_like: &str) -> Result<Ve
     sqlx::query_scalar("SELECT id FROM threads WHERE 'backfill2:' || id NOT IN (SELECT tool_use_id FROM thread_task_steps WHERE tool_use_id LIKE ?) ORDER BY id").bind(marker_like).fetch_all(pool).await
 }
 
-pub async fn step_links(pool: &Pool, thread_id: i64, session_id: &str) -> Result<Vec<(i64, i64)>, DbError> {
-    sqlx::query_as("SELECT CAST(substr(local_id, 6) AS INTEGER), num FROM thread_task_links WHERE thread_id = ? AND session_id = ? AND local_id LIKE 'step:%' ORDER BY 1").bind(thread_id).bind(session_id).fetch_all(pool).await
+pub async fn step_links_in(c: &mut SqliteConnection, thread_id: i64, session_id: &str) -> Result<Vec<(i64, i64)>, DbError> {
+    sqlx::query_as("SELECT CAST(substr(local_id, 6) AS INTEGER), num FROM thread_task_links WHERE thread_id = ? AND session_id = ? AND local_id LIKE 'step:%' ORDER BY 1").bind(thread_id).bind(session_id).fetch_all(&mut *c).await
 }
 
-pub async fn clear_step_links(pool: &Pool, thread_id: i64, session_id: &str) -> Result<(), DbError> {
-    sqlx::query("DELETE FROM thread_task_links WHERE thread_id = ? AND session_id = ? AND local_id LIKE 'step:%'").bind(thread_id).bind(session_id).execute(pool).await?;
+pub async fn clear_step_links_in(c: &mut SqliteConnection, thread_id: i64, session_id: &str) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM thread_task_links WHERE thread_id = ? AND session_id = ? AND local_id LIKE 'step:%'").bind(thread_id).bind(session_id).execute(&mut *c).await?;
     Ok(())
+}
+
+pub async fn insert(pool: &Pool, thread_id: i64, text: &str, state: &str, progress: Option<i64>, note: Option<&str>, created_by: Option<&str>, now: i64) -> Result<i64, DbError> {
+    let mut c = pool.acquire().await?;
+    insert_in(&mut c, thread_id, text, state, progress, note, created_by, now).await
+}
+
+pub async fn get(pool: &Pool, thread_id: i64, num: i64) -> Result<Option<TaskRow>, DbError> {
+    let mut c = pool.acquire().await?;
+    get_in(&mut c, thread_id, num).await
+}
+
+pub async fn find_open_by_text(pool: &Pool, thread_id: i64, text: &str, exclude: &[i64]) -> Result<Option<TaskRow>, DbError> {
+    let mut c = pool.acquire().await?;
+    find_open_by_text_in(&mut c, thread_id, text, exclude).await
+}
+
+pub async fn update(pool: &Pool, thread_id: i64, num: i64, patch: &TaskPatch, now: i64) -> Result<(), DbError> {
+    let mut c = pool.acquire().await?;
+    update_in(&mut c, thread_id, num, patch, now).await
+}
+
+pub async fn link(pool: &Pool, thread_id: i64, session_id: &str, local_id: &str, num: i64) -> Result<(), DbError> {
+    let mut c = pool.acquire().await?;
+    link_in(&mut c, thread_id, session_id, local_id, num).await
 }
