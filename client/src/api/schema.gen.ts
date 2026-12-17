@@ -614,6 +614,13 @@ export interface ModelOut {
   model?: string | null;
 }
 
+export interface MoveEventsIn {
+  dry_run?: boolean;
+  from_event: number;
+  to_event?: number | null;
+  to_thread: number;
+}
+
 export interface MoveIn {
   area: string;
   dry_run?: boolean;

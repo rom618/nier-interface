@@ -568,3 +568,20 @@ async fn uc_move_events_18_a_second_identical_move_is_refused_and_the_first_undo
     assert_eq!(span(&env, first, two, Some(two)).await, 1);
     assert!(span(&env, second, two, Some(two)).await == 0);
 }
+
+#[tokio::test]
+async fn uc_move_events_19_snapshots_that_no_longer_match_move_nothing() {
+    let env = common::env().await;
+    let (area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    let before_first = talk(&env, first).await;
+    let before_second = talk(&env, second).await;
+    let snaps: Vec<nier::db::sort::EventSnap> = before_first.iter().enumerate().map(|(n, (id, seq))| nier::db::sort::EventSnap { id: *id, thread_id: first, seq: if n == before_first.len() - 1 { seq + 1000 } else { *seq } }).collect();
+    let applied_before = applied_count(&env).await;
+    let m = nier::db::sort::EventsMove { source_thread: first, target_thread: second, target_topic: area, events: &snaps, items: &[], unarchive: false, read_count: 0, target_was_read: false, source_mark: "{}", target_mark: "{}", now: 1, applied: nier::db::agent::NewApplied { proposal_id: None, action: "move_events", topic_id: Some(area), target: None, before_json: "{}", after_json: "{}", actor: "test", now: 1 } };
+    assert_eq!(nier::db::sort::move_events(&env.state.pool, &m).await.unwrap(), None);
+    assert_eq!(talk(&env, first).await, before_first);
+    assert_eq!(talk(&env, second).await, before_second);
+    assert_eq!(applied_count(&env).await, applied_before);
+}

@@ -9,7 +9,7 @@ const FILES_OVER: &[(&str, usize)] = &[
     ("services/laposte/mod.rs", 1074),
     ("services/migrate.rs", 664),
     ("services/reader.rs", 727),
-    ("services/topic_change/mod.rs", 803),
+    ("services/topic_change/mod.rs", 801),
     ("services/transcripts.rs", 964),
 ];
 
@@ -20,7 +20,7 @@ const FNS_OVER: &[(&str, usize)] = &[
     ("services/buttons.rs:press", 123),
     ("services/migrate.rs:migrate_topic", 81),
     ("services/migrate.rs:run", 91),
-    ("services/topic_change/mod.rs:undo", 138),
+    ("services/topic_change/mod.rs:undo", 121),
     ("services/topic_change/split.rs:apply", 131),
     ("services/topic_export.rs:export_from", 122),
     ("services/topic_import.rs:import_rows", 213),
