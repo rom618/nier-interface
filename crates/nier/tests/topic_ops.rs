@@ -234,7 +234,9 @@ async fn an_agy_conversation_runs_in_auto_with_the_unchecked_notice_or_the_guard
 
 #[tokio::test]
 async fn engines_list_their_capabilities() {
-    let env = common::env().await;
+    let dir = tempfile::tempdir().unwrap();
+    let agy = fake_models(dir.path(), "Fetching available models...\ngemini-4-neon-medium\tGemini 4 Neon (Medium)\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High) (gemini-4-hydrogen-high)").remove(0);
+    let env = common::env_with(|c| c.agy_bin = agy).await;
     let (s, v) = env.call("GET", "/api/engines", None).await;
     assert_eq!(s, 200);
     let names: Vec<&str> = v.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
@@ -246,9 +248,9 @@ async fn engines_list_their_capabilities() {
     assert_eq!(caps(1), ["session_id", "models", "effort", "steer", "jump"]);
     assert_eq!(caps(2), ["session_id", "resume", "compact", "models", "effort", "steer"]);
     assert_eq!(caps(3), ["session_id", "resume", "compact", "models", "effort"]);
-    assert_eq!((v[3]["label"].as_str(), v[3]["default_model"].as_str(), v[3]["default_effort"].as_str()), (Some("Antigravity"), Some("gemini-4-hydrogen"), Some("high")));
+    assert_eq!((v[3]["label"].as_str(), v[3]["default_model"].as_str(), v[3]["default_effort"].as_str()), (Some("Antigravity"), Some("gemini-4-neon-medium"), Some("high")));
     assert_eq!(v[3]["efforts"], json!(["low", "medium", "high", "xhigh"]));
-    assert_eq!(v[3]["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(), ["gemini-4-hydrogen"]);
+    assert_eq!(v[3]["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(), ["gemini-4-neon-medium", "gemini-4-hydrogen-high"]);
 }
 
 fn fake_models(dir: &std::path::Path, body: &str) -> Vec<String> {

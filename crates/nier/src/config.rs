@@ -331,7 +331,7 @@ impl Config {
             models_command: std::env::var("NIER_MODELS_COMMAND").map(|v| v.split_whitespace().map(String::from).collect()).unwrap_or_else(|_| vec!["concierge".into(), "models".into()]),
             pi_model: env_opt("NIER_PI_MODEL"),
             codex_model: env_opt("NIER_CODEX_MODEL"),
-            agy_model: Some(env_opt("NIER_AGY_MODEL").unwrap_or_else(|| "gemini-4-hydrogen".into())),
+            agy_model: Some(env_opt("NIER_AGY_MODEL").unwrap_or_else(|| "gemini-4-neon-medium".into())),
             idle_swap_secs: std::env::var("NIER_IDLE_SWAP_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(55 * 60),
             chat_idle_clear_secs: std::env::var("NIER_CHAT_IDLE_CLEAR_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(3600),
             stuck_secs: 20 * 60,

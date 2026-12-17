@@ -25,8 +25,20 @@ pub fn claude_models() -> Vec<ModelChoice> {
     CLAUDE_MAIN.iter().map(|m| choice("main", m)).chain(CLAUDE_OLDER.iter().map(|m| choice("older", m))).collect()
 }
 
-pub fn agy_models() -> Vec<ModelChoice> {
-    vec![ModelChoice { id: "gemini-4-hydrogen".into(), label: "Gemini 4 Hydrogen".into(), group: "main".into(), provider: None }]
+/// Reads `agy models`: one `id<TAB>label` line per model, other lines ignored.
+pub fn parse_agy(out: &str) -> Result<Vec<ModelChoice>, String> {
+    let list: Vec<ModelChoice> = out
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(id, label)| {
+            let label = label.trim().strip_suffix(&format!(" ({id})")).unwrap_or(label.trim());
+            ModelChoice { id: id.trim().to_string(), label: label.to_string(), group: "main".into(), provider: None }
+        })
+        .collect();
+    if list.is_empty() {
+        return Err("agy listed no models".into());
+    }
+    Ok(list)
 }
 
 pub fn parse(engine: &str, out: &str) -> Result<Vec<ModelChoice>, String> {
@@ -53,20 +65,27 @@ pub fn parse(engine: &str, out: &str) -> Result<Vec<ModelChoice>, String> {
 
 async fn run(command: &[String], engine: &str) -> Result<Vec<ModelChoice>, String> {
     let (program, args) = command.split_first().ok_or("the models command is empty")?;
-    let child = tokio::process::Command::new(program).args(args).args(["--tool", engine, "--json"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true).output();
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args);
+    if engine == "agy" {
+        cmd.arg("models");
+    } else {
+        cmd.args(["--tool", engine, "--json"]);
+    }
+    let child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true).output();
     let out = tokio::time::timeout(COMMAND_TIMEOUT, child).await.map_err(|_| format!("`{program}` took over {} s to list the {engine} models", COMMAND_TIMEOUT.as_secs()))?.map_err(|e| format!("`{program}` did not start: {e}"))?;
     if !out.status.success() {
         return Err(format!("`{program}` failed listing the {engine} models ({})", out.status));
     }
-    parse(engine, &String::from_utf8_lossy(&out.stdout))
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if engine == "agy" { parse_agy(&stdout) } else { parse(engine, &stdout) }
 }
 
 pub async fn list(state: &AppState, engine: &str, refresh: bool) -> Result<Vec<ModelChoice>, String> {
     use crate::engine::EngineKind;
     match EngineKind::parse(engine) {
         Some(EngineKind::ClaudeCode) => return Ok(claude_models()),
-        Some(EngineKind::Agy) => return Ok(agy_models()),
-        Some(EngineKind::Pi | EngineKind::Codex) | None => {}
+        Some(EngineKind::Pi | EngineKind::Codex | EngineKind::Agy) | None => {}
     }
     let mut cache = state.models.lock().await;
     if refresh {
@@ -75,7 +94,8 @@ pub async fn list(state: &AppState, engine: &str, refresh: bool) -> Result<Vec<M
     if let Some(known) = cache.get(engine) {
         return known.clone();
     }
-    let fresh = run(&state.config.models_command, engine).await;
+    let command = if engine == "agy" { vec![state.config.agy_bin.clone()] } else { state.config.models_command.clone() };
+    let fresh = run(&command, engine).await;
     cache.insert(engine.to_string(), fresh.clone());
     fresh
 }
@@ -113,10 +133,39 @@ mod tests {
         assert!(parse("pi", "oops").unwrap_err().contains("not JSON"));
     }
 
+    const AGY: &str = "Fetching available models...\n\
+gemini-4-neon-high\tGemini 4 Neon (High)\n\
+gemini-4-neon-low\tGemini 4 Neon (Low)\n\
+gemini-4-neon-medium\tGemini 4 Neon (Medium)\n\
+gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n\
+gemini-4-carbon-low\tGemini 4 Carbon (Low)\n\
+gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n\
+gemini-4-carbon-high\tGemini 4 Carbon (High)\n\
+gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n\
+gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\n\
+gemini-4-hydrogen-high\tGemini 4 Hydrogen (High) (gemini-4-hydrogen-high)\n\
+gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh) (gemini-4-hydrogen-xhigh)\n\
+gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n\
+gemini-pro-orchestrator\tOrchestrator (Carbon)\n\
+gemini-pro-orchestrator-argon\tOrchestrator (Argon)\n\
+claude-opus-5-5-low\tClaude Opus 5.5 (Low)\n\
+claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\n\
+claude-opus-5-5-high\tClaude Opus 5.5 (High)\n\
+claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\n\
+claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)\n\
+claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n\
+gemini-3.5-flash-lite\tGemini 3.5 Flash Lite (gemini-3.5-flash-lite)\n\
+gemini-3.8-flash-tiered\tgemini-3.8-flash-tiered\n\
+";
+
     #[test]
-    fn agy_has_the_one_model_and_no_command_call() {
-        let list = agy_models();
-        assert_eq!(list.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["gemini-4-hydrogen"]);
+    fn agy_lines_are_id_tab_label_and_a_repeated_id_is_dropped_from_the_label() {
+        let list = parse_agy(AGY).unwrap();
+        assert_eq!(list.len(), 22);
+        assert_eq!((list[2].id.as_str(), list[2].label.as_str(), list[2].group.as_str(), list[2].provider.as_deref()), ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)", "main", None));
+        assert_eq!(list[9].label, "Gemini 4 Hydrogen (High)");
+        assert_eq!(list[21].label, "gemini-3.8-flash-tiered");
+        assert!(parse_agy("Fetching available models...\n").unwrap_err().contains("no models"));
     }
 
     #[test]
