@@ -6,19 +6,28 @@ pub fn input_box_shown(pane: &str) -> bool {
     })
 }
 
-pub fn activity_shown(pane: &str) -> bool {
-    pane.lines().any(|l| l.contains("esc to interrupt"))
+const ACTIVITY_LINES: usize = 4;
+
+pub fn activity_above_box(pane: &str) -> bool {
+    let lines: Vec<&str> = pane.lines().collect();
+    let Some(top) = box_top(&lines) else { return false };
+    lines[top.saturating_sub(ACTIVITY_LINES)..top].iter().any(|l| l.contains("esc to interrupt"))
+}
+
+fn is_rule(l: &str) -> bool {
+    let r = l.trim();
+    !r.is_empty() && r.chars().all(|c| c == '─')
+}
+
+fn box_top(lines: &[&str]) -> Option<usize> {
+    (0..lines.len().saturating_sub(1)).rev().find(|&i| is_rule(lines[i]) && lines[i + 1].trim_start().starts_with('❯'))
 }
 
 const PLACEHOLDER_HINT: &str = "Try \"";
 
 pub fn input_box_text(pane: &str) -> Option<String> {
     let lines: Vec<&str> = pane.lines().collect();
-    let is_rule = |l: &str| {
-        let r = l.trim();
-        !r.is_empty() && r.chars().all(|c| c == '─')
-    };
-    let top = (0..lines.len().saturating_sub(1)).rev().find(|&i| is_rule(lines[i]) && lines[i + 1].trim_start().starts_with('❯'))?;
+    let top = box_top(&lines)?;
     let first = lines[top + 1].trim_start().trim_start_matches('❯');
     let choice = first.trim_start().split_once('.').is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
     if choice {
@@ -67,9 +76,19 @@ mod tests {
         let rule = "──────────────────────────";
         let working = format!("● earlier answer\n\n✻ Thinking… (3s · esc to interrupt)\n\n{rule}\n❯ \n{rule}\n  ⏸ manual mode on\n");
         let idle = format!("● earlier answer\n\n{rule}\n❯ \n{rule}\n  ⏸ manual mode on\n");
-        assert!(activity_shown(&working));
-        assert!(!activity_shown(&idle));
+        assert!(activity_above_box(&working));
+        assert!(!activity_above_box(&idle));
         assert_eq!(input_box_text(&working), Some(String::new()));
         assert_eq!(input_box_text(&idle), Some(String::new()));
+    }
+
+    #[test]
+    fn the_activity_phrase_counts_only_just_above_the_input_box() {
+        let rule = "──────────────────────────";
+        let quoted = format!("● the footer says esc to interrupt\n● a\n● b\n● c\n● d\n\n{rule}\n❯ \n{rule}\n");
+        let shown = format!("● a\n✻ Thinking… (3s · esc to interrupt)\n\n{rule}\n❯ \n{rule}\n");
+        assert!(!activity_above_box(&quoted));
+        assert!(activity_above_box(&shown));
+        assert!(!activity_above_box("esc to interrupt\nno box here\n"));
     }
 }

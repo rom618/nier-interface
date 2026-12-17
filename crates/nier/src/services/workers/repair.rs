@@ -29,7 +29,7 @@ fn squash(text: &str) -> String {
 pub(super) fn plan_for(input: &InputBox, message: &str) -> Plan {
     match input {
         InputBox::Hidden => Plan::Skip,
-        InputBox::Unreadable => Plan::Resend,
+        InputBox::Unreadable | InputBox::Busy => Plan::Resend,
         InputBox::Text(text) => {
             let (typed, wanted) = (squash(text), squash(message));
             let prefix: String = wanted.chars().take(PREFIX_CHARS).collect();
@@ -107,6 +107,7 @@ mod tests {
         let msg = "please check the build output of the last deploy and tell me what failed";
         assert_eq!(plan_for(&InputBox::Text(String::new()), msg), Plan::Resend);
         assert_eq!(plan_for(&InputBox::Unreadable, msg), Plan::Resend);
+        assert_eq!(plan_for(&InputBox::Busy, msg), Plan::Resend);
         assert_eq!(plan_for(&InputBox::Hidden, msg), Plan::Skip);
         assert_eq!(plan_for(&InputBox::Text(msg.into()), msg), Plan::Enter);
         assert_eq!(plan_for(&InputBox::Text("please check the build output of the\nlast deploy and tell me what failed".into()), msg), Plan::Enter);

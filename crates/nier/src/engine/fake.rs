@@ -244,11 +244,11 @@ impl Engine for FakeEngine {
     }
 
     async fn input_box(&self, handle: &WorkerHandle) -> InputBox {
-        self.boxes.lock().unwrap().get(&handle.name).cloned().unwrap_or(InputBox::Unreadable)
-    }
-
-    async fn activity_shown(&self, handle: &WorkerHandle) -> bool {
-        self.activity.lock().unwrap().contains(&handle.name)
+        let read = self.boxes.lock().unwrap().get(&handle.name).cloned().unwrap_or(InputBox::Unreadable);
+        if read == InputBox::Text(String::new()) && self.activity.lock().unwrap().contains(&handle.name) {
+            return InputBox::Busy;
+        }
+        read
     }
 
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {

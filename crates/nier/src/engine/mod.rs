@@ -102,6 +102,7 @@ pub enum Key {
 pub enum InputBox {
     Unreadable,
     Hidden,
+    Busy,
     Text(String),
 }
 
@@ -182,9 +183,6 @@ pub trait Engine: Send + Sync {
     }
     async fn input_box(&self, _handle: &WorkerHandle) -> InputBox {
         InputBox::Unreadable
-    }
-    async fn activity_shown(&self, _handle: &WorkerHandle) -> bool {
-        false
     }
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()>;
     async fn alive(&self, handle: &WorkerHandle) -> bool;

@@ -1,6 +1,6 @@
 use crate::engine::common::rt::{Feed, Workers};
 use crate::util::sync::lock;
-use super::pane::{activity_shown, input_box_shown, input_box_text};
+use super::pane::{activity_above_box, input_box_shown, input_box_text};
 use super::tmux::{self, TmuxRunner};
 use super::transcript::{Tailer, project_dir};
 use crate::config::PermissionJudge;
@@ -516,16 +516,13 @@ impl Engine for ClaudeCodeEngine {
             return InputBox::Hidden;
         }
         match self.tmux(tmux::capture(&handle.name), None).await {
-            Ok(out) if out.success => input_box_text(&out.stdout).map_or(InputBox::Hidden, InputBox::Text),
+            Ok(out) if out.success => match input_box_text(&out.stdout) {
+                Some(text) if text.is_empty() && activity_above_box(&out.stdout) => InputBox::Busy,
+                Some(text) => InputBox::Text(text),
+                None => InputBox::Hidden,
+            },
             _ => InputBox::Hidden,
         }
-    }
-
-    async fn activity_shown(&self, handle: &WorkerHandle) -> bool {
-        if self.rt(handle).is_err() {
-            return false;
-        }
-        matches!(self.tmux(tmux::capture(&handle.name), None).await, Ok(out) if out.success && activity_shown(&out.stdout))
     }
 
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {

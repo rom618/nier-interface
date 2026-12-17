@@ -44,11 +44,7 @@ pub async fn settle_interrupt(state: &AppState, thread_id: i64, worker_id: i64, 
     }
     let mut returned = None;
     match state.engine.input_box(&running.handle).await {
-        InputBox::Text(text) if text.is_empty() => {
-            if state.engine.activity_shown(&running.handle).await {
-                return;
-            }
-        }
+        InputBox::Text(text) if text.is_empty() => {}
         InputBox::Text(text) => {
             let Ok(sent) = events_q::last_sent_text(&state.pool, thread_id).await else { return };
             let shown = InputBox::Text(text.clone());
@@ -70,7 +66,7 @@ pub async fn settle_interrupt(state: &AppState, thread_id: i64, worker_id: i64, 
             }
             returned = message.map(|(id, _)| id);
         }
-        InputBox::Hidden | InputBox::Unreadable => return,
+        InputBox::Hidden | InputBox::Unreadable | InputBox::Busy => return,
     }
     if !running.read(|s| s.working && s.last_activity == seen) {
         return;
