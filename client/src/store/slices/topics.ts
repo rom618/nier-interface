@@ -318,15 +318,20 @@ export async function changeEngine(topicId: number, threadId: number, engine: st
   const patch = (value: string) => set((s) => ({ topics: s.topics.map((t) => (t.id === topicId ? { ...t, threads: t.threads.map((x) => (x.id === threadId ? { ...x, engine: value } : x)) } : t)) }));
   const before = findThread(getState().topics, threadId)?.thread.engine;
   if (before === undefined || before === engine) return;
-  rt.engineOverrides.set(threadId, { engine, seq: ++rt.topicsSeq });
+  const mine = ++rt.topicsSeq;
+  rt.engineOverrides.set(threadId, { engine, seq: mine });
   patch(engine);
   try {
     const r = await api.setEngine(threadId, engine);
-    rt.engineOverrides.set(threadId, { engine: r.engine, seq: ++rt.topicsSeq });
-    patch(r.engine);
+    if (rt.engineOverrides.get(threadId)?.seq === mine) {
+      rt.engineOverrides.set(threadId, { engine: r.engine, seq: ++rt.topicsSeq });
+      patch(r.engine);
+    }
   } catch (e) {
-    rt.engineOverrides.delete(threadId);
-    patch(before);
+    if (rt.engineOverrides.get(threadId)?.seq === mine) {
+      rt.engineOverrides.delete(threadId);
+      patch(before);
+    }
     toast(`Not changed: ${fail(e)}`);
     void loadTopics();
   }

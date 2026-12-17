@@ -59,6 +59,7 @@ pub struct Status {
     pub session_saved: bool,
     pub session_id: Option<String>,
     pub context_tokens: i64,
+    pub context_exact: bool,
     pub ctx_window: Option<i64>,
     pub last_warm: i64,
     pub warm_ok_at: i64,
@@ -101,6 +102,7 @@ impl Status {
             session_saved,
             session_id: None,
             context_tokens: 0,
+            context_exact: false,
             ctx_window: None,
             last_warm: 0,
             warm_ok_at: 0,
@@ -386,6 +388,14 @@ fn count_lines(s: &mut Status, kind: &EngineEventKind) {
     }
 }
 
+/// Once the engine reports its exact context, per-turn usage totals no longer move it.
+fn set_context(s: &mut Status, tokens: i64, exact: bool) {
+    if exact || !s.context_exact {
+        s.context_tokens = tokens;
+        s.context_exact |= exact;
+    }
+}
+
 fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i64, fx: &mut Effects) {
     let internal = s.tracker.observe(kind);
     let before = s.working;
@@ -445,11 +455,11 @@ fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i6
         }
         EngineEventKind::Usage { model, input, cache_write, cache_read, output, .. } => {
             s.last_model = Some(model.clone());
-            s.context_tokens = input + cache_write + cache_read;
+            set_context(s, input + cache_write + cache_read, false);
             s.turn.tokens += output;
         }
         EngineEventKind::ContextWindow { tokens } => s.ctx_window = Some(*tokens),
-        EngineEventKind::ContextUsed { tokens } => s.context_tokens = *tokens,
+        EngineEventKind::ContextUsed { tokens } => set_context(s, *tokens, true),
         _ => {}
     }
     fx.internal = internal;
@@ -657,5 +667,17 @@ mod tests {
         assert_eq!(s.last_usage, 900);
         step(&mut s, WorkerEvent::Engine { kind: &usage, ts: Some(300) }, 600);
         assert_eq!(s.last_usage, 900);
+    }
+
+    #[test]
+    fn once_the_context_is_reported_a_usage_event_no_longer_moves_it() {
+        let mut s = status();
+        let used = EngineEventKind::ContextUsed { tokens: 90753 };
+        let usage = EngineEventKind::Usage { model: "m".into(), input: 77787, cache_write: 0, cache_read: 765349, output: 1765, message_id: "x".into() };
+        step(&mut s, WorkerEvent::Engine { kind: &usage, ts: None }, 100);
+        assert_eq!(s.context_tokens, 843136);
+        step(&mut s, WorkerEvent::Engine { kind: &used, ts: None }, 110);
+        step(&mut s, WorkerEvent::Engine { kind: &usage, ts: None }, 120);
+        assert_eq!(s.context_tokens, 90753);
     }
 }
