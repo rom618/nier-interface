@@ -568,15 +568,16 @@ async fn activity_shows_verb_elapsed_tokens_and_tools_of_the_live_turn() {
 }
 
 #[tokio::test]
-async fn worker_is_started_with_the_topic_scratch_dir_as_extra_dir() {
+async fn worker_is_started_with_the_topic_scratch_and_the_shared_repos_as_extra_dirs() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
     say(&env, t, "hello").await;
     env.wait_events(t, 2).await;
     let spec = env.engine.spec("nier-1").unwrap();
-    assert_eq!(spec.extra_dirs.len(), 1);
+    assert_eq!(spec.extra_dirs.len(), 2);
     assert!(spec.extra_dirs[0].starts_with(&env.state.config.scratch_dir));
-    assert!(spec.extra_dirs[0].is_dir());
+    assert_eq!(spec.extra_dirs[1], env.state.config.repos_dir);
+    assert!(spec.extra_dirs.iter().all(|d| d.is_dir()));
     assert!(!spec.cwd.starts_with(&spec.extra_dirs[0]));
 }
 
