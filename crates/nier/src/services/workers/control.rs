@@ -20,6 +20,10 @@ pub fn turn_active(running: &Running) -> bool {
 
 pub async fn interrupt(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     let running = state.workers.get(thread_id).ok_or_else(|| ServiceError::Conflict("no worker is running".into()))?;
+    if running.read(|s| s.awaiting_bootstrap) {
+        let last = events_q::max_id(&state.pool, thread_id).await?.unwrap_or(0);
+        running.apply(WorkerEvent::BootstrapInterrupted(last), now_ms());
+    }
     state.engine.interrupt(&running.handle).await.map_err(|e| ServiceError::Internal(e.to_string()))
 }
 

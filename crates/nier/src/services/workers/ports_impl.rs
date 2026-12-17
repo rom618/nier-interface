@@ -64,6 +64,10 @@ impl WorkerControl for AppState {
         control::clear_context(self, thread_id).await
     }
 
+    async fn hold_after_interrupt(&self, thread_id: i64, event_id: i64) -> ServiceResult<bool> {
+        messages::hold_after_interrupt(self, thread_id, event_id).await
+    }
+
     async fn deliver_text(&self, thread_id: i64, text: &str) -> ServiceResult<()> {
         messages::deliver_text(self, thread_id, text).await
     }

@@ -23,13 +23,19 @@ pub async fn send_raw(state: &AppState, thread_id: i64, text: &str, event: Appen
 
 pub(super) async fn wait_bootstrap_turn(state: &AppState, running: &Running) {
     let deadline = std::time::Instant::now() + Duration::from_millis(state.config.bootstrap_wait_ms);
-    while running.read(|s| s.awaiting_bootstrap) {
+    while running.read(|s| s.awaiting_bootstrap && s.hold_through.is_none()) {
         if std::time::Instant::now() >= deadline {
             running.apply(WorkerEvent::AwaitBootstrap(false), now_ms());
             return;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+}
+
+pub async fn hold_after_interrupt(state: &AppState, thread_id: i64, event_id: i64) -> ServiceResult<bool> {
+    let running = ensure(state, thread_id).await?;
+    wait_bootstrap_turn(state, &running).await;
+    Ok(running.read(|s| s.hold_through.is_some_and(|id| id >= event_id)))
 }
 
 pub async fn deliver_text(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<()> {

@@ -48,6 +48,7 @@ pub struct Status {
     pub fg_bash: HashMap<String, i64>,
     pub bg_confirmed: u64,
     pub awaiting_bootstrap: bool,
+    pub hold_through: Option<i64>,
     pub last_activity: i64,
     pub(super) last_activity_write: i64,
     pub last_growth: i64,
@@ -90,6 +91,7 @@ impl Status {
             fg_bash: HashMap::new(),
             bg_confirmed: 0,
             awaiting_bootstrap: false,
+            hold_through: None,
             last_activity: now,
             last_activity_write: 0,
             last_growth: now,
@@ -147,6 +149,7 @@ pub enum WorkerEvent<'a> {
     MessageSent,
     SendFailed { was_working: bool },
     AwaitBootstrap(bool),
+    BootstrapInterrupted(i64),
     CompactRequested,
     CompactFailed,
     SwapBegin,
@@ -207,6 +210,7 @@ pub fn transition(s: &mut Status, ev: WorkerEvent, now: i64) -> Effects {
             }
         }
         WorkerEvent::AwaitBootstrap(on) => s.awaiting_bootstrap = on,
+        WorkerEvent::BootstrapInterrupted(id) => s.hold_through = Some(id),
         WorkerEvent::CompactRequested => {
             if s.compacting_since.is_some() {
                 fx.refused = Some("the conversation is already being compacted");
@@ -477,6 +481,15 @@ mod tests {
 
     fn step(s: &mut Status, ev: WorkerEvent, now: i64) -> Effects {
         transition(s, ev, now)
+    }
+
+    #[test]
+    fn an_interrupted_bootstrap_sets_hold_through_and_leaves_working_alone() {
+        let mut s = status();
+        s.awaiting_bootstrap = true;
+        step(&mut s, WorkerEvent::BootstrapInterrupted(42), 200);
+        assert_eq!(s.hold_through, Some(42));
+        assert!(!s.working && s.awaiting_bootstrap);
     }
 
     #[test]

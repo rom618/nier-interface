@@ -70,6 +70,7 @@ pub trait WorkerControl {
     async fn has_open_tool_call(&self, thread_id: i64) -> bool;
     async fn compact(&self, thread_id: i64, focus: Option<&str>) -> ServiceResult<()>;
     async fn clear_context(&self, thread_id: i64) -> ServiceResult<()>;
+    async fn hold_after_interrupt(&self, thread_id: i64, event_id: i64) -> ServiceResult<bool>;
     async fn deliver_text(&self, thread_id: i64, text: &str) -> ServiceResult<()>;
     async fn accept_message(&self, thread_id: i64, text: &str, origin: Origin, context: Option<&str>, from_held: bool) -> ServiceResult<Accepted>;
     async fn flush_held(&self, thread_id: i64);

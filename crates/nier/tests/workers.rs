@@ -837,6 +837,91 @@ async fn an_interrupted_bootstrap_turn_releases_the_first_message() {
     first_message_waits_for_the_end_of_the_bootstrap_turn("claude-code", "nier-1", interrupted()).await;
 }
 
+async fn hold_env(engine: &str) -> (common::Env, i64) {
+    let env = common::env_with(|c| c.bootstrap_wait_ms = 60_000).await;
+    let t = env.new_thread("job").await;
+    if engine != "claude-code" {
+        env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": engine}))).await;
+    }
+    env.engine.set_hold_turn_end(true);
+    (env, t)
+}
+
+async fn post_message(env: &common::Env, t: i64, text: &str) -> i64 {
+    let (_, v) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": text}))).await;
+    v["event_id"].as_i64().unwrap()
+}
+
+async fn assert_held(env: &common::Env, t: i64, id: i64) {
+    let e = env.wait_delivery(t, id, "failed").await;
+    assert_eq!(e["body"]["error"], nier::services::conversation::WHY_INTERRUPTED_START);
+}
+
+async fn interrupt_during_bootstrap_holds_the_waiting_message_on(engine: &str, worker: &str, line: &str) {
+    let (env, t) = hold_env(engine).await;
+    let id = post_message(&env, t, "first words").await;
+    env.wait_sent(worker, 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    assert_eq!(s, 200);
+    env.wait_pressed(worker, 1).await;
+    env.engine.push(worker, EngineEventKind::UserText { text: line.into() });
+    assert_held(&env, t, id).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(env.engine.sent(worker).len(), 1);
+    let (_, v) = env.call("GET", &format!("/api/threads/{t}/activity"), None).await;
+    assert!(v.is_null());
+    assert_eq!(worker_state(&env, t).await, "warm");
+}
+
+#[tokio::test]
+async fn interrupt_during_bootstrap_holds_the_waiting_message() {
+    interrupt_during_bootstrap_holds_the_waiting_message_on("claude-code", "nier-1", "[Request interrupted by user]").await;
+    interrupt_during_bootstrap_holds_the_waiting_message_on("codex", "nier-codex-1", nier::engine::codex::wire::INTERRUPTED).await;
+}
+
+#[tokio::test]
+async fn interrupt_during_bootstrap_holds_every_queued_message() {
+    let (env, t) = hold_env("claude-code").await;
+    let first = post_message(&env, t, "one").await;
+    let second = post_message(&env, t, "two").await;
+    env.wait_sent("nier-1", 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    env.engine.push("nier-1", EngineEventKind::UserText { text: "[Request interrupted by user]".into() });
+    assert_held(&env, t, first).await;
+    assert_held(&env, t, second).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(env.engine.sent("nier-1").len(), 1);
+}
+
+#[tokio::test]
+async fn a_message_after_a_held_interrupt_is_sent() {
+    let (env, t) = hold_env("claude-code").await;
+    let id = post_message(&env, t, "first words").await;
+    env.wait_sent("nier-1", 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    env.engine.push("nier-1", EngineEventKind::UserText { text: "[Request interrupted by user]".into() });
+    assert_held(&env, t, id).await;
+    let next = post_message(&env, t, "second try").await;
+    env.wait_delivery(t, next, "delivered").await;
+    assert_eq!(env.engine.sent("nier-1")[1], "second try");
+}
+
+#[tokio::test]
+async fn interrupt_during_bootstrap_without_engine_line_does_not_wait() {
+    let (env, t) = hold_env("claude-code").await;
+    let id = post_message(&env, t, "first words").await;
+    env.wait_sent("nier-1", 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let began = std::time::Instant::now();
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    assert_held(&env, t, id).await;
+    assert!(began.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(env.engine.sent("nier-1").len(), 1);
+}
+
 #[tokio::test]
 async fn results_sent_to_a_fresh_worker_wait_for_the_bootstrap_turn() {
     let env = common::env_with(|c| c.bootstrap_wait_ms = 5000).await;

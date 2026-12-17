@@ -6,7 +6,7 @@ use crate::db::items::ItemRow;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugKind};
 use crate::services::conversation::{Append, EventView};
-pub use crate::services::conversation::{WHY_HELD_RESENT, WHY_RESTARTED, confirm_restarted, publish};
+pub use crate::services::conversation::{WHY_HELD_RESENT, WHY_INTERRUPTED_START, WHY_RESTARTED, confirm_restarted, publish};
 use crate::services::ports::WorkerControl;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -100,9 +100,9 @@ async fn run_lane(state: AppState, thread_id: i64, mut rx: mpsc::UnboundedReceiv
     while let Some(job) = rx.recv().await {
         match job {
             Job::Message { event_id, text, outbox } => {
-                let delivered = deliver_message(&state, thread_id, event_id, &text, outbox).await;
+                let outcome = deliver_message(&state, thread_id, event_id, &text, outbox).await;
                 state.lanes.finished(thread_id);
-                if !delivered {
+                if outcome == Outcome::Failed {
                     flush(&state, thread_id).await;
                 }
             }
@@ -129,8 +129,25 @@ async fn resend(state: &AppState, thread_id: i64, event_id: i64) {
     }
 }
 
-async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: &str, outbox: Option<Vec<ItemRow>>) -> bool {
-    let result = state.deliver_text(thread_id, text).await;
+#[derive(PartialEq)]
+enum Outcome {
+    Delivered,
+    Failed,
+    Held,
+}
+
+async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: &str, outbox: Option<Vec<ItemRow>>) -> Outcome {
+    let result = match state.hold_after_interrupt(thread_id, event_id).await {
+        Ok(true) => {
+            publish(state, thread_id, event_id, "failed", Some(WHY_INTERRUPTED_START)).await;
+            if let Some(rows) = &outbox {
+                state.lanes.release(rows);
+            }
+            return Outcome::Held;
+        }
+        Ok(false) => state.deliver_text(thread_id, text).await,
+        Err(e) => Err(e),
+    };
     let ok = result.is_ok();
     match result {
         Ok(()) => {
@@ -157,7 +174,7 @@ async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: 
     if let Some(rows) = &outbox {
         state.lanes.release(rows);
     }
-    ok
+    if ok { Outcome::Delivered } else { Outcome::Failed }
 }
 
 pub async fn flush(state: &AppState, thread_id: i64) {
