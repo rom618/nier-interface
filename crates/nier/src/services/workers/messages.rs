@@ -38,6 +38,12 @@ pub async fn hold_after_interrupt(state: &AppState, thread_id: i64, event_id: i6
     Ok(running.read(|s| s.hold_through.is_some_and(|id| id >= event_id)))
 }
 
+pub fn clear_hold(state: &AppState, thread_id: i64) {
+    if let Some(running) = state.workers.get(thread_id) {
+        running.apply(WorkerEvent::HoldCleared, now_ms());
+    }
+}
+
 pub async fn deliver_text(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<()> {
     state.disk.ensure_room()?;
     let running = ensure(state, thread_id).await?;

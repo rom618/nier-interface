@@ -150,6 +150,7 @@ pub enum WorkerEvent<'a> {
     SendFailed { was_working: bool },
     AwaitBootstrap(bool),
     BootstrapInterrupted(i64),
+    HoldCleared,
     InterruptSettled,
     CompactRequested,
     CompactFailed,
@@ -212,6 +213,7 @@ pub fn transition(s: &mut Status, ev: WorkerEvent, now: i64) -> Effects {
         }
         WorkerEvent::AwaitBootstrap(on) => s.awaiting_bootstrap = on,
         WorkerEvent::BootstrapInterrupted(id) => s.hold_through = Some(id),
+        WorkerEvent::HoldCleared => s.hold_through = None,
         WorkerEvent::InterruptSettled => {
             s.awaiting_bootstrap = false;
             s.working = false;
@@ -498,6 +500,14 @@ mod tests {
         step(&mut s, WorkerEvent::BootstrapInterrupted(42), 200);
         assert_eq!(s.hold_through, Some(42));
         assert!(!s.working && s.awaiting_bootstrap);
+    }
+
+    #[test]
+    fn clearing_the_hold_forgets_it() {
+        let mut s = status();
+        step(&mut s, WorkerEvent::BootstrapInterrupted(42), 200);
+        step(&mut s, WorkerEvent::HoldCleared, 210);
+        assert_eq!(s.hold_through, None);
     }
 
     #[test]

@@ -274,6 +274,7 @@ pub async fn retry(state: &AppState, thread_id: i64, event_id: i64) -> ServiceRe
     if let Err(e) = events_q::clear_repair(&state.pool, event_id).await {
         tracing::warn!(error = %e, event_id, "repair marks not cleared before a retry");
     }
+    state.clear_hold(thread_id);
     publish(state, thread_id, event_id, "queued", None).await;
     enqueue(state, thread_id, Job::Message { event_id, text: sent_text.unwrap_or(text), outbox });
     Ok(())

@@ -910,6 +910,21 @@ async fn a_message_after_a_held_interrupt_is_sent() {
 }
 
 #[tokio::test]
+async fn retrying_a_held_message_sends_it() {
+    let (env, t) = hold_env("claude-code").await;
+    let id = post_message(&env, t, "first words").await;
+    env.wait_sent("nier-1", 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    env.engine.push("nier-1", EngineEventKind::UserText { text: "[Request interrupted by user]".into() });
+    assert_held(&env, t, id).await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages/{id}/retry"), None).await;
+    assert_eq!(s, 200);
+    env.wait_delivery(t, id, "delivered").await;
+    assert_eq!(env.engine.sent("nier-1")[1], "first words");
+}
+
+#[tokio::test]
 async fn interrupt_during_bootstrap_without_engine_line_does_not_wait() {
     let (env, t) = hold_env("claude-code").await;
     let id = post_message(&env, t, "first words").await;
