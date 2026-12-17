@@ -91,6 +91,11 @@ export function saveLocal(key: string, value: string) {
   }
 }
 
+export function pruneLocal(prefix: string, olderThan: number) {
+  const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? "");
+  for (const k of keys) if (k.startsWith(prefix) && Number(localStorage.getItem(k)) < olderThan) localStorage.removeItem(k);
+}
+
 export function loadLastThreads(): Record<number, number> {
   try {
     const v = JSON.parse(loadLocal("nier-last-thread") ?? "{}") as Record<string, unknown>;

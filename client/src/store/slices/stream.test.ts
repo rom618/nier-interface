@@ -13,7 +13,15 @@ const bubble = { id: 5, kind: "user_text", body: { text: "words" } };
 
 beforeEach(() => {
   const mem = new Map<string, string>();
-  vi.stubGlobal("localStorage", { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) });
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => void mem.set(k, v),
+    removeItem: (k: string) => void mem.delete(k),
+    key: (i: number) => [...mem.keys()][i] ?? null,
+    get length() {
+      return mem.size;
+    },
+  });
   withdrawMessage.mockReset().mockResolvedValue(undefined);
   drafts.set(99, "");
   store.set({ topics: [topic], events: { 99: [bubble] } } as never);
@@ -25,5 +33,17 @@ describe("a message put back after an interrupted start", () => {
     store.set({ events: { 99: [bubble] } } as never);
     editFailed(99, 5, { auto: true });
     expect(drafts.get(99)).toBe("words");
+  });
+
+  it("forgets the marks older than 7 days and keeps the recent ones", () => {
+    const day = 24 * 3600 * 1000;
+    localStorage.setItem("nier.returned.1", String(Date.now() - 8 * day));
+    localStorage.setItem("nier.returned.2", String(Date.now() - 6 * day));
+    localStorage.setItem("nier-theme", "dark");
+    editFailed(99, 5, { auto: true });
+    expect(localStorage.getItem("nier.returned.1")).toBeNull();
+    expect(localStorage.getItem("nier.returned.2")).not.toBeNull();
+    expect(localStorage.getItem("nier-theme")).toBe("dark");
+    expect(Number(localStorage.getItem("nier.returned.5"))).toBeGreaterThan(Date.now() - 1000);
   });
 });

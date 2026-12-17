@@ -23,7 +23,7 @@ import { keepPending } from "../../logic/pending";
 import { type Me, meChanged } from "../../logic/readonly";
 import { rt } from "../runtime";
 import { checkUpdate } from "../update";
-import { getState, loadLocal, saveLocal, set } from "../store";
+import { getState, loadLocal, pruneLocal, saveLocal, set } from "../store";
 import {
   applyEvent,
   fail,
@@ -41,6 +41,8 @@ import { givesTextBack } from "../../logic/events";
 import { drafts, returnedDraft } from "../../logic/drafts";
 import { currentThread } from "../selectors";
 
+const RETURNED_KEEP_MS = 7 * 24 * 3600 * 1000;
+
 export function editFailed(thread: number, eventId: number, opts?: { auto?: boolean }) {
   const list = getState().events[thread] ?? [];
   const ev = list.find((e) => e.id === eventId);
@@ -50,8 +52,9 @@ export function editFailed(thread: number, eventId: number, opts?: { auto?: bool
   set((s) => ({ events: { ...s.events, [thread]: (s.events[thread] ?? []).filter((e) => e.id !== eventId) }, shell }));
   if (opts?.auto) {
     const key = `nier.returned.${eventId}`;
+    pruneLocal("nier.returned.", Date.now() - RETURNED_KEEP_MS);
     if (loadLocal(key) === null) {
-      saveLocal(key, "1");
+      saveLocal(key, String(Date.now()));
       const back = returnedDraft(drafts.get(thread), text);
       if (currentThread(getState())?.thread.id === thread) window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: back }));
       else drafts.set(thread, back);
