@@ -581,6 +581,36 @@ async fn a_clone_kept_in_work_moves_with_its_worktree_and_both_survive_a_merge_a
 }
 
 #[tokio::test]
+async fn a_worktree_with_a_submodule_survives_a_merge_and_its_undo() {
+    let env = common::env().await;
+    let a = topic(&env, "alpha", "task").await;
+    let b = topic(&env, "beta", "task").await;
+    let sub = env.dir.path().join("subsrc");
+    std::fs::create_dir_all(&sub).unwrap();
+    git_ok(&sub, &["init", "-q"]);
+    git_ok(&sub, &["commit", "-q", "--allow-empty", "-m", "s"]);
+    let clone = shared_clone(&env);
+    git_ok(&clone, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.to_str().unwrap(), "sub"]);
+    git_ok(&clone, &["commit", "-q", "-m", "sub"]);
+    let wt = scratch(&env, &b).join("work/wt");
+    std::fs::create_dir_all(wt.parent().unwrap()).unwrap();
+    git_ok(&clone, &["worktree", "add", "-q", "-b", "feat", wt.to_str().unwrap()]);
+    git_ok(&wt, &["-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q"]);
+    let out = apply(&env, b.id, Change::MergeInto(a.id)).await;
+    let moved = scratch(&env, &a).join("work").join(format!("from-{}", b.id)).join("wt");
+    assert!(!out.plan.iter().any(|l| l.starts_with("WARN")), "{:?}", out.plan);
+    git_ok(&moved, &["status"]);
+    git_ok(&moved.join("sub"), &["status"]);
+    assert_worktree_survives_prune(&clone, &moved);
+    let (s, v) = undo(&env, out.id.unwrap()).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(!v["changes"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().starts_with("WARN")), "{v}");
+    git_ok(&wt, &["status"]);
+    git_ok(&wt.join("sub"), &["status"]);
+    assert_worktree_survives_prune(&clone, &wt);
+}
+
+#[tokio::test]
 async fn a_worktree_whose_repository_is_gone_is_named_in_the_change_and_its_undo() {
     let env = common::env().await;
     let a = topic(&env, "alpha", "task").await;

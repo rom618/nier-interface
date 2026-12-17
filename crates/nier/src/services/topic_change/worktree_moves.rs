@@ -26,6 +26,10 @@ pub(super) fn repair_moved_worktrees<'a>(moves: impl IntoIterator<Item = &'a Fil
             warns.push(format!("WARN worktree {}: {e}", wt.display()));
         }
     }
+    let unlocate = |p: &Path| pairs.iter().find_map(|(old, new)| p.strip_prefix(new).ok().map(|r| old.join(r)));
+    for (_, new) in &pairs {
+        warns.extend(worktrees::repair_submodules(new, &unlocate));
+    }
     warns
 }
 
