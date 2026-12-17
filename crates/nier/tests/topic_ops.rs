@@ -262,7 +262,7 @@ async fn engines_list_their_capabilities() {
     }
     assert_eq!(caps(1), ["session_id", "models", "effort", "steer", "jump"]);
     assert_eq!(caps(2), ["session_id", "resume", "compact", "models", "effort", "steer"]);
-    assert_eq!(caps(3), ["session_id", "resume", "compact", "models", "effort"]);
+    assert_eq!(caps(3), ["session_id", "resume", "compact", "models", "effort", "steps"]);
     assert_eq!((v[3]["label"].as_str(), v[3]["default_model"].as_str(), v[3]["default_effort"].as_str()), (Some("Antigravity"), Some("gemini-4-neon"), Some("medium")));
     assert_eq!(v[3]["efforts"], json!(["low", "medium", "high", "xhigh"]));
     assert_eq!(v[3]["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(), ["gemini-4-neon", "gemini-4-hydrogen"]);
@@ -349,7 +349,7 @@ async fn a_failing_models_command_is_reported_and_read_again_each_time() {
     assert_eq!(runs(dir.path()), 2, "a failed list is not kept");
     env.call("GET", "/api/engines?refresh=1", None).await;
     env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "x"}))).await;
-    assert_eq!(runs(dir.path()), 3, "pi has no models capability yet, so refresh reads nothing");
+    assert_eq!(runs(dir.path()), 3, "the refresh reads nothing itself, the failed list is read again by the next change");
 }
 
 #[tokio::test]

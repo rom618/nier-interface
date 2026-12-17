@@ -1066,6 +1066,34 @@ export interface SubAgentView {
   type: string;
 }
 
+export interface SweepEntry {
+  bytes: number;
+  kind: string;
+  path: string;
+  status: string;
+  topic_id: number;
+}
+
+export interface SweepIn {
+  dry_run?: boolean;
+}
+
+export interface SweepReport {
+  bytes: number;
+  dry_run: boolean;
+  entries: SweepEntry[];
+  errors: number;
+  skipped: SweepSkip[];
+  targets: number;
+  worktrees: number;
+}
+
+export interface SweepSkip {
+  path: string;
+  reason: string;
+  topic_id: number;
+}
+
 export interface Target {
   general: boolean;
   new_topic?: string | null;

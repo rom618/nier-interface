@@ -124,9 +124,9 @@ case "$1" in
   update) echo "nier update $(readlink /proc/self/fd/0)" >> "$d/stdin.log"; echo '{"current":"@BUILD@","latest":"@BUILD@","available":false}'; exit 0 ;;
   migrate)
     echo "nier migrate $(readlink /proc/self/fd/0)" >> "$d/stdin.log"
-    echo "nier $* topics=$NIER_TOPICS scratch=$NIER_SCRATCH json=$NIER_CLAUDE_JSON db=$NIER_DB" >> "$d/calls.log"
+    echo "nier $* topics=$NIER_TOPICS scratch=$NIER_SCRATCH repos=$NIER_REPOS json=$NIER_CLAUDE_JSON db=$NIER_DB" >> "$d/calls.log"
     if [ -e "$d/claude-running" ]; then echo "TRUST refused: 1 claude process(es) running (pid 4242); quit them all, then run nier migrate trust"; exit 1; fi
-    printf '{\n  "projects": {\n    "%s": {\n      "hasTrustDialogAccepted": true\n    },\n    "%s": {\n      "hasTrustDialogAccepted": true\n    }\n  }\n}\n' "$NIER_TOPICS" "$NIER_SCRATCH" > "$NIER_CLAUDE_JSON"
+    printf '{\n  "projects": {\n    "%s": {\n      "hasTrustDialogAccepted": true\n    },\n    "%s": {\n      "hasTrustDialogAccepted": true\n    },\n    "%s": {\n      "hasTrustDialogAccepted": true\n    }\n  }\n}\n' "$NIER_TOPICS" "$NIER_SCRATCH" "$NIER_REPOS" > "$NIER_CLAUDE_JSON"
     exit 0 ;;
 esac
 exit 2"#
@@ -238,7 +238,7 @@ fn uc_install_1_a_new_machine_gets_the_release_units_env_trust_launcher_and_mcp(
 
     let trust = env.calls().into_iter().find(|l| l.starts_with("nier migrate trust")).expect("trust was not run");
     let home = env.home.display();
-    assert!(trust.contains(&format!("topics={home}/.local/share/nier/topics scratch={home}/.cache/nier/topics json={home}/.claude.json")), "{trust}");
+    assert!(trust.contains(&format!("topics={home}/.local/share/nier/topics scratch={home}/.cache/nier/topics repos={home}/.cache/nier/repos json={home}/.claude.json")), "{trust}");
     assert!(!trust.contains(&format!("db={home}/.local")), "the trust command must not open the real database: {trust}");
     assert!(std::fs::read_to_string(env.path(".claude.json")).unwrap().contains("hasTrustDialogAccepted"));
     assert!(env.calls().contains(&format!("claude mcp add -s user nier -- {home}/.local/bin/nier mcp")));
@@ -605,12 +605,44 @@ fn uc_install_9_a_running_claude_leaves_trust_for_later_and_the_next_run_adds_it
     let o = env.run(&["--yes"], &WORK_ENV);
     assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
     assert!(!o.out.contains("TRUST refused") && !o.out.contains("not trusted yet"), "{}", o.out);
-    assert!(std::fs::read_to_string(env.path(".claude.json")).unwrap().matches("hasTrustDialogAccepted\": true").count() == 2);
+    assert!(std::fs::read_to_string(env.path(".claude.json")).unwrap().matches("hasTrustDialogAccepted\": true").count() == 3);
 
     let o = env.run(&["status"], &[]);
     assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
     assert!(o.out.contains("installed: release b9b9b9b9b9b9") && o.out.contains("unit nier.service: linked") && o.out.contains("mcp nier: registered") && o.out.contains("icons 5/5"), "{}", o.out);
-    assert!(o.out.contains("trust ~/.local/share/nier/topics: yes") && o.out.contains("nier.env: NIER_USAGE NIER_CCFLARE_URL"), "{}", o.out);
+    assert!(o.out.contains("trust ~/.local/share/nier/topics: yes") && o.out.contains("trust ~/.cache/nier/repos: yes") && o.out.contains("nier.env: NIER_USAGE NIER_CCFLARE_URL"), "{}", o.out);
+}
+
+#[test]
+fn uc_install_9_a_trusted_parent_covers_the_folders_and_trust_is_not_run() {
+    let Some(env) = Env::new("b8b8b8b8b8b8") else { return };
+    let tar = env.tarball("b8b8b8b8b8b8");
+    let tar = tar.to_str().unwrap();
+    let home = env.home.display();
+    let text = format!("{{\n  \"projects\": {{\n    \"{home}\": {{\n      \"hasTrustDialogAccepted\": true\n    }}\n  }}\n}}\n");
+    std::fs::write(env.path(".claude.json"), &text).unwrap();
+
+    let o = env.run(&work_args(tar), &WORK_ENV);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert!(env.calls().iter().all(|l| !l.starts_with("nier migrate trust")), "{:?}", env.calls());
+    assert_eq!(std::fs::read_to_string(env.path(".claude.json")).unwrap(), text);
+
+    let o = env.run(&["status"], &[]);
+    assert!(o.out.contains("trust ~/.local/share/nier/topics: yes") && o.out.contains("trust ~/.cache/nier/repos: yes"), "{}", o.out);
+}
+
+#[test]
+fn uc_install_9_a_relative_or_tilde_folder_in_nier_env_does_not_hang_the_trust_check() {
+    let Some(env) = Env::new("b7b7b7b7b7b7") else { return };
+    let tar = env.tarball("b7b7b7b7b7b7");
+    let tar = tar.to_str().unwrap();
+    std::fs::create_dir_all(env.path(".config/nier")).unwrap();
+    std::fs::write(env.path(".config/nier/nier.env"), "NIER_TOPICS=~/topics\nNIER_REPOS=repos\n").unwrap();
+
+    let o = env.run(&work_args(tar), &WORK_ENV);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    let o = env.run(&["status"], &[]);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
 }
 
 #[test]

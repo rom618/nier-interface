@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+bin_built="$repo/target/release/nier"
+web_built="$repo/client/dist"
+dir="${NIER_UPDATE_DIR:-$HOME/.local/lib/nier}"
+link="$HOME/.local/bin/nier"
+keep=3
+
+[ -x "$bin_built" ] || { echo "no build at $bin_built: run cargo build --release -p nier first" >&2; exit 1; }
+[ -f "$web_built/index.html" ] || { echo "no web build at $web_built: run npm run build in client/ first" >&2; exit 1; }
+
+build="$(git -C "$repo" rev-parse --short=12 HEAD)"
+git -C "$repo" diff --quiet HEAD -- crates client/src || build="$build-dirty-$(date +%s)"
+rel="$dir/releases/$build"
+
+mkdir -p "$dir/releases" "$(dirname "$link")"
+rm -rf "$rel.tmp"
+mkdir "$rel.tmp"
+cp "$bin_built" "$rel.tmp/nier"
+chmod 755 "$rel.tmp/nier"
+cp -r "$web_built" "$rel.tmp/web"
+printf '%s\n' "$build" >"$rel.tmp/BUILD"
+rm -rf "$rel"
+mv "$rel.tmp" "$rel"
+
+previous="$(readlink "$dir/current" 2>/dev/null || true)"
+ln -sfn "releases/$build" "$dir/current.tmp"
+mv -T "$dir/current.tmp" "$dir/current"
+echo "installed $rel"
+
+if [ "$(readlink "$link" 2>/dev/null || true)" != "$dir/current/nier" ]; then
+  ln -sfn "$dir/current/nier" "$link.tmp"
+  mv -T "$link.tmp" "$link"
+  echo "$link now points to $dir/current/nier"
+fi
+
+ls -1t "$dir/releases" | while read -r r; do
+  case "$r" in *.tmp) continue ;; esac
+  [ "releases/$r" = "releases/$build" ] && continue
+  [ -n "$previous" ] && [ "releases/$r" = "$previous" ] && continue
+  echo "$r"
+done | tail -n +"$keep" | while read -r old; do
+  rm -rf "${dir:?}/releases/$old"
+  echo "removed old release $old"
+done
+echo "restart with: systemctl --user restart nier"

@@ -332,6 +332,17 @@ async fn an_unknown_topic_is_refused_and_leaves_no_staging_folder() {
 }
 
 #[tokio::test]
+async fn exporting_scratch_warns_about_git_worktrees() {
+    let src = source().await;
+    write(&src.cfg.scratch_dir.join("1/work/wt/.git"), "gitdir: /r/.git/worktrees/wt\n");
+    let marker = "WARN 1 git worktree(s) in the scratch work/ of topic 1";
+    let (_keep, _bundle, report) = exported(&src, &[1], true).await;
+    assert!(report.lines.iter().any(|l| l.starts_with(marker) && l.contains("recreate each one with git worktree add")));
+    let (_keep2, _bundle2, report) = exported(&src, &[1], false).await;
+    assert!(!report.lines.iter().any(|l| l.starts_with(marker)));
+}
+
+#[tokio::test]
 async fn the_bundle_names_the_source_and_leaves_scratch_out_by_default() {
     let src = source().await;
     let (keep, bundle, _) = exported(&src, &[1], false).await;

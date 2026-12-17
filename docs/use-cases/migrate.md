@@ -68,16 +68,16 @@ Actor: rom in a terminal, service stopped.
 - UC-migrate-6: Claude Code `memory/` of a project dir whose sessions started in a legacy folder (or a
   subfolder) moves to the project dir named for the new path; a file that exists on both sides stays as
   `<name>.legacy.md`, identical files are dropped.
-- UC-migrate-7: `projects[<topics_dir>]` and `projects[<scratch_dir>]` (workers get it as `--add-dir`,
-  which asks for trust too) get `hasTrustDialogAccepted = true` in `.claude.json` (key
+- UC-migrate-7: `projects[<topics_dir>]`, `projects[<scratch_dir>]` and `projects[<repos_dir>]` (workers get the last two as `--add-dir`, which asks for trust too) get `hasTrustDialogAccepted = true` in `.claude.json` (key
   order and other keys kept, temp file then rename, re-read after 5 s). Before the first write a copy
   of the file goes to `<.claude.json>.before-nier-<unix ms>` next to it (`BACKUP` line; never
-  overwritten, none when both keys are already there). `nier migrate trust [--dry-run]` does only this
+  overwritten, none when the three keys are already there). An absent file is created, without a copy. `nier migrate trust [--dry-run]` does only this
   and refuses (`TRUST refused` with the pids, failure exit code, file and copy untouched) while any
   `claude` process of this user runs, whatever its cwd. At the end of a full `nier migrate`, if such a
   process runs, the moves stay done, the trust write is skipped and the run prints `TRUST skipped: N
   claude process(es) running (pid ...); run `nier migrate trust` once they are closed` and exits 0
   (a dry run prints `TRUST would be skipped: ...`). `--only` never writes trust and prints the same hint.
+- UC-migrate-7b: at each `nier serve` start (so after `nier update apply`, which restarts it), a folder among the three that is neither trusted nor under a trusted parent is written the same way when no `claude` process runs; otherwise a `WorkerStartBlocked` bug names the folders, and every Claude Code worker start is refused (409, same message) until `nier migrate trust` has run, instead of hanging on the trust dialog.
 - UC-migrate-8: a project or pi dir whose folder no longer exists gets an archived topic named after the
   folder (`orphan` folder row); its memory moves; the next transcript scan links its sessions.
 - UC-migrate-9: `nier migrate docs [--dry-run] <repo>...` rewrites mapped paths line by line; lines that

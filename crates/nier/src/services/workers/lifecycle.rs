@@ -158,6 +158,7 @@ pub(super) async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRo
 }
 
 pub(super) async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow, resume: Option<String>) -> ServiceResult<Arc<Running>> {
+    crate::services::folder_trust::check_worker_start(state, &thread.engine).await?;
     if let Some(session) = &resume {
         match start_worker_inner(state, thread, Some(session.clone())).await {
             Ok(r) => return Ok(r),
@@ -203,6 +204,9 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
     if let Err(e) = crate::services::topic_files::ensure_layout(&areas) {
         tracing::warn!(error = %e, topic = topic.id, "topic layout not created before worker start");
     }
+    if let Err(e) = std::fs::create_dir_all(&state.config.repos_dir) {
+        tracing::warn!(error = %e, "shared repos folder not created before worker start");
+    }
     let scratch = areas.scratch;
     let name = crate::engine::multi::worker_name(&thread.engine, worker_id);
     let spec_had_bootstrap = text.is_some();
@@ -222,7 +226,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
         env: vec![("NIER_WORKER_TOKEN".into(), token), ("NIER_AGENT_KEY".into(), agent_key)],
         settings_dir: state.config.workers_dir.join(worker_id.to_string()),
         bootstrap: text,
-        extra_dirs: vec![scratch],
+        extra_dirs: vec![scratch, state.config.repos_dir.clone()],
         allow_rules: crate::services::perm_rules::allow_list(state, topic.id).await?,
         resume: resume.map(|session| crate::engine::Resume { session, fork: false }),
         ephemeral: false,
@@ -307,8 +311,10 @@ pub async fn resume_full(state: &AppState, thread_id: i64) -> ServiceResult<()> 
         if running.read(|s| s.session_id.as_deref() == Some(session.as_str())) {
             return Err(ServiceError::Conflict("the thread already runs that session".into()));
         }
+        crate::services::folder_trust::check_worker_start(state, &thread.engine).await?;
         stop_without_handoff(state, &running).await;
     }
+    crate::services::folder_trust::check_worker_start(state, &thread.engine).await?;
     start_worker_inner(state, &thread, Some(session)).await.map(|_| ())
 }
 

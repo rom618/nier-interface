@@ -58,6 +58,19 @@ async fn disk_watch_takes_worst_filesystem() {
 }
 
 #[tokio::test]
+async fn the_shared_repos_folder_is_watched() {
+    let env = common::env().await;
+    let c = &env.state.config;
+    std::fs::create_dir_all(&c.repos_dir).unwrap();
+    env.disk.set_path(&c.topics_dir, 1, 50 << 30);
+    env.disk.set_path(&c.repos_dir, 3, 1 << 30);
+    check_once(&env.state).await;
+    let s = env.state.disk.status();
+    assert_eq!(s.free_bytes, 1 << 30);
+    assert_eq!(s.path, c.repos_dir.display().to_string());
+}
+
+#[tokio::test]
 async fn send_refused_while_disk_full() {
     let env = common::env().await;
     let thread = env.new_thread("full").await;

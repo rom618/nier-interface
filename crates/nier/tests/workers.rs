@@ -568,15 +568,16 @@ async fn activity_shows_verb_elapsed_tokens_and_tools_of_the_live_turn() {
 }
 
 #[tokio::test]
-async fn worker_is_started_with_the_topic_scratch_dir_as_extra_dir() {
+async fn worker_is_started_with_the_topic_scratch_and_the_shared_repos_as_extra_dirs() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
     say(&env, t, "hello").await;
     env.wait_events(t, 2).await;
     let spec = env.engine.spec("nier-1").unwrap();
-    assert_eq!(spec.extra_dirs.len(), 1);
+    assert_eq!(spec.extra_dirs.len(), 2);
     assert!(spec.extra_dirs[0].starts_with(&env.state.config.scratch_dir));
-    assert!(spec.extra_dirs[0].is_dir());
+    assert_eq!(spec.extra_dirs[1], env.state.config.repos_dir);
+    assert!(spec.extra_dirs.iter().all(|d| d.is_dir()));
     assert!(!spec.cwd.starts_with(&spec.extra_dirs[0]));
 }
 
@@ -1297,6 +1298,39 @@ async fn resume_full_restarts_the_swapped_session_with_its_whole_context() {
 }
 
 #[tokio::test]
+async fn resume_full_without_trust_keeps_the_live_worker() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember 42").await;
+    env.wait_events(t, 2).await;
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+    say(&env, t, "again").await;
+    env.wait_events(t, 4).await;
+    env.idle(t).await;
+    let live = env.engine.names();
+    std::fs::write(&env.state.config.claude_json_path, r#"{"projects":{}}"#).unwrap();
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/resume-full"), None).await;
+    assert_eq!(s.as_u16(), 409, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("nier migrate trust"), "{v}");
+    assert!(env.state.workers.get(t).is_some());
+    assert_eq!(env.engine.names(), live);
+}
+
+#[tokio::test]
+async fn restart_resume_without_trust_keeps_the_live_worker() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.idle(t).await;
+    std::fs::write(&env.state.config.claude_json_path, r#"{"projects":{}}"#).unwrap();
+    let err = workers::restart_resume(&env.state, t).await.unwrap_err();
+    assert!(matches!(err, nier::error::ServiceError::Conflict(_)), "{err}");
+    assert!(env.state.workers.get(t).is_some());
+    assert_eq!(env.engine.names(), vec!["nier-1".to_string()]);
+}
+
+#[tokio::test]
 async fn resume_full_is_refused_for_an_engine_without_resume() {
     let env = common::env_with(|c| c.idle_swap_secs = 0).await;
     let (_, tp) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
@@ -1597,4 +1631,78 @@ async fn a_message_to_a_registered_worker_found_gone_reports_it_whatever_its_row
     env.engine.die("nier-1");
     say(&env, t, "again").await;
     assert_eq!(env.sink.count_of(BugKind::WorkerDied), 1);
+}
+
+#[tokio::test]
+async fn a_missing_repos_folder_does_not_block_a_worker_start() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let c = &env.state.config;
+    let _ = std::fs::remove_dir_all(&c.repos_dir);
+    let doc = json!({"projects": {c.topics_dir.to_string_lossy(): {"hasTrustDialogAccepted": true}, c.scratch_dir.to_string_lossy(): {"hasTrustDialogAccepted": true}}});
+    std::fs::write(&c.claude_json_path, doc.to_string()).unwrap();
+    say(&env, t, "hi").await;
+    env.settle(t).await;
+    assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 0);
+    assert!(!env.engine.names().is_empty());
+}
+
+#[tokio::test]
+async fn a_claude_code_worker_is_not_started_while_a_folder_is_untrusted() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    std::fs::create_dir_all(&env.state.config.repos_dir).unwrap();
+    std::fs::write(&env.state.config.claude_json_path, r#"{"projects":{}}"#).unwrap();
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    env.settle(t).await;
+    assert!(env.engine.names().is_empty());
+    assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 1);
+    let msg = env.sink.reports.lock().unwrap()[0].message.clone();
+    assert!(msg.contains("nier migrate trust"), "{msg}");
+    assert!(msg.contains(&env.state.config.repos_dir.to_string_lossy().into_owned()), "{msg}");
+    assert_eq!(s, 200);
+}
+
+#[tokio::test]
+async fn a_trust_refusal_does_not_start_cold_instead_of_resuming() {
+    let env = common::env().await;
+    let trusted = std::fs::read_to_string(&env.state.config.claude_json_path).unwrap();
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember 42").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_session_read("session-nier-1", "claude-opus-5-5", 50_000, Some(nier::db::now_ms()));
+    env.engine.kill("nier-1").await.unwrap();
+    std::fs::write(&env.state.config.claude_json_path, r#"{"projects":{}}"#).unwrap();
+    say(&env, t, "still there").await;
+    env.settle(t).await;
+    assert!(!env.engine.names().contains(&"nier-2".to_string()));
+    assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 1);
+    std::fs::write(&env.state.config.claude_json_path, trusted).unwrap();
+    say(&env, t, "again").await;
+    assert_eq!(env.engine.spec("nier-2").unwrap().resume, Some(nier::engine::Resume { session: "session-nier-1".into(), fork: false }));
+}
+
+#[tokio::test]
+async fn a_missing_claude_json_refuses_with_the_hint_and_a_bug() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    std::fs::remove_file(&env.state.config.claude_json_path).unwrap();
+    say(&env, t, "hi").await;
+    env.settle(t).await;
+    assert!(env.engine.names().is_empty());
+    assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 1);
+    let msg = env.sink.reports.lock().unwrap()[0].message.clone();
+    assert!(msg.contains("nier migrate trust"), "{msg}");
+}
+
+#[tokio::test]
+async fn a_trusted_parent_covers_the_three_folders() {
+    let env = common::env().await;
+    let before = std::fs::read_to_string(&env.state.config.claude_json_path).unwrap();
+    let t = env.new_thread("job").await;
+    say(&env, t, "hello").await;
+    env.wait_events(t, 2).await;
+    assert_eq!(env.engine.names().len(), 1);
+    assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 0);
+    assert_eq!(std::fs::read_to_string(&env.state.config.claude_json_path).unwrap(), before);
 }

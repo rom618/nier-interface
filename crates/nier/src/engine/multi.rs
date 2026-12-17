@@ -170,7 +170,7 @@ mod tests {
     #[test]
     fn agy_takes_no_message_during_a_turn() {
         let multi = MultiEngine::new(Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()), Arc::new(FakeEngine::new()));
-        for cap in ["session_id", "resume", "compact", "models", "effort"] {
+        for cap in ["session_id", "resume", "compact", "models", "effort", "steps"] {
             assert!(multi.has("agy", cap), "{cap}");
         }
         for cap in ["steer", "fork", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "tool_search"] {

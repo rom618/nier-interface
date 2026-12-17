@@ -91,6 +91,7 @@ pub struct TopicBlock {
     pub open_total: i64,
     pub folder: String,
     pub scratch: String,
+    pub repos: String,
     pub chat_topics: Option<Vec<(i64, String, Option<String>)>>,
     pub tasks: TaskTool,
     pub open_tasks: Vec<crate::services::model::task::TaskLine>,
@@ -102,11 +103,12 @@ pub enum TaskTool {
     None,
     Native,
     Verbs,
+    Steps,
 }
 
-pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
+pub fn layout_paragraph(folder: &str, scratch: &str, repos: &str) -> String {
     format!(
-        "Your working directory is the topic folder {folder}. Documents, pages, images and small files for the user go to {folder}/out/. Large media or archives go to {scratch}/out/ (never backed up); name them in your reply. Working files, builds, clones, venvs and data sets go to {scratch}/work/. Throwaway files go to {scratch}/tmp/ (deleted after 30 days). Scripts the user must run go to {folder}/pending/ (through the run-script button). Never write into {folder}/in/: it holds the user's files. {folder}/handoffs/ is Nier's."
+        "Your working directory is the topic folder {folder}. Documents, pages, images and small files for the user go to {folder}/out/. Large media or archives go to {scratch}/out/ (never backed up); name them in your reply. Working files, builds, venvs and data sets go to {scratch}/work/. Git repositories: one shared clone per repository lives in {repos}/<name>; never work in it. If missing, `git clone <url> {repos}/<name> && git -C {repos}/<name> switch --detach`; if present, check `git -C {repos}/<name> remote get-url origin` is your repository, else use {repos}/<group>-<name>. Your working copy is {scratch}/work/<dir> (reuse it if it is already a worktree): `git -C {repos}/<name> fetch` (run it again if it fails: another topic may be fetching), then `git -C {repos}/<name> worktree add --no-track -b <new-branch> {scratch}/work/<dir> origin/HEAD`; for an existing branch, `git -C {repos}/<name> worktree add {scratch}/work/<dir> <branch>`, then `git -C {scratch}/work/<dir> merge --ff-only origin/<branch>` if origin has it. A branch used by another worktree cannot be taken: branch from it with `git -C {repos}/<name> worktree add -b <new-branch> {scratch}/work/<dir> <branch>`. Once done, commit and push, then `git -C {repos}/<name> worktree remove {scratch}/work/<dir>` (never --force). Clean after yourself: when a branch is merged, remove its worktree (`git worktree remove`, then `git worktree prune`) and its build or target folder in the same turn; give coders one shared target folder instead of one each. Throwaway files go to {scratch}/tmp/ (deleted after 30 days). Scripts the user must run go to {folder}/pending/ (through the run-script button). Never write into {folder}/in/: it holds the user's files. {folder}/handoffs/ is Nier's."
     )
 }
 
@@ -115,6 +117,8 @@ pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an
 pub const QUESTIONS_RULE: &str = "Before asking the user anything, look first: the conversation, the files the user gave, the docs, and what you can verify yourself (logs, API, state); never ask what a screen shows or what the user already said. Right before sending a question, re-check its premise (the item still valid, the problem still there, the option still offered); if it went stale, close it or fix the question. Do not ask what is cheap to undo: when a recommended option is reversible and costs little, take it and say so in one line; ask only for what is irreversible, costly, a matter of taste or a fact only the user holds. \"Doesn't matter\", \"you choose\" or \"idk\" is not a pick: say in your reply which option you take and why, never record it as the user's choice, and offer \"You pick\" as an option on taste questions. A dismissed question means wrong question or not now: never send it again as it was; read the user's next message for the new direction and ask again only if still blocked, rephrased with what you learned.";
 
 pub const TASKS_VERBS_RULE: &str = "Task list: every request the user gives you becomes a task at once (signal verb task-add, text in the user's own words; the answer gives its number), even when you start on it right away; set it to run with task-update (data.id, data.status) when you start it and to done only once it is done and verified; keep data.note saying where it stands (branch, what it waits for, what is left) and data.progress, a number from 0 to 5, up to date as it advances. Never drop or delete a request silently: one the user cancels is done with a note that says so. The user sees this list in Nier.";
+
+pub const TASKS_STEPS_RULE: &str = "Task list: every request the user gives you becomes a step of update_steps at once, its title in the user's own words, even when you start on it right away; mark it in_progress when you start it and done only once it is done and verified. Always send the whole list: keep finished steps as done and never drop a step silently; a request the user cancels stays as done with '(cancelled)' at the end of its title. Keep a step's title stable once set. The user sees this list in Nier.";
 
 pub const TASKS_RULE: &str = "Task list: every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words, even when you start on it right away; set it in_progress when you start it and completed only once it is done and verified; keep its description saying where it stands (branch, what it waits for, what is left) and its metadata.progress, a number from 0 to 5, up to date as it advances (TaskUpdate). Never drop or delete a request silently: one the user cancels is completed with a description that says so. A task Nier gives you with a number keeps metadata.nier_task on TaskCreate. The user sees this list in Nier.";
 
@@ -133,7 +137,7 @@ fn topic_section(t: &TopicBlock) -> String {
     let mut out = format!("## Topic\n{} (id {})\n", t.name, t.id);
     out.push_str(&format!("Goal: {}\n", t.goal.as_deref().unwrap_or("none")));
     out.push_str(&format!("Docs page: {}\n", t.doc_page.as_deref().unwrap_or("none")));
-    out.push_str(&layout_paragraph(&t.folder, &t.scratch));
+    out.push_str(&layout_paragraph(&t.folder, &t.scratch, &t.repos));
     out.push('\n');
     if t.open_items.is_empty() {
         out.push_str("Open items: none\n");
@@ -196,6 +200,11 @@ fn open_tasks_section(t: &TopicBlock) -> String {
     }
     let mut out = String::from("## Task list kept by Nier\n");
     for task in &t.open_tasks {
+        if t.tasks == TaskTool::Steps {
+            let state = if task.state == crate::services::model::task::TaskState::Run { "in progress" } else { "todo" };
+            out.push_str(&format!("- #{} [{state}] \"{}\"\n", task.id, task.text));
+            continue;
+        }
         let state = match task.state {
             crate::services::model::task::TaskState::Run => "in progress",
             _ => "todo",
@@ -206,6 +215,7 @@ fn open_tasks_section(t: &TopicBlock) -> String {
     }
     out.push_str(match t.tasks {
         TaskTool::Verbs => "These tasks are kept by Nier; update them with signal task-update using data.id.\n",
+        TaskTool::Steps => "Before replying, call update_steps once with the tasks above in this order, titles exactly as shown and their status (todo = pending, in progress = in_progress). Do not add others from the record; that bookkeeping is the only thing to do now.\n",
         _ => "Before replying, recreate each task above with TaskCreate: the subject exactly as shown and metadata.nier_task set to its number; then TaskUpdate its status, description and metadata.progress as shown. Do not recreate finished tasks and do not add others from the record; that bookkeeping is the only thing to do now.\n",
     });
     out
@@ -227,6 +237,10 @@ pub fn build_with_moves(topic: &TopicBlock, handoff: &HandoffState, moves: &[Mov
         TaskTool::Verbs => {
             out.push(' ');
             out.push_str(TASKS_VERBS_RULE);
+        }
+        TaskTool::Steps => {
+            out.push(' ');
+            out.push_str(TASKS_STEPS_RULE);
         }
     }
     out.push_str("\n\n");
@@ -335,6 +349,7 @@ mod tests {
             open_total: 14,
             folder: "/t/topics/12".into(),
             scratch: "/c/scratch/12".into(),
+            repos: "/c/repos".into(),
             chat_topics: None,
             tasks: TaskTool::None,
             open_tasks: Vec::new(),
@@ -350,6 +365,17 @@ mod tests {
         assert!(text.contains("Never write into /t/topics/12/in/") && text.contains("name them in your reply"));
         assert!(text.contains("14 in all, first 2") && text.contains("- #5 check the build") && text.contains("- #7 send the report"));
         assert!(text.contains("Notes:\nthe notes"));
+        assert!(text.contains("Working files, builds, venvs and data sets go to /c/scratch/12/work/") && !text.contains("clones,"));
+        assert!(text.contains("one shared clone per repository lives in /c/repos/<name>; never work in it"));
+        assert!(text.contains("`git clone <url> /c/repos/<name> && git -C /c/repos/<name> switch --detach`"));
+        assert!(text.contains("`git -C /c/repos/<name> remote get-url origin`"));
+        assert!(text.contains("reuse it if it is already a worktree"));
+        assert!(text.contains("(run it again if it fails: another topic may be fetching)"));
+        assert!(text.contains("worktree add --no-track -b <new-branch> /c/scratch/12/work/<dir> origin/HEAD`"));
+        assert!(!text.contains("worktree add -b <new-branch> /c/scratch/12/work/<dir> origin/HEAD"));
+        assert!(text.contains("`git -C /c/repos/<name> worktree add /c/scratch/12/work/<dir> <branch>`, then `git -C /c/scratch/12/work/<dir> merge --ff-only origin/<branch>` if origin has it"));
+        assert!(text.contains("A branch used by another worktree cannot be taken: branch from it with `git -C /c/repos/<name> worktree add -b <new-branch> /c/scratch/12/work/<dir> <branch>`"));
+        assert!(text.contains("commit and push, then `git -C /c/repos/<name> worktree remove /c/scratch/12/work/<dir>` (never --force)"));
         assert!(text.find("## Topic").unwrap() < text.find("## Where the conversation stands").unwrap());
     }
 
@@ -491,6 +517,11 @@ mod tests {
         assert!(restart.find("recreate each task above with TaskCreate").unwrap() < restart.find("Reply with the single word: ok").unwrap());
         let verbs = build(&TopicBlock { tasks: TaskTool::Verbs, open_tasks: vec![open_task("4", "y", TaskState::Todo, None, None)], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
         assert!(verbs.contains("signal verb task-add") && verbs.contains("- #4 [todo] y") && verbs.contains("signal task-update using data.id") && !verbs.contains("TaskCreate"));
+        let steps = build(&TopicBlock { tasks: TaskTool::Steps, open_tasks: vec![open_task("5", "z", TaskState::Run, None, None)], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
+        assert!(steps.contains("update_steps") && !steps.contains("TaskCreate") && !steps.contains("task-add"));
+        assert!(steps.contains("- #5 [in progress] \"z\"") && steps.contains("call update_steps once"));
+        let noted = build(&TopicBlock { tasks: TaskTool::Steps, open_tasks: vec![open_task("6", "w", TaskState::Todo, Some(2), Some("secret note"))], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
+        assert!(noted.contains("- #6 [todo] \"w\"\n") && !noted.contains("secret note") && !noted.contains("progress 2/5"));
         let other = build(&TopicBlock { open_tasks: vec![open_task("1", "x", TaskState::Todo, None, None)], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
         assert!(!other.contains("TaskCreate"), "an engine without a task list is not told about one");
         assert!(crate::engine::handoff_prompt(Path::new("/t/h.md")).contains("each request of the user that is not finished with where it stands and its progress from 0 to 5"));

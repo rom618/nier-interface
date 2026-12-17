@@ -1,6 +1,5 @@
 import { type SideTab, parseSideViews, withSideView } from "../../logic/sideView";
 import * as api from "../../api/client";
-import { currentCaps } from "../selectors";
 import { getState, loadLocal, saveLocal, set } from "../store";
 import { fail } from "./nav";
 
@@ -33,7 +32,6 @@ export function openAgents(key?: string) {
 }
 
 export function showTasks() {
-  if (!currentCaps(getState()).has("tasks")) return;
   showSide("agents");
 }
 
