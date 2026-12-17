@@ -70,11 +70,18 @@ pub fn ensure(path: &Path, folder: &str, dry_run: bool, verify_wait: Duration) -
 }
 
 pub async fn at_start(state: &AppState, procs: &dyn super::preflight::ProcessLister, verify_wait: Duration) {
-    let missing = match folder_trust::missing(&state.config.claude_json_path, &folder_trust::folders(&state.config)) {
-        Ok(m) if m.is_empty() => return,
-        Ok(m) => m,
-        Err(e) => {
+    let path = state.config.claude_json_path.clone();
+    let dirs: Vec<std::path::PathBuf> = folder_trust::folders(&state.config).into_iter().cloned().collect();
+    let checked = tokio::task::spawn_blocking(move || folder_trust::missing(&path, &dirs.iter().collect::<Vec<_>>())).await;
+    let missing = match checked {
+        Ok(Ok(m)) if m.is_empty() => return,
+        Ok(Ok(m)) => m,
+        Ok(Err(e)) => {
             tracing::warn!(error = %e, "trust check at start failed");
+            return;
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "trust check task failed");
             return;
         }
     };

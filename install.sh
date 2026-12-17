@@ -170,6 +170,7 @@ trusted_key() {
 
 is_trusted() {
     local p=$1
+    case $p in /*) ;; *) trusted_key "$p"; return ;; esac
     while [ -n "$p" ]; do
         trusted_key "$p" && return 0
         p=${p%/*}

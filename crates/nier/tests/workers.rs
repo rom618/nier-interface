@@ -1022,6 +1022,39 @@ async fn resume_full_restarts_the_swapped_session_with_its_whole_context() {
 }
 
 #[tokio::test]
+async fn resume_full_without_trust_keeps_the_live_worker() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember 42").await;
+    env.wait_events(t, 2).await;
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+    say(&env, t, "again").await;
+    env.wait_events(t, 4).await;
+    env.idle(t).await;
+    let live = env.engine.names();
+    std::fs::write(&env.state.config.claude_json_path, r#"{"projects":{}}"#).unwrap();
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/resume-full"), None).await;
+    assert_eq!(s.as_u16(), 409, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("nier migrate trust"), "{v}");
+    assert!(env.state.workers.get(t).is_some());
+    assert_eq!(env.engine.names(), live);
+}
+
+#[tokio::test]
+async fn restart_resume_without_trust_keeps_the_live_worker() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.idle(t).await;
+    std::fs::write(&env.state.config.claude_json_path, r#"{"projects":{}}"#).unwrap();
+    let err = workers::restart_resume(&env.state, t).await.unwrap_err();
+    assert!(matches!(err, nier::error::ServiceError::Conflict(_)), "{err}");
+    assert!(env.state.workers.get(t).is_some());
+    assert_eq!(env.engine.names(), vec!["nier-1".to_string()]);
+}
+
+#[tokio::test]
 async fn resume_full_is_refused_for_an_engine_without_resume() {
     let env = common::env_with(|c| c.idle_swap_secs = 0).await;
     let (_, tp) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;

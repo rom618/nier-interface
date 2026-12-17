@@ -311,6 +311,7 @@ pub async fn resume_full(state: &AppState, thread_id: i64) -> ServiceResult<()> 
         if running.read(|s| s.session_id.as_deref() == Some(session.as_str())) {
             return Err(ServiceError::Conflict("the thread already runs that session".into()));
         }
+        crate::services::folder_trust::check_worker_start(state, &thread.engine).await?;
         stop_without_handoff(state, &running).await;
     }
     crate::services::folder_trust::check_worker_start(state, &thread.engine).await?;

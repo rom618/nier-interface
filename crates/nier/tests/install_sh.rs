@@ -632,6 +632,20 @@ fn uc_install_9_a_trusted_parent_covers_the_folders_and_trust_is_not_run() {
 }
 
 #[test]
+fn uc_install_9_a_relative_or_tilde_folder_in_nier_env_does_not_hang_the_trust_check() {
+    let Some(env) = Env::new("b7b7b7b7b7b7") else { return };
+    let tar = env.tarball("b7b7b7b7b7b7");
+    let tar = tar.to_str().unwrap();
+    std::fs::create_dir_all(env.path(".config/nier")).unwrap();
+    std::fs::write(env.path(".config/nier/nier.env"), "NIER_TOPICS=~/topics\nNIER_REPOS=repos\n").unwrap();
+
+    let o = env.run(&work_args(tar), &WORK_ENV);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    let o = env.run(&["status"], &[]);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+}
+
+#[test]
 fn uc_install_17_status_compares_with_the_channel_this_machine_follows() {
     let Some(env) = Env::new("c1c1c1c1c1c1") else { return };
     let tar = env.tarball("c1c1c1c1c1c1");

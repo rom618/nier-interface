@@ -39,7 +39,8 @@ pub(crate) fn read(path: &Path) -> ServiceResult<Value> {
 }
 
 pub(crate) fn covered(doc: &Value, folder: &Path) -> bool {
-    folder.ancestors().any(|a| is_trusted(doc, &a.to_string_lossy()))
+    let normal: PathBuf = folder.components().collect();
+    normal.ancestors().any(|a| is_trusted(doc, &a.to_string_lossy()))
 }
 
 pub fn missing(path: &Path, folders: &[&PathBuf]) -> ServiceResult<Vec<String>> {
@@ -80,6 +81,13 @@ mod tests {
         let f = d.path().join("c.json");
         std::fs::write(&f, r#"{"projects":{"/a":{"hasTrustDialogAccepted":true},"/p":{"hasTrustDialogAccepted":true}}}"#).unwrap();
         assert_eq!(missing(&f, &[&PathBuf::from("/a"), &PathBuf::from("/b"), &PathBuf::from("/p/q/r")]).unwrap(), vec!["/b"]);
+    }
+
+    #[test]
+    fn a_trailing_slash_does_not_hide_a_trusted_parent() {
+        let doc = serde_json::json!({"projects":{"/a":{"hasTrustDialogAccepted":true}}});
+        assert!(covered(&doc, Path::new("/a/b/")));
+        assert!(covered(&doc, Path::new("/a/")));
     }
 
     #[test]
