@@ -58,7 +58,7 @@ pub struct TaskStep {
 }
 
 pub fn is_task_tool(name: &str) -> bool {
-    matches!(name, "TaskCreate" | "TaskUpdate" | "TodoWrite")
+    matches!(name, "TaskCreate" | "TaskUpdate" | "TodoWrite" | "update_steps")
 }
 
 fn state_of(status: &str) -> Option<TaskState> {
@@ -80,9 +80,22 @@ fn str_of<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
     input.get(key).and_then(Value::as_str)
 }
 
-pub fn drift(steps: &[TaskStep]) -> Option<String> {
+fn step_status(word: &str) -> Option<TaskState> {
+    match word {
+        "pending" => Some(TaskState::Todo),
+        "in_progress" => Some(TaskState::Run),
+        "done" | "completed" => Some(TaskState::Done),
+        _ => None,
+    }
+}
+
+pub fn drift(steps: &[TaskStep]) -> Option<(&'static str, String)> {
     steps.iter().find_map(|s| match (&s.result, s.name.as_str()) {
-        (Some(result), "TaskCreate") if created_id(result).is_none() => Some(format!("a TaskCreate result does not read Task #<id> created: {}", result.chars().take(300).collect::<String>())),
+        (Some(result), "TaskCreate") if created_id(result).is_none() => Some(("task-create", format!("a TaskCreate result does not read Task #<id> created: {}", result.chars().take(300).collect::<String>()))),
+        (Some(_), "update_steps") => s.input.get("steps").and_then(Value::as_array)?.iter().find_map(|e| {
+            let word = str_of(e, "status")?;
+            step_status(word).is_none().then(|| ("update-steps", format!("an update_steps status is not pending, in_progress or done: {}", word.chars().take(100).collect::<String>())))
+        }),
         _ => None,
     })
 }
@@ -150,6 +163,7 @@ pub enum StepAction {
     Create { local_id: String, text: String, progress: Option<u8>, note: Option<String>, nier_task: Option<i64> },
     Update { local_id: String, status: Option<Status>, text: Option<String>, progress: Option<Option<u8>>, note: Option<Option<String>> },
     Todos(Vec<(String, TaskState)>),
+    Steps(Vec<(String, TaskState)>),
 }
 
 fn nier_task_of(input: &Value) -> Option<i64> {
@@ -182,6 +196,18 @@ pub fn plan_step(step: &TaskStep) -> Option<StepAction> {
                     .filter_map(|t| {
                         let text = str_of(t, "content").or_else(|| str_of(t, "subject"))?;
                         Some((text.to_string(), str_of(t, "status").and_then(state_of).unwrap_or(TaskState::Todo)))
+                    })
+                    .collect(),
+            ))
+        }
+        "update_steps" => {
+            let steps = step.input.get("steps").and_then(Value::as_array)?;
+            Some(StepAction::Steps(
+                steps
+                    .iter()
+                    .filter_map(|e| {
+                        let title = str_of(e, "title")?.trim();
+                        (!title.is_empty()).then(|| (title.to_string(), str_of(e, "status").and_then(step_status).unwrap_or(TaskState::Todo)))
                     })
                     .collect(),
             ))
@@ -227,6 +253,7 @@ async fn apply_step(state: &AppState, thread_id: i64, session_id: &str, step: &T
             let patch = task_store::TaskPatch { state: status.map(|s| s.as_str().to_string()), text, progress: progress.map(|p| p.map(i64::from)), note };
             task_store::update(pool, thread_id, n, &patch, now).await?;
         }
+        StepAction::Steps(entries) => apply_steps(state, thread_id, session_id, &entries, tool_use_id, now).await?,
         StepAction::Todos(items) => {
             for (text, task_state) in items {
                 let wanted = Status::from(task_state).as_str().to_string();
@@ -246,6 +273,69 @@ async fn apply_step(state: &AppState, thread_id: i64, session_id: &str, step: &T
     Ok(())
 }
 
+async fn apply_steps(state: &AppState, thread_id: i64, session_id: &str, entries: &[(String, TaskState)], tool_use_id: &str, now: i64) -> ServiceResult<()> {
+    let pool = &state.pool;
+    let prev = task_store::step_links(pool, thread_id, session_id).await?;
+    let mut rows: HashMap<i64, task_store::TaskRow> = HashMap::new();
+    for (_, num) in &prev {
+        if let Some(row) = task_store::get(pool, thread_id, *num).await? {
+            rows.insert(*num, row);
+        }
+    }
+    let mut claimed: Vec<i64> = Vec::new();
+    let mut matched: Vec<Option<i64>> = vec![None; entries.len()];
+    for (i, (title, _)) in entries.iter().enumerate() {
+        let same = prev.iter().map(|(_, n)| *n).find(|n| !claimed.contains(n) && rows.get(n).is_some_and(|r| &r.text == title));
+        let found = match same {
+            Some(n) => Some(n),
+            None => task_store::find_open_by_text(pool, thread_id, title).await?.map(|t| t.num).filter(|n| !claimed.contains(n)),
+        };
+        if let Some(n) = found {
+            claimed.push(n);
+            matched[i] = Some(n);
+        }
+    }
+    for (i, slot) in matched.iter_mut().enumerate() {
+        if slot.is_none()
+            && let Some((_, n)) = prev.iter().find(|(idx, n)| usize::try_from(*idx) == Ok(i) && !claimed.contains(n))
+        {
+            claimed.push(*n);
+            *slot = Some(*n);
+        }
+    }
+    let mut nums = Vec::with_capacity(entries.len());
+    for ((title, task_state), slot) in entries.iter().zip(matched) {
+        let wanted = Status::from(*task_state).as_str();
+        let num = match slot {
+            Some(n) => {
+                let old = match rows.get(&n) {
+                    Some(r) => Some(r.clone()),
+                    None => task_store::get(pool, thread_id, n).await?,
+                };
+                if let Some(old) = old {
+                    let patch = task_store::TaskPatch { state: (old.state != wanted).then(|| wanted.to_string()), text: (&old.text != title).then(|| title.clone()), ..Default::default() };
+                    if patch.state.is_some() || patch.text.is_some() {
+                        task_store::update(pool, thread_id, n, &patch, now).await?;
+                    }
+                }
+                n
+            }
+            None => task_store::insert(pool, thread_id, title, wanted, None, None, Some(tool_use_id), now).await?,
+        };
+        nums.push(num);
+    }
+    for (_, n) in &prev {
+        if !claimed.contains(n) && rows.get(n).is_some_and(|r| r.state == "todo" || r.state == "run") {
+            task_store::update(pool, thread_id, *n, &task_store::TaskPatch { state: Some("removed".into()), ..Default::default() }, now).await?;
+        }
+    }
+    task_store::clear_step_links(pool, thread_id, session_id).await?;
+    for (i, n) in nums.iter().enumerate() {
+        task_store::link(pool, thread_id, session_id, &format!("step:{i}"), *n).await?;
+    }
+    Ok(())
+}
+
 async fn session_for(state: &AppState, thread_id: i64, given: Option<String>) -> ServiceResult<String> {
     if let Some(s) = given {
         return Ok(s);
@@ -260,8 +350,8 @@ async fn ingest(state: &AppState, thread_id: i64, session_id: Option<String>, to
     let (call, result) = events_q::tool_pair(&state.pool, thread_id, tool_use_id).await?;
     let rows: Vec<events_q::EventRow> = call.into_iter().chain(result).collect();
     let steps = steps_of(&rows);
-    if let Some(message) = drift(&steps) {
-        crate::services::bugs::report(state, crate::services::bugs::BugKind::EngineWordingDrift, Some("task-create"), &message).await;
+    if let Some((key, message)) = drift(&steps) {
+        crate::services::bugs::report(state, crate::services::bugs::BugKind::EngineWordingDrift, Some(key), &message).await;
     }
     let session = session_for(state, thread_id, session_id).await?;
     for step in &steps {
@@ -352,11 +442,11 @@ pub async fn on_rewind(state: &AppState, thread_id: i64) {
 async fn backfill_thread(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     let pool = &state.pool;
     let now = crate::db::now_ms();
-    task_store::mark_step(pool, &format!("backfill:{thread_id}"), thread_id, now).await?;
     let Some(thread) = topics_q::get_thread(pool, thread_id).await? else { return Ok(()) };
-    if !state.engine.has(&thread.engine, "tasks") {
+    if !(state.engine.has(&thread.engine, "tasks") || state.engine.has(&thread.engine, "steps")) {
         return Ok(());
     }
+    task_store::mark_step(pool, &format!("backfill2:{thread_id}"), thread_id, now).await?;
     let Some(since) = workers_q::session_start(pool, thread_id).await? else { return Ok(()) };
     let rows = events_q::tool_events_since(pool, thread_id, since).await?;
     let session = session_for(state, thread_id, None).await?;
@@ -369,7 +459,7 @@ async fn backfill_thread(state: &AppState, thread_id: i64) -> ServiceResult<()> 
 }
 
 pub async fn backfill(state: &AppState) -> ServiceResult<()> {
-    for thread_id in task_store::threads_without_steps(&state.pool).await? {
+    for thread_id in task_store::threads_without_marker(&state.pool, "backfill2:%").await? {
         if let Err(e) = backfill_thread(state, thread_id).await {
             tracing::warn!(error = %e, thread_id, "task backfill failed");
         }
@@ -468,7 +558,36 @@ mod tests {
     fn a_create_result_in_another_wording_is_drift() {
         assert!(drift(&[create("1", "a"), update("1", "completed")]).is_none());
         let odd = TaskStep { name: "TaskCreate".into(), input: json!({"subject": "a"}), result: Some("Created task 1".into()) };
-        assert!(drift(&[odd]).unwrap().contains("Created task 1"));
+        assert!(drift(&[odd]).unwrap().1.contains("Created task 1"));
+    }
+
+    fn update_steps(entries: Value, result: Option<&str>) -> TaskStep {
+        TaskStep { name: "update_steps".into(), input: json!({"steps": entries}), result: result.map(str::to_string) }
+    }
+
+    #[test]
+    fn update_steps_plans_every_step_with_its_status() {
+        let first = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/agy-update-steps.jsonl")).unwrap().lines().next().map(|l| serde_json::from_str::<Value>(l).unwrap()).unwrap();
+        let step = TaskStep { name: "update_steps".into(), input: first["input"].clone(), result: Some(String::new()) };
+        match plan_step(&step) {
+            Some(StepAction::Steps(items)) => assert_eq!(items.iter().map(|(_, s)| *s).collect::<Vec<_>>(), [TaskState::Run, TaskState::Todo, TaskState::Todo, TaskState::Todo, TaskState::Todo, TaskState::Todo]),
+            other => panic!("{other:?}"),
+        }
+        assert!(drift(&[step]).is_none());
+    }
+
+    #[test]
+    fn an_unknown_step_status_is_todo_and_drift() {
+        let step = update_steps(json!([{"title": " a ", "status": "blocked"}, {"title": " ", "status": "done"}]), Some(""));
+        assert_eq!(plan_step(&step), Some(StepAction::Steps(vec![("a".into(), TaskState::Todo)])));
+        let (key, message) = drift(&[step]).unwrap();
+        assert_eq!(key, "update-steps");
+        assert!(message.contains("blocked"));
+    }
+
+    #[test]
+    fn an_update_steps_without_result_plans_nothing() {
+        assert_eq!(plan_step(&update_steps(json!([{"title": "a", "status": "done"}]), None)), None);
     }
 
     #[test]

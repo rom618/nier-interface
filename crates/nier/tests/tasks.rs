@@ -238,3 +238,97 @@ async fn a_create_with_nier_task_links_to_the_kept_task_without_a_duplicate() {
     feed(&env.engine, "nier-2", tool_pair("u2", "TaskUpdate", json!({"taskId": "1", "status": "completed"}), "Updated task #1 status"));
     wait_rows(&env, t, vec![("1", "a", "done")]).await;
 }
+
+fn agy_calls() -> Vec<serde_json::Value> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agy-update-steps.jsonl");
+    std::fs::read_to_string(path).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+fn steps_pair(id: &str, steps: serde_json::Value) -> Vec<EngineEventKind> {
+    tool_pair(id, "update_steps", json!({"steps": steps}), "")
+}
+
+#[tokio::test]
+async fn agy_steps_of_thread_99_give_six_tasks() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    let calls = agy_calls();
+    let last = calls[3]["input"]["steps"].as_array().unwrap().clone();
+    for c in &calls {
+        feed(&env.engine, "nier-1", tool_pair(c["id"].as_str().unwrap(), "update_steps", c["input"].clone(), ""));
+    }
+    let states = ["run", "run", "done", "run", "run", "run"];
+    let want: Vec<(String, String, String)> = last.iter().zip(states).enumerate().map(|(i, (s, st))| ((i + 1).to_string(), s["title"].as_str().unwrap().to_string(), st.to_string())).collect();
+    for _ in 0..200 {
+        if task_rows(&env, t).await == want {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(task_rows(&env, t).await, want);
+}
+
+#[tokio::test]
+async fn a_dropped_open_step_is_removed_and_a_done_one_kept() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    feed(&env.engine, "nier-1", steps_pair("s1", json!([{"title": "a", "status": "in_progress"}, {"title": "b", "status": "done"}, {"title": "c", "status": "pending"}])));
+    wait_rows(&env, t, vec![("1", "a", "run"), ("2", "b", "done"), ("3", "c", "todo")]).await;
+    feed(&env.engine, "nier-1", steps_pair("s2", json!([{"title": "a", "status": "in_progress"}])));
+    wait_rows(&env, t, vec![("1", "a", "run"), ("2", "b", "done")]).await;
+    assert!(nier::db::tasks::get(&env.state.pool, t, 3).await.unwrap().is_some_and(|r| r.state == "removed"));
+}
+
+#[tokio::test]
+async fn a_new_session_adopts_open_tasks_by_title() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    feed(&env.engine, "nier-1", steps_pair("s1", json!([{"title": "a", "status": "pending"}, {"title": "b", "status": "pending"}])));
+    wait_rows(&env, t, vec![("1", "a", "todo"), ("2", "b", "todo")]).await;
+    env.engine.die("nier-1");
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "again"}))).await;
+    env.wait_sent("nier-2", 2).await;
+    feed(&env.engine, "nier-2", steps_pair("s2", json!([{"title": "a", "status": "in_progress"}, {"title": "b", "status": "pending"}, {"title": "c", "status": "pending"}])));
+    wait_rows(&env, t, vec![("1", "a", "run"), ("2", "b", "todo"), ("3", "c", "todo")]).await;
+}
+
+#[tokio::test]
+async fn backfill_imports_agy_steps_once_even_after_an_old_marker() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    let calls = agy_calls();
+    for c in &calls {
+        feed(&env.engine, "nier-1", tool_pair(c["id"].as_str().unwrap(), "update_steps", c["input"].clone(), ""));
+    }
+    wait_tasks(&env, t, 6).await;
+    let before = task_rows(&env, t).await;
+    sqlx::query("DELETE FROM thread_tasks").execute(&env.state.pool).await.unwrap();
+    sqlx::query("DELETE FROM thread_task_links").execute(&env.state.pool).await.unwrap();
+    sqlx::query("DELETE FROM thread_task_steps").execute(&env.state.pool).await.unwrap();
+    nier::db::tasks::mark_step(&env.state.pool, &format!("backfill:{t}"), t, 1).await.unwrap();
+    sqlx::query("UPDATE threads SET engine = 'agy' WHERE id = ?").bind(t).execute(&env.state.pool).await.unwrap();
+    nier::services::tasks::backfill(&env.state).await.unwrap();
+    assert_eq!(task_rows(&env, t).await, before);
+    nier::services::tasks::backfill(&env.state).await.unwrap();
+    assert_eq!(task_rows(&env, t).await, before);
+}
+
+#[tokio::test]
+async fn an_agy_bootstrap_with_open_tasks_asks_for_update_steps() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    feed(&env.engine, "nier-1", steps_pair("s1", json!([{"title": "a", "status": "in_progress"}, {"title": "b", "status": "pending"}])));
+    wait_rows(&env, t, vec![("1", "a", "run"), ("2", "b", "todo")]).await;
+    let thread = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap();
+    let topic = nier::db::topics::get_topic(&env.state.pool, thread.topic_id).await.unwrap().unwrap();
+    let block = nier::services::topics::topic_block(&env.state, &topic, t, "agy").await.unwrap();
+    assert_eq!(block.tasks, nier::services::bootstrap::TaskTool::Steps);
+    let text = nier::services::bootstrap::build(&block, &nier::services::bootstrap::HandoffState::Missing, &[], false);
+    assert!(text.contains("update_steps") && text.contains("- #1 [in progress] a") && text.contains("call update_steps once"));
+    assert!(!text.contains("TaskCreate") && !text.contains("task-add"));
+}

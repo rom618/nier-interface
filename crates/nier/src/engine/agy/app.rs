@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-pub const CAPABILITIES: &[&str] = &["session_id", "resume", "compact", "models", "effort"];
+pub const CAPABILITIES: &[&str] = &["session_id", "resume", "compact", "models", "effort", "steps"];
 
 pub const NAME_PREFIX: &str = "nier-agy-";
 

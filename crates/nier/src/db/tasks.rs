@@ -116,6 +116,15 @@ pub async fn remove_rewound(pool: &Pool, thread_id: i64, now: i64) -> Result<u64
     Ok(done.rows_affected())
 }
 
-pub async fn threads_without_steps(pool: &Pool) -> Result<Vec<i64>, DbError> {
-    sqlx::query_scalar("SELECT id FROM threads WHERE id NOT IN (SELECT DISTINCT thread_id FROM thread_task_steps) ORDER BY id").fetch_all(pool).await
+pub async fn threads_without_marker(pool: &Pool, marker_like: &str) -> Result<Vec<i64>, DbError> {
+    sqlx::query_scalar("SELECT id FROM threads WHERE 'backfill2:' || id NOT IN (SELECT tool_use_id FROM thread_task_steps WHERE tool_use_id LIKE ?) ORDER BY id").bind(marker_like).fetch_all(pool).await
+}
+
+pub async fn step_links(pool: &Pool, thread_id: i64, session_id: &str) -> Result<Vec<(i64, i64)>, DbError> {
+    sqlx::query_as("SELECT CAST(substr(local_id, 6) AS INTEGER), num FROM thread_task_links WHERE thread_id = ? AND session_id = ? AND local_id LIKE 'step:%' ORDER BY 1").bind(thread_id).bind(session_id).fetch_all(pool).await
+}
+
+pub async fn clear_step_links(pool: &Pool, thread_id: i64, session_id: &str) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM thread_task_links WHERE thread_id = ? AND session_id = ? AND local_id LIKE 'step:%'").bind(thread_id).bind(session_id).execute(pool).await?;
+    Ok(())
 }

@@ -181,10 +181,14 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, 
         open_total,
         folder: topic.folder.clone(),
         scratch: crate::services::topic_files::scratch_dir(&state.config, topic.id).to_string_lossy().into_owned(),
-        tasks: match (chat_topics.is_none(), state.engine.has(engine, "tasks")) {
-            (true, true) => crate::services::bootstrap::TaskTool::Native,
-            (true, false) => crate::services::bootstrap::TaskTool::Verbs,
-            _ => crate::services::bootstrap::TaskTool::None,
+        tasks: if chat_topics.is_some() {
+            crate::services::bootstrap::TaskTool::None
+        } else if state.engine.has(engine, "tasks") {
+            crate::services::bootstrap::TaskTool::Native
+        } else if state.engine.has(engine, "steps") {
+            crate::services::bootstrap::TaskTool::Steps
+        } else {
+            crate::services::bootstrap::TaskTool::Verbs
         },
         open_tasks: if chat_topics.is_none() { crate::services::tasks::open_for_thread(state, thread_id).await? } else { Vec::new() },
         chat_topics,
