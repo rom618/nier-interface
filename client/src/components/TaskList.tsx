@@ -4,7 +4,6 @@ import { sendComposer } from "../store/actions";
 import { loadLocal, saveLocal } from "../store/store";
 import { agentTodos } from "../logic/closed";
 import { PROGRESS_STEPS, openTasks, progressSteps, progressTitle } from "../logic/tasks";
-import { useCaps } from "../store/selectors";
 import { useStore } from "../store/store";
 import { ItemRow } from "./ItemRow";
 
@@ -53,8 +52,7 @@ function TaskRow({ line, active = false }: { line: TaskLine; active?: boolean })
 }
 
 export function TaskSection({ thread, topic }: { thread: number; topic: number }) {
-  const caps = useCaps();
-  const lines = useStore((s) => (caps.has("tasks") ? s.tasks[thread] : undefined)) ?? [];
+  const lines = useStore((s) => s.tasks[thread]) ?? [];
   const items = useStore((s) => s.items);
   const now = useNow(30000);
   const kept = agentTodos(items, topic);
