@@ -1,5 +1,5 @@
 {
-  "claude_version": "2.1.350 (Claude Code)",
+  "claude_version": "2.1.351 (Claude Code)",
   "context": "question.single",
   "mode": "default",
   "prompt": "Use the AskUserQuestion tool exactly once, with one question (header Color, text Which color?) with exactly the options Red and Blue. Do nothing else first.",
