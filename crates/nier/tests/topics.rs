@@ -218,6 +218,8 @@ async fn bootstrap_of_a_started_worker_carries_the_topic_block() {
     assert!(boot.contains("12 in all, first 10") && boot.contains("todo number 9") && !boot.contains("todo number 10"));
     let (folder, scratch) = (t["folder"].as_str().unwrap(), env.state.config.scratch_dir.join(id.to_string()).display().to_string());
     assert!(boot.contains(&format!("Never write into {folder}/in/")) && boot.contains(&format!("{scratch}/work/")) && boot.contains(&format!("{scratch}/out/")) && boot.contains(&format!("{scratch}/tmp/ (deleted after 30 days)")));
+    let repos = env.state.config.repos_dir.display().to_string();
+    assert!(boot.contains(&format!("{repos}/<name>; never work in it")) && boot.contains("switch --detach") && boot.contains(&format!("worktree add --no-track -b <new-branch> {scratch}/work/<dir> origin/HEAD")) && boot.contains(&format!("worktree add {scratch}/work/<dir> <branch>")));
 }
 
 #[tokio::test]
