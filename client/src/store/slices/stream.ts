@@ -23,7 +23,7 @@ import { keepPending } from "../../logic/pending";
 import { type Me, meChanged } from "../../logic/readonly";
 import { rt } from "../runtime";
 import { checkUpdate } from "../update";
-import { getState, loadLocal, set } from "../store";
+import { getState, loadLocal, saveLocal, set } from "../store";
 import {
   applyEvent,
   fail,
@@ -49,9 +49,13 @@ export function editFailed(thread: number, eventId: number, opts?: { auto?: bool
   const shell = !!ev.body.shell;
   set((s) => ({ events: { ...s.events, [thread]: (s.events[thread] ?? []).filter((e) => e.id !== eventId) }, shell }));
   if (opts?.auto) {
-    const back = returnedDraft(drafts.get(thread), text);
-    if (currentThread(getState())?.thread.id === thread) window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: back }));
-    else drafts.set(thread, back);
+    const key = `nier.returned.${eventId}`;
+    if (loadLocal(key) === null) {
+      saveLocal(key, "1");
+      const back = returnedDraft(drafts.get(thread), text);
+      if (currentThread(getState())?.thread.id === thread) window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: back }));
+      else drafts.set(thread, back);
+    }
   } else window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: text }));
   if (eventId > 0)
     api.withdrawMessage(thread, eventId).catch((e) => {
