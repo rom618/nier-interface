@@ -256,3 +256,67 @@ async fn uc_move_events_5_the_agent_route_defaults_to_a_dry_run_and_is_undone_by
     assert_eq!(s, 200, "{v}");
     assert_eq!(talk(&env, first).await, before);
 }
+
+#[tokio::test]
+async fn uc_move_events_6_a_thread_that_is_receiving_a_message_is_refused() {
+    let env = common::env().await;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    nier::services::workers::stop_thread(&env.state, first).await.unwrap();
+    let two = by_text(&env.events(first).await, "two")["id"].as_i64().unwrap();
+    let before = talk(&env, second).await;
+    env.engine.set_hold_start(true);
+    let (s, v) = env.call("POST", &format!("/api/threads/{first}/messages"), Some(json!({"text": "three"}))).await;
+    assert_eq!(s, 200, "{v}");
+    for _ in 0..200 {
+        if env.state.lanes.busy(first) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(env.state.lanes.busy(first));
+    let err = mv(&env, first, two, None, second, false).await.unwrap_err();
+    assert_eq!(err.status().as_u16(), 409);
+    assert!(err.to_string().contains("receiving a message"), "{err}");
+    assert_eq!(talk(&env, second).await, before);
+    env.engine.set_hold_start(false);
+    env.settle(first).await;
+}
+
+#[tokio::test]
+async fn uc_move_events_7_undo_waits_for_both_workers_to_stop() {
+    let env = common::env().await;
+    let pool = &env.state.pool;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    for t in ["one", "two", "three", "four"] {
+        say(&env, first, t).await;
+    }
+    let events = env.events(first).await;
+    let from = by_text(&events, "two");
+    let three = by_text(&events, "three");
+    let to: i64 = sqlx::query_scalar("SELECT id FROM events WHERE thread_id = ? AND seq > ? AND seq < ? ORDER BY seq DESC LIMIT 1").bind(first).bind(three["seq"].as_i64().unwrap()).bind(by_text(&events, "four")["seq"].as_i64().unwrap()).fetch_one(pool).await.unwrap();
+    let moved = span(&env, first, from["id"].as_i64().unwrap(), Some(to)).await;
+    let id = mv(&env, first, from["id"].as_i64().unwrap(), Some(to), second, false).await.unwrap()["id"].as_i64().unwrap();
+    let on_second = talk(&env, second).await;
+    assert!(!on_second.is_empty() && moved > 0);
+    say(&env, first, "five").await;
+    env.state.workers.get(first).unwrap().status_for_tests().bg_shells.push(nier::services::workers::BgShell { id: "b1".into(), command: "sleep 9".into(), started: 1, ended: None });
+    let (s, v) = undo(&env, id, false).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v.to_string().contains("could not be stopped"), "{v}");
+    assert_eq!(talk(&env, second).await, on_second);
+    env.state.workers.get(first).unwrap().status_for_tests().bg_shells[0].ended = Some(2);
+    sqlx::query("INSERT INTO pending (thread_id, kind, payload_json, created) VALUES (?, 'permission', '{}', 1)").bind(second).execute(pool).await.unwrap();
+    let (s, v) = undo(&env, id, false).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v.to_string().contains("waits for an answer"), "{v}");
+    sqlx::query("DELETE FROM pending WHERE thread_id = ?").bind(second).execute(pool).await.unwrap();
+    let (s, v) = undo(&env, id, false).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(talk(&env, second).await.is_empty());
+    let back: Vec<i64> = talk(&env, first).await.iter().map(|(i, _)| *i).collect();
+    for (i, _) in &on_second {
+        assert!(back.contains(i));
+    }
+}

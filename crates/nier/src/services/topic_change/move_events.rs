@@ -25,6 +25,9 @@ struct MoveBefore {
 }
 
 async fn ensure_free(state: &AppState, thread_id: i64, title: &str) -> ServiceResult<()> {
+    if state.lanes.busy(thread_id) {
+        return Err(ServiceError::Conflict(format!("the thread {title} is receiving a message; move the messages when it is idle")));
+    }
     if busy(state, thread_id) {
         return Err(ServiceError::Conflict(format!("the thread {title} is working; move the messages when it is idle")));
     }
@@ -113,9 +116,8 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
     if b.items.iter().any(|i| !now.iter().any(|n| n.id == i.id && n.thread_id == Some(target.id) && n.topic_id == Some(target.topic_id))) {
         return Err(ServiceError::Conflict("an item of the moved messages changed place since the move; undo refused".into()));
     }
-    if busy(state, source.id) || busy(state, target.id) {
-        return Err(ServiceError::Conflict("a thread of the move is working; try again when it is idle".into()));
-    }
+    ensure_free(state, source.id, &source.title).await?;
+    ensure_free(state, target.id, &target.title).await?;
     changes.push(format!("put {} back in {}", plural(b.events.len(), "event"), source.title));
     if !b.items.is_empty() {
         changes.push(format!("move {} back to {}", plural(b.items.len(), "item"), source.title));
@@ -126,8 +128,9 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
     if dry_run {
         return Ok(());
     }
-    state.retire_thread(source.id).await;
-    state.retire_thread(target.id).await;
+    for t in [source.id, target.id] {
+        state.stop_thread(t).await.map_err(|e| not_stopped("a worker of the move", e))?;
+    }
     sq::move_events_undo(&state.pool, &EventsBack { source_topic: source.topic_id, source_thread: source.id, source_read_seq: b.source_read_seq, target_thread: target.id, target_read_seq: b.target_read_seq, rearchive: b.target_archived, events: &b.events, items: &b.items }).await?;
     Ok(())
 }

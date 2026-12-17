@@ -90,6 +90,10 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   message of the source took the place of a moved one.
 - UC-move-events-5 (cargo) The route defaults to a dry run, a read key gets 403, an unknown thread
   404, the write is logged in agent writes, and `POST /api/agent/undo/{id}` takes it back.
+- UC-move-events-6 (cargo) A thread that is receiving a message (held before delivery) is refused
+  with 409 and nothing moves.
+- UC-move-events-7 (cargo) Undo refuses (409) while a worker cannot be stopped (a running
+  background shell) or a thread waits for an answer, and puts the messages back once both are free.
 
 Alternative and failure scenarios: a busy worker of either topic answers 409 (also on a dry run);
 a target that is not an area for a move answers 400; an item reopen that would duplicate an open
