@@ -529,3 +529,26 @@ async fn uc_move_events_16_the_agent_reads_a_thread_in_conversation_order() {
     let err = nier::services::agent::thread_events(&env.state, second, Some(999999), None).await.unwrap_err();
     assert_eq!(err.status().as_u16(), 400);
 }
+
+#[tokio::test]
+async fn uc_move_events_17_a_warm_session_does_not_resume_over_a_move() {
+    let env = common::env().await;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    say(&env, second, "before").await;
+    for thread in [first, second] {
+        let session: String = sqlx::query_scalar("SELECT session_id FROM workers WHERE thread_id = ? AND session_id IS NOT NULL ORDER BY id DESC LIMIT 1").bind(thread).fetch_one(&env.state.pool).await.unwrap();
+        env.engine.set_session_read(&session, "claude-opus-5-5", 50_000, Some(nier::db::now_ms()));
+    }
+    let two = by_text(&env.events(first).await, "two")["id"].as_i64().unwrap();
+    mv(&env, first, two, None, second, false).await.unwrap();
+    say(&env, first, "next").await;
+    say(&env, second, "next").await;
+    for thread in [first, second] {
+        let name: String = sqlx::query_scalar("SELECT tmux_name FROM workers WHERE thread_id = ? ORDER BY id DESC LIMIT 1").bind(thread).fetch_one(&env.state.pool).await.unwrap();
+        let spec = env.engine.spec(&name).unwrap();
+        assert_eq!(spec.resume, None);
+        assert!(spec.bootstrap.unwrap().contains("## Messages moved since then"));
+    }
+}

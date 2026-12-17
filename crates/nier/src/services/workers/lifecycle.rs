@@ -102,7 +102,7 @@ pub(super) async fn previous_session(state: &AppState, thread: &topics_q::Thread
     }
     let Some(row) = q::last_with_session(&state.pool, thread.id).await? else { return Ok(None) };
     let Some(session) = row.session_id.clone() else { return Ok(None) };
-    let reset_after = events_q::last_reset(&state.pool, thread.id).await?.is_some_and(|(_, ts, _)| ts >= row.started);
+    let reset_after = events_q::last_reset(&state.pool, thread.id).await?.is_some_and(|(_, ts, _)| ts >= row.started) || events_q::last_move_ts(&state.pool, thread.id).await?.is_some_and(|ts| ts >= row.started);
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
     let read = state.engine.session_read(&row.engine, &session, std::path::Path::new(&topic.folder)).await;
     let window = read.as_ref().map(|r| crate::engine::context_window(&row.engine, &r.context.model)).unwrap_or(0);

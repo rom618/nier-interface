@@ -212,6 +212,10 @@ pub async fn last_move_seq(pool: &Pool, thread_id: i64) -> Result<Option<i64>, D
     sqlx::query_scalar("SELECT MAX(seq) FROM events WHERE thread_id = ? AND kind = 'marker' AND internal = 1 AND json_extract(body_json, '$.kind') = 'moved'").bind(thread_id).fetch_one(pool).await
 }
 
+pub async fn last_move_ts(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT MAX(ts) FROM events WHERE thread_id = ? AND kind = 'marker' AND internal = 1 AND json_extract(body_json, '$.kind') = 'moved'").bind(thread_id).fetch_one(pool).await
+}
+
 pub async fn latest_swap(pool: &Pool, thread_id: i64) -> Result<Option<(i64, Option<String>)>, DbError> {
     sqlx::query_as(
         "SELECT seq, json_extract(body_json, '$.session_id') FROM events
