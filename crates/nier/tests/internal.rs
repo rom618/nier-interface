@@ -687,3 +687,17 @@ async fn an_overtake_before_the_item_exists_does_not_leave_an_open_item() {
     let open: i64 = sqlx::query_scalar("SELECT count(*) FROM items WHERE pending_id = ? AND state = 'open'").bind(id).fetch_one(&rig.env.state.pool).await.unwrap();
     assert_eq!(open, 0);
 }
+
+#[tokio::test]
+async fn uc_tasks_8_task_add_and_task_update_keep_the_list_for_an_engine_without_task_tools() {
+    let rig = rig().await;
+    let c = caller(&rig, "tok-alpha");
+    let (s, v) = c.call("POST", "/internal/button", Some(json!({"verb": "task-add", "text": "write the report"}))).await.unwrap();
+    assert_eq!((s, v["task_id"].as_i64()), (200, Some(1)));
+    let (s, _) = c.call("POST", "/internal/button", Some(json!({"verb": "task-update", "text": "done", "data": {"id": 1, "status": "done", "progress": 5}}))).await.unwrap();
+    assert_eq!(s, 200);
+    let (_, list) = rig.env.call("GET", &format!("/api/threads/{}/tasks", rig.thread), None).await;
+    assert_eq!((list[0]["text"].as_str(), list[0]["state"].as_str(), list[0]["progress"].as_i64()), (Some("write the report"), Some("done"), Some(5)));
+    let (s, _) = c.call("POST", "/internal/button", Some(json!({"verb": "task-update", "text": "x", "data": {"id": 9, "status": "done"}}))).await.unwrap();
+    assert_eq!(s, 400);
+}

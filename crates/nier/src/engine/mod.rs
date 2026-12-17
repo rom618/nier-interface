@@ -122,6 +122,7 @@ pub enum EngineEventKind {
     TurnEnd,
     Notice { text: String },
     ContextWindow { tokens: i64 },
+    ContextUsed { tokens: i64 },
     Skills { list: Vec<(String, String)> },
     Unknown { kind: String },
     Unreadable { message: String },

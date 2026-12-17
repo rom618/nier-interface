@@ -1,5 +1,5 @@
 import { Fragment, memo, type ReactNode } from "react";
-import { type MathSpan, type Seg, type Token, type Tokens, parseWithMath, requestOpenFile, safeHref, splitText, topicPath } from "../logic/markdown";
+import { type Areas, type MathSpan, type Seg, type Token, type Tokens, parseWithMath, requestOpenFile, safeHref, splitText, topicPath } from "../logic/markdown";
 import { findThread } from "../logic/threads";
 import { getState } from "../store/store";
 import { openItemRef, showSide } from "../store/actions";
@@ -10,16 +10,17 @@ import "../md.css";
 export type PageLink = (href: string) => (() => void) | null;
 
 interface Ctx {
-  folder: string | null;
+  areas: Areas | null;
   math: MathSpan[];
   link?: PageLink;
   linked?: boolean;
 }
 
-function currentFolder(): string | null {
+function currentAreas(): Areas | null {
   const s = getState();
   if (s.current === null) return null;
-  return findThread(s.topics, s.current)?.topic.folder ?? null;
+  const t = findThread(s.topics, s.current)?.topic;
+  return t ? { folder: t.folder, scratch: t.scratch, home: t.home } : null;
 }
 
 function FileLink({ path, text }: { path: string; text: string }) {
@@ -72,7 +73,7 @@ function inline(tokens: Token[] | undefined, prefix: string, ctx: Ctx): ReactNod
         return <del key={key}>{inline((t as Tokens.Del).tokens, key, ctx)}</del>;
       case "codespan": {
         const text = (t as Tokens.Codespan).text;
-        const p = topicPath(text, ctx.folder);
+        const p = topicPath(text, ctx.areas);
         return p ? (
           <code key={key}>
             <FileLink path={p} text={text} />
@@ -115,7 +116,7 @@ function inline(tokens: Token[] | undefined, prefix: string, ctx: Ctx): ReactNod
       case "escape":
       case "text": {
         const x = t as Tokens.Text;
-        return x.tokens?.length ? <span key={key}>{inline(x.tokens, key, ctx)}</span> : <Fragment key={key}>{segs(splitText(x.text, ctx.folder), key, ctx)}</Fragment>;
+        return x.tokens?.length ? <span key={key}>{inline(x.tokens, key, ctx)}</span> : <Fragment key={key}>{segs(splitText(x.text, ctx.areas), key, ctx)}</Fragment>;
       }
       default:
         return (t as { raw?: string }).raw ?? "";
@@ -141,7 +142,7 @@ function blocks(tokens: Token[], prefix: string, ctx: Ctx): ReactNode[] {
         return;
       case "text": {
         const x = t as Tokens.Text;
-        out.push(<p key={key}>{x.tokens?.length ? inline(x.tokens, key, ctx) : segs(splitText(x.text, ctx.folder), key, ctx)}</p>);
+        out.push(<p key={key}>{x.tokens?.length ? inline(x.tokens, key, ctx) : segs(splitText(x.text, ctx.areas), key, ctx)}</p>);
         return;
       }
       case "code": {
@@ -214,5 +215,5 @@ function parseCached(source: string) {
 
 export const Md = memo(function Md({ source, link }: { source: string; link?: PageLink }) {
   const p = parseCached(source);
-  return <div className="md">{blocks(p.tokens, "m", { folder: currentFolder(), math: p.math, link })}</div>;
+  return <div className="md">{blocks(p.tokens, "m", { areas: currentAreas(), math: p.math, link })}</div>;
 });

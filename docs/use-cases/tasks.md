@@ -10,9 +10,8 @@ ago, and i have no idea where that task is at", rom 2026-12-08).
   gauche", "ouverte par défaut, et a mettre au dessus des sous-agents", rom 2026-12-08). The left
   column is always shown (UC-bg-5), so the list is too; Alt+T or the header chip "tasks N" (N open
   tasks) switch the column to Tasks & background when it shows Files.
-- UC-tasks-2 (backend, e2e phone) `GET /api/threads/{id}/tasks` lists the tasks of the thread's
-  current engine session: a worker restarted with a resume of the same session keeps them, a new
-  session (swap, cold start) starts empty; an unknown thread is 404; no tasks gives an empty list. On
+- UC-tasks-2 (backend, e2e phone) `GET /api/threads/{id}/tasks` lists the tasks of the thread
+  kept by Nier (they survive a new session, see UC-tasks-6); an unknown thread is 404; no tasks gives an empty list. On
   the phone the chip opens the full-screen column with the list.
 - UC-tasks-3 (unit, e2e) Each task shows its progress as 5 diagonal bars (filled in the accent
   colour), from `metadata.progress` of TaskCreate or TaskUpdate: 0 to 5 steps, a percentage (number
@@ -30,8 +29,15 @@ ago, and i have no idea where that task is at", rom 2026-12-08).
   each one's real state, close the done or obsolete ones with item-done, do the rest as tasks one at
   a time, skip what is blocked on rom, and reply Done / Closed as obsolete / Left ("i want a button
   to do the tasks kept by the agent automatically", rom 2026-12-13).
+- UC-tasks-6 (cargo) The list is kept by Nier per thread and survives a restart of Nier, a new
+  session (sweeper swap, rewind restart) and an engine switch: the same tasks keep the same ids.
+- UC-tasks-7 (cargo) A task deleted by the engine is kept in the database as removed and hidden
+  from the list.
+- UC-tasks-8 (cargo) An engine without the Claude task tools (pi, codex, agy) keeps the same list
+  through `signal` verbs: task-add gives a new task and its number, task-update changes status,
+  progress, note or text by that number; an unknown number is 400.
 - Engines without a task tool: pi has none (its tools are read, bash, edit, write), so its threads
-  show no list and its workers are not told about one; Codex is not a worker engine of Nier (only
+  show the list kept through the task verbs (UC-tasks-8); Codex is not a worker engine of Nier (only
   its transcripts are read).
 - Failure: if workers get no task tools, Alt+T and the chip do nothing (decision D10) rather than
   show an empty panel.

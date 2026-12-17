@@ -53,7 +53,7 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
             bugs::report(state, BugKind::TranscriptUnreadable, None, message).await;
             None
         }
-        EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } => None,
+        EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextUsed { .. } => None,
         EngineEventKind::Notice { text } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::Compacted => Some(Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "compact", "text": "Conversation compacted"}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::HarnessText { text } => Some(harness_append(state, thread_id, text, uuid.clone(), event.ts, observed.internal).await),
@@ -125,8 +125,8 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
     if let Some((what, message)) = &observed.drift {
         bugs::report(state, BugKind::EngineWordingDrift, Some(*what), message).await;
     }
-    if observed.tasks_changed {
-        crate::services::tasks::publish(state, thread_id).await;
+    if let Some(id) = &observed.task_result {
+        crate::services::tasks::on_result(state, thread_id, running.read(|s| s.session_id.clone()), id).await;
     }
     if observed.shells_changed {
         crate::services::subagents::publish(state, thread_id).await;
@@ -310,7 +310,7 @@ mod tests {
         observe(&r, &call("a", "Bash", json!({"command": "sleep 1", "run_in_background": true})), 200);
         observe(&r, &call("b", "Read", json!({})), 205);
         let o = observe(&r, &result("a", &format!("{BG_START_PREFIX}sh_1"), false), 210);
-        assert!(o.shells_changed && o.drift.is_none() && !o.tasks_changed);
+        assert!(o.shells_changed && o.drift.is_none() && o.task_result.is_none());
         let s = snap(&r);
         assert_eq!(s.open_tools, vec!["b"]);
         assert_eq!(s.bg_shells, vec![("sh_1".to_string(), "sleep 1".to_string(), None)]);
@@ -356,7 +356,7 @@ mod tests {
         let r = fresh();
         observe(&r, &call("t", "TaskCreate", json!({})), 200);
         let o = observe(&r, &result("t", "ok", false), 210);
-        assert!(o.tasks_changed);
+        assert!(o.task_result.is_some());
         assert!(snap(&r).task_calls.is_empty());
     }
 
@@ -399,9 +399,10 @@ mod tests {
         let usage = EngineEventKind::Usage { model: "m".into(), input: 1, cache_write: 2, cache_read: 3, output: 4, message_id: "m1".into() };
         let o = observe(&r, &usage, 200);
         observe(&r, &EngineEventKind::ContextWindow { tokens: 1000 }, 210);
+        observe(&r, &EngineEventKind::ContextUsed { tokens: 5 }, 215);
         observe(&r, &EngineEventKind::Skills { list: vec![("a".into(), "b".into())] }, 220);
         let s = snap(&r);
-        assert_eq!((s.context_tokens, s.ctx_window, s.last_model.as_deref()), (6, Some(1000), Some("m")));
+        assert_eq!((s.context_tokens, s.ctx_window, s.last_model.as_deref()), (5, Some(1000), Some("m")));
         assert_eq!(s.skills, vec![("a".to_string(), "b".to_string())]);
         assert!(!s.working);
         assert_eq!(o.working_changed, None);

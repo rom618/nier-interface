@@ -139,6 +139,21 @@ async fn engine_route_knows_claude_code_pi_and_codex() {
 }
 
 #[tokio::test]
+async fn a_real_engine_change_tells_the_clients_to_reload_topics() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    let mut rx = env.state.bus.subscribe();
+    let topics_sent = |rx: &mut tokio::sync::broadcast::Receiver<nier::services::stream::StreamMsg>| std::iter::from_fn(|| rx.try_recv().ok()).filter(|m| matches!(m, nier::services::stream::StreamMsg::Topics)).count();
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!(s, 200);
+    assert_eq!(topics_sent(&mut rx), 1);
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!(s, 200);
+    assert_eq!(topics_sent(&mut rx), 0);
+}
+
+#[tokio::test]
 async fn file_list_walks_folder_skips_hidden_and_respects_gitignore() {
     let env = common::env().await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
@@ -234,7 +249,9 @@ async fn an_agy_conversation_runs_in_auto_with_the_unchecked_notice_or_the_guard
 
 #[tokio::test]
 async fn engines_list_their_capabilities() {
-    let env = common::env().await;
+    let dir = tempfile::tempdir().unwrap();
+    let agy = fake_models(dir.path(), "Fetching available models...\ngemini-4-neon-medium\tGemini 4 Neon (Medium)\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High) (gemini-4-hydrogen-high)").remove(0);
+    let env = common::env_with(|c| c.agy_bin = agy).await;
     let (s, v) = env.call("GET", "/api/engines", None).await;
     assert_eq!(s, 200);
     let names: Vec<&str> = v.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
@@ -246,9 +263,9 @@ async fn engines_list_their_capabilities() {
     assert_eq!(caps(1), ["session_id", "models", "effort", "steer", "jump"]);
     assert_eq!(caps(2), ["session_id", "resume", "compact", "models", "effort", "steer"]);
     assert_eq!(caps(3), ["session_id", "resume", "compact", "models", "effort"]);
-    assert_eq!((v[3]["label"].as_str(), v[3]["default_model"].as_str(), v[3]["default_effort"].as_str()), (Some("Antigravity"), Some("gemini-4-hydrogen"), Some("high")));
+    assert_eq!((v[3]["label"].as_str(), v[3]["default_model"].as_str(), v[3]["default_effort"].as_str()), (Some("Antigravity"), Some("gemini-4-neon"), Some("medium")));
     assert_eq!(v[3]["efforts"], json!(["low", "medium", "high", "xhigh"]));
-    assert_eq!(v[3]["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(), ["gemini-4-hydrogen"]);
+    assert_eq!(v[3]["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(), ["gemini-4-neon", "gemini-4-hydrogen"]);
 }
 
 fn fake_models(dir: &std::path::Path, body: &str) -> Vec<String> {
@@ -316,7 +333,7 @@ async fn a_model_outside_the_engine_list_is_400() {
 }
 
 #[tokio::test]
-async fn a_failing_models_command_is_reported_and_refresh_reads_again() {
+async fn a_failing_models_command_is_reported_and_read_again_each_time() {
     let env = common::env().await;
     let (_, v) = env.call("GET", "/api/engines", None).await;
     assert_eq!(v[0]["models_error"], json!(null));
@@ -329,10 +346,25 @@ async fn a_failing_models_command_is_reported_and_refresh_reads_again() {
     assert_eq!(s, 500);
     assert!(v["error"].as_str().unwrap_or_default().contains("not JSON"), "{v}");
     env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "x"}))).await;
-    assert_eq!(runs(dir.path()), 1);
+    assert_eq!(runs(dir.path()), 2, "a failed list is not kept");
     env.call("GET", "/api/engines?refresh=1", None).await;
     env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "x"}))).await;
-    assert_eq!(runs(dir.path()), 1, "pi has no models capability yet, so refresh reads nothing");
+    assert_eq!(runs(dir.path()), 3, "pi has no models capability yet, so refresh reads nothing");
+}
+
+#[tokio::test]
+async fn a_failed_models_list_is_not_kept_and_the_next_call_reads_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("agy");
+    let body = format!("#!/bin/sh\nif [ ! -e {0}/seen ]; then touch {0}/seen; exit 1; fi\nprintf 'gemini-4-neon-medium\\tGemini 4 Neon (Medium)\\n'\n", dir.path().display());
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let env = common::env_with(|c| c.agy_bin = script.display().to_string()).await;
+    let (_, v) = env.call("GET", "/api/engines", None).await;
+    assert!(v[3]["models_error"].is_string(), "{}", v[3]);
+    let (_, v) = env.call("GET", "/api/engines", None).await;
+    assert_eq!((v[3]["models_error"].clone(), v[3]["models"][0]["id"].as_str()), (json!(null), Some("gemini-4-neon")));
 }
 
 #[tokio::test]

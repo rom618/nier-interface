@@ -574,10 +574,10 @@ routes:
 - id: threads.events
   method: GET
   path: /api/agent/threads/{id}/events
-  does: visible messages of a thread in id order after a cursor
+  does: visible messages of a thread in conversation order after a cursor
   when: 'to read a conversation page by page: pass the last id as after'
   params:
-    after: last event id already read
+    after: id of the last event already read; the next ones come in conversation order
     id: thread id
     limit: most rows to answer
   body: null
@@ -592,8 +592,39 @@ routes:
     body:
       text: hello
   errors:
+    '400': bad input
     '401': no key, or a wrong key
     '404': topic, row or file not found
+- id: threads.events.move
+  method: POST
+  path: /api/agent/threads/{id}/events/move
+  does: move a span of a thread's messages (from_event to to_event, default to its end) after the last message of another existing thread, in the same topic or another, with the items made from them; an archived target thread is unarchived in the same change; both workers restart with a handoff; events of an imported session inside the span stay in the source thread; files that the messages name by relative path (out/…, in/…) stay in the source topic's folder; each thread gets a hidden note of the move that its next worker reads; recorded for undo
+  when: part of a conversation belongs to another thread that already exists
+  params:
+    id: thread id the messages come from
+  body:
+    dry_run: default true; false applies
+    from_event: 'required: event id of the first message to move (from threads.events or search)'
+    to_event: event id of the last message to move; default the last one of the thread
+    to_thread: 'required: id of the existing thread that receives them, in any topic; an archived one is unarchived'
+  destructive: true
+  answer:
+    id: null
+    dry_run: true
+    changed: true
+    action: move_events
+    topic_id: 12
+    summary: moves 14 events from dotfiles to themes
+    plan:
+    - move 14 events of dotfiles (dotfiles) after the last message of themes (kitty)
+    - unarchive the thread themes of kitty
+    - the workers of dotfiles and themes restart with a handoff
+    hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '400': from_event and to_event are not a span of that thread, to_thread is that thread, the span holds a clear or rewind, or it would leave the Chat without a message
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+    '409': a thread of the move works, waits for an answer or receives a message, the target thread is done or its topic archived, the messages or the workers changed during the move, or (undo) a later change stands
 - id: threads.move
   method: POST
   path: /api/agent/threads/{id}/move

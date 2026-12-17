@@ -20,6 +20,8 @@ pub struct Latest {
     pub commit: String,
     pub subject: String,
     pub sha256: String,
+    #[serde(default)]
+    pub claude_version: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, ToSchema)]
@@ -354,6 +356,7 @@ pub const STALE_RUNNING_SECS: i64 = 900;
 #[derive(Default)]
 pub struct Cache {
     latest: Mutex<Option<(std::time::Instant, Latest)>>,
+    pub claude: Mutex<Option<(std::time::Instant, Option<String>)>>,
 }
 
 impl Cache {
@@ -380,18 +383,18 @@ pub struct StatusView {
     pub available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<UpdateState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claude_version: Option<String>,
+    pub checked_with: String,
+    pub claude_newer: bool,
 }
 
 fn running(state: &UpdateState, at: i64) -> bool {
     state.state == Phase::Running && at - state.at < STALE_RUNNING_SECS
 }
 
-pub async fn status(config: &Config, cache: &Cache) -> StatusView {
-    let current = crate::BUILD_ID.to_string();
-    let Some(url) = config.update_url.as_deref() else {
-        return StatusView { enabled: false, current, latest: None, available: false, state: None };
-    };
-    let latest = match cache.fresh() {
+pub async fn latest(url: &str, cache: &Cache) -> Option<Latest> {
+    match cache.fresh() {
         Some(l) => Some(l),
         None => match fetch_latest(url).await {
             Ok(l) => {
@@ -400,7 +403,15 @@ pub async fn status(config: &Config, cache: &Cache) -> StatusView {
             }
             Err(_) => cache.stale(),
         },
+    }
+}
+
+pub async fn status(config: &Config, cache: &Cache) -> StatusView {
+    let current = crate::BUILD_ID.to_string();
+    let Some(url) = config.update_url.as_deref() else {
+        return StatusView { enabled: false, current, latest: None, available: false, state: None, claude_version: None, checked_with: String::new(), claude_newer: false };
     };
+    let latest = latest(url, cache).await;
     let available = latest.as_ref().is_some_and(|l| is_newer(&current, &l.build));
     let mut state = read_state(&config.update_dir);
     if let Some(s) = state.as_mut() {
@@ -409,7 +420,7 @@ pub async fn status(config: &Config, cache: &Cache) -> StatusView {
             s.error = Some("the update stopped without finishing".into());
         }
     }
-    StatusView { enabled: true, current, latest: latest.map(|l| l.build), available, state }
+    StatusView { enabled: true, current, latest: latest.map(|l| l.build), available, state, claude_version: None, checked_with: String::new(), claude_newer: false }
 }
 
 pub async fn start(config: &Config) -> ServiceResult<()> {
@@ -450,7 +461,7 @@ mod tests {
     fn the_cache_serves_a_fresh_answer_and_keeps_an_old_one_as_fallback() {
         let c = Cache::default();
         assert_eq!(c.fresh(), None);
-        let l = Latest { build: "b".into(), commit: "c".into(), subject: "s".into(), sha256: "h".into() };
+        let l = Latest { build: "b".into(), commit: "c".into(), subject: "s".into(), sha256: "h".into(), claude_version: None };
         c.put(l.clone());
         assert_eq!(c.fresh(), Some(l.clone()));
         *c.latest.lock().unwrap() = Some((std::time::Instant::now() - Duration::from_secs(CACHE_SECS + 1), l.clone()));

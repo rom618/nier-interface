@@ -163,6 +163,7 @@ pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> Servi
     let text = format!("Engine changed: {} \u{2192} {}, resumed from a summary", engine_label(&thread.engine), engine_label(engine));
     let body = serde_json::json!({"kind": "engine", "text": text, "from": thread.engine, "to": engine, "session_id": session});
     crate::services::conversation::append(state, crate::services::conversation::Append { thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await?;
+    state.bus.send(crate::services::stream::StreamMsg::Topics);
     Ok(EngineOut { engine: engine.to_string(), applies: applies.into(), auto })
 }
 
@@ -288,7 +289,7 @@ mod tests {
         assert_eq!(get("claude-code"), Some((Some("opus".into()), Some("medium".into()))));
         assert_eq!(get("pi"), Some((Some("p/m".into()), None)));
         assert_eq!(get("codex"), Some((None, None)));
-        assert_eq!(get("agy"), Some((Some("g".into()), Some("high".into()))));
+        assert_eq!(get("agy"), Some((Some("g".into()), Some("medium".into()))));
         assert_eq!(get("unknown"), None);
         cfg.default_effort = String::new();
         assert_eq!((profile_of("claude-code").unwrap().default_effort)(&cfg), None);

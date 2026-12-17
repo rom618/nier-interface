@@ -82,7 +82,8 @@ jobs:
           (cd "$out" && sha256sum nier-linux-x86_64.tar.gz > nier-linux-x86_64.tar.gz.sha256)
           sum="$(cut -d' ' -f1 "$out/nier-linux-x86_64.tar.gz.sha256")"
           subject="$(git log -1 --format=%s)"
-          jq -n --arg build "$NIER_BUILD_ID" --arg commit "$GITHUB_SHA" --arg subject "$subject" --arg sha256 "$sum" '{build: $build, commit: $commit, subject: $subject, sha256: $sha256}' > "$out/latest.json"
+          claude_version="$(jq -r .claude_version crates/nier/tests/fixtures/forms/keys.json)"
+          jq -n --arg build "$NIER_BUILD_ID" --arg commit "$GITHUB_SHA" --arg subject "$subject" --arg sha256 "$sum" --arg claude_version "$claude_version" '{build: $build, commit: $commit, subject: $subject, sha256: $sha256, claude_version: $claude_version}' > "$out/latest.json"
           printf '%s\n\n%s\n' "$NIER_BUILD_ID" "$subject" > "$out/notes.txt"
       - name: Publish
         env:

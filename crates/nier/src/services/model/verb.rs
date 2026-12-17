@@ -36,6 +36,8 @@ pub const REGISTRY: &[Verb] = &[
     Verb { name: "decided", blocking: false, item: None, required: NONE, choices: &[] },
     Verb { name: "costly", blocking: false, item: None, required: NONE, choices: &[] },
     Verb { name: "problem", blocking: false, item: None, required: NONE, choices: &[] },
+    Verb { name: "task-add", blocking: false, item: None, required: NONE, choices: &[] },
+    Verb { name: "task-update", blocking: false, item: None, required: &["id"], choices: &[] },
 ];
 
 pub fn lookup(verb: &str) -> Option<&'static Verb> {

@@ -43,7 +43,7 @@ impl Running {
 #[derive(Default)]
 pub struct Registry {
     pub(super) running: Mutex<HashMap<i64, Arc<Running>>>,
-    pub(super) start_lock: tokio::sync::Mutex<()>,
+    pub(crate) start_lock: tokio::sync::Mutex<()>,
     pub(super) side: Mutex<HashSet<String>>,
     changed: tokio::sync::Notify,
 }

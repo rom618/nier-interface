@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { type Block, type ToolLine, failedStamp } from "../logic/events";
 import { editFailed, resumeFullContext, retrySend } from "../store/actions";
 import { useCaps } from "../store/selectors";
@@ -162,7 +162,8 @@ export const Blocks = memo(function Blocks({
   const threadEngine = useStore((s) => (s.current === null ? undefined : findThread(s.topics, s.current)?.thread.engine));
   const splitAt = (event: number | null) => (event !== null && topic !== null && threadId !== undefined ? { topic, thread: threadId, event } : null);
   const topic = useStore((s) => (s.current === null ? null : (findThread(s.topics, s.current)?.topic.id ?? null)));
-  const folder = useStore((s) => (s.current === null ? null : (findThread(s.topics, s.current)?.topic.folder ?? null)));
+  const topicRec = useStore((s) => (s.current === null ? null : (findThread(s.topics, s.current)?.topic ?? null)));
+  const areas = useMemo(() => (topicRec ? { folder: topicRec.folder, scratch: topicRec.scratch, home: topicRec.home } : null), [topicRec?.folder, topicRec?.scratch, topicRec?.home]);
   const jumpEvent = useStore((s) => s.jump?.event ?? null);
   const hitKey = jumpEvent === null ? null : blockKeyOf(blocks, jumpEvent);
   useEffect(() => {
@@ -197,7 +198,7 @@ export const Blocks = memo(function Blocks({
                   <div className={`bubble${b.shell ? " sh" : ""}`}>
                     {b.shell
                       ? `! ${b.text}`
-                      : splitImages(b.text, folder).map((p, i) =>
+                      : splitImages(b.text, areas).map((p, i) =>
                           p.kind === "text" ? (
                             p.text
                           ) : (
@@ -207,7 +208,7 @@ export const Blocks = memo(function Blocks({
                               title={p.path}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                if (topic !== null) set({ lightbox: { topic, paths: imagePaths(b.text, folder), index: p.index } });
+                                if (topic !== null) set({ lightbox: { topic, paths: imagePaths(b.text, areas), index: p.index } });
                               }}
                             >
                               Image {p.index + 1}
@@ -216,7 +217,7 @@ export const Blocks = memo(function Blocks({
                         )}
                   </div>
                 </div>
-                {!b.shell && <ImageStrip topic={topic} paths={imagePaths(b.text, folder)} />}
+                {!b.shell && <ImageStrip topic={topic} paths={imagePaths(b.text, areas)} />}
                 {b.output && <ShellOut output={b.output} />}
                 {b.delivery === "failed" ? (
                   <div className="stamp failed" role="alert">
@@ -249,7 +250,7 @@ export const Blocks = memo(function Blocks({
                 {b.parts.map((p, i) =>
                   p.kind === "text" ? <Md key={i} source={p.text} /> : <ToolsBlock key={i} tools={p.tools} detail={detail} />,
                 )}
-                <ImageStrip topic={topic} paths={imagePaths(b.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n"), folder)} />
+                <ImageStrip topic={topic} paths={imagePaths(b.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n"), areas)} />
               </div>
             );
           case "shell":
