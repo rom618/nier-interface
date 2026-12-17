@@ -19,6 +19,7 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .icon[aria-pressed="true"]{background:var(--surface-2);color:var(--text)}
 .mw{position:relative}
 .menu{position:absolute;right:0;top:calc(100% + 4px);z-index:50;min-width:230px;max-width:calc(100vw - 32px);background:var(--surface);border-radius:var(--radius-m);box-shadow:var(--shadow-2);padding:var(--space-2);display:flex;flex-direction:column}
+.menu.up{top:auto;bottom:calc(100% + 4px)}
 .menu.left{left:0;right:auto;min-width:300px}
 .menu button{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4);text-align:left;border:0;background:none;min-height:var(--tap);padding:0 var(--space-3);border-radius:var(--radius-s)}
 .menu button:hover{background:var(--surface-2)}
@@ -120,7 +121,7 @@ main{flex:1;min-height:0;position:relative}
 .chatedge{display:none}
 @media (min-width:768px){
   :root[data-wide-chat]{--chat-w:100%}
-  .chatedge{display:flex;position:absolute;top:64px;bottom:0;width:var(--chat-edge);align-items:center;justify-content:center;padding:0;background:none;border:0;border-radius:var(--radius-s);color:var(--text-muted);font-size:var(--text-l);opacity:0;cursor:pointer;z-index:5;transition:opacity .15s}
+  .chatedge{display:flex;position:absolute;top:64px;bottom:0;width:var(--chat-edge);align-items:center;justify-content:center;padding:0;background:none;border:0;border-radius:var(--radius-s);color:var(--text-muted);font-size:var(--text-l);opacity:.5;cursor:pointer;z-index:5;transition:opacity .15s}
   .chatedge.left{left:0}
   .chatedge.right{right:var(--space-3)}
   .chatedge:hover,.chatedge:focus-visible{opacity:1;background:color-mix(in srgb,var(--text) 6%,transparent)}

@@ -44,5 +44,6 @@ the first install, versions change through `nier update apply` or the Update but
   `--switch-from-source` is given (or the question is answered yes).
 - UC-install-8 Wrong sha256: nothing is unpacked or written, the temporary folder is removed, the
   exit code is 1.
-- UC-install-9 Claude Code running: `nier migrate trust` refuses; the rest is installed, a note gives
+- UC-install-9 A trusted parent folder is enough: when a parent of each Nier folder is already
+  trusted, `nier migrate trust` is not run. Claude Code running: `nier migrate trust` refuses; the rest is installed, a note gives
   the command to run once Claude Code is closed, and the next run adds the trust.

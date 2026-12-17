@@ -20,6 +20,7 @@ pub struct EngineProfile {
     pub provider_prefixed_models: bool,
     pub free_model_ids: bool,
     pub projects_layout: bool,
+    pub trust_dialog: bool,
     pub bare_uuids: bool,
     pub reads_context: bool,
     pub mirrors_history: bool,
@@ -112,6 +113,7 @@ static PROFILES: [EngineProfile; 4] = [
         provider_prefixed_models: false,
         free_model_ids: true,
         projects_layout: true,
+        trust_dialog: true,
         bare_uuids: true,
         reads_context: true,
         mirrors_history: true,
@@ -135,6 +137,7 @@ static PROFILES: [EngineProfile; 4] = [
         provider_prefixed_models: true,
         free_model_ids: false,
         projects_layout: false,
+        trust_dialog: false,
         bare_uuids: false,
         reads_context: false,
         mirrors_history: true,
@@ -158,6 +161,7 @@ static PROFILES: [EngineProfile; 4] = [
         provider_prefixed_models: false,
         free_model_ids: false,
         projects_layout: false,
+        trust_dialog: false,
         bare_uuids: false,
         reads_context: false,
         mirrors_history: false,
@@ -181,6 +185,7 @@ static PROFILES: [EngineProfile; 4] = [
         provider_prefixed_models: false,
         free_model_ids: false,
         projects_layout: false,
+        trust_dialog: false,
         bare_uuids: false,
         reads_context: false,
         mirrors_history: false,
@@ -249,6 +254,7 @@ mod tests {
         assert_eq!(flags(|p| p.provider_prefixed_models), [false, true, false, false]);
         assert_eq!(flags(|p| p.free_model_ids), [true, false, false, false]);
         assert_eq!(flags(|p| p.projects_layout), [true, false, false, false]);
+        assert_eq!(flags(|p| p.trust_dialog), [true, false, false, false]);
         assert_eq!(flags(|p| p.bare_uuids), [true, false, false, false]);
         assert_eq!(flags(|p| p.reads_context), [true, false, false, false]);
         assert_eq!(flags(|p| p.mirrors_history), [true, true, false, false]);

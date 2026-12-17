@@ -91,6 +91,7 @@ pub struct TopicBlock {
     pub open_total: i64,
     pub folder: String,
     pub scratch: String,
+    pub repos: String,
     pub chat_topics: Option<Vec<(i64, String, Option<String>)>>,
     pub tasks: TaskTool,
     pub open_tasks: Vec<crate::services::model::task::TaskLine>,
@@ -105,9 +106,9 @@ pub enum TaskTool {
     Steps,
 }
 
-pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
+pub fn layout_paragraph(folder: &str, scratch: &str, repos: &str) -> String {
     format!(
-        "Your working directory is the topic folder {folder}. Documents, pages, images and small files for the user go to {folder}/out/. Large media or archives go to {scratch}/out/ (never backed up); name them in your reply. Working files, builds, clones, venvs and data sets go to {scratch}/work/. Throwaway files go to {scratch}/tmp/ (deleted after 30 days). Scripts the user must run go to {folder}/pending/ (through the run-script button). Never write into {folder}/in/: it holds the user's files. {folder}/handoffs/ is Nier's."
+        "Your working directory is the topic folder {folder}. Documents, pages, images and small files for the user go to {folder}/out/. Large media or archives go to {scratch}/out/ (never backed up); name them in your reply. Working files, builds, venvs and data sets go to {scratch}/work/. Git repositories: one shared clone per repository lives in {repos}/<name>; never work in it. If missing, `git clone <url> {repos}/<name> && git -C {repos}/<name> switch --detach`; if present, check `git -C {repos}/<name> remote get-url origin` is your repository, else use {repos}/<group>-<name>. Your working copy is {scratch}/work/<dir> (reuse it if it is already a worktree): `git -C {repos}/<name> fetch` (run it again if it fails: another topic may be fetching), then `git -C {repos}/<name> worktree add --no-track -b <new-branch> {scratch}/work/<dir> origin/HEAD`; for an existing branch, `git -C {repos}/<name> worktree add {scratch}/work/<dir> <branch>`, then `git -C {scratch}/work/<dir> merge --ff-only origin/<branch>` if origin has it. A branch used by another worktree cannot be taken: branch from it with `git -C {repos}/<name> worktree add -b <new-branch> {scratch}/work/<dir> <branch>`. Once done, commit and push, then `git -C {repos}/<name> worktree remove {scratch}/work/<dir>` (never --force). Throwaway files go to {scratch}/tmp/ (deleted after 30 days). Scripts the user must run go to {folder}/pending/ (through the run-script button). Never write into {folder}/in/: it holds the user's files. {folder}/handoffs/ is Nier's."
     )
 }
 
@@ -136,7 +137,7 @@ fn topic_section(t: &TopicBlock) -> String {
     let mut out = format!("## Topic\n{} (id {})\n", t.name, t.id);
     out.push_str(&format!("Goal: {}\n", t.goal.as_deref().unwrap_or("none")));
     out.push_str(&format!("Docs page: {}\n", t.doc_page.as_deref().unwrap_or("none")));
-    out.push_str(&layout_paragraph(&t.folder, &t.scratch));
+    out.push_str(&layout_paragraph(&t.folder, &t.scratch, &t.repos));
     out.push('\n');
     if t.open_items.is_empty() {
         out.push_str("Open items: none\n");
@@ -348,6 +349,7 @@ mod tests {
             open_total: 14,
             folder: "/t/topics/12".into(),
             scratch: "/c/scratch/12".into(),
+            repos: "/c/repos".into(),
             chat_topics: None,
             tasks: TaskTool::None,
             open_tasks: Vec::new(),
@@ -363,6 +365,17 @@ mod tests {
         assert!(text.contains("Never write into /t/topics/12/in/") && text.contains("name them in your reply"));
         assert!(text.contains("14 in all, first 2") && text.contains("- #5 check the build") && text.contains("- #7 send the report"));
         assert!(text.contains("Notes:\nthe notes"));
+        assert!(text.contains("Working files, builds, venvs and data sets go to /c/scratch/12/work/") && !text.contains("clones,"));
+        assert!(text.contains("one shared clone per repository lives in /c/repos/<name>; never work in it"));
+        assert!(text.contains("`git clone <url> /c/repos/<name> && git -C /c/repos/<name> switch --detach`"));
+        assert!(text.contains("`git -C /c/repos/<name> remote get-url origin`"));
+        assert!(text.contains("reuse it if it is already a worktree"));
+        assert!(text.contains("(run it again if it fails: another topic may be fetching)"));
+        assert!(text.contains("worktree add --no-track -b <new-branch> /c/scratch/12/work/<dir> origin/HEAD`"));
+        assert!(!text.contains("worktree add -b <new-branch> /c/scratch/12/work/<dir> origin/HEAD"));
+        assert!(text.contains("`git -C /c/repos/<name> worktree add /c/scratch/12/work/<dir> <branch>`, then `git -C /c/scratch/12/work/<dir> merge --ff-only origin/<branch>` if origin has it"));
+        assert!(text.contains("A branch used by another worktree cannot be taken: branch from it with `git -C /c/repos/<name> worktree add -b <new-branch> /c/scratch/12/work/<dir> <branch>`"));
+        assert!(text.contains("commit and push, then `git -C /c/repos/<name> worktree remove /c/scratch/12/work/<dir>` (never --force)"));
         assert!(text.find("## Topic").unwrap() < text.find("## Where the conversation stands").unwrap());
     }
 

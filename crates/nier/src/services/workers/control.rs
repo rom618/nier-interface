@@ -217,8 +217,12 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
             if state.workers.get(thread_id).is_none_or(|r| r.worker_id != running.worker_id) {
                 return Ok(Restart::Now);
             }
+            let restarts = !matches!(thread.state.as_str(), "done" | "paused");
+            if restarts {
+                crate::services::folder_trust::check_worker_start(state, &thread.engine).await?;
+            }
             stop_without_handoff(state, &running).await;
-            if !matches!(thread.state.as_str(), "done" | "paused") {
+            if restarts {
                 start_worker(state, &thread, Some(session)).await?;
             }
         }

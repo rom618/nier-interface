@@ -349,7 +349,7 @@ async fn a_failing_models_command_is_reported_and_read_again_each_time() {
     assert_eq!(runs(dir.path()), 2, "a failed list is not kept");
     env.call("GET", "/api/engines?refresh=1", None).await;
     env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "x"}))).await;
-    assert_eq!(runs(dir.path()), 3, "pi has no models capability yet, so refresh reads nothing");
+    assert_eq!(runs(dir.path()), 3, "the refresh reads nothing itself, the failed list is read again by the next change");
 }
 
 #[tokio::test]

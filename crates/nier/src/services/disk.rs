@@ -109,7 +109,7 @@ impl Watch {
 fn watched_paths(state: &AppState) -> Vec<PathBuf> {
     let c = &state.config;
     let mut all: Vec<PathBuf> = c.db_path.parent().map(Path::to_path_buf).into_iter().collect();
-    all.extend([c.topics_dir.clone(), c.scratch_dir.clone(), c.claude_projects_dir.clone(), c.pi_sessions_dir.clone()]);
+    all.extend([c.topics_dir.clone(), c.scratch_dir.clone(), c.repos_dir.clone(), c.claude_projects_dir.clone(), c.pi_sessions_dir.clone()]);
     all.extend(c.codex_sessions_dirs.iter().cloned());
     all
 }

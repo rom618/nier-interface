@@ -2,7 +2,7 @@ pub mod docs;
 pub mod entries;
 pub mod preflight;
 pub mod trust;
-mod worktrees;
+pub(crate) mod worktrees;
 
 use crate::AppState;
 use crate::db::{migrate as mq, now_ms, topics as q};
@@ -613,7 +613,7 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> Se
 
 fn trust_lines(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> ServiceResult<(Vec<String>, bool)> {
     let path = &state.config.claude_json_path;
-    let folders = [&state.config.topics_dir, &state.config.scratch_dir];
+    let folders = crate::services::folder_trust::folders(&state.config);
     let mut out = Vec::new();
     if !opts.dry_run {
         let running = preflight::claude_processes(&procs.processes(), std::process::id());
@@ -626,7 +626,7 @@ fn trust_lines(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> Serv
         for dir in folders {
             missing |= matches!(trust::ensure(path, &dir.to_string_lossy(), true, opts.verify_wait)?, trust::Outcome::WouldAdd);
         }
-        if missing {
+        if missing && path.exists() {
             let copy = trust::backup(path, now_ms())?;
             out.push(format!("BACKUP {} -> {}", short(path, &opts.home), short(&copy, &opts.home)));
         }

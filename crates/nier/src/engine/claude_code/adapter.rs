@@ -673,11 +673,11 @@ mod tests {
     }
 
     #[test]
-    fn scratch_dir_is_added_after_the_stable_args() {
-        let cmd = claude_command(&cfg(), &spec(vec![PathBuf::from("/t/scratch/7")]), Path::new("/t/w/s.json"), Path::new("/t/w/m.json"), None, None);
+    fn scratch_and_repos_dirs_are_added_after_the_stable_args() {
+        let cmd = claude_command(&cfg(), &spec(vec![PathBuf::from("/t/scratch/7"), PathBuf::from("/t/repos")]), Path::new("/t/w/s.json"), Path::new("/t/w/m.json"), None, None);
         assert_eq!(
             cmd,
-            ["claude", "--settings", "/t/w/s.json", "--mcp-config", "/t/w/m.json", "--model", "m", "--permission-mode", "auto", "--add-dir", "/t/scratch/7"]
+            ["claude", "--settings", "/t/w/s.json", "--mcp-config", "/t/w/m.json", "--model", "m", "--permission-mode", "auto", "--add-dir", "/t/scratch/7", "--add-dir", "/t/repos"]
         );
     }
 

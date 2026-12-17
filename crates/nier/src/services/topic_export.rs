@@ -102,7 +102,22 @@ pub async fn run(cfg: &Config, opts: &ExportOpts) -> ServiceResult<ExportReport>
     let pool = q::open_read_only(&snapshot).await?;
     let result = export_from(cfg, opts, &topics, &pool, &root, &db_dir, &out_abs).await;
     pool.close().await;
-    result
+    let mut report = result?;
+    if opts.with_scratch {
+        report.lines.extend(worktree_warnings(cfg, &topics));
+    }
+    Ok(report)
+}
+
+fn worktree_warnings(cfg: &Config, topics: &[i64]) -> Vec<String> {
+    use crate::services::migrate::worktrees::{Kind, all_in};
+    topics
+        .iter()
+        .filter_map(|id| {
+            let linked = all_in(&cfg.scratch_dir.join(id.to_string()).join(crate::services::topic_files::WORK)).into_iter().filter(|(_, k)| *k == Kind::Worktree).count();
+            (linked > 0).then(|| format!("WARN {linked} git worktree(s) in the scratch work/ of topic {id}: their commits stay here and their .git file still points to this machine's shared clone; push their branches, and after import recreate each one with git worktree add instead of using the copy"))
+        })
+        .collect()
 }
 
 async fn export_from(cfg: &Config, opts: &ExportOpts, topics: &[i64], pool: &db::Pool, root: &Path, db_dir: &Path, out: &Path) -> ServiceResult<ExportReport> {

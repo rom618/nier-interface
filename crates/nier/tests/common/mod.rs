@@ -30,6 +30,7 @@ pub async fn env_with(tune: impl FnOnce(&mut Config)) -> Env {
     let mut config = Config::for_dir(dir.path());
     tune(&mut config);
     let config = Arc::new(config);
+    std::fs::write(&config.claude_json_path, serde_json::json!({"projects": {dir.path().to_string_lossy(): {"hasTrustDialogAccepted": true}}}).to_string()).unwrap();
     std::fs::create_dir_all(&config.topics_dir).unwrap();
     let pool = db::connect(&config.db_path).await.unwrap();
     let engine = Arc::new(FakeEngine::new());

@@ -1,5 +1,6 @@
 mod common;
 use nier::config::Config;
+use nier::services::bugs::BugKind;
 use nier::db::{items as iq, topics as tq, transcripts as trq, workers as wq};
 use nier::services::migrate::preflight::{ProcInfo, ProcessLister};
 use nier::services::migrate::{self, Opts};
@@ -415,13 +416,14 @@ async fn uc_migrate_7_trust_key_is_added_and_everything_else_keeps_its_place() {
     assert!(r.ok, "{:?}", r.lines);
     let topics = fx.env.state.config.topics_dir.to_string_lossy().into_owned();
     let scratch = fx.env.state.config.scratch_dir.to_string_lossy().into_owned();
-    let expect = json!({"zeta": 1, "projects": {"/b": {"x": 1}, "/a": {"k": 2}, topics.as_str(): {"hasTrustDialogAccepted": true}, scratch.as_str(): {"hasTrustDialogAccepted": true}}, "alpha": [1, 2]});
+    let repos = fx.env.state.config.repos_dir.to_string_lossy().into_owned();
+    let expect = json!({"zeta": 1, "projects": {"/b": {"x": 1}, "/a": {"k": 2}, topics.as_str(): {"hasTrustDialogAccepted": true}, scratch.as_str(): {"hasTrustDialogAccepted": true}, repos.as_str(): {"hasTrustDialogAccepted": true}}, "alpha": [1, 2]});
     let got: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap()).unwrap();
     assert_eq!(got, expect);
     let keys: Vec<&String> = got.as_object().unwrap().keys().collect();
     assert_eq!(keys, vec!["zeta", "projects", "alpha"]);
     let projects: Vec<&String> = got["projects"].as_object().unwrap().keys().collect();
-    assert_eq!(projects, vec!["/b", "/a", &topics, &scratch]);
+    assert_eq!(projects, vec!["/b", "/a", &topics, &scratch, &repos]);
     assert!(!fx.env.state.config.claude_json_path.with_extension("json.nier-tmp").exists());
 }
 
@@ -431,7 +433,7 @@ async fn uc_migrate_7_trust_subcommand_runs_alone_and_dry_run_writes_nothing() {
     fx.claude_json(r#"{"projects":{}}"#);
     let none = FakeProcs::default();
     let r = migrate::trust_only(&fx.env.state, &none, &fx.opts(true)).unwrap();
-    assert_eq!(r.lines.len(), 2);
+    assert_eq!(r.lines.len(), 3);
     assert!(r.lines.iter().all(|l| l.contains("would add")));
     assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), r#"{"projects":{}}"#);
     let r = migrate::trust_only(&fx.env.state, &none, &fx.opts(false)).unwrap();
@@ -444,10 +446,56 @@ async fn uc_migrate_7_trust_subcommand_runs_alone_and_dry_run_writes_nothing() {
     assert_eq!(trust_backups(&fx), vec![r#"{"projects":{}}"#.to_string()]);
 }
 
+#[tokio::test]
+async fn uc_migrate_7_trust_creates_a_missing_claude_json() {
+    let fx = fixture().await;
+    let path = fx.env.state.config.claude_json_path.clone();
+    std::fs::remove_file(&path).unwrap();
+    let r = migrate::trust_only(&fx.env.state, &FakeProcs::default(), &fx.opts(false)).unwrap();
+    assert!(r.ok, "{:?}", r.lines);
+    let got: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(got["projects"].as_object().unwrap().len(), 3);
+    assert!(trust_backups(&fx).is_empty());
+}
+
+#[tokio::test]
+async fn uc_migrate_7_a_trusted_parent_counts_as_trusted() {
+    let fx = fixture().await;
+    let parent = fx.env.dir.path().to_string_lossy().into_owned();
+    let text = json!({"projects": {parent.as_str(): {"hasTrustDialogAccepted": true}}}).to_string();
+    fx.claude_json(&text);
+    let none = FakeProcs::default();
+    let r = migrate::trust_only(&fx.env.state, &none, &fx.opts(false)).unwrap();
+    assert!(r.ok && r.lines.iter().all(|l| l.contains("already")), "{:?}", r.lines);
+    assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), text);
+    assert!(trust_backups(&fx).is_empty());
+}
+
 fn trust_backups(fx: &Fx) -> Vec<String> {
     let path = &fx.env.state.config.claude_json_path;
     let prefix = format!("{}.before-nier-", path.file_name().unwrap().to_string_lossy());
     std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().starts_with(&prefix)).map(|e| std::fs::read_to_string(e.path()).unwrap()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trust_at_start_writes_when_no_claude_runs_and_reports_otherwise() {
+    let fx = fixture().await;
+    fx.claude_json(r#"{"projects":{}}"#);
+    migrate::trust::at_start(&fx.env.state, &FakeProcs::default(), Duration::ZERO).await;
+    let text = std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap();
+    assert_eq!(text.matches("\"hasTrustDialogAccepted\": true").count(), 3, "{text}");
+    assert_eq!(trust_backups(&fx).len(), 1);
+    fx.claude_json(r#"{"projects":{}}"#);
+    let running = FakeProcs { procs: vec![ProcInfo { pid: 777, comm: "claude".into(), cwd: PathBuf::from("/x") }], tmux: vec![] };
+    migrate::trust::at_start(&fx.env.state, &running, Duration::ZERO).await;
+    assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), r#"{"projects":{}}"#);
+    assert_eq!(fx.env.sink.count_of(BugKind::WorkerStartBlocked), 1);
+    fx.claude_json(&json!({"projects": {fx.root.to_string_lossy(): {"hasTrustDialogAccepted": true}}}).to_string());
+    let before = std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap();
+    migrate::trust::at_start(&fx.env.state, &FakeProcs::default(), Duration::ZERO).await;
+    assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), before);
+    assert_eq!(trust_backups(&fx).len(), 1);
+    assert_eq!(fx.env.sink.count_of(BugKind::WorkerStartBlocked), 1);
 }
 
 #[tokio::test]

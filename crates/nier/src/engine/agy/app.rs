@@ -1,5 +1,5 @@
 use crate::engine::common::fifo::Fifo;
-use crate::engine::common::jsonrpc::{ERR_LOG_TAIL, FIRST_ID, FOLLOWED, INITIALIZE_ID, START_ID};
+use crate::engine::common::jsonrpc::{ERR_LOG_TAIL, FOLLOWED, INITIALIZE_ID, START_ID, first_id};
 use crate::engine::common::rt::{Feed, Workers};
 use crate::util::sync::lock;
 use super::wire::{self, Link};
@@ -69,11 +69,11 @@ struct Core {
 }
 
 impl Core {
-    async fn call(&self, method: &'static str, label: &'static str, params: Value) -> EngineResult<()> {
+    async fn call(&self, method: &'static str, label: String, params: Value) -> EngineResult<()> {
         self.call_echo(method, label, params, None).await
     }
 
-    async fn call_echo(&self, method: &'static str, label: &'static str, params: Value, echo: Option<&str>) -> EngineResult<()> {
+    async fn call_echo(&self, method: &'static str, label: String, params: Value, echo: Option<&str>) -> EngineResult<()> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         lock(&self.link.methods).insert(id, label);
         if let Some(text) = echo {
@@ -89,7 +89,7 @@ impl Core {
 
     async fn prompt(&self, text: &str) -> EngineResult<()> {
         let compact = text.starts_with("/compact");
-        let label = if compact { wire::COMPACT } else { wire::PROMPT };
+        let label = if compact { wire::COMPACT } else { wire::PROMPT }.to_string();
         let params = json!({"sessionId": self.session_id, "prompt": [{"type": "text", "text": text}]});
         let sent = self.call_echo("session/prompt", label, params, (!compact).then_some(text)).await;
         if sent.is_err() {
@@ -218,7 +218,7 @@ impl AgyEngine {
             session_id,
             link: Link::default(),
             fifo: Arc::new(Fifo::new("agy", dir.join("in"))),
-            next_id: AtomicI64::new(FIRST_ID),
+            next_id: AtomicI64::new(first_id()),
             queued: Mutex::new(Vec::new()),
         });
         Arc::new(Rt { core, model, effort, feed: Feed::default() })
@@ -426,10 +426,10 @@ impl Engine for AgyEngine {
         let rt = self.new_rt(session.to_string(), spec.model.clone(), spec.effort.clone(), &dir);
         self.workers.insert(&spec.name, rt.clone());
         self.spawn_tail(&rt, &spec.name, &dir, 0);
-        let options = [("model", Some(agy_base_model(&rt.model))), ("thought_level", rt.effort.as_deref())];
-        for (config, value) in options.into_iter().filter_map(|(c, v)| v.map(|v| (c, v))) {
+        let options = [("model", "the model", Some(agy_base_model(&rt.model))), ("thought_level", "the thinking level", rt.effort.as_deref())];
+        for (config, what, value) in options.into_iter().filter_map(|(c, w, v)| v.map(|v| (c, w, v))) {
             let params = json!({"sessionId": session, "configId": config, "value": value});
-            if let Err(e) = rt.core.call("session/set_config_option", "session/set_config_option", params).await {
+            if let Err(e) = rt.core.call("session/set_config_option", format!("{what} {value}"), params).await {
                 let _ = self.stop_now(&spec.name).await;
                 return Err(e);
             }

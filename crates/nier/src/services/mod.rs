@@ -18,6 +18,7 @@ pub mod conversation;
 pub mod delivery;
 pub mod disk;
 pub mod health;
+pub mod folder_trust;
 pub mod form_view;
 pub mod held;
 pub mod topic_bundle;

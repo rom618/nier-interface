@@ -1,14 +1,12 @@
+use crate::AppState;
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::bugs::{self, BugKind};
+use crate::services::folder_trust::{self, KEY, covered, is_trusted, read};
 use serde_json::{Map, Value};
 use std::path::Path;
 use std::time::Duration;
 
-const KEY: &str = "hasTrustDialogAccepted";
 const ATTEMPTS: usize = 3;
-
-pub fn is_trusted(doc: &Value, folder: &str) -> bool {
-    doc.get("projects").and_then(|p| p.get(folder)).and_then(|p| p.get(KEY)).and_then(Value::as_bool) == Some(true)
-}
 
 pub fn add_trust(doc: &mut Value, folder: &str) -> ServiceResult<()> {
     let root = doc.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json is not an object".into()))?;
@@ -20,19 +18,16 @@ pub fn add_trust(doc: &mut Value, folder: &str) -> ServiceResult<()> {
     Ok(())
 }
 
-fn read(path: &Path) -> ServiceResult<Value> {
-    let text = std::fs::read_to_string(path).map_err(|e| ServiceError::Conflict(format!("cannot read {}: {e}", path.display())))?;
-    serde_json::from_str(&text).map_err(|e| ServiceError::Conflict(format!("{} is not valid JSON: {e}", path.display())))
-}
-
 fn write_atomic(path: &Path, doc: &Value) -> ServiceResult<()> {
     let tmp = path.with_extension("json.nier-tmp");
     let io = |e: std::io::Error| ServiceError::Internal(format!("write {}: {e}", path.display()));
     let text = serde_json::to_string_pretty(doc).map_err(|e| ServiceError::Internal(e.to_string()))?;
     std::fs::write(&tmp, text).map_err(io)?;
-    if let Ok(meta) = std::fs::metadata(path) {
-        std::fs::set_permissions(&tmp, meta.permissions()).map_err(io)?;
-    }
+    let perms = match std::fs::metadata(path) {
+        Ok(meta) => meta.permissions(),
+        Err(_) => std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    };
+    std::fs::set_permissions(&tmp, perms).map_err(io)?;
     std::fs::rename(&tmp, path).map_err(io)
 }
 
@@ -56,7 +51,7 @@ pub enum Outcome {
 
 pub fn ensure(path: &Path, folder: &str, dry_run: bool, verify_wait: Duration) -> ServiceResult<Outcome> {
     let mut doc = read(path)?;
-    if is_trusted(&doc, folder) {
+    if covered(&doc, Path::new(folder)) {
         return Ok(Outcome::Already);
     }
     if dry_run {
@@ -72,6 +67,38 @@ pub fn ensure(path: &Path, folder: &str, dry_run: bool, verify_wait: Duration) -
         }
     }
     Err(ServiceError::Conflict(format!("{} lost the trust key {ATTEMPTS} times (another process rewrites it); run `nier migrate trust` again", path.display())))
+}
+
+pub async fn at_start(state: &AppState, procs: &dyn super::preflight::ProcessLister, verify_wait: Duration) {
+    let path = state.config.claude_json_path.clone();
+    let dirs: Vec<std::path::PathBuf> = folder_trust::folders(&state.config).into_iter().cloned().collect();
+    let checked = tokio::task::spawn_blocking(move || folder_trust::missing(&path, &dirs.iter().collect::<Vec<_>>())).await;
+    let missing = match checked {
+        Ok(Ok(m)) if m.is_empty() => return,
+        Ok(Ok(m)) => m,
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "trust check at start failed");
+            return;
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "trust check task failed");
+            return;
+        }
+    };
+    let mut opts = super::Opts::new(false);
+    opts.verify_wait = verify_wait;
+    opts.echo = false;
+    match tokio::task::block_in_place(|| super::trust_only(state, procs, &opts)) {
+        Ok(r) if r.ok => r.lines.iter().for_each(|l| tracing::info!("{l}")),
+        other => {
+            match other {
+                Ok(r) => r.lines.iter().for_each(|l| tracing::warn!("{l}")),
+                Err(e) => tracing::warn!(error = %e, "trust write at start failed"),
+            }
+            let labels = crate::engine::profile::profiles().iter().filter(|p| p.trust_dialog).map(|p| p.label).collect::<Vec<_>>().join(", ");
+            bugs::report(state, BugKind::WorkerStartBlocked, Some("trust"), &folder_trust::blocked_message(&labels, &missing)).await;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -96,7 +123,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), r#"{"a":1,"projects":{}}"#);
         assert!(matches!(ensure(&p, "/t", false, Duration::ZERO).unwrap(), Outcome::Added));
         assert!(matches!(ensure(&p, "/t", false, Duration::ZERO).unwrap(), Outcome::Already));
-        assert!(ensure(&d.path().join("missing.json"), "/t", false, Duration::ZERO).is_err());
     }
 
     #[test]
@@ -110,5 +136,15 @@ mod tests {
         std::fs::write(&p, r#"{"a":2}"#).unwrap();
         assert!(backup(&p, 42).is_err());
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), r#"{"a":1}"#);
+    }
+
+    #[test]
+    fn ensure_accepts_a_trusted_parent_without_writing() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("c.json");
+        let text = r#"{"projects":{"/home":{"hasTrustDialogAccepted":true}}}"#;
+        std::fs::write(&p, text).unwrap();
+        assert!(matches!(ensure(&p, "/home/x/repos", false, Duration::ZERO).unwrap(), Outcome::Already));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
     }
 }
