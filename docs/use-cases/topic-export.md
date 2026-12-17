@@ -20,7 +20,7 @@ new ids. Each user runs the commands on their own machine; paths come from the c
   rows of every table listed in the README, the topic folders, and the transcript files.
 - UC-export-2 Export refused: a worker of one of the topics runs (409 text, exit 1) unless `--force`;
   the output file exists; a topic id does not exist.
-- UC-export-3 Scratch: `--with-scratch` also bundles `scratch/<id>/`; without it scratch stays out.
+- UC-export-3 Scratch: `--with-scratch` also bundles `scratch/<id>/`; without it scratch stays out. When that scratch holds git worktrees (a `.git` file pointing into `worktrees/`), one `WARN` line per topic gives their count: their commits stay in the source clone and the copied `.git` file still points to it, so push their branches and recreate them with `git worktree add` after import.
 - UC-export-4 Missing transcript file: a warning line, the row and its events are still exported.
 - UC-import-1 Import: the service is stopped; every row is inserted with new ids in one write
   transaction, foreign keys, JSON id lists and paths remapped, files copied without overwriting, a
