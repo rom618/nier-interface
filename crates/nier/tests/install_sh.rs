@@ -614,6 +614,24 @@ fn uc_install_9_a_running_claude_leaves_trust_for_later_and_the_next_run_adds_it
 }
 
 #[test]
+fn uc_install_9_a_trusted_parent_covers_the_folders_and_trust_is_not_run() {
+    let Some(env) = Env::new("b8b8b8b8b8b8") else { return };
+    let tar = env.tarball("b8b8b8b8b8b8");
+    let tar = tar.to_str().unwrap();
+    let home = env.home.display();
+    let text = format!("{{\n  \"projects\": {{\n    \"{home}\": {{\n      \"hasTrustDialogAccepted\": true\n    }}\n  }}\n}}\n");
+    std::fs::write(env.path(".claude.json"), &text).unwrap();
+
+    let o = env.run(&work_args(tar), &WORK_ENV);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert!(env.calls().iter().all(|l| !l.starts_with("nier migrate trust")), "{:?}", env.calls());
+    assert_eq!(std::fs::read_to_string(env.path(".claude.json")).unwrap(), text);
+
+    let o = env.run(&["status"], &[]);
+    assert!(o.out.contains("trust ~/.local/share/nier/topics: yes") && o.out.contains("trust ~/.cache/nier/repos: yes"), "{}", o.out);
+}
+
+#[test]
 fn uc_install_17_status_compares_with_the_channel_this_machine_follows() {
     let Some(env) = Env::new("c1c1c1c1c1c1") else { return };
     let tar = env.tarball("c1c1c1c1c1c1");

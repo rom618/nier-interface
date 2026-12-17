@@ -160,12 +160,21 @@ repos_dir() {
     printf '%s' "${v:-$HOME/.cache/nier/repos}"
 }
 
-is_trusted() {
+trusted_key() {
     [ -f "$CLAUDE_JSON" ] && awk -v key="    \"$1\": {" '
         $0 == key { inside = 1; next }
         inside && /^    }/ { exit }
         inside && /"hasTrustDialogAccepted": true/ { ok = 1 }
         END { exit !ok }' "$CLAUDE_JSON"
+}
+
+is_trusted() {
+    local p=$1
+    while [ -n "$p" ]; do
+        trusted_key "$p" && return 0
+        p=${p%/*}
+    done
+    trusted_key /
 }
 
 backup_file() {

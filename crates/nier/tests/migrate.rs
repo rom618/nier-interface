@@ -458,6 +458,19 @@ async fn uc_migrate_7_trust_creates_a_missing_claude_json() {
     assert!(trust_backups(&fx).is_empty());
 }
 
+#[tokio::test]
+async fn uc_migrate_7_a_trusted_parent_counts_as_trusted() {
+    let fx = fixture().await;
+    let parent = fx.env.dir.path().to_string_lossy().into_owned();
+    let text = json!({"projects": {parent.as_str(): {"hasTrustDialogAccepted": true}}}).to_string();
+    fx.claude_json(&text);
+    let none = FakeProcs::default();
+    let r = migrate::trust_only(&fx.env.state, &none, &fx.opts(false)).unwrap();
+    assert!(r.ok && r.lines.iter().all(|l| l.contains("already")), "{:?}", r.lines);
+    assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), text);
+    assert!(trust_backups(&fx).is_empty());
+}
+
 fn trust_backups(fx: &Fx) -> Vec<String> {
     let path = &fx.env.state.config.claude_json_path;
     let prefix = format!("{}.before-nier-", path.file_name().unwrap().to_string_lossy());

@@ -1,7 +1,7 @@
 use crate::AppState;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugKind};
-use crate::services::folder_trust::{self, KEY, is_trusted, read};
+use crate::services::folder_trust::{self, KEY, covered, is_trusted, read};
 use serde_json::{Map, Value};
 use std::path::Path;
 use std::time::Duration;
@@ -51,7 +51,7 @@ pub enum Outcome {
 
 pub fn ensure(path: &Path, folder: &str, dry_run: bool, verify_wait: Duration) -> ServiceResult<Outcome> {
     let mut doc = read(path)?;
-    if is_trusted(&doc, folder) {
+    if covered(&doc, Path::new(folder)) {
         return Ok(Outcome::Already);
     }
     if dry_run {
@@ -129,5 +129,15 @@ mod tests {
         std::fs::write(&p, r#"{"a":2}"#).unwrap();
         assert!(backup(&p, 42).is_err());
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), r#"{"a":1}"#);
+    }
+
+    #[test]
+    fn ensure_accepts_a_trusted_parent_without_writing() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("c.json");
+        let text = r#"{"projects":{"/home":{"hasTrustDialogAccepted":true}}}"#;
+        std::fs::write(&p, text).unwrap();
+        assert!(matches!(ensure(&p, "/home/x/repos", false, Duration::ZERO).unwrap(), Outcome::Already));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
     }
 }

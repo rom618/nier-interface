@@ -38,7 +38,7 @@ pub(crate) fn read(path: &Path) -> ServiceResult<Value> {
     }
 }
 
-fn covered(doc: &Value, folder: &Path) -> bool {
+pub(crate) fn covered(doc: &Value, folder: &Path) -> bool {
     folder.ancestors().any(|a| is_trusted(doc, &a.to_string_lossy()))
 }
 
