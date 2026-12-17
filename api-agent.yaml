@@ -198,6 +198,33 @@ routes:
     '403': the item is a La Poste message or an imported TODO line
     '404': topic, row or file not found
     '409': the item is not open, or a partial topic name is ambiguous
+- id: scratch.sweep
+  method: POST
+  path: /api/agent/scratch/sweep
+  does: 'remove leftovers in topic scratch work/ folders: git worktrees idle 24 h with no uncommitted change whose HEAD is merged into the main branch, and cargo build folders (CACHEDIR.TAG) unused for 3 days; Nier also runs it daily unless NIER_SCRATCH_SWEEP is off'
+  when: to see or force the cleanup of merged worktrees and build folders; the dry run lists what would go and what stays with the reason
+  params: {}
+  body:
+    dry_run: default true; false applies
+  destructive: true
+  answer:
+    dry_run: true
+    worktrees: 1
+    targets: 1
+    bytes: 5300000000
+    errors: 0
+    entries:
+    - topic_id: 12
+      kind: worktree
+      path: /scratch/12/work/old
+      bytes: 200000000
+      status: planned
+    skipped:
+    - topic_id: 12
+      path: /scratch/12/work/new
+      reason: changed within 24 h
+  errors:
+    '401': no key, or a wrong key
 - id: search.all
   method: GET
   path: /api/agent/search

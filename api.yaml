@@ -222,6 +222,23 @@ paths:
         '404': {}
         '409':
           description: the item is not open, or a partial topic name is ambiguous
+  /api/agent/scratch/sweep:
+    post:
+      tags:
+      - agent
+      operationId: agent_scratch_sweep
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SweepIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SweepReport'
   /api/agent/search:
     get:
       tags:
@@ -6438,6 +6455,80 @@ components:
           format: int64
         type:
           type: string
+    SweepEntry:
+      type: object
+      required:
+      - topic_id
+      - kind
+      - path
+      - bytes
+      - status
+      properties:
+        bytes:
+          type: integer
+          format: int64
+        kind:
+          type: string
+        path:
+          type: string
+        status:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
+    SweepIn:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+      additionalProperties: false
+    SweepReport:
+      type: object
+      required:
+      - dry_run
+      - worktrees
+      - targets
+      - bytes
+      - errors
+      - entries
+      - skipped
+      properties:
+        bytes:
+          type: integer
+          format: int64
+        dry_run:
+          type: boolean
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/SweepEntry'
+        errors:
+          type: integer
+          minimum: 0
+        skipped:
+          type: array
+          items:
+            $ref: '#/components/schemas/SweepSkip'
+        targets:
+          type: integer
+          minimum: 0
+        worktrees:
+          type: integer
+          minimum: 0
+    SweepSkip:
+      type: object
+      required:
+      - topic_id
+      - path
+      - reason
+      properties:
+        path:
+          type: string
+        reason:
+          type: string
+        topic_id:
+          type: integer
+          format: int64
     Target:
       type: object
       required:

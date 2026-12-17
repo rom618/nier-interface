@@ -1,4 +1,5 @@
 pub mod items;
+pub mod scratch;
 pub mod sort;
 pub mod spec;
 pub mod todo;
@@ -131,6 +132,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api/agent/transcripts/groups/attach", post(transcripts::groups_attach))
         .route("/api/agent/transcripts/{id}/attach", post(transcripts::attach))
         .route("/api/agent/transcripts/{id}/cull", post(transcripts::cull))
+        .route("/api/agent/scratch/sweep", post(scratch::sweep))
         .route("/api/agent/todo/import", post(todo::import))
         .route("/api/agent/items", get(items::list).post(items::create))
         .route("/api/agent/items/{id}/close", post(items::close))
