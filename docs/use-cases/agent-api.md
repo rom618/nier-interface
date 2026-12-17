@@ -113,6 +113,8 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   their place, and the cursor `after` follows that order (400 for an id of another thread).
 - UC-move-events-17 (cargo) A session still warm in the cache is not resumed over a move: both threads start
   cold and read the moved-messages section.
+- UC-move-events-18 (cargo) A second identical move is refused and records nothing; the first one
+  still undoes. A change of the messages or a worker started while the workers stop also answers 409.
 
 Alternative and failure scenarios: a busy worker of either topic answers 409 (also on a dry run);
 a target that is not an area for a move answers 400; an item reopen that would duplicate an open

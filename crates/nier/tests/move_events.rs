@@ -552,3 +552,19 @@ async fn uc_move_events_17_a_warm_session_does_not_resume_over_a_move() {
         assert!(spec.bootstrap.unwrap().contains("## Messages moved since then"));
     }
 }
+
+#[tokio::test]
+async fn uc_move_events_18_a_second_identical_move_is_refused_and_the_first_undoes() {
+    let env = common::env().await;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    let two = by_text(&env.events(first).await, "two")["id"].as_i64().unwrap();
+    let id = mv(&env, first, two, None, second, false).await.unwrap()["id"].as_i64().unwrap();
+    let err = mv(&env, first, two, None, second, false).await.unwrap_err();
+    assert!(matches!(err.status().as_u16(), 400 | 409));
+    assert_eq!(applied_count(&env).await, 1);
+    assert_eq!(undo(&env, id, false).await.0, 200);
+    assert_eq!(span(&env, first, two, Some(two)).await, 1);
+    assert!(span(&env, second, two, Some(two)).await == 0);
+}

@@ -101,6 +101,11 @@ pub async fn apply(state: &AppState, thread_id: i64, from_event: i64, to_event: 
     for t in [source.id, target.id] {
         state.stop_thread(t).await.map_err(|e| not_stopped("a worker of the move", e))?;
     }
+    ensure_free(state, source.id, &source.title).await?;
+    ensure_free(state, target.id, &target.title).await?;
+    if state.workers.get(source.id).is_some() || state.workers.get(target.id).is_some() {
+        return Err(ServiceError::Conflict("a worker started during the move; try again".into()));
+    }
     let (source_mark, target_mark) = marks(&ids, ids.len(), false, (&source, &source_topic.name), (&target, &target_topic.name))?;
     let item_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
     let before = MoveBefore { source_thread: source.id, target_thread: target.id, events, source_read_seq, target_read_seq, target_archived: target.archived, items };
@@ -112,7 +117,7 @@ pub async fn apply(state: &AppState, thread_id: i64, from_event: i64, to_event: 
     let before_json = serde_json::to_string(&before).map_err(|e| ServiceError::Internal(e.to_string()))?;
     let after_json = after_json(&summary, touched)?;
     let applied = NewApplied { proposal_id: None, action: ACTION, topic_id: Some(source_topic.id), target: Some(&target.title), before_json: &before_json, after_json: &after_json, actor, now: now_ms() };
-    let id = sq::move_events(&state.pool, &EventsMove { source_thread: source.id, target_thread: target.id, target_topic: target_topic.id, events: &ids, items: &item_ids, unarchive: target.archived, read_count, target_was_read, source_mark: &source_mark, target_mark: &target_mark, now: now_ms(), applied }).await?;
+    let id = sq::move_events(&state.pool, &EventsMove { source_thread: source.id, target_thread: target.id, target_topic: target_topic.id, events: &before.events, items: &item_ids, unarchive: target.archived, read_count, target_was_read, source_mark: &source_mark, target_mark: &target_mark, now: now_ms(), applied }).await?.ok_or_else(|| ServiceError::Conflict("the messages changed during the move; nothing moved".into()))?;
     state.bus.send(crate::services::stream::StreamMsg::Topics);
     Ok(change_out(Some(id), false, source_topic.id, summary, plan))
 }

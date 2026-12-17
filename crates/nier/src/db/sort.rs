@@ -461,7 +461,7 @@ pub struct EventsMove<'a> {
     pub source_thread: i64,
     pub target_thread: i64,
     pub target_topic: i64,
-    pub events: &'a [i64],
+    pub events: &'a [EventSnap],
     pub items: &'a [i64],
     pub unarchive: bool,
     pub read_count: i64,
@@ -472,12 +472,15 @@ pub struct EventsMove<'a> {
     pub applied: super::agent::NewApplied<'a>,
 }
 
-pub async fn move_events(pool: &Pool, m: &EventsMove<'_>) -> Result<i64, DbError> {
+pub async fn move_events(pool: &Pool, m: &EventsMove<'_>) -> Result<Option<i64>, DbError> {
     let mut tx = super::begin_write(pool).await?;
     let first: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE thread_id = ?").bind(m.target_thread).fetch_one(&mut *tx).await?;
     for (n, e) in m.events.iter().enumerate() {
-        sqlx::query("UPDATE events SET thread_id = ?, seq = ? WHERE id = ?").bind(m.target_thread).bind(first + n as i64).bind(e).execute(&mut *tx).await?;
-        sqlx::query("UPDATE events_fts SET thread_id = ?, topic_id = ? WHERE rowid = ?").bind(m.target_thread).bind(m.target_topic).bind(e).execute(&mut *tx).await?;
+        let moved = sqlx::query("UPDATE events SET thread_id = ?, seq = ? WHERE id = ? AND thread_id = ? AND seq = ?").bind(m.target_thread).bind(first + n as i64).bind(e.id).bind(m.source_thread).bind(e.seq).execute(&mut *tx).await?;
+        if moved.rows_affected() != 1 {
+            return Ok(None);
+        }
+        sqlx::query("UPDATE events_fts SET thread_id = ?, topic_id = ? WHERE rowid = ?").bind(m.target_thread).bind(m.target_topic).bind(e.id).execute(&mut *tx).await?;
     }
     for i in m.items {
         sqlx::query("UPDATE items SET thread_id = ?, topic_id = ? WHERE id = ?").bind(m.target_thread).bind(m.target_topic).bind(i).execute(&mut *tx).await?;
@@ -491,7 +494,7 @@ pub async fn move_events(pool: &Pool, m: &EventsMove<'_>) -> Result<i64, DbError
     insert_move_mark_in(&mut tx, m.target_thread, m.target_mark, m.now).await?;
     let id = super::agent::insert_applied_in(&mut tx, &m.applied).await?;
     tx.commit().await?;
-    Ok(id)
+    Ok(Some(id))
 }
 
 pub struct EventsBack<'a> {
