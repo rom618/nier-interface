@@ -48,19 +48,112 @@ async fn real_transcript_fixture_gives_the_checklist() {
     assert_eq!(list[0].0, "Step 1: Confirm task tools are loaded");
 }
 
-#[tokio::test]
-async fn tasks_route_lists_the_current_worker_tasks_only() {
-    let env = common::env().await;
-    let t = env.new_thread("job").await;
+fn tool_pair(id: &str, name: &str, input: serde_json::Value, result: &str) -> Vec<EngineEventKind> {
+    vec![EngineEventKind::ToolCall { id: id.into(), name: name.into(), input }, EngineEventKind::ToolResult { tool_use_id: id.into(), content: result.into(), is_error: false }]
+}
+
+async fn task_rows(env: &common::Env, t: i64) -> Vec<(String, String, String)> {
+    let (_, v) = env.call("GET", &format!("/api/threads/{t}/tasks"), None).await;
+    v.as_array().unwrap().iter().map(|x| (x["id"].as_str().unwrap().to_string(), x["text"].as_str().unwrap().to_string(), x["state"].as_str().unwrap().to_string())).collect()
+}
+
+async fn started(env: &common::Env, t: i64) {
     env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(t, 2).await;
-    feed(&env.engine, "nier-1", fixture_kinds());
-    wait_tasks(&env, t, 3).await;
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+}
+
+async fn wait_rows(env: &common::Env, t: i64, want: Vec<(&str, &str, &str)>) {
+    let want: Vec<(String, String, String)> = want.into_iter().map(|(a, b, c)| (a.into(), b.into(), c.into())).collect();
+    for _ in 0..200 {
+        if task_rows(env, t).await == want {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(task_rows(env, t).await, want);
+}
+
+#[tokio::test]
+async fn uc_tasks_6_the_list_survives_a_new_session() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    feed(&env.engine, "nier-1", tool_pair("c1", "TaskCreate", json!({"subject": "a"}), "Task #1 created successfully: a"));
+    feed(&env.engine, "nier-1", tool_pair("c2", "TaskCreate", json!({"subject": "b"}), "Task #2 created successfully: b"));
+    wait_rows(&env, t, vec![("1", "a", "todo"), ("2", "b", "todo")]).await;
     env.engine.die("nier-1");
     env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "again"}))).await;
     env.wait_sent("nier-2", 2).await;
-    assert_eq!(tasks(&env, t).await, vec![]);
+    assert_eq!(task_rows(&env, t).await, vec![("1".into(), "a".into(), "todo".into()), ("2".into(), "b".into(), "todo".into())]);
+}
+
+#[tokio::test]
+async fn uc_tasks_6_an_engine_switch_keeps_the_list() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    feed(&env.engine, "nier-1", tool_pair("c1", "TaskCreate", json!({"subject": "a"}), "Task #1 created successfully: a"));
+    wait_rows(&env, t, vec![("1", "a", "todo")]).await;
+    env.engine.push("nier-1", EngineEventKind::TurnEnd);
+    env.settle(t).await;
+    let mut status = axum::http::StatusCode::CONFLICT;
+    for _ in 0..200 {
+        status = env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": "pi"}))).await.0;
+        if status == 200 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(status, 200);
+    assert_eq!(task_rows(&env, t).await, vec![("1".into(), "a".into(), "todo".into())]);
+}
+
+#[tokio::test]
+async fn uc_tasks_7_a_deleted_task_is_hidden_and_kept() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    feed(&env.engine, "nier-1", tool_pair("c1", "TaskCreate", json!({"subject": "a"}), "Task #1 created successfully: a"));
+    feed(&env.engine, "nier-1", tool_pair("c2", "TaskCreate", json!({"subject": "b"}), "Task #2 created successfully: b"));
+    feed(&env.engine, "nier-1", tool_pair("u1", "TaskUpdate", json!({"taskId": "1", "status": "deleted"}), "Updated task #1 status"));
+    wait_rows(&env, t, vec![("2", "b", "todo")]).await;
+    assert!(nier::db::tasks::get(&env.state.pool, t, 1).await.unwrap().is_some_and(|r| r.state == "removed"));
+}
+
+#[tokio::test]
+async fn a_replayed_tool_result_applies_once() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    feed(&env.engine, "nier-1", tool_pair("c1", "TaskCreate", json!({"subject": "a"}), "Task #1 created successfully: a"));
+    wait_rows(&env, t, vec![("1", "a", "todo")]).await;
+    nier::services::tasks::on_result(&env.state, t, Some("s".into()), "c1").await;
+    nier::services::tasks::on_result(&env.state, t, Some("s".into()), "c1").await;
+    assert_eq!(task_rows(&env, t).await.len(), 1);
+}
+
+#[tokio::test]
+async fn backfill_imports_the_session_once_and_later_updates_map_through_the_link() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    feed(&env.engine, "nier-1", fixture_kinds());
+    wait_rows(&env, t, vec![("1", "Step 1: Confirm task tools are loaded", "done"), ("2", "Step 2: Record the task list state", "todo"), ("3", "Step 3: Report the result to the user", "todo")]).await;
+    let before = task_rows(&env, t).await;
+    sqlx::query("DELETE FROM thread_tasks").execute(&env.state.pool).await.unwrap();
+    sqlx::query("DELETE FROM thread_task_links").execute(&env.state.pool).await.unwrap();
+    sqlx::query("DELETE FROM thread_task_steps").execute(&env.state.pool).await.unwrap();
+    nier::services::tasks::backfill(&env.state).await.unwrap();
+    nier::services::tasks::backfill(&env.state).await.unwrap();
+    assert_eq!(task_rows(&env, t).await, before);
+    feed(&env.engine, "nier-1", tool_pair("u9", "TaskUpdate", json!({"taskId": "2", "status": "completed"}), "Updated task #2 status"));
+    for _ in 0..200 {
+        if task_rows(&env, t).await[1].2 == "done" {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("the update never mapped through the link");
 }
 
 #[tokio::test]
@@ -129,4 +222,19 @@ async fn a_resumed_worker_keeps_the_tasks_of_its_session() {
     }
     assert!(sessions.len() == 2 && sessions[0] == sessions[1], "the restart resumed the same session: {sessions:?}");
     assert_eq!(tasks(&env, t).await.len(), 3);
+}
+
+#[tokio::test]
+async fn a_create_with_nier_task_links_to_the_kept_task_without_a_duplicate() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    feed(&env.engine, "nier-1", tool_pair("c1", "TaskCreate", json!({"subject": "a"}), "Task #1 created successfully: a"));
+    wait_rows(&env, t, vec![("1", "a", "todo")]).await;
+    env.engine.die("nier-1");
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "again"}))).await;
+    env.wait_sent("nier-2", 2).await;
+    feed(&env.engine, "nier-2", tool_pair("c2", "TaskCreate", json!({"subject": "a reworded", "metadata": {"nier_task": 1}}), "Task #1 created successfully: a reworded"));
+    feed(&env.engine, "nier-2", tool_pair("u2", "TaskUpdate", json!({"taskId": "1", "status": "completed"}), "Updated task #1 status"));
+    wait_rows(&env, t, vec![("1", "a", "done")]).await;
 }

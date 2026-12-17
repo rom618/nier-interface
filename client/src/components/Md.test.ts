@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { FILE_EVENT, requestOpenFile, safeHref, takePendingOpen, topicPath } from "../logic/markdown";
+import { FILE_EVENT, requestOpenFile, safeHref, splitText, takePendingOpen, topicPath } from "../logic/markdown";
 import { drawMath, drawMermaid } from "./Diagram";
 import { Md } from "./Md";
 
@@ -65,8 +65,19 @@ describe("Md rendering extras", () => {
     expect(out).toContain('data-path="in/brief.txt"');
     expect(topicPath("out/../x", null)).toBeNull();
     expect(topicPath("etc/passwd", null)).toBeNull();
-    expect(topicPath("/home/x/out/a.md", "/home/x")).toBe("out/a.md");
-    expect(topicPath("/other/out/a.md", "/home/x")).toBeNull();
+    const a = { folder: "/home/u/.local/share/nier/topics/12", scratch: "/home/u/.cache/nier/topics/12", home: "/home/u" };
+    expect(topicPath("/home/x/out/a.md", { folder: "/home/x" })).toBe("out/a.md");
+    expect(topicPath("/other/out/a.md", { folder: "/home/x" })).toBeNull();
+    expect(topicPath("/home/u/.local/share/nier/topics/12/out/a.md", a)).toBe("out/a.md");
+    expect(topicPath("~/.local/share/nier/topics/12/out/a.md", a)).toBe("out/a.md");
+    expect(topicPath("/home/u/.cache/nier/topics/12/out/a.pdf", a)).toBe("scratch-out/a.pdf");
+    expect(topicPath("~/.cache/nier/topics/12/work/b/c.html", a)).toBe("work/b/c.html");
+    expect(topicPath("~/.cache/nier/topics/12/tmp/t.txt", a)).toBe("tmp/t.txt");
+    expect(topicPath("~/.local/share/nier/topics/13/out/a.md", a)).toBeNull();
+    expect(topicPath("~/.cache/nier/topics/13/work/a.md", a)).toBeNull();
+    expect(topicPath("/etc/passwd", a)).toBeNull();
+    expect(topicPath("~/.cache/nier/topics/12/work/../../x.md", a)).toBeNull();
+    expect(topicPath("~/x/out/a.md", { folder: "/f" })).toBeNull();
   });
   it("UC-render-2: the path click reveals the files tab and sends nier-open-file", () => {
     const seen: string[] = [];
@@ -155,5 +166,14 @@ describe("Md item references", () => {
   });
   it("does not link merge requests or GitLab issues", () => {
     expect(buttons("MR !18, issue #12 et #12 de GitLab")).toEqual([]);
+  });
+});
+
+describe("splitText file paths", () => {
+  const a = { folder: "/home/u/.local/share/nier/topics/12", scratch: "/home/u/.cache/nier/topics/12", home: "/home/u" };
+  it("links absolute, tilde and scratch forms and keeps trailing punctuation as text", () => {
+    const segs = splitText("see ~/.cache/nier/topics/12/work/x.md, and /home/u/.cache/nier/topics/12/out/y.pdf. Also out/a.md.", a);
+    expect(segs.filter((g) => g.kind === "file").map((g) => (g as { path: string }).path)).toEqual(["work/x.md", "scratch-out/y.pdf", "out/a.md"]);
+    expect(segs.map((g) => ("text" in g ? g.text : "")).join("")).toBe("see ~/.cache/nier/topics/12/work/x.md, and /home/u/.cache/nier/topics/12/out/y.pdf. Also out/a.md.");
   });
 });

@@ -6,7 +6,7 @@ type With<T, N> = Omit<T, keyof N> & N;
 export type HealthOut = G.HealthOut;
 export type UpdatePhase = G.Phase;
 export type UpdateState = G.UpdateState;
-export interface UpdateStatus { enabled: boolean; current: string; latest?: string | null; available: boolean; state?: UpdateState | null; }
+export interface UpdateStatus { enabled: boolean; current: string; latest?: string | null; available: boolean; state?: UpdateState | null; claude_version?: string | null; checked_with: string; claude_newer: boolean; }
 
 export type TopicKind = G.TopicKind;
 export type TopicState = "active" | "paused" | "done" | "archived";
@@ -44,6 +44,8 @@ export interface Topic {
   kind: TopicKind;
   state: TopicState;
   folder: string;
+  scratch?: string;
+  home?: string;
   perm_mode: PermMode;
   goal: string;
   doc_page: string;

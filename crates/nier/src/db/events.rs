@@ -139,7 +139,7 @@ pub async fn get(pool: &Pool, id: i64) -> Result<Option<EventRow>, DbError> {
 }
 
 pub async fn visible_page(pool: &Pool, thread_id: i64, before_seq: Option<i64>, limit: i64) -> Result<Vec<EventRow>, DbError> {
-    let mut rows: Vec<EventRow> = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND seq < ? ORDER BY seq DESC LIMIT ?"))
+    let mut rows: Vec<EventRow> = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND (internal = 0 OR (kind = 'marker' AND json_extract(body_json, '$.kind') = 'moved')) AND rewound_at IS NULL AND seq < ? ORDER BY seq DESC LIMIT ?"))
         .bind(thread_id)
         .bind(before_seq.unwrap_or(i64::MAX))
         .bind(limit)
@@ -149,8 +149,12 @@ pub async fn visible_page(pool: &Pool, thread_id: i64, before_seq: Option<i64>, 
     Ok(rows)
 }
 
-pub async fn visible_after(pool: &Pool, thread_id: i64, after_id: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
-    sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND id > ? ORDER BY id LIMIT ?")).bind(thread_id).bind(after_id).bind(limit).fetch_all(pool).await
+pub async fn visible_after_seq(pool: &Pool, thread_id: i64, after_seq: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
+    sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND seq > ? ORDER BY seq LIMIT ?")).bind(thread_id).bind(after_seq).bind(limit).fetch_all(pool).await
+}
+
+pub async fn seq_in_thread(pool: &Pool, thread_id: i64, event_id: i64) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT seq FROM events WHERE id = ? AND thread_id = ?").bind(event_id).bind(thread_id).fetch_optional(pool).await
 }
 
 pub async fn live_user_text(pool: &Pool, thread_id: i64, event_id: i64) -> Result<Option<EventRow>, DbError> {
@@ -168,6 +172,12 @@ pub async fn mark_rewound(pool: &Pool, thread_id: i64, from_seq: i64, now: i64) 
 
 pub async fn tool_events_since(pool: &Pool, thread_id: i64, since_ts: i64) -> Result<Vec<EventRow>, DbError> {
     sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND kind IN ('tool_call', 'tool_result') AND ts >= ? ORDER BY seq")).bind(thread_id).bind(since_ts).fetch_all(pool).await
+}
+
+pub async fn tool_pair(pool: &Pool, thread_id: i64, tool_use_id: &str) -> Result<(Option<EventRow>, Option<EventRow>), DbError> {
+    let call = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'tool_call' AND json_extract(body_json, '$.id') = ? ORDER BY seq LIMIT 1")).bind(thread_id).bind(tool_use_id).fetch_optional(pool).await?;
+    let result = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'tool_result' AND json_extract(body_json, '$.tool_use_id') = ? ORDER BY seq LIMIT 1")).bind(thread_id).bind(tool_use_id).fetch_optional(pool).await?;
+    Ok((call, result))
 }
 
 pub async fn last_visible(pool: &Pool, thread_id: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
@@ -198,6 +208,18 @@ pub async fn last_reset(pool: &Pool, thread_id: i64) -> Result<Option<(i64, i64,
 
 pub async fn last_rewind_cut(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
     sqlx::query_scalar("SELECT MIN(ts) FROM events WHERE thread_id = ?1 AND transcript_id IS NULL AND rewound_at = (SELECT MAX(rewound_at) FROM events WHERE thread_id = ?1 AND transcript_id IS NULL)").bind(thread_id).fetch_one(pool).await
+}
+
+pub async fn moves_since(pool: &Pool, thread_id: i64, since_ts: i64) -> Result<Vec<String>, DbError> {
+    sqlx::query_scalar("SELECT body_json FROM events WHERE thread_id = ? AND kind = 'marker' AND internal = 1 AND json_extract(body_json, '$.kind') = 'moved' AND ts >= ? ORDER BY seq").bind(thread_id).bind(since_ts).fetch_all(pool).await
+}
+
+pub async fn last_move_seq(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT MAX(seq) FROM events WHERE thread_id = ? AND kind = 'marker' AND internal = 1 AND json_extract(body_json, '$.kind') = 'moved'").bind(thread_id).fetch_one(pool).await
+}
+
+pub async fn last_move_ts(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT MAX(ts) FROM events WHERE thread_id = ? AND kind = 'marker' AND internal = 1 AND json_extract(body_json, '$.kind') = 'moved'").bind(thread_id).fetch_one(pool).await
 }
 
 pub async fn latest_swap(pool: &Pool, thread_id: i64) -> Result<Option<(i64, Option<String>)>, DbError> {

@@ -1,18 +1,18 @@
 import { previewKind } from "./files";
-import { topicPath } from "./markdown";
+import { type Areas, topicPath } from "./markdown";
 
 const CANDIDATE = /@?(?:\/[\w.@+-]+)*[\w.@+-]*\/[\w.@+-]+\.(?:png|jpe?g|gif|webp|svg|bmp|avif)\b/gi;
 
 export type TextPart = { kind: "text"; text: string } | { kind: "image"; index: number; path: string };
 
-export function splitImages(text: string, folder: string | null): TextPart[] {
-  const paths = imagePaths(text, folder);
+export function splitImages(text: string, areas: Areas | null): TextPart[] {
+  const paths = imagePaths(text, areas);
   if (!paths.length) return [{ kind: "text", text }];
   const out: TextPart[] = [];
   let last = 0;
   for (const m of text.matchAll(CANDIDATE)) {
     const raw = m[0].startsWith("@") ? m[0].slice(1) : m[0];
-    const p = topicPath(raw, folder);
+    const p = topicPath(raw, areas);
     const index = p ? paths.indexOf(p) : -1;
     if (index < 0) continue;
     if (m.index! > last) out.push({ kind: "text", text: text.slice(last, m.index) });
@@ -23,11 +23,11 @@ export function splitImages(text: string, folder: string | null): TextPart[] {
   return out;
 }
 
-export function imagePaths(text: string, folder: string | null): string[] {
+export function imagePaths(text: string, areas: Areas | null): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(CANDIDATE)) {
     const raw = m[0].startsWith("@") ? m[0].slice(1) : m[0];
-    const p = topicPath(raw, folder);
+    const p = topicPath(raw, areas);
     if (p && previewKind(p) === "image" && !out.includes(p)) out.push(p);
   }
   return out;

@@ -470,7 +470,38 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/EventView'
+        '400':
+          description: after is not an event of that thread
         '404': {}
+  /api/agent/threads/{id}/events/move:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_events_move
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveEventsIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400':
+          description: from_event and to_event are not a span of that thread, to_thread is that thread, the span holds a clear or rewind, or it would leave the Chat without a message
+        '404': {}
+        '409':
+          description: a thread of the move works, waits for an answer or receives a message, the target thread is done or its topic archived
   /api/agent/threads/{id}/move:
     post:
       tags:
@@ -4906,6 +4937,26 @@ components:
           type:
           - string
           - 'null'
+    MoveEventsIn:
+      type: object
+      required:
+      - from_event
+      - to_thread
+      properties:
+        dry_run:
+          type: boolean
+        from_event:
+          type: integer
+          format: int64
+        to_event:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        to_thread:
+          type: integer
+          format: int64
+      additionalProperties: false
     MoveIn:
       type: object
       required:
@@ -6641,10 +6692,14 @@ components:
         - blocking_items
         - needs_you
         - started
+        - scratch
+        - home
         properties:
           blocking_items:
             type: integer
             format: int64
+          home:
+            type: string
           last_activity:
             type:
             - integer
@@ -6663,6 +6718,8 @@ components:
           open_items:
             type: integer
             format: int64
+          scratch:
+            type: string
           started:
             type: boolean
           threads:

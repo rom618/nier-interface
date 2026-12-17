@@ -1,5 +1,5 @@
 {
-  "claude_version": "2.1.350 (Claude Code)",
+  "claude_version": "2.1.351 (Claude Code)",
   "context": "question.other_field",
   "mode": "default",
   "prompt": "Use the AskUserQuestion tool exactly once, with one question (header Color, text Which color?) with exactly the options Red and Blue. Do nothing else first.",
@@ -26,7 +26,7 @@
       "key": "Enter",
       "action": "submit",
       "before": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color?\n    1. Red\n       Choose red\n    2. Blue\n       Choose blue\n  ❯ 3. g\n\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in nano · esc to cancel",
-      "after": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts"
+      "after": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts · ← for agents"
     }
   ]
 }

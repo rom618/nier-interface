@@ -1,7 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { recordInterrupt } from "./interrupt";
 import { FIXTURES, claudeVersion, recordAll } from "./record";
 import { recordKeys } from "./record-keys";
 import { changedForms, itemText, keyTableDiff, shouldCheck, type FormFixture, type KeyTable } from "./shape";
@@ -37,7 +39,32 @@ async function openItem(text: string): Promise<void> {
   if (!res.ok) throw new Error(`the agent route refused the item: ${res.status} ${await res.text()}`);
 }
 
-export async function runCheck(flags: { ifChanged: boolean; openItem: boolean; skipKeys: boolean }): Promise<number> {
+function git(args: string[]): string {
+  return execFileSync("git", ["-C", FIXTURES, ...args], { encoding: "utf8" });
+}
+
+async function stamp(tmp: string, version: string): Promise<void> {
+  if (git(["status", "--porcelain", "--", "."]).trim()) {
+    console.log("forms-check: the fixtures have uncommitted changes, not stamping");
+    return;
+  }
+  await recordInterrupt(tmp);
+  for (const f of readdirSync(tmp).filter((f) => f.endsWith(".json"))) cpSync(join(tmp, f), join(FIXTURES, f));
+  cpSync(join(tmp, "keys", "keys.json"), join(FIXTURES, "keys.json"));
+  cpSync(join(tmp, "keys", "tui"), join(FIXTURES, "tui"), { recursive: true });
+  if (!git(["status", "--porcelain", "--", "."]).trim()) return;
+  git(["add", "--", "."]);
+  git(["commit", "-m", `Forms: re-recorded on ${version}, every shape unchanged`, "-m", "Recorded by the daily forms check so the release says which Claude Code version it was checked with.", "-m", "Docs: none (re-recorded fixtures)"]);
+  try {
+    git(["push"]);
+  } catch {
+    git(["pull", "--rebase"]);
+    git(["push"]);
+  }
+  console.log(`forms-check: fixtures stamped with ${version} and pushed`);
+}
+
+export async function runCheck(flags: { ifChanged: boolean; openItem: boolean; skipKeys: boolean; stamp: boolean }): Promise<number> {
   const version = claudeVersion();
   const committed = committedFixtures();
   const keysPath = join(FIXTURES, "keys.json");
@@ -62,6 +89,7 @@ export async function runCheck(flags: { ifChanged: boolean; openItem: boolean; s
     writeFileSync(stateFile(), `${version}\n`);
     if (!formChanges.length && !keyChanges.length) {
       console.log(`forms-check: every form and key keeps its shape on ${version}`);
+      if (flags.stamp && !flags.skipKeys) await stamp(tmp, version);
       return 0;
     }
     if (flags.openItem) await openItem(itemText(version, formChanges.map((c) => c.name), keyChanges));
@@ -73,7 +101,7 @@ export async function runCheck(flags: { ifChanged: boolean; openItem: boolean; s
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const has = (f: string) => process.argv.includes(`--${f}`);
-  runCheck({ ifChanged: has("if-changed"), openItem: has("open-item"), skipKeys: has("skip-keys") })
+  runCheck({ ifChanged: has("if-changed"), openItem: has("open-item"), skipKeys: has("skip-keys"), stamp: has("stamp") })
     .then((code) => process.exit(code))
     .catch((e) => {
       console.error(e);

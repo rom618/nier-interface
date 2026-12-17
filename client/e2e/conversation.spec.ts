@@ -214,6 +214,12 @@ test.describe("reply rendering", () => {
     await expect(page.locator("#filePreview")).toContainText("timer fires at 02:00");
   });
 
+  test("UC-render-2: scratch and home path forms in a reply open the file viewer", async ({ page }) => {
+    await start(page);
+    await say(page, "I wrote ~/.local/share/nier/topics/1/out/notes.md for you.");
+    await expect(page.locator(".msg.agent").last().locator(".mdfile").first()).toHaveAttribute("data-path", "out/notes.md");
+  });
+
   test("UC-render-3: owner/repo#12 links to the GitHub issue", async ({ page }) => {
     await start(page);
     await say(page, "tracked in rom618/nier#12 today");
