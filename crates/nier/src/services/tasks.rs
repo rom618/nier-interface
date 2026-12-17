@@ -280,7 +280,7 @@ async fn apply_step(state: &AppState, thread_id: i64, session_id: &str, step: &T
 }
 
 async fn apply_steps(state: &AppState, thread_id: i64, session_id: &str, entries: &[(String, TaskState)], tool_use_id: &str, now: i64) -> ServiceResult<()> {
-    let mut tx = state.pool.begin().await?;
+    let mut tx = crate::db::begin_write(&state.pool).await?;
     let prev = task_store::step_links_in(&mut tx, thread_id, session_id).await?;
     let mut rows: HashMap<i64, task_store::TaskRow> = HashMap::new();
     for (_, num) in &prev {
