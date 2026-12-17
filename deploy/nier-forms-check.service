@@ -5,6 +5,6 @@ Description=Re-record Claude Code's forms when its version changed and compare t
 Type=oneshot
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
 EnvironmentFile=-%h/.config/nier/forms-check.env
-ExecStart=/usr/bin/npm --prefix ${NIER_CHECKOUT}/client run forms:check -- --if-changed --open-item
+ExecStart=/usr/bin/npm --prefix ${NIER_CHECKOUT}/client run forms:check -- --if-changed --open-item --stamp
 SuccessExitStatus=1
 TimeoutStartSec=3h
