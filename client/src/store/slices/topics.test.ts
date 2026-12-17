@@ -36,6 +36,18 @@ describe("changing the engine of a thread", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(engineOf()).toBe("agy");
   });
+  it("applies the other topics of a refresh that was in flight during the change", async () => {
+    const other = { ...topic("claude-code"), id: 8, name: "other" } as Topic;
+    let release: (t: Topic[]) => void = () => undefined;
+    listTopics.mockReturnValueOnce(new Promise<Topic[]>((r) => (release = r)));
+    handleStream({ type: "topics" } as unknown as StreamMessage);
+    setEngine.mockResolvedValue({ engine: "agy", applies: "next_start", auto: true });
+    await changeEngine(7, 99, "agy");
+    release([topic("claude-code"), other]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.getState().topics.map((t) => t.name)).toEqual(["guidelines", "other"]);
+    expect(engineOf()).toBe("agy");
+  });
   it("reloads the topics when the request fails after the server wrote", async () => {
     setEngine.mockRejectedValue(new Error("network"));
     listTopics.mockResolvedValue([topic("agy")]);
