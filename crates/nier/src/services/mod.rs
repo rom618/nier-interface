@@ -22,7 +22,7 @@ pub mod form_view;
 pub mod held;
 pub mod topic_bundle;
 pub mod topic_change;
-pub use topic_change::{sort, sort_sessions, split, transcript_change};
+pub use topic_change::{move_events, sort, sort_sessions, split, transcript_change};
 pub mod topic_export;
 pub mod topic_import;
 pub mod topic_messages;

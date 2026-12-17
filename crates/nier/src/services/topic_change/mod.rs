@@ -1,4 +1,4 @@
-pub mod archive; pub mod sort; pub mod sort_sessions; pub mod split; pub mod thread_ops; pub mod transcript_change;
+pub mod archive; pub mod move_events; pub mod sort; pub mod sort_sessions; pub mod split; pub mod thread_ops; pub mod transcript_change;
 use crate::AppState;
 use crate::db::agent::{self as aq, AppliedRow};
 use crate::db::now_ms;
@@ -600,6 +600,16 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
     if row.action == "split" {
         let mut changes = Vec::new();
         crate::services::split::undo(state, &row, dry_run, &mut changes).await?;
+        if !dry_run {
+            aq::mark_undone(&state.pool, applied_id, now_ms()).await?;
+            state.bus.send(StreamMsg::Topics);
+        }
+        let hint = dry_run.then(|| "nothing changed yet; send dry_run false to undo".to_string());
+        return Ok(UndoOut { applied_id, dry_run, undone: !dry_run, changes, hint });
+    }
+    if row.action == crate::services::move_events::ACTION {
+        let mut changes = Vec::new();
+        crate::services::move_events::undo(state, &row, dry_run, &mut changes).await?;
         if !dry_run {
             aq::mark_undone(&state.pool, applied_id, now_ms()).await?;
             state.bus.send(StreamMsg::Topics);

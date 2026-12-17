@@ -1,0 +1,220 @@
+mod common;
+use serde_json::{Value, json};
+
+async fn topic(env: &common::Env, name: &str, kind: &str) -> (i64, i64) {
+    let (s, t) = env.call("POST", "/api/topics", Some(json!({"name": name, "kind": kind}))).await;
+    assert_eq!(s, 200, "{t}");
+    (t["id"].as_i64().unwrap(), t["threads"][0]["id"].as_i64().unwrap())
+}
+
+async fn say(env: &common::Env, thread: i64, text: &str) {
+    let n = env.events(thread).await.len();
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": text}))).await;
+    env.wait_events(thread, n + 2).await;
+    env.settle(thread).await;
+    for _ in 0..400 {
+        if env.state.workers.get(thread).is_none_or(|w| !w.status_for_tests().working) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the turn of thread {thread} did not end");
+}
+
+async fn talk(env: &common::Env, thread: i64) -> Vec<(i64, i64)> {
+    env.events(thread).await.iter().filter(|e| e["kind"] == "user_text" || e["kind"] == "assistant_text").map(|e| (e["id"].as_i64().unwrap(), e["seq"].as_i64().unwrap())).collect()
+}
+
+async fn area_with_two_threads(env: &common::Env) -> (i64, i64, i64) {
+    let (area, first) = topic(env, "area", "area").await;
+    let (s, t) = env.call("POST", "/api/topics", Some(json!({"name": "second", "kind": "area", "parent_topic": area}))).await;
+    assert_eq!(s, 200, "{t}");
+    (area, first, t["threads"][1]["id"].as_i64().unwrap())
+}
+
+async fn mv(env: &common::Env, thread: i64, from: i64, to: Option<i64>, to_thread: i64, dry_run: bool) -> Result<Value, nier::error::ServiceError> {
+    nier::services::move_events::apply(&env.state, thread, from, to, to_thread, "test", dry_run).await.map(|o| serde_json::to_value(o).unwrap())
+}
+
+async fn undo(env: &common::Env, id: i64, dry_run: bool) -> (u16, Value) {
+    let (s, v) = env.call("POST", &format!("/api/sort/applied/{id}/undo"), Some(json!({"dry_run": dry_run}))).await;
+    (s.as_u16(), v)
+}
+
+async fn span(env: &common::Env, thread: i64, from: i64, to: Option<i64>) -> usize {
+    nier::db::sort::range_events(&env.state.pool, thread, from, to).await.unwrap().len()
+}
+
+fn by_text(events: &[Value], text: &str) -> Value {
+    events.iter().find(|e| e["kind"] == "user_text" && e["body"]["text"] == text).unwrap().clone()
+}
+
+fn code(r: Result<Value, nier::error::ServiceError>) -> u16 {
+    r.unwrap_err().status().as_u16()
+}
+
+async fn applied_count(env: &common::Env) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM sort_applied").fetch_one(&env.state.pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn uc_move_events_1_a_span_moves_after_the_last_message_of_another_thread_and_undo_puts_it_back() {
+    let env = common::env().await;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    for t in ["one", "two", "three"] {
+        say(&env, first, t).await;
+    }
+    say(&env, second, "before").await;
+    let bf = talk(&env, first).await;
+    let bs = talk(&env, second).await;
+    let events = env.events(first).await;
+    let two = by_text(&events, "two");
+    let three = by_text(&events, "three");
+    let from = two["id"].as_i64().unwrap();
+    let to: i64 = sqlx::query_scalar("SELECT id FROM events WHERE thread_id = ? AND seq < ? ORDER BY seq DESC LIMIT 1").bind(first).bind(three["seq"].as_i64().unwrap()).fetch_one(&env.state.pool).await.unwrap();
+    let n = span(&env, first, from, Some(to)).await;
+
+    let v = mv(&env, first, from, Some(to), second, true).await.unwrap();
+    assert_eq!(v["summary"], format!("moves {n} events from area to second"));
+    assert!(v["id"].is_null());
+    assert_eq!(v["plan"][0], format!("move {n} events of area (area) after the last message of second (area)"));
+    assert_eq!(talk(&env, first).await, bf);
+
+    let v = mv(&env, first, from, Some(to), second, false).await.unwrap();
+    let id = v["id"].as_i64().unwrap();
+    let on_second = talk(&env, second).await;
+    assert_eq!(on_second[..bs.len()], bs[..]);
+    let last_old = bs.last().unwrap().1;
+    let added = &on_second[bs.len()..];
+    assert!(!added.is_empty() && added.iter().all(|(_, s)| *s > last_old));
+    let added_ids: Vec<i64> = added.iter().map(|(i, _)| *i).collect();
+    let expected: Vec<i64> = bf.iter().filter(|(i, _)| added_ids.contains(i)).map(|(i, _)| *i).collect();
+    assert_eq!(added_ids, expected);
+    assert!(added_ids.contains(&from));
+    let left: Vec<(i64, i64)> = bf.iter().filter(|(i, _)| !added_ids.contains(i)).copied().collect();
+    assert_eq!(talk(&env, first).await, left);
+
+    let (_, list) = env.call("GET", "/api/sort/applied", None).await;
+    assert_eq!(list[0]["action"], "move_events");
+
+    let (s, u) = undo(&env, id, true).await;
+    assert_eq!(s, 200, "{u}");
+    assert_eq!(u["changes"][0], format!("put {n} events back in area"));
+    let (s, u) = undo(&env, id, false).await;
+    assert_eq!(s, 200, "{u}");
+    assert_eq!(talk(&env, first).await, bf);
+    assert_eq!(talk(&env, second).await, bs);
+    assert_eq!(undo(&env, id, false).await.0, 409);
+}
+
+#[tokio::test]
+async fn uc_move_events_2_into_an_archived_thread_of_another_topic_with_its_items() {
+    let env = common::env().await;
+    let pool = &env.state.pool;
+    let (src, st) = topic(&env, "src", "task").await;
+    let (dst, dt) = topic(&env, "dst", "task").await;
+    say(&env, st, "one").await;
+    say(&env, st, "two").await;
+    say(&env, dt, "old").await;
+    nier::db::topics::set_thread_archived(pool, dt, true).await.unwrap();
+    let events = env.events(st).await;
+    let two = by_text(&events, "two");
+    let from = two["id"].as_i64().unwrap();
+    let ev = events.iter().find(|e| e["kind"] == "assistant_text" && e["seq"].as_i64() > two["seq"].as_i64()).unwrap()["id"].as_i64().unwrap();
+    let item = nier::db::items::insert(pool, &nier::db::items::NewItem { kind: "later".into(), short: "x".into(), text: "x".into(), topic_id: Some(src), thread_id: Some(st), event_id: Some(ev), allow_other: true, ..Default::default() }, 1).await.unwrap().id;
+    let (bst, bdt) = (talk(&env, st).await, talk(&env, dt).await);
+
+    let v = mv(&env, st, from, None, dt, true).await.unwrap();
+    let plan: Vec<&str> = v["plan"].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect();
+    assert!(plan.contains(&"unarchive the thread dst of dst"), "{plan:?}");
+    assert!(plan.contains(&"move 1 item made from those messages to dst"), "{plan:?}");
+
+    let v = mv(&env, st, from, None, dt, false).await.unwrap();
+    let id = v["id"].as_i64().unwrap();
+    assert!(!nier::db::topics::get_thread(pool, dt).await.unwrap().unwrap().archived);
+    let at: (Option<i64>, Option<i64>) = sqlx::query_as("SELECT thread_id, topic_id FROM items WHERE id = ?").bind(item).fetch_one(pool).await.unwrap();
+    assert_eq!(at, (Some(dt), Some(dst)));
+    let fts: Option<i64> = sqlx::query_scalar("SELECT topic_id FROM events_fts WHERE rowid = ?").bind(ev).fetch_optional(pool).await.unwrap();
+    match fts {
+        Some(t) => assert_eq!(t, dst),
+        None => assert_eq!(sqlx::query_scalar::<_, i64>("SELECT thread_id FROM events WHERE id = ?").bind(ev).fetch_one(pool).await.unwrap(), dt),
+    }
+    assert_eq!(talk(&env, st).await.len(), 2, "only the first exchange stays");
+    let (_, list) = env.call("GET", "/api/sort/applied", None).await;
+    assert!(list[0]["summary"].as_str().unwrap().ends_with("from src to dst"), "{list}");
+
+    let (s, u) = undo(&env, id, false).await;
+    assert_eq!(s, 200, "{u}");
+    assert!(u["changes"].as_array().unwrap().iter().any(|c| c == "archive the thread dst again"), "{u}");
+    assert!(nier::db::topics::get_thread(pool, dt).await.unwrap().unwrap().archived);
+    let at: (Option<i64>, Option<i64>) = sqlx::query_as("SELECT thread_id, topic_id FROM items WHERE id = ?").bind(item).fetch_one(pool).await.unwrap();
+    assert_eq!(at, (Some(st), Some(src)));
+    assert_eq!(talk(&env, st).await, bst);
+    assert_eq!(talk(&env, dt).await, bdt);
+}
+
+#[tokio::test]
+async fn uc_move_events_3_bad_moves_are_refused_and_change_nothing() {
+    let env = common::env().await;
+    let pool = &env.state.pool;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    let (other, ot) = topic(&env, "other", "task").await;
+    let before = talk(&env, first).await;
+    let events = env.events(first).await;
+    let one = by_text(&events, "one")["id"].as_i64().unwrap();
+    let two = by_text(&events, "two")["id"].as_i64().unwrap();
+
+    assert_eq!(code(mv(&env, first, two, None, first, true).await), 400);
+    assert_eq!(code(mv(&env, first, 999999, None, second, true).await), 400);
+    assert_eq!(code(mv(&env, first, two, Some(one), second, true).await), 400);
+    assert_eq!(code(mv(&env, 9999, two, None, second, true).await), 404);
+    assert_eq!(code(mv(&env, first, two, None, 9999, true).await), 404);
+
+    sqlx::query("UPDATE topics SET state='archived' WHERE id = ?").bind(other).execute(pool).await.unwrap();
+    assert_eq!(code(mv(&env, first, two, None, ot, true).await), 409);
+    sqlx::query("UPDATE topics SET state='active' WHERE id = ?").bind(other).execute(pool).await.unwrap();
+    sqlx::query("UPDATE threads SET state='done' WHERE id = ?").bind(ot).execute(pool).await.unwrap();
+    assert_eq!(code(mv(&env, first, two, None, ot, true).await), 409);
+    sqlx::query("UPDATE threads SET state='active' WHERE id = ?").bind(ot).execute(pool).await.unwrap();
+
+    for t in [second, first] {
+        sqlx::query("INSERT INTO pending (thread_id, kind, payload_json, created) VALUES (?, 'permission', '{}', 1)").bind(t).execute(pool).await.unwrap();
+        assert_eq!(code(mv(&env, first, two, None, second, true).await), 409);
+        sqlx::query("DELETE FROM pending WHERE thread_id = ?").bind(t).execute(pool).await.unwrap();
+    }
+
+    assert_eq!(talk(&env, first).await, before);
+    assert_eq!(applied_count(&env).await, 0);
+}
+
+#[tokio::test]
+async fn uc_move_events_4_undo_is_refused_once_either_side_has_new_messages() {
+    let env = common::env().await;
+    let pool = &env.state.pool;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    let two = by_text(&env.events(first).await, "two")["id"].as_i64().unwrap();
+    let id = mv(&env, first, two, None, second, false).await.unwrap()["id"].as_i64().unwrap();
+    say(&env, second, "more").await;
+    assert_eq!(undo(&env, id, false).await.0, 409);
+
+    let (_area, a, b) = {
+        let (t, a) = topic(&env, "area2", "area").await;
+        let (s, v) = env.call("POST", "/api/topics", Some(json!({"name": "second2", "kind": "area", "parent_topic": t}))).await;
+        assert_eq!(s, 200, "{v}");
+        (t, a, v["threads"][1]["id"].as_i64().unwrap())
+    };
+    for t in ["one", "two", "three", "four"] {
+        say(&env, a, t).await;
+    }
+    let events = env.events(a).await;
+    let from = by_text(&events, "two");
+    let three = by_text(&events, "three");
+    let to: i64 = sqlx::query_scalar("SELECT id FROM events WHERE thread_id = ? AND seq > ? AND seq < ? ORDER BY seq DESC LIMIT 1").bind(a).bind(three["seq"].as_i64().unwrap()).bind(by_text(&events, "four")["seq"].as_i64().unwrap()).fetch_one(pool).await.unwrap();
+    let id = mv(&env, a, from["id"].as_i64().unwrap(), Some(to), b, false).await.unwrap()["id"].as_i64().unwrap();
+    sqlx::query("INSERT INTO events (thread_id, seq, ts, kind, role, body_json) VALUES (?, ?, 1, 'notice', 'system', '{}')").bind(a).bind(from["seq"].as_i64().unwrap()).execute(pool).await.unwrap();
+    assert_eq!(undo(&env, id, false).await.0, 409);
+}

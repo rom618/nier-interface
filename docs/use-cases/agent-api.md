@@ -77,6 +77,17 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   `unarchive_thread` with Undo; archiving stops the thread's idle worker and answers 409 while the
   thread has a running session. Topic views give each thread `archived` and `last_activity` (its
   last visible message), the topic's `last_activity` is the latest of them.
+- UC-move-events-1 (cargo) `POST /api/agent/threads/{id}/events/move {from_event, to_event?,
+  to_thread, dry_run=true}` moves a span of a thread's messages (to its end without `to_event`)
+  after the last message of another existing thread, in the same topic or another; the dry run
+  changes nothing; recorded as `move_events` with Undo, which puts them back in place.
+- UC-move-events-2 (cargo) An archived target thread is unarchived in the same change, and items
+  made from the moved messages follow them; Undo archives the thread again and moves the items back.
+- UC-move-events-3 (cargo) The same thread, a span that is not in the thread (400), an archived
+  target topic, a done target thread, a thread of the move that works or waits for an answer (409)
+  are refused and change nothing.
+- UC-move-events-4 (cargo) Undo is refused once the target thread has new messages or a new
+  message of the source took the place of a moved one.
 
 Alternative and failure scenarios: a busy worker of either topic answers 409 (also on a dry run);
 a target that is not an area for a move answers 400; an item reopen that would duplicate an open
