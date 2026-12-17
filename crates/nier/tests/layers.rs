@@ -73,6 +73,7 @@ const RANKS: &[(&str, u8)] = &[
     ("topic_ops", 4),
     ("topics", 4),
     ("transcripts", 4),
+    ("claude_version", 7),
     ("update", 7),
     ("upkeep", 7),
     ("usage", 6),
