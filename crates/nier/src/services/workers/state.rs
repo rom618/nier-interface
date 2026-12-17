@@ -150,6 +150,7 @@ pub enum WorkerEvent<'a> {
     SendFailed { was_working: bool },
     AwaitBootstrap(bool),
     BootstrapInterrupted(i64),
+    InterruptSettled,
     CompactRequested,
     CompactFailed,
     SwapBegin,
@@ -211,6 +212,13 @@ pub fn transition(s: &mut Status, ev: WorkerEvent, now: i64) -> Effects {
         }
         WorkerEvent::AwaitBootstrap(on) => s.awaiting_bootstrap = on,
         WorkerEvent::BootstrapInterrupted(id) => s.hold_through = Some(id),
+        WorkerEvent::InterruptSettled => {
+            s.awaiting_bootstrap = false;
+            s.working = false;
+            s.open_tools.clear();
+            s.fg_bash.clear();
+            s.lines_at_turn_end = s.lines_seen;
+        }
         WorkerEvent::CompactRequested => {
             if s.compacting_since.is_some() {
                 fx.refused = Some("the conversation is already being compacted");
@@ -490,6 +498,20 @@ mod tests {
         step(&mut s, WorkerEvent::BootstrapInterrupted(42), 200);
         assert_eq!(s.hold_through, Some(42));
         assert!(!s.working && s.awaiting_bootstrap);
+    }
+
+    #[test]
+    fn a_settled_interrupt_ends_the_turn_like_an_interrupt_line() {
+        let mut s = status();
+        step(&mut s, WorkerEvent::MessageSent, 150);
+        s.open_tools.insert("t1".into());
+        s.fg_bash.insert("t1".into(), 150);
+        s.awaiting_bootstrap = true;
+        s.lines_seen = 3;
+        step(&mut s, WorkerEvent::InterruptSettled, 200);
+        assert!(!s.working && !s.awaiting_bootstrap && s.open_tools.is_empty() && s.fg_bash.is_empty());
+        assert!(!s.turn_open_in_transcript());
+        assert_eq!(label(&s), "warm");
     }
 
     #[test]

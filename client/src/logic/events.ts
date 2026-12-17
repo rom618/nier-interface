@@ -1,6 +1,9 @@
 import type { ConversationEvent, Delivery, ShellOutputBody, ToolCallBody, ToolResultBody } from "../api/types";
 
 export const INTERRUPTED_START = "not sent: you interrupted while the agent was starting";
+export const INTERRUPTED_BEFORE_READ = "not sent: interrupted before the agent read it";
+
+export const givesTextBack = (error: string | null | undefined): boolean => error === INTERRUPTED_START || error === INTERRUPTED_BEFORE_READ;
 
 export function failedStamp(error: string | null | undefined): string {
   return error?.startsWith("not delivered") || error?.startsWith("not sent") ? error : `not sent: ${error || "unknown error"}`;

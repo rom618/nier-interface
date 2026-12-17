@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationEvent } from "../api/types";
-import { INTERRUPTED_START, failedStamp, groupEvents, matchLocalSend, mergeEvent, replaceLocal, rewindTargets, setDelivery, userMessages, visibleTools, waitingKeys } from "./events";
+import { INTERRUPTED_BEFORE_READ, INTERRUPTED_START, failedStamp, givesTextBack, groupEvents, matchLocalSend, mergeEvent, replaceLocal, rewindTargets, setDelivery, userMessages, visibleTools, waitingKeys } from "./events";
 
 const T = 1_700_000_000_000;
 const ev = <K extends ConversationEvent["kind"]>(id: number, kind: K, body: Extract<ConversationEvent, { kind: K }>["body"]) =>
@@ -150,7 +150,17 @@ describe("failedStamp", () => {
   it("never says not sent twice", () => {
     expect(failedStamp(INTERRUPTED_START)).toBe("not sent: you interrupted while the agent was starting");
     expect(failedStamp("not delivered: the agent never read it")).toBe("not delivered: the agent never read it");
+    expect(failedStamp(INTERRUPTED_BEFORE_READ)).toBe("not sent: interrupted before the agent read it");
     expect(failedStamp("disk full")).toBe("not sent: disk full");
     expect(failedStamp(null)).toBe("not sent: unknown error");
+  });
+});
+
+describe("givesTextBack", () => {
+  it("is true for both interrupted reasons and nothing else", () => {
+    expect(givesTextBack(INTERRUPTED_START)).toBe(true);
+    expect(givesTextBack(INTERRUPTED_BEFORE_READ)).toBe(true);
+    expect(givesTextBack("disk full")).toBe(false);
+    expect(givesTextBack(null)).toBe(false);
   });
 });

@@ -15,7 +15,7 @@ pub struct Repairs {
 }
 
 #[derive(Debug, PartialEq)]
-enum Plan {
+pub(super) enum Plan {
     Enter,
     Resend,
     Foreign,
@@ -26,7 +26,7 @@ fn squash(text: &str) -> String {
     text.replace('\t', crate::engine::TAB).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn plan_for(input: &InputBox, message: &str) -> Plan {
+pub(super) fn plan_for(input: &InputBox, message: &str) -> Plan {
     match input {
         InputBox::Hidden => Plan::Skip,
         InputBox::Unreadable => Plan::Resend,

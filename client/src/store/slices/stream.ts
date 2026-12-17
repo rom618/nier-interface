@@ -37,7 +37,7 @@ import {
 } from "./nav";
 import { applySlots, loadSlots } from "./slots";
 import { applyItem } from "./items";
-import { INTERRUPTED_START } from "../../logic/events";
+import { givesTextBack } from "../../logic/events";
 import { drafts, returnedDraft } from "../../logic/drafts";
 import { currentThread } from "../selectors";
 
@@ -278,7 +278,7 @@ export function handleStream(m: StreamMessage) {
       break;
     case "delivery":
       patchDelivery(m.data.thread_id, m.data.event_id, m.data.state, m.data.error);
-      if (m.data.state === "failed" && m.data.error === INTERRUPTED_START) editFailed(m.data.thread_id, m.data.event_id, { auto: true });
+      if (m.data.state === "failed" && givesTextBack(m.data.error)) editFailed(m.data.thread_id, m.data.event_id, { auto: true });
       break;
     case "item":
       applyItem(m.data);

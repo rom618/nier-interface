@@ -922,6 +922,106 @@ async fn interrupt_during_bootstrap_without_engine_line_does_not_wait() {
     assert_eq!(env.engine.sent("nier-1").len(), 1);
 }
 
+async fn settle_env() -> (common::Env, i64, i64) {
+    let env = common::env_with(|c| c.interrupt_settle_ms = 200).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "warm up").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_silent(true);
+    let id = post_message(&env, t, "hello there").await;
+    env.wait_sent("nier-1", 3).await;
+    env.wait_delivery(t, id, "delivered").await;
+    (env, t, id)
+}
+
+async fn worker_is_working(env: &common::Env, t: i64) -> bool {
+    let (_, v) = env.call("GET", &format!("/api/threads/{t}/activity"), None).await;
+    !v.is_null()
+}
+
+#[tokio::test]
+async fn a_second_escape_before_the_first_token_settles_the_turn() {
+    let (env, t, id) = settle_env().await;
+    assert!(worker_is_working(&env, t).await);
+    env.engine.set_input_box("nier-1", nier::engine::InputBox::Text("hello there".into()));
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    let e = env.wait_delivery(t, id, "failed").await;
+    assert_eq!(e["body"]["error"], "not sent: interrupted before the agent read it");
+    assert_eq!(e["body"]["error"], nier::services::conversation::WHY_INTERRUPTED_BEFORE_READ);
+    assert!(!worker_is_working(&env, t).await);
+    assert_eq!(worker_state(&env, t).await, "warm");
+    assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::Escape, nier::engine::Key::ClearInput(2)]);
+}
+
+#[tokio::test]
+async fn a_multi_line_message_given_back_clears_every_line() {
+    let env = common::env_with(|c| c.interrupt_settle_ms = 200).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "warm up").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_silent(true);
+    let id = post_message(&env, t, "alpha\nbeta\ngamma").await;
+    env.wait_delivery(t, id, "delivered").await;
+    env.engine.set_input_box("nier-1", nier::engine::InputBox::Text("alpha\nbeta\ngamma".into()));
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    env.wait_delivery(t, id, "failed").await;
+    assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::Escape, nier::engine::Key::ClearInput(6)]);
+}
+
+#[tokio::test]
+async fn a_normal_interrupt_is_unchanged() {
+    let (env, t, id) = settle_env().await;
+    env.engine.set_input_box("nier-1", nier::engine::InputBox::Text("hello there".into()));
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    env.engine.push("nier-1", EngineEventKind::UserText { text: "[Request interrupted by user]".into() });
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    assert_eq!(env.wait_delivery(t, id, "delivered").await["body"]["delivery"], "delivered");
+    assert!(!worker_is_working(&env, t).await);
+    assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::Escape]);
+}
+
+#[tokio::test]
+async fn settle_does_nothing_when_the_box_holds_other_text() {
+    let (env, t, id) = settle_env().await;
+    env.engine.set_input_box("nier-1", nier::engine::InputBox::Text("something typed in the terminal".into()));
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    assert_eq!(env.wait_delivery(t, id, "delivered").await["body"]["delivery"], "delivered");
+    assert!(worker_is_working(&env, t).await);
+    assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::Escape]);
+}
+
+#[tokio::test]
+async fn settle_does_nothing_when_the_box_cannot_be_read() {
+    let (env, t, id) = settle_env().await;
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    assert_eq!(env.wait_delivery(t, id, "delivered").await["body"]["delivery"], "delivered");
+    assert!(worker_is_working(&env, t).await);
+}
+
+#[tokio::test]
+async fn an_interrupt_before_the_bootstrap_began_settles_when_the_box_is_empty() {
+    let env = common::env_with(|c| {
+        c.bootstrap_wait_ms = 60_000;
+        c.interrupt_settle_ms = 200;
+    })
+    .await;
+    let t = env.new_thread("job").await;
+    env.engine.set_hold_turn_end(true);
+    env.engine.set_silent(true);
+    let id = post_message(&env, t, "first words").await;
+    env.wait_sent("nier-1", 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(worker_is_working(&env, t).await);
+    env.engine.set_input_box("nier-1", nier::engine::InputBox::Text(String::new()));
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    assert_held(&env, t, id).await;
+    common::wait_for("the worker to settle", async || !worker_is_working(&env, t).await).await;
+    assert_eq!(worker_state(&env, t).await, "warm");
+    assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::Escape]);
+}
+
 #[tokio::test]
 async fn results_sent_to_a_fresh_worker_wait_for_the_bootstrap_turn() {
     let env = common::env_with(|c| c.bootstrap_wait_ms = 5000).await;

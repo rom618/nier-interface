@@ -95,6 +95,7 @@ pub enum Key {
     CtrlB,
     Enter,
     PlanChoice(u8),
+    ClearInput(u16),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

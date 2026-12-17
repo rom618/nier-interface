@@ -278,6 +278,7 @@ impl Engine for PiEngine {
             Key::CtrlB => Err(EngineError::Failed("pi has no background commands".into())),
             Key::Enter => Err(EngineError::Failed("pi takes no bare Enter".into())),
             Key::PlanChoice(_) => Err(EngineError::Failed("pi has no plan dialog".into())),
+            Key::ClearInput(_) => Err(EngineError::Failed("pi input is not cleared by key".into())),
         }
     }
 

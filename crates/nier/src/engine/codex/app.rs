@@ -364,6 +364,7 @@ impl Engine for CodexEngine {
             Key::CtrlB => Err(EngineError::Failed("codex has no background commands".into())),
             Key::Enter => Err(EngineError::Failed("codex takes no bare Enter".into())),
             Key::PlanChoice(_) => Err(EngineError::Failed("codex has no plan dialog".into())),
+            Key::ClearInput(_) => Err(EngineError::Failed("codex input is not cleared by key".into())),
         }
     }
 
