@@ -613,7 +613,7 @@ pub async fn run(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> Se
 
 fn trust_lines(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> ServiceResult<(Vec<String>, bool)> {
     let path = &state.config.claude_json_path;
-    let folders = trust::folders(&state.config);
+    let folders = crate::services::folder_trust::folders(&state.config);
     let mut out = Vec::new();
     if !opts.dry_run {
         let running = preflight::claude_processes(&procs.processes(), std::process::id());

@@ -25,6 +25,7 @@ const RANKS: &[(&str, u8)] = &[
     ("disk", 4),
     ("engine", 1),
     ("error", 0),
+    ("folder_trust", 4),
     ("form_view", 4),
     ("health", 3),
     ("held", 4),
@@ -84,7 +85,6 @@ const RANKS: &[(&str, u8)] = &[
 
 const ALLOWED_BACK_EDGES: &[(&str, usize)] = &[
     ("error->db", 1),
-    ("workers->migrate", 1),
 ];
 
 const DB_IMPORTS_SERVICES: &[(&str, usize)] = &[];

@@ -183,7 +183,7 @@ pub(super) async fn release_unechoed(state: &AppState, thread_id: i64, resumed: 
 
 pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resume: Option<String>) -> ServiceResult<Arc<Running>> {
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    crate::services::migrate::trust::check_worker_start(state, &thread.engine).await?;
+    crate::services::folder_trust::check_worker_start(state, &thread.engine).await?;
     let folder = std::path::PathBuf::from(&topic.folder);
     crate::services::slots::ensure_slot(state, topic.id).await?;
     release_unechoed(state, thread.id, resume.is_some()).await?;
