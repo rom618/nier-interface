@@ -1007,7 +1007,7 @@ mod agy {
         let engine = AgyEngine::new(tmux.clone(), cfg);
         let handle = engine.start(spec(dir.path(), None)).await.unwrap();
         assert_eq!(engine.session_id(&handle).await.as_deref(), Some(SESSION));
-        let l = wait_lines(&lines, 3).await;
+        let l = wait_lines(&lines, 4).await;
         assert_eq!((l[0]["id"].clone(), l[0]["method"].as_str()), (json!(1), Some("initialize")));
         assert_eq!(l[0]["params"], json!({"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}));
         assert_eq!(l[1]["method"], "session/new");
@@ -1017,7 +1017,9 @@ mod agy {
             {"name": "NIER_WORKER_TOKEN", "value": "tok"}, {"name": "NIER_AGENT_KEY", "value": "agent"}, {"name": "NIER_SOCKET", "value": dir.path().join("sock").to_string_lossy()}]}]));
         assert_eq!(l[1]["params"]["_meta"]["antigravity"]["systemPrompt"]["append"], "context-line\n\nworker rule");
         assert_eq!(l[2]["method"], "session/set_config_option");
-        assert_eq!(l[2]["params"], json!({"sessionId": SESSION, "configId": "thought_level", "value": "high"}));
+        assert_eq!(l[2]["params"], json!({"sessionId": SESSION, "configId": "model", "value": "gemini-4-hydrogen"}));
+        assert_eq!(l[3]["method"], "session/set_config_option");
+        assert_eq!(l[3]["params"], json!({"sessionId": SESSION, "configId": "thought_level", "value": "high"}));
         let call = tmux.calls().into_iter().find(|c| c.args[0] == "new-session").unwrap();
         assert_eq!(call.args[3], "nier-agy-7");
         assert!(call.args.windows(2).any(|w| w == ["-e", "NIER_WORKER_TOKEN=tok"]));
@@ -1039,10 +1041,10 @@ mod agy {
         sp.effort = None;
         sp.bootstrap = Some("[nier-internal] boot".into());
         engine.start(sp).await.unwrap();
-        let l = wait_lines(&lines, 3).await;
+        let l = wait_lines(&lines, 4).await;
         assert!(l[1]["params"].get("_meta").is_none());
-        assert_eq!(l[2]["method"], "session/prompt");
-        assert_eq!(l[2]["params"], json!({"sessionId": SESSION, "prompt": [{"type": "text", "text": "[nier-internal] boot"}]}));
+        assert_eq!(l[3]["method"], "session/prompt");
+        assert_eq!(l[3]["params"], json!({"sessionId": SESSION, "prompt": [{"type": "text", "text": "[nier-internal] boot"}]}));
         let call = tmux.calls().into_iter().find(|c| c.args[0] == "new-session").unwrap();
         assert!(!call.args.iter().any(|a| a.starts_with("CLOUD_CODE_URL")));
     }
@@ -1077,31 +1079,31 @@ mod agy {
         let out = dir.path().join("7/out.jsonl");
 
         engine.send(&handle, "hello").await.unwrap();
-        let l = wait_lines(&lines, 3).await;
-        assert_eq!(l[2]["method"], "session/prompt");
-        assert_eq!(l[2]["id"], 3);
-        assert_eq!(l[2]["params"], json!({"sessionId": SESSION, "prompt": [{"type": "text", "text": "hello"}]}));
+        let l = wait_lines(&lines, 4).await;
+        assert_eq!(l[3]["method"], "session/prompt");
+        assert_eq!(l[3]["id"], 4);
+        assert_eq!(l[3]["params"], json!({"sessionId": SESSION, "prompt": [{"type": "text", "text": "hello"}]}));
 
         engine.send(&handle, "and this").await.unwrap();
         engine.send(&handle, "and that").await.unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(lines.lock().unwrap().len(), 3, "nothing is sent while the turn runs");
+        assert_eq!(lines.lock().unwrap().len(), 4, "nothing is sent while the turn runs");
 
         append(&out, &chunk("step-1", "hi"));
-        append(&out, &end_turn(3));
+        append(&out, &end_turn(4));
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::UserText { ref text } if text == "hello"), "the sent prompt comes back first");
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::AssistantText { ref text, .. } if text == "hi"));
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::Usage { input: 10, cache_read: 5, .. }));
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::TurnEnd));
-        let l = wait_lines(&lines, 4).await;
-        assert_eq!(l[3]["method"], "session/prompt");
-        assert_eq!(l[3]["id"], 4);
-        assert_eq!(l[3]["params"]["prompt"][0]["text"], "and this\n\nand that");
+        let l = wait_lines(&lines, 5).await;
+        assert_eq!(l[4]["method"], "session/prompt");
+        assert_eq!(l[4]["id"], 5);
+        assert_eq!(l[4]["params"]["prompt"][0]["text"], "and this\n\nand that");
 
         engine.press(&handle, Key::Escape).await.unwrap();
-        let l = wait_lines(&lines, 5).await;
-        assert_eq!(l[4], json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": SESSION}}));
-        append(&out, &json!({"jsonrpc": "2.0", "id": 4, "result": {"stopReason": "cancelled", "usage": {}}}));
+        let l = wait_lines(&lines, 6).await;
+        assert_eq!(l[5], json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": SESSION}}));
+        append(&out, &json!({"jsonrpc": "2.0", "id": 5, "result": {"stopReason": "cancelled", "usage": {}}}));
         loop {
             if matches!(next(&mut rx).await.kind, EngineEventKind::UserText { ref text } if text == "[Request interrupted by user]") {
                 break;
@@ -1110,10 +1112,10 @@ mod agy {
         engine.press(&handle, Key::Escape).await.unwrap();
         engine.send(&handle, "/quit").await.unwrap();
         engine.send(&handle, "/compact").await.unwrap();
-        let l = wait_lines(&lines, 6).await;
-        assert_eq!(l.len(), 6);
-        assert_eq!((l[5]["method"].as_str(), l[5]["params"]["prompt"][0]["text"].as_str()), (Some("session/prompt"), Some("/compact")));
-        append(&out, &end_turn(5));
+        let l = wait_lines(&lines, 7).await;
+        assert_eq!(l.len(), 7);
+        assert_eq!((l[6]["method"].as_str(), l[6]["params"]["prompt"][0]["text"].as_str()), (Some("session/prompt"), Some("/compact")));
+        append(&out, &end_turn(6));
         loop {
             if matches!(next(&mut rx).await.kind, EngineEventKind::Compacted) {
                 break;
@@ -1135,8 +1137,8 @@ mod agy {
         append(&dir.path().join("7/out.jsonl"), &json!({"jsonrpc": "2.0", "id": "1", "method": "session/request_permission", "params": {"sessionId": SESSION, "toolCall": {"toolCallId": "c1", "name": "run_command"}, "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}}));
         let e = next(&mut rx).await;
         assert!(matches!(e.kind, EngineEventKind::Notice { ref text } if text.contains("run_command") && text.contains("approved")));
-        let l = wait_lines(&lines, 3).await;
-        assert_eq!(l[2], json!({"jsonrpc": "2.0", "id": "1", "result": {"outcome": {"outcome": "selected", "optionId": "allow"}}}));
+        let l = wait_lines(&lines, 4).await;
+        assert_eq!(l[3], json!({"jsonrpc": "2.0", "id": "1", "result": {"outcome": {"outcome": "selected", "optionId": "allow"}}}));
     }
 
     #[tokio::test]
@@ -1318,8 +1320,8 @@ mod agy {
         let handle = engine.start(sp).await.unwrap();
         let path = dir.path().join("handoff/h.md");
         assert!(matches!(engine.request_handoff(&handle, &path).await, Err(EngineError::HandoffMissing)));
-        let l = wait_lines(&lines, 3).await;
-        assert!(l[2]["params"]["prompt"][0]["text"].as_str().unwrap().contains(&*path.to_string_lossy()));
+        let l = wait_lines(&lines, 4).await;
+        assert!(l[3]["params"]["prompt"][0]["text"].as_str().unwrap().contains(&*path.to_string_lossy()));
         let p2 = path.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(60)).await;

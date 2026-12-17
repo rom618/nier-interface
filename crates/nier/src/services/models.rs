@@ -25,16 +25,18 @@ pub fn claude_models() -> Vec<ModelChoice> {
     CLAUDE_MAIN.iter().map(|m| choice("main", m)).chain(CLAUDE_OLDER.iter().map(|m| choice("older", m))).collect()
 }
 
-/// Reads `agy models`: one `id<TAB>label` line per model, other lines ignored.
+/// Reads `agy models`: one `id<TAB>label` line per model, other lines ignored; the effort suffix is dropped and ids deduplicated.
 pub fn parse_agy(out: &str) -> Result<Vec<ModelChoice>, String> {
-    let list: Vec<ModelChoice> = out
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .map(|(id, label)| {
-            let label = label.trim().strip_suffix(&format!(" ({id})")).unwrap_or(label.trim());
-            ModelChoice { id: id.trim().to_string(), label: label.to_string(), group: "main".into(), provider: None }
-        })
-        .collect();
+    let mut list: Vec<ModelChoice> = Vec::new();
+    for (id, label) in out.lines().filter_map(|line| line.split_once('\t')) {
+        let id = id.trim();
+        let label = label.trim().strip_suffix(&format!(" ({id})")).unwrap_or(label.trim());
+        let base = crate::engine::profile::agy_base_model(id);
+        let label = if base == id { label } else { label.rsplit_once(" (").map_or(label, |(head, _)| head) };
+        if !list.iter().any(|m| m.id == base) {
+            list.push(ModelChoice { id: base.to_string(), label: label.to_string(), group: "main".into(), provider: None });
+        }
+    }
     if list.is_empty() {
         return Err("agy listed no models".into());
     }
@@ -161,11 +163,20 @@ gemini-3.8-flash-tiered\tgemini-3.8-flash-tiered\n\
     #[test]
     fn agy_lines_are_id_tab_label_and_a_repeated_id_is_dropped_from_the_label() {
         let list = parse_agy(AGY).unwrap();
-        assert_eq!(list.len(), 22);
-        assert_eq!((list[2].id.as_str(), list[2].label.as_str(), list[2].group.as_str(), list[2].provider.as_deref()), ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)", "main", None));
-        assert_eq!(list[9].label, "Gemini 4 Hydrogen (High)");
-        assert_eq!(list[21].label, "gemini-3.8-flash-tiered");
+        let view: Vec<(&str, &str)> = list.iter().map(|m| (m.id.as_str(), m.label.as_str())).collect();
+        assert_eq!(view, [
+            ("gemini-4-neon", "Gemini 4 Neon"), ("gemini-4-carbon", "Gemini 4 Carbon"), ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+            ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"), ("gemini-pro-orchestrator", "Orchestrator (Carbon)"), ("gemini-pro-orchestrator-argon", "Orchestrator (Argon)"),
+            ("claude-opus-5-5", "Claude Opus 5.5"), ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+            ("gemini-3.5-flash-lite", "Gemini 3.5 Flash Lite"), ("gemini-3.8-flash-tiered", "gemini-3.8-flash-tiered")]);
+        assert!(list.iter().all(|m| m.group == "main" && m.provider.is_none()));
         assert!(parse_agy("Fetching available models...\n").unwrap_err().contains("no models"));
+    }
+
+    #[test]
+    fn a_stored_agy_id_with_an_effort_suffix_is_reduced_to_its_base() {
+        let base = crate::engine::profile::agy_base_model;
+        assert_eq!((base("gemini-4-hydrogen-high"), base("gemini-4-neon"), base("gemini-pro-orchestrator-neon"), base("claude-sonnet-5-5-xhigh")), ("gemini-4-hydrogen", "gemini-4-neon", "gemini-pro-orchestrator-neon", "claude-sonnet-5-5"));
     }
 
     #[test]

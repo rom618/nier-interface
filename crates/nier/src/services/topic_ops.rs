@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(get("claude-code"), Some((Some("opus".into()), Some("medium".into()))));
         assert_eq!(get("pi"), Some((Some("p/m".into()), None)));
         assert_eq!(get("codex"), Some((None, None)));
-        assert_eq!(get("agy"), Some((Some("g".into()), Some("high".into()))));
+        assert_eq!(get("agy"), Some((Some("g".into()), Some("medium".into()))));
         assert_eq!(get("unknown"), None);
         cfg.default_effort = String::new();
         assert_eq!((profile_of("claude-code").unwrap().default_effort)(&cfg), None);
