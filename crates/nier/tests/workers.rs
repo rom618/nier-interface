@@ -985,6 +985,17 @@ async fn a_multi_line_message_given_back_clears_every_line() {
 }
 
 #[tokio::test]
+async fn a_box_that_empties_late_still_gives_the_message_back() {
+    let (env, t, id) = settle_env().await;
+    env.engine.set_clear_delay_ms(300);
+    env.engine.set_input_box("nier-1", nier::engine::InputBox::Text("hello there".into()));
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    let e = env.wait_delivery(t, id, "failed").await;
+    assert_eq!(e["body"]["error"], nier::services::conversation::WHY_INTERRUPTED_BEFORE_READ);
+    assert!(!worker_is_working(&env, t).await);
+}
+
+#[tokio::test]
 async fn a_message_is_not_failed_while_the_box_still_holds_its_text() {
     let (env, t, id) = settle_env().await;
     env.engine.set_clear_ignored(true);

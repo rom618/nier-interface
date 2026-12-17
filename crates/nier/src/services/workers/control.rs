@@ -65,7 +65,7 @@ pub async fn settle_interrupt(state: &AppState, thread_id: i64, worker_id: i64, 
                 tracing::warn!(error = %e, thread_id, "input box not cleared after an interrupt");
                 return;
             }
-            if state.engine.input_box(&running.handle).await != InputBox::Text(String::new()) {
+            if !box_empties(state, &running).await {
                 return;
             }
             returned = message.map(|(id, _)| id);
@@ -82,6 +82,19 @@ pub async fn settle_interrupt(state: &AppState, thread_id: i64, worker_id: i64, 
     broadcast_state(state, thread_id, "warm");
     crate::services::workers::activity::publish(state, &running).await;
     on_turn_end(state, &running);
+}
+
+async fn box_empties(state: &AppState, running: &Running) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    loop {
+        if state.engine.input_box(&running.handle).await == InputBox::Text(String::new()) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {

@@ -1,6 +1,6 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 struct FakeWorker {
@@ -26,9 +26,10 @@ pub struct FakeEngine {
     contexts: Mutex<HashMap<String, ContextRead>>,
     context_reads: AtomicU64,
     session_reads: Mutex<HashMap<String, SessionRead>>,
-    boxes: Mutex<HashMap<String, InputBox>>,
+    boxes: Arc<Mutex<HashMap<String, InputBox>>>,
     activity: Mutex<HashSet<String>>,
     clear_ignored: std::sync::atomic::AtomicBool,
+    clear_delay_ms: AtomicU64,
 }
 
 impl FakeEngine {
@@ -42,6 +43,10 @@ impl FakeEngine {
 
     pub fn set_clear_ignored(&self, ignored: bool) {
         self.clear_ignored.store(ignored, Ordering::SeqCst);
+    }
+
+    pub fn set_clear_delay_ms(&self, ms: u64) {
+        self.clear_delay_ms.store(ms, Ordering::SeqCst);
     }
 
     pub fn set_activity_shown(&self, name: &str, shown: bool) {
@@ -224,7 +229,16 @@ impl Engine for FakeEngine {
         w.pressed.push(key);
         drop(workers);
         if matches!(key, Key::ClearInput(_)) && !self.clear_ignored.load(Ordering::SeqCst) {
-            self.set_input_box(&handle.name, InputBox::Text(String::new()));
+            let delay = self.clear_delay_ms.load(Ordering::SeqCst);
+            if delay == 0 {
+                self.set_input_box(&handle.name, InputBox::Text(String::new()));
+            } else {
+                let (boxes, name) = (self.boxes.clone(), handle.name.clone());
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                    boxes.lock().unwrap().insert(name, InputBox::Text(String::new()));
+                });
+            }
         }
         Ok(())
     }
