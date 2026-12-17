@@ -1,4 +1,4 @@
-pub mod archive; pub mod sort; pub mod sort_sessions; pub mod split; pub mod thread_ops; pub mod transcript_change;
+pub mod archive; pub mod sort; pub mod sort_sessions; pub mod split; pub mod thread_ops; pub mod transcript_change; mod worktree_moves;
 use crate::AppState;
 use crate::db::agent::{self as aq, AppliedRow};
 use crate::db::now_ms;
@@ -15,6 +15,7 @@ use std::path::Path;
 use utoipa::ToSchema;
 use crate::services::ports::WorkerControl;
 use crate::services::ports::not_stopped;
+use worktree_moves::move_back;
 
 pub const MOVE_FOLDER_DIRS: [&str; 3] = [topic_files::IN, topic_files::OUT, topic_files::PENDING];
 pub const MOVE_SCRATCH_DIRS: [&str; 2] = [topic_files::WORK, topic_files::OUT];
@@ -223,23 +224,6 @@ fn check_moves_back(moves: &[FileMove]) -> ServiceResult<Vec<&FileMove>> {
     Ok(todo)
 }
 
-fn move_back(todo: &[&FileMove]) -> ServiceResult<()> {
-    let mut parents = HashSet::new();
-    for m in todo {
-        if let Some(parent) = Path::new(&m.from).parent() {
-            std::fs::create_dir_all(parent).map_err(|e| ServiceError::Internal(format!("moving files back failed: {e}")))?;
-        }
-        std::fs::rename(&m.to, &m.from).map_err(|e| ServiceError::Internal(format!("moving files back failed: {e}")))?;
-        if let Some(p) = Path::new(&m.to).parent() {
-            parents.insert(p.to_path_buf());
-        }
-    }
-    for p in parents {
-        let _ = std::fs::remove_dir(p);
-    }
-    Ok(())
-}
-
 fn out(topic: &TopicRow, change: &Change, dry_run: bool, id: Option<i64>, changed: bool, summary: String, plan: Vec<String>) -> ChangeOut {
     let hint = match (dry_run, id) {
         (true, _) if changed => Some("nothing changed yet; send dry_run false to apply".to_string()),
@@ -394,6 +378,7 @@ async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id:
             return Err(e);
         }
     }
+    plan.extend(worktree_moves::repair_moved_worktrees(&files, false));
     let after = After { summary: summary.clone(), touched: vec![topic.id, area.id], name: None, kind: None };
     let id = record(state, topic, change, Some(&area.name), &before, &after, actor, proposal_id).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
@@ -503,6 +488,7 @@ async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id
             return Err(e);
         }
     };
+    plan.extend(worktree_moves::repair_moved_worktrees(&files, false));
     crate::services::slots::changed(state).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
@@ -659,7 +645,7 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
             }
             if !dry_run {
                 tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
-                move_back(&todo)?;
+                changes.extend(move_back(&todo)?);
             }
         }
         "unarchive" => {
@@ -748,7 +734,8 @@ async fn undo_thread_of(state: &AppState, topic: &TopicRow, before: &Before, dry
     }
     tq::set_moved_to(&state.pool, topic.id, None).await?;
     tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
-    move_back(&todo)
+    changes.extend(move_back(&todo)?);
+    Ok(())
 }
 
 async fn undo_merge(state: &AppState, topic: &TopicRow, before: &Before, dry_run: bool, changes: &mut Vec<String>) -> ServiceResult<()> {
@@ -786,7 +773,8 @@ async fn undo_merge(state: &AppState, topic: &TopicRow, before: &Before, dry_run
     sq::restore_items(&state.pool, &before.items, topic.id).await?;
     tq::set_moved_to(&state.pool, topic.id, None).await?;
     tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
-    move_back(&todo)
+    changes.extend(move_back(&todo)?);
+    Ok(())
 }
 
 pub async fn list_applied(state: &AppState, limit: Option<i64>) -> ServiceResult<Vec<AppliedView>> {

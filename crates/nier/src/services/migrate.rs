@@ -2,7 +2,7 @@ pub mod docs;
 pub mod entries;
 pub mod preflight;
 pub mod trust;
-mod worktrees;
+pub(crate) mod worktrees;
 
 use crate::AppState;
 use crate::db::{migrate as mq, now_ms, topics as q};

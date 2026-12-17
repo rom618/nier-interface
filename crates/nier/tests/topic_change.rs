@@ -505,3 +505,91 @@ async fn each_thread_carries_its_last_visible_activity_and_the_topic_the_latest(
     assert_eq!(thread_of(&view, quiet)["last_activity"], Value::Null);
     assert_eq!(view["last_activity"], 5_000);
 }
+
+fn git_ok(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git").current_dir(dir).args(["-c", "user.name=t", "-c", "user.email=t@t.t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?} in {}: {}", dir.display(), String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn assert_worktree_survives_prune(repo: &Path, wt: &Path) {
+    git_ok(repo, &["worktree", "prune"]);
+    let list = git_ok(repo, &["worktree", "list", "--porcelain"]);
+    assert!(list.contains(&format!("worktree {}\n", wt.canonicalize().unwrap().display())), "{list}");
+    git_ok(wt, &["status"]);
+}
+
+fn shared_clone(env: &common::Env) -> PathBuf {
+    let clone = env.state.config.repos_dir.join("proj");
+    std::fs::create_dir_all(&clone).unwrap();
+    git_ok(&clone, &["init", "-q"]);
+    git_ok(&clone, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    clone
+}
+
+#[tokio::test]
+async fn a_worktree_of_the_shared_clone_survives_a_merge_and_its_undo() {
+    let env = common::env().await;
+    let a = topic(&env, "alpha", "task").await;
+    let b = topic(&env, "beta", "task").await;
+    let clone = shared_clone(&env);
+    let wt = scratch(&env, &b).join("work/wt");
+    std::fs::create_dir_all(wt.parent().unwrap()).unwrap();
+    git_ok(&clone, &["worktree", "add", "-q", "-b", "feat", wt.to_str().unwrap()]);
+    let out = apply(&env, b.id, Change::MergeInto(a.id)).await;
+    assert_worktree_survives_prune(&clone, &scratch(&env, &a).join("work").join(format!("from-{}", b.id)).join("wt"));
+    assert!(!out.plan.iter().any(|l| l.starts_with("WARN")), "{:?}", out.plan);
+    let (s, v) = undo(&env, out.id.unwrap()).await;
+    assert_eq!(s, 200, "{v}");
+    assert_worktree_survives_prune(&clone, &wt);
+}
+
+#[tokio::test]
+async fn a_worktree_of_the_shared_clone_survives_thread_of_and_its_undo() {
+    let env = common::env().await;
+    let area = topic(&env, "zone", "area").await;
+    let b = topic(&env, "beta", "task").await;
+    let clone = shared_clone(&env);
+    let wt = scratch(&env, &b).join("work/wt");
+    std::fs::create_dir_all(wt.parent().unwrap()).unwrap();
+    git_ok(&clone, &["worktree", "add", "-q", "-b", "feat", wt.to_str().unwrap()]);
+    let out = apply(&env, b.id, Change::ThreadOf { area: area.id, thread_name: None }).await;
+    assert_worktree_survives_prune(&clone, &scratch(&env, &area).join("work").join(format!("from-{}", b.id)).join("wt"));
+    assert!(!out.plan.iter().any(|l| l.starts_with("WARN")), "{:?}", out.plan);
+    let (s, v) = undo(&env, out.id.unwrap()).await;
+    assert_eq!(s, 200, "{v}");
+    assert_worktree_survives_prune(&clone, &wt);
+}
+
+#[tokio::test]
+async fn a_clone_kept_in_work_moves_with_its_worktree_and_both_survive_a_merge_and_its_undo() {
+    let env = common::env().await;
+    let a = topic(&env, "alpha", "task").await;
+    let b = topic(&env, "beta", "task").await;
+    let clone = scratch(&env, &b).join("work/own");
+    std::fs::create_dir_all(&clone).unwrap();
+    git_ok(&clone, &["init", "-q"]);
+    git_ok(&clone, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let wt = scratch(&env, &b).join("work/wt");
+    git_ok(&clone, &["worktree", "add", "-q", "-b", "feat", wt.to_str().unwrap()]);
+    let out = apply(&env, b.id, Change::MergeInto(a.id)).await;
+    let base = scratch(&env, &a).join("work").join(format!("from-{}", b.id));
+    assert_worktree_survives_prune(&base.join("own"), &base.join("wt"));
+    let (s, v) = undo(&env, out.id.unwrap()).await;
+    assert_eq!(s, 200, "{v}");
+    assert_worktree_survives_prune(&clone, &wt);
+}
+
+#[tokio::test]
+async fn a_worktree_whose_repository_is_gone_is_named_in_the_change_and_its_undo() {
+    let env = common::env().await;
+    let a = topic(&env, "alpha", "task").await;
+    let b = topic(&env, "beta", "task").await;
+    let wt = scratch(&env, &b).join("work/wt");
+    write(&wt.join(".git"), "gitdir: /nonexistent/.git/worktrees/wt\n");
+    let out = apply(&env, b.id, Change::MergeInto(a.id)).await;
+    assert!(out.plan.iter().any(|l| l.starts_with("WARN worktree ") && l.contains("its repository is gone")), "{:?}", out.plan);
+    let (s, v) = undo(&env, out.id.unwrap()).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["changes"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().starts_with("WARN worktree ")), "{v}");
+}

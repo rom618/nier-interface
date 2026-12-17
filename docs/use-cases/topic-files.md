@@ -25,6 +25,7 @@ Scratch `<scratch_dir>/<id>` (`NIER_SCRATCH`, default `~/.cache/nier/topics/<id>
 | `out/` | `scratch-out/` | large outputs for rom (videos, big images, archives) |
 
 Shared clones `<repos_dir>/<name>` (`NIER_REPOS`, default `~/.cache/nier/repos`): one clone per repository, each topic's worktrees live in its `work/`; Nier never cleans it.
+After a merge or a move under an area, and after their undo, every git worktree or repository found in a moved `work/` entry or up to two levels below it gets `git worktree repair`; deeper ones are not repaired. A repair that fails is a `WARN worktree <path>: <error>` line in the change's plan or the undo's changes.
 
 `topic_files.rs` owns both areas: `resolve` maps the prefixes `in out pending handoffs` into the
 topic folder and `work tmp scratch-out` into scratch, with the same safety checks.
