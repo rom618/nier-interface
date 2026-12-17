@@ -98,6 +98,8 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   position advances only over moved messages the source had read, and no message becomes unread.
 - UC-move-events-9 (cargo) An item made from a moved message that already left the thread stays
   where it is and is not in the plan.
+- UC-move-events-10 (cargo) A move whose undo record cannot be written changes nothing; once it can, the
+  same move succeeds and is undone.
 
 Alternative and failure scenarios: a busy worker of either topic answers 409 (also on a dry run);
 a target that is not an area for a move answers 400; an item reopen that would duplicate an open

@@ -3,7 +3,9 @@ use crate::db::agent::AppliedRow;
 use crate::db::sort::{self as sq, EventSnap, EventsBack, EventsMove, ItemSnap};
 use crate::db::topics as tq;
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::change_log::{busy, record_external};
+use crate::db::agent::NewApplied;
+use crate::db::now_ms;
+use crate::services::change_log::{after_json, busy};
 use crate::services::ports::{WorkerControl, not_stopped};
 use crate::services::topic_change::ChangeOut;
 use crate::services::topic_change::split::plural;
@@ -17,7 +19,6 @@ struct MoveBefore {
     source_thread: i64,
     target_thread: i64,
     events: Vec<EventSnap>,
-    first_seq: i64,
     source_read_seq: i64,
     target_read_seq: i64,
     target_archived: bool,
@@ -87,14 +88,16 @@ pub async fn apply(state: &AppState, thread_id: i64, from_event: i64, to_event: 
         state.stop_thread(t).await.map_err(|e| not_stopped("a worker of the move", e))?;
     }
     let item_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
-    let first_seq = sq::move_events(&state.pool, &EventsMove { source_thread: source.id, target_thread: target.id, target_topic: target_topic.id, events: &ids, items: &item_ids, unarchive: target.archived, read_count, target_was_read }).await?;
-    let before = MoveBefore { source_thread: source.id, target_thread: target.id, events, first_seq, source_read_seq, target_read_seq, target_archived: target.archived, items };
+    let before = MoveBefore { source_thread: source.id, target_thread: target.id, events, source_read_seq, target_read_seq, target_archived: target.archived, items };
     let summary = format!("moved {n} from {} to {}", source.title, target.title);
     let mut touched = vec![source_topic.id];
     if target_topic.id != source_topic.id {
         touched.push(target_topic.id);
     }
-    let id = record_external(state, Some(source_topic.id), ACTION, Some(target.title.as_str()), &before, &summary, touched, actor, None).await?;
+    let before_json = serde_json::to_string(&before).map_err(|e| ServiceError::Internal(e.to_string()))?;
+    let after_json = after_json(&summary, touched)?;
+    let applied = NewApplied { proposal_id: None, action: ACTION, topic_id: Some(source_topic.id), target: Some(&target.title), before_json: &before_json, after_json: &after_json, actor, now: now_ms() };
+    let id = sq::move_events(&state.pool, &EventsMove { source_thread: source.id, target_thread: target.id, target_topic: target_topic.id, events: &ids, items: &item_ids, unarchive: target.archived, read_count, target_was_read, applied }).await?;
     state.bus.send(crate::services::stream::StreamMsg::Topics);
     Ok(change_out(Some(id), false, source_topic.id, summary, plan))
 }
@@ -107,13 +110,14 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
     if b.events.iter().any(|e| !here.contains(&e.id)) {
         return Err(ServiceError::Conflict("a moved message left the thread since the move; undo refused".into()));
     }
-    if sq::has_messages_after(&state.pool, target.id, b.first_seq + b.events.len() as i64 - 1).await? {
+    let ids: Vec<i64> = b.events.iter().map(|e| e.id).collect();
+    let last = sq::max_seq_of(&state.pool, target.id, &ids).await?.ok_or_else(|| ServiceError::Internal("moved events not found".into()))?;
+    if sq::has_messages_after(&state.pool, target.id, last).await? {
         return Err(ServiceError::Conflict("the thread the messages went to has new messages since the move; undo refused".into()));
     }
     if sq::seqs_taken(&state.pool, source.id, &b.events).await? {
         return Err(ServiceError::Conflict("the thread the messages came from has new messages since the move; undo refused".into()));
     }
-    let ids: Vec<i64> = b.events.iter().map(|e| e.id).collect();
     let now = sq::item_snaps_of_events(&state.pool, target.id, &ids).await?;
     if b.items.iter().any(|i| !now.iter().any(|n| n.id == i.id && n.thread_id == Some(target.id) && n.topic_id == Some(target.topic_id))) {
         return Err(ServiceError::Conflict("an item of the moved messages changed place since the move; undo refused".into()));

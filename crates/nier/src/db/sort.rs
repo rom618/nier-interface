@@ -283,6 +283,10 @@ pub async fn max_seq(pool: &Pool, thread_id: i64) -> Result<i64, DbError> {
     sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) FROM events WHERE thread_id = ?").bind(thread_id).fetch_one(pool).await
 }
 
+pub async fn max_seq_of(pool: &Pool, thread_id: i64, event_ids: &[i64]) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT MAX(seq) FROM events WHERE thread_id = ? AND id IN (SELECT value FROM json_each(?))").bind(thread_id).bind(serde_json::to_string(event_ids).expect("ids serialise")).fetch_one(pool).await
+}
+
 pub async fn seqs_taken(pool: &Pool, thread_id: i64, events: &[EventSnap]) -> Result<bool, DbError> {
     for e in events {
         let n: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND seq = ? AND id <> ? AND internal = 0").bind(thread_id).bind(e.seq).bind(e.id).fetch_one(pool).await?;
@@ -449,6 +453,7 @@ pub struct EventsMove<'a> {
     pub unarchive: bool,
     pub read_count: i64,
     pub target_was_read: bool,
+    pub applied: super::agent::NewApplied<'a>,
 }
 
 pub async fn move_events(pool: &Pool, m: &EventsMove<'_>) -> Result<i64, DbError> {
@@ -466,8 +471,9 @@ pub async fn move_events(pool: &Pool, m: &EventsMove<'_>) -> Result<i64, DbError
     if m.unarchive {
         sqlx::query("UPDATE threads SET archived = 0 WHERE id = ?").bind(m.target_thread).execute(&mut *tx).await?;
     }
+    let id = super::agent::insert_applied_in(&mut tx, &m.applied).await?;
     tx.commit().await?;
-    Ok(first)
+    Ok(id)
 }
 
 pub struct EventsBack<'a> {

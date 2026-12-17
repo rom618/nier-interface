@@ -392,3 +392,20 @@ async fn uc_move_events_9_an_item_that_left_the_thread_stays_where_it_is() {
     let at: (Option<i64>, Option<i64>) = sqlx::query_as("SELECT thread_id, topic_id FROM items WHERE id = ?").bind(item).fetch_one(pool).await.unwrap();
     assert_eq!(at, (Some(et), Some(elsewhere)));
 }
+
+#[tokio::test]
+async fn uc_move_events_10_no_move_without_its_undo_record() {
+    let env = common::env().await;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    let two = by_text(&env.events(first).await, "two")["id"].as_i64().unwrap();
+    let (before_first, before_second) = (talk(&env, first).await, talk(&env, second).await);
+    sqlx::query("CREATE TRIGGER no_applied BEFORE INSERT ON sort_applied BEGIN SELECT RAISE(ABORT, 'refused'); END").execute(&env.state.pool).await.unwrap();
+    assert!(mv(&env, first, two, None, second, false).await.is_err());
+    assert_eq!(talk(&env, first).await, before_first);
+    assert_eq!(talk(&env, second).await, before_second);
+    sqlx::query("DROP TRIGGER no_applied").execute(&env.state.pool).await.unwrap();
+    let id = mv(&env, first, two, None, second, false).await.unwrap()["id"].as_i64().unwrap();
+    assert_eq!(undo(&env, id, false).await.0, 200);
+}
