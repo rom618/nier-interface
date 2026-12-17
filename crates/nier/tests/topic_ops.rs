@@ -262,7 +262,7 @@ async fn engines_list_their_capabilities() {
     }
     assert_eq!(caps(1), ["session_id", "models", "effort", "steer", "jump"]);
     assert_eq!(caps(2), ["session_id", "resume", "compact", "models", "effort", "steer"]);
-    assert_eq!(caps(3), ["session_id", "resume", "compact", "models", "effort"]);
+    assert_eq!(caps(3), ["session_id", "resume", "compact", "models", "effort", "steps"]);
     assert_eq!((v[3]["label"].as_str(), v[3]["default_model"].as_str(), v[3]["default_effort"].as_str()), (Some("Antigravity"), Some("gemini-4-neon"), Some("medium")));
     assert_eq!(v[3]["efforts"], json!(["low", "medium", "high", "xhigh"]));
     assert_eq!(v[3]["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(), ["gemini-4-neon", "gemini-4-hydrogen"]);
