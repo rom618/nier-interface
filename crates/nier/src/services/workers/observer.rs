@@ -53,7 +53,7 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
             bugs::report(state, BugKind::TranscriptUnreadable, None, message).await;
             None
         }
-        EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } => None,
+        EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextUsed { .. } => None,
         EngineEventKind::Notice { text } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::Compacted => Some(Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "compact", "text": "Conversation compacted"}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::HarnessText { text } => Some(harness_append(state, thread_id, text, uuid.clone(), event.ts, observed.internal).await),
@@ -399,9 +399,10 @@ mod tests {
         let usage = EngineEventKind::Usage { model: "m".into(), input: 1, cache_write: 2, cache_read: 3, output: 4, message_id: "m1".into() };
         let o = observe(&r, &usage, 200);
         observe(&r, &EngineEventKind::ContextWindow { tokens: 1000 }, 210);
+        observe(&r, &EngineEventKind::ContextUsed { tokens: 5 }, 215);
         observe(&r, &EngineEventKind::Skills { list: vec![("a".into(), "b".into())] }, 220);
         let s = snap(&r);
-        assert_eq!((s.context_tokens, s.ctx_window, s.last_model.as_deref()), (6, Some(1000), Some("m")));
+        assert_eq!((s.context_tokens, s.ctx_window, s.last_model.as_deref()), (5, Some(1000), Some("m")));
         assert_eq!(s.skills, vec![("a".to_string(), "b".to_string())]);
         assert!(!s.working);
         assert_eq!(o.working_changed, None);

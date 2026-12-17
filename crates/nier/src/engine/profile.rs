@@ -33,7 +33,12 @@ pub const CLAUDE_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 pub const PI_EFFORTS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 pub const CODEX_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
 pub const AGY_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
-pub const AGY_DEFAULT_EFFORT: &str = "high";
+pub const AGY_DEFAULT_EFFORT: &str = "medium";
+
+/// The agy model id without its trailing effort level (`gemini-4-neon-medium` gives `gemini-4-neon`).
+pub fn agy_base_model(id: &str) -> &str {
+    AGY_EFFORTS.iter().find_map(|e| id.strip_suffix(e).and_then(|b| b.strip_suffix('-'))).unwrap_or(id)
+}
 pub const FALLBACK_PREFIX: &str = "nier-";
 pub const FALLBACK_WINDOW: i64 = 200_000;
 const ONE_MILLION: i64 = 1_000_000;

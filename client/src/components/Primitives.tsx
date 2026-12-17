@@ -1,4 +1,5 @@
-import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ButtonHTMLAttributes, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { clipOf, flipsUp } from "../logic/menuFlip";
 import type { Mark } from "../logic/threads";
 
 export function Ind({ mark }: { mark: Mark | "ok" | "fail" }) {
@@ -88,8 +89,17 @@ export function MenuWrap({
   id?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [up, setUp] = useState(false);
   const close = () => setOpen(false);
   const ref = useDismiss(open, close);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return setUp(false);
+    const menu = menuRef.current;
+    const wrap = ref.current;
+    if (!menu || !wrap) return;
+    setUp(flipsUp(wrap.getBoundingClientRect(), clipOf(wrap), menu.getBoundingClientRect().height));
+  }, [open]);
   return (
     <div className="mw" id={id} ref={ref} hidden={hidden}>
       {trigger({
@@ -100,7 +110,7 @@ export function MenuWrap({
         },
       })}
       {open && (
-        <div className={`menu ${menuClass}`} role="menu">
+        <div ref={menuRef} className={`menu ${menuClass}${up ? " up" : ""}`} role="menu">
           {children(close)}
         </div>
       )}

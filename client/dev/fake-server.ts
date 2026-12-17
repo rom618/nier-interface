@@ -2069,6 +2069,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const label = (e: string) => ({ "claude-code": "Claude Code", codex: "Codex" })[e] ?? e;
     addEvent(f.thread.id, "marker", { kind: "engine", text: `Engine changed: ${label(f.thread.engine)} \u2192 ${label(to)}, resumed from a summary`, from: f.thread.engine, to, session_id: null }, "system");
     f.thread.engine = to;
+    emit("topics", { type: "topics" });
     return json(res, 200, { engine: to, applies: "next_start", auto: to !== "claude-code" });
   }
   return json(res, 404, { error: "not found" });

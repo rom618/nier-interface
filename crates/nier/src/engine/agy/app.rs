@@ -5,6 +5,7 @@ use crate::util::sync::lock;
 use super::wire::{self, Link};
 use crate::engine::claude_code::tmux::{self, TmuxRunner, shell_quote};
 use crate::engine::claude_code::transcript::Tailer;
+use crate::engine::profile::agy_base_model;
 use crate::engine::{Engine, EngineError, EngineEvent, EngineEventKind, EngineResult, Key, WorkerHandle, WorkerSpec, handoff_prompt};
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -425,8 +426,9 @@ impl Engine for AgyEngine {
         let rt = self.new_rt(session.to_string(), spec.model.clone(), spec.effort.clone(), &dir);
         self.workers.insert(&spec.name, rt.clone());
         self.spawn_tail(&rt, &spec.name, &dir, 0);
-        if let Some(effort) = &rt.effort {
-            let params = json!({"sessionId": session, "configId": "thought_level", "value": effort});
+        let options = [("model", Some(agy_base_model(&rt.model))), ("thought_level", rt.effort.as_deref())];
+        for (config, value) in options.into_iter().filter_map(|(c, v)| v.map(|v| (c, v))) {
+            let params = json!({"sessionId": session, "configId": config, "value": value});
             if let Err(e) = rt.core.call("session/set_config_option", "session/set_config_option", params).await {
                 let _ = self.stop_now(&spec.name).await;
                 return Err(e);

@@ -5,6 +5,7 @@ import {
   type Item,
   type TaskLine,
   type SubAgent,
+  type Thread,
   type Topic,
   type UsageView,
   type WorkerMeta,
@@ -181,13 +182,26 @@ function pickStart(topics: Topic[], slots: (number | null)[]): number | null {
   return first ? defaultThread(first, undefined) : null;
 }
 
+function applyTopics(topics: Topic[], requested: number, keep: boolean) {
+  for (const [thread, o] of rt.engineOverrides) if (o.seq < requested) rt.engineOverrides.delete(thread);
+  set((s) => {
+    const base = keep ? keepPending(topics, s.topics) : topics;
+    if (!rt.engineOverrides.size) return { topics: base };
+    const over = (x: Thread) => {
+      const o = rt.engineOverrides.get(x.id);
+      return o ? { ...x, engine: o.engine } : x;
+    };
+    return { topics: base.map((t) => ({ ...t, threads: t.threads.map(over) })) };
+  });
+}
+
 async function runRefresh() {
   const buf: StreamMessage[] = [];
   rt.refreshBuf = buf;
   set({ fetched: {} });
   try {
-    const topics = await api.listTopics();
-    set((s) => ({ topics: keepPending(topics, s.topics) }));
+    const requested = ++rt.topicsSeq;
+    applyTopics(await api.listTopics(), requested, true);
     set({ items: await loadItems() });
     await loadWorkers();
     await loadSlots();
@@ -300,9 +314,10 @@ export function handleStream(m: StreamMessage) {
   }
 }
 
-async function loadTopics() {
+export async function loadTopics() {
   try {
-    set({ topics: await api.listTopics() });
+    const requested = ++rt.topicsSeq;
+    applyTopics(await api.listTopics(), requested, false);
   } catch {
     return;
   }

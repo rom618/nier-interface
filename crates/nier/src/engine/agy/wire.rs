@@ -29,6 +29,7 @@ pub struct Parser {
     finished: HashSet<String>,
     ended: HashSet<String>,
     window: i64,
+    used: i64,
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -74,7 +75,7 @@ pub fn permission_reply(params: &Value) -> Value {
 
 impl Parser {
     pub fn new(session: String, scope: String, model: String, link: Link) -> Self {
-        Self { session, scope, link, model, text: None, called: HashSet::new(), finished: HashSet::new(), ended: HashSet::new(), window: 0 }
+        Self { session, scope, link, model, text: None, called: HashSet::new(), finished: HashSet::new(), ended: HashSet::new(), window: 0, used: 0 }
     }
 
     fn flush(&mut self, stop: &str) -> Option<EngineEvent> {
@@ -130,12 +131,17 @@ impl Parser {
             "agent_message_chunk" => self.chunk(update),
             "tool_call" | "tool_call_update" => self.tool(update),
             "usage_update" => {
-                let size = int(update, "size");
+                let (size, used) = (int(update, "size"), int(update, "used"));
+                let mut out = Vec::new();
                 if size > 0 && size != self.window {
                     self.window = size;
-                    return vec![ev(None, EngineEventKind::ContextWindow { tokens: size })];
+                    out.push(ev(None, EngineEventKind::ContextWindow { tokens: size }));
                 }
-                Vec::new()
+                if used > 0 && used != self.used {
+                    self.used = used;
+                    out.push(ev(None, EngineEventKind::ContextUsed { tokens: used }));
+                }
+                out
             }
             _ => Vec::new(),
         }
@@ -191,6 +197,9 @@ impl Parser {
                 message_id: id.to_string(),
             };
             out.push(ev(Some(format!("agy:{}:{id}:{}:usage", self.session, int(u, "totalTokens"))), kind));
+            if self.used > 0 {
+                out.push(ev(None, EngineEventKind::ContextUsed { tokens: self.used }));
+            }
         }
         if method == Some(COMPACT) && !cancelled {
             out.push(ev(Some(format!("agy:{}:{id}:compacted", self.scope)), EngineEventKind::Compacted));
@@ -372,10 +381,11 @@ mod tests {
         link.methods.lock().unwrap().insert(5, COMPACT);
         let e = run_file(&mut p, COMPACT_FX);
         assert!(e.iter().any(|e| matches!(&e.kind, EngineEventKind::AssistantText { text, .. } if text.starts_with("The secret word is PELICAN-42, and"))), "{e:?}");
-        let tail: Vec<&EngineEventKind> = kinds(&e).into_iter().rev().take(3).collect();
+        let tail: Vec<&EngineEventKind> = kinds(&e).into_iter().rev().take(4).collect();
         assert!(matches!(tail[0], EngineEventKind::TurnEnd));
         assert!(matches!(tail[1], EngineEventKind::Compacted));
-        assert!(matches!(tail[2], EngineEventKind::Usage { input: 3650, output: 578, cache_read: 7835, .. }));
+        assert!(matches!(tail[2], EngineEventKind::ContextUsed { .. }));
+        assert!(matches!(tail[3], EngineEventKind::Usage { input: 3650, output: 578, cache_read: 7835, .. }));
     }
 
     #[test]
@@ -434,8 +444,21 @@ mod tests {
     fn usage_update_reports_the_window_once_per_size() {
         let (mut p, _) = parser();
         let e = feed(&mut p, update(json!({"sessionUpdate": "usage_update", "used": 1, "size": 1048576})));
-        assert_eq!(kinds(&e), vec![&EngineEventKind::ContextWindow { tokens: 1048576 }]);
-        assert!(feed(&mut p, update(json!({"sessionUpdate": "usage_update", "used": 2, "size": 1048576}))).is_empty());
+        assert_eq!(kinds(&e), vec![&EngineEventKind::ContextWindow { tokens: 1048576 }, &EngineEventKind::ContextUsed { tokens: 1 }]);
+        let e = feed(&mut p, update(json!({"sessionUpdate": "usage_update", "used": 2, "size": 1048576})));
+        assert_eq!(kinds(&e), vec![&EngineEventKind::ContextUsed { tokens: 2 }]);
+    }
+
+    #[test]
+    fn the_context_is_the_reported_used_not_the_turn_total_and_it_follows_the_turn_usage() {
+        let (mut p, link) = parser();
+        link.methods.lock().unwrap().insert(3, PROMPT);
+        feed(&mut p, update(json!({"sessionUpdate": "usage_update", "used": 90753, "size": 1048576})));
+        let done = json!({"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 77787, "outputTokens": 1765, "cachedReadTokens": 765349, "cachedWriteTokens": 0, "totalTokens": 842901}}});
+        let e = feed(&mut p, done);
+        let k = kinds(&e);
+        let usage = k.iter().position(|k| matches!(k, EngineEventKind::Usage { .. })).unwrap();
+        assert_eq!(k[usage + 1], &EngineEventKind::ContextUsed { tokens: 90753 });
     }
 
     #[test]
