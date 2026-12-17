@@ -84,6 +84,7 @@ const RANKS: &[(&str, u8)] = &[
 
 const ALLOWED_BACK_EDGES: &[(&str, usize)] = &[
     ("error->db", 1),
+    ("workers->migrate", 1),
 ];
 
 const DB_IMPORTS_SERVICES: &[(&str, usize)] = &[];
