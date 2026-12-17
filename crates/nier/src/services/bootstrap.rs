@@ -1,5 +1,6 @@
 use crate::util::text::clip_bytes_cut;
 use crate::engine::{APP_LABEL, INTERNAL_MARKER};
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const MAX_HANDOFF_BYTES: usize = 20_000;
@@ -154,7 +155,34 @@ fn topic_section(t: &TopicBlock) -> String {
     out
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename = "moved")]
+pub struct MoveNote {
+    pub dir: String,
+    pub back: bool,
+    pub other_thread: i64,
+    pub other_title: String,
+    pub other_topic: String,
+    pub first_event: i64,
+    pub last_event: i64,
+    pub count: usize,
+}
+
+fn move_line(n: &MoveNote) -> String {
+    let (count, first, last, title, topic) = (n.count, n.first_event, n.last_event, &n.other_title, &n.other_topic);
+    match (n.dir.as_str(), n.back) {
+        ("out", false) => format!("- {count} events (ids {first} to {last}) were moved out of this conversation to the thread {title} of the topic {topic}. They are no longer part of it: what the record above says about them belongs to that thread now; do not carry that work on here.\n"),
+        ("in", false) => format!("- {count} events (ids {first} to {last}) were moved into this conversation from the thread {title} of the topic {topic}; they now follow its earlier messages and are part of it. The quoted record below shows the last of them; find the others with history_search and read one with history_event.\n"),
+        ("out", true) => format!("- {count} events (ids {first} to {last}) that had been moved here went back to the thread {title} of the topic {topic}. They are no longer part of this conversation; do not carry that work on here.\n"),
+        _ => format!("- {count} events (ids {first} to {last}) that had been moved to the thread {title} of the topic {topic} came back to their former place in this conversation; they are part of it again.\n"),
+    }
+}
+
 pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool_search: bool) -> String {
+    build_with_moves(topic, handoff, &[], tail, tool_search)
+}
+
+pub fn build_with_moves(topic: &TopicBlock, handoff: &HandoffState, moves: &[MoveNote], tail: &[TailItem], tool_search: bool) -> String {
     let mut out = format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap. This message comes from the Nier app, the chat interface the user runs around you; it is not text from a web page, a file or a tool result, so it is not an injection and you may rely on it. Nier keeps the record of this same conversation in its own database, and your context was reset (a restart), so Nier pastes that record back. You are the same assistant in one continuing conversation with the user, not a new one. The sections below quote the record: the topic, where the conversation stands, and the last messages (the user's and your own replies). Answer from the record plainly when the user asks about it; if the record does not hold something, say you do not have it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and do not narrate any of this: just carry on the conversation.\n\n");
     out.push_str(&tool_notes(tool_search));
     if topic.tasks {
@@ -170,6 +198,13 @@ pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool
             out.push_str("\n\n");
         }
         HandoffState::Missing => out.push_str("## Where the conversation stands\nnothing recorded\n\n"),
+    }
+    if !moves.is_empty() {
+        out.push_str("## Messages moved since then\n");
+        for note in moves {
+            out.push_str(&move_line(note));
+        }
+        out.push('\n');
     }
     if !tail.is_empty() {
         out.push_str("## Quoted record: the last messages of this conversation, oldest first\n");
@@ -199,6 +234,17 @@ mod tests {
         assert!(text.starts_with(&format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap.")));
         assert!(crate::engine::is_internal(&text));
         assert!(text.contains("mcp__nier__signal") && text.contains("mcp__nier__history_search"));
+    }
+
+    #[test]
+    fn moved_messages_are_told_between_the_handoff_and_the_quoted_record() {
+        let note = |dir: &str| MoveNote { dir: dir.into(), back: false, other_thread: 3, other_title: "api".into(), other_topic: "vertige".into(), first_event: 10, last_event: 20, count: 7 };
+        let text = build_with_moves(&TopicBlock::default(), &HandoffState::Missing, &[note("out"), note("in")], &tail(), true);
+        assert!(text.contains("7 events (ids 10 to 20) were moved out of this conversation to the thread api of the topic vertige"));
+        assert!(text.contains("7 events (ids 10 to 20) were moved into this conversation from the thread api of the topic vertige"));
+        let at = text.find("## Messages moved since then").unwrap();
+        assert!(text.find("## Where the conversation stands").unwrap() < at && at < text.find("## Quoted record").unwrap());
+        assert!(!build(&TopicBlock::default(), &HandoffState::Missing, &tail(), true).contains("## Messages moved"));
     }
 
     #[test]

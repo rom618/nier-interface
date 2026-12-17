@@ -200,6 +200,14 @@ pub async fn last_rewind_cut(pool: &Pool, thread_id: i64) -> Result<Option<i64>,
     sqlx::query_scalar("SELECT MIN(ts) FROM events WHERE thread_id = ?1 AND transcript_id IS NULL AND rewound_at = (SELECT MAX(rewound_at) FROM events WHERE thread_id = ?1 AND transcript_id IS NULL)").bind(thread_id).fetch_one(pool).await
 }
 
+pub async fn moves_since(pool: &Pool, thread_id: i64, since_ts: i64) -> Result<Vec<String>, DbError> {
+    sqlx::query_scalar("SELECT body_json FROM events WHERE thread_id = ? AND kind = 'marker' AND internal = 1 AND json_extract(body_json, '$.kind') = 'moved' AND ts >= ? ORDER BY seq").bind(thread_id).bind(since_ts).fetch_all(pool).await
+}
+
+pub async fn last_move_seq(pool: &Pool, thread_id: i64) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT MAX(seq) FROM events WHERE thread_id = ? AND kind = 'marker' AND internal = 1 AND json_extract(body_json, '$.kind') = 'moved'").bind(thread_id).fetch_one(pool).await
+}
+
 pub async fn latest_swap(pool: &Pool, thread_id: i64) -> Result<Option<(i64, Option<String>)>, DbError> {
     sqlx::query_as(
         "SELECT seq, json_extract(body_json, '$.session_id') FROM events

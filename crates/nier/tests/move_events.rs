@@ -368,7 +368,8 @@ async fn uc_move_events_8_moved_messages_keep_their_read_state() {
     mv(&env, first, two["id"].as_i64().unwrap(), None, second, false).await.unwrap();
     let read = read_of(&env, second).await;
     assert!(read >= before, "{read} < {before}");
-    assert_eq!(read, max_of(&env, second).await);
+    let last_message: i64 = sqlx::query_scalar("SELECT MAX(seq) FROM events WHERE thread_id = ? AND internal = 0").bind(second).fetch_one(&env.state.pool).await.unwrap();
+    assert!(read >= last_message, "{read} < {last_message}");
 }
 
 #[tokio::test]
@@ -447,4 +448,66 @@ async fn uc_move_events_12_the_chat_is_never_emptied() {
     assert!(err.to_string().contains("Chat keeps its conversation"), "{err}");
     assert_eq!(talk(&env, chat).await, before);
     mv(&env, chat, reply, None, first, false).await.unwrap();
+}
+
+async fn bootstrap_of(env: &common::Env, thread: i64) -> String {
+    let name: String = sqlx::query_scalar("SELECT tmux_name FROM workers WHERE thread_id = ? ORDER BY id DESC LIMIT 1").bind(thread).fetch_one(&env.state.pool).await.unwrap();
+    env.engine.spec(&name).unwrap().bootstrap.unwrap()
+}
+
+async fn moved_markers(env: &common::Env) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM events WHERE kind = 'marker' AND internal = 1 AND json_extract(body_json, '$.kind') = 'moved'").fetch_one(&env.state.pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn uc_move_events_13_both_workers_are_told_what_moved() {
+    let env = common::env().await;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    say(&env, second, "before").await;
+    let two = by_text(&env.events(first).await, "two")["id"].as_i64().unwrap();
+    mv(&env, first, two, None, second, false).await.unwrap();
+    say(&env, first, "next").await;
+    say(&env, second, "next").await;
+    let a = bootstrap_of(&env, first).await;
+    assert!(a.contains("were moved out of this conversation to the thread second") && a.contains("handoff: fake conversation state"), "{a}");
+    let b = bootstrap_of(&env, second).await;
+    assert!(b.contains("were moved into this conversation from the thread area"), "{b}");
+    assert_eq!(moved_markers(&env).await, 2);
+}
+
+#[tokio::test]
+async fn uc_move_events_14_after_undo_the_source_is_told_they_came_back() {
+    let env = common::env().await;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    say(&env, second, "before").await;
+    let two = by_text(&env.events(first).await, "two")["id"].as_i64().unwrap();
+    let id = mv(&env, first, two, None, second, false).await.unwrap()["id"].as_i64().unwrap();
+    let (s, v) = undo(&env, id, false).await;
+    assert_eq!(s, 200, "{v}");
+    say(&env, first, "next").await;
+    let a = bootstrap_of(&env, first).await;
+    let out = a.find("were moved out of this conversation").expect("moved out line");
+    let back = a.find("came back to their former place").expect("came back line");
+    assert!(out < back, "{a}");
+    assert_eq!(moved_markers(&env).await, 4);
+}
+
+#[tokio::test]
+async fn uc_move_events_15_resume_full_is_refused_after_a_move() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    assert!(nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped >= 1);
+    let events = env.events(first).await;
+    let two = by_text(&events, "two")["id"].as_i64().unwrap();
+    let reply = events.iter().rev().find(|e| e["kind"] == "assistant_text").unwrap()["id"].as_i64().unwrap();
+    mv(&env, first, two, Some(reply), second, false).await.unwrap();
+    let (s, v) = env.call("POST", &format!("/api/threads/{first}/resume-full"), None).await;
+    assert_eq!(s.as_u16(), 409, "{v}");
+    assert!(v.to_string().contains("messages were moved into or out of this conversation after the swap"), "{v}");
 }

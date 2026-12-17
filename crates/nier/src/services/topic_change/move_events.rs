@@ -5,12 +5,20 @@ use crate::db::topics as tq;
 use crate::error::{ServiceError, ServiceResult};
 use crate::db::agent::NewApplied;
 use crate::db::now_ms;
+use crate::services::bootstrap::MoveNote;
 use crate::services::change_log::{after_json, busy};
 use crate::services::ports::{WorkerControl, not_stopped};
 use crate::services::topic_change::ChangeOut;
 use crate::services::topic_change::split::plural;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+
+fn marks(events: &[i64], count: usize, back: bool, source: (&crate::db::topics::ThreadRow, &str), target: (&crate::db::topics::ThreadRow, &str)) -> ServiceResult<(String, String)> {
+    let note = |dir: &str, other: (&crate::db::topics::ThreadRow, &str)| MoveNote { dir: dir.into(), back, other_thread: other.0.id, other_title: other.0.title.clone(), other_topic: other.1.to_string(), first_event: events[0], last_event: events[events.len() - 1], count };
+    let (source_dir, target_dir) = if back { ("in", "out") } else { ("out", "in") };
+    let json = |n: MoveNote| serde_json::to_string(&n).map_err(|e| ServiceError::Internal(e.to_string()));
+    Ok((json(note(source_dir, target))?, json(note(target_dir, source))?))
+}
 
 pub const ACTION: &str = "move_events";
 
@@ -93,6 +101,7 @@ pub async fn apply(state: &AppState, thread_id: i64, from_event: i64, to_event: 
     for t in [source.id, target.id] {
         state.stop_thread(t).await.map_err(|e| not_stopped("a worker of the move", e))?;
     }
+    let (source_mark, target_mark) = marks(&ids, ids.len(), false, (&source, &source_topic.name), (&target, &target_topic.name))?;
     let item_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
     let before = MoveBefore { source_thread: source.id, target_thread: target.id, events, source_read_seq, target_read_seq, target_archived: target.archived, items };
     let summary = format!("moved {n} from {} to {}", source.title, target.title);
@@ -103,7 +112,7 @@ pub async fn apply(state: &AppState, thread_id: i64, from_event: i64, to_event: 
     let before_json = serde_json::to_string(&before).map_err(|e| ServiceError::Internal(e.to_string()))?;
     let after_json = after_json(&summary, touched)?;
     let applied = NewApplied { proposal_id: None, action: ACTION, topic_id: Some(source_topic.id), target: Some(&target.title), before_json: &before_json, after_json: &after_json, actor, now: now_ms() };
-    let id = sq::move_events(&state.pool, &EventsMove { source_thread: source.id, target_thread: target.id, target_topic: target_topic.id, events: &ids, items: &item_ids, unarchive: target.archived, read_count, target_was_read, applied }).await?;
+    let id = sq::move_events(&state.pool, &EventsMove { source_thread: source.id, target_thread: target.id, target_topic: target_topic.id, events: &ids, items: &item_ids, unarchive: target.archived, read_count, target_was_read, source_mark: &source_mark, target_mark: &target_mark, now: now_ms(), applied }).await?;
     state.bus.send(crate::services::stream::StreamMsg::Topics);
     Ok(change_out(Some(id), false, source_topic.id, summary, plan))
 }
@@ -143,6 +152,9 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
     for t in [source.id, target.id] {
         state.stop_thread(t).await.map_err(|e| not_stopped("a worker of the move", e))?;
     }
-    sq::move_events_undo(&state.pool, &EventsBack { source_topic: source.topic_id, source_thread: source.id, source_read_seq: b.source_read_seq, target_thread: target.id, target_read_seq: b.target_read_seq, rearchive: b.target_archived, events: &b.events, items: &b.items }).await?;
+    let source_topic = tq::get_topic(&state.pool, source.topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let target_topic = tq::get_topic(&state.pool, target.topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let (source_mark, target_mark) = marks(&ids, ids.len(), true, (&source, &source_topic.name), (&target, &target_topic.name))?;
+    sq::move_events_undo(&state.pool, &EventsBack { source_mark: &source_mark, target_mark: &target_mark, now: now_ms(), source_topic: source.topic_id, source_thread: source.id, source_read_seq: b.source_read_seq, target_thread: target.id, target_read_seq: b.target_read_seq, rearchive: b.target_archived, events: &b.events, items: &b.items }).await?;
     Ok(())
 }

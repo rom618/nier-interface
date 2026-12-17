@@ -104,6 +104,11 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   and nothing moves.
 - UC-move-events-12 (cargo) A move that would leave the Chat without a message is refused (400);
   moving only a part of it works.
+- UC-move-events-13 (cargo) After a move, the next start of each thread's worker is told what left or
+  came in, after its handoff and before the quoted record.
+- UC-move-events-14 (cargo) After an undo, the source thread is told the messages left and then came back.
+- UC-move-events-15 (cargo) Resume of a swapped session is refused (409) once messages moved into or
+  out of the thread after the swap.
 
 Alternative and failure scenarios: a busy worker of either topic answers 409 (also on a dry run);
 a target that is not an area for a move answers 400; an item reopen that would duplicate an open

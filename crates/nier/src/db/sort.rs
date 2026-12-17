@@ -452,6 +452,11 @@ pub async fn keeps_a_message(pool: &Pool, thread_id: i64, event_ids: &[i64]) -> 
     sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND kind IN ('user_text', 'assistant_text') AND id NOT IN (SELECT value FROM json_each(?)))").bind(thread_id).bind(serde_json::to_string(event_ids).expect("ids serialise")).fetch_one(pool).await
 }
 
+async fn insert_move_mark_in(tx: &mut sqlx::SqliteConnection, thread_id: i64, body: &str, now: i64) -> Result<(), DbError> {
+    sqlx::query("INSERT INTO events (thread_id, seq, ts, kind, role, body_json, internal) VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE thread_id = ?1), ?2, 'marker', 'system', ?3, 1)").bind(thread_id).bind(now).bind(body).execute(&mut *tx).await?;
+    Ok(())
+}
+
 pub struct EventsMove<'a> {
     pub source_thread: i64,
     pub target_thread: i64,
@@ -461,6 +466,9 @@ pub struct EventsMove<'a> {
     pub unarchive: bool,
     pub read_count: i64,
     pub target_was_read: bool,
+    pub source_mark: &'a str,
+    pub target_mark: &'a str,
+    pub now: i64,
     pub applied: super::agent::NewApplied<'a>,
 }
 
@@ -479,6 +487,8 @@ pub async fn move_events(pool: &Pool, m: &EventsMove<'_>) -> Result<i64, DbError
     if m.unarchive {
         sqlx::query("UPDATE threads SET archived = 0 WHERE id = ?").bind(m.target_thread).execute(&mut *tx).await?;
     }
+    insert_move_mark_in(&mut tx, m.source_thread, m.source_mark, m.now).await?;
+    insert_move_mark_in(&mut tx, m.target_thread, m.target_mark, m.now).await?;
     let id = super::agent::insert_applied_in(&mut tx, &m.applied).await?;
     tx.commit().await?;
     Ok(id)
@@ -493,6 +503,9 @@ pub struct EventsBack<'a> {
     pub rearchive: bool,
     pub events: &'a [EventSnap],
     pub items: &'a [ItemSnap],
+    pub source_mark: &'a str,
+    pub target_mark: &'a str,
+    pub now: i64,
 }
 
 pub async fn move_events_undo(pool: &Pool, b: &EventsBack<'_>) -> Result<(), DbError> {
@@ -506,5 +519,7 @@ pub async fn move_events_undo(pool: &Pool, b: &EventsBack<'_>) -> Result<(), DbE
     if b.rearchive {
         sqlx::query("UPDATE threads SET archived = 1 WHERE id = ?").bind(b.target_thread).execute(&mut *tx).await?;
     }
+    insert_move_mark_in(&mut tx, b.source_thread, b.source_mark, b.now).await?;
+    insert_move_mark_in(&mut tx, b.target_thread, b.target_mark, b.now).await?;
     tx.commit().await
 }
