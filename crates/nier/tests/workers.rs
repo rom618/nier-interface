@@ -1358,9 +1358,24 @@ async fn a_message_to_a_registered_worker_found_gone_reports_it_whatever_its_row
 }
 
 #[tokio::test]
+async fn a_missing_repos_folder_does_not_block_a_worker_start() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let c = &env.state.config;
+    let _ = std::fs::remove_dir_all(&c.repos_dir);
+    let doc = json!({"projects": {c.topics_dir.to_string_lossy(): {"hasTrustDialogAccepted": true}, c.scratch_dir.to_string_lossy(): {"hasTrustDialogAccepted": true}}});
+    std::fs::write(&c.claude_json_path, doc.to_string()).unwrap();
+    say(&env, t, "hi").await;
+    env.settle(t).await;
+    assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 0);
+    assert!(!env.engine.names().is_empty());
+}
+
+#[tokio::test]
 async fn a_claude_code_worker_is_not_started_while_a_folder_is_untrusted() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
+    std::fs::create_dir_all(&env.state.config.repos_dir).unwrap();
     std::fs::write(&env.state.config.claude_json_path, r#"{"projects":{}}"#).unwrap();
     let (s, _) = env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
     env.settle(t).await;
