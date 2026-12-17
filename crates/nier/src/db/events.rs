@@ -174,6 +174,12 @@ pub async fn tool_events_since(pool: &Pool, thread_id: i64, since_ts: i64) -> Re
     sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND kind IN ('tool_call', 'tool_result') AND ts >= ? ORDER BY seq")).bind(thread_id).bind(since_ts).fetch_all(pool).await
 }
 
+pub async fn tool_pair(pool: &Pool, thread_id: i64, tool_use_id: &str) -> Result<(Option<EventRow>, Option<EventRow>), DbError> {
+    let call = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'tool_call' AND json_extract(body_json, '$.id') = ? ORDER BY seq LIMIT 1")).bind(thread_id).bind(tool_use_id).fetch_optional(pool).await?;
+    let result = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'tool_result' AND json_extract(body_json, '$.tool_use_id') = ? ORDER BY seq LIMIT 1")).bind(thread_id).bind(tool_use_id).fetch_optional(pool).await?;
+    Ok((call, result))
+}
+
 pub async fn last_visible(pool: &Pool, thread_id: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
     last_visible_after(pool, thread_id, 0, limit).await
 }

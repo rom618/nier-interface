@@ -1,0 +1,3 @@
+CREATE TABLE thread_tasks (id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id), num INTEGER NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('todo','run','done','removed')), progress INTEGER, note TEXT, created_by TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL, done_at INTEGER, UNIQUE (thread_id, num));
+CREATE TABLE thread_task_links (thread_id INTEGER NOT NULL, session_id TEXT NOT NULL, local_id TEXT NOT NULL, num INTEGER NOT NULL, PRIMARY KEY (thread_id, session_id, local_id));
+CREATE TABLE thread_task_steps (tool_use_id TEXT PRIMARY KEY, thread_id INTEGER NOT NULL, applied INTEGER NOT NULL);

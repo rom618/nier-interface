@@ -52,12 +52,29 @@ export function safeHref(href: string): string | null {
   return /^(https?:\/\/|mailto:|#|\/)/i.test(h) ? h : null;
 }
 
-export const TOPIC_DIRS = ["in", "out", "work", "pending", "scratch-out"];
+export const TOPIC_DIRS = ["in", "out", "work", "pending", "scratch-out", "tmp"];
 
-export function topicPath(raw: string, folder: string | null): string | null {
+export interface Areas {
+  folder: string;
+  scratch?: string;
+  home?: string;
+}
+
+const under = (p: string, base: string | undefined): string | null => (base && p.startsWith(`${base}/`) ? p.slice(base.length + 1) : null);
+
+export function topicPath(raw: string, areas: Areas | null): string | null {
   let p = raw.trim();
-  if (folder && p.startsWith(`${folder}/`)) p = p.slice(folder.length + 1);
-  else if (p.startsWith("/") || p.startsWith("./")) return null;
+  if (p.startsWith("~/")) {
+    if (!areas?.home) return null;
+    p = `${areas.home}/${p.slice(2)}`;
+  }
+  if (p.startsWith("/")) {
+    const inFolder = under(p, areas?.folder);
+    const inScratch = under(p, areas?.scratch);
+    if (inFolder !== null) p = inFolder;
+    else if (inScratch !== null) p = inScratch.startsWith("out/") ? `scratch-out/${inScratch.slice(4)}` : inScratch;
+    else return null;
+  } else if (p.startsWith("./")) return null;
   const parts = p.split("/");
   if (parts.length < 2 || parts.some((x) => x === "" || x === "..")) return null;
   if (!TOPIC_DIRS.includes(parts[0])) return null;
@@ -87,13 +104,13 @@ const SCAN = new RegExp(
     `(${OPEN}\\d+${CLOSE})`,
     ":([a-z0-9_+-]+):",
     "(?<![\\w/.-])([A-Za-z0-9][\\w.-]*)/([A-Za-z0-9][\\w.-]*)#(\\d+)\\b",
-    "(?<![\\w/.~-])((?:/[\\w.@+-]+)+|(?:in|out|work|pending|scratch-out)(?:/[\\w.@+-]+)+)",
+    "(?<![\\w/.~-])((?:/[\\w.@+-]+)+|~(?:/[\\w.@+-]+)+|(?:in|out|work|pending|scratch-out|tmp)(?:/[\\w.@+-]+)+)",
     ITEM_REFS,
   ].join("|"),
   "g",
 );
 
-export function splitText(text: string, folder: string | null): Seg[] {
+export function splitText(text: string, areas: Areas | null): Seg[] {
   const out: Seg[] = [];
   let last = 0;
   const push = (s: string) => {
@@ -122,7 +139,7 @@ export function splitText(text: string, folder: string | null): Seg[] {
         tail = t[0];
         raw = raw.slice(0, -tail.length);
       }
-      const p = topicPath(raw, folder);
+      const p = topicPath(raw, areas);
       if (p) {
         out.push({ kind: "file", text: raw, path: p });
         push(tail);

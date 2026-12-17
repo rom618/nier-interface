@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { Thread, Topic, WorkerState } from "../api/types";
 import { autoNotice, engineBadge, initialEngine, isAuto, pickable } from "../logic/engines";
 import { canAddThread, isChatTopic } from "../logic/topics";
-import { useCaps, useCurrent, useCurrentAgents, useSideView } from "../store/selectors";
+import { useCurrent, useCurrentAgents, useSideView } from "../store/selectors";
 import { openTasks } from "../logic/tasks";
 import { openDocPage } from "../store/reader";
 import { set, useStore } from "../store/store";
@@ -26,7 +26,6 @@ export function ChatHead() {
   const workers = useStore((s) => s.workers);
   const sideTab = useSideView();
   const mobile = useMobile();
-  const caps = useCaps();
   const tasks = useStore((s) => (s.current === null ? undefined : s.tasks[s.current]));
   if (!cur) return <div className="chead" />;
   const { thread, topic } = cur;
@@ -54,7 +53,7 @@ export function ChatHead() {
         <span className="cl">background</span>
         <span>{agents.filter((a) => a.state === "running").length}</span>
       </Chip>
-      {mobile && caps.has("tasks") && tasks && tasks.length > 0 && (
+      {mobile && tasks && tasks.length > 0 && (
         <Chip id="tasksChip" className="cnt" pressed={agOpen && sideTab === "agents"} title="Tasks of this thread (Alt T)" aria-label={`${openTasks(tasks).length} open tasks`} onClick={showTasks}>
           <IconCheck />
           <span className="cl">tasks</span>

@@ -40,6 +40,9 @@ pub fn validate(verb: &Verb, text: &str, data: Option<&Value>) -> Result<(), Str
         let target = data.and_then(|d| d.get("target")).and_then(Value::as_str);
         crate::services::sort_sessions::validate_session_action(action, target)?;
     }
+    if verb.name == "task-update" && item_id_of(data).is_none() {
+        return Err("data.id must be a task number".into());
+    }
     if verb.name == "item-done" && item_id_of(data).is_none() {
         return Err("data.id must be an item id".into());
     }
@@ -64,6 +67,24 @@ fn script_name(cmd: &str) -> String {
 
 pub use crate::services::model::verb::lookup;
 
+async fn kind_target_of(state: &AppState, worker: &WorkerRow, verb: &str, data: Option<&Value>) -> ServiceResult<Option<(i64, String)>> {
+    if verb != "propose-kind" {
+        return Ok(None);
+    }
+    let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let reference = match data.and_then(|d| d.get("topic")) {
+        None | Some(Value::Null) => thread.topic_id.to_string(),
+        Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(_) => return Err(ServiceError::BadRequest("data.topic must be a topic id or exact name".into())),
+    };
+    let target = crate::services::agent::resolve_topic(state, &reference).await.map_err(|e| match e {
+        ServiceError::NotFound => ServiceError::BadRequest(format!("data.topic {reference} is not a topic; topic_list gives the ids")),
+        other => other,
+    })?;
+    Ok(Some((target.id, target.name)))
+}
+
 pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str, data: Option<Value>) -> ServiceResult<Value> {
     let Some(known) = lookup(verb) else {
         let names: Vec<&str> = REGISTRY.iter().map(|v| v.name).collect();
@@ -73,6 +94,9 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
         return Err(ServiceError::BadRequest(format!("unknown verb {verb}; the verbs are: {}", names.join(", "))));
     };
     validate(known, text, data.as_ref()).map_err(ServiceError::BadRequest)?;
+    if let Some(out) = crate::services::tasks::press_verb(state, worker.thread_id, verb, text, data.as_ref()).await? {
+        return Ok(out);
+    }
     let choices = pending::normalize_choices(data.as_ref());
     let allow_other = data.as_ref().and_then(|d| d.get("allow_other")).and_then(Value::as_bool).unwrap_or(true);
     let blocking = known.blocking || (verb == "run-script" && data.as_ref().and_then(|d| d.get("blocking")).and_then(Value::as_bool) == Some(true));
@@ -128,21 +152,7 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
             _ => return Err(ServiceError::BadRequest("give exactly one of data.topic_id or data.new_topic".into())),
         });
     }
-    let mut kind_target: Option<(i64, String)> = None;
-    if verb == "propose-kind" {
-        let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
-        let reference = match data.as_ref().and_then(|d| d.get("topic")) {
-            None | Some(Value::Null) => thread.topic_id.to_string(),
-            Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
-            Some(Value::Number(n)) => n.to_string(),
-            Some(_) => return Err(ServiceError::BadRequest("data.topic must be a topic id or exact name".into())),
-        };
-        let target = crate::services::agent::resolve_topic(state, &reference).await.map_err(|e| match e {
-            ServiceError::NotFound => ServiceError::BadRequest(format!("data.topic {reference} is not a topic; topic_list gives the ids")),
-            other => other,
-        })?;
-        kind_target = Some((target.id, target.name));
-    }
+    let kind_target = kind_target_of(state, worker, verb, data.as_ref()).await?;
     let mut item_id = None;
     if let Some(kind) = known.item {
         let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
@@ -224,10 +234,19 @@ mod tests {
 
     #[test]
     fn registry_covers_the_plan_list() {
-        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-move", "propose-route", "propose-sort", "propose-session-sort", "item-done", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "todo-for-me", "review", "status", "blocked", "delivered", "decided", "costly", "problem"] {
+        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-move", "propose-route", "propose-sort", "propose-session-sort", "item-done", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "todo-for-me", "review", "status", "blocked", "delivered", "decided", "costly", "problem", "task-add", "task-update"] {
             assert!(lookup(v).is_some(), "{v}");
         }
-        assert_eq!(REGISTRY.len(), 25);
+        assert_eq!(REGISTRY.len(), 27);
+    }
+
+    #[test]
+    fn task_update_needs_a_numeric_id() {
+        let v = lookup("task-update").unwrap();
+        assert!(validate(v, "x", None).is_err());
+        assert!(validate(v, "x", Some(&json!({"id": "abc"}))).is_err());
+        assert!(validate(v, "x", Some(&json!({"id": 3}))).is_ok());
+        assert!(validate(lookup("task-add").unwrap(), "write it", None).is_ok());
     }
 
     #[test]

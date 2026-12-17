@@ -6,7 +6,7 @@ pub fn tools() -> Value {
     json!([
         {
             "name": "signal",
-            "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user. To ask the user questions with options, use AskUserQuestion as usual: Nier shows it as the same form. What the user must do, check or answer lives as an item (todo-for-you, check-this, question): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created (it cannot close imported TODO lines, La Poste messages, items of another topic or a question the user created); use item-done with the reason for a question or check of yours that became obsolete: it is withdrawn, and nothing changes if the user already answered. todo-for-you and check-this are only for what the user does himself: your own next steps (to test, to finish, to propose) go in your task list when you have one, or with todo-for-me when they must outlive this session, shown with the topic's tasks and not in the user's Later list. propose-split data: {parts: [{name, goal?, threads?: [ids of this topic's threads that move whole], range?: {thread_id, from_event, to_event?}}]}, a range moves the messages of one thread from that event id to to_event or to the end into a new thread of the part. propose-kind data: {kind: area or task, topic?: id or exact name of another topic (topic_list), default this topic}; the card names the target topic and nothing changes before the user accepts.",
+            "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user. To ask the user questions with options, use AskUserQuestion as usual: Nier shows it as the same form. What the user must do, check or answer lives as an item (todo-for-you, check-this, question): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created (it cannot close imported TODO lines, La Poste messages, items of another topic or a question the user created); use item-done with the reason for a question or check of yours that became obsolete: it is withdrawn, and nothing changes if the user already answered. todo-for-you and check-this are only for what the user does himself: your own next steps (to test, to finish, to propose) go in your task list when you have one, or with todo-for-me when they must outlive this session, shown with the topic's tasks and not in the user's Later list. propose-split data: {parts: [{name, goal?, threads?: [ids of this topic's threads that move whole], range?: {thread_id, from_event, to_event?}}]}, a range moves the messages of one thread from that event id to to_event or to the end into a new thread of the part. propose-kind data: {kind: area or task, topic?: id or exact name of another topic (topic_list), default this topic}; the card names the target topic and nothing changes before the user accepts. task-add (text: the task in the user's words; data {status?, progress? 0 to 5, note?}) and task-update (data {id: the task number, status? todo|run|done|removed, progress?, note?, text?}) keep the task list the user sees, for engines without task tools; the answer gives the task number.",
             "inputSchema": {"type": "object", "properties": {"verb": {"type": "string"}, "text": {"type": "string"}, "data": {"type": "object"}}, "required": ["verb", "text"]},
             "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}
         },
@@ -68,6 +68,10 @@ fn all_hit_text(h: &Value) -> String {
     format!("{place} ({when}){archived} {what}: {}", h["snippet"].as_str().unwrap_or("").replace('\n', " "))
 }
 
+fn signal_reply(v: &Value) -> String {
+    v.get("task_id").and_then(Value::as_i64).map(|n| format!("task #{n}")).unwrap_or_else(|| "shown to the user".into())
+}
+
 fn text_result(text: String, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
@@ -77,7 +81,7 @@ pub async fn call_tool(name: &str, args: &Value, caller: &dyn InternalCaller) ->
         "signal" => {
             let body = json!({"verb": args.get("verb"), "text": args.get("text"), "data": args.get("data")});
             match caller.call("POST", "/internal/button", Some(body)).await {
-                Ok((200, _)) => text_result("shown to the user".into(), false),
+                Ok((200, v)) => text_result(signal_reply(&v), false),
                 Ok((status, v)) => text_result(format!("not accepted ({status}): {}", v.get("error").and_then(Value::as_str).unwrap_or("")), true),
                 Err(e) => text_result(format!("nier is not reachable: {e}"), true),
             }
@@ -190,6 +194,12 @@ pub async fn serve<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin>(reader: R, mu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_signal_answer_names_a_task_number_or_says_shown() {
+        assert_eq!(signal_reply(&json!({"shown": true, "task_id": 4})), "task #4");
+        assert_eq!(signal_reply(&json!({"shown": true})), "shown to the user");
+    }
 
     #[test]
     fn the_tool_notes_say_not_to_restate_open_items() {

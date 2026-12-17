@@ -6692,10 +6692,14 @@ components:
         - blocking_items
         - needs_you
         - started
+        - scratch
+        - home
         properties:
           blocking_items:
             type: integer
             format: int64
+          home:
+            type: string
           last_activity:
             type:
             - integer
@@ -6714,6 +6718,8 @@ components:
           open_items:
             type: integer
             format: int64
+          scratch:
+            type: string
           started:
             type: boolean
           threads:

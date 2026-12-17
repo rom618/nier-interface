@@ -23,8 +23,14 @@ async function healthy(): Promise<boolean> {
 
 async function ensureInstance() {
   if (process.env.NIER_PERMISSION_JUDGE && process.env.NIER_PERMISSION_JUDGE !== "nier") throw new Error("recording needs the judge nier: unset NIER_PERMISSION_JUDGE");
-  if (await healthy()) return;
   const root = resolve(HERE, "../../..");
+  if (await healthy()) {
+    const head = execFileSync("git", ["-C", root, "rev-parse", "--short=12", "HEAD"], { encoding: "utf8" }).trim();
+    const running = ((await (await fetch(HEALTH)).json()) as { build?: string }).build;
+    if (running === head) return;
+    console.log(`test instance runs build ${running}, not ${head}: restarting it`);
+    execFileSync(join(root, "deploy/test-instance.sh"), ["stop"], { cwd: root, stdio: "inherit" });
+  }
   execFileSync(join(root, "deploy/test-instance.sh"), ["start"], { cwd: root, stdio: "inherit" });
   for (let i = 0; i < 40; i++) {
     if (await healthy()) return;

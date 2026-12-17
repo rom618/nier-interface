@@ -153,7 +153,7 @@ pub(super) async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRo
         Some(h) => HandoffState::Present { text: h.text },
         None => HandoffState::Missing,
     };
-    let block = crate::services::topics::topic_block(state, topic, &thread.engine).await?;
+    let block = crate::services::topics::topic_block(state, topic, thread.id, &thread.engine).await?;
     Ok(bootstrap::build_with_moves(&block, &handoff_state, &moves, &tail, state.engine.has(&thread.engine, "tool_search")))
 }
 

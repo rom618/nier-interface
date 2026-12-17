@@ -58,6 +58,7 @@ pub mod topic_files;
 pub mod large_files;
 pub mod culled_cleanup;
 pub mod upkeep;
+pub mod claude_version;
 pub mod update;
 pub mod usage;
 pub use usage::{ccflare, stats};

@@ -45,6 +45,8 @@ export function adaptTopic(v: TopicView): Topic {
     kind: kinds.includes(v.kind as TopicKind) ? (v.kind as TopicKind) : "task",
     state: states.includes(v.state as TopicState) ? (v.state as TopicState) : "active",
     folder: v.folder,
+    scratch: v.scratch,
+    home: v.home,
     perm_mode: PERM_MODES.includes(v.perm_mode as PermMode) ? (v.perm_mode as PermMode) : "auto",
     goal: v.goal ?? "",
     doc_page: v.doc_page ?? "",

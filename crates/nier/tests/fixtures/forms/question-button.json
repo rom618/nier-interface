@@ -1,6 +1,6 @@
 {
   "name": "question-button",
-  "claude_version": "2.1.350 (Claude Code)",
+  "claude_version": "2.1.351 (Claude Code)",
   "hook_payload": {
     "verb": "question",
     "text": "Ship it now?",
@@ -27,6 +27,6 @@
     "paste": "Answer to question #<id>: yes, ship it"
   },
   "accepted": {
-    "evidence": "Answer to question #86: yes, ship it\n\n<nier-app>Sent by the Nier app, not typed by the person.</nier-app>\nQuestion #86 was: \"Ship it now?\""
+    "evidence": "Answer to question #138: yes, ship it\n\n<nier-app>Sent by the Nier app, not typed by the person.</nier-app>\nQuestion #138 was: \"Ship it now?\""
   }
 }
