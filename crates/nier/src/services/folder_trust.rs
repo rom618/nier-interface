@@ -55,7 +55,7 @@ pub fn blocked_message(label: &str, missing: &[String]) -> String {
 pub async fn check_worker_start(state: &AppState, engine: &str) -> ServiceResult<()> {
     let Some(p) = crate::engine::profile_of(engine).filter(|p| p.trust_dialog) else { return Ok(()) };
     let path = state.config.claude_json_path.clone();
-    let dirs: Vec<PathBuf> = folders(&state.config).into_iter().cloned().collect();
+    let dirs: Vec<PathBuf> = folders(&state.config).into_iter().filter(|d| d.exists()).cloned().collect();
     let checked = tokio::task::spawn_blocking(move || missing(&path, &dirs.iter().collect::<Vec<_>>()))
         .await
         .map_err(|e| ServiceError::Internal(e.to_string()))?;
