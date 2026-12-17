@@ -44,6 +44,8 @@ export interface Topic {
   kind: TopicKind;
   state: TopicState;
   folder: string;
+  scratch?: string;
+  home?: string;
   perm_mode: PermMode;
   goal: string;
   doc_page: string;

@@ -48,6 +48,8 @@ pub struct TopicView {
     pub started: bool,
     pub last_activity: Option<i64>,
     pub moved_to: Option<q::MovedTo>,
+    pub scratch: String,
+    pub home: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
@@ -100,6 +102,7 @@ pub fn needs_you(blocking: i64, stale: i64) -> bool {
 }
 
 pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicView> {
+    let id = topic.id;
     let last_line = q::last_line(&state.pool, topic.id).await?;
     let activity = q::thread_activity(&state.pool, topic.id).await?;
     let threads = thread_views(state, q::threads_of_topic(&state.pool, topic.id).await?, &activity).await?;
@@ -116,6 +119,8 @@ pub async fn view(state: &AppState, topic: q::TopicRow) -> ServiceResult<TopicVi
         started: last_activity.is_some(),
         last_activity,
         moved_to,
+        scratch: crate::services::topic_files::scratch_dir(&state.config, id).to_string_lossy().into_owned(),
+        home: crate::config::home().to_string_lossy().into_owned(),
     })
 }
 
