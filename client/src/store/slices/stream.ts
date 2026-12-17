@@ -186,8 +186,9 @@ async function runRefresh() {
   rt.refreshBuf = buf;
   set({ fetched: {} });
   try {
+    const seq = ++rt.topicsSeq;
     const topics = await api.listTopics();
-    set((s) => ({ topics: keepPending(topics, s.topics) }));
+    if (seq === rt.topicsSeq) set((s) => ({ topics: keepPending(topics, s.topics) }));
     set({ items: await loadItems() });
     await loadWorkers();
     await loadSlots();
@@ -300,9 +301,11 @@ export function handleStream(m: StreamMessage) {
   }
 }
 
-async function loadTopics() {
+export async function loadTopics() {
   try {
-    set({ topics: await api.listTopics() });
+    const seq = ++rt.topicsSeq;
+    const topics = await api.listTopics();
+    if (seq === rt.topicsSeq) set({ topics });
   } catch {
     return;
   }

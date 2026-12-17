@@ -139,6 +139,21 @@ async fn engine_route_knows_claude_code_pi_and_codex() {
 }
 
 #[tokio::test]
+async fn a_real_engine_change_tells_the_clients_to_reload_topics() {
+    let env = common::env().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let thread = t["threads"][0]["id"].as_i64().unwrap();
+    let mut rx = env.state.bus.subscribe();
+    let topics_sent = |rx: &mut tokio::sync::broadcast::Receiver<nier::services::stream::StreamMsg>| std::iter::from_fn(|| rx.try_recv().ok()).filter(|m| matches!(m, nier::services::stream::StreamMsg::Topics)).count();
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!(s, 200);
+    assert_eq!(topics_sent(&mut rx), 1);
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!(s, 200);
+    assert_eq!(topics_sent(&mut rx), 0);
+}
+
+#[tokio::test]
 async fn file_list_walks_folder_skips_hidden_and_respects_gitignore() {
     let env = common::env().await;
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;

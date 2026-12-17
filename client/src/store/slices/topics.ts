@@ -26,7 +26,7 @@ import { getState, saveLocal, set } from "../store";
 import { fail, focusComposer, openThread, openWait, saveLastThreads, toast } from "./nav";
 import { showApplied } from "./stats";
 import { placeTopic, unpinSlot } from "./slots";
-import { refresh } from "./stream";
+import { loadTopics, refresh } from "./stream";
 
 export interface TopicsSlice {
   topics: Topic[];
@@ -318,13 +318,16 @@ export async function changeEngine(topicId: number, threadId: number, engine: st
   const patch = (value: string) => set((s) => ({ topics: s.topics.map((t) => (t.id === topicId ? { ...t, threads: t.threads.map((x) => (x.id === threadId ? { ...x, engine: value } : x)) } : t)) }));
   const before = findThread(getState().topics, threadId)?.thread.engine;
   if (before === undefined || before === engine) return;
+  rt.topicsSeq++;
   patch(engine);
   try {
     const r = await api.setEngine(threadId, engine);
-    if (r.engine !== engine) patch(r.engine);
+    rt.topicsSeq++;
+    patch(r.engine);
   } catch (e) {
     patch(before);
     toast(`Not changed: ${fail(e)}`);
+    void loadTopics();
   }
 }
 

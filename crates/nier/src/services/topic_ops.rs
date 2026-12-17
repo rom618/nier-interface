@@ -163,6 +163,7 @@ pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> Servi
     let text = format!("Engine changed: {} \u{2192} {}, resumed from a summary", engine_label(&thread.engine), engine_label(engine));
     let body = serde_json::json!({"kind": "engine", "text": text, "from": thread.engine, "to": engine, "session_id": session});
     crate::services::conversation::append(state, crate::services::conversation::Append { thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await?;
+    state.bus.send(crate::services::stream::StreamMsg::Topics);
     Ok(EngineOut { engine: engine.to_string(), applies: applies.into(), auto })
 }
 

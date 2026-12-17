@@ -6,6 +6,7 @@ export const rt = {
   creations: new Map<number, Promise<number>>(),
   creating: 0,
   refreshWanted: false,
+  topicsSeq: 0,
   stream: null as { close(): void } | null,
   streamSeen: false,
   refreshing: null as Promise<void> | null,
