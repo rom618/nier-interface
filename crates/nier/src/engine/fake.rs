@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -27,6 +27,7 @@ pub struct FakeEngine {
     context_reads: AtomicU64,
     session_reads: Mutex<HashMap<String, SessionRead>>,
     boxes: Mutex<HashMap<String, InputBox>>,
+    activity: Mutex<HashSet<String>>,
 }
 
 impl FakeEngine {
@@ -36,6 +37,15 @@ impl FakeEngine {
 
     pub fn set_input_box(&self, name: &str, text: InputBox) {
         self.boxes.lock().unwrap().insert(name.to_string(), text);
+    }
+
+    pub fn set_activity_shown(&self, name: &str, shown: bool) {
+        let mut set = self.activity.lock().unwrap();
+        if shown {
+            set.insert(name.to_string());
+        } else {
+            set.remove(name);
+        }
     }
 
     pub fn context_reads(&self) -> u64 {
@@ -212,6 +222,10 @@ impl Engine for FakeEngine {
 
     async fn input_box(&self, handle: &WorkerHandle) -> InputBox {
         self.boxes.lock().unwrap().get(&handle.name).cloned().unwrap_or(InputBox::Unreadable)
+    }
+
+    async fn activity_shown(&self, handle: &WorkerHandle) -> bool {
+        self.activity.lock().unwrap().contains(&handle.name)
     }
 
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {

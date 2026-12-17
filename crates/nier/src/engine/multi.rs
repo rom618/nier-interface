@@ -76,6 +76,10 @@ impl Engine for MultiEngine {
         self.route(&handle.name).input_box(handle).await
     }
 
+    async fn activity_shown(&self, handle: &WorkerHandle) -> bool {
+        self.route(&handle.name).activity_shown(handle).await
+    }
+
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {
         self.route(&handle.name).stop(handle).await
     }

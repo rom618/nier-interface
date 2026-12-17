@@ -40,7 +40,11 @@ async fn settle_interrupt(state: AppState, running: std::sync::Arc<Running>, see
     let thread_id = running.thread_id;
     let mut returned = None;
     match state.engine.input_box(&running.handle).await {
-        InputBox::Text(text) if text.is_empty() => {}
+        InputBox::Text(text) if text.is_empty() => {
+            if state.engine.activity_shown(&running.handle).await {
+                return;
+            }
+        }
         InputBox::Text(text) => {
             let Ok(sent) = events_q::last_sent_text(&state.pool, thread_id).await else { return };
             let shown = InputBox::Text(text.clone());
