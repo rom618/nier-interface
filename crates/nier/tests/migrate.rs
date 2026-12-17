@@ -446,6 +446,18 @@ async fn uc_migrate_7_trust_subcommand_runs_alone_and_dry_run_writes_nothing() {
     assert_eq!(trust_backups(&fx), vec![r#"{"projects":{}}"#.to_string()]);
 }
 
+#[tokio::test]
+async fn uc_migrate_7_trust_creates_a_missing_claude_json() {
+    let fx = fixture().await;
+    let path = fx.env.state.config.claude_json_path.clone();
+    std::fs::remove_file(&path).unwrap();
+    let r = migrate::trust_only(&fx.env.state, &FakeProcs::default(), &fx.opts(false)).unwrap();
+    assert!(r.ok, "{:?}", r.lines);
+    let got: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(got["projects"].as_object().unwrap().len(), 3);
+    assert!(trust_backups(&fx).is_empty());
+}
+
 fn trust_backups(fx: &Fx) -> Vec<String> {
     let path = &fx.env.state.config.claude_json_path;
     let prefix = format!("{}.before-nier-", path.file_name().unwrap().to_string_lossy());

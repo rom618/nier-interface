@@ -1,10 +1,13 @@
 use crate::AppState;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugKind};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const KEY: &str = "hasTrustDialogAccepted";
+const REREADS: usize = 3;
+const REREAD_GAP: Duration = Duration::from_millis(100);
 
 pub const HINT: &str = "quit every claude process, then run `nier migrate trust`";
 
@@ -17,8 +20,22 @@ pub fn is_trusted(doc: &Value, folder: &str) -> bool {
 }
 
 pub(crate) fn read(path: &Path) -> ServiceResult<Value> {
-    let text = std::fs::read_to_string(path).map_err(|e| ServiceError::Conflict(format!("cannot read {}: {e}", path.display())))?;
-    serde_json::from_str(&text).map_err(|e| ServiceError::Conflict(format!("{} is not valid JSON: {e}", path.display())))
+    let mut rereads = 0;
+    loop {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Object(Map::new())),
+            Err(e) => return Err(ServiceError::Conflict(format!("cannot read {}: {e}", path.display()))),
+        };
+        match serde_json::from_str(&text) {
+            Ok(v) => return Ok(v),
+            Err(_) if rereads < REREADS => {
+                rereads += 1;
+                std::thread::sleep(REREAD_GAP);
+            }
+            Err(e) => return Err(ServiceError::Conflict(format!("{} is not valid JSON: {e}", path.display()))),
+        }
+    }
 }
 
 fn covered(doc: &Value, folder: &Path) -> bool {
@@ -36,11 +53,19 @@ pub fn blocked_message(label: &str, missing: &[String]) -> String {
 
 pub async fn check_worker_start(state: &AppState, engine: &str) -> ServiceResult<()> {
     let Some(p) = crate::engine::profile_of(engine).filter(|p| p.trust_dialog) else { return Ok(()) };
-    let missing = missing(&state.config.claude_json_path, &folders(&state.config))?;
-    if missing.is_empty() {
-        return Ok(());
-    }
-    let msg = blocked_message(p.label, &missing);
+    let path = state.config.claude_json_path.clone();
+    let dirs: Vec<PathBuf> = folders(&state.config).into_iter().cloned().collect();
+    let checked = tokio::task::spawn_blocking(move || missing(&path, &dirs.iter().collect::<Vec<_>>()))
+        .await
+        .map_err(|e| ServiceError::Internal(e.to_string()))?;
+    let msg = match checked {
+        Ok(m) if m.is_empty() => return Ok(()),
+        Ok(m) => blocked_message(p.label, &m),
+        Err(e) => {
+            bugs::report(state, BugKind::WorkerStartBlocked, Some("trust"), &e.to_string()).await;
+            return Err(e);
+        }
+    };
     bugs::report(state, BugKind::WorkerStartBlocked, Some("trust"), &msg).await;
     Err(ServiceError::Conflict(msg))
 }
@@ -55,5 +80,11 @@ mod tests {
         let f = d.path().join("c.json");
         std::fs::write(&f, r#"{"projects":{"/a":{"hasTrustDialogAccepted":true},"/p":{"hasTrustDialogAccepted":true}}}"#).unwrap();
         assert_eq!(missing(&f, &[&PathBuf::from("/a"), &PathBuf::from("/b"), &PathBuf::from("/p/q/r")]).unwrap(), vec!["/b"]);
+    }
+
+    #[test]
+    fn read_of_a_missing_file_is_an_empty_object() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(read(&d.path().join("none.json")).unwrap(), serde_json::json!({}));
     }
 }

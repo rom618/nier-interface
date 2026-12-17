@@ -1359,6 +1359,19 @@ async fn a_trust_refusal_does_not_start_cold_instead_of_resuming() {
 }
 
 #[tokio::test]
+async fn a_missing_claude_json_refuses_with_the_hint_and_a_bug() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    std::fs::remove_file(&env.state.config.claude_json_path).unwrap();
+    say(&env, t, "hi").await;
+    env.settle(t).await;
+    assert!(env.engine.names().is_empty());
+    assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 1);
+    let msg = env.sink.reports.lock().unwrap()[0].message.clone();
+    assert!(msg.contains("nier migrate trust"), "{msg}");
+}
+
+#[tokio::test]
 async fn a_trusted_parent_covers_the_three_folders() {
     let env = common::env().await;
     let before = std::fs::read_to_string(&env.state.config.claude_json_path).unwrap();

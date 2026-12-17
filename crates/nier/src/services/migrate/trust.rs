@@ -23,9 +23,11 @@ fn write_atomic(path: &Path, doc: &Value) -> ServiceResult<()> {
     let io = |e: std::io::Error| ServiceError::Internal(format!("write {}: {e}", path.display()));
     let text = serde_json::to_string_pretty(doc).map_err(|e| ServiceError::Internal(e.to_string()))?;
     std::fs::write(&tmp, text).map_err(io)?;
-    if let Ok(meta) = std::fs::metadata(path) {
-        std::fs::set_permissions(&tmp, meta.permissions()).map_err(io)?;
-    }
+    let perms = match std::fs::metadata(path) {
+        Ok(meta) => meta.permissions(),
+        Err(_) => std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    };
+    std::fs::set_permissions(&tmp, perms).map_err(io)?;
     std::fs::rename(&tmp, path).map_err(io)
 }
 
@@ -114,7 +116,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), r#"{"a":1,"projects":{}}"#);
         assert!(matches!(ensure(&p, "/t", false, Duration::ZERO).unwrap(), Outcome::Added));
         assert!(matches!(ensure(&p, "/t", false, Duration::ZERO).unwrap(), Outcome::Already));
-        assert!(ensure(&d.path().join("missing.json"), "/t", false, Duration::ZERO).is_err());
     }
 
     #[test]

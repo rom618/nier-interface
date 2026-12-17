@@ -626,7 +626,7 @@ fn trust_lines(state: &AppState, procs: &dyn ProcessLister, opts: &Opts) -> Serv
         for dir in folders {
             missing |= matches!(trust::ensure(path, &dir.to_string_lossy(), true, opts.verify_wait)?, trust::Outcome::WouldAdd);
         }
-        if missing {
+        if missing && path.exists() {
             let copy = trust::backup(path, now_ms())?;
             out.push(format!("BACKUP {} -> {}", short(path, &opts.home), short(&copy, &opts.home)));
         }

@@ -71,7 +71,7 @@ Actor: rom in a terminal, service stopped.
 - UC-migrate-7: `projects[<topics_dir>]`, `projects[<scratch_dir>]` and `projects[<repos_dir>]` (workers get the last two as `--add-dir`, which asks for trust too) get `hasTrustDialogAccepted = true` in `.claude.json` (key
   order and other keys kept, temp file then rename, re-read after 5 s). Before the first write a copy
   of the file goes to `<.claude.json>.before-nier-<unix ms>` next to it (`BACKUP` line; never
-  overwritten, none when the three keys are already there). `nier migrate trust [--dry-run]` does only this
+  overwritten, none when the three keys are already there). An absent file is created, without a copy. `nier migrate trust [--dry-run]` does only this
   and refuses (`TRUST refused` with the pids, failure exit code, file and copy untouched) while any
   `claude` process of this user runs, whatever its cwd. At the end of a full `nier migrate`, if such a
   process runs, the moves stay done, the trust write is skipped and the run prints `TRUST skipped: N
