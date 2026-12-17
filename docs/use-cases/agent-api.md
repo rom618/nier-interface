@@ -94,6 +94,10 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   with 409 and nothing moves.
 - UC-move-events-7 (cargo) Undo refuses (409) while a worker cannot be stopped (a running
   background shell) or a thread waits for an answer, and puts the messages back once both are free.
+- UC-move-events-8 (cargo) Moved messages keep their read state: the target thread's read
+  position advances only over moved messages the source had read, and no message becomes unread.
+- UC-move-events-9 (cargo) An item made from a moved message that already left the thread stays
+  where it is and is not in the plan.
 
 Alternative and failure scenarios: a busy worker of either topic answers 409 (also on a dry run);
 a target that is not an area for a move answers 400; an item reopen that would duplicate an open

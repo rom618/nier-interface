@@ -320,3 +320,75 @@ async fn uc_move_events_7_undo_waits_for_both_workers_to_stop() {
         assert!(back.contains(i));
     }
 }
+
+async fn set_read(env: &common::Env, thread: i64, seq: i64) {
+    sqlx::query("UPDATE threads SET read_seq = ? WHERE id = ?").bind(seq).bind(thread).execute(&env.state.pool).await.unwrap();
+}
+
+async fn read_of(env: &common::Env, thread: i64) -> i64 {
+    nier::db::sort::read_seq(&env.state.pool, thread).await.unwrap()
+}
+
+async fn max_of(env: &common::Env, thread: i64) -> i64 {
+    nier::db::sort::max_seq(&env.state.pool, thread).await.unwrap()
+}
+
+#[tokio::test]
+async fn uc_move_events_8_moved_messages_keep_their_read_state() {
+    let env = common::env().await;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    say(&env, second, "before").await;
+    let two = by_text(&env.events(first).await, "two");
+    set_read(&env, second, max_of(&env, second).await).await;
+    set_read(&env, first, two["seq"].as_i64().unwrap() - 1).await;
+    let before = max_of(&env, second).await;
+    mv(&env, first, two["id"].as_i64().unwrap(), None, second, false).await.unwrap();
+    let moved = env.events(second).await.into_iter().find(|e| e["id"] == two["id"]).unwrap()["seq"].as_i64().unwrap();
+    let read = read_of(&env, second).await;
+    assert!(read >= before, "{read} < {before}");
+    assert!(read < moved, "{read} >= {moved}");
+
+    let (_area, first, second) = {
+        let (s, t) = env.call("POST", "/api/topics", Some(json!({"name": "other", "kind": "area"}))).await;
+        assert_eq!(s, 200, "{t}");
+        let area = t["id"].as_i64().unwrap();
+        let (s, t2) = env.call("POST", "/api/topics", Some(json!({"name": "other2", "kind": "area", "parent_topic": area}))).await;
+        assert_eq!(s, 200, "{t2}");
+        (area, t["threads"][0]["id"].as_i64().unwrap(), t2["threads"][1]["id"].as_i64().unwrap())
+    };
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    say(&env, second, "before").await;
+    let two = by_text(&env.events(first).await, "two");
+    set_read(&env, second, max_of(&env, second).await).await;
+    set_read(&env, first, max_of(&env, first).await).await;
+    let before = max_of(&env, second).await;
+    mv(&env, first, two["id"].as_i64().unwrap(), None, second, false).await.unwrap();
+    let read = read_of(&env, second).await;
+    assert!(read >= before, "{read} < {before}");
+    assert_eq!(read, max_of(&env, second).await);
+}
+
+#[tokio::test]
+async fn uc_move_events_9_an_item_that_left_the_thread_stays_where_it_is() {
+    let env = common::env().await;
+    let pool = &env.state.pool;
+    let (_src, st) = topic(&env, "src", "task").await;
+    let (_dst, dt) = topic(&env, "dst", "task").await;
+    let (elsewhere, et) = topic(&env, "elsewhere", "task").await;
+    say(&env, st, "one").await;
+    say(&env, st, "two").await;
+    let events = env.events(st).await;
+    let two = by_text(&events, "two");
+    let from = two["id"].as_i64().unwrap();
+    let ev = events.iter().find(|e| e["kind"] == "assistant_text" && e["seq"].as_i64() > two["seq"].as_i64()).unwrap()["id"].as_i64().unwrap();
+    let item = nier::db::items::insert(pool, &nier::db::items::NewItem { kind: "later".into(), short: "x".into(), text: "x".into(), topic_id: Some(elsewhere), thread_id: Some(et), event_id: Some(ev), allow_other: true, ..Default::default() }, 1).await.unwrap().id;
+
+    let v = mv(&env, st, from, None, dt, true).await.unwrap();
+    assert!(v["plan"].as_array().unwrap().iter().all(|l| !l.as_str().unwrap().contains("item")), "{v}");
+    mv(&env, st, from, None, dt, false).await.unwrap();
+    let at: (Option<i64>, Option<i64>) = sqlx::query_as("SELECT thread_id, topic_id FROM items WHERE id = ?").bind(item).fetch_one(pool).await.unwrap();
+    assert_eq!(at, (Some(et), Some(elsewhere)));
+}

@@ -66,7 +66,7 @@ pub async fn apply(state: &AppState, thread_id: i64, from_event: i64, to_event: 
     ensure_free(state, source.id, &source.title).await?;
     ensure_free(state, target.id, &target.title).await?;
     let ids: Vec<i64> = events.iter().map(|e| e.id).collect();
-    let items = sq::item_snaps_of_events(&state.pool, &ids).await?;
+    let items = sq::item_snaps_of_events(&state.pool, source.id, &ids).await?;
     let n = plural(events.len(), "event");
     let mut plan = vec![format!("move {n} of {} ({}) after the last message of {} ({})", source.title, source_topic.name, target.title, target_topic.name)];
     if !items.is_empty() {
@@ -81,11 +81,13 @@ pub async fn apply(state: &AppState, thread_id: i64, from_event: i64, to_event: 
     }
     let source_read_seq = sq::read_seq(&state.pool, source.id).await?;
     let target_read_seq = sq::read_seq(&state.pool, target.id).await?;
+    let target_was_read = target_read_seq >= sq::max_seq(&state.pool, target.id).await?;
+    let read_count = events.iter().filter(|e| e.seq <= source_read_seq).count() as i64;
     for t in [source.id, target.id] {
         state.stop_thread(t).await.map_err(|e| not_stopped("a worker of the move", e))?;
     }
     let item_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
-    let first_seq = sq::move_events(&state.pool, &EventsMove { source_thread: source.id, target_thread: target.id, target_topic: target_topic.id, events: &ids, items: &item_ids, unarchive: target.archived }).await?;
+    let first_seq = sq::move_events(&state.pool, &EventsMove { source_thread: source.id, target_thread: target.id, target_topic: target_topic.id, events: &ids, items: &item_ids, unarchive: target.archived, read_count, target_was_read }).await?;
     let before = MoveBefore { source_thread: source.id, target_thread: target.id, events, first_seq, source_read_seq, target_read_seq, target_archived: target.archived, items };
     let summary = format!("moved {n} from {} to {}", source.title, target.title);
     let mut touched = vec![source_topic.id];
@@ -112,7 +114,7 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
         return Err(ServiceError::Conflict("the thread the messages came from has new messages since the move; undo refused".into()));
     }
     let ids: Vec<i64> = b.events.iter().map(|e| e.id).collect();
-    let now = sq::item_snaps_of_events(&state.pool, &ids).await?;
+    let now = sq::item_snaps_of_events(&state.pool, target.id, &ids).await?;
     if b.items.iter().any(|i| !now.iter().any(|n| n.id == i.id && n.thread_id == Some(target.id) && n.topic_id == Some(target.topic_id))) {
         return Err(ServiceError::Conflict("an item of the moved messages changed place since the move; undo refused".into()));
     }
