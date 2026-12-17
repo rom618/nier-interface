@@ -158,6 +158,7 @@ pub(super) async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRo
 }
 
 pub(super) async fn start_worker(state: &AppState, thread: &topics_q::ThreadRow, resume: Option<String>) -> ServiceResult<Arc<Running>> {
+    crate::services::folder_trust::check_worker_start(state, &thread.engine).await?;
     if let Some(session) = &resume {
         match start_worker_inner(state, thread, Some(session.clone())).await {
             Ok(r) => return Ok(r),
@@ -183,7 +184,6 @@ pub(super) async fn release_unechoed(state: &AppState, thread_id: i64, resumed: 
 
 pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::ThreadRow, resume: Option<String>) -> ServiceResult<Arc<Running>> {
     let topic = topics_q::get_topic(&state.pool, thread.topic_id).await?.ok_or(ServiceError::NotFound)?;
-    crate::services::folder_trust::check_worker_start(state, &thread.engine).await?;
     let folder = std::path::PathBuf::from(&topic.folder);
     crate::services::slots::ensure_slot(state, topic.id).await?;
     release_unechoed(state, thread.id, resume.is_some()).await?;
@@ -313,6 +313,7 @@ pub async fn resume_full(state: &AppState, thread_id: i64) -> ServiceResult<()> 
         }
         stop_without_handoff(state, &running).await;
     }
+    crate::services::folder_trust::check_worker_start(state, &thread.engine).await?;
     start_worker_inner(state, &thread, Some(session)).await.map(|_| ())
 }
 

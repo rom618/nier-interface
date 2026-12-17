@@ -1340,6 +1340,25 @@ async fn a_claude_code_worker_is_not_started_while_a_folder_is_untrusted() {
 }
 
 #[tokio::test]
+async fn a_trust_refusal_does_not_start_cold_instead_of_resuming() {
+    let env = common::env().await;
+    let trusted = std::fs::read_to_string(&env.state.config.claude_json_path).unwrap();
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember 42").await;
+    env.wait_events(t, 2).await;
+    env.engine.set_session_read("session-nier-1", "claude-opus-5-5", 50_000, Some(nier::db::now_ms()));
+    env.engine.kill("nier-1").await.unwrap();
+    std::fs::write(&env.state.config.claude_json_path, r#"{"projects":{}}"#).unwrap();
+    say(&env, t, "still there").await;
+    env.settle(t).await;
+    assert!(!env.engine.names().contains(&"nier-2".to_string()));
+    assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 1);
+    std::fs::write(&env.state.config.claude_json_path, trusted).unwrap();
+    say(&env, t, "again").await;
+    assert_eq!(env.engine.spec("nier-2").unwrap().resume, Some(nier::engine::Resume { session: "session-nier-1".into(), fork: false }));
+}
+
+#[tokio::test]
 async fn a_trusted_parent_covers_the_three_folders() {
     let env = common::env().await;
     let before = std::fs::read_to_string(&env.state.config.claude_json_path).unwrap();
