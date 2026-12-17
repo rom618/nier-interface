@@ -127,7 +127,7 @@ impl Status {
 pub struct Effects {
     pub internal: bool,
     pub working_changed: Option<bool>,
-    pub tasks_changed: bool,
+    pub task_result: Option<String>,
     pub shells_changed: bool,
     pub drift: Option<(&'static str, String)>,
     pub estimate: bool,
@@ -336,12 +336,11 @@ fn tool_call(s: &mut Status, id: &String, name: &String, input: &Value, now: i64
     s.turn_open = true;
 }
 
-type ResultOut = (bool, bool, Option<(&'static str, String)>);
+type ResultOut = (Option<String>, bool, Option<(&'static str, String)>);
 
 fn tool_result(s: &mut Status, tool_use_id: &String, content: &String, is_error: bool, now: i64) -> ResultOut {
     let mut drift = None;
     let mut shells_changed = false;
-    let tasks_changed;
     let (wants_bg, wants_stop) = (s.expect_bg.remove(tool_use_id), s.expect_stop.remove(tool_use_id));
     if !is_error && wants_bg && crate::services::activity::background_id(content).is_none() {
         drift = Some(("background-start", format!("a background command or monitor result has no background id: {}", clip_bytes_cut(content, 300))));
@@ -353,7 +352,7 @@ fn tool_result(s: &mut Status, tool_use_id: &String, content: &String, is_error:
         s.tools_idle_since = now;
     }
     s.fg_bash.remove(tool_use_id);
-    tasks_changed = s.task_calls.remove(tool_use_id);
+    let task_result = s.task_calls.remove(tool_use_id).then(|| tool_use_id.clone());
     let command = s.bash_cmds.remove(tool_use_id);
     if content.starts_with(crate::services::activity::BG_RESULT_PREFIX) {
         s.bg_confirmed += 1;
@@ -375,7 +374,7 @@ fn tool_result(s: &mut Status, tool_use_id: &String, content: &String, is_error:
     }
     s.turn.tool_result(tool_use_id, content);
     s.turn_open = true;
-    (tasks_changed, shells_changed, drift)
+    (task_result, shells_changed, drift)
 }
 
 fn count_lines(s: &mut Status, kind: &EngineEventKind) {
@@ -390,7 +389,7 @@ fn count_lines(s: &mut Status, kind: &EngineEventKind) {
 fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i64, fx: &mut Effects) {
     let internal = s.tracker.observe(kind);
     let before = s.working;
-    let mut tasks_changed = false;
+    let mut task_result = None;
     let mut shells_changed = false;
     let mut drift = None;
     s.last_activity = now;
@@ -423,7 +422,7 @@ fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i6
         EngineEventKind::ToolCall { id, name, input } => tool_call(s, id, name, input, now),
         EngineEventKind::ToolResult { tool_use_id, content, is_error } => {
             let out = tool_result(s, tool_use_id, content, *is_error, now);
-            tasks_changed = out.0;
+            task_result = out.0;
             shells_changed = out.1;
             drift = out.2;
         }
@@ -454,7 +453,7 @@ fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i6
     }
     fx.internal = internal;
     fx.working_changed = (s.working != before).then_some(s.working);
-    fx.tasks_changed = tasks_changed;
+    fx.task_result = task_result;
     fx.shells_changed = shells_changed;
     fx.drift = drift;
     match kind {

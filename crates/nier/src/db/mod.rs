@@ -12,6 +12,7 @@ pub mod perm_rules;
 pub mod slots;
 pub mod sort;
 pub mod sessions;
+pub mod tasks;
 pub mod topics;
 pub mod transcripts;
 pub mod warmups;
