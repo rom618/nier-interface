@@ -14,7 +14,7 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 #[derive(Clone, Default)]
 pub struct Link {
     pub running: Arc<Mutex<bool>>,
-    pub methods: Arc<Mutex<HashMap<i64, &'static str>>>,
+    pub methods: Arc<Mutex<HashMap<i64, String>>>,
     pub requests: Arc<Mutex<Vec<(Value, Value)>>>,
     pub prompts: Arc<Mutex<Vec<(i64, String)>>>,
 }
@@ -167,8 +167,8 @@ impl Parser {
     fn response(&mut self, id: &Value, v: &Value) -> Vec<EngineEvent> {
         let method = id.as_i64().and_then(|i| lock(&self.link.methods).remove(&i));
         if let Some(error) = v.get("error") {
-            let prompt = matches!(method, Some(PROMPT) | Some(COMPACT));
-            let label = if prompt { "the prompt" } else { method.unwrap_or("a request") };
+            let prompt = matches!(method.as_deref(), Some(PROMPT) | Some(COMPACT));
+            let label = if prompt { "the prompt".to_string() } else { method.unwrap_or_else(|| "a request".to_string()) };
             let mut out: Vec<EngineEvent> = Vec::new();
             if prompt {
                 out.extend(self.flush("end_turn"));
@@ -201,7 +201,7 @@ impl Parser {
                 out.push(ev(None, EngineEventKind::ContextUsed { tokens: self.used }));
             }
         }
-        if method == Some(COMPACT) && !cancelled {
+        if method.as_deref() == Some(COMPACT) && !cancelled {
             out.push(ev(Some(format!("agy:{}:{id}:compacted", self.scope)), EngineEventKind::Compacted));
         }
         if cancelled {
@@ -275,8 +275,8 @@ mod tests {
     #[test]
     fn the_recorded_tool_turn_gives_calls_results_text_usage_and_one_turn_end() {
         let (mut p, link) = parser();
-        link.methods.lock().unwrap().insert(3, PROMPT);
-        link.methods.lock().unwrap().insert(4, PROMPT);
+        link.methods.lock().unwrap().insert(3, PROMPT.into());
+        link.methods.lock().unwrap().insert(4, PROMPT.into());
         let e = run_file(&mut p, TOOLS);
         let k: Vec<String> = e
             .iter()
@@ -340,7 +340,7 @@ mod tests {
     #[test]
     fn the_recorded_cancel_gives_usage_then_the_interrupt_text_and_no_turn_end() {
         let (mut p, link) = parser();
-        link.methods.lock().unwrap().insert(4, PROMPT);
+        link.methods.lock().unwrap().insert(4, PROMPT.into());
         let cancelled = TOOLS.lines().rev().find(|l| l.contains("cancelled")).unwrap();
         let e = p.parse_line(cancelled);
         assert!(matches!(&e[0].kind, EngineEventKind::Usage { input: 2161, output: 561, cache_read: 8121, cache_write: 0, model, .. } if model == "gemini-4-hydrogen"), "{e:?}");
@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn a_tool_update_after_a_cancel_neither_restarts_the_turn_nor_repeats_the_call() {
         let (mut p, link) = parser();
-        link.methods.lock().unwrap().insert(7, PROMPT);
+        link.methods.lock().unwrap().insert(7, PROMPT.into());
         let call = update(json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "name": "run_command", "status": "in_progress", "rawInput": {"CommandLine": "sleep 60"}}));
         assert_eq!(feed(&mut p, call).len(), 1);
         feed(&mut p, json!({"jsonrpc": "2.0", "id": 7, "result": {"stopReason": "cancelled"}}));
@@ -377,8 +377,8 @@ mod tests {
     fn the_recorded_compact_turn_is_usage_compacted_and_turn_end() {
         let link = Link::default();
         let mut p = Parser::new(S2.into(), "nier-agy-3".into(), "gemini-4-hydrogen".into(), link.clone());
-        link.methods.lock().unwrap().insert(4, PROMPT);
-        link.methods.lock().unwrap().insert(5, COMPACT);
+        link.methods.lock().unwrap().insert(4, PROMPT.into());
+        link.methods.lock().unwrap().insert(5, COMPACT.into());
         let e = run_file(&mut p, COMPACT_FX);
         assert!(e.iter().any(|e| matches!(&e.kind, EngineEventKind::AssistantText { text, .. } if text.starts_with("The secret word is PELICAN-42, and"))), "{e:?}");
         let tail: Vec<&EngineEventKind> = kinds(&e).into_iter().rev().take(4).collect();
@@ -452,7 +452,7 @@ mod tests {
     #[test]
     fn the_context_is_the_reported_used_not_the_turn_total_and_it_follows_the_turn_usage() {
         let (mut p, link) = parser();
-        link.methods.lock().unwrap().insert(3, PROMPT);
+        link.methods.lock().unwrap().insert(3, PROMPT.into());
         feed(&mut p, update(json!({"sessionUpdate": "usage_update", "used": 90753, "size": 1048576})));
         let done = json!({"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 77787, "outputTokens": 1765, "cachedReadTokens": 765349, "cachedWriteTokens": 0, "totalTokens": 842901}}});
         let e = feed(&mut p, done);
@@ -464,8 +464,8 @@ mod tests {
     #[test]
     fn an_error_answer_to_a_prompt_is_a_notice_and_a_turn_end_and_other_errors_only_a_notice() {
         let (mut p, link) = parser();
-        link.methods.lock().unwrap().insert(5, PROMPT);
-        link.methods.lock().unwrap().insert(6, "session/set_config_option");
+        link.methods.lock().unwrap().insert(5, PROMPT.into());
+        link.methods.lock().unwrap().insert(6, "the model gemini-x".into());
         *link.running.lock().unwrap() = true;
         feed(&mut p, chunk("step-1", "partial"));
         let e = feed(&mut p, json!({"id": 5, "error": {"code": -32000, "message": "quota"}}));
@@ -474,7 +474,7 @@ mod tests {
         assert_eq!(e[2].kind, EngineEventKind::TurnEnd);
         assert!(!*link.running.lock().unwrap());
         let other = feed(&mut p, json!({"id": 6, "error": {"code": 1, "message": "no"}}));
-        assert_eq!(kinds(&other), vec![&EngineEventKind::Notice { text: "Antigravity refused session/set_config_option: no".into() }]);
+        assert_eq!(kinds(&other), vec![&EngineEventKind::Notice { text: "Antigravity refused the model gemini-x: no".into() }]);
     }
 
     #[test]
@@ -509,7 +509,7 @@ mod tests {
     fn two_reads_of_the_same_file_give_the_same_uuids() {
         let read = || {
             let (mut p, link) = parser();
-            link.methods.lock().unwrap().insert(3, PROMPT);
+            link.methods.lock().unwrap().insert(3, PROMPT.into());
             run_file(&mut p, TOOLS).into_iter().map(|e| e.uuid).collect::<Vec<_>>()
         };
         let (a, b) = (read(), read());

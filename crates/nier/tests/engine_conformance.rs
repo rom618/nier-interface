@@ -42,7 +42,7 @@ fn agy_case(file: &str, session: &'static str, methods: &'static [(i64, &'static
     let make: Make = Box::new(move || {
         let link = Link::default();
         for (id, label) in methods {
-            link.methods.lock().unwrap().insert(*id, label);
+            link.methods.lock().unwrap().insert(*id, label.to_string());
         }
         Box::new(AgyParser::new(session.into(), "nier-agy-3".into(), "gemini-4-hydrogen".into(), link))
     });

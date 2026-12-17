@@ -48,6 +48,16 @@ describe("changing the engine of a thread", () => {
     expect(store.getState().topics.map((t) => t.name)).toEqual(["guidelines", "other"]);
     expect(engineOf()).toBe("agy");
   });
+  it("keeps the second choice when the first request fails after it", async () => {
+    let fail: (e: Error) => void = () => undefined;
+    setEngine.mockReturnValueOnce(new Promise((_, r) => (fail = r))).mockResolvedValueOnce({ engine: "codex", applies: "next_start", auto: true });
+    listTopics.mockReturnValue(new Promise(() => undefined));
+    const first = changeEngine(7, 99, "agy");
+    await changeEngine(7, 99, "codex");
+    fail(new Error("409"));
+    await first;
+    expect(engineOf()).toBe("codex");
+  });
   it("reloads the topics when the request fails after the server wrote", async () => {
     setEngine.mockRejectedValue(new Error("network"));
     listTopics.mockResolvedValue([topic("agy")]);
