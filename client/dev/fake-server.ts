@@ -1995,6 +1995,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, 200, { read_seq: 0 });
   }
   if ((r = /^\/api\/threads\/(\d+)\/interrupt$/.exec(path)) && m === "POST") {
+    const waiting = (db.events[Number(r[1])] ?? []).filter((e) => e.kind === "user_text" && (e.body as { delivery?: string }).delivery === "queued");
+    if (waiting.length) {
+      for (const ev of waiting) setDelivery(Number(r[1]), ev, "failed", "not sent: you interrupted while the agent was starting");
+      return json(res, 200, undefined);
+    }
     if (Number(r[1]) === WORKING_THREAD && db.turn.running) {
       endTurn(true);
       return json(res, 200, undefined);

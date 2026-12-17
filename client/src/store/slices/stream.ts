@@ -36,6 +36,28 @@ import {
 } from "./nav";
 import { applySlots, loadSlots } from "./slots";
 import { applyItem } from "./items";
+import { INTERRUPTED_START } from "../../logic/events";
+import { drafts, returnedDraft } from "../../logic/drafts";
+import { currentThread } from "../selectors";
+
+export function editFailed(thread: number, eventId: number, opts?: { auto?: boolean }) {
+  const list = getState().events[thread] ?? [];
+  const ev = list.find((e) => e.id === eventId);
+  if (!ev || ev.kind !== "user_text") return;
+  const text = ev.body.text;
+  const shell = !!ev.body.shell;
+  set((s) => ({ events: { ...s.events, [thread]: (s.events[thread] ?? []).filter((e) => e.id !== eventId) }, shell }));
+  if (opts?.auto) {
+    const back = returnedDraft(drafts.get(thread), text);
+    if (currentThread(getState())?.thread.id === thread) window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: back }));
+    else drafts.set(thread, back);
+  } else window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: text }));
+  if (eventId > 0)
+    api.withdrawMessage(thread, eventId).catch((e) => {
+      if (opts?.auto && e instanceof api.ApiError && (e.status === 404 || e.status === 409)) return;
+      toast(`Could not withdraw: ${fail(e)}`);
+    });
+}
 
 export interface StreamSlice {
   loaded: boolean;
@@ -242,6 +264,7 @@ export function handleStream(m: StreamMessage) {
       break;
     case "delivery":
       patchDelivery(m.data.thread_id, m.data.event_id, m.data.state, m.data.error);
+      if (m.data.state === "failed" && m.data.error === INTERRUPTED_START) editFailed(m.data.thread_id, m.data.event_id, { auto: true });
       break;
     case "item":
       applyItem(m.data);

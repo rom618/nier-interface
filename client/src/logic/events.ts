@@ -1,5 +1,11 @@
 import type { ConversationEvent, Delivery, ShellOutputBody, ToolCallBody, ToolResultBody } from "../api/types";
 
+export const INTERRUPTED_START = "not sent: you interrupted while the agent was starting";
+
+export function failedStamp(error: string | null | undefined): string {
+  return error?.startsWith("not delivered") || error?.startsWith("not sent") ? error : `not sent: ${error || "unknown error"}`;
+}
+
 export interface ToolLine {
   call: ToolCallBody;
   result: ToolResultBody | null;

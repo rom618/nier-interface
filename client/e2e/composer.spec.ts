@@ -277,6 +277,21 @@ test.describe("composer", () => {
     await expect(page.locator(".msg.user .bubble", { hasText: "fix me" })).toHaveCount(0);
   });
 
+  test("UC-send-11: Interrupt while the agent starts puts the waiting message back in the box", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    const box = page.locator("#msgbox");
+    await post(page, "/dev/hold-delivery", { on: true });
+    await sendMessage(page, "first words");
+    await expect(page.locator(".msg.user .stamp.queued")).toBeVisible();
+    await box.fill("kept draft");
+    await page.request.post("/api/threads/9/interrupt");
+    await expect(box).toHaveValue("first words\n\nkept draft");
+    await expect(page.locator(".msg.user .bubble", { hasText: "first words" })).toHaveCount(0);
+    await expect(page.locator(".stamp.failed")).toHaveCount(0);
+    await expect(page.locator("#act [data-act=interrupt]")).toHaveCount(0);
+  });
+
   test("UC-send-2: a send the network refused says Not sent and Retry sends it again", async ({ page }) => {
     await start(page);
     await openTopic(page, "camera");

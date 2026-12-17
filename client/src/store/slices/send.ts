@@ -165,17 +165,6 @@ export function retrySend(thread: number, eventId: number) {
   api.retryMessage(thread, eventId).catch((e) => patchDelivery(thread, eventId, "failed", fail(e)));
 }
 
-export function editFailed(thread: number, eventId: number) {
-  const list = getState().events[thread] ?? [];
-  const ev = list.find((e) => e.id === eventId);
-  if (!ev || ev.kind !== "user_text") return;
-  const text = ev.body.text;
-  const shell = !!ev.body.shell;
-  set((s) => ({ events: { ...s.events, [thread]: (s.events[thread] ?? []).filter((e) => e.id !== eventId) }, shell }));
-  window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: text }));
-  if (eventId > 0) api.withdrawMessage(thread, eventId).catch((e) => toast(`Could not withdraw: ${fail(e)}`));
-}
-
 async function runSlash(v: string, thread: number): Promise<boolean> {
   const [cmd, ...rest] = v.slice(1).split(/\s+/);
   const rawArg = rest.join(" ").trim();

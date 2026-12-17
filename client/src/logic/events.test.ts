@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationEvent } from "../api/types";
-import { groupEvents, matchLocalSend, mergeEvent, replaceLocal, rewindTargets, setDelivery, userMessages, visibleTools, waitingKeys } from "./events";
+import { INTERRUPTED_START, failedStamp, groupEvents, matchLocalSend, mergeEvent, replaceLocal, rewindTargets, setDelivery, userMessages, visibleTools, waitingKeys } from "./events";
 
 const T = 1_700_000_000_000;
 const ev = <K extends ConversationEvent["kind"]>(id: number, kind: K, body: Extract<ConversationEvent, { kind: K }>["body"]) =>
@@ -143,5 +143,14 @@ describe("read state", () => {
     expect(setDelivery(list, 5, "read")).toBe(list);
     const block = groupEvents(list, T).find((x) => x.type === "user");
     expect(block && "tick" in block).toBe(false);
+  });
+});
+
+describe("failedStamp", () => {
+  it("never says not sent twice", () => {
+    expect(failedStamp(INTERRUPTED_START)).toBe("not sent: you interrupted while the agent was starting");
+    expect(failedStamp("not delivered: the agent never read it")).toBe("not delivered: the agent never read it");
+    expect(failedStamp("disk full")).toBe("not sent: disk full");
+    expect(failedStamp(null)).toBe("not sent: unknown error");
   });
 });

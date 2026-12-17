@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLEARED_MAX, createDrafts, recallList } from "./drafts";
+import { CLEARED_MAX, createDrafts, recallList, returnedDraft } from "./drafts";
 
 function memory() {
   const data: Record<string, string> = {};
@@ -73,5 +73,10 @@ describe("draft recovery", () => {
     const b = createDrafts(s);
     expect(b.cleared(3)).toEqual(["kept"]);
     expect(b.stashed(3)).toBe("aside");
+  });
+  it("a returned text goes first and an existing draft is kept after it", () => {
+    expect(returnedDraft("", "back")).toBe("back");
+    expect(returnedDraft("  \n", "back")).toBe("back");
+    expect(returnedDraft("mine", "back")).toBe("back\n\nmine");
   });
 });

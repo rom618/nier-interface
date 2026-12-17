@@ -13,6 +13,10 @@ export interface DraftStore {
   takeStash(threadId: number | null): string;
 }
 
+export function returnedDraft(current: string, text: string): string {
+  return current.trim() ? `${text}\n\n${current}` : text;
+}
+
 export function recallList(history: string[], cleared: string[]): string[] {
   const all = [...history, ...cleared];
   return all.filter((t, i) => all.lastIndexOf(t) === i);

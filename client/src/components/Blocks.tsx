@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from "react";
-import { type Block, type ToolLine } from "../logic/events";
+import { type Block, type ToolLine, failedStamp } from "../logic/events";
 import { editFailed, resumeFullContext, retrySend } from "../store/actions";
 import { useCaps } from "../store/selectors";
 import { canResume, lastSwapKey, resumeLabel, swapLine } from "../logic/engines";
@@ -220,7 +220,7 @@ export const Blocks = memo(function Blocks({
                 {b.output && <ShellOut output={b.output} />}
                 {b.delivery === "failed" ? (
                   <div className="stamp failed" role="alert">
-                    <span>{b.error?.startsWith("not delivered") ? b.error : `not sent: ${b.error || "unknown error"}`}</span>
+                    <span>{failedStamp(b.error)}</span>
                     <button className="retry" onClick={() => threadId !== undefined && retrySend(threadId, b.id)}>
                       {b.error?.startsWith("not delivered") ? "Resend" : "Retry"}
                     </button>
