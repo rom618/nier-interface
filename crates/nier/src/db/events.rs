@@ -149,8 +149,12 @@ pub async fn visible_page(pool: &Pool, thread_id: i64, before_seq: Option<i64>, 
     Ok(rows)
 }
 
-pub async fn visible_after(pool: &Pool, thread_id: i64, after_id: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
-    sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND id > ? ORDER BY id LIMIT ?")).bind(thread_id).bind(after_id).bind(limit).fetch_all(pool).await
+pub async fn visible_after_seq(pool: &Pool, thread_id: i64, after_seq: i64, limit: i64) -> Result<Vec<EventRow>, DbError> {
+    sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND seq > ? ORDER BY seq LIMIT ?")).bind(thread_id).bind(after_seq).bind(limit).fetch_all(pool).await
+}
+
+pub async fn seq_in_thread(pool: &Pool, thread_id: i64, event_id: i64) -> Result<Option<i64>, DbError> {
+    sqlx::query_scalar("SELECT seq FROM events WHERE id = ? AND thread_id = ?").bind(event_id).bind(thread_id).fetch_optional(pool).await
 }
 
 pub async fn live_user_text(pool: &Pool, thread_id: i64, event_id: i64) -> Result<Option<EventRow>, DbError> {

@@ -511,3 +511,21 @@ async fn uc_move_events_15_resume_full_is_refused_after_a_move() {
     assert_eq!(s.as_u16(), 409, "{v}");
     assert!(v.to_string().contains("messages were moved into or out of this conversation after the swap"), "{v}");
 }
+
+#[tokio::test]
+async fn uc_move_events_16_the_agent_reads_a_thread_in_conversation_order() {
+    let env = common::env().await;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "old").await;
+    say(&env, second, "new").await;
+    let old = by_text(&env.events(first).await, "old")["id"].as_i64().unwrap();
+    mv(&env, first, old, None, second, false).await.unwrap();
+    let texts = |rows: &[nier::services::conversation::EventView]| -> Vec<String> { rows.iter().filter(|e| e.kind == "user_text").map(|e| e.body["text"].as_str().unwrap().to_string()).collect() };
+    let all = nier::services::agent::thread_events(&env.state, second, None, None).await.unwrap();
+    assert_eq!(texts(&all), ["new", "old"]);
+    let last_new = all.iter().rev().find(|e| e.seq < all.iter().find(|x| x.kind == "user_text" && x.body["text"] == "old").unwrap().seq).unwrap().id;
+    let rest = nier::services::agent::thread_events(&env.state, second, Some(last_new), None).await.unwrap();
+    assert_eq!(texts(&rest), ["old"]);
+    let err = nier::services::agent::thread_events(&env.state, second, Some(999999), None).await.unwrap_err();
+    assert_eq!(err.status().as_u16(), 400);
+}

@@ -261,7 +261,7 @@ pub async fn folder_raw(State(state): State<AppState>, Path(reference): Path<Str
     Ok(([(header::CONTENT_TYPE, file.content_type), (header::CONTENT_DISPOSITION, "inline"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"), (header::CONTENT_SECURITY_POLICY, "sandbox")], file.bytes).into_response())
 }
 
-#[utoipa::path(get, path = "/api/agent/threads/{id}/events", tag = "agent", operation_id = "agent_threads_events", params(("id" = i64, Path), EventsQuery), responses((status = 200, body = Vec<EventView>), (status = 404)))]
+#[utoipa::path(get, path = "/api/agent/threads/{id}/events", tag = "agent", operation_id = "agent_threads_events", params(("id" = i64, Path), EventsQuery), responses((status = 200, body = Vec<EventView>), (status = 400, description = "after is not an event of that thread"), (status = 404)))]
 pub async fn thread_events(State(state): State<AppState>, Path(id): Path<i64>, Query(q): Query<EventsQuery>) -> Result<Json<Vec<EventView>>, AgentError> {
     Ok(Json(agent::thread_events(&state, id, q.after, q.limit).await?))
 }

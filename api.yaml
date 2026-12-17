@@ -470,6 +470,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/EventView'
+        '400':
+          description: after is not an event of that thread
         '404': {}
   /api/agent/threads/{id}/events/move:
     post:

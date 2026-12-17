@@ -574,10 +574,10 @@ routes:
 - id: threads.events
   method: GET
   path: /api/agent/threads/{id}/events
-  does: visible messages of a thread in id order after a cursor
+  does: visible messages of a thread in conversation order after a cursor
   when: 'to read a conversation page by page: pass the last id as after'
   params:
-    after: last event id already read
+    after: id of the last event already read; the next ones come in conversation order
     id: thread id
     limit: most rows to answer
   body: null
@@ -592,6 +592,7 @@ routes:
     body:
       text: hello
   errors:
+    '400': bad input
     '401': no key, or a wrong key
     '404': topic, row or file not found
 - id: threads.events.move
