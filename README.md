@@ -48,6 +48,10 @@ Machine-specific settings (no default; the feature is off when unset; put them i
 | `NIER_PERMISSION_JUDGE` | who answers a Claude Code worker's tool permissions: `nier` or `external` (section Permission judge below) | `nier`: Nier holds every permission until the person answers in the app |
 | `NIER_LAPOSTE` | `on`: Nier sorts new La Poste messages (company only, section La Poste below); `LAPOSTE_BIN` names the `laposte` binary, else `~/.local/state/laposte/bin/laposte` then `~/.local/state/ccflare-laposte/bin/laposte` | off: Nier never connects to La Poste and its popup works as always; any other value stops `nier` at start |
 
+### Claude Code newer than the recorded forms
+
+On a release install (`NIER_UPDATE_URL` set), `services/claude_version.rs` compares `claude --version` (cached one hour) with the version stamped in `crates/nier/tests/fixtures/forms/keys.json`, read at compile time. When Claude Code is newer, `GET /api/update` carries `claude_version`, `checked_with` and `claude_newer` and Settings shows a line saying forms may look different until Nier updates. At start and in the daily upkeep, when Claude Code is newer and a newer build is published, it opens one `later` item in General ("Settings > About > Update"), once per Claude Code version (`claude-notified` in `NIER_UPDATE_DIR`: `<version> <item id>`); the item closes by itself on the next check once this build's stamped version has caught up. No newer build, no item. `latest.json` carries `claude_version` (written by the release workflow from `keys.json`) and the item text names it. A developer install (no `NIER_UPDATE_URL`) does none of this; the forms-check timer is its path.
+
 ### Usage source
 
 `NIER_USAGE` picks where the header meter, Stats, `/cost` and the warming guard read usage (`services/usage/mod.rs`, trait `UsageSource`). Unset: no usage at all, `/api/usage` and `/api/stats` answer `{"model":"none"}` and nothing is warmed. A missing required variable or another value stops `nier` at start; no URL has a default.
