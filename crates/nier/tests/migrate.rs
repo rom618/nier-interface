@@ -415,13 +415,14 @@ async fn uc_migrate_7_trust_key_is_added_and_everything_else_keeps_its_place() {
     assert!(r.ok, "{:?}", r.lines);
     let topics = fx.env.state.config.topics_dir.to_string_lossy().into_owned();
     let scratch = fx.env.state.config.scratch_dir.to_string_lossy().into_owned();
-    let expect = json!({"zeta": 1, "projects": {"/b": {"x": 1}, "/a": {"k": 2}, topics.as_str(): {"hasTrustDialogAccepted": true}, scratch.as_str(): {"hasTrustDialogAccepted": true}}, "alpha": [1, 2]});
+    let repos = fx.env.state.config.repos_dir.to_string_lossy().into_owned();
+    let expect = json!({"zeta": 1, "projects": {"/b": {"x": 1}, "/a": {"k": 2}, topics.as_str(): {"hasTrustDialogAccepted": true}, scratch.as_str(): {"hasTrustDialogAccepted": true}, repos.as_str(): {"hasTrustDialogAccepted": true}}, "alpha": [1, 2]});
     let got: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap()).unwrap();
     assert_eq!(got, expect);
     let keys: Vec<&String> = got.as_object().unwrap().keys().collect();
     assert_eq!(keys, vec!["zeta", "projects", "alpha"]);
     let projects: Vec<&String> = got["projects"].as_object().unwrap().keys().collect();
-    assert_eq!(projects, vec!["/b", "/a", &topics, &scratch]);
+    assert_eq!(projects, vec!["/b", "/a", &topics, &scratch, &repos]);
     assert!(!fx.env.state.config.claude_json_path.with_extension("json.nier-tmp").exists());
 }
 
@@ -431,7 +432,7 @@ async fn uc_migrate_7_trust_subcommand_runs_alone_and_dry_run_writes_nothing() {
     fx.claude_json(r#"{"projects":{}}"#);
     let none = FakeProcs::default();
     let r = migrate::trust_only(&fx.env.state, &none, &fx.opts(true)).unwrap();
-    assert_eq!(r.lines.len(), 2);
+    assert_eq!(r.lines.len(), 3);
     assert!(r.lines.iter().all(|l| l.contains("would add")));
     assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), r#"{"projects":{}}"#);
     let r = migrate::trust_only(&fx.env.state, &none, &fx.opts(false)).unwrap();

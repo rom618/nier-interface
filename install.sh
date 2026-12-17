@@ -154,6 +154,12 @@ scratch_dir() {
     printf '%s' "${v:-$HOME/.cache/nier/topics}"
 }
 
+repos_dir() {
+    local v
+    v=$(envval NIER_REPOS)
+    printf '%s' "${v:-$HOME/.cache/nier/repos}"
+}
+
 is_trusted() {
     [ -f "$CLAUDE_JSON" ] && awk -v key="    \"$1\": {" '
         $0 == key { inside = 1; next }
@@ -217,7 +223,7 @@ status() {
         say "nier.env: missing"
     fi
     CLAUDE_JSON=$(claude_json_path)
-    for s in "$(topics_dir)" "$(scratch_dir)"; do
+    for s in "$(topics_dir)" "$(scratch_dir)" "$(repos_dir)"; do
         if is_trusted "$s"; then say "trust $(short "$s"): yes"; else say "trust $(short "$s"): no"; fi
     done
     if cmd=$(find_engine claude) && mcp=$(timeout 20 "$cmd" mcp get nier 2>/dev/null </dev/null); then
@@ -741,16 +747,16 @@ main() {
     fi
 
     trust_missing=0
-    for s in "$(topics_dir)" "$(scratch_dir)"; do
+    for s in "$(topics_dir)" "$(scratch_dir)" "$(repos_dir)"; do
         is_trusted "$s" || trust_missing=1
     done
     if [ "$trust_missing" = 1 ]; then
         if [ "$DRY" = 1 ]; then
-            say "would: run nier migrate trust (adds the topics and scratch folders to $(short "$CLAUDE_JSON"), after a backup)"
+            say "would: run nier migrate trust (adds the topics, scratch and repos folders to $(short "$CLAUDE_JSON"), after a backup)"
         else
             need_tmp
             mkdir -p "$TMP/trust"
-            trust_env=(NIER_DB="$TMP/trust/nier.db" NIER_CLAUDE_JSON="$CLAUDE_JSON" NIER_TOPICS="$(topics_dir)" NIER_SCRATCH="$(scratch_dir)")
+            trust_env=(NIER_DB="$TMP/trust/nier.db" NIER_CLAUDE_JSON="$CLAUDE_JSON" NIER_TOPICS="$(topics_dir)" NIER_SCRATCH="$(scratch_dir)" NIER_REPOS="$(repos_dir)")
             while :; do
                 say "run nier migrate trust"
                 if out=$(env "${trust_env[@]}" "$DIR/current/nier" migrate trust 2>&1 </dev/null); then

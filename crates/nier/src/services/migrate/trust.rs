@@ -6,6 +6,10 @@ use std::time::Duration;
 const KEY: &str = "hasTrustDialogAccepted";
 const ATTEMPTS: usize = 3;
 
+pub fn folders(c: &crate::config::Config) -> [&std::path::PathBuf; 3] {
+    [&c.topics_dir, &c.scratch_dir, &c.repos_dir]
+}
+
 pub fn is_trusted(doc: &Value, folder: &str) -> bool {
     doc.get("projects").and_then(|p| p.get(folder)).and_then(|p| p.get(KEY)).and_then(Value::as_bool) == Some(true)
 }
