@@ -923,7 +923,7 @@ async fn interrupt_during_bootstrap_without_engine_line_does_not_wait() {
 }
 
 async fn settle_env() -> (common::Env, i64, i64) {
-    let env = common::env_with(|c| c.interrupt_settle_ms = 200).await;
+    let env = common::env_with(|c| c.background_wait_ms = 200).await;
     let t = env.new_thread("job").await;
     say(&env, t, "warm up").await;
     env.wait_events(t, 2).await;
@@ -955,7 +955,7 @@ async fn a_second_escape_before_the_first_token_settles_the_turn() {
 
 #[tokio::test]
 async fn a_multi_line_message_given_back_clears_every_line() {
-    let env = common::env_with(|c| c.interrupt_settle_ms = 200).await;
+    let env = common::env_with(|c| c.background_wait_ms = 200).await;
     let t = env.new_thread("job").await;
     say(&env, t, "warm up").await;
     env.wait_events(t, 2).await;
@@ -1004,7 +1004,7 @@ async fn settle_does_nothing_when_the_box_cannot_be_read() {
 async fn an_interrupt_before_the_bootstrap_began_settles_when_the_box_is_empty() {
     let env = common::env_with(|c| {
         c.bootstrap_wait_ms = 60_000;
-        c.interrupt_settle_ms = 200;
+        c.background_wait_ms = 200;
     })
     .await;
     let t = env.new_thread("job").await;

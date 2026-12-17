@@ -139,6 +139,12 @@ pub fn press(name: &str, key: &str) -> Vec<String> {
     vec!["send-keys".into(), "-t".into(), exact(name), key.into()]
 }
 
+pub fn press_times(name: &str, key: &str, times: u16) -> Vec<String> {
+    let mut args = vec!["send-keys".to_string(), "-t".into(), exact(name)];
+    args.extend((0..times).map(|_| key.to_string()));
+    args
+}
+
 pub fn capture(name: &str) -> Vec<String> {
     vec!["capture-pane".into(), "-p".into(), "-t".into(), exact(name)]
 }
@@ -186,6 +192,7 @@ mod tests {
     fn paste_is_bracketed_and_targets_exact_session() {
         assert_eq!(paste_buffer("b", "nier-1"), ["paste-buffer", "-p", "-d", "-b", "b", "-t", "=nier-1:"]);
         assert_eq!(press("nier-1", "Enter"), ["send-keys", "-t", "=nier-1:", "Enter"]);
+        assert_eq!(press_times("nier-1", "C-u", 3), ["send-keys", "-t", "=nier-1:", "C-u", "C-u", "C-u"]);
     }
 
     #[test]

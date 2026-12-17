@@ -531,11 +531,7 @@ impl Engine for ClaudeCodeEngine {
             Key::Enter => {
                 self.tmux(tmux::press(&handle.name, "Enter"), None).await?;
             }
-            Key::ClearInput(presses) => {
-                for _ in 0..presses {
-                    self.tmux(tmux::press(&handle.name, "C-u"), None).await?;
-                }
-            }
+            Key::ClearInput(presses) => self.tmux(tmux::press_times(&handle.name, "C-u", presses), None).await.map(|_| ())?,
             Key::PlanChoice(n) => {
                 let shown = self.tmux(tmux::capture(&handle.name), None).await?;
                 if !shown.success || !crate::engine::claude_code::plan::dialog_shown(&shown.stdout) {

@@ -33,7 +33,7 @@ pub async fn interrupt(state: &AppState, thread_id: i64) -> ServiceResult<()> {
 }
 
 async fn settle_interrupt(state: AppState, running: std::sync::Arc<Running>, seen: i64) {
-    tokio::time::sleep(Duration::from_millis(state.config.interrupt_settle_ms)).await;
+    tokio::time::sleep(Duration::from_millis(state.config.background_wait_ms)).await;
     if !state.workers.is_current(&running) || !running.read(|s| s.working && !s.stopping && s.last_activity == seen) {
         return;
     }
