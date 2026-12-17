@@ -100,6 +100,10 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   where it is and is not in the plan.
 - UC-move-events-10 (cargo) A move whose undo record cannot be written changes nothing; once it can, the
   same move succeeds and is undone.
+- UC-move-events-11 (cargo) A span that holds a clear or a rewind of the conversation is refused (400)
+  and nothing moves.
+- UC-move-events-12 (cargo) A move that would leave the Chat without a message is refused (400);
+  moving only a part of it works.
 
 Alternative and failure scenarios: a busy worker of either topic answers 409 (also on a dry run);
 a target that is not an area for a move answers 400; an item reopen that would duplicate an open

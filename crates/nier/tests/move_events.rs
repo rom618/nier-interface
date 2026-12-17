@@ -409,3 +409,42 @@ async fn uc_move_events_10_no_move_without_its_undo_record() {
     let id = mv(&env, first, two, None, second, false).await.unwrap()["id"].as_i64().unwrap();
     assert_eq!(undo(&env, id, false).await.0, 200);
 }
+
+#[tokio::test]
+async fn uc_move_events_11_a_span_with_a_clear_is_refused() {
+    let env = common::env().await;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    let (s, v) = env.call("POST", &format!("/api/threads/{first}/command"), Some(json!({"name": "clear"}))).await;
+    assert_eq!(s, 200, "{v}");
+    say(&env, first, "three").await;
+    let two = by_text(&env.events(first).await, "two")["id"].as_i64().unwrap();
+    let (before_first, before_second) = (talk(&env, first).await, talk(&env, second).await);
+    let err = mv(&env, first, two, None, second, false).await.unwrap_err();
+    assert_eq!(err.status().as_u16(), 400);
+    assert!(err.to_string().contains("clear or a rewind"), "{err}");
+    assert_eq!(talk(&env, first).await, before_first);
+    assert_eq!(talk(&env, second).await, before_second);
+    assert_eq!(applied_count(&env).await, 0);
+}
+
+#[tokio::test]
+async fn uc_move_events_12_the_chat_is_never_emptied() {
+    let env = common::env().await;
+    nier::services::topics::ensure_chat(&env.state).await.unwrap();
+    let (s, v) = env.call("GET", "/api/chat", None).await;
+    assert_eq!(s, 200, "{v}");
+    let chat = v["thread_id"].as_i64().unwrap();
+    let (_area, first) = topic(&env, "area", "area").await;
+    say(&env, chat, "hi").await;
+    let events = env.events(chat).await;
+    let hi = by_text(&events, "hi")["id"].as_i64().unwrap();
+    let reply = events.iter().find(|e| e["kind"] == "assistant_text").unwrap()["id"].as_i64().unwrap();
+    let before = talk(&env, chat).await;
+    let err = mv(&env, chat, hi, None, first, false).await.unwrap_err();
+    assert_eq!(err.status().as_u16(), 400);
+    assert!(err.to_string().contains("Chat keeps its conversation"), "{err}");
+    assert_eq!(talk(&env, chat).await, before);
+    mv(&env, chat, reply, None, first, false).await.unwrap();
+}

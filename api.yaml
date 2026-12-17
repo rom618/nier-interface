@@ -496,10 +496,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/ChangeOut'
         '400':
-          description: from_event and to_event are not a span of that thread, or to_thread is that thread
+          description: from_event and to_event are not a span of that thread, to_thread is that thread, the span holds a clear or rewind, or it would leave the Chat without a message
         '404': {}
         '409':
-          description: a thread of the move works or waits for an answer, the target thread is done or its topic archived
+          description: a thread of the move works, waits for an answer or receives a message, the target thread is done or its topic archived
   /api/agent/threads/{id}/move:
     post:
       tags:

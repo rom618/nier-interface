@@ -64,9 +64,15 @@ pub async fn apply(state: &AppState, thread_id: i64, from_event: i64, to_event: 
     if events.first().map(|e| e.id) != Some(from_event) || to_event.is_some_and(|to| events.last().map(|e| e.id) != Some(to)) {
         return Err(ServiceError::BadRequest("the message range is not a span of that thread".into()));
     }
+    let ids: Vec<i64> = events.iter().map(|e| e.id).collect();
+    if sq::holds_reset(&state.pool, &ids).await? {
+        return Err(ServiceError::BadRequest("the span holds a clear or a rewind of the conversation; pick a span without one".into()));
+    }
+    if source_topic.kind == "chat" && !sq::keeps_a_message(&state.pool, source.id, &ids).await? {
+        return Err(ServiceError::BadRequest("Chat keeps its conversation; move a part of it, not all of it".into()));
+    }
     ensure_free(state, source.id, &source.title).await?;
     ensure_free(state, target.id, &target.title).await?;
-    let ids: Vec<i64> = events.iter().map(|e| e.id).collect();
     let items = sq::item_snaps_of_events(&state.pool, source.id, &ids).await?;
     let n = plural(events.len(), "event");
     let mut plan = vec![format!("move {n} of {} ({}) after the last message of {} ({})", source.title, source_topic.name, target.title, target_topic.name)];

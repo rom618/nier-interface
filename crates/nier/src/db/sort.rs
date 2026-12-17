@@ -444,6 +444,14 @@ pub async fn has_messages_after(pool: &Pool, thread_id: i64, seq: i64) -> Result
     sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM events WHERE thread_id = ? AND seq > ? AND internal = 0 AND transcript_id IS NULL)").bind(thread_id).bind(seq).fetch_one(pool).await
 }
 
+pub async fn holds_reset(pool: &Pool, event_ids: &[i64]) -> Result<bool, DbError> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM events WHERE id IN (SELECT value FROM json_each(?)) AND kind = 'marker' AND json_extract(body_json, '$.kind') IN ('clear', 'rewind'))").bind(serde_json::to_string(event_ids).expect("ids serialise")).fetch_one(pool).await
+}
+
+pub async fn keeps_a_message(pool: &Pool, thread_id: i64, event_ids: &[i64]) -> Result<bool, DbError> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM events WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND kind IN ('user_text', 'assistant_text') AND id NOT IN (SELECT value FROM json_each(?)))").bind(thread_id).bind(serde_json::to_string(event_ids).expect("ids serialise")).fetch_one(pool).await
+}
+
 pub struct EventsMove<'a> {
     pub source_thread: i64,
     pub target_thread: i64,

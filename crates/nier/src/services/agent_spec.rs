@@ -187,8 +187,8 @@ const ERRORS: &[(&str, &str)] = &[
 
 const ERROR_OVERRIDES: &[(&str, &str, &str)] = &[
     ("/api/agent/undo/{id}", "409", "a later change on the same topic stands: undo that one first"),
-    ("/api/agent/threads/{id}/events/move", "400", "from_event and to_event are not a span of that thread, or to_thread is that thread"),
-    ("/api/agent/threads/{id}/events/move", "409", "a thread of the move works or waits for an answer, the target thread is done or its topic archived, or (undo) a later change stands"),
+    ("/api/agent/threads/{id}/events/move", "400", "from_event and to_event are not a span of that thread, to_thread is that thread, the span holds a clear or rewind, or it would leave the Chat without a message"),
+    ("/api/agent/threads/{id}/events/move", "409", "a thread of the move works, waits for an answer or receives a message, the target thread is done or its topic archived, or (undo) a later change stands"),
     ("/api/agent/topics/{reference}", "409", "partial name: the answer lists candidates"),
     ("/api/agent/items/{id}/close", "403", "the item is a La Poste message or an imported TODO line"),
     ("/api/agent/items/{id}/reopen", "403", "the item is a La Poste message or an imported TODO line"),

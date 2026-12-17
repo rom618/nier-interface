@@ -151,7 +151,7 @@ pub struct MoveEventsIn {
     pub dry_run: bool,
 }
 
-#[utoipa::path(post, path = "/api/agent/threads/{id}/events/move", tag = "agent", operation_id = "agent_threads_events_move", params(("id" = i64, Path)), request_body = MoveEventsIn, responses((status = 200, body = ChangeOut), (status = 400, description = "from_event and to_event are not a span of that thread, or to_thread is that thread"), (status = 404), (status = 409, description = "a thread of the move works or waits for an answer, the target thread is done or its topic archived")))]
+#[utoipa::path(post, path = "/api/agent/threads/{id}/events/move", tag = "agent", operation_id = "agent_threads_events_move", params(("id" = i64, Path)), request_body = MoveEventsIn, responses((status = 200, body = ChangeOut), (status = 400, description = "from_event and to_event are not a span of that thread, to_thread is that thread, the span holds a clear or rewind, or it would leave the Chat without a message"), (status = 404), (status = 409, description = "a thread of the move works, waits for an answer or receives a message, the target thread is done or its topic archived")))]
 pub async fn move_events(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<MoveEventsIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/threads/{id}/events/move", body.dry_run, async {
         let out: ChangeOut = crate::services::move_events::apply(&state, id, body.from_event, body.to_event, body.to_thread, &actor(&key), body.dry_run).await?;

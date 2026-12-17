@@ -620,10 +620,10 @@ routes:
     - the workers of dotfiles and themes restart with a handoff
     hint: nothing changed yet; send dry_run false to apply
   errors:
-    '400': from_event and to_event are not a span of that thread, or to_thread is that thread
+    '400': from_event and to_event are not a span of that thread, to_thread is that thread, the span holds a clear or rewind, or it would leave the Chat without a message
     '401': no key, or a wrong key
     '404': topic, row or file not found
-    '409': a thread of the move works or waits for an answer, the target thread is done or its topic archived, or (undo) a later change stands
+    '409': a thread of the move works, waits for an answer or receives a message, the target thread is done or its topic archived, or (undo) a later change stands
 - id: threads.move
   method: POST
   path: /api/agent/threads/{id}/move
