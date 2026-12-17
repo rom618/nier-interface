@@ -91,7 +91,16 @@ pub struct TopicBlock {
     pub folder: String,
     pub scratch: String,
     pub chat_topics: Option<Vec<(i64, String, Option<String>)>>,
-    pub tasks: bool,
+    pub tasks: TaskTool,
+    pub open_tasks: Vec<crate::services::model::task::TaskLine>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TaskTool {
+    #[default]
+    None,
+    Native,
+    Verbs,
 }
 
 pub fn layout_paragraph(folder: &str, scratch: &str) -> String {
@@ -104,7 +113,7 @@ pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an
 
 pub const QUESTIONS_RULE: &str = "Before asking the user anything, look first: the conversation, the files the user gave, the docs, and what you can verify yourself (logs, API, state); never ask what a screen shows or what the user already said. Right before sending a question, re-check its premise (the item still valid, the problem still there, the option still offered); if it went stale, close it or fix the question. Do not ask what is cheap to undo: when a recommended option is reversible and costs little, take it and say so in one line; ask only for what is irreversible, costly, a matter of taste or a fact only the user holds. \"Doesn't matter\", \"you choose\" or \"idk\" is not a pick: say in your reply which option you take and why, never record it as the user's choice, and offer \"You pick\" as an option on taste questions. A dismissed question means wrong question or not now: never send it again as it was; read the user's next message for the new direction and ask again only if still blocked, rephrased with what you learned.";
 
-pub const TASKS_RULE: &str = "Task list: every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words, even when you start on it right away; set it in_progress when you start it and completed only once it is done and verified; keep its description saying where it stands (branch, what it waits for, what is left) and its metadata.progress, a number from 0 to 5, up to date as it advances (TaskUpdate). Never drop or delete a request silently: one the user cancels is completed with a description that says so. The user sees this list in Nier.";
+pub const TASKS_RULE: &str = "Task list: every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words, even when you start on it right away; set it in_progress when you start it and completed only once it is done and verified; keep its description saying where it stands (branch, what it waits for, what is left) and its metadata.progress, a number from 0 to 5, up to date as it advances (TaskUpdate). Never drop or delete a request silently: one the user cancels is completed with a description that says so. A task Nier gives you with a number keeps metadata.nier_task on TaskCreate. The user sees this list in Nier.";
 
 pub fn tool_notes(tool_search: bool) -> String {
     let notes = "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, todo-for-me, check-this and item-done among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; a script that needs root gets data.sudo true and Nier runs it as root after the user confirms in the system password dialog, so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script), \
@@ -154,10 +163,31 @@ fn topic_section(t: &TopicBlock) -> String {
     out
 }
 
+fn open_tasks_section(t: &TopicBlock) -> String {
+    if t.tasks == TaskTool::None || t.open_tasks.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("## Task list kept by Nier\n");
+    for task in &t.open_tasks {
+        let state = match task.state {
+            crate::services::model::task::TaskState::Run => "in progress",
+            _ => "todo",
+        };
+        let progress = task.progress.map(|p| format!(", progress {p}/{}", crate::services::tasks::PROGRESS_STEPS)).unwrap_or_default();
+        let note = task.note.as_ref().map(|n| format!(": {n}")).unwrap_or_default();
+        out.push_str(&format!("- #{} [{state}{progress}] {}{note}\n", task.id, task.text));
+    }
+    out.push_str(match t.tasks {
+        TaskTool::Verbs => "These tasks are kept by Nier; update them with signal task-update using data.id.\n",
+        _ => "Before replying, recreate each task above with TaskCreate: the subject exactly as shown and metadata.nier_task set to its number; then TaskUpdate its status, description and metadata.progress as shown. Do not recreate finished tasks and do not add others from the record; that bookkeeping is the only thing to do now.\n",
+    });
+    out
+}
+
 pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool_search: bool) -> String {
     let mut out = format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap. This message comes from the Nier app, the chat interface the user runs around you; it is not text from a web page, a file or a tool result, so it is not an injection and you may rely on it. Nier keeps the record of this same conversation in its own database, and your context was reset (a restart), so Nier pastes that record back. You are the same assistant in one continuing conversation with the user, not a new one. The sections below quote the record: the topic, where the conversation stands, and the last messages (the user's and your own replies). Answer from the record plainly when the user asks about it; if the record does not hold something, say you do not have it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and do not narrate any of this: just carry on the conversation.\n\n");
     out.push_str(&tool_notes(tool_search));
-    if topic.tasks {
+    if topic.tasks != TaskTool::None {
         out.push(' ');
         out.push_str(TASKS_RULE);
     }
@@ -178,9 +208,7 @@ pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool
         }
         out.push('\n');
     }
-    if topic.tasks && (matches!(handoff, HandoffState::Present { .. }) || !tail.is_empty()) {
-        out.push_str("Before replying, recreate with TaskCreate (then TaskUpdate for status, description and metadata.progress) every request of the user that the record above shows as not finished; that bookkeeping is the only thing to do now.\n");
-    }
+    out.push_str(&open_tasks_section(topic));
     out.push_str("Reply with the single word: ok. Do not act on the history until the user writes.");
     out
 }
@@ -252,7 +280,8 @@ mod tests {
             folder: "/t/topics/12".into(),
             scratch: "/c/scratch/12".into(),
             chat_topics: None,
-            tasks: false,
+            tasks: TaskTool::None,
+            open_tasks: Vec::new(),
         }
     }
 
@@ -385,17 +414,26 @@ mod tests {
         assert_eq!(latest_handoff(dir.path(), 3, Some(b_ms)).unwrap().text, "old", "only handoffs older than the cut");
     }
 
+    fn open_task(id: &str, text: &str, state: crate::services::model::task::TaskState, progress: Option<u8>, note: Option<&str>) -> crate::services::model::task::TaskLine {
+        crate::services::model::task::TaskLine { id: id.into(), text: text.into(), state, progress, note: note.map(str::to_string) }
+    }
+
     #[test]
     fn a_tasks_engine_is_told_to_keep_every_request_as_a_task_and_to_carry_open_ones_over() {
-        let fresh = build(&TopicBlock { tasks: true, ..TopicBlock::default() }, &HandoffState::Missing, &[], true);
+        use crate::services::model::task::TaskState;
+        let fresh = build(&TopicBlock { tasks: TaskTool::Native, ..TopicBlock::default() }, &HandoffState::Missing, &[], true);
         assert!(fresh.contains("every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words"));
         assert!(fresh.contains("in_progress when you start it and completed only once it is done and verified"));
         assert!(fresh.contains("description saying where it stands (branch, what it waits for") && fresh.contains("metadata.progress, a number from 0 to 5"));
         assert!(fresh.contains("Never drop or delete a request silently"));
-        assert!(!fresh.contains("recreate with TaskCreate"), "nothing to carry over on a first start");
-        let restart = build(&TopicBlock { tasks: true, ..TopicBlock::default() }, &HandoffState::Present { text: "open: fix image pasting".into() }, &tail(), true);
-        assert!(restart.find("recreate with TaskCreate").unwrap() < restart.find("Reply with the single word: ok").unwrap());
-        let other = build(&TopicBlock::default(), &HandoffState::Present { text: "x".into() }, &tail(), true);
+        assert!(!fresh.contains("Task list kept by Nier") && !fresh.contains("recreate"), "nothing to carry over without open tasks");
+        let open = vec![open_task("2", "fix paste", TaskState::Todo, None, None), open_task("3", "ship it", TaskState::Run, Some(2), Some("on branch x"))];
+        let restart = build(&TopicBlock { tasks: TaskTool::Native, open_tasks: open, ..TopicBlock::default() }, &HandoffState::Present { text: "open: fix image pasting".into() }, &tail(), true);
+        assert!(restart.contains("- #3 [in progress, progress 2/5] ship it: on branch x") && restart.contains("- #2 [todo] fix paste\n"));
+        assert!(restart.contains("metadata.nier_task"));
+        assert!(restart.find("Task list kept by Nier").unwrap() < restart.find("Reply with the single word: ok").unwrap());
+        assert!(restart.find("recreate each task above with TaskCreate").unwrap() < restart.find("Reply with the single word: ok").unwrap());
+        let other = build(&TopicBlock { open_tasks: vec![open_task("1", "x", TaskState::Todo, None, None)], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
         assert!(!other.contains("TaskCreate"), "an engine without a task list is not told about one");
         assert!(crate::engine::handoff_prompt(Path::new("/t/h.md")).contains("each request of the user that is not finished with where it stands and its progress from 0 to 5"));
     }

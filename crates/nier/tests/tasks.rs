@@ -223,3 +223,18 @@ async fn a_resumed_worker_keeps_the_tasks_of_its_session() {
     assert!(sessions.len() == 2 && sessions[0] == sessions[1], "the restart resumed the same session: {sessions:?}");
     assert_eq!(tasks(&env, t).await.len(), 3);
 }
+
+#[tokio::test]
+async fn a_create_with_nier_task_links_to_the_kept_task_without_a_duplicate() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    started(&env, t).await;
+    feed(&env.engine, "nier-1", tool_pair("c1", "TaskCreate", json!({"subject": "a"}), "Task #1 created successfully: a"));
+    wait_rows(&env, t, vec![("1", "a", "todo")]).await;
+    env.engine.die("nier-1");
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "again"}))).await;
+    env.wait_sent("nier-2", 2).await;
+    feed(&env.engine, "nier-2", tool_pair("c2", "TaskCreate", json!({"subject": "a reworded", "metadata": {"nier_task": 1}}), "Task #1 created successfully: a reworded"));
+    feed(&env.engine, "nier-2", tool_pair("u2", "TaskUpdate", json!({"taskId": "1", "status": "completed"}), "Updated task #1 status"));
+    wait_rows(&env, t, vec![("1", "a", "done")]).await;
+}

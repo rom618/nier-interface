@@ -162,7 +162,7 @@ fn doc_page_changed(page: &str, topic: &q::TopicRow) -> bool {
     topic.doc_page.as_deref() != Some(page)
 }
 
-pub async fn topic_block(state: &AppState, topic: &q::TopicRow, engine: &str) -> ServiceResult<crate::services::bootstrap::TopicBlock> {
+pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, engine: &str) -> ServiceResult<crate::services::bootstrap::TopicBlock> {
     let items = q::open_todo_items(&state.pool, topic.id, BLOCK_ITEMS).await?;
     let open_total = q::open_todo_total(&state.pool, topic.id).await?;
     let chat_topics = if topic.kind == TopicKind::Chat.as_str() { Some(chat_topic_list(state, crate::services::bootstrap::MAX_CHAT_TOPICS).await?.into_iter().map(|t| (t.id, t.name, t.goal)).collect()) } else { None };
@@ -176,7 +176,8 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow, engine: &str) ->
         open_total,
         folder: topic.folder.clone(),
         scratch: crate::services::topic_files::scratch_dir(&state.config, topic.id).to_string_lossy().into_owned(),
-        tasks: chat_topics.is_none() && state.engine.has(engine, "tasks"),
+        tasks: if chat_topics.is_none() && state.engine.has(engine, "tasks") { crate::services::bootstrap::TaskTool::Native } else { crate::services::bootstrap::TaskTool::None },
+        open_tasks: if chat_topics.is_none() { crate::services::tasks::open_for_thread(state, thread_id).await? } else { Vec::new() },
         chat_topics,
     })
 }
