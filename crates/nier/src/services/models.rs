@@ -100,7 +100,9 @@ pub async fn list(state: &AppState, engine: &str, refresh: bool) -> Result<Vec<M
     }
     let command = if kind == Some(EngineKind::Agy) { vec![state.config.agy_bin.clone()] } else { state.config.models_command.clone() };
     let fresh = run(&command, engine).await;
-    cache.insert(engine.to_string(), fresh.clone());
+    if fresh.is_ok() {
+        cache.insert(engine.to_string(), fresh.clone());
+    }
     fresh
 }
 

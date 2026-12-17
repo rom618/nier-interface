@@ -333,7 +333,7 @@ async fn a_model_outside_the_engine_list_is_400() {
 }
 
 #[tokio::test]
-async fn a_failing_models_command_is_reported_and_refresh_reads_again() {
+async fn a_failing_models_command_is_reported_and_read_again_each_time() {
     let env = common::env().await;
     let (_, v) = env.call("GET", "/api/engines", None).await;
     assert_eq!(v[0]["models_error"], json!(null));
@@ -346,10 +346,25 @@ async fn a_failing_models_command_is_reported_and_refresh_reads_again() {
     assert_eq!(s, 500);
     assert!(v["error"].as_str().unwrap_or_default().contains("not JSON"), "{v}");
     env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "x"}))).await;
-    assert_eq!(runs(dir.path()), 1);
+    assert_eq!(runs(dir.path()), 2, "a failed list is not kept");
     env.call("GET", "/api/engines?refresh=1", None).await;
     env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "x"}))).await;
-    assert_eq!(runs(dir.path()), 1, "pi has no models capability yet, so refresh reads nothing");
+    assert_eq!(runs(dir.path()), 3, "pi has no models capability yet, so refresh reads nothing");
+}
+
+#[tokio::test]
+async fn a_failed_models_list_is_not_kept_and_the_next_call_reads_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("agy");
+    let body = format!("#!/bin/sh\nif [ ! -e {0}/seen ]; then touch {0}/seen; exit 1; fi\nprintf 'gemini-4-neon-medium\\tGemini 4 Neon (Medium)\\n'\n", dir.path().display());
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let env = common::env_with(|c| c.agy_bin = script.display().to_string()).await;
+    let (_, v) = env.call("GET", "/api/engines", None).await;
+    assert!(v[3]["models_error"].is_string(), "{}", v[3]);
+    let (_, v) = env.call("GET", "/api/engines", None).await;
+    assert_eq!((v[3]["models_error"].clone(), v[3]["models"][0]["id"].as_str()), (json!(null), Some("gemini-4-neon")));
 }
 
 #[tokio::test]
