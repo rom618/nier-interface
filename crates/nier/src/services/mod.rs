@@ -48,6 +48,7 @@ pub mod redact;
 pub mod retention;
 pub mod routing;
 pub mod run_topic;
+pub mod scratch_sweep;
 pub mod scripts;
 pub mod side;
 pub mod slots;
