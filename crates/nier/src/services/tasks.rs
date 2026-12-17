@@ -293,6 +293,55 @@ pub async fn publish(state: &AppState, thread_id: i64) {
     }
 }
 
+fn status_of(v: &Value) -> ServiceResult<&'static str> {
+    match v.as_str().map(str::trim) {
+        Some("todo" | "pending") => Ok("todo"),
+        Some("run" | "in_progress") => Ok("run"),
+        Some("done" | "completed") => Ok("done"),
+        Some("removed" | "deleted") => Ok("removed"),
+        _ => Err(ServiceError::BadRequest("data.status must be todo, run, done or removed".into())),
+    }
+}
+
+fn patch_of(text: Option<&str>, data: Option<&Value>) -> ServiceResult<task_store::TaskPatch> {
+    let mut patch = task_store::TaskPatch { text: text.map(str::to_string), ..Default::default() };
+    let Some(d) = data else { return Ok(patch) };
+    if let Some(v) = d.get("status").filter(|v| !v.is_null()) {
+        patch.state = Some(status_of(v)?.to_string());
+    }
+    if let Some(v) = d.get("progress") {
+        patch.progress = Some(if v.is_null() { None } else { Some(i64::from(progress_of(v).ok_or_else(|| ServiceError::BadRequest("data.progress must be 0 to 5".into()))?)) });
+    }
+    if let Some(v) = d.get("note") {
+        patch.note = Some(v.as_str().map(|n| n.trim().chars().take(NOTE_MAX).collect::<String>()).filter(|n| !n.is_empty()));
+    }
+    Ok(patch)
+}
+
+pub async fn press_verb(state: &AppState, thread_id: i64, verb: &str, text: &str, data: Option<&Value>) -> ServiceResult<Option<Value>> {
+    let now = crate::db::now_ms();
+    let out = match verb {
+        "task-add" => {
+            let patch = patch_of(None, data)?;
+            let status = patch.state.as_deref().unwrap_or("todo");
+            let num = task_store::insert(&state.pool, thread_id, text.trim(), status, patch.progress.flatten(), patch.note.clone().flatten().as_deref(), None, now).await?;
+            serde_json::json!({"shown": true, "task_id": num})
+        }
+        "task-update" => {
+            let num = data.and_then(|d| d.get("id")).and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))).ok_or_else(|| ServiceError::BadRequest("data.id must be a task number".into()))?;
+            if !task_store::get(&state.pool, thread_id, num).await?.is_some_and(|t| t.state != "removed") {
+                return Err(ServiceError::BadRequest(format!("no task #{num} in this thread")));
+            }
+            let new_text = data.and_then(|d| d.get("text")).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
+            task_store::update(&state.pool, thread_id, num, &patch_of(new_text, data)?, now).await?;
+            serde_json::json!({"shown": true, "task_id": num})
+        }
+        _ => return Ok(None),
+    };
+    publish(state, thread_id).await;
+    Ok(Some(out))
+}
+
 pub async fn on_rewind(state: &AppState, thread_id: i64) {
     match task_store::remove_rewound(&state.pool, thread_id, crate::db::now_ms()).await {
         Ok(_) => publish(state, thread_id).await,
@@ -332,6 +381,23 @@ pub async fn backfill(state: &AppState) -> ServiceResult<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_status_word_of_either_engine_style_maps_to_a_state() {
+        for (w, want) in [("todo", "todo"), ("pending", "todo"), ("run", "run"), ("in_progress", "run"), ("done", "done"), ("completed", "done"), ("removed", "removed"), ("deleted", "removed")] {
+            assert_eq!(status_of(&json!(w)).unwrap(), want);
+        }
+        assert!(status_of(&json!("later")).is_err());
+    }
+
+    #[test]
+    fn a_patch_reads_status_progress_note_and_clears_with_null() {
+        let p = patch_of(Some("new"), Some(&json!({"status": "completed", "progress": "60%", "note": " where it stands "}))).unwrap();
+        assert_eq!((p.state.as_deref(), p.text.as_deref(), p.progress, p.note), (Some("done"), Some("new"), Some(Some(3)), Some(Some("where it stands".to_string()))));
+        let p = patch_of(None, Some(&json!({"progress": null, "note": ""}))).unwrap();
+        assert_eq!((p.progress, p.note), (Some(None), Some(None)));
+        assert!(patch_of(None, Some(&json!({"progress": "x"}))).is_err());
+    }
 
     fn create(id: &str, subject: &str) -> TaskStep {
         TaskStep { name: "TaskCreate".into(), input: json!({"subject": subject}), result: Some(format!("Task #{id} created successfully: {subject}")) }

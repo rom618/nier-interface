@@ -33,8 +33,11 @@ ago, and i have no idea where that task is at", rom 2026-12-08).
   session (sweeper swap, rewind restart) and an engine switch: the same tasks keep the same ids.
 - UC-tasks-7 (cargo) A task deleted by the engine is kept in the database as removed and hidden
   from the list.
+- UC-tasks-8 (cargo) An engine without the Claude task tools (pi, codex, agy) keeps the same list
+  through `signal` verbs: task-add gives a new task and its number, task-update changes status,
+  progress, note or text by that number; an unknown number is 400.
 - Engines without a task tool: pi has none (its tools are read, bash, edit, write), so its threads
-  show no list and its workers are not told about one; Codex is not a worker engine of Nier (only
+  show the list kept through the task verbs (UC-tasks-8); Codex is not a worker engine of Nier (only
   its transcripts are read).
 - Failure: if workers get no task tools, Alt+T and the chip do nothing (decision D10) rather than
   show an empty panel.

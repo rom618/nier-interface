@@ -138,7 +138,7 @@ async fn backfill_imports_the_session_once_and_later_updates_map_through_the_lin
     let t = env.new_thread("job").await;
     started(&env, t).await;
     feed(&env.engine, "nier-1", fixture_kinds());
-    wait_tasks(&env, t, 3).await;
+    wait_rows(&env, t, vec![("1", "Step 1: Confirm task tools are loaded", "done"), ("2", "Step 2: Record the task list state", "todo"), ("3", "Step 3: Report the result to the user", "todo")]).await;
     let before = task_rows(&env, t).await;
     sqlx::query("DELETE FROM thread_tasks").execute(&env.state.pool).await.unwrap();
     sqlx::query("DELETE FROM thread_task_links").execute(&env.state.pool).await.unwrap();

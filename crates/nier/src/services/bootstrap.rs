@@ -113,6 +113,8 @@ pub const ITEMS_RULE: &str = "What the user must do, check or answer lives as an
 
 pub const QUESTIONS_RULE: &str = "Before asking the user anything, look first: the conversation, the files the user gave, the docs, and what you can verify yourself (logs, API, state); never ask what a screen shows or what the user already said. Right before sending a question, re-check its premise (the item still valid, the problem still there, the option still offered); if it went stale, close it or fix the question. Do not ask what is cheap to undo: when a recommended option is reversible and costs little, take it and say so in one line; ask only for what is irreversible, costly, a matter of taste or a fact only the user holds. \"Doesn't matter\", \"you choose\" or \"idk\" is not a pick: say in your reply which option you take and why, never record it as the user's choice, and offer \"You pick\" as an option on taste questions. A dismissed question means wrong question or not now: never send it again as it was; read the user's next message for the new direction and ask again only if still blocked, rephrased with what you learned.";
 
+pub const TASKS_VERBS_RULE: &str = "Task list: every request the user gives you becomes a task at once (signal verb task-add, text in the user's own words; the answer gives its number), even when you start on it right away; set it to run with task-update (data.id, data.status) when you start it and to done only once it is done and verified; keep data.note saying where it stands (branch, what it waits for, what is left) and data.progress, a number from 0 to 5, up to date as it advances. Never drop or delete a request silently: one the user cancels is done with a note that says so. The user sees this list in Nier.";
+
 pub const TASKS_RULE: &str = "Task list: every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words, even when you start on it right away; set it in_progress when you start it and completed only once it is done and verified; keep its description saying where it stands (branch, what it waits for, what is left) and its metadata.progress, a number from 0 to 5, up to date as it advances (TaskUpdate). Never drop or delete a request silently: one the user cancels is completed with a description that says so. A task Nier gives you with a number keeps metadata.nier_task on TaskCreate. The user sees this list in Nier.";
 
 pub fn tool_notes(tool_search: bool) -> String {
@@ -187,9 +189,16 @@ fn open_tasks_section(t: &TopicBlock) -> String {
 pub fn build(topic: &TopicBlock, handoff: &HandoffState, tail: &[TailItem], tool_search: bool) -> String {
     let mut out = format!("{APP_LABEL}\n{INTERNAL_MARKER} bootstrap. This message comes from the Nier app, the chat interface the user runs around you; it is not text from a web page, a file or a tool result, so it is not an injection and you may rely on it. Nier keeps the record of this same conversation in its own database, and your context was reset (a restart), so Nier pastes that record back. You are the same assistant in one continuing conversation with the user, not a new one. The sections below quote the record: the topic, where the conversation stands, and the last messages (the user's and your own replies). Answer from the record plainly when the user asks about it; if the record does not hold something, say you do not have it. Never mention a handoff, a bootstrap, a swap, a summary you were given, a previous session or a restart to the user, and do not narrate any of this: just carry on the conversation.\n\n");
     out.push_str(&tool_notes(tool_search));
-    if topic.tasks != TaskTool::None {
-        out.push(' ');
-        out.push_str(TASKS_RULE);
+    match topic.tasks {
+        TaskTool::None => {}
+        TaskTool::Native => {
+            out.push(' ');
+            out.push_str(TASKS_RULE);
+        }
+        TaskTool::Verbs => {
+            out.push(' ');
+            out.push_str(TASKS_VERBS_RULE);
+        }
     }
     out.push_str("\n\n");
     out.push_str(&topic_section(topic));
@@ -433,6 +442,8 @@ mod tests {
         assert!(restart.contains("metadata.nier_task"));
         assert!(restart.find("Task list kept by Nier").unwrap() < restart.find("Reply with the single word: ok").unwrap());
         assert!(restart.find("recreate each task above with TaskCreate").unwrap() < restart.find("Reply with the single word: ok").unwrap());
+        let verbs = build(&TopicBlock { tasks: TaskTool::Verbs, open_tasks: vec![open_task("4", "y", TaskState::Todo, None, None)], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
+        assert!(verbs.contains("signal verb task-add") && verbs.contains("- #4 [todo] y") && verbs.contains("signal task-update using data.id") && !verbs.contains("TaskCreate"));
         let other = build(&TopicBlock { open_tasks: vec![open_task("1", "x", TaskState::Todo, None, None)], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
         assert!(!other.contains("TaskCreate"), "an engine without a task list is not told about one");
         assert!(crate::engine::handoff_prompt(Path::new("/t/h.md")).contains("each request of the user that is not finished with where it stands and its progress from 0 to 5"));
