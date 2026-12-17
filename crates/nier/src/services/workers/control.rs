@@ -42,16 +42,22 @@ async fn settle_interrupt(state: AppState, running: std::sync::Arc<Running>, see
     match state.engine.input_box(&running.handle).await {
         InputBox::Text(text) if text.is_empty() => {}
         InputBox::Text(text) => {
-            let Ok(Some((id, sent))) = events_q::last_sent_text(&state.pool, thread_id).await else { return };
-            if repair::plan_for(&InputBox::Text(text.clone()), &sent) != repair::Plan::Enter {
-                return;
+            let Ok(sent) = events_q::last_sent_text(&state.pool, thread_id).await else { return };
+            let shown = InputBox::Text(text.clone());
+            let message = sent.filter(|(_, sent)| repair::plan_for(&shown, sent) == repair::Plan::Enter);
+            if message.is_none() {
+                let held = running.read(|s| s.hold_through.is_some());
+                let Ok(bootstrap) = events_q::last_internal_text(&state.pool, thread_id).await else { return };
+                if !held || !bootstrap.is_some_and(|b| repair::plan_for(&shown, &b) == repair::Plan::Enter) {
+                    return;
+                }
             }
             let presses = 2 * text.lines().count() as u16;
             if let Err(e) = state.engine.press(&running.handle, Key::ClearInput(presses)).await {
                 tracing::warn!(error = %e, thread_id, "input box not cleared after an interrupt");
                 return;
             }
-            returned = Some(id);
+            returned = message.map(|(id, _)| id);
         }
         InputBox::Hidden | InputBox::Unreadable => return,
     }

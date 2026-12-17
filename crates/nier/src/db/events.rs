@@ -188,6 +188,16 @@ pub async fn last_sent_text(pool: &Pool, thread_id: i64) -> Result<Option<(i64, 
     .await
 }
 
+pub async fn last_internal_text(pool: &Pool, thread_id: i64) -> Result<Option<String>, DbError> {
+    sqlx::query_scalar(
+        "SELECT COALESCE(json_extract(body_json, '$.text'), '') FROM events
+         WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'user_text' AND internal = 1 AND rewound_at IS NULL ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(thread_id)
+    .fetch_optional(pool)
+    .await
+}
+
 pub async fn tool_pair(pool: &Pool, thread_id: i64, tool_use_id: &str) -> Result<(Option<EventRow>, Option<EventRow>), DbError> {
     let call = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'tool_call' AND json_extract(body_json, '$.id') = ? ORDER BY seq LIMIT 1")).bind(thread_id).bind(tool_use_id).fetch_optional(pool).await?;
     let result = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'tool_result' AND json_extract(body_json, '$.tool_use_id') = ? ORDER BY seq LIMIT 1")).bind(thread_id).bind(tool_use_id).fetch_optional(pool).await?;

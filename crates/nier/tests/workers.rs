@@ -1038,6 +1038,27 @@ async fn an_interrupt_before_the_bootstrap_began_settles_when_the_box_is_empty()
 }
 
 #[tokio::test]
+async fn an_interrupted_bootstrap_given_back_in_the_box_is_cleared_without_failing_a_message() {
+    let env = common::env_with(|c| {
+        c.bootstrap_wait_ms = 60_000;
+        c.background_wait_ms = 200;
+    })
+    .await;
+    let t = env.new_thread("job").await;
+    env.engine.set_hold_turn_end(true);
+    env.engine.set_silent(true);
+    let id = post_message(&env, t, "first words").await;
+    env.wait_sent("nier-1", 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let bootstrap = env.engine.sent("nier-1")[0].clone();
+    env.engine.set_input_box("nier-1", nier::engine::InputBox::Text(bootstrap.clone()));
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    assert_held(&env, t, id).await;
+    common::wait_for("the worker to settle", async || !worker_is_working(&env, t).await).await;
+    assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::Escape, nier::engine::Key::ClearInput(2 * bootstrap.lines().count() as u16)]);
+}
+
+#[tokio::test]
 async fn results_sent_to_a_fresh_worker_wait_for_the_bootstrap_turn() {
     let env = common::env_with(|c| c.bootstrap_wait_ms = 5000).await;
     let t = env.new_thread("job").await;
