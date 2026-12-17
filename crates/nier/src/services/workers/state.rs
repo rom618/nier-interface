@@ -450,6 +450,7 @@ fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i6
             s.turn.tokens += output;
         }
         EngineEventKind::ContextWindow { tokens } => s.ctx_window = Some(*tokens),
+        EngineEventKind::ContextUsed { tokens } => s.context_tokens = *tokens,
         _ => {}
     }
     fx.internal = internal;
@@ -462,7 +463,7 @@ fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i6
             s.last_usage = s.last_usage.max(ts.unwrap_or(now));
             fx.estimate = s.meta.is_none();
         }
-        EngineEventKind::ContextWindow { .. } => fx.estimate = s.meta.is_none(),
+        EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextUsed { .. } => fx.estimate = s.meta.is_none(),
         _ => {}
     }
 }
