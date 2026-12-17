@@ -67,9 +67,10 @@ pub fn parse(engine: &str, out: &str) -> Result<Vec<ModelChoice>, String> {
 
 async fn run(command: &[String], engine: &str) -> Result<Vec<ModelChoice>, String> {
     let (program, args) = command.split_first().ok_or("the models command is empty")?;
+    let agy = crate::engine::EngineKind::parse(engine) == Some(crate::engine::EngineKind::Agy);
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args);
-    if engine == "agy" {
+    if agy {
         cmd.arg("models");
     } else {
         cmd.args(["--tool", engine, "--json"]);
@@ -80,12 +81,13 @@ async fn run(command: &[String], engine: &str) -> Result<Vec<ModelChoice>, Strin
         return Err(format!("`{program}` failed listing the {engine} models ({})", out.status));
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
-    if engine == "agy" { parse_agy(&stdout) } else { parse(engine, &stdout) }
+    if agy { parse_agy(&stdout) } else { parse(engine, &stdout) }
 }
 
 pub async fn list(state: &AppState, engine: &str, refresh: bool) -> Result<Vec<ModelChoice>, String> {
     use crate::engine::EngineKind;
-    match EngineKind::parse(engine) {
+    let kind = EngineKind::parse(engine);
+    match kind {
         Some(EngineKind::ClaudeCode) => return Ok(claude_models()),
         Some(EngineKind::Pi | EngineKind::Codex | EngineKind::Agy) | None => {}
     }
@@ -96,7 +98,7 @@ pub async fn list(state: &AppState, engine: &str, refresh: bool) -> Result<Vec<M
     if let Some(known) = cache.get(engine) {
         return known.clone();
     }
-    let command = if engine == "agy" { vec![state.config.agy_bin.clone()] } else { state.config.models_command.clone() };
+    let command = if kind == Some(EngineKind::Agy) { vec![state.config.agy_bin.clone()] } else { state.config.models_command.clone() };
     let fresh = run(&command, engine).await;
     cache.insert(engine.to_string(), fresh.clone());
     fresh
