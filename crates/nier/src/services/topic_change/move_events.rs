@@ -103,6 +103,7 @@ pub async fn apply(state: &AppState, thread_id: i64, from_event: i64, to_event: 
     }
     ensure_free(state, source.id, &source.title).await?;
     ensure_free(state, target.id, &target.title).await?;
+    let _guard = state.workers.start_lock.lock().await;
     if state.workers.get(source.id).is_some() || state.workers.get(target.id).is_some() {
         return Err(ServiceError::Conflict("a worker started during the move; try again".into()));
     }

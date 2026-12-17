@@ -117,6 +117,7 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   still undoes. A change of the messages or a worker started while the workers stop also answers 409.
 - UC-move-events-19 (cargo) The database move refuses snapshots whose sequence number no longer matches:
   it returns nothing, no message moves, no record is written.
+- UC-move-events-20 (cargo) The client page shows a discreet marker for a move; the agent reader does not.
 
 Alternative and failure scenarios: a busy worker of either topic answers 409 (also on a dry run);
 a target that is not an area for a move answers 400; an item reopen that would duplicate an open

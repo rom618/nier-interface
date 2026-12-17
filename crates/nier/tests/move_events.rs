@@ -591,7 +591,7 @@ async fn uc_move_events_19_snapshots_that_no_longer_match_move_nothing() {
 }
 
 #[tokio::test]
-async fn uc_move_events_19_the_client_page_shows_a_discreet_marker_and_the_agent_reader_does_not() {
+async fn uc_move_events_20_the_client_page_shows_a_discreet_marker_and_the_agent_reader_does_not() {
     let env = common::env().await;
     let (_area, first, second) = area_with_two_threads(&env).await;
     say(&env, first, "one").await;
