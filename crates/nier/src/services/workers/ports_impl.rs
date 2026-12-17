@@ -68,6 +68,10 @@ impl WorkerControl for AppState {
         messages::hold_after_interrupt(self, thread_id, event_id).await
     }
 
+    async fn settle_interrupt(&self, thread_id: i64, worker_id: i64, seen: i64) {
+        control::settle_interrupt(self, thread_id, worker_id, seen).await
+    }
+
     fn clear_hold(&self, thread_id: i64) {
         messages::clear_hold(self, thread_id)
     }

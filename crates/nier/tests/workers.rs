@@ -984,6 +984,40 @@ async fn a_multi_line_message_given_back_clears_every_line() {
 }
 
 #[tokio::test]
+async fn a_message_is_not_failed_while_the_box_still_holds_its_text() {
+    let (env, t, id) = settle_env().await;
+    env.engine.set_clear_ignored(true);
+    env.engine.set_input_box("nier-1", nier::engine::InputBox::Text("hello there".into()));
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    assert_eq!(env.wait_delivery(t, id, "delivered").await["body"]["delivery"], "delivered");
+    assert!(worker_is_working(&env, t).await);
+    assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::Escape, nier::engine::Key::ClearInput(2)]);
+}
+
+#[tokio::test]
+async fn a_settle_waits_for_the_delivery_in_front_of_it() {
+    let env = common::env_with(|c| c.bootstrap_wait_ms = 60_000).await;
+    let t = env.new_thread("job").await;
+    env.engine.set_hold_turn_end(true);
+    env.engine.set_silent(true);
+    let first = post_message(&env, t, "first words").await;
+    env.wait_sent("nier-1", 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    env.engine.set_input_box("nier-1", nier::engine::InputBox::Text(String::new()));
+    let running = env.state.workers.get(t).unwrap();
+    let (worker_id, seen) = (running.worker_id, running.read(|s| s.last_activity));
+    nier::services::delivery::enqueue(&env.state, t, nier::services::delivery::Job::Settle { worker_id, seen });
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(worker_is_working(&env, t).await);
+    env.engine.push("nier-1", EngineEventKind::TurnEnd);
+    env.wait_delivery(t, first, "delivered").await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(env.engine.pressed("nier-1").is_empty());
+    assert!(worker_is_working(&env, t).await);
+}
+
+#[tokio::test]
 async fn a_normal_interrupt_is_unchanged() {
     let (env, t, id) = settle_env().await;
     env.engine.set_input_box("nier-1", nier::engine::InputBox::Text("hello there".into()));

@@ -28,6 +28,7 @@ pub struct FakeEngine {
     session_reads: Mutex<HashMap<String, SessionRead>>,
     boxes: Mutex<HashMap<String, InputBox>>,
     activity: Mutex<HashSet<String>>,
+    clear_ignored: std::sync::atomic::AtomicBool,
 }
 
 impl FakeEngine {
@@ -37,6 +38,10 @@ impl FakeEngine {
 
     pub fn set_input_box(&self, name: &str, text: InputBox) {
         self.boxes.lock().unwrap().insert(name.to_string(), text);
+    }
+
+    pub fn set_clear_ignored(&self, ignored: bool) {
+        self.clear_ignored.store(ignored, Ordering::SeqCst);
     }
 
     pub fn set_activity_shown(&self, name: &str, shown: bool) {
@@ -217,6 +222,10 @@ impl Engine for FakeEngine {
         let mut workers = self.workers.lock().unwrap();
         let w = workers.get_mut(&handle.name).ok_or_else(|| EngineError::NoWorker(handle.name.clone()))?;
         w.pressed.push(key);
+        drop(workers);
+        if matches!(key, Key::ClearInput(_)) && !self.clear_ignored.load(Ordering::SeqCst) {
+            self.set_input_box(&handle.name, InputBox::Text(String::new()));
+        }
         Ok(())
     }
 

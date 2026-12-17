@@ -19,6 +19,7 @@ pub enum Job {
     Flush,
     Restart,
     Repair { event_id: i64 },
+    Settle { worker_id: i64, seen: i64 },
 }
 
 #[derive(Default)]
@@ -108,6 +109,7 @@ async fn run_lane(state: AppState, thread_id: i64, mut rx: mpsc::UnboundedReceiv
             }
             Job::Flush => flush(&state, thread_id).await,
             Job::Repair { event_id } => resend(&state, thread_id, event_id).await,
+            Job::Settle { worker_id, seen } => state.settle_interrupt(thread_id, worker_id, seen).await,
             Job::Restart => {
                 if let Err(e) = state.restart_resume(thread_id).await {
                     tracing::warn!(error = %e, thread_id, "restart after the turn failed");

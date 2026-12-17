@@ -71,6 +71,7 @@ pub trait WorkerControl {
     async fn compact(&self, thread_id: i64, focus: Option<&str>) -> ServiceResult<()>;
     async fn clear_context(&self, thread_id: i64) -> ServiceResult<()>;
     async fn hold_after_interrupt(&self, thread_id: i64, event_id: i64) -> ServiceResult<bool>;
+    async fn settle_interrupt(&self, thread_id: i64, worker_id: i64, seen: i64);
     fn clear_hold(&self, thread_id: i64);
     async fn deliver_text(&self, thread_id: i64, text: &str) -> ServiceResult<()>;
     async fn accept_message(&self, thread_id: i64, text: &str, origin: Origin, context: Option<&str>, from_held: bool) -> ServiceResult<Accepted>;

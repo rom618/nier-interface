@@ -4,6 +4,7 @@ use crate::db::{now_ms, pending as pending_q, topics as topics_q};
 use crate::engine::{InputBox, Key};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::conversation::{self, Append};
+use crate::services::delivery::{Job, enqueue};
 use serde_json::json;
 use std::time::Duration;
 use super::*;
@@ -27,17 +28,20 @@ pub async fn interrupt(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     let seen = running.read(|s| s.working.then_some(s.last_activity));
     state.engine.interrupt(&running.handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
     if let Some(seen) = seen {
-        tokio::spawn(settle_interrupt(state.clone(), running, seen));
+        let (state, worker_id) = (state.clone(), running.worker_id);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(state.config.background_wait_ms)).await;
+            enqueue(&state, thread_id, Job::Settle { worker_id, seen });
+        });
     }
     Ok(())
 }
 
-async fn settle_interrupt(state: AppState, running: std::sync::Arc<Running>, seen: i64) {
-    tokio::time::sleep(Duration::from_millis(state.config.background_wait_ms)).await;
-    if !state.workers.is_current(&running) || !running.read(|s| s.working && !s.stopping && s.last_activity == seen) {
+pub async fn settle_interrupt(state: &AppState, thread_id: i64, worker_id: i64, seen: i64) {
+    let Some(running) = state.workers.get(thread_id).filter(|r| r.worker_id == worker_id) else { return };
+    if !running.read(|s| s.working && !s.stopping && s.last_activity == seen) {
         return;
     }
-    let thread_id = running.thread_id;
     let mut returned = None;
     match state.engine.input_box(&running.handle).await {
         InputBox::Text(text) if text.is_empty() => {
@@ -61,6 +65,9 @@ async fn settle_interrupt(state: AppState, running: std::sync::Arc<Running>, see
                 tracing::warn!(error = %e, thread_id, "input box not cleared after an interrupt");
                 return;
             }
+            if state.engine.input_box(&running.handle).await != InputBox::Text(String::new()) {
+                return;
+            }
             returned = message.map(|(id, _)| id);
         }
         InputBox::Hidden | InputBox::Unreadable => return,
@@ -70,11 +77,11 @@ async fn settle_interrupt(state: AppState, running: std::sync::Arc<Running>, see
     }
     running.apply(WorkerEvent::InterruptSettled, now_ms());
     if let Some(id) = returned {
-        conversation::publish(&state, thread_id, id, "failed", Some(conversation::WHY_INTERRUPTED_BEFORE_READ)).await;
+        conversation::publish(state, thread_id, id, "failed", Some(conversation::WHY_INTERRUPTED_BEFORE_READ)).await;
     }
-    broadcast_state(&state, thread_id, "warm");
-    crate::services::workers::activity::publish(&state, &running).await;
-    on_turn_end(&state, &running);
+    broadcast_state(state, thread_id, "warm");
+    crate::services::workers::activity::publish(state, &running).await;
+    on_turn_end(state, &running);
 }
 
 pub async fn background(state: &AppState, thread_id: i64) -> ServiceResult<()> {
