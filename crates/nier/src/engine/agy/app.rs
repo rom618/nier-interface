@@ -1,5 +1,5 @@
 use crate::engine::common::fifo::Fifo;
-use crate::engine::common::jsonrpc::{ERR_LOG_TAIL, FIRST_ID, FOLLOWED, INITIALIZE_ID, START_ID};
+use crate::engine::common::jsonrpc::{ERR_LOG_TAIL, FOLLOWED, INITIALIZE_ID, START_ID, first_id};
 use crate::engine::common::rt::{Feed, Workers};
 use crate::util::sync::lock;
 use super::wire::{self, Link};
@@ -218,7 +218,7 @@ impl AgyEngine {
             session_id,
             link: Link::default(),
             fifo: Arc::new(Fifo::new("agy", dir.join("in"))),
-            next_id: AtomicI64::new(FIRST_ID),
+            next_id: AtomicI64::new(first_id()),
             queued: Mutex::new(Vec::new()),
         });
         Arc::new(Rt { core, model, effort, feed: Feed::default() })

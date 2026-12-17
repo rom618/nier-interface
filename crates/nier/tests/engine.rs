@@ -667,7 +667,7 @@ mod codex {
         engine.send(&handle, "hello").await.unwrap();
         let l = wait_lines(&lines, 4).await;
         assert_eq!(l[3]["method"], "turn/start");
-        assert_eq!(l[3]["id"], 3);
+        assert!(l[3]["id"].as_i64().unwrap() > 1_000_000_000_000);
         assert_eq!(l[3]["params"], json!({"threadId": "t1", "input": [{"type": "text", "text": "hello"}], "model": "astra", "effort": "high"}));
 
         append(&out, &turn_started("turn-a"));
@@ -1081,7 +1081,8 @@ mod agy {
         engine.send(&handle, "hello").await.unwrap();
         let l = wait_lines(&lines, 4).await;
         assert_eq!(l[3]["method"], "session/prompt");
-        assert_eq!(l[3]["id"], 4);
+        let base = l[3]["id"].as_i64().unwrap();
+        assert!(base > 1_000_000_000_000);
         assert_eq!(l[3]["params"], json!({"sessionId": SESSION, "prompt": [{"type": "text", "text": "hello"}]}));
 
         engine.send(&handle, "and this").await.unwrap();
@@ -1090,20 +1091,20 @@ mod agy {
         assert_eq!(lines.lock().unwrap().len(), 4, "nothing is sent while the turn runs");
 
         append(&out, &chunk("step-1", "hi"));
-        append(&out, &end_turn(4));
+        append(&out, &end_turn(base));
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::UserText { ref text } if text == "hello"), "the sent prompt comes back first");
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::AssistantText { ref text, .. } if text == "hi"));
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::Usage { input: 10, cache_read: 5, .. }));
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::TurnEnd));
         let l = wait_lines(&lines, 5).await;
         assert_eq!(l[4]["method"], "session/prompt");
-        assert_eq!(l[4]["id"], 5);
+        assert_eq!(l[4]["id"], base + 1);
         assert_eq!(l[4]["params"]["prompt"][0]["text"], "and this\n\nand that");
 
         engine.press(&handle, Key::Escape).await.unwrap();
         let l = wait_lines(&lines, 6).await;
         assert_eq!(l[5], json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": SESSION}}));
-        append(&out, &json!({"jsonrpc": "2.0", "id": 5, "result": {"stopReason": "cancelled", "usage": {}}}));
+        append(&out, &json!({"jsonrpc": "2.0", "id": base + 1, "result": {"stopReason": "cancelled", "usage": {}}}));
         loop {
             if matches!(next(&mut rx).await.kind, EngineEventKind::UserText { ref text } if text == "[Request interrupted by user]") {
                 break;
@@ -1115,7 +1116,7 @@ mod agy {
         let l = wait_lines(&lines, 7).await;
         assert_eq!(l.len(), 7);
         assert_eq!((l[6]["method"].as_str(), l[6]["params"]["prompt"][0]["text"].as_str()), (Some("session/prompt"), Some("/compact")));
-        append(&out, &end_turn(6));
+        append(&out, &end_turn(base + 2));
         loop {
             if matches!(next(&mut rx).await.kind, EngineEventKind::Compacted) {
                 break;
@@ -1248,6 +1249,47 @@ mod agy {
         assert!(tmux.calls().iter().all(|c| c.args[0] != "new-session"));
         assert!(matches!(engine.attach("nier-7", Path::new("/"), Some(SESSION)).await, Err(EngineError::Failed(_))));
         assert!(matches!(engine.attach("nier-agy-7", Path::new("/"), None).await, Err(EngineError::Failed(_))));
+    }
+
+    #[tokio::test]
+    async fn request_ids_never_repeat_across_a_reattach_of_the_same_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Arc::new(FakeTmux::default());
+        tmux.add_session("nier-agy-7");
+        std::fs::create_dir_all(dir.path().join("7")).unwrap();
+        let out = dir.path().join("7/out.jsonl");
+        append(&out, &started());
+        let fifo = dir.path().join("7/in");
+        mkfifo(&fifo);
+        let lines: Lines = Arc::default();
+        read_input(fifo, out.clone(), None, lines.clone());
+
+        let engine = AgyEngine::new(tmux.clone(), config(dir.path()));
+        let handle = engine.attach("nier-agy-7", &dir.path().join("cwd"), Some(SESSION)).await.unwrap();
+        let mut rx = engine.events(&handle).await.unwrap();
+        let mut first = Vec::new();
+        for n in 0..3 {
+            engine.send(&handle, &format!("one {n}")).await.unwrap();
+            let id = wait_lines(&lines, n + 1).await[n]["id"].as_i64().unwrap();
+            first.push(id);
+            append(&out, &end_turn(id));
+            loop {
+                if matches!(next(&mut rx).await.kind, EngineEventKind::TurnEnd) {
+                    break;
+                }
+            }
+        }
+        engine.stop(&handle).await.unwrap();
+        drop(rx);
+
+        let tmux = Arc::new(FakeTmux::default());
+        tmux.add_session("nier-agy-7");
+        let engine = AgyEngine::new(tmux, config(dir.path()));
+        let handle = engine.attach("nier-agy-7", &dir.path().join("cwd"), Some(SESSION)).await.unwrap();
+        engine.send(&handle, "two").await.unwrap();
+        let id = wait_lines(&lines, 4).await[3]["id"].as_i64().unwrap();
+        assert!(first.iter().all(|f| id > *f), "{first:?} then {id}");
+        assert!(id > 1_000_000_000_000, "{id}");
     }
 
     #[tokio::test]
