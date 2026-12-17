@@ -143,6 +143,26 @@ pub async fn move_thread(State(state): State<AppState>, WriteKey(key): WriteKey,
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+pub struct MoveEventsIn {
+    pub from_event: i64,
+    pub to_event: Option<i64>,
+    pub to_thread: i64,
+    #[serde(default = "yes")]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/api/agent/threads/{id}/events/move", tag = "agent", operation_id = "agent_threads_events_move", params(("id" = i64, Path)), request_body = MoveEventsIn, responses((status = 200, body = ChangeOut), (status = 400, description = "from_event and to_event are not a span of that thread, or to_thread is that thread"), (status = 404), (status = 409, description = "a thread of the move works or waits for an answer, the target thread is done or its topic archived")))]
+pub async fn move_events(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<MoveEventsIn>) -> Result<Json<Value>, AgentError> {
+    write(&state, &key, "POST /api/agent/threads/{id}/events/move", body.dry_run, async {
+        let out: ChangeOut = crate::services::move_events::apply(&state, id, body.from_event, body.to_event, body.to_thread, &actor(&key), body.dry_run).await?;
+        let summary = format!("move_events {id}: {}", out.summary);
+        done(&out, summary, out.id)
+    })
+    .await
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RenameThreadIn {
     pub title: String,
     #[serde(default = "yes")]

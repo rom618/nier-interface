@@ -471,6 +471,35 @@ paths:
                 items:
                   $ref: '#/components/schemas/EventView'
         '404': {}
+  /api/agent/threads/{id}/events/move:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_events_move
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveEventsIn'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400':
+          description: from_event and to_event are not a span of that thread, or to_thread is that thread
+        '404': {}
+        '409':
+          description: a thread of the move works or waits for an answer, the target thread is done or its topic archived
   /api/agent/threads/{id}/move:
     post:
       tags:
@@ -4906,6 +4935,26 @@ components:
           type:
           - string
           - 'null'
+    MoveEventsIn:
+      type: object
+      required:
+      - from_event
+      - to_thread
+      properties:
+        dry_run:
+          type: boolean
+        from_event:
+          type: integer
+          format: int64
+        to_event:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        to_thread:
+          type: integer
+          format: int64
+      additionalProperties: false
     MoveIn:
       type: object
       required:

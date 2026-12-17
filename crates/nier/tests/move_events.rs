@@ -218,3 +218,41 @@ async fn uc_move_events_4_undo_is_refused_once_either_side_has_new_messages() {
     sqlx::query("INSERT INTO events (thread_id, seq, ts, kind, role, body_json) VALUES (?, ?, 1, 'notice', 'system', '{}')").bind(a).bind(from["seq"].as_i64().unwrap()).execute(pool).await.unwrap();
     assert_eq!(undo(&env, id, false).await.0, 409);
 }
+
+#[tokio::test]
+async fn uc_move_events_5_the_agent_route_defaults_to_a_dry_run_and_is_undone_by_the_agent() {
+    let env = common::env().await;
+    let pool = &env.state.pool;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    let before = talk(&env, first).await;
+    let two = by_text(&env.events(first).await, "two")["id"].as_i64().unwrap();
+    let write = nier::services::agent_keys::create(pool, "agent", "write").await.unwrap();
+    let read = nier::services::agent_keys::create(pool, "ro", "read").await.unwrap();
+    let call = async |key: &str, path: &str, body: Value| {
+        let auth = format!("Bearer {key}");
+        let (s, v) = env.call_with("POST", path, Some(body), &[("authorization", auth.as_str())]).await;
+        (s.as_u16(), v)
+    };
+    let route = format!("/api/agent/threads/{first}/events/move");
+
+    let (s, v) = call(&write, &route, json!({"from_event": two, "to_thread": second})).await;
+    assert_eq!((s, v["dry_run"].as_bool()), (200, Some(true)), "{v}");
+    assert_eq!(talk(&env, first).await, before);
+
+    let (s, v) = call(&write, &route, json!({"from_event": two, "to_thread": second, "dry_run": false})).await;
+    assert_eq!(s, 200, "{v}");
+    let id = v["id"].as_i64().unwrap();
+    assert_ne!(talk(&env, first).await, before);
+    let log = env.call("GET", "/api/agent-writes", None).await.1;
+    assert!(log.as_array().unwrap().iter().any(|r| r["route"] == "POST /api/agent/threads/{id}/events/move"), "{log}");
+
+    assert_eq!(call(&read, &route, json!({"from_event": two, "to_thread": second})).await.0, 403);
+    assert_eq!(call(&write, "/api/agent/threads/9999/events/move", json!({"from_event": two, "to_thread": second})).await.0, 404);
+    assert_eq!(call(&write, &route, json!({"from_event": two, "to_thread": second, "bogus": 1})).await.0, 400);
+
+    let (s, v) = call(&write, &format!("/api/agent/undo/{id}"), json!({"dry_run": false})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(talk(&env, first).await, before);
+}
