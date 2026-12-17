@@ -1,8 +1,11 @@
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use std::io::Read;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 const SKIP: [&str; 5] = [".git", ".venv", "node_modules", "target", "__pycache__"];
 const MAX_DEPTH: usize = 3;
+const GIT_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -65,6 +68,38 @@ pub fn all_in(work: &Path) -> Vec<(PathBuf, Kind)> {
     found
 }
 
+fn git_output(cmd: &mut Command) -> Result<Output, String> {
+    git_output_within(cmd, GIT_LIMIT)
+}
+
+fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    })
+}
+
+fn git_output_within(cmd: &mut Command, limit: Duration) -> Result<Output, String> {
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).env("GIT_TERMINAL_PROMPT", "0").spawn().map_err(|e| format!("git: {e}"))?;
+    let (stdout, stderr) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| format!("git: {e}"))? {
+            break status;
+        }
+        if start.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("git timed out after {} s", limit.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    Ok(Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
+}
+
 pub fn repair(dir: &Path, kind: Kind, relocate: &dyn Fn(&Path) -> Option<PathBuf>) -> Result<(), String> {
     let mut git = Command::new("git");
     match kind {
@@ -76,7 +111,7 @@ pub fn repair(dir: &Path, kind: Kind, relocate: &dyn Fn(&Path) -> Option<PathBuf
             git.arg("--git-dir").arg(common).args(["worktree", "repair"]).arg(dir)
         }
     };
-    let out = git.output().map_err(|e| format!("git: {e}"))?;
+    let out = git_output(&mut git)?;
     if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
 }
 
@@ -126,12 +161,12 @@ fn repair_submodule(dir: &Path, unlocate: &dyn Fn(&Path) -> Option<PathBuf>) -> 
         std::fs::write(dir.join(".git"), format!("gitdir: {}\n", module.display())).map_err(|e| e.to_string())?;
     }
     let config = module.join("config");
-    let out = Command::new("git").arg("config").arg("--file").arg(&config).arg("core.worktree").output().map_err(|e| format!("git: {e}"))?;
+    let out = git_output(Command::new("git").arg("config").arg("--file").arg(&config).arg("core.worktree"))?;
     if out.status.success() {
         let value = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
         let current = if value.is_absolute() { value } else { normalize(&module.join(value)) };
         if current != dir {
-            let set = Command::new("git").arg("config").arg("--file").arg(&config).arg("core.worktree").arg(dir).output().map_err(|e| format!("git: {e}"))?;
+            let set = git_output(Command::new("git").arg("config").arg("--file").arg(&config).arg("core.worktree").arg(dir))?;
             if !set.status.success() {
                 return Err(String::from_utf8_lossy(&set.stderr).trim().to_string());
             }
@@ -179,5 +214,15 @@ mod tests {
         let rel: Vec<(String, Kind)> = all_in(d.path()).into_iter().map(|(p, k)| (p.strip_prefix(d.path()).unwrap().display().to_string(), k)).collect();
         let want = [("deep/x/y", Kind::Worktree), ("top", Kind::Worktree), ("wt/a", Kind::Worktree), ("repo", Kind::Repo)];
         assert_eq!(rel, want.map(|(p, k)| (p.to_string(), k)));
+    }
+
+    #[test]
+    fn git_output_kills_a_command_past_its_limit() {
+        let started = Instant::now();
+        let err = git_output_within(Command::new("sh").arg("-c").arg("sleep 5"), Duration::from_millis(100)).unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let ok = git_output_within(Command::new("sh").arg("-c").arg("echo hi"), Duration::from_secs(5)).unwrap();
+        assert!(ok.status.success() && ok.stdout == b"hi\n");
     }
 }

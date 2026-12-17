@@ -15,7 +15,7 @@ use std::path::Path;
 use utoipa::ToSchema;
 use crate::services::ports::WorkerControl;
 use crate::services::ports::not_stopped;
-use worktree_moves::move_back;
+use worktree_moves::undo_moves;
 
 pub const MOVE_FOLDER_DIRS: [&str; 3] = [topic_files::IN, topic_files::OUT, topic_files::PENDING];
 pub const MOVE_SCRATCH_DIRS: [&str; 2] = [topic_files::WORK, topic_files::OUT];
@@ -378,7 +378,7 @@ async fn thread_of(state: &AppState, topic: &TopicRow, change: &Change, area_id:
             return Err(e);
         }
     }
-    plan.extend(worktree_moves::repair_moved_worktrees(&files, false));
+    plan.extend(worktree_moves::repair_moved_worktrees(worktree_moves::work_pairs(&files, false)).await);
     let after = After { summary: summary.clone(), touched: vec![topic.id, area.id], name: None, kind: None };
     let id = record(state, topic, change, Some(&area.name), &before, &after, actor, proposal_id).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
@@ -488,7 +488,7 @@ async fn merge_into(state: &AppState, topic: &TopicRow, change: &Change, into_id
             return Err(e);
         }
     };
-    plan.extend(worktree_moves::repair_moved_worktrees(&files, false));
+    plan.extend(worktree_moves::repair_moved_worktrees(worktree_moves::work_pairs(&files, false)).await);
     crate::services::slots::changed(state).await?;
     Ok(out(topic, change, false, Some(id), true, summary, plan))
 }
@@ -643,7 +643,7 @@ pub async fn undo(state: &AppState, applied_id: i64, dry_run: bool) -> ServiceRe
             }
             if !dry_run {
                 tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
-                changes.extend(move_back(&todo)?);
+                changes.extend(undo_moves(&todo).await?);
             }
         }
         "unarchive" => {
@@ -732,7 +732,7 @@ async fn undo_thread_of(state: &AppState, topic: &TopicRow, before: &Before, dry
     }
     tq::set_moved_to(&state.pool, topic.id, None).await?;
     tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
-    changes.extend(move_back(&todo)?);
+    changes.extend(undo_moves(&todo).await?);
     Ok(())
 }
 
@@ -771,7 +771,7 @@ async fn undo_merge(state: &AppState, topic: &TopicRow, before: &Before, dry_run
     sq::restore_items(&state.pool, &before.items, topic.id).await?;
     tq::set_moved_to(&state.pool, topic.id, None).await?;
     tq::set_topic_state(&state.pool, topic.id, &before.topic_state, now_ms()).await?;
-    changes.extend(move_back(&todo)?);
+    changes.extend(undo_moves(&todo).await?);
     Ok(())
 }
 
@@ -860,7 +860,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dst.scratch.join("work/from-5/w/d.txt")).unwrap(), "d");
         let todo = check_moves_back(&moves).unwrap();
         assert_eq!(todo.len(), 2);
-        move_back(&todo).unwrap();
+        worktree_moves::move_back(&todo).1.unwrap();
         assert_eq!(std::fs::read_to_string(src.folder.join("in/a.txt")).unwrap(), "a");
         assert_eq!(std::fs::read_to_string(src.scratch.join("work/w/d.txt")).unwrap(), "d");
         assert!(!dst.folder.join("in/from-5").exists() && !dst.scratch.join("work/from-5").exists());
