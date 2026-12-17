@@ -139,7 +139,7 @@ pub async fn get(pool: &Pool, id: i64) -> Result<Option<EventRow>, DbError> {
 }
 
 pub async fn visible_page(pool: &Pool, thread_id: i64, before_seq: Option<i64>, limit: i64) -> Result<Vec<EventRow>, DbError> {
-    let mut rows: Vec<EventRow> = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND internal = 0 AND rewound_at IS NULL AND seq < ? ORDER BY seq DESC LIMIT ?"))
+    let mut rows: Vec<EventRow> = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND (internal = 0 OR (kind = 'marker' AND json_extract(body_json, '$.kind') = 'moved')) AND rewound_at IS NULL AND seq < ? ORDER BY seq DESC LIMIT ?"))
         .bind(thread_id)
         .bind(before_seq.unwrap_or(i64::MAX))
         .bind(limit)

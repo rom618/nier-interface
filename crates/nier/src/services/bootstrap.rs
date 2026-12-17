@@ -166,6 +166,7 @@ pub struct MoveNote {
     pub first_event: i64,
     pub last_event: i64,
     pub count: usize,
+    pub text: String,
 }
 
 fn move_line(n: &MoveNote) -> String {
@@ -238,7 +239,7 @@ mod tests {
 
     #[test]
     fn moved_messages_are_told_between_the_handoff_and_the_quoted_record() {
-        let note = |dir: &str| MoveNote { dir: dir.into(), back: false, other_thread: 3, other_title: "api".into(), other_topic: "vertige".into(), first_event: 10, last_event: 20, count: 7 };
+        let note = |dir: &str| MoveNote { dir: dir.into(), back: false, other_thread: 3, other_title: "api".into(), other_topic: "vertige".into(), first_event: 10, last_event: 20, count: 7, text: String::new() };
         let text = build_with_moves(&TopicBlock::default(), &HandoffState::Missing, &[note("out"), note("in")], &tail(), true);
         assert!(text.contains("7 events (ids 10 to 20) were moved out of this conversation to the thread api of the topic vertige"));
         assert!(text.contains("7 events (ids 10 to 20) were moved into this conversation from the thread api of the topic vertige"));

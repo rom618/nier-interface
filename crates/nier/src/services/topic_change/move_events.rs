@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 fn marks(events: &[i64], count: usize, back: bool, source: (&crate::db::topics::ThreadRow, &str), target: (&crate::db::topics::ThreadRow, &str)) -> ServiceResult<(String, String)> {
-    let note = |dir: &str, other: (&crate::db::topics::ThreadRow, &str)| MoveNote { dir: dir.into(), back, other_thread: other.0.id, other_title: other.0.title.clone(), other_topic: other.1.to_string(), first_event: events[0], last_event: events[events.len() - 1], count };
+    let note = |dir: &str, other: (&crate::db::topics::ThreadRow, &str)| MoveNote { dir: dir.into(), back, other_thread: other.0.id, other_title: other.0.title.clone(), other_topic: other.1.to_string(), first_event: events[0], last_event: events[events.len() - 1], count, text: format!("{} moved {}", plural(count, "message"), dir) };
     let (source_dir, target_dir) = if back { ("in", "out") } else { ("out", "in") };
     let json = |n: MoveNote| serde_json::to_string(&n).map_err(|e| ServiceError::Internal(e.to_string()));
     Ok((json(note(source_dir, target))?, json(note(target_dir, source))?))

@@ -516,10 +516,12 @@ async fn uc_move_events_15_resume_full_is_refused_after_a_move() {
 async fn uc_move_events_16_the_agent_reads_a_thread_in_conversation_order() {
     let env = common::env().await;
     let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "stays").await;
     say(&env, first, "old").await;
     say(&env, second, "new").await;
     let old = by_text(&env.events(first).await, "old")["id"].as_i64().unwrap();
     mv(&env, first, old, None, second, false).await.unwrap();
+    let stays = by_text(&env.events(first).await, "stays")["id"].as_i64().unwrap();
     let texts = |rows: &[nier::services::conversation::EventView]| -> Vec<String> { rows.iter().filter(|e| e.kind == "user_text").map(|e| e.body["text"].as_str().unwrap().to_string()).collect() };
     let all = nier::services::agent::thread_events(&env.state, second, None, None).await.unwrap();
     assert_eq!(texts(&all), ["new", "old"]);
@@ -527,6 +529,8 @@ async fn uc_move_events_16_the_agent_reads_a_thread_in_conversation_order() {
     let rest = nier::services::agent::thread_events(&env.state, second, Some(last_new), None).await.unwrap();
     assert_eq!(texts(&rest), ["old"]);
     let err = nier::services::agent::thread_events(&env.state, second, Some(999999), None).await.unwrap_err();
+    assert_eq!(err.status().as_u16(), 400);
+    let err = nier::services::agent::thread_events(&env.state, second, Some(stays), None).await.unwrap_err();
     assert_eq!(err.status().as_u16(), 400);
 }
 
@@ -584,4 +588,19 @@ async fn uc_move_events_19_snapshots_that_no_longer_match_move_nothing() {
     assert_eq!(talk(&env, first).await, before_first);
     assert_eq!(talk(&env, second).await, before_second);
     assert_eq!(applied_count(&env).await, applied_before);
+}
+
+#[tokio::test]
+async fn uc_move_events_19_the_client_page_shows_a_discreet_marker_and_the_agent_reader_does_not() {
+    let env = common::env().await;
+    let (_area, first, second) = area_with_two_threads(&env).await;
+    say(&env, first, "one").await;
+    say(&env, first, "two").await;
+    let two = by_text(&env.events(first).await, "two")["id"].as_i64().unwrap();
+    mv(&env, first, two, None, second, false).await.unwrap();
+    let page = nier::services::conversation::page(&env.state, first, None, None).await.unwrap();
+    let marker = page.iter().find(|e| e.kind == "marker" && e.body["kind"] == "moved").unwrap();
+    assert!(marker.body["text"].as_str().unwrap().ends_with("moved out"));
+    let agent = nier::services::agent::thread_events(&env.state, first, None, None).await.unwrap();
+    assert!(agent.iter().all(|e| e.kind != "marker" || e.body["kind"] != "moved"));
 }

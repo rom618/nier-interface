@@ -67,6 +67,8 @@ describe("swap marker", () => {
     expect(canResume(capsOf(engines, "claude-code"), "a", "claude-code", "claude-code")).toBe(true);
     const after = groupEvents([raw(1, { kind: "swap", text: "", session_id: "a" }), raw(2, { kind: "engine", text: "Engine changed", from: "claude-code", to: "pi" })], 0);
     expect(lastSwapKey(after)).toBeNull();
+    const moved = groupEvents([raw(1, { kind: "swap", text: "", session_id: "a" }), raw(2, { kind: "moved", text: "2 messages moved out" })], 0);
+    expect(lastSwapKey(moved)).toBeNull();
     const compact = groupEvents([raw(4, { kind: "compact", text: "x", session_id: "s" })], 0).find((b) => b.type === "marker");
     expect(compact).toMatchObject({ sessionId: null, tokens: null });
   });

@@ -85,7 +85,7 @@ export function canResume(caps: Caps, sessionId: string | null, markerEngine: st
 export function lastSwapKey(blocks: { type: string; key: string; kind?: string }[]): string | null {
   for (let i = blocks.length - 1; i >= 0; i--) {
     if (blocks[i].type !== "marker") continue;
-    if (blocks[i].kind === "engine" || blocks[i].kind === "resume") return null;
+    if (blocks[i].kind === "engine" || blocks[i].kind === "resume" || blocks[i].kind === "moved") return null;
     if (blocks[i].kind === "swap") return blocks[i].key;
   }
   return null;
