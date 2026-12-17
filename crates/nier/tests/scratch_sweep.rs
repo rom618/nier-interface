@@ -95,13 +95,15 @@ async fn an_unmerged_dirty_or_fresh_worktree_stays() {
     let unmerged = worktree(&fx, "unmerged", true);
     let dirty = worktree(&fx, "dirty", false);
     std::fs::write(dirty.join("a.txt"), "changed\n").unwrap();
+    let untracked = worktree(&fx, "untracked", false);
+    std::fs::write(untracked.join("notes.md"), "kept\n").unwrap();
     let fresh = worktree(&fx, "fresh", false);
-    for w in [&unmerged, &dirty] {
+    for w in [&unmerged, &dirty, &untracked] {
         old(w);
     }
     let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
     assert_eq!((r.worktrees, r.errors), (0, 0), "{r:?}");
-    assert!(unmerged.exists() && dirty.exists() && fresh.exists());
+    assert!(unmerged.exists() && dirty.exists() && untracked.exists() && fresh.exists());
     let reasons: Vec<&str> = r.skipped.iter().map(|s| s.reason.as_str()).collect();
     assert!(reasons.contains(&"commits not merged into main") && reasons.contains(&"uncommitted changes") && reasons.contains(&"changed within 24 h"), "{reasons:?}");
 }

@@ -169,7 +169,7 @@ async fn judge_worktree(wt: &Path, now: SystemTime) -> Result<Verdict, String> {
     if !newest.is_some_and(|t| is_idle(t, now, WORKTREE_IDLE)) {
         return Ok(Verdict::Keep("changed within 24 h"));
     }
-    let (code, status) = git(wt, &["status", "--porcelain", "--untracked-files=no"]).await?;
+    let (code, status) = git(wt, &["status", "--porcelain", "--untracked-files=normal"]).await?;
     if code != Some(0) {
         return Err("git status failed".into());
     }
