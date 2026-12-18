@@ -61,7 +61,31 @@ async fn backup_before_migrations(pool: &SqlitePool, path: &Path) -> Result<(), 
     let dest = path.with_file_name(format!("{name}.before-{version}-{}", now_ms()));
     sqlx::query("VACUUM INTO ?").bind(dest.to_string_lossy().into_owned()).execute(pool).await?;
     tracing::info!(backup = %dest.display(), "database copied before pending migrations");
+    prune_backups(path, &name);
     Ok(())
+}
+
+const KEPT_BACKUPS: usize = 2;
+
+fn prune_backups(path: &Path, name: &str) {
+    let Some(dir) = path.parent() else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let prefix = format!("{name}.before-");
+    let mut found: Vec<(u64, std::path::PathBuf)> = entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let file = e.file_name().to_string_lossy().into_owned();
+            let stamp = file.strip_prefix(&prefix)?.rsplit_once('-')?.1.parse::<u64>().ok()?;
+            Some((stamp, e.path()))
+        })
+        .collect();
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
+    for (_, old) in found.into_iter().skip(KEPT_BACKUPS) {
+        match std::fs::remove_file(&old) {
+            Ok(()) => tracing::info!(backup = %old.display(), "old pre-migration copy removed"),
+            Err(e) => tracing::warn!(backup = %old.display(), error = %e, "old pre-migration copy not removed"),
+        }
+    }
 }
 
 #[derive(Clone, Default)]
