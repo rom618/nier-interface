@@ -103,7 +103,7 @@ fn describe_active(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, i64)> 
     for line in text.lines() {
         for e in parser.parse_line(line) {
             if let Some(ts) = e.ts {
-                if info.started == 0 {
+                if info.started == 0 && matches!(e.kind, EngineEventKind::UserText { .. } | EngineEventKind::AssistantText { .. } | EngineEventKind::ToolCall { .. }) {
                     info.started = ts;
                 }
                 last_ts = ts;
@@ -281,6 +281,20 @@ mod tests {
         let done = describe("abc123", &sub.join("agent-abc123.jsonl")).unwrap();
         assert_eq!(done.state, "done");
         assert_eq!(done.ended, Some(done.started + 8000));
+    }
+
+    #[test]
+    fn start_is_the_task_not_the_parent_lines_copied_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = fixture(dir.path());
+        let path = sub.join("agent-abc123.jsonl");
+        let plain = describe("abc123", &path).unwrap().started;
+        let copied = json!({"type": "attachment", "uuid": "x0", "timestamp": "2026-11-30T09:30:00.000Z", "attachment": {"type": "hook_additional_context", "content": "old"}}).to_string();
+        let body = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("{copied}\n{body}")).unwrap();
+        let info = describe("abc123", &path).unwrap();
+        assert!(plain > 0);
+        assert_eq!(info.started, plain);
     }
 
     #[test]
