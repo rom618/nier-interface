@@ -101,9 +101,12 @@ fn describe_active(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, i64)> 
     let mut last_ts = 0;
     let mut last_active = 0;
     for line in text.lines() {
+        if serde_json::from_str::<Value>(line).ok().and_then(|v| v.get("type").and_then(Value::as_str).map(|t| t == "attachment")).unwrap_or(false) {
+            continue;
+        }
         for e in parser.parse_line(line) {
             if let Some(ts) = e.ts {
-                if info.started == 0 && matches!(e.kind, EngineEventKind::UserText { .. } | EngineEventKind::AssistantText { .. } | EngineEventKind::ToolCall { .. }) {
+                if info.started == 0 {
                     info.started = ts;
                 }
                 last_ts = ts;
@@ -289,12 +292,13 @@ mod tests {
         let sub = fixture(dir.path());
         let path = sub.join("agent-abc123.jsonl");
         let plain = describe("abc123", &path).unwrap().started;
-        let copied = json!({"type": "attachment", "uuid": "x0", "timestamp": "2026-11-30T09:30:00.000Z", "attachment": {"type": "hook_additional_context", "content": "old"}}).to_string();
+        let copied = json!({"type": "attachment", "uuid": "x0", "timestamp": "2026-11-30T09:30:00.000Z", "attachment": {"type": "queued_command", "prompt": "an older turn of the parent", "origin": {"kind": "unclassified"}}}).to_string();
         let body = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, format!("{copied}\n{body}")).unwrap();
         let info = describe("abc123", &path).unwrap();
         assert!(plain > 0);
         assert_eq!(info.started, plain);
+        assert_eq!(info.prompt, "find the bug");
     }
 
     #[test]
