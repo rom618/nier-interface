@@ -56,10 +56,10 @@ async function stamp(tmp: string, version: string): Promise<void> {
   git(["add", "--", "."]);
   git(["commit", "-m", `Forms: re-recorded on ${version}, every shape unchanged`, "-m", "Recorded by the daily forms check so the release says which Claude Code version it was checked with.", "-m", "Docs: none (re-recorded fixtures)"]);
   try {
-    git(["push"]);
+    git(["push", "origin", "HEAD:main"]);
   } catch {
-    git(["pull", "--rebase"]);
-    git(["push"]);
+    git(["pull", "--rebase", "origin", "main"]);
+    git(["push", "origin", "HEAD:main"]);
   }
   console.log(`forms-check: fixtures stamped with ${version} and pushed`);
 }
