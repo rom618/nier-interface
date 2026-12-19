@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { openTopic, start } from "./helpers";
 
 test.describe("wide conversation", () => {
-  test("UC-wide-chat-1: a click on either side of the conversation widens it to the full width, another narrows it, and the choice survives a reload", async ({ page }, info) => {
+  test("UC-wide-chat-1: a click on either side of the conversation widens it to the full width, another narrows it, the side margins of the chat view go with it, and the choice survives a reload", async ({ page }, info) => {
     test.skip(info.project.name.includes("phone"), "the side edges are a desktop feature");
     await start(page);
     await openTopic(page, "rabbit");
@@ -12,10 +12,13 @@ test.describe("wide conversation", () => {
     const narrow = (await box.boundingBox())!.width;
     const full = (await convo.boundingBox())!.width;
     expect(narrow).toBeLessThan(full * 0.8);
+    const pad = () => page.locator("#v-chat").evaluate((el) => getComputedStyle(el).paddingLeft + " " + getComputedStyle(el).paddingRight);
+    expect(await pad()).not.toBe("0px 0px");
 
     await page.locator(".chatedge.left").click();
     await expect.poll(async () => (await box.boundingBox())!.width).toBeGreaterThan(full * 0.85);
     await expect(page.locator(".chatedge.right")).toHaveAttribute("aria-pressed", "true");
+    expect(await pad()).toBe("0px 0px");
 
     await page.reload();
     await expect(page.locator("#thread .inner")).toBeVisible();
