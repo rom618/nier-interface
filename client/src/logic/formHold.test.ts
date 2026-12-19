@@ -5,11 +5,11 @@ import { FORM_TYPING_QUIET_MS as Q, holdsOnArrival, released, visibleForms, with
 const form = (id: number, thread = 1, over: Partial<Item> = {}): Item => ({ id, kind: "question", text: "q", short: "q", topic_id: 1, thread_id: thread, blocking: true, created: id, state: "open", ...over }) as Item;
 
 describe("UC-takeover-4: a form that arrives while the person types waits for a quiet moment", () => {
-  it("the quiet time is 20 seconds", () => {
-    expect(Q).toBe(20000);
+  it("the quiet time is 15 seconds", () => {
+    expect(Q).toBe(15000);
   });
 
-  it("a form arriving within 20 s of the last keystroke is held, later or without typing it is not", () => {
+  it("a form arriving within 15 s of the last keystroke is held, later or without typing it is not", () => {
     expect(holdsOnArrival(form(1), 1000, 1000 + Q - 1)).toBe(true);
     expect(holdsOnArrival(form(1), 1000, 1000 + Q)).toBe(false);
     expect(holdsOnArrival(form(1), undefined, 5)).toBe(false);

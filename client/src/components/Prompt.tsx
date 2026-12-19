@@ -64,7 +64,7 @@ export function Prompt() {
 
   useEffect(() => {
     const a = document.activeElement;
-    if (n && (!a || a === document.body)) boxRef.current?.focus({ preventScroll: true });
+    if (n && (!a || a === document.body || a.id === "msgbox")) boxRef.current?.focus({ preventScroll: true });
   });
 
   if (!n) return null;

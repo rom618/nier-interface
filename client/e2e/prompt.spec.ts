@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { type Page, expect, test } from "@playwright/test";
 import { openTopic, post, sendMessage, start } from "./helpers";
 
 const CMD = "ssh rabbit systemctl --user daemon-reload && \\\nssh rabbit systemctl --user restart backup.timer";
@@ -343,8 +343,8 @@ test.describe("ask forms", () => {
     await page.evaluate(() => window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: "half a prompt" })));
     await post(page, "/dev/item", { topic_id: 8, item: FORM });
     await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
-    await expect(page.locator("#msgbox")).toBeFocused();
-    await page.locator("#prompt").focus();
+    await expect(page.locator("#msgbox")).toBeHidden();
+    await expect(page.locator("#prompt")).toBeFocused();
     await page.keyboard.press("2");
     await page.keyboard.press("1");
     await page.keyboard.press("Control+Enter");
@@ -387,38 +387,50 @@ test.describe("ask forms", () => {
     await page.locator("#prompt").screenshot({ path: "test-results/prompt-review.png" });
   });
 
-  test("UC-takeover-1: the box stays usable while a form waits; its keys and Escape never answer or refuse", async ({ page }) => {
+  test("UC-takeover-1: a form covers the box and takes the focus; the draft is kept under it", async ({ page }) => {
     await start(page);
-    const box = page.locator("#msgbox");
-    await expect(page.locator("#prompt")).toBeVisible();
-    await expect(box).toBeVisible();
-    await box.click();
-    await page.keyboard.type("12 r");
-    await expect(box).toHaveValue("12 r");
-    await expect(box).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(page.locator("#prompt")).toBeVisible();
-    await expect(page.locator(".fl")).toHaveCount(0);
+    await openTopic(page, "nier");
+    await page.locator("#msgbox").click();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: "half a prompt" })));
+    await post(page, "/dev/item", { topic_id: 5, item: FORM });
+    await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
+    await expect(page.locator("#msgbox")).toBeHidden();
+    await expect(page.locator(".cmeta")).toBeHidden();
+    await expect(page.locator("#prompt")).toBeFocused();
+    await expect(page.locator("#msgbox")).toHaveValue("half a prompt");
   });
 
-  test("UC-takeover-2: sending a message closes the form at once", async ({ page }) => {
+  async function typeThenForm(page: Page) {
+    await openTopic(page, "nier");
+    await page.clock.install();
+    await page.locator("#msgbox").click();
+    await page.keyboard.type("stop, use green instead");
+    await post(page, "/dev/item", { topic_id: 5, item: FORM });
+    await page.waitForTimeout(700);
+    await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toHaveCount(0);
+  }
+
+  test("UC-takeover-2: sending a message closes a waiting form", async ({ page }) => {
     await start(page);
-    await sendMessage(page, "stop, use green instead");
-    await expect(page.locator("#prompt .ptab", { hasText: /Question|Permission/ })).toHaveCount(0);
+    await typeThenForm(page);
+    await page.keyboard.press("Enter");
     await expect(page.locator(".msg.user").last()).toContainText("stop, use green instead");
-    const open = await (await page.request.get("/api/items?blocking=true")).json();
-    expect(open.filter((i: { thread_id: number; state: string; kind: string }) => i.thread_id === 1 && i.state === "open" && (i.kind === "question" || i.kind === "permission"))).toHaveLength(0);
+    await expect.poll(async () => {
+      const open = await (await page.request.get("/api/items?blocking=true")).json();
+      return open.filter((i: { topic_id: number; state: string; kind: string }) => i.topic_id === 5 && i.state === "open" && (i.kind === "question" || i.kind === "permission")).length;
+    }).toBe(0);
   });
 
   test("UC-takeover-3: when the send fails the form comes back with a toast", async ({ page }) => {
     await start(page);
+    await typeThenForm(page);
     await post(page, "/dev/fail-post", { on: true });
-    await sendMessage(page, "stop, use green instead");
+    await page.keyboard.press("Enter");
     await expect(page.locator("#toastT")).toContainText("the form is back");
-    await expect(page.locator("#prompt")).toBeVisible();
+    await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
   });
 
-  test("UC-takeover-4: a form arriving while you type waits for 20 s without typing; a form on screen stays", async ({ page }) => {
+  test("UC-takeover-4: a form arriving while you type waits for 15 s without typing, then covers the box", async ({ page }) => {
     await start(page);
     await openTopic(page, "nier");
     await page.clock.install();
@@ -427,16 +439,13 @@ test.describe("ask forms", () => {
     await post(page, "/dev/item", { topic_id: 5, item: FORM });
     await page.waitForTimeout(700);
     await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toHaveCount(0);
-    await page.clock.fastForward(19000);
+    await page.clock.fastForward(14000);
     await page.waitForTimeout(300);
     await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toHaveCount(0);
     await page.clock.fastForward(2000);
     await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
+    await expect(page.locator("#msgbox")).toBeHidden();
     await expect(page.locator("#msgbox")).toHaveValue("stop, use green");
-    await expect(page.locator("#msgbox")).toBeFocused();
-    await page.keyboard.type(" now");
-    await page.waitForTimeout(700);
-    await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
   });
 
   test("UC-takeover-4: sending closes a hidden form too", async ({ page }) => {

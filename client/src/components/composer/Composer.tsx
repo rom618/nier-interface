@@ -13,7 +13,7 @@ import { set, useStore } from "../../store/store";
 import { IconAttach, IconSend } from "../Icon";
 import { MetaChip } from "../MetaMenu";
 import { Outbox } from "../Rail";
-import { Prompt } from "../Prompt";
+import { Prompt, usePrompt } from "../Prompt";
 import { PastedChips } from "./PastedChips";
 import { type Ac, useAutocomplete } from "./useAutocomplete";
 import { useAttachments } from "./useAttachments";
@@ -103,10 +103,14 @@ export function Composer() {
   const ta = useRef<HTMLTextAreaElement>(null);
   const threadId = cur?.thread.id ?? null;
   const topicId = cur?.topic.id ?? null;
+  const asking = usePrompt().items.length > 0;
   useEffect(() => {
     const timer = setInterval(releaseHeldForms, 500);
     return () => clearInterval(timer);
   }, []);
+  useEffect(() => {
+    if (asking && document.activeElement === ta.current) ta.current?.blur();
+  }, [asking]);
   const draft = useDraft(threadId, ta);
   const { value, setValue, stashed, setStashed, hist } = draft;
   const { ac, setAc, updateAc, pick } = useAutocomplete({ ta, threadId, topicId, shell, commands, caps, value, setValue });
@@ -153,7 +157,7 @@ export function Composer() {
   }
 
   return (
-    <div className="composer">
+    <div className={`composer${asking ? " asking" : ""}`}>
       <Outbox />
       <Prompt />
       <ComposerMeta mode={cur?.topic.perm_mode ?? "auto"} shell={shell} detail={detail} stashed={stashed} ultra={isUltrathink(value)} jumpArmed={jumpArmed} />

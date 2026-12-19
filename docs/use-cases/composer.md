@@ -23,11 +23,12 @@ As rom, I want the composer to behave like Claude Code's prompt, so that my habi
 
 ## Typing while a form is open
 
-As rom, I want to type to the agent while it waits for a form, and my message to win, so that I never have to
-answer or refuse a form just to say something else.
+As rom, I want a form never to cut into what I am typing, and a message I send to win over a waiting form, so
+that I never have to answer or refuse a form just to say something else.
 
-- UC-takeover-1 The box stays usable while a form waits: it is never blurred and never locked. Form keys
-  (digits, arrows, Enter, Tab) act only when focus is inside the box; Escape in the box never refuses a form.
+- UC-takeover-1 A form shown takes the place of the box (rom, 2026-12-19: "its annoying to switch from one to
+  the other"): the box and its meta line are hidden, the form takes the focus, the draft stays and comes back
+  when the form closes. "Chat about this" is the way to write instead of answering.
 - UC-takeover-2 Sending a message to a thread closes every open form of that thread before the message is
   stored. A hook form (permission, AskUserQuestion) is denied with "The person wrote a message instead of
   answering this form. Read it next, before anything else; ask again only if it still applies."; its item
@@ -36,8 +37,8 @@ answer or refuse a form just to say something else.
 - UC-takeover-3 A button question (no hook) is closed the same way and its text goes to the agent as labelled
   context of the message. The client removes closed forms at once; when the send fails they come back with a
   toast saying why.
-- UC-takeover-4 While the person types in a thread, a form arriving for it stays hidden until 20 s pass with
-  no draft-changing keystroke; a form already on screen stays. Sending closes hidden forms too. The desktop
+- UC-takeover-4 While the person types in a thread, a form arriving for it stays hidden until 15 s pass with
+  no draft-changing keystroke (rom, 2026-12-19); a form already on screen stays. Sending closes hidden forms too. The desktop
   notification waits until the form is shown.
 - UC-takeover-5 (e2e, live) The agent asks a form, the person sends "stop, use green instead", the form
   closes as overtaken and the agent's first reply addresses the message.

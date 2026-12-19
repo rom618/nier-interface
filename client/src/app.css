@@ -206,6 +206,7 @@ code{font-size:var(--text-s);background:var(--surface-2);padding:1px 6px;border-
 .prc{display:flex;flex-wrap:wrap;gap:var(--space-2)}
 .prf{display:flex;gap:var(--space-2)}
 .prf input{flex:1;min-width:0;min-height:var(--tap);border:0;background:var(--bg);border-radius:999px;padding:0 var(--space-4);font-size:var(--text-m)}
+.composer.asking .cmeta,.composer.asking .cbw{display:none}
 .prompt .out{margin:0}
 .ptabs{display:flex;gap:2px;flex-wrap:nowrap;overflow-x:auto;min-width:0;flex:1 1 0;scrollbar-width:none}
 .ptabs::-webkit-scrollbar{display:none}

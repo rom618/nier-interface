@@ -63,7 +63,7 @@ describe("UC-takeover-3: sending closes the forms of the thread at once", () => 
 });
 
 describe("UC-takeover-4: the store holds a form that arrives while the person types", () => {
-  it("hides it for 20 s after the last keystroke, then shows it and keeps it", () => {
+  it("hides it for 15 s after the last keystroke, then shows it and keeps it", () => {
     vi.useFakeTimers();
     vi.setSystemTime(100000);
     store.set({ items: [], typedAt: {}, formHold: {} });
@@ -71,10 +71,10 @@ describe("UC-takeover-4: the store holds a form that arrives while the person ty
     actions.applyItem(item(7));
     expect(blockers()).toEqual([]);
     expect(store.getState().formHold).toEqual({ 7: 46 });
-    vi.setSystemTime(100000 + 19999);
+    vi.setSystemTime(100000 + 14999);
     actions.releaseHeldForms();
     expect(blockers()).toEqual([]);
-    vi.setSystemTime(100000 + 20000);
+    vi.setSystemTime(100000 + 15000);
     actions.releaseHeldForms();
     expect(blockers()).toEqual([7]);
     actions.noteTyping(46, "stop again");
@@ -87,13 +87,13 @@ describe("UC-takeover-4: the store holds a form that arrives while the person ty
     vi.setSystemTime(0);
     store.set({ items: [], typedAt: {}, formHold: {} });
     actions.noteTyping(46, "a");
-    vi.setSystemTime(15000);
+    vi.setSystemTime(10000);
     actions.noteTyping(46, "ab");
     actions.applyItem(item(8));
-    vi.setSystemTime(30000);
+    vi.setSystemTime(20000);
     actions.releaseHeldForms();
     expect(blockers()).toEqual([]);
-    vi.setSystemTime(35000);
+    vi.setSystemTime(25000);
     actions.releaseHeldForms();
     expect(blockers()).toEqual([8]);
     actions.applyItem(item(9));

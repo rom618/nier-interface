@@ -1,6 +1,6 @@
 import type { Item } from "../api/types";
 
-export const FORM_TYPING_QUIET_MS = 20000;
+export const FORM_TYPING_QUIET_MS = 15000;
 
 export type FormHeld = Record<number, number>;
 
