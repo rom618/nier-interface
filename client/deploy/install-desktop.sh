@@ -26,8 +26,9 @@ for size in 32 64 128 256 512; do
     256) src="$icons/128x128@2x.png" ;;
     512) src="$icons/icon.png" ;;
   esac
-  ln -sfn "$src" "$dest/nier.png"
-  echo "linked $dest/nier.png"
+  rm -f "$dest/nier.png"
+  install -m644 "$src" "$dest/nier.png"
+  echo "copied $dest/nier.png"
 done
 
 entry="$HOME/.local/share/applications/nier-client.desktop"

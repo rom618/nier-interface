@@ -32,8 +32,9 @@ The look follows mockup a8 (kept outside this repo): tokens in
   `$XDG_STATE_HOME/nier/client-token` (default `~/.local/state/nier/client-token`, read by the
   `client_token` command) as the header `X-Nier-Client`.
 - Launcher entry (Hyprland and other desktops): after a build, `deploy/install-desktop.sh [debug|release]`
-  (default `debug`) links the binary to `~/.local/bin/nier-client`, the icons to
-  `~/.local/share/icons/hicolor/<size>/apps/nier.png` and writes `deploy/nier.desktop` (with the `Exec` path of the link filled in) to
+  (default `debug`) links the binary to `~/.local/bin/nier-client`, copies the icons to
+  `~/.local/share/icons/hicolor/<size>/apps/nier.png` (copies, not links: links broke when the
+  source tree moved) and writes `deploy/nier.desktop` (with the `Exec` path of the link filled in) to
   `~/.local/share/applications/nier-client.desktop` (named after the window class: the bar's
   workspace icons look the entry up by that name). It is idempotent; rerun after the binary path changes. The
   window class is the binary name `nier-client` (not the Tauri identifier; `StartupWMClass`; check it with
