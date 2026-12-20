@@ -90,7 +90,10 @@ mod tests {
 
     #[test]
     fn write_names_the_path() {
-        assert_eq!(permission_plain(&fixture("permission-write")).as_deref(), Some("Create or replace /work/topic/out/created.txt"));
+        let f = fixture("permission-write");
+        let path = f["tool_input"]["file_path"].as_str().unwrap().to_string();
+        assert!(path.ends_with("created.txt"), "{path}");
+        assert_eq!(permission_plain(&f).as_deref(), Some(format!("Create or replace {path}").as_str()));
     }
 
     #[test]
