@@ -48,6 +48,7 @@ async fn make_red(state: &AppState, running: &Running, row: &MissingEcho, repair
     let thread_id = running.thread_id;
     publish(state, thread_id, row.id, "failed", Some(WHY_NOT_DELIVERED)).await;
     let topic_id = crate::db::topics::get_thread(&state.pool, thread_id).await.ok().flatten().map(|t| t.topic_id).unwrap_or_default();
+    tracing::warn!(target: "applog", component = "conversation", topic = topic_id, thread = thread_id, worker = running.worker_id, event = row.id, repair, "echo missing");
     let context = BugContext::default().with("thread_id", thread_id).with("topic_id", topic_id).with("event_id", row.id).with("repair", repair);
     bugs::report_each(state, BugKind::MessageNotDelivered, &format!("a message of thread {thread_id} was never read by the agent"), context).await;
 }

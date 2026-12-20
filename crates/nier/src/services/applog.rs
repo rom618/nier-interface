@@ -78,6 +78,12 @@ pub fn code(value: &str) -> String {
     if ok { value.to_string() } else { REDACTED.to_string() }
 }
 
+pub fn route_code(value: &str) -> String {
+    let path = value.split_once(' ').map(|(_, p)| p).unwrap_or(value);
+    let ok = value.len() <= 96 && path.starts_with("/api/") && path.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'{' | b'}' | b'_' | b'-' | b'.')) && value.matches(' ').count() <= 1;
+    if ok { value.to_string() } else { REDACTED.to_string() }
+}
+
 fn now_ms() -> i64 {
     crate::db::now_ms()
 }
@@ -95,6 +101,9 @@ impl Visitor {
         match name {
             "message" => self.msg = value.chars().take(200).collect(),
             "component" => self.component = code(value),
+            "route" => {
+                self.fields.insert("route".to_string(), Value::String(route_code(value)));
+            }
             n if ID_KEYS.contains(&n) => {
                 self.ids.insert(n.to_string(), Value::String(code(value)));
             }
@@ -432,6 +441,14 @@ mod tests {
         assert_eq!(lines.len(), 4);
         assert_eq!(dropped, 19_996);
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_route_is_a_pattern_never_a_filled_in_path() {
+        assert_eq!(route_code("POST /api/agent/items/{id}/close"), "POST /api/agent/items/{id}/close");
+        assert_eq!(route_code("POST /api/agent/topics/my topic/rename"), REDACTED);
+        assert_eq!(route_code("/etc/passwd"), REDACTED);
+        assert_eq!(route_code("POST /home/x"), REDACTED);
     }
 
     #[test]

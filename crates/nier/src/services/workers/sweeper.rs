@@ -24,6 +24,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             continue;
         }
         if !state.engine.alive(&running.handle).await {
+            log_died(running.thread_id, running.worker_id, running.read(|s| s.session_id.clone()).as_deref(), "gone_at_check", true);
             let context = died_context(state, running.worker_id, "its tmux session was gone at the periodic liveness check").await;
             mark_dead(state, &running, "dead").await;
             bugs::report_with(state, BugKind::WorkerDied, None, &format!("worker {} of thread {} is gone", running.worker_id, running.thread_id), context).await;

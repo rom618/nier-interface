@@ -2,31 +2,42 @@ use crate::AppState;
 
 pub async fn daily(state: &AppState) {
     let now = crate::db::now_ms();
+    tracing::info!(target: "applog", component = "upkeep", "daily upkeep start");
     if let Err(e) = crate::services::retention::run(state, false, now).await {
+        tracing::warn!(target: "applog", component = "upkeep", step = "retention", "daily upkeep step failed");
         tracing::warn!(error = %e, "retention failed");
     }
     if let Err(e) = crate::services::large_files::run(state, false).await {
+        tracing::warn!(target: "applog", component = "upkeep", step = "large_files", "daily upkeep step failed");
         tracing::warn!(error = %e, "large file upkeep failed");
     }
     if let Err(e) = crate::services::culled_cleanup::run(state, false, now).await {
+        tracing::warn!(target: "applog", component = "upkeep", step = "culled_cleanup", "daily upkeep step failed");
         tracing::warn!(error = %e, "culled cleanup failed");
     }
     match crate::services::snapshot::write(&state.config.db_path).await {
         Ok(path) => tracing::info!(snapshot = %path.display(), "daily database snapshot written"),
-        Err(e) => tracing::warn!(error = %e, "daily database snapshot failed"),
+        Err(e) => {
+            tracing::warn!(target: "applog", component = "upkeep", step = "snapshot", "daily upkeep step failed");
+            tracing::warn!(error = %e, "daily database snapshot failed");
+        }
     }
     if crate::services::scratch_sweep::enabled() {
         if let Err(e) = crate::services::scratch_sweep::run(state, false).await {
+            tracing::warn!(target: "applog", component = "upkeep", step = "scratch_sweep", "daily upkeep step failed");
             tracing::warn!(error = %e, "scratch sweep failed");
         }
     }
     if let Err(e) = crate::services::applog::prune(state, now).await {
+        tracing::warn!(target: "applog", component = "upkeep", step = "app_logs", "daily upkeep step failed");
         tracing::warn!(error = %e, "app log retention failed");
     }
     crate::services::claude_version::check(state).await;
     if let Err(e) = remove_old_handoffs(state).await {
+        tracing::warn!(target: "applog", component = "upkeep", step = "handoffs", "daily upkeep step failed");
         tracing::warn!(error = %e, "old handoff cleanup failed");
     }
+    tracing::info!(target: "applog", component = "upkeep", ms = (crate::db::now_ms() - now).max(0), "daily upkeep done");
 }
 
 pub async fn remove_old_handoffs(state: &AppState) -> crate::error::ServiceResult<usize> {

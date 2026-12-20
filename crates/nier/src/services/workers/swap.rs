@@ -66,6 +66,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     }
     let _ = state.engine.stop(&running.handle).await;
     mark_dead(state, running, "cold").await;
+    tracing::info!(target: "applog", component = "workers", thread = running.thread_id, worker = running.worker_id, reason = if engine.is_some() { "engine_change" } else { "swap" }, "worker stop");
     Ok(())
 }
 
@@ -86,6 +87,7 @@ pub(super) async fn mark_swap(state: &AppState, running: &Running) {
     let context = crate::services::live::context_tokens(state, running).await;
     let session = running.read(|s| s.session_id.clone());
     let tokens = (context > 0).then_some(context);
+    tracing::info!(target: "applog", component = "workers", thread = running.thread_id, worker = running.worker_id, context_tokens = context, "worker swap");
     let body = json!({"kind": "swap", "text": SWAP_TEXT, "session_id": session, "context_tokens": tokens, "engine": running.engine});
     if let Err(e) = conversation::append(state, Append { thread_id: running.thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await {
         bugs::report(state, BugKind::DbWriteFailed, None, &format!("swap marker write failed: {e}")).await;

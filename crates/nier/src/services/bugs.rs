@@ -127,6 +127,24 @@ impl BugSink for MemorySink {
     }
 }
 
+fn log_occurrence(kind: BugKind, fingerprint: &str, count: i64, context: &BugContext) {
+    let get = |names: &[&str]| context.fields.iter().find(|(k, _)| names.contains(&k.as_str())).map(|(_, v)| v.as_str());
+    tracing::error!(
+        target: "applog",
+        component = "bugs",
+        bug = fingerprint,
+        thread = get(&["thread_id", "thread"]),
+        topic = get(&["topic_id"]),
+        worker = get(&["worker_id", "worker"]),
+        session = get(&["session"]),
+        event = get(&["event_id", "event"]),
+        pending = get(&["pending_id", "pending"]),
+        kind = kind.name(),
+        count,
+        "bug"
+    );
+}
+
 pub async fn report(state: &AppState, kind: BugKind, discriminator: Option<&str>, message: &str) {
     report_with(state, kind, discriminator, message, BugContext::default()).await
 }
@@ -145,6 +163,7 @@ pub async fn report_with(state: &AppState, kind: BugKind, discriminator: Option<
             return;
         }
     };
+    log_occurrence(kind, &fingerprint, recorded.count, &context);
     if !should_send(now, recorded.last_reported, state.config.bug_repeat_secs) {
         return;
     }
@@ -168,6 +187,7 @@ pub async fn report_each(state: &AppState, kind: BugKind, message: &str, context
             return;
         }
     };
+    log_occurrence(kind, &fingerprint, count, &context);
     state.sink.report(&BugReport { kind, fingerprint: fingerprint.clone(), message: format!("{message}{}", context.suffix()), count, context });
     if let Err(e) = q::mark_reported(&state.pool, &fingerprint, now).await {
         tracing::error!(error = %e, "bug report time could not be stored");

@@ -46,6 +46,18 @@ pub(super) async fn set_dead(state: &AppState, worker_id: i64) -> ServiceResult<
     crate::services::agent_keys::revoke_for_worker(&state.pool, worker_id).await
 }
 
+pub(super) async fn topic_of(state: &AppState, thread_id: i64) -> Option<i64> {
+    topics_q::get_thread(&state.pool, thread_id).await.ok().flatten().map(|t| t.topic_id)
+}
+
+pub(super) fn log_died(thread_id: i64, worker_id: i64, session: Option<&str>, cause: &str, loud: bool) {
+    if loud {
+        tracing::error!(target: "applog", component = "workers", thread = thread_id, worker = worker_id, session = session, cause, "worker died");
+    } else {
+        tracing::warn!(target: "applog", component = "workers", thread = thread_id, worker = worker_id, session = session, cause, "worker died");
+    }
+}
+
 pub(super) async fn mark_dead(state: &AppState, r: &Running, announce: &str) {
     if let Err(e) = set_dead(state, r.worker_id).await {
         tracing::error!(error = %e, "worker state write failed");
@@ -70,7 +82,9 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
         if state.engine.alive(&running.handle).await {
             return Ok(running);
         }
-        let context = if running.read(|s| !s.stopping) { Some(died_context(state, running.worker_id, "its tmux session was found gone when a message was sent").await) } else { None };
+        let loud = running.read(|s| !s.stopping);
+        log_died(thread_id, running.worker_id, running.read(|s| s.session_id.clone()).as_deref(), "gone_on_send", loud);
+        let context = if loud { Some(died_context(state, running.worker_id, "its tmux session was found gone when a message was sent").await) } else { None };
         mark_dead(state, &running, "dead").await;
         if let Some(context) = context {
             bugs::report_with(state, BugKind::WorkerDied, None, &format!("worker {} of thread {thread_id} is gone", running.worker_id), context).await;
@@ -191,6 +205,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
         Some(_) => None,
         None => Some(bootstrap_text(state, thread, &topic, &folder).await?),
     };
+    let reason = if resume.is_some() { "resume" } else { "cold" };
     let token = new_token();
     let now = now_ms();
     let worker_id = match projection::insert(&state.pool, thread.id, &thread.engine, &token_hash(&token), now).await? {
@@ -234,6 +249,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
         Err(e) => {
             set_dead(state, worker_id).await?;
             if matches!(e, EngineError::StartBlocked) {
+                tracing::warn!(target: "applog", component = "workers", topic = topic.id, thread = thread.id, reason = "no_transcript", "worker start blocked");
                 bugs::report(state, BugKind::WorkerStartBlocked, None, &format!("worker {worker_id} of thread {} wrote no transcript (trust dialog?)", thread.id)).await;
             }
             return Err(ServiceError::Internal(format!("worker did not start: {e}")));
@@ -248,6 +264,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
         return Err(e.into());
     }
     state.workers.insert(running.clone());
+    tracing::info!(target: "applog", component = "workers", topic = topic.id, thread = thread.id, worker = worker_id, engine = thread.engine.as_str(), reason, "worker start");
     save_session(state, &running).await;
     spawn_pump(state.clone(), running.clone(), rx);
     broadcast_state(state, thread.id, "warm");
@@ -268,6 +285,8 @@ pub(super) async fn save_session(state: &AppState, running: &Running) {
     if let Some(session) = state.engine.session_id(&running.handle).await {
         if projection::session(&state.pool, running.worker_id, &session).await.is_ok() {
             crate::services::transcripts::record_nier_session(state, running.worker_id, &session).await;
+            let topic = topic_of(state, running.thread_id).await;
+            tracing::info!(target: "applog", component = "workers", topic = topic, thread = running.thread_id, worker = running.worker_id, session = session.as_str(), "worker ready");
             running.apply(WorkerEvent::SessionSaved(session), now_ms());
         }
     }
@@ -326,7 +345,7 @@ pub(super) async fn died_context(state: &AppState, worker_id: i64, cause: &str) 
     if let Ok(Some(thread)) = topics_q::get_thread(&state.pool, row.thread_id).await
         && let Ok(Some(topic)) = topics_q::get_topic(&state.pool, thread.topic_id).await
     {
-        context = context.with("topic", format!("{} (id {})", topic.name, topic.id));
+        context = context.with("topic", format!("{} (id {})", topic.name, topic.id)).with("topic_id", topic.id);
     }
     if let Ok(Some(kind)) = events_q::last_event_kind(&state.pool, row.thread_id).await {
         context = context.with("last_event", kind);
@@ -337,6 +356,7 @@ pub(super) async fn died_context(state: &AppState, worker_id: i64, cause: &str) 
 pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
     let mut pumps = Vec::new();
     let mut rxs = Vec::new();
+    let mut dead = 0usize;
     for row in q::all_live(&state.pool).await? {
         let handle = WorkerHandle { name: row.tmux_name.clone() };
         let thread = topics_q::get_thread(&state.pool, row.thread_id).await?;
@@ -348,6 +368,7 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
         let (Some(topic), true) = (topic, alive) else {
             let mid_turn = matches!(events_q::last_event_kind(&state.pool, row.thread_id).await?.as_deref(), Some("user_text" | "tool_call" | "tool_result"));
             let cause = if alive { "its topic no longer exists" } else { "its tmux session was gone when nier restarted" };
+            log_died(row.thread_id, row.id, row.session_id.as_deref(), if alive { "topic_gone" } else { "gone_at_restart" }, mid_turn);
             let context = if mid_turn { Some(died_context(state, row.id, cause).await) } else { None };
             if let Err(e) = set_dead(state, row.id).await {
                 tracing::warn!(worker = row.id, error = %e, "gone worker not marked dead");
@@ -355,6 +376,7 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
             if let Some(context) = context {
                 bugs::report_with(state, BugKind::WorkerDied, None, &format!("worker {} was mid-turn when nier restarted and is gone", row.id), context).await;
             }
+            dead += 1;
             continue;
         };
         let cwd = std::path::PathBuf::from(&topic.folder);
@@ -370,6 +392,7 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
         rxs.push(rx);
         broadcast_state(state, row.thread_id, "warm");
     }
+    tracing::info!(target: "applog", component = "workers", reattached = pumps.len(), dead, "rebuild");
     for (running, rx) in pumps.into_iter().zip(rxs) {
         spawn_pump(state.clone(), running, rx);
     }

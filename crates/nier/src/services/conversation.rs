@@ -107,6 +107,7 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
     if let Some(id) = q::claim_unconfirmed_user_text(&state.pool, thread_id, &text, uuid).await? {
         confirm_restarted(state, thread_id, &[id]).await;
         publish_read(state, thread_id, &[id], "echo").await;
+        tracing::info!(target: "applog", component = "conversation", thread = thread_id, event = id, "echo claimed");
         return Ok(Some(id));
     }
     let candidates = q::unclaimed_user_texts(&state.pool, thread_id, MERGED_ECHO_CANDIDATES).await?;
@@ -116,6 +117,7 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
             if claimed.is_some() {
                 confirm_restarted(state, thread_id, &ids).await;
                 publish_read(state, thread_id, &ids, "echo").await;
+                tracing::info!(target: "applog", component = "conversation", thread = thread_id, event = ids[0], count = ids.len(), "echo claimed");
             }
             Ok(claimed)
         }

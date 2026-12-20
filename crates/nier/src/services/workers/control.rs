@@ -155,6 +155,7 @@ pub(super) async fn stop_without_handoff(state: &AppState, running: &Running) {
     running.apply(WorkerEvent::StopBegin, now_ms());
     let _ = state.engine.stop(&running.handle).await;
     mark_dead(state, running, "cold").await;
+    tracing::info!(target: "applog", component = "workers", thread = running.thread_id, worker = running.worker_id, reason = "no_handoff", "worker stop");
 }
 
 pub async fn restart_after_rewind(state: &AppState, thread_id: i64) -> ServiceResult<()> {

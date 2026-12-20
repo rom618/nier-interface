@@ -118,6 +118,7 @@ impl Waiters {
 pub async fn open(state: &AppState, thread_id: i64, worker_id: Option<i64>, kind: &str, payload: &Value) -> ServiceResult<i64> {
     let id = q::insert(&state.pool, thread_id, worker_id, kind, &payload.to_string(), now_ms()).await?;
     state.bus.send(StreamMsg::Pending { pending_id: id, thread_id, kind: kind.to_string(), open: true });
+    tracing::info!(target: "applog", component = "pending", thread = thread_id, worker = worker_id, pending = id, kind, "pending asked");
     mirror_pending(state, thread_id, id, kind, payload).await?;
     Ok(id)
 }
@@ -207,6 +208,7 @@ impl Drop for HoldGuard {
         let (state, id) = (self.state.clone(), self.id);
         tokio::spawn(async move {
             state.pending_waiters.take(id);
+            tracing::warn!(target: "applog", component = "pending", pending = id, "permission hook lost");
             bugs::report(&state, BugKind::PermissionHookLost, None, &format!("permission hook of pending {id} ended without an answer")).await;
             if let Err(e) = expire_one(&state, id, WHY_HOOK_GONE).await {
                 tracing::warn!(error = %e, pending_id = id, "a pending whose hook ended was not expired");
@@ -246,6 +248,8 @@ pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i6
     let mut guard = HoldGuard { state: state.clone(), id, armed: true };
     if fresh {
         state.bus.send(StreamMsg::Pending { pending_id: id, thread_id: worker_thread, kind: kind.into(), open: true });
+        let tool = stored.get("tool_name").and_then(|t| t.as_str()).map(str::to_string);
+        tracing::info!(target: "applog", component = "pending", thread = worker_thread, worker = worker_id, pending = id, kind, tool = tool.as_deref(), "pending asked");
         mirror_pending(state, worker_thread, id, kind, &stored).await?;
     }
     let decision = rx.await;
@@ -379,6 +383,12 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
         _ if is_form => form_answers_text(&a),
         _ => a.choice.clone().or(a.text.clone()).unwrap_or_default(),
     };
+    let decision = match permission_allow {
+        Some(true) => "allow",
+        Some(false) => "deny",
+        None => "answer",
+    };
+    tracing::info!(target: "applog", component = "pending", thread = row.thread_id, worker = row.worker_id, pending = id, kind = row.kind.as_str(), decision, delivered, ms_waited = (now_ms() - row.created).max(0), "pending answered");
     close_for_pending(state, id, &line, crate::db::items::By::Person).await?;
     Ok(AnswerOut { answered: true, delivered })
 }
