@@ -8,6 +8,7 @@ const RANKS: &[(&str, u8)] = &[
     ("agent_keys", 3),
     ("agent_log", 3),
     ("agent_spec", 6),
+    ("applog", 2),
     ("auth", 3),
     ("auto_items", 6),
     ("bootstrap", 3),

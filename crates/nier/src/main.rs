@@ -9,16 +9,16 @@ use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).init();
     let command = std::env::args().nth(1).unwrap_or_default();
+    let feed = init_tracing(&command);
     match command.as_str() {
-        "serve" => serve().await,
+        "serve" => serve(feed).await,
         "mcp" => mcp().await,
         "hook" => hook().await,
         "sort" => sort().await,
         "dev" => dev().await,
         "agent-key" => agent_key().await,
-        "migrate" => migrate().await,
+        "migrate" => migrate(feed).await,
         "open" | "topics" => open_cmd(&command).await,
         "mirror" => mirror_cmd().await,
         "update" => update_cmd().await,
@@ -34,6 +34,21 @@ async fn main() -> anyhow::Result<()> {
             std::process::exit(2);
         }
     }
+}
+
+fn init_tracing(command: &str) -> Option<nier::services::applog::Feed> {
+    use tracing_subscriber::Layer;
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    let fmt = tracing_subscriber::fmt::layer().with_filter(tracing_subscriber::EnvFilter::from_default_env());
+    let wants_logs = matches!(command, "serve" | "migrate") && !Config::from_env().mirror;
+    if !wants_logs {
+        tracing_subscriber::registry().with(fmt).init();
+        return None;
+    }
+    let (layer, feed) = nier::services::applog::channel();
+    tracing_subscriber::registry().with(fmt).with(layer.with_filter(nier::services::applog::filter())).init();
+    Some(feed)
 }
 
 const USAGE: &str = "usage: nier serve | mcp | hook permission | agent-key | open | topics | migrate | mirror push | export | import | update check | update apply
@@ -132,12 +147,16 @@ async fn serve_mirror() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn serve() -> anyhow::Result<()> {
+async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()> {
     if Config::from_env().mirror {
         return serve_mirror().await;
     }
     let state = build_state().await?;
     let listener = tokio::net::TcpListener::bind(&state.config.http_addr).await.map_err(|e| anyhow::anyhow!("{}: {e} (is another nier serve running?)", state.config.http_addr))?;
+    if let Some(feed) = feed {
+        nier::services::applog::spawn_writer(state.pool.clone(), feed);
+        nier::services::applog::spawn_shipper(state.clone());
+    }
     nier::services::delivery::fail_left_queued(&state).await?;
     nier::services::tasks::backfill(&state).await?;
     nier::services::workers::rebuild(&state).await?;
@@ -267,7 +286,7 @@ async fn agent_key() -> anyhow::Result<()> {
     nier::cli::agent_key::run(&pool, cmd).await
 }
 
-async fn migrate() -> anyhow::Result<()> {
+async fn migrate(mut feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(2).collect();
     let cmd = match nier::cli::migrate::parse(&args) {
         Ok(c) => c,
@@ -277,7 +296,11 @@ async fn migrate() -> anyhow::Result<()> {
         }
     };
     let state = build_state().await?;
-    std::process::exit(nier::cli::migrate::run(&state, cmd).await?);
+    let code = nier::cli::migrate::run(&state, cmd).await?;
+    if let Some(feed) = feed.as_mut() {
+        nier::services::applog::drain(&state.pool, feed).await;
+    }
+    std::process::exit(code);
 }
 
 async fn open_cmd(command: &str) -> anyhow::Result<()> {

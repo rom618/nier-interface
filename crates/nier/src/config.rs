@@ -22,6 +22,8 @@ pub struct Config {
     pub workers_dir: PathBuf,
     pub dsn_path: PathBuf,
     pub ciel_url: Option<String>,
+    pub ciel_logs: Option<String>,
+    pub log_days: i64,
     pub signin_user: Option<String>,
     pub claude_bin: String,
     pub codex_bin: String,
@@ -236,6 +238,14 @@ pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
+pub fn ciel_logs_url(env: Option<String>) -> Option<String> {
+    match env.as_deref() {
+        None => Some("http://127.0.0.1:8743".into()),
+        Some("off") => None,
+        Some(url) => Some(url.to_string()),
+    }
+}
+
 fn env_opt(name: &str) -> Option<String> {
     std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
@@ -329,6 +339,8 @@ impl Config {
             workers_dir: env_path("NIER_WORKERS_DIR", || db_path.parent().map(|p| p.join("workers")).unwrap_or_else(|| data.join("workers"))),
             dsn_path: env_path("NIER_CIEL_DSN", || home.join(".config/nier/ciel-dsn")),
             ciel_url: env_opt("NIER_CIEL_URL"),
+            ciel_logs: ciel_logs_url(env_opt("NIER_CIEL_LOGS")),
+            log_days: std::env::var("NIER_LOG_DAYS").ok().and_then(|v| v.parse().ok()).filter(|d| *d > 0).unwrap_or(14),
             signin_user: env_opt("NIER_SIGNIN_USER"),
             claude_bin: std::env::var("NIER_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
             codex_bin: std::env::var("NIER_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
@@ -435,6 +447,7 @@ impl Config {
         c.laposte = None;
         c.auto_items = false;
         c.ciel_url = None;
+        c.ciel_logs = None;
         c.signin_user = Some("person".into());
         c
     }

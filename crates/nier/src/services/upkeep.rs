@@ -20,6 +20,9 @@ pub async fn daily(state: &AppState) {
             tracing::warn!(error = %e, "scratch sweep failed");
         }
     }
+    if let Err(e) = crate::services::applog::prune(state, now).await {
+        tracing::warn!(error = %e, "app log retention failed");
+    }
     crate::services::claude_version::check(state).await;
     if let Err(e) = remove_old_handoffs(state).await {
         tracing::warn!(error = %e, "old handoff cleanup failed");

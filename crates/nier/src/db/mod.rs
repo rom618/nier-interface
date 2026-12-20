@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod app_logs;
 pub mod bugs;
 pub mod bundle;
 pub mod ccflare;
