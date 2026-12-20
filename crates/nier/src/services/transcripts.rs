@@ -476,8 +476,7 @@ async fn analyse_file(f: &Found, env: &Env) -> Option<Analysis> {
     match tokio::task::spawn_blocking(move || analyze(&path, engine, &private)).await {
         Ok(Ok(a)) => Some(a),
         Ok(Err(e)) => {
-            tracing::warn!(target: "applog", component = "transcripts", "transcript unreadable");
-            tracing::warn!(error = %e, "transcript unreadable");
+            tracing::warn!(target: "applog", component = "transcripts", "transcript unreadable"); tracing::warn!(error = %e, "transcript unreadable");
             None
         }
         Err(_) => None,
@@ -948,10 +947,7 @@ pub fn spawn_scanner(state: AppState) -> tokio::task::JoinHandle<()> {
             match scan(&state, false).await {
                 Ok(r) => {
                     disabled_logged = false;
-                    if r.linked > 0 || r.imported_events > 0 {
-                        tracing::info!(target: "applog", component = "transcripts", found = r.found, linked = r.linked, imported = r.imported_events, "transcript scan done");
-                    }
-                    tracing::info!(found = r.found, linked = r.linked, imported = r.imported_events, redacted = r.redacted_events, unsorted_groups = r.unsorted_groups, "transcript scan");
+                    tracing::info!(target: "applog", component = "transcripts", found = r.found, linked = r.linked, imported = r.imported_events, redacted = r.redacted_events, unsorted_groups = r.unsorted_groups, "transcript scan done");
                 }
                 Err(ServiceError::Conflict(msg)) => {
                     if !disabled_logged {

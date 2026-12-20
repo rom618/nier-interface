@@ -238,6 +238,10 @@ pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
+pub fn log_days_from(env: Option<String>) -> i64 {
+    env.and_then(|v| v.parse().ok()).filter(|d| *d > 0).unwrap_or(14)
+}
+
 pub fn ciel_logs_url(env: Option<String>) -> Option<String> {
     match env.as_deref() {
         None => Some("http://127.0.0.1:8743".into()),
@@ -338,9 +342,7 @@ impl Config {
             claude_json_path: env_path("NIER_CLAUDE_JSON", || home.join(".claude.json")),
             workers_dir: env_path("NIER_WORKERS_DIR", || db_path.parent().map(|p| p.join("workers")).unwrap_or_else(|| data.join("workers"))),
             dsn_path: env_path("NIER_CIEL_DSN", || home.join(".config/nier/ciel-dsn")),
-            ciel_url: env_opt("NIER_CIEL_URL"),
-            ciel_logs: ciel_logs_url(env_opt("NIER_CIEL_LOGS")),
-            log_days: std::env::var("NIER_LOG_DAYS").ok().and_then(|v| v.parse().ok()).filter(|d| *d > 0).unwrap_or(14),
+            ciel_url: env_opt("NIER_CIEL_URL"), ciel_logs: ciel_logs_url(env_opt("NIER_CIEL_LOGS")), log_days: log_days_from(env_opt("NIER_LOG_DAYS")),
             signin_user: env_opt("NIER_SIGNIN_USER"),
             claude_bin: std::env::var("NIER_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
             codex_bin: std::env::var("NIER_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
