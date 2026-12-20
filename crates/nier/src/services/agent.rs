@@ -377,7 +377,7 @@ async fn own_item_if(state: &AppState, id: i64, closing: bool) -> ServiceResult<
         return Err(ServiceError::Forbidden("a La Poste message is the person's to handle".into()));
     }
     if let Some(file) = &row.source_file {
-        let gone = closing && !crate::services::item_actions::source_line_open(file, row.source_text.as_deref());
+        let gone = closing && !crate::services::items::source_line_open(file, row.source_text.as_deref());
         if !gone {
             return Err(ServiceError::Forbidden(format!("item {id} is a TODO line imported from {file}; only the user changes it, and agents close it once the line is ticked or gone from that file")));
         }

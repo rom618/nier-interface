@@ -1,35 +1,10 @@
 use crate::AppState;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugKind};
-use crate::services::folder_trust::{self, KEY, covered, is_trusted, read};
-use serde_json::{Map, Value};
+pub use crate::services::folder_trust::{Outcome, add_trust, ensure};
+use crate::services::folder_trust;
 use std::path::Path;
 use std::time::Duration;
-
-const ATTEMPTS: usize = 3;
-
-pub fn add_trust(doc: &mut Value, folder: &str) -> ServiceResult<()> {
-    let root = doc.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json is not an object".into()))?;
-    let projects = root.entry("projects").or_insert_with(|| Value::Object(Map::new()));
-    let projects = projects.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json projects is not an object".into()))?;
-    let entry = projects.entry(folder).or_insert_with(|| Value::Object(Map::new()));
-    let entry = entry.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json project entry is not an object".into()))?;
-    entry.insert(KEY.to_string(), Value::Bool(true));
-    Ok(())
-}
-
-fn write_atomic(path: &Path, doc: &Value) -> ServiceResult<()> {
-    let tmp = path.with_extension("json.nier-tmp");
-    let io = |e: std::io::Error| ServiceError::Internal(format!("write {}: {e}", path.display()));
-    let text = serde_json::to_string_pretty(doc).map_err(|e| ServiceError::Internal(e.to_string()))?;
-    std::fs::write(&tmp, text).map_err(io)?;
-    let perms = match std::fs::metadata(path) {
-        Ok(meta) => meta.permissions(),
-        Err(_) => std::os::unix::fs::PermissionsExt::from_mode(0o600),
-    };
-    std::fs::set_permissions(&tmp, perms).map_err(io)?;
-    std::fs::rename(&tmp, path).map_err(io)
-}
 
 pub fn backup(path: &Path, now: i64) -> ServiceResult<std::path::PathBuf> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -41,32 +16,6 @@ pub fn backup(path: &Path, now: i64) -> ServiceResult<std::path::PathBuf> {
     std::io::copy(&mut src, &mut dst).map_err(io)?;
     dst.sync_all().map_err(io)?;
     Ok(copy)
-}
-
-pub enum Outcome {
-    Already,
-    WouldAdd,
-    Added,
-}
-
-pub fn ensure(path: &Path, folder: &str, dry_run: bool, verify_wait: Duration) -> ServiceResult<Outcome> {
-    let mut doc = read(path)?;
-    if covered(&doc, Path::new(folder)) {
-        return Ok(Outcome::Already);
-    }
-    if dry_run {
-        return Ok(Outcome::WouldAdd);
-    }
-    for _ in 0..ATTEMPTS {
-        add_trust(&mut doc, folder)?;
-        write_atomic(path, &doc)?;
-        std::thread::sleep(verify_wait);
-        doc = read(path)?;
-        if is_trusted(&doc, folder) {
-            return Ok(Outcome::Added);
-        }
-    }
-    Err(ServiceError::Conflict(format!("{} lost the trust key {ATTEMPTS} times (another process rewrites it); run `nier migrate trust` again", path.display())))
 }
 
 pub async fn at_start(state: &AppState, procs: &dyn super::preflight::ProcessLister, verify_wait: Duration) {
@@ -104,6 +53,8 @@ pub async fn at_start(state: &AppState, procs: &dyn super::preflight::ProcessLis
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::folder_trust::is_trusted;
+    use serde_json::Value;
 
     #[test]
     fn adds_the_key_keeping_order_and_other_keys() {

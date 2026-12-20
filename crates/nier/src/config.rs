@@ -547,8 +547,10 @@ mod tests {
         let names: Vec<_> = bundled.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["keepalive-fork", "nier"]);
         let rules = plugin_script_rules(&bundled);
-        assert_eq!(rules.len(), 1);
-        assert!(rules[0].starts_with("Bash(/") && rules[0].ends_with("/mods/nier/skills/nier/scripts/agent-client.py:*)"), "{rules:?}");
+        assert_eq!(rules.len(), 2);
+        assert!(rules.iter().all(|r| r.starts_with("Bash(/")), "{rules:?}");
+        assert!(rules.iter().any(|r| r.ends_with("/mods/nier/skills/nier/scripts/agent-client.py:*)")), "{rules:?}");
+        assert!(rules.iter().any(|r| r.ends_with("/mods/nier/skills/item-triage/scripts/triage.py:*)")), "{rules:?}");
         assert!(worker_plugin_dirs(Some(String::new()), None).is_empty());
         assert_eq!(worker_plugin_dirs(Some("/a:/b".into()), None), [PathBuf::from("/a"), PathBuf::from("/b")]);
     }

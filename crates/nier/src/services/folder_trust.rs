@@ -4,12 +4,12 @@ use crate::services::bugs::{self, BugKind};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use crate::services::migrate::preflight::{ProcFs, ProcessLister, claude_processes};
-use crate::services::migrate::trust;
+use crate::services::procs::{ProcFs, ProcessLister, claude_processes};
 
 pub const KEY: &str = "hasTrustDialogAccepted";
 const REREADS: usize = 3;
 const REREAD_GAP: Duration = Duration::from_millis(100);
+const ATTEMPTS: usize = 3;
 const REPOS_VERIFY_WAIT: Duration = Duration::from_millis(500);
 
 pub const HINT: &str = "quit every claude process, then run `nier migrate trust`";
@@ -78,6 +78,55 @@ pub async fn check_worker_start(state: &AppState, engine: &str) -> ServiceResult
     Err(ServiceError::Conflict(msg))
 }
 
+pub fn add_trust(doc: &mut Value, folder: &str) -> ServiceResult<()> {
+    let root = doc.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json is not an object".into()))?;
+    let projects = root.entry("projects").or_insert_with(|| Value::Object(Map::new()));
+    let projects = projects.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json projects is not an object".into()))?;
+    let entry = projects.entry(folder).or_insert_with(|| Value::Object(Map::new()));
+    let entry = entry.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json project entry is not an object".into()))?;
+    entry.insert(KEY.to_string(), Value::Bool(true));
+    Ok(())
+}
+
+fn write_atomic(path: &Path, doc: &Value) -> ServiceResult<()> {
+    let tmp = path.with_extension("json.nier-tmp");
+    let io = |e: std::io::Error| ServiceError::Internal(format!("write {}: {e}", path.display()));
+    let text = serde_json::to_string_pretty(doc).map_err(|e| ServiceError::Internal(e.to_string()))?;
+    std::fs::write(&tmp, text).map_err(io)?;
+    let perms = match std::fs::metadata(path) {
+        Ok(meta) => meta.permissions(),
+        Err(_) => std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    };
+    std::fs::set_permissions(&tmp, perms).map_err(io)?;
+    std::fs::rename(&tmp, path).map_err(io)
+}
+
+pub enum Outcome {
+    Already,
+    WouldAdd,
+    Added,
+}
+
+pub fn ensure(path: &Path, folder: &str, dry_run: bool, verify_wait: Duration) -> ServiceResult<Outcome> {
+    let mut doc = read(path)?;
+    if covered(&doc, Path::new(folder)) {
+        return Ok(Outcome::Already);
+    }
+    if dry_run {
+        return Ok(Outcome::WouldAdd);
+    }
+    for _ in 0..ATTEMPTS {
+        add_trust(&mut doc, folder)?;
+        write_atomic(path, &doc)?;
+        std::thread::sleep(verify_wait);
+        doc = read(path)?;
+        if is_trusted(&doc, folder) {
+            return Ok(Outcome::Added);
+        }
+    }
+    Err(ServiceError::Conflict(format!("{} lost the trust key {ATTEMPTS} times (another process rewrites it); run `nier migrate trust` again", path.display())))
+}
+
 pub enum Repos {
     Trusted,
     TrustedNow,
@@ -97,7 +146,7 @@ pub fn ensure_repos(claude_json: &Path, repos: &Path, procs: &dyn ProcessLister,
     if !running.is_empty() {
         return Repos::Untrusted(format!("{} is not trusted and {} claude process(es) are running, so Nier cannot add it safely; workers start without it until {HINT}", repos.display(), running.len()));
     }
-    match trust::ensure(claude_json, &repos.to_string_lossy(), false, verify_wait) {
+    match ensure(claude_json, &repos.to_string_lossy(), false, verify_wait) {
         Ok(_) => Repos::TrustedNow,
         Err(e) => Repos::Untrusted(e.to_string()),
     }
@@ -153,8 +202,8 @@ mod tests {
 
     struct Procs(Vec<&'static str>);
     impl ProcessLister for Procs {
-        fn processes(&self) -> Vec<crate::services::migrate::preflight::ProcInfo> {
-            self.0.iter().enumerate().map(|(i, c)| crate::services::migrate::preflight::ProcInfo { pid: i as u32 + 10, comm: (*c).into(), cwd: "/".into() }).collect()
+        fn processes(&self) -> Vec<crate::services::procs::ProcInfo> {
+            self.0.iter().enumerate().map(|(i, c)| crate::services::procs::ProcInfo { pid: i as u32 + 10, comm: (*c).into(), cwd: "/".into() }).collect()
         }
         fn tmux_sessions(&self) -> Vec<String> {
             Vec::new()

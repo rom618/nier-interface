@@ -396,3 +396,12 @@ mod script_text_tests {
         assert_eq!(script_text(&folder, folder.join("pending/missing.sh").to_str().unwrap()), None);
     }
 }
+
+pub fn source_line_open(file: &str, raw: Option<&str>) -> bool {
+    let path = std::path::Path::new(file);
+    let Some(raw) = raw.filter(|_| path.is_absolute()) else { return true };
+    match std::fs::read_to_string(path) {
+        Ok(text) => text.lines().any(|l| l == raw),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}

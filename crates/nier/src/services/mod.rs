@@ -41,6 +41,7 @@ pub mod pending;
 pub mod plan_dialog;
 pub mod pending_overtake;
 pub mod perm_rules;
+pub mod procs;
 pub mod ports;
 pub mod proposals;
 pub mod reader;
