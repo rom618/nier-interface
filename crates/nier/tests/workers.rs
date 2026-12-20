@@ -1659,6 +1659,24 @@ async fn a_missing_repos_folder_does_not_block_a_worker_start() {
 }
 
 #[tokio::test]
+async fn an_untrusted_repos_folder_does_not_block_a_worker_start() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    let c = &env.state.config;
+    std::fs::create_dir_all(&c.repos_dir).unwrap();
+    let doc = json!({"projects": {c.topics_dir.to_string_lossy(): {"hasTrustDialogAccepted": true}, c.scratch_dir.to_string_lossy(): {"hasTrustDialogAccepted": true}}});
+    std::fs::write(&c.claude_json_path, doc.to_string()).unwrap();
+    say(&env, t, "hi").await;
+    env.settle(t).await;
+    let spec = env.engine.spec("nier-1").unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&c.claude_json_path).unwrap()).unwrap();
+    let trusted = doc["projects"][c.repos_dir.to_string_lossy().as_ref()]["hasTrustDialogAccepted"] == json!(true);
+    assert_eq!(spec.extra_dirs.contains(&c.repos_dir), trusted);
+    assert_eq!(env.sink.count_of(BugKind::ReposUntrusted), usize::from(!trusted));
+    assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 0);
+}
+
+#[tokio::test]
 async fn a_claude_code_worker_is_not_started_while_a_folder_is_untrusted() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
@@ -1670,7 +1688,8 @@ async fn a_claude_code_worker_is_not_started_while_a_folder_is_untrusted() {
     assert_eq!(env.sink.count_of(BugKind::WorkerStartBlocked), 1);
     let msg = env.sink.reports.lock().unwrap()[0].message.clone();
     assert!(msg.contains("nier migrate trust"), "{msg}");
-    assert!(msg.contains(&env.state.config.repos_dir.to_string_lossy().into_owned()), "{msg}");
+    assert!(msg.contains(&env.state.config.topics_dir.to_string_lossy().into_owned()), "{msg}");
+    assert!(!msg.contains(&env.state.config.repos_dir.to_string_lossy().into_owned()), "{msg}");
     assert_eq!(s, 200);
 }
 

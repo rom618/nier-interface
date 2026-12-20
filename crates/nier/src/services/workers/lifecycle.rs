@@ -204,9 +204,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
     if let Err(e) = crate::services::topic_files::ensure_layout(&areas) {
         tracing::warn!(error = %e, topic = topic.id, "topic layout not created before worker start");
     }
-    if let Err(e) = std::fs::create_dir_all(&state.config.repos_dir) {
-        tracing::warn!(error = %e, "shared repos folder not created before worker start");
-    }
+    let repos = crate::services::folder_trust::repos_for_worker(state, &thread.engine).await;
     let scratch = areas.scratch;
     let name = crate::engine::multi::worker_name(&thread.engine, worker_id);
     let spec_had_bootstrap = text.is_some();
@@ -226,7 +224,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
         env: vec![("NIER_WORKER_TOKEN".into(), token), ("NIER_AGENT_KEY".into(), agent_key)],
         settings_dir: state.config.workers_dir.join(worker_id.to_string()),
         bootstrap: text,
-        extra_dirs: vec![scratch, state.config.repos_dir.clone()],
+        extra_dirs: std::iter::once(scratch).chain(repos).collect(),
         allow_rules: crate::services::perm_rules::allow_list(state, topic.id).await?,
         resume: resume.map(|session| crate::engine::Resume { session, fork: false }),
         ephemeral: false,

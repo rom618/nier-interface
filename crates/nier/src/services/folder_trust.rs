@@ -4,15 +4,22 @@ use crate::services::bugs::{self, BugKind};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use crate::services::migrate::preflight::{ProcFs, ProcessLister, claude_processes};
+use crate::services::migrate::trust;
 
 pub const KEY: &str = "hasTrustDialogAccepted";
 const REREADS: usize = 3;
 const REREAD_GAP: Duration = Duration::from_millis(100);
+const REPOS_VERIFY_WAIT: Duration = Duration::from_millis(500);
 
 pub const HINT: &str = "quit every claude process, then run `nier migrate trust`";
 
 pub fn folders(c: &crate::config::Config) -> [&PathBuf; 3] {
     [&c.topics_dir, &c.scratch_dir, &c.repos_dir]
+}
+
+pub fn required(c: &crate::config::Config) -> [&PathBuf; 2] {
+    [&c.topics_dir, &c.scratch_dir]
 }
 
 pub fn is_trusted(doc: &Value, folder: &str) -> bool {
@@ -55,7 +62,7 @@ pub fn blocked_message(label: &str, missing: &[String]) -> String {
 pub async fn check_worker_start(state: &AppState, engine: &str) -> ServiceResult<()> {
     let Some(p) = crate::engine::profile_of(engine).filter(|p| p.trust_dialog) else { return Ok(()) };
     let path = state.config.claude_json_path.clone();
-    let dirs: Vec<PathBuf> = folders(&state.config).into_iter().filter(|d| d.exists()).cloned().collect();
+    let dirs: Vec<PathBuf> = required(&state.config).into_iter().filter(|d| d.exists()).cloned().collect();
     let checked = tokio::task::spawn_blocking(move || missing(&path, &dirs.iter().collect::<Vec<_>>()))
         .await
         .map_err(|e| ServiceError::Internal(e.to_string()))?;
@@ -69,6 +76,60 @@ pub async fn check_worker_start(state: &AppState, engine: &str) -> ServiceResult
     };
     bugs::report(state, BugKind::WorkerStartBlocked, Some("trust"), &msg).await;
     Err(ServiceError::Conflict(msg))
+}
+
+pub enum Repos {
+    Trusted,
+    TrustedNow,
+    Untrusted(String),
+}
+
+pub fn ensure_repos(claude_json: &Path, repos: &Path, procs: &dyn ProcessLister, own_pid: u32, verify_wait: Duration) -> Repos {
+    if let Err(e) = std::fs::create_dir_all(repos) {
+        return Repos::Untrusted(format!("cannot create {}: {e}", repos.display()));
+    }
+    match read(claude_json) {
+        Ok(doc) if covered(&doc, repos) => return Repos::Trusted,
+        Ok(_) => {}
+        Err(e) => return Repos::Untrusted(e.to_string()),
+    }
+    let running = claude_processes(&procs.processes(), own_pid);
+    if !running.is_empty() {
+        return Repos::Untrusted(format!("{} is not trusted and {} claude process(es) are running, so Nier cannot add it safely; workers start without it until {HINT}", repos.display(), running.len()));
+    }
+    match trust::ensure(claude_json, &repos.to_string_lossy(), false, verify_wait) {
+        Ok(_) => Repos::TrustedNow,
+        Err(e) => Repos::Untrusted(e.to_string()),
+    }
+}
+
+pub async fn repos_for_worker(state: &AppState, engine: &str) -> Option<PathBuf> {
+    let repos = state.config.repos_dir.clone();
+    if crate::engine::profile_of(engine).filter(|p| p.trust_dialog).is_none() {
+        if let Err(e) = std::fs::create_dir_all(&repos) {
+            tracing::warn!(error = %e, "shared repos folder not created before worker start");
+            return None;
+        }
+        return Some(repos);
+    }
+    let path = state.config.claude_json_path.clone();
+    let dir = repos.clone();
+    let outcome = tokio::task::spawn_blocking(move || ensure_repos(&path, &dir, &ProcFs, std::process::id(), REPOS_VERIFY_WAIT)).await;
+    match outcome {
+        Ok(Repos::Trusted) => Some(repos),
+        Ok(Repos::TrustedNow) => {
+            tracing::info!(folder = %repos.display(), "trusted the shared repos folder for Claude Code workers");
+            Some(repos)
+        }
+        Ok(Repos::Untrusted(msg)) => {
+            bugs::report(state, BugKind::ReposUntrusted, None, &msg).await;
+            None
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "repos trust task failed");
+            None
+        }
+    }
 }
 
 #[cfg(test)]
@@ -88,6 +149,38 @@ mod tests {
         let doc = serde_json::json!({"projects":{"/a":{"hasTrustDialogAccepted":true}}});
         assert!(covered(&doc, Path::new("/a/b/")));
         assert!(covered(&doc, Path::new("/a/")));
+    }
+
+    struct Procs(Vec<&'static str>);
+    impl ProcessLister for Procs {
+        fn processes(&self) -> Vec<crate::services::migrate::preflight::ProcInfo> {
+            self.0.iter().enumerate().map(|(i, c)| crate::services::migrate::preflight::ProcInfo { pid: i as u32 + 10, comm: (*c).into(), cwd: "/".into() }).collect()
+        }
+        fn tmux_sessions(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn repos_already_covered_by_a_parent_is_used_as_is() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("c.json");
+        std::fs::write(&f, serde_json::json!({"projects": {d.path().to_string_lossy(): {KEY: true}}}).to_string()).unwrap();
+        let repos = d.path().join("repos");
+        assert!(matches!(ensure_repos(&f, &repos, &Procs(vec!["claude"]), 1, Duration::ZERO), Repos::Trusted));
+        assert!(repos.is_dir());
+    }
+
+    #[test]
+    fn repos_is_trusted_when_no_claude_runs_and_left_alone_when_one_does() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("c.json");
+        std::fs::write(&f, r#"{"projects":{}}"#).unwrap();
+        let repos = d.path().join("repos");
+        assert!(matches!(ensure_repos(&f, &repos, &Procs(vec!["claude", "bash"]), 1, Duration::ZERO), Repos::Untrusted(m) if m.contains("1 claude process")));
+        assert!(!is_trusted(&read(&f).unwrap(), &repos.to_string_lossy()));
+        assert!(matches!(ensure_repos(&f, &repos, &Procs(vec!["bash"]), 1, Duration::ZERO), Repos::TrustedNow));
+        assert!(is_trusted(&read(&f).unwrap(), &repos.to_string_lossy()));
     }
 
     #[test]
