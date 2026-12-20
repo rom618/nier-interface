@@ -223,7 +223,7 @@ pub fn spawn_writer(pool: crate::db::Pool, mut feed: Feed) -> tokio::task::JoinH
     })
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Target {
     pub url: String,
     pub key: String,
