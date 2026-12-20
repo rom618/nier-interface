@@ -1,5 +1,5 @@
 {
   "name": "nier",
   "version": "0.1.0",
-  "description": "The nier skill: manage Nier topics, items, folders and past sessions through its agent routes"
+  "description": "The nier and item-triage skills: manage Nier topics, items, folders and past sessions, and sort the open items, through its agent routes"
 }
