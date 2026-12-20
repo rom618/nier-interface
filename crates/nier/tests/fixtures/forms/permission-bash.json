@@ -1,6 +1,6 @@
 {
   "name": "permission-bash",
-  "claude_version": "2.1.351 (Claude Code)",
+  "claude_version": "2.1.353 (Claude Code)",
   "hook_payload": {
     "session_id": "SESSION",
     "transcript_path": "/work/test/transcript.jsonl",

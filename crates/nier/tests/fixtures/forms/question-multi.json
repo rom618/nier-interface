@@ -1,6 +1,6 @@
 {
   "name": "question-multi",
-  "claude_version": "2.1.351 (Claude Code)",
+  "claude_version": "2.1.353 (Claude Code)",
   "hook_payload": {
     "verb": "question",
     "text": "Which fruits?",
