@@ -17,14 +17,19 @@ export function scrub(value: Json, rules: Scrub, key = ""): Json {
   return value;
 }
 
-export function shapeOf(value: Json): Json {
+const TEXT_KEYED = new Set(["answers"]);
+
+export function shapeOf(value: Json, key = ""): Json {
+  if (TEXT_KEYED.has(key) && value && typeof value === "object" && !Array.isArray(value)) {
+    return { "<question>": shapeOf(Object.values(value)) };
+  }
   if (Array.isArray(value)) {
-    const shapes = value.map(shapeOf);
+    const shapes = value.map((v) => shapeOf(v));
     const unique = [...new Map(shapes.map((s) => [JSON.stringify(s), s])).values()];
     return unique.length ? [unique.length === 1 ? unique[0] : unique.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))] as Json : [];
   }
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.keys(value).sort().map((k) => [k, shapeOf((value as { [k: string]: Json })[k])]));
+    return Object.fromEntries(Object.keys(value).sort().map((k) => [k, shapeOf((value as { [k: string]: Json })[k], k)]));
   }
   if (value === null) return "null";
   return typeof value;

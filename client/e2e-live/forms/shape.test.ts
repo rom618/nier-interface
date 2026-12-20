@@ -16,6 +16,13 @@ describe("shapeDiff", () => {
   it("is empty for the same shape with other words", () => {
     expect(shapeDiff(shapeOf({ a: "x", l: [1] }), shapeOf({ a: "y", l: [2, 3] }))).toEqual([]);
   });
+  it("ignores the question texts that key an answers map", () => {
+    const a = shapeOf({ answer: { answers: { "Which color do you pick?": "Red" } } });
+    const b = shapeOf({ answer: { answers: { "Which color do you prefer?": "Blue", "Which shape?": "Round" } } });
+    expect(shapeDiff(a, b)).toEqual([]);
+    expect(shapeDiff(a, shapeOf({ answer: { answers: { q: 1 } } }))).not.toEqual([]);
+  });
+
   it("names an added key, a removed key and a changed type by path", () => {
     const diff = shapeDiff(shapeOf({ tool_input: { command: "ls", gone: 1 } }), shapeOf({ tool_input: { command: 3, extra: "x" } }));
     expect(diff).toEqual(['tool_input.command: "string" -> "number"', "tool_input.extra: added", "tool_input.gone: removed"]);
