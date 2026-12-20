@@ -529,10 +529,12 @@ mod tests {
     }
 
     #[test]
-    fn the_prompt_sends_tell_me_when_sentences_to_a_to_do() {
+    fn the_prompt_keeps_tell_me_when_sentences_out_of_questions_and_steps_out_of_items() {
         let p = prompt("hi", &[], "t");
         assert!(p.contains("\"Dis-moi quand tu as fini\", \"let me know when\""), "{p}");
-        assert!(p.contains("is a \"todo\" (the person must tell the assistant), never a question"), "{p}");
+        assert!(p.contains("is never a question: it is no item when it closes a step of the exchange in progress"), "{p}");
+        assert!(p.contains("a conditional instruction (") && p.contains("advice, tips and optional extras"), "{p}");
+        assert!(p.contains("stays a \"question\" even inside an exchange in progress"), "{p}");
     }
 
     #[test]
