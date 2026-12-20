@@ -36,6 +36,8 @@ Machine-specific settings (no default; the feature is off when unset; put them i
 | Variable | Used for | When unset |
 | --- | --- | --- |
 | `NIER_CIEL_URL` | Sign in with Ciel (`/auth/ciel`) and the check of signed-in devices (every minute) | every Ciel call fails, so nobody signs in with Ciel |
+| `NIER_CIEL_LOGS` | base address of the local Ciel agent that takes app logs (`<base>/api/v1/logs`); `off` keeps logs local; the key is the key part of the DSN in `NIER_CIEL_DSN` (never printed or logged); the DSN host should be the same agent, `http://<key>@127.0.0.1:8743/<app id>`, so bug events also go through it | `http://127.0.0.1:8743`; with no DSN file, logs stay local |
+| `NIER_LOG_DAYS` | days `app_logs` keeps its rows (daily upkeep deletes older ones in chunks; rows not yet shipped when deleted are counted in a warn line) | 14 |
 | `NIER_SIGNIN_USER` | the one Ciel user allowed to sign in | sign-in answers 403 |
 | `NIER_USAGE` | where the usage meter, Stats, `/cost` and the warming guard read usage: `aether` or `ccflare` (`NIER_AETHER_URL`, `NIER_CCFLARE_URL` and their keys, below) | no usage at all: `/api/usage` and `/api/stats` answer `{"model":"none"}`, nothing is warmed |
 | `NIER_HTTP_EXTRA` | second listener for the mirror host's proxy (`host:port`) | no second listener |
@@ -126,10 +128,23 @@ A machine that does not build Nier itself keeps this layout under `NIER_UPDATE_D
   the person's default tmux server is never listed, so the orphan sweep cannot kill a session of
   theirs; a build before this change ran workers on the default server: stop them before
   upgrading) (transcripts under `~/.claude/projects`), Ciel (Sign in with Ciel, bug reports through the Sentry protocol).
+- **App logs** (`services/applog.rs`, `db/app_logs.rs`, table `app_logs`, use cases `docs/use-cases/app-logs.md`): code emits
+  `tracing::info!(target: "applog", component = "workers", thread = t, worker = w, "worker ready")`; the id keys are
+  `topic thread worker session item pending run proposal transcript event bug key`, other fields go to `fields`, the message is a fixed
+  string. `AppLogLayer` (info and above, installed for `nier serve` and `nier migrate` only, beside the unchanged fmt layer and
+  `EnvFilter`) `try_send`s into a bounded queue of 4096 and counts what does not fit, so logging never blocks a request; the writer task stores
+  1 s or 200 lines per transaction (a warn line `lines dropped` reports a loss); the shipper posts up to 500 rows every 5 s above its cursor
+  (`app_log_state.shipped_upto`, stream id random per database) to the local Ciel agent, with backoff (429 waits the answer's Retry-After, 404 from
+  an old agent waits 10 min, other errors 5 s doubling to 5 min, 413 halves the batch, 400 skips the batch). `bugs::report_with` writes an error
+  line with the fingerprint and context ids on every occurrence, even when the Ciel event is held back. Agents read the lines in Ciel (`C issue-logs <id>`,
+  `C logs nier --id thread:<n>`). Local retention `NIER_LOG_DAYS` (14).
 - **Runs on**: the person's own computer, user service `nier.service`.
 
 ## Conventions
 
+- App logs never carry message text, file paths, tool inputs, permission commands, topic or thread names, or keys: only ids, counts, durations and
+  fixed strings. The layer is the backstop: an id or field string that is not a short code (`[A-Za-z0-9_.:-]`, 64 characters) is stored as `(redacted)`,
+  and only `route` may hold a route pattern. Logging code must never format a user value into the message (tests `tests/applog_events.rs`).
 - Layers: `sqlx` appears only under `src/db/` (test `tests/layers.rs` fails otherwise); handlers
   hold no SQL and no rules. Services form no cycle: shared view types live in `services/model/`,
   services that must drive workers go through the `WorkerControl` port (`services/ports.rs`,
