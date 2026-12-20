@@ -158,6 +158,15 @@ async fn dismiss_script(state: &AppState, item: ItemRow) -> ServiceResult<ItemVi
     publish(state, q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?).await
 }
 
+pub fn source_line_open(file: &str, raw: Option<&str>) -> bool {
+    let path = std::path::Path::new(file);
+    let Some(raw) = raw.filter(|_| path.is_absolute()) else { return true };
+    match std::fs::read_to_string(path) {
+        Ok(text) => text.lines().any(|l| l == raw),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 pub async fn close_by_agent(state: &AppState, topic_id: i64, item_id: i64, text: &str) -> ServiceResult<ItemView> {
     let item = q::get(&state.pool, item_id).await?.filter(|r| r.topic_id == Some(topic_id));
     let Some(item) = item else {
@@ -171,7 +180,9 @@ pub async fn close_by_agent(state: &AppState, topic_id: i64, item_id: i64, text:
         return Err(ServiceError::Forbidden(format!("item {item_id} is a La Poste message; only the user handles it")));
     }
     if let Some(file) = &item.source_file {
-        return Err(ServiceError::Forbidden(format!("item {item_id} is a TODO line imported from {file}; only the user closes it: tell them it looks done")));
+        if source_line_open(file, item.source_text.as_deref()) {
+            return Err(ServiceError::Forbidden(format!("item {item_id} is a TODO line imported from {file}, still open there; tick or remove the line in that file (the next import closes nothing by itself), or tell the user it looks done")));
+        }
     }
     if item.state != "open" {
         if question {

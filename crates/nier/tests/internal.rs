@@ -466,6 +466,22 @@ async fn uc_todo_6_item_done_closes_agent_items_of_its_topic_only() {
     let (s, v) = c.call("POST", "/internal/button", Some(press(json!(imported)))).await.unwrap();
     assert_eq!(s, 403, "an imported TODO line stays open: {v}");
     assert!(v.to_string().contains("imported from topics/alpha.md"), "{v}");
+    let page = tempfile::tempdir().unwrap();
+    let file = page.path().join("todo.md");
+    std::fs::write(&file, "# T\n\n- [ ] still open\n- [x] ticked\n").unwrap();
+    let mut gone = Vec::new();
+    for raw in ["- [ ] still open", "- [ ] ticked", "- [ ] removed"] {
+        let n = nier::db::items::NewItem { kind: "later".into(), short: raw.into(), text: raw.into(), topic_id: Some(own), allow_other: true, source_file: Some(file.to_string_lossy().into_owned()), source_line: Some(3), source_text: Some(raw.into()), ..Default::default() };
+        gone.push(nier::services::items::create(&rig.env.state, n).await.unwrap().id);
+    }
+    let n = nier::db::items::NewItem { kind: "later".into(), short: "page deleted".into(), text: "page deleted".into(), topic_id: Some(own), allow_other: true, source_file: Some(page.path().join("gone.md").to_string_lossy().into_owned()), source_line: Some(1), source_text: Some("- [ ] page deleted".into()), ..Default::default() };
+    gone.push(nier::services::items::create(&rig.env.state, n).await.unwrap().id);
+    let (s, v) = c.call("POST", "/internal/button", Some(press(json!(gone[0])))).await.unwrap();
+    assert_eq!(s, 403, "an imported line still open in its file stays open: {v}");
+    for id in &gone[1..] {
+        let (s, v) = c.call("POST", "/internal/button", Some(press(json!(id)))).await.unwrap();
+        assert_eq!(s, 200, "an imported line ticked or gone from its file is the agent's to close: {v}");
+    }
     let (s, _) = c.call("POST", "/internal/button", Some(press(json!(9999)))).await.unwrap();
     assert_eq!(s, 400);
     let (s, _) = c.call("POST", "/internal/button", Some(json!({"verb": "item-done", "text": "x"}))).await.unwrap();
@@ -485,7 +501,7 @@ async fn uc_todo_6_item_done_closes_agent_items_of_its_topic_only() {
     assert_eq!(theirs[0]["state"], "open");
     let (_, v) = c.call("GET", "/internal/items", None).await.unwrap();
     let left: Vec<i64> = v["items"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
-    assert_eq!(left, vec![imported]);
+    assert_eq!(left, vec![imported, gone[0]]);
 }
 
 #[tokio::test]

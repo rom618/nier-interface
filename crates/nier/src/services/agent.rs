@@ -368,12 +368,19 @@ pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, 
 }
 
 async fn own_item(state: &AppState, id: i64) -> ServiceResult<iq::ItemRow> {
+    own_item_if(state, id, false).await
+}
+
+async fn own_item_if(state: &AppState, id: i64, closing: bool) -> ServiceResult<iq::ItemRow> {
     let row = iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
     if row.laposte_mid.is_some() {
         return Err(ServiceError::Forbidden("a La Poste message is the person's to handle".into()));
     }
     if let Some(file) = &row.source_file {
-        return Err(ServiceError::Forbidden(format!("item {id} is a TODO line imported from {file}; only the user changes it")));
+        let gone = closing && !crate::services::item_actions::source_line_open(file, row.source_text.as_deref());
+        if !gone {
+            return Err(ServiceError::Forbidden(format!("item {id} is a TODO line imported from {file}; only the user changes it, and agents close it once the line is ticked or gone from that file")));
+        }
     }
     Ok(row)
 }
@@ -391,7 +398,7 @@ async fn recorded(state: &AppState, action: &str, before: &iq::ItemRow, after: i
 }
 
 pub async fn item_close(state: &AppState, id: i64, note: Option<&str>, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {
-    let row = own_item(state, id).await?;
+    let row = own_item_if(state, id, true).await?;
     if !matches!(row.state.as_str(), "open" | "selected") {
         let nothing = format!("nothing to do: item {id} is already closed");
         return Ok(ItemOut::already(dry_run, item_view(row), nothing));

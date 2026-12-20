@@ -45,7 +45,7 @@ routes:
 - id: items.close
   method: POST
   path: /api/agent/items/{id}/close
-  does: close an item of any kind with a note; it only marks the item closed, a script is not run, a question not answered, a permission not approved; refused for La Poste messages and imported TODO lines; recorded for undo
+  does: close an item of any kind with a note; it only marks the item closed, a script is not run, a question not answered, a permission not approved; refused for La Poste messages and for imported TODO lines still open in their file; recorded for undo
   when: the item is done
   params:
     id: item id

@@ -57,9 +57,11 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   text. Main: an open `later` or `check` item of the worker's topic that an agent created (a button of
   any thread of the topic, a session from before a restart, or the agent API) closes with the line
   `done by the agent: <text>`. Alternatives: an item of another topic, a missing id, or another kind
-  answers 400; an imported TODO line ("imported from <file>") or a La Poste message answers 403 with
-  a message telling the worker to tell the user it looks done (the person makes items only by
-  importing TODO lines, so those stay theirs); an item that is not open 409. `topic_items` (MCP, `GET /internal/items`) lists the open later/check
+  answers 400; an imported TODO line still open in its file ("imported from <file>", the exact
+  `source_text` line is still in that absolute file) or a La Poste message answers 403 with
+  a message telling the worker to tick the line or tell the user it looks done (the person makes items only by
+  importing TODO lines, so those stay theirs); an imported line ticked or removed from its file, or
+  whose file is gone, closes like any other (`POST /api/agent/items/{id}/close` likewise); an item that is not open 409. `topic_items` (MCP, `GET /internal/items`) lists the open later/check
   items of the worker's topic.
 - UC-todo-6b same item twice. Trigger: a worker presses an item verb (`todo-for-you`, `check-this`,
   `approve`, a proposal...) while an open item of the same topic, kind and owner has the same text once
