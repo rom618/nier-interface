@@ -1,9 +1,11 @@
 mod common;
 use async_trait::async_trait;
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
 use nier::services::auth::{self, Redeemed, Signin};
 use nier::services::bugs::BugKind;
+use nier::services::peer::{Peer, Verdict};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
@@ -150,4 +152,60 @@ async fn sign_in_is_off_without_a_signin_user_and_ciel_without_a_url() {
     let off = auth::CielSignin::new(None);
     assert_eq!(auth::Signin::redeem(&off, "good").await.unwrap_err(), "NIER_CIEL_URL is not set");
     assert_eq!(auth::Signin::active(&off, &[1]).await.unwrap_err(), "NIER_CIEL_URL is not set");
+}
+
+fn agent() -> Peer {
+    Peer::fixed(Verdict::Agent { pid: 4242, pane_comm: "claude".into() })
+}
+
+#[tokio::test]
+async fn the_client_token_from_an_agent_process_is_refused_and_reported() {
+    let env = common::env().await;
+    let thread = env.new_thread("t").await;
+    let (s, v) = env.call_from("GET", "/api/topics", None, &[("x-nier-client", common::CLIENT_TOKEN)], Some(agent())).await;
+    assert_eq!(s, 403, "{v}");
+    assert!(v.to_string().contains("agent's process"), "{v}");
+    assert_eq!(env.sink.count_of(BugKind::ClientTokenFromAgent), 1);
+    let before = env.call("GET", &format!("/api/threads/{thread}/events?limit=1"), None).await.0;
+    assert_eq!(before, 200);
+    let (s, v) = env.call_from("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"})), &[("x-nier-client", common::CLIENT_TOKEN)], Some(agent())).await;
+    assert_eq!(s, 403, "{v}");
+    assert!(v.to_string().contains("agent's process"), "{v}");
+    assert_eq!(nier::db::bugs::count_of(&env.state.pool, "nier:ClientTokenFromAgent").await.unwrap(), 2);
+    let engine: String = sqlx::query_scalar("SELECT engine FROM threads WHERE id = ?").bind(thread).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(engine, "claude-code");
+}
+
+#[tokio::test]
+async fn an_unknown_peer_or_no_connection_info_refuses_the_client_token() {
+    let env = common::env().await;
+    let headers = [("x-nier-client", common::CLIENT_TOKEN)];
+    let (s, v) = env.call_from("GET", "/api/topics", None, &headers, Some(Peer::fixed(Verdict::Unknown("no socket".into())))).await;
+    assert_eq!(s, 403, "{v}");
+    assert!(v.to_string().contains("could not tell"), "{v}");
+    assert_eq!(env.sink.count_of(BugKind::ClientTokenFromAgent), 1);
+    let (s, _) = env.call_from("GET", "/api/topics", None, &headers, None).await;
+    assert_eq!(s, 403);
+    assert_eq!(nier::db::bugs::count_of(&env.state.pool, "nier:ClientTokenFromAgent").await.unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_cookie_session_is_not_checked_but_the_gate_header_is() {
+    let mut env = common::env_with(|c| c.gate_secret = Some("gate-secret-0123456789abcdef".into())).await;
+    with_ciel(&mut env, "person", 42, vec![42]);
+    let token = auth::sign_in(&env.state, "good").await.unwrap();
+    let cookie = format!("nier_session={token}");
+    let (s, _) = env.call_from("GET", "/api/topics", None, &[("cookie", &cookie)], Some(agent())).await;
+    assert_eq!(s, 200);
+    let (s, _) = env.call_from("GET", "/api/topics", None, &[("x-nier-gate", "gate-secret-0123456789abcdef")], Some(agent())).await;
+    assert_eq!(s, 403);
+}
+
+#[tokio::test]
+async fn agent_routes_with_a_worker_key_ignore_the_peer() {
+    let env = common::env().await;
+    let key = nier::services::agent_keys::create(&env.state.pool, "writer", "write").await.unwrap();
+    let req = Request::builder().uri("/api/agent/topics").header("authorization", format!("Bearer {key}")).extension(ConnectInfo(agent())).body(Body::empty()).unwrap();
+    let res = env.app().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
 }

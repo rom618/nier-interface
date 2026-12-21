@@ -84,7 +84,7 @@ impl PeerProcs for ProcPeer {
             .filter_map(|e| e.ok())
             .filter_map(|e| Some((e.file_name().to_str()?.parse::<u32>().ok()?, e.path())))
             .collect();
-        pids.sort_by(|a, b| b.0.cmp(&a.0));
+        pids.sort_by_key(|p| std::cmp::Reverse(p.0));
         for (pid, path) in pids {
             if std::fs::metadata(&path).map(|m| m.uid()).ok() != Some(me) {
                 continue;

@@ -2,11 +2,13 @@
 pub mod scan;
 use axum::Router;
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use nier::engine::fake::FakeEngine;
 use nier::services::bugs::MemorySink;
 use nier::services::disk::{FakeDiskProbe, Watch};
+use nier::services::peer::{Peer, Verdict};
 use nier::{AppState, config::Config, db};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -42,9 +44,16 @@ pub async fn env_with(tune: impl FnOnce(&mut Config)) -> Env {
     Env { state, dir, engine, sink, disk }
 }
 
+async fn default_peer(mut req: Request<Body>, next: axum::middleware::Next) -> axum::response::Response {
+    if req.extensions().get::<ConnectInfo<Peer>>().is_none() {
+        req.extensions_mut().insert(ConnectInfo(Peer::fixed(Verdict::NotAgent)));
+    }
+    next.run(req).await
+}
+
 impl Env {
     pub fn app(&self) -> Router {
-        nier::router(self.state.clone())
+        nier::router(self.state.clone()).layer(axum::middleware::from_fn(default_peer))
     }
 
     pub async fn call(&self, method: &str, path: &str, body: Option<serde_json::Value>) -> (StatusCode, serde_json::Value) {
@@ -52,6 +61,10 @@ impl Env {
     }
 
     pub async fn call_with(&self, method: &str, path: &str, body: Option<serde_json::Value>, headers: &[(&str, &str)]) -> (StatusCode, serde_json::Value) {
+        self.call_from(method, path, body, headers, Some(Peer::fixed(Verdict::NotAgent))).await
+    }
+
+    pub async fn call_from(&self, method: &str, path: &str, body: Option<serde_json::Value>, headers: &[(&str, &str)], peer: Option<Peer>) -> (StatusCode, serde_json::Value) {
         let mut req = Request::builder().method(method).uri(path);
         for (k, v) in headers {
             req = req.header(*k, *v);
@@ -63,7 +76,15 @@ impl Env {
             }
             None => Body::empty(),
         };
-        let res = self.app().oneshot(req.body(body).unwrap()).await.unwrap();
+        let mut req = req.body(body).unwrap();
+        let app = match peer {
+            Some(peer) => {
+                req.extensions_mut().insert(ConnectInfo(peer));
+                self.app()
+            }
+            None => nier::router(self.state.clone()),
+        };
+        let res = app.oneshot(req).await.unwrap();
         let status = res.status();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))

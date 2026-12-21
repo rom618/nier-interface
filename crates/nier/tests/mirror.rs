@@ -6,6 +6,7 @@ use nier::db::Swap;
 use nier::engine::fake::FakeEngine;
 use nier::services::bugs::MemorySink;
 use nier::services::mirror_watch::{self, Watch};
+use nier::services::peer::{Peer, Verdict};
 use nier::{AppState, config::Config, db};
 use serde_json::json;
 use std::path::Path;
@@ -49,7 +50,9 @@ impl Mirror {
             }
             None => Body::empty(),
         };
-        let res = nier::router(self.state.clone()).oneshot(req.body(body).unwrap()).await.unwrap();
+        let mut req = req.body(body).unwrap();
+        req.extensions_mut().insert(axum::extract::ConnectInfo(Peer::fixed(Verdict::NotAgent)));
+        let res = nier::router(self.state.clone()).oneshot(req).await.unwrap();
         let status = res.status().as_u16();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
