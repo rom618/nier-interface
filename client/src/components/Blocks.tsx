@@ -63,7 +63,7 @@ function SwapMarker({ block, thread, engine }: { block: Extract<Block, { type: "
   const caps = useCaps();
   return (
     <div className="marker" data-kind="swap">
-      <span>{swapLine(block.ts)}</span>
+      <span>{swapLine(block.text, block.ts)}</span>
       {thread !== null && canResume(caps, block.sessionId, block.engine, engine) && (
         <LinkBtn data-act="resume-full" onClick={() => void resumeFullContext(thread)}>
           {resumeLabel(block.tokens)}

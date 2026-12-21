@@ -5,7 +5,7 @@ full context back in one click when the summary is not enough, so that a long to
 silently lose what it knew.
 
 - UC-resume-1 (unit) A `marker` event of kind `swap` (`session_id`, `context_tokens`) draws as a
-  divider "Restarted from a summary at HH:MM".
+  divider with its stored text ("Restarted from a summary" or "Restarted from the record (the previous agent wrote no summary)") and the time.
 - UC-resume-2 (unit) Only the latest swap marker of the open thread, with a `session_id`, on an
   engine with `resume`, carries "Resume full context (~N k tokens)" (no count when the backend gave
   none). A click calls `POST /api/threads/{id}/resume-full`; 202 toasts "Resuming with the full

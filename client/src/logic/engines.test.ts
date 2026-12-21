@@ -51,7 +51,8 @@ describe("swap marker", () => {
     const ev = raw(3, { kind: "swap", text: "Restarted from a summary", session_id: "abc", context_tokens: 184300 });
     const block = groupEvents([ev], 0).find((b) => b.type === "marker");
     expect(block).toMatchObject({ kind: "swap", sessionId: "abc", tokens: 184300 });
-    expect(swapLine(ev.ts)).toBe("Restarted from a summary at 09:05");
+    expect(swapLine("Restarted from a summary", ev.ts)).toBe("Restarted from a summary at 09:05");
+    expect(swapLine("Restarted from the record (the previous agent wrote no summary)", ev.ts)).toBe("Restarted from the record (the previous agent wrote no summary) at 09:05");
     expect(resumeLabel(184300)).toBe("Resume full context (~184.3k tokens)");
     expect(resumeLabel(null)).toBe("Resume full context");
   });

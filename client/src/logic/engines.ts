@@ -69,8 +69,8 @@ export function metaShown(caps: Caps): boolean {
   return caps.has("models") || caps.has("effort") || caps.has("statusline");
 }
 
-export function swapLine(ts: number): string {
-  return `Restarted from a summary at ${clock(ts)}`;
+export function swapLine(text: string, ts: number): string {
+  return `${text} at ${clock(ts)}`;
 }
 
 export function resumeLabel(tokens: number | null): string {
