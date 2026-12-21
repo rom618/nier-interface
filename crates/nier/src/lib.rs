@@ -9,10 +9,20 @@ pub mod services;
 pub mod util;
 
 pub const BUILD_ID: &str = env!("NIER_BUILD_ID");
-pub const BUILD_TIME: &str = env!("NIER_BUILD_TIME");
+pub const BUILD_TIME: i64 = digits(env!("NIER_BUILD_TIME"));
 
 pub fn build_time() -> i64 {
-    BUILD_TIME.parse().expect("NIER_BUILD_TIME is digits")
+    BUILD_TIME
+}
+
+const fn digits(s: &str) -> i64 {
+    let b = s.as_bytes();
+    let (mut i, mut n) = (0, 0i64);
+    while i < b.len() {
+        n = n * 10 + (b[i] - b'0') as i64;
+        i += 1;
+    }
+    n
 }
 pub const API_VERSION: u32 = 1;
 

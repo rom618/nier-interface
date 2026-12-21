@@ -7,7 +7,7 @@ fn main() {
     let id = std::env::var("NIER_BUILD_ID").ok().filter(|v| !v.is_empty()).or_else(git_id).unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=NIER_BUILD_ID={id}");
     println!("cargo:rerun-if-env-changed=NIER_BUILD_TIME");
-    let time = std::env::var("NIER_BUILD_TIME").ok().filter(|v| !v.is_empty()).or_else(git_time).unwrap_or_else(|| "0".to_string());
+    let time = std::env::var("NIER_BUILD_TIME").ok().filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit())).or_else(git_time).unwrap_or_else(|| "0".to_string());
     println!("cargo:rustc-env=NIER_BUILD_TIME={time}");
 }
 
