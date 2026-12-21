@@ -7105,7 +7105,12 @@ components:
       - turn
       - meta
       - hold
+      - bg
       properties:
+        bg:
+          type: integer
+          format: int32
+          minimum: 0
         hold:
           type: boolean
         meta:

@@ -88,3 +88,57 @@ async fn background_shell_is_listed_until_its_notification() {
     assert_eq!(after.iter().map(|a| a["state"].as_str().unwrap()).collect::<Vec<_>>(), ["done", "running"]);
     assert!(after[0]["ended"].as_i64().unwrap() >= after[0]["started"].as_i64().unwrap());
 }
+
+async fn bg_of(env: &common::Env, t: i64) -> i64 {
+    let (s, snap) = env.call("GET", "/api/workers", None).await;
+    assert_eq!(s, 200);
+    snap[t.to_string()]["bg"].as_i64().unwrap()
+}
+
+fn write_agent(dir: &std::path::Path, finished: bool) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("agent-x.jsonl"), json!({"type": "user", "uuid": "u1", "timestamp": "2026-12-21T10:00:00.000Z", "message": {"content": "dig"}}).to_string() + "\n").unwrap();
+    let meta = if finished { json!({"agentType": "Explore", "description": "dig", "requestNonInteractive": true, "finished": true}) } else { json!({"agentType": "Explore", "description": "dig", "requestNonInteractive": true}) };
+    std::fs::write(dir.join("agent-x.meta.json"), meta.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn the_workers_snapshot_counts_running_background_agents() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(t, 2).await;
+    assert_eq!(bg_of(&env, t).await, 0);
+    let folder = env.topic_folder("job").await;
+    let sub = nier::engine::claude_code::subagents::subagents_dir(&env.state.config.claude_projects_dir, &folder, "session-nier-1");
+    write_agent(&sub, false);
+    assert_eq!(bg_of(&env, t).await, 1);
+    write_agent(&sub, true);
+    assert_eq!(bg_of(&env, t).await, 0);
+}
+
+#[tokio::test]
+async fn the_workers_snapshot_counts_running_background_shells() {
+    use nier::engine::EngineEventKind;
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(t, 2).await;
+    env.engine.push("nier-1", EngineEventKind::ToolCall { id: "tu1".into(), name: "Bash".into(), input: json!({"command": "sleep 100", "run_in_background": true}) });
+    env.engine.push("nier-1", EngineEventKind::ToolResult { tool_use_id: "tu1".into(), content: "Command running in background with ID: bmm1x. Output is being written to: /tmp/x/bmm1x.output.".into(), is_error: false });
+    wait_shells(&env, t, 1, "running").await;
+    assert_eq!(bg_of(&env, t).await, 1);
+}
+
+#[tokio::test]
+async fn agents_of_a_replaced_session_do_not_count_in_the_snapshot() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(t, 2).await;
+    let folder = env.topic_folder("job").await;
+    let sub = nier::engine::claude_code::subagents::subagents_dir(&env.state.config.claude_projects_dir, &folder, "session-old");
+    write_agent(&sub, false);
+    sqlx::query("INSERT INTO workers (thread_id, engine, session_id, tmux_name, token_hash, state, started, last_activity) VALUES (?, 'claude-code', 'session-old', '', 'h', 'dead', 1, 1)").bind(t).execute(&env.state.pool).await.unwrap();
+    assert_eq!(bg_of(&env, t).await, 0);
+}

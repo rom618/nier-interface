@@ -1263,6 +1263,7 @@ export interface WorkerMeta {
 }
 
 export interface WorkerSnapshot {
+  bg: number;
   hold: boolean;
   meta: WorkerMeta;
   state: string;

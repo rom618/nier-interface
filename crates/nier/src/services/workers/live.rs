@@ -103,7 +103,8 @@ pub async fn snapshot(state: &AppState) -> ServiceResult<BTreeMap<i64, WorkerSna
         let label = running.read(crate::services::workers::label);
         let turn = events_q::unread_reply(&state.pool, running.thread_id).await?;
         let meta = meta_of(state, &running).await;
-        out.insert(running.thread_id, WorkerSnapshot { state: label.into(), turn, meta, hold: crate::services::held::engine_holds(state, &running.engine) });
+        let bg = crate::services::subagents::list(state, running.thread_id).await?.iter().filter(|a| a.state == "running").count() as u32;
+        out.insert(running.thread_id, WorkerSnapshot { state: label.into(), turn, meta, hold: crate::services::held::engine_holds(state, &running.engine), bg });
     }
     Ok(out)
 }

@@ -25,6 +25,7 @@ pub struct WorkerSnapshot {
     pub turn: bool,
     pub meta: WorkerMeta,
     pub hold: bool,
+    pub bg: u32,
 }
 
 fn status_source() -> String {
