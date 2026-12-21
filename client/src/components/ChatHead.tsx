@@ -2,7 +2,7 @@ import { flat } from "../logic/threads";
 import { forPerson } from "../logic/closed";
 import { changeEngine, changeTopicEngine, createThreadNamed, takeRetryName, openThread, openWaitOthers, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks, toggleThreadArchive } from "../store/actions";
 import { useState } from "react";
-import type { Thread, Topic, WorkerState } from "../api/types";
+import type { Thread, Topic } from "../api/types";
 import { autoNotice, engineBadge, initialEngine, isAuto, pickable } from "../logic/engines";
 import { canAddThread, isChatTopic } from "../logic/topics";
 import { useCurrent, useCurrentAgents, useSideView } from "../store/selectors";
@@ -23,7 +23,6 @@ export function ChatHead() {
   const agents = useCurrentAgents();
   const agOpen = useAgentsOpen();
   const picks = useStore((s) => s.picks);
-  const workers = useStore((s) => s.workers);
   const sideTab = useSideView();
   const mobile = useMobile();
   const tasks = useStore((s) => (s.current === null ? undefined : s.tasks[s.current]));
@@ -71,7 +70,7 @@ export function ChatHead() {
           <>
             <span className="area">{topic.name}</span>
             {topic.threads.length > 1 || canAddThread(topic) ? (
-              <ThreadPicker topic={topic} thread={thread} workers={workers} />
+              <ThreadPicker topic={topic} thread={thread} />
             ) : (
               <>
                 <h1>{thread.title}</h1>
@@ -336,7 +335,7 @@ function NewThread({ close, topic }: { close: () => void; topic: Topic }) {
   );
 }
 
-function ThreadPicker({ topic, thread, workers }: { topic: Topic; thread: Thread; workers: Record<number, WorkerState> }) {
+function ThreadPicker({ topic, thread }: { topic: Topic; thread: Thread }) {
   const [showArchived, setShowArchived] = useState(false);
   const list = flat(topic);
   const archived = flat(topic, true);
@@ -353,10 +352,10 @@ function ThreadPicker({ topic, thread, workers }: { topic: Topic; thread: Thread
       }}
     >
       <span className="mr">
-        <Ind mark={x.thread.state === "needs-you" ? "needs" : workers[x.thread.id] === "working" ? "working" : x.thread.state === "your-turn" ? "turn" : "none"} />
+        <Ind mark={x.thread.state === "needs-you" ? "needs" : x.thread.state === "working" ? "working" : x.thread.state === "your-turn" ? "turn" : "none"} bg={x.thread.state === "working" ? 0 : (x.thread.bg ?? 0)} />
         <span className="mi">
           {x.thread.title}
-          {workers[x.thread.id] === "working" && <small>working</small>}
+          {x.thread.state === "working" ? <small>working</small> : (x.thread.bg ?? 0) > 0 && <small>in background</small>}
         </span>
         <EngineTag thread={x.thread} />
       </span>

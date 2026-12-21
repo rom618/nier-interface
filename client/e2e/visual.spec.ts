@@ -65,6 +65,15 @@ for (const theme of themes) {
       await shot(page, "switcher");
     });
 
+    test("background", async ({ page }) => {
+      await start(page);
+      await post(page, "/dev/bg", { thread_id: 10, running: 2 });
+      await post(page, "/dev/bg", { thread_id: 9, running: 2 });
+      await expect(page.locator('#slotbar .slot[data-topic="camera"] .spin.bg')).toBeVisible();
+      await page.locator("#swBtn").click();
+      await shot(page, "background");
+    });
+
     test("sort", async ({ page }) => {
       await start(page);
       await page.locator("#gear").click();

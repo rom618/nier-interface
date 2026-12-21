@@ -86,6 +86,7 @@ interface Db {
   ended: ClosedItem[];
   topics: FTopic[];
   workers: Record<number, { state: WorkerState; turn: boolean }>;
+  bg: Record<number, number>;
   events: Record<number, RawEvent[]>;
   items: Item[];
   slots: (number | null)[];
@@ -471,6 +472,7 @@ function seed(): Db {
     ended,
     topics,
     workers,
+    bg: {},
     events,
     items,
     slots,
@@ -806,6 +808,17 @@ function buildActivity(): ActivityView {
   return { thread_id: WORKING_THREAD, running: true, verb: VERBS.filter((v) => e >= v[0]).pop()![1], started: db.turn.start, elapsed_ms: Math.round(e * 1000), tokens: Math.round(2900 + e * 60), queued: 0, tools };
 }
 
+function bgAgents(thread: number): SubAgent[] {
+  return Array.from({ length: db.bg[thread] ?? 0 }, (_, i) => ({
+    id: `${thread}bg${i}`, thread_id: thread, type: "Explore", desc: `background check ${i + 1}`, prompt: "Run in the background.", model: "haiku", state: "running" as const,
+    started: Date.now() - 60000, ended: null, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: "running in the background",
+  }));
+}
+
+function bgCount(thread: number): number {
+  return thread === WORKING_THREAD ? buildAgents().filter((a) => a.state === "running").length : (db.bg[thread] ?? 0);
+}
+
 function buildAgents(): SubAgent[] {
   const out: SubAgent[] = [];
   const turnStart = db.turn.start;
@@ -1097,6 +1110,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       hooks.delay = Number(b.ms ?? 0);
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/bg") {
+      const thread = Number(b.thread_id);
+      db.bg[thread] = Number(b.running);
+      emit("subagents", { type: "subagents", thread_id: thread, agents: bgAgents(thread) });
+      return json(res, 200, { ok: true });
+    }
     if (path === "/dev/hold") {
       hooks.hold = b.on !== false;
       return json(res, 200, { ok: true });
@@ -1224,6 +1243,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       setWorker(t, "warm");
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/worker") {
+      setWorker(Number(b.thread_id), b.state as WorkerState);
+      return json(res, 200, { ok: true });
+    }
     if (path === "/dev/worker-quiet") {
       db.workers[Number(b.thread_id)].state = b.state as WorkerState;
       return json(res, 200, { ok: true });
@@ -1340,7 +1363,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (path === "/api/workers" && m === "GET") {
     const out: Record<number, unknown> = {};
-    for (const [id, w] of Object.entries(db.workers)) out[Number(id)] = { ...w, meta: metaFor(Number(id)), hold: hooks.hold };
+    for (const [id, w] of Object.entries(db.workers)) out[Number(id)] = { ...w, meta: metaFor(Number(id)), hold: hooks.hold, bg: w.state === "cold" || w.state === "dead" ? 0 : bgCount(Number(id)) };
     return json(res, 200, out);
   }
   if ((r = /^\/api\/threads\/(\d+)\/model$/.exec(path)) && m === "POST") {
@@ -1900,7 +1923,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, 200, Number(r[1]) === WORKING_THREAD && db.turn.running ? buildActivity() : null);
   }
   if ((r = /^\/api\/threads\/(\d+)\/subagents$/.exec(path))) {
-    return json(res, 200, Number(r[1]) === WORKING_THREAD ? buildAgents() : []);
+    return json(res, 200, Number(r[1]) === WORKING_THREAD ? buildAgents() : bgAgents(Number(r[1])));
   }
   if ((r = /^\/api\/topics\/(\d+)\/permissions$/.exec(path)) && m === "GET") {
     const t = db.topics.find((x) => x.id === Number(r![1]));

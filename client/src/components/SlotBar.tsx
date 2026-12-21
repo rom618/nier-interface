@@ -71,11 +71,13 @@ export function SlotBar() {
               </button>
             );
           }
-          const mark = markOf(topicState(t, items));
+          const ts = topicState(t, items);
+          const mark = markOf(ts);
           const on = view === "chat" && t.id === curTopic;
           const since = waitingSince(t, items, events);
           const age = since === null ? null : ageStr(minutesSince(since, now));
-          const state = age ? `${markLabel(mark)} for ${age}` : markLabel(mark);
+          const label = markLabel(mark, ts.background) + (mark === "none" && ts.background > 0 ? ` (${ts.background} running)` : "");
+          const state = age ? `${label} for ${age}` : label;
           const sub = topicSubtitle(t, lastThread[t.id]);
           return (
             <button
@@ -115,7 +117,7 @@ export function SlotBar() {
                 {sub && <span className="sl2">{sub}</span>}
               </span>
               {age && <span className="sa">{age}</span>}
-              <Ind mark={mark} />
+              <Ind mark={mark} bg={ts.background} />
               <span
                 className="sx"
                 role="button"

@@ -80,6 +80,8 @@ body.alt .slot{min-height:34px}
 .idl{width:6px;height:6px;border-radius:50%;background:var(--track);display:inline-block}
 .spin{width:10px;height:10px;border-radius:50%;border:1.6px solid var(--track);border-top-color:var(--text-muted);animation:spin 1s linear infinite;display:block;flex:none;will-change:transform}
 @keyframes spin{to{transform:rotate(360deg)}}
+.spin.bg{opacity:.6;animation-duration:2.4s}
+.ind.two{display:flex;width:auto;align-items:center;gap:3px}
 :root[data-away] .spin{animation-play-state:paused}
 .ind{width:10px;height:10px;display:grid;place-items:center;flex:none}
 
