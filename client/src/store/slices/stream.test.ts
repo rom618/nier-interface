@@ -35,6 +35,14 @@ describe("a message put back after an interrupted start", () => {
     expect(drafts.get(99)).toBe("words");
   });
 
+  it("never puts a message the app wrote into the person's draft", () => {
+    store.set({ events: { 99: [{ ...bubble, from_app: { kind: "app" } }] } } as never);
+    editFailed(99, 5, { auto: true });
+    expect(drafts.get(99)).toBe("");
+    expect(withdrawMessage).not.toHaveBeenCalled();
+    expect(store.getState().events[99]).toHaveLength(1);
+  });
+
   it("forgets the marks older than 7 days and keeps the recent ones", () => {
     const day = 24 * 3600 * 1000;
     localStorage.setItem("nier.returned.1", String(Date.now() - 8 * day));

@@ -68,6 +68,8 @@ function FindBarOpen() {
     const ranges = root ? findRanges(root, query) : [];
     setCount(ranges.length);
     const at = ranges.length ? Math.min(cur, ranges.length - 1) : 0;
+    const fold = ranges[at]?.startContainer.parentElement?.closest("details.sent");
+    if (fold instanceof HTMLDetailsElement) fold.open = true;
     paint(ranges, at);
     ranges[at]?.startContainer.parentElement?.scrollIntoView({ block: "center" });
   }, [query, cur, size, current]);
