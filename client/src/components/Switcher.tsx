@@ -49,11 +49,12 @@ function TopicRow({ t, i, sel, topics, free, open }: RowProps) {
   const into = t.moved_to ? topics.find((x) => x.id === t.moved_to?.topic_id)?.name : undefined;
   const last = t.threads.length ? t.threads[0].last_line : into ? `now in ${into}` : "";
   const count = openCount(t, items);
+  const ts = topicState(t, items);
   const label = topicLabel(t);
   return (
         <div className={`swr${i === sel ? " sel" : ""}${t.pending ? " pending" : ""}`} data-i={i} title={t.pending ? "Creating" : undefined}>
           <button className="swopen" data-open={t.name} onClick={() => open(t)}>
-            <Ind mark={markOf(topicState(t, items))} bg={topicState(t, items).background} />
+            <Ind mark={markOf(ts)} bg={ts.background} />
             <span>{t.name}</span>
             {label && <span className="tag">{label}</span>}
             {engineTags(t, engines).map((e) => (
@@ -62,7 +63,7 @@ function TopicRow({ t, i, sel, topics, free, open }: RowProps) {
               </span>
             ))}
             {count > 0 && (
-              <span className={`swc${topicState(t, items).needs ? " amb" : ""}`} title={`${count} open item${count === 1 ? "" : "s"}`} aria-label={`${count} open item${count === 1 ? "" : "s"}`}>
+              <span className={`swc${ts.needs ? " amb" : ""}`} title={`${count} open item${count === 1 ? "" : "s"}`} aria-label={`${count} open item${count === 1 ? "" : "s"}`}>
                 {count}
               </span>
             )}

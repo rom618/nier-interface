@@ -50,8 +50,8 @@ describe("a message put back after an interrupted start", () => {
 
 describe("the background count of a thread", () => {
   it("follows the running agents, and drops to 0 when the worker goes cold", () => {
-    const agent = (id: string, state: string) => ({ id, state });
-    handleStream({ type: "subagents", data: { thread_id: 99, agents: [agent("a", "running"), agent("b", "running"), agent("c", "done")] } } as never);
+    const agent = (id: string, state: string, background = true) => ({ id, state, background });
+    handleStream({ type: "subagents", data: { thread_id: 99, agents: [agent("a", "running"), agent("b", "running"), agent("c", "done"), agent("d", "running", false)] } } as never);
     store.set({ workers: { 99: "warm" } } as never);
     expect(store.getState().topics[0].threads[0].bg).toBe(2);
     handleStream({ type: "worker", data: { thread_id: 99, state: "cold" } } as never);

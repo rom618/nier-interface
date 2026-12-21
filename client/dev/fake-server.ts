@@ -816,7 +816,7 @@ function bgAgents(thread: number): SubAgent[] {
 }
 
 function bgCount(thread: number): number {
-  return thread === WORKING_THREAD ? buildAgents().filter((a) => a.state === "running").length : (db.bg[thread] ?? 0);
+  return thread === WORKING_THREAD ? buildAgents().filter((a) => a.background && a.state === "running").length : (db.bg[thread] ?? 0);
 }
 
 function buildAgents(): SubAgent[] {

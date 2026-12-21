@@ -273,7 +273,7 @@ export function stopStream() {
 function setSubagents(thread: number, agents: SubAgent[]) {
   set((s) => ({
     subagents: { ...s.subagents, [thread]: agents },
-    bg: { ...s.bg, [thread]: agents.filter((a) => a.state === "running").length },
+    bg: { ...s.bg, [thread]: agents.filter((a) => a.background && a.state === "running").length },
   }));
 }
 
