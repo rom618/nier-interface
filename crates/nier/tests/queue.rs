@@ -1,5 +1,6 @@
 mod common;
-use nier::engine::EngineEventKind;
+use nier::engine::{EngineEventKind, InputBox};
+use nier::services::ports::WorkerControl;
 use nier::services::bugs::BugKind;
 use serde_json::json;
 
@@ -312,4 +313,38 @@ async fn a_message_to_a_done_thread_closes_no_form() {
     assert_eq!(s.as_u16(), 409);
     let (_, open) = env.call("GET", "/api/pending", None).await;
     assert_eq!(open[0]["id"], id);
+}
+
+#[tokio::test]
+async fn a_message_is_held_while_a_dialog_is_open_and_sent_when_it_is_answered() {
+    let env = holding_env().await;
+    let (thread, name) = busy_thread(&env).await;
+    end_turn(&env, &name);
+    env.idle(thread).await;
+    let pasted = env.engine.sent(&name).len();
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    let out = say(&env, thread, "after the dialog", None).await;
+    assert!(out["held_id"].as_i64().is_some(), "{out}");
+    assert_eq!(env.engine.sent(&name).len(), pasted);
+    env.engine.set_input_box(&name, InputBox::Text(String::new()));
+    env.engine.push(&name, EngineEventKind::ToolCall { id: "t2".into(), name: "Bash".into(), input: json!({"command": "true"}) });
+    env.engine.push(&name, EngineEventKind::ToolResult { tool_use_id: "t2".into(), content: "done".into(), is_error: false });
+    env.engine.push(&name, EngineEventKind::TurnEnd);
+    let sent = env.wait_sent(&name, pasted + 1).await;
+    assert_eq!(sent[pasted], "after the dialog");
+    common::wait_for("the held list to empty", async || held(&env, thread).await.is_empty()).await;
+}
+
+#[tokio::test]
+async fn a_message_is_never_marked_delivered_while_a_dialog_is_open() {
+    let env = holding_env().await;
+    let (thread, name) = busy_thread(&env).await;
+    end_turn(&env, &name);
+    env.idle(thread).await;
+    let pasted = env.engine.sent(&name).len();
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    let event = env.state.send_from_app(thread, "into the dialog").await.unwrap();
+    let e = env.wait_delivery(thread, event.id, "failed").await;
+    assert_eq!(e["body"]["error"], nier::services::conversation::WHY_DIALOG_OPEN);
+    assert_eq!(env.engine.sent(&name).len(), pasted);
 }

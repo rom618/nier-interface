@@ -143,6 +143,9 @@ pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: boo
     if overtaken.is_empty() && !now && !text.starts_with('!') && crate::services::held::should_hold(state, &thread).await? {
         return Ok(Posted::Held(crate::services::held::hold(state, thread_id, text).await?));
     }
+    if !now && super::control::dialog_shown(state, thread_id).await {
+        return Ok(Posted::Held(crate::services::held::hold(state, thread_id, text).await?));
+    }
     let ids = overtaken.iter().map(|o| o.pending_id).collect();
     let context = overtaken.iter().filter_map(|o| o.context.as_deref()).collect::<Vec<_>>().join("\n");
     let event = if context.is_empty() { send_message(state, thread_id, text).await? } else { send_with_context(state, thread_id, text, &context).await? };

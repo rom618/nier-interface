@@ -6,7 +6,7 @@ use crate::db::items::ItemRow;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugKind};
 use crate::services::conversation::{Append, EventView};
-pub use crate::services::conversation::{WHY_HELD_RESENT, WHY_INTERRUPTED_START, WHY_RESTARTED, confirm_restarted, publish};
+pub use crate::services::conversation::{WHY_DIALOG_OPEN, WHY_HELD_RESENT, WHY_INTERRUPTED_START, WHY_RESTARTED, confirm_restarted, publish};
 use crate::services::ports::WorkerControl;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -147,6 +147,7 @@ async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: 
             }
             return Outcome::Held;
         }
+        Ok(false) if state.dialog_shown(thread_id).await => Err(ServiceError::Conflict(WHY_DIALOG_OPEN.into())),
         Ok(false) => state.deliver_text(thread_id, text).await,
         Err(e) => Err(e),
     };
@@ -180,7 +181,7 @@ async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: 
 }
 
 pub async fn flush(state: &AppState, thread_id: i64) {
-    if state.turn_active(thread_id) {
+    if state.turn_active(thread_id) || state.dialog_shown(thread_id).await {
         return;
     }
     let rows = match crate::db::held::list(&state.pool, thread_id).await {

@@ -24,12 +24,9 @@ pub async fn refresh_cache_view(state: &AppState, running: &Running, guards: boo
 
 pub fn on_turn_end(state: &AppState, running: &Running) {
     let restart = running.apply(WorkerEvent::RestartTaken, crate::db::now_ms()).restart;
-    let holds = crate::services::held::engine_holds(state, &running.engine);
     if restart {
         crate::services::delivery::enqueue(state, running.thread_id, crate::services::delivery::Job::Restart);
     }
-    if holds {
-        crate::services::delivery::enqueue(state, running.thread_id, crate::services::delivery::Job::Flush);
-    }
+    crate::services::delivery::enqueue(state, running.thread_id, crate::services::delivery::Job::Flush);
     running.apply(WorkerEvent::TurnClosed, crate::db::now_ms());
 }
