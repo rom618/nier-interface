@@ -4,7 +4,7 @@ import type { ConversationEvent, SubAgent } from "../api/types";
 import { findThread } from "../logic/threads";
 import { type State, useStore } from "./store";
 import { expandForms } from "../logic/promptForm";
-import { type FormHeld, visibleForms } from "../logic/formHold";
+import { type FormHeld, visibleForms, withoutHeld } from "../logic/formHold";
 import { type Caps, NO_CAPS, capsOf, providerOf } from "../logic/engines";
 import { sideViewOf } from "../logic/sideView";
 
@@ -45,14 +45,30 @@ export interface FormHoldCtx {
   now: number;
 }
 
-export function blockerList(items: Item[], sending: Record<number, true>, topic: number | null, hold?: FormHoldCtx): Item[] {
-  const open = items.filter((t) => !t.closed && !sending[t.id] && t.blocking && !t.laposte && t.topic_id === topic).sort((a, b) => a.created - b.created);
+export function blockerList(items: Item[], sending: Record<number, true>, thread: number | null, hold?: FormHoldCtx): Item[] {
+  const open = items.filter((t) => !t.closed && !sending[t.id] && t.blocking && !t.laposte && t.thread_id === thread).sort((a, b) => a.created - b.created);
   return expandForms(hold ? visibleForms(open, hold.thread, hold.lastKeyAt, hold.held, hold.now) : open);
 }
 
 export const holdOf = (s: State): FormHoldCtx => ({ thread: s.current, lastKeyAt: s.current === null ? undefined : s.typedAt[s.current], held: s.formHold, now: Date.now() });
 
-export const blockersOf = (s: State, topic: number | null): Item[] => blockerList(s.items, s.sending, topic, holdOf(s));
+export const blockersOf = (s: State, thread: number | null): Item[] => blockerList(s.items, s.sending, thread, holdOf(s));
+
+/** Open forms of the current topic that wait in another thread, oldest first. */
+export function formsElsewhere(s: Pick<State, "items" | "sending" | "formHold" | "current" | "topics">): Item[] {
+  const topic = s.current === null ? null : (findThread(s.topics, s.current)?.topic.id ?? null);
+  const open = s.items.filter((i) => !i.closed && !s.sending[i.id] && i.blocking && !i.laposte && i.topic_id === topic && i.thread_id !== s.current);
+  return withoutHeld(open, s.formHold).sort((a, b) => a.created - b.created || a.id - b.id);
+}
+
+export function useFormsElsewhere(): Item[] {
+  const items = useStore((s) => s.items);
+  const sending = useStore((s) => s.sending);
+  const formHold = useStore((s) => s.formHold);
+  const current = useStore((s) => s.current);
+  const topics = useStore((s) => s.topics);
+  return useMemo(() => formsElsewhere({ items, sending, formHold, current, topics }), [items, sending, formHold, current, topics]);
+}
 
 export const NO_EVENTS: ConversationEvent[] = [];
 export const NO_AGENTS: SubAgent[] = [];

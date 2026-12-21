@@ -264,7 +264,7 @@ export async function openThread(id: number, jump: Jump | null = null) {
     modal: null,
     jump,
     lastThread: { ...s.lastThread, [f.topic.id]: id },
-    forms: { ...s.forms, [f.topic.id]: { ...(s.forms[f.topic.id] ?? initialForm()), idx: 0 } },
+    forms: { ...s.forms, [id]: { ...(s.forms[id] ?? initialForm()), idx: 0 } },
   }));
   saveLastThreads();
   await loadThread(id);
@@ -297,9 +297,9 @@ export async function openWait(t: WaitTarget) {
   rt.waitLast = t.key;
   const opened = openThread(t.thread);
   if (t.item !== null) {
-    const list = blockersOf(getState(), t.topic);
+    const list = blockersOf(getState(), t.thread);
     const i = list.findIndex((x) => x.id === t.item || x.form?.parent === t.item);
-    if (i >= 0) setForm(t.topic, goTo(formOf(t.topic), list.length, i));
+    if (i >= 0) setForm(t.thread, goTo(formOf(t.thread), list.length, i));
   }
   await opened;
   requestAnimationFrame(() => {
@@ -423,11 +423,11 @@ export function saveLastThreads() {
   saveLocal("nier-last-thread", JSON.stringify(last));
 }
 
-export function formOf(topic: number) {
-  return getState().forms[topic] ?? initialForm();
+export function formOf(thread: number) {
+  return getState().forms[thread] ?? initialForm();
 }
 
-export function setForm(topic: number, f: FormState, msg?: string) {
-  set((s) => ({ forms: { ...s.forms, [topic]: { ...f, msg } } }));
+export function setForm(thread: number, f: FormState, msg?: string) {
+  set((s) => ({ forms: { ...s.forms, [thread]: { ...f, msg } } }));
 }
 

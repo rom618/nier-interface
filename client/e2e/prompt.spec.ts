@@ -398,6 +398,36 @@ test.describe("ask forms", () => {
     await expect(page.locator(".cmeta")).toBeHidden();
     await expect(page.locator("#prompt")).toBeFocused();
     await expect(page.locator("#msgbox")).toHaveValue("half a prompt");
+    await expect(page.locator("#formElsewhere")).toHaveCount(0);
+  });
+
+  async function pickThread6(page: Page) {
+    await openTopic(page, "nier");
+    await page.locator("#crumb .tpick").click();
+    await page.locator('[data-thread="6"]').click();
+    await expect(page.locator("#crumb .tpick")).toContainText("stage 0 engine spike");
+  }
+
+  test("UC-takeover-7: a form of another thread shows a mark, and the mark opens it", async ({ page }) => {
+    await start(page);
+    await pickThread6(page);
+    await post(page, "/dev/item", { topic_id: 5, item: { ...FORM, thread_id: 7 } });
+    await expect(page.locator("#formElsewhere")).toHaveText("Question waiting in permission hook waits for an answer");
+    await expect(page.locator("#prompt")).toHaveCount(0);
+    await expect(page.locator("#msgbox")).toBeVisible();
+    await page.locator("#formElsewhere button").click();
+    await expect(page.locator("#crumb")).toContainText("permission hook waits for an answer");
+    await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
+    await expect(page.locator("#formElsewhere")).toHaveCount(0);
+  });
+
+  test("UC-takeover-8: the mark stays above the card when this thread has a form too", async ({ page }) => {
+    await start(page);
+    await pickThread6(page);
+    await post(page, "/dev/item", { topic_id: 5, item: { ...FORM, thread_id: 7 } });
+    await post(page, "/dev/item", { topic_id: 5, item: { ...FORM, thread_id: 6 } });
+    await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();
+    await expect(page.locator("#formElsewhere")).toBeVisible();
   });
 
   async function typeThenForm(page: Page) {

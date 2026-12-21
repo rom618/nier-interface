@@ -36,7 +36,7 @@ import {
   triSend,
   triSkip,
 } from "./store/actions";
-import { blockersOf, currentThread, currentTopicId } from "./store/selectors";
+import { blockersOf, currentThread } from "./store/selectors";
 
 let lastEsc = 0;
 let altTimer: ReturnType<typeof setTimeout> | undefined;
@@ -66,10 +66,10 @@ function jumpMessage(dir: -1 | 1) {
 
 export function promptKey(e: KeyboardEvent): boolean {
   const s = getState();
-  const topic = currentTopicId(s);
-  const list = blockersOf(s, topic);
+  const thread = s.current;
+  const list = blockersOf(s, thread);
   const n = list.length;
-  const form = (topic !== null && s.forms[topic]) || initialForm();
+  const form = (thread !== null && s.forms[thread]) || initialForm();
   const k = e.key;
   const target = e.target as HTMLElement | null;
   const field = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
@@ -202,7 +202,7 @@ function onKeyDown(e: KeyboardEvent) {
   const s = getState();
   const target = e.target as HTMLElement | null;
   const modalOpen = s.modal !== null;
-  const hasPrompt = blockersOf(s, currentTopicId(s)).length > 0;
+  const hasPrompt = blockersOf(s, s.current).length > 0;
   const inComposer = target?.id === "msgbox";
 
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && hasPrompt && !modalOpen && !inComposer) {
