@@ -5,6 +5,7 @@ use crate::db::pending as q;
 use crate::error::ServiceResult;
 use crate::services::conversation::{self, Append};
 use crate::services::pending::{self, Decision, PendingView, OVERTAKEN_LINE};
+use crate::services::ports::WorkerControl;
 use crate::services::stream::StreamMsg;
 use serde_json::{Value, json};
 
@@ -37,12 +38,21 @@ pub async fn overtake_thread(state: &AppState, thread_id: i64) -> ServiceResult<
             continue;
         }
         let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or(Value::Null);
-        let told = match state.pending_waiters.take(row.id) {
+        let waiter = state.pending_waiters.take(row.id);
+        let kept = waiter.is_none() && row.hook_lost;
+        let told = match waiter {
             Some(tx) => tx.send(takeover_decision()).is_ok(),
             None => false,
         };
+        if kept && let Err(e) = state.dismiss_dialog(thread_id).await {
+            tracing::warn!(error = %e, pending_id = row.id, "the question dialog was not closed before the message was sent");
+        }
         let is_hook_form = pending::held_by_hook(&row);
-        let context = (row.kind == "question" && !is_hook_form).then(|| pending::question_context(row.id, &payload));
+        let context = if kept {
+            Some(pending::form_context(row.id, &payload))
+        } else {
+            (row.kind == "question" && !is_hook_form).then(|| pending::question_context(row.id, &payload))
+        };
         state.bus.send(StreamMsg::Pending { pending_id: row.id, thread_id, kind: row.kind.clone(), open: false });
         pending::close_for_pending(state, row.id, OVERTAKEN_LINE, By::Person).await?;
         let summary = PendingView::from(row.clone()).summary;

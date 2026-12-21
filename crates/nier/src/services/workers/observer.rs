@@ -36,6 +36,13 @@ async fn stored_by_agent(state: &AppState, running: &Running, view: &conversatio
     if matches!(view.kind.as_str(), "assistant_text" | "tool_call") {
         conversation::mark_reacted(state, running.thread_id, view.ts).await;
     }
+    if view.kind == "tool_result"
+        && let Some(id) = view.body["tool_use_id"].as_str()
+        && running.read(|s| s.turn.tools.iter().any(|t| t.id == id && t.name == crate::services::pending::ASK_TOOL))
+        && let Err(e) = crate::services::pending::close_kept(state, running.thread_id).await
+    {
+        tracing::warn!(error = %e, thread_id = running.thread_id, "a kept question answered in the terminal was not closed");
+    }
 }
 
 pub(super) async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
