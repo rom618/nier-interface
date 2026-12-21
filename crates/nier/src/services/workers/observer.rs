@@ -38,8 +38,7 @@ async fn stored_by_agent(state: &AppState, running: &Running, view: &conversatio
     }
     if view.kind == "tool_result"
         && let Some(id) = view.body["tool_use_id"].as_str()
-        && running.read(|s| s.turn.tools.iter().any(|t| t.id == id && t.name == crate::services::pending::ASK_TOOL))
-        && let Err(e) = crate::services::pending::close_kept(state, running.thread_id).await
+        && let Err(e) = crate::services::pending_kept::close_answered(state, running.thread_id, id).await
     {
         tracing::warn!(error = %e, thread_id = running.thread_id, "a kept question answered in the terminal was not closed");
     }

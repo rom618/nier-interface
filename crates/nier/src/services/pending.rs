@@ -196,44 +196,6 @@ pub async fn expire_unheld(state: &AppState) -> ServiceResult<usize> {
     Ok(n)
 }
 
-pub async fn close_kept(state: &AppState, thread_id: i64) -> ServiceResult<()> {
-    for row in q::list_open_for_thread(&state.pool, thread_id).await?.into_iter().filter(|r| r.hook_lost && r.kind == "question") {
-        expire(state, row, WHY_ANSWERED_IN_TERMINAL).await?;
-    }
-    Ok(())
-}
-
-pub async fn adopt_open_dialogs(state: &AppState) -> ServiceResult<usize> {
-    let mut adopted = 0;
-    for running in state.workers.all() {
-        let thread_id = running.thread_id;
-        if !state.dialog_shown(thread_id).await || q::count_open_for_thread(&state.pool, thread_id).await? > 0 {
-            continue;
-        }
-        let Some(call) = crate::db::events::open_ask_call(&state.pool, thread_id).await? else { continue };
-        let Some(form) = ask_form(&json!({"tool_name": ASK_TOOL, "tool_input": call["input"], "session_id": running.read(|s| s.session_id.clone())})) else { continue };
-        let id = q::insert(&state.pool, thread_id, Some(running.worker_id), "question", &form.to_string(), now_ms()).await?;
-        q::set_hook_lost(&state.pool, id, true).await?;
-        state.bus.send(StreamMsg::Pending { pending_id: id, thread_id, kind: "question".into(), open: true });
-        tracing::info!(target: "applog", component = "pending", thread = thread_id, worker = running.worker_id, pending = id, "form adopted: dialog shown with no form");
-        mirror_pending(state, thread_id, id, "question", &form).await?;
-        adopted += 1;
-    }
-    Ok(adopted)
-}
-
-pub fn spawn_restart_expiry(state: AppState) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        tokio::time::sleep(HOOK_RECONNECT).await;
-        if let Err(e) = expire_unheld(&state).await {
-            tracing::warn!(error = %e, "pending prompts no hook came back for were not expired");
-        }
-        if let Err(e) = adopt_open_dialogs(&state).await {
-            tracing::warn!(error = %e, "question dialogs open with no form were not adopted");
-        }
-    })
-}
-
 impl Drop for HoldGuard {
     fn drop(&mut self) {
         if !self.armed {

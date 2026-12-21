@@ -29,6 +29,7 @@ pub struct FakeEngine {
     boxes: Arc<Mutex<HashMap<String, InputBox>>>,
     activity: Mutex<HashSet<String>>,
     clear_ignored: std::sync::atomic::AtomicBool,
+    escape_ignored: std::sync::atomic::AtomicBool,
     clear_delay_ms: AtomicU64,
 }
 
@@ -39,6 +40,10 @@ impl FakeEngine {
 
     pub fn set_input_box(&self, name: &str, text: InputBox) {
         self.boxes.lock().unwrap().insert(name.to_string(), text);
+    }
+
+    pub fn set_escape_ignored(&self, ignored: bool) {
+        self.escape_ignored.store(ignored, Ordering::SeqCst);
     }
 
     pub fn set_clear_ignored(&self, ignored: bool) {
@@ -228,7 +233,7 @@ impl Engine for FakeEngine {
         let w = workers.get_mut(&handle.name).ok_or_else(|| EngineError::NoWorker(handle.name.clone()))?;
         w.pressed.push(key);
         drop(workers);
-        if key == Key::Escape && self.boxes.lock().unwrap().get(&handle.name) == Some(&InputBox::Dialog) {
+        if key == Key::Escape && !self.escape_ignored.load(Ordering::SeqCst) && self.boxes.lock().unwrap().get(&handle.name) == Some(&InputBox::Dialog) {
             self.set_input_box(&handle.name, InputBox::Text(String::new()));
         }
         if matches!(key, Key::ClearInput(_)) && !self.clear_ignored.load(Ordering::SeqCst) {

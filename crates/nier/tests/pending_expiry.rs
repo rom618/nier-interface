@@ -238,9 +238,9 @@ async fn a_dialog_with_no_form_is_adopted_once_as_a_kept_form() {
     let name = env.engine.names()[0].clone();
     env.engine.push(&name, EngineEventKind::ToolCall { id: "toolu_q".into(), name: "AskUserQuestion".into(), input: form_input() });
     common::wait_for("the call to be stored", async || nier::db::events::open_ask_call(&env.state.pool, thread).await.unwrap().is_some()).await;
-    assert_eq!(pending::adopt_open_dialogs(&env.state).await.unwrap(), 0);
+    assert_eq!(nier::services::pending_kept::adopt_open_dialogs(&env.state).await.unwrap(), 0);
     env.engine.set_input_box(&name, InputBox::Dialog);
-    assert_eq!(pending::adopt_open_dialogs(&env.state).await.unwrap(), 1);
+    assert_eq!(nier::services::pending_kept::adopt_open_dialogs(&env.state).await.unwrap(), 1);
     let open = pq::list_open_for_thread(&env.state.pool, thread).await.unwrap();
     assert_eq!(open.len(), 1);
     let (row, payload) = (&open[0], serde_json::from_str::<Value>(&open[0].payload_json).unwrap());
@@ -248,5 +248,54 @@ async fn a_dialog_with_no_form_is_adopted_once_as_a_kept_form() {
     assert_eq!(payload["questions"], form_input()["questions"]);
     let item = item_of(&env, row.id).await;
     assert_eq!(item.state, "open");
-    assert_eq!(pending::adopt_open_dialogs(&env.state).await.unwrap(), 0);
+    assert_eq!(nier::services::pending_kept::adopt_open_dialogs(&env.state).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn an_adopted_form_answered_in_the_terminal_closes_after_a_restart_and_only_its_own_form() {
+    let env = common::env().await;
+    let (thread, worker, _) = warm(&env, "job").await;
+    let name = format!("nier-{worker}");
+    env.engine.push(&name, EngineEventKind::ToolCall { id: "toolu_q".into(), name: "AskUserQuestion".into(), input: form_input() });
+    common::wait_for("the call to be stored", async || nier::db::events::open_ask_call(&env.state.pool, thread).await.unwrap().is_some()).await;
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    assert_eq!(nier::services::pending_kept::adopt_open_dialogs(&env.state).await.unwrap(), 1);
+    let other = json!({"verb": "question", "text": "Other?", "questions": [{"question": "Other?", "header": "O", "options": [{"label": "x"}]}], "blocking": true, "choices": [], "allow_other": true});
+    let newer = left_open(&env, thread, worker, "question", &other).await;
+    pq::set_hook_lost(&env.state.pool, newer, true).await.unwrap();
+    env.state.workers.get(thread).unwrap().status_for_tests().turn.tools.clear();
+    env.engine.push(&name, EngineEventKind::ToolResult { tool_use_id: "toolu_q".into(), content: "answered".into(), is_error: false });
+    common::wait_for("the adopted form to close", async || pq::list_open_for_thread(&env.state.pool, thread).await.unwrap().len() == 1).await;
+    assert_eq!(pq::list_open_for_thread(&env.state.pool, thread).await.unwrap()[0].id, newer);
+}
+
+#[tokio::test]
+async fn a_message_held_behind_a_dialog_with_no_form_makes_the_form_appear() {
+    let env = common::env().await;
+    let (thread, worker, _) = warm(&env, "job").await;
+    let name = format!("nier-{worker}");
+    env.engine.push(&name, EngineEventKind::ToolCall { id: "toolu_q".into(), name: "AskUserQuestion".into(), input: form_input() });
+    common::wait_for("the call to be stored", async || nier::db::events::open_ask_call(&env.state.pool, thread).await.unwrap().is_some()).await;
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    let (s, out) = env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hello"}))).await;
+    assert_eq!(s, 200);
+    assert!(out["held_id"].as_i64().is_some(), "{out}");
+    let open = pq::list_open_for_thread(&env.state.pool, thread).await.unwrap();
+    assert_eq!((open.len(), open[0].hook_lost), (1, true));
+}
+
+#[tokio::test]
+async fn a_dialog_that_will_not_close_keeps_its_form_and_holds_the_message_with_the_form_note() {
+    let env = common::env().await;
+    let (thread, _, name, id) = kept_form(&env, "job").await;
+    env.engine.set_escape_ignored(true);
+    let (s, out) = env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "actually red"}))).await;
+    assert_eq!(s, 200);
+    assert!(out["held_id"].as_i64().is_some(), "{out}");
+    assert_eq!(pq::get(&env.state.pool, id).await.unwrap().unwrap().answered, None);
+    assert_eq!(item_of(&env, id).await.state, "open");
+    let (_, held) = env.call("GET", &format!("/api/threads/{thread}/held"), None).await;
+    let text = held[0]["text"].as_str().unwrap();
+    assert!(text.contains(&format!("Question #{id} was a form:")) && text.ends_with("actually red"), "{text}");
+    assert_eq!(env.engine.sent(&name).len(), 2);
 }

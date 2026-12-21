@@ -162,7 +162,7 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
     nier::services::workers::rebuild(&state).await?;
     let st = state.clone();
     tokio::spawn(async move { nier::services::migrate::trust::at_start(&st, &nier::services::migrate::preflight::ProcFs, std::time::Duration::from_secs(5)).await });
-    nier::services::pending::spawn_restart_expiry(state.clone());
+    nier::services::pending_kept::spawn_restart_expiry(state.clone());
     nier::services::topics::ensure_chat(&state).await?;
     nier::services::workers::spawn_sweeper(state.clone());
     nier::services::disk::spawn_disk_watch(state.clone());
