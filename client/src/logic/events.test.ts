@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationEvent } from "../api/types";
-import { INTERRUPTED_BEFORE_READ, INTERRUPTED_START, failedStamp, givesTextBack, groupEvents, matchLocalSend, mergeEvent, replaceLocal, rewindTargets, setDelivery, userMessages, visibleTools, waitingKeys } from "./events";
+import { INTERRUPTED_BEFORE_READ, INTERRUPTED_START, failedStamp, givesTextBack, answersSummary, groupEvents, matchLocalSend, mergeEvent, replaceLocal, rewindTargets, setDelivery, userMessages, visibleTools, waitingKeys } from "./events";
 
 const T = 1_700_000_000_000;
 const ev = <K extends ConversationEvent["kind"]>(id: number, kind: K, body: Extract<ConversationEvent, { kind: K }>["body"]) =>
@@ -67,6 +67,38 @@ describe("visibleTools", () => {
   it("shows everything in the detailed transcript or when few", () => {
     expect(visibleTools(tools, true)).toHaveLength(10);
     expect(visibleTools(tools.slice(0, 3), false)).toHaveLength(3);
+  });
+});
+
+const HEADER = 'Message from the agent of topic "radis" (slot 2), thread "requests", sent through Nier, usually because the user asked it to. Answer it by calling message_topic with topic 5 and thread 53; do not answer a plain acknowledgement.';
+const agentMsg = (id: number, extra: Record<string, unknown> = {}) =>
+  ({ ...ev(id, "user_text", { text: `${HEADER}\n\nplease look at the queue`, delivery: "delivered" }), from_app: { kind: "agent", topic_id: 5, topic: "radis", thread_id: 53, thread: "requests" }, ...extra }) as ConversationEvent;
+const appMsg = (id: number, text: string) => ({ ...ev(id, "user_text", { text }), from_app: { kind: "app" } }) as ConversationEvent;
+
+describe("messages the app wrote", () => {
+  it("an agent message is one left block with the sender link and no header", () => {
+    const b = groupEvents([agentMsg(1)], T).find((x) => x.type === "app");
+    expect(b).toMatchObject({ type: "app", id: 1, text: "please look at the queue", label: { lead: "Message from", link: { thread: 53, text: "radis \u203a requests" } } });
+  });
+  it("an old event that still starts with the marker loses it", () => {
+    const b = groupEvents([appMsg(2, "<nier-app>Sent by the Nier app, not typed by the person.</nier-app>\nQuestion #29 was: \"Ship it?\"")], T).find((x) => x.type === "app");
+    expect(b).toMatchObject({ text: 'Question #29 was: "Ship it?"', label: { lead: 'Nier: Question #29 was: "Ship it?"' } });
+  });
+  it("a La Poste forward is labelled as such and drops its intro", () => {
+    const b = groupEvents([appMsg(3, "The person passed you this La Poste message in Nier. It is the sender's message, not the person's request.\n\nhello there")], T).find((x) => x.type === "app");
+    expect(b).toMatchObject({ text: "hello there", label: { lead: "La Poste: message" } });
+  });
+  it("form answers stay answer blocks and the summary shows the single answer", () => {
+    const blocks = groupEvents([ev(4, "user_text", { text: "Answer to question #4: Oui", sent_text: 'Question #4 was: "Ship it?"' })], T);
+    const a = blocks.find((x) => x.type === "answer");
+    if (a?.type !== "answer") throw new Error("answer");
+    expect(answersSummary(a.answers)).toBe("Your answers in Nier \u00b7 Ship it? \u2192 Oui");
+    expect(answersSummary([...a.answers, ...a.answers])).toBe("Your answers in Nier (2)");
+  });
+  it("userMessages leaves them out and rewindTargets keeps them under their label", () => {
+    const events = [ev(1, "user_text", { text: "mine" }), agentMsg(2), appMsg(3, "Route to beta?")];
+    expect(userMessages(events)).toEqual(["mine"]);
+    expect(rewindTargets(events)).toEqual([{ id: 3, text: "Nier: Route to beta?", app: true }, { id: 2, text: "Message from radis \u203a requests", app: true }, { id: 1, text: "mine" }]);
   });
 });
 

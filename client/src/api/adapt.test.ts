@@ -29,6 +29,8 @@ describe("wire adapters", () => {
   it("reads a ! message as a shell command and keeps its output with the folder it ran in", () => {
     expect(adaptEvent(raw("user_text", { text: "!git status", delivery: "delivered" }))).toMatchObject({ kind: "user_text", body: { text: "git status", shell: true } });
     expect(adaptEvent(raw("user_text", { text: "why!" }))).toMatchObject({ body: { text: "why!", shell: false } });
+    expect(adaptEvent({ ...raw("user_text", { text: "hi" }), from_app: { kind: "app" } })).toMatchObject({ from_app: { kind: "app" } });
+    expect(adaptEvent(raw("user_text", { text: "hi" }))).not.toHaveProperty("from_app");
     expect(adaptEvent(raw("shell_output", { stdout: "", stderr: "fatal\n", cwd: "/t/75" }))).toMatchObject({ kind: "shell_output", body: { stdout: "", stderr: "fatal\n", cwd: "/t/75" } });
     expect(adaptEvent(raw("shell_output", { stdout: "a", stderr: "", cwd: null }))).toMatchObject({ body: { cwd: null } });
   });
