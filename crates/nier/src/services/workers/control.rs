@@ -66,7 +66,7 @@ pub async fn settle_interrupt(state: &AppState, thread_id: i64, worker_id: i64, 
             }
             returned = message.map(|(id, _)| id);
         }
-        InputBox::Hidden | InputBox::Unreadable | InputBox::Busy => return,
+        InputBox::Hidden | InputBox::Dialog | InputBox::Unreadable | InputBox::Busy => return,
     }
     if !running.read(|s| s.working && s.last_activity == seen) {
         return;
@@ -88,6 +88,33 @@ async fn box_empties(state: &AppState, running: &Running) -> bool {
         }
         if std::time::Instant::now() >= deadline {
             return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+pub async fn dialog_shown(state: &AppState, thread_id: i64) -> bool {
+    match state.workers.get(thread_id) {
+        Some(running) => state.engine.input_box(&running.handle).await == InputBox::Dialog,
+        None => false,
+    }
+}
+
+pub async fn dismiss_dialog(state: &AppState, thread_id: i64) -> ServiceResult<()> {
+    let Some(running) = state.workers.get(thread_id) else {
+        return Ok(());
+    };
+    if state.engine.input_box(&running.handle).await != InputBox::Dialog {
+        return Ok(());
+    }
+    state.engine.press(&running.handle, Key::Escape).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    loop {
+        if state.engine.input_box(&running.handle).await != InputBox::Dialog {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(ServiceError::Conflict("the question is still open in the agent's terminal".into()));
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }

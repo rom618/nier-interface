@@ -72,6 +72,8 @@ pub trait WorkerControl {
     async fn swap_engine(&self, thread_id: i64, engine: Option<&str>) -> Result<Option<Summary>, SwapError>;
     async fn busy(&self, thread_id: i64) -> bool;
     async fn has_open_tool_call(&self, thread_id: i64) -> bool;
+    async fn dialog_shown(&self, thread_id: i64) -> bool;
+    async fn dismiss_dialog(&self, thread_id: i64) -> ServiceResult<()>;
     async fn compact(&self, thread_id: i64, focus: Option<&str>) -> ServiceResult<()>;
     async fn clear_context(&self, thread_id: i64) -> ServiceResult<()>;
     async fn hold_after_interrupt(&self, thread_id: i64, event_id: i64) -> ServiceResult<bool>;

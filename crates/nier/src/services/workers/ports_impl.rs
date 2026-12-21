@@ -56,6 +56,14 @@ impl WorkerControl for AppState {
         registry::has_open_tool_call(self, thread_id).await
     }
 
+    async fn dialog_shown(&self, thread_id: i64) -> bool {
+        control::dialog_shown(self, thread_id).await
+    }
+
+    async fn dismiss_dialog(&self, thread_id: i64) -> ServiceResult<()> {
+        control::dismiss_dialog(self, thread_id).await
+    }
+
     async fn compact(&self, thread_id: i64, focus: Option<&str>) -> ServiceResult<()> {
         control::compact(self, thread_id, focus).await
     }

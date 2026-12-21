@@ -138,6 +138,8 @@ pub const HOOK_RECONNECT: std::time::Duration = std::time::Duration::from_secs(1
 pub const WHY_HOOK_GONE: &str = "the agent stopped waiting for it";
 pub const WHY_WORKER_DEAD: &str = "the agent's session ended";
 pub const WHY_NOT_ASKED_AGAIN: &str = "the agent did not ask again after Nier restarted";
+pub const WHY_ANSWERED_IN_TERMINAL: &str = "it was answered or closed in the agent's terminal";
+const DIALOG_AFTER_HOOK_MS: u64 = 3000;
 
 pub fn held_by_hook(row: &PendingRow) -> bool {
     row.kind == "permission" || serde_json::from_str::<Value>(&row.payload_json).is_ok_and(|p| p.get("questions").is_some())
@@ -183,21 +185,15 @@ pub async fn expire_for_worker(state: &AppState, worker_id: i64) -> ServiceResul
 }
 
 pub async fn expire_unheld(state: &AppState) -> ServiceResult<usize> {
-    let stale: Vec<PendingRow> = q::list_open(&state.pool).await?.into_iter().filter(|r| held_by_hook(r) && !state.pending_waiters.holds(r.id)).collect();
-    let n = stale.len();
-    for row in stale {
+    let mut n = 0;
+    for row in q::list_open(&state.pool).await? {
+        if !held_by_hook(&row) || state.pending_waiters.holds(row.id) || (row.hook_lost && state.dialog_shown(row.thread_id).await) {
+            continue;
+        }
         expire(state, row, WHY_NOT_ASKED_AGAIN).await?;
+        n += 1;
     }
     Ok(n)
-}
-
-pub fn spawn_restart_expiry(state: AppState) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        tokio::time::sleep(HOOK_RECONNECT).await;
-        if let Err(e) = expire_unheld(&state).await {
-            tracing::warn!(error = %e, "pending prompts no hook came back for were not expired");
-        }
-    })
 }
 
 impl Drop for HoldGuard {
@@ -210,10 +206,32 @@ impl Drop for HoldGuard {
             state.pending_waiters.take(id);
             tracing::warn!(target: "applog", component = "pending", pending = id, "permission hook lost");
             bugs::report(&state, BugKind::PermissionHookLost, None, &format!("permission hook of pending {id} ended without an answer")).await;
+            match keeps_form(&state, id).await {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(e) => tracing::warn!(error = %e, pending_id = id, "a pending whose hook ended was not checked for an open dialog"),
+            }
             if let Err(e) = expire_one(&state, id, WHY_HOOK_GONE).await {
                 tracing::warn!(error = %e, pending_id = id, "a pending whose hook ended was not expired");
             }
         });
+    }
+}
+
+async fn keeps_form(state: &AppState, id: i64) -> ServiceResult<bool> {
+    let Some(row) = q::get(&state.pool, id).await? else { return Ok(false) };
+    if row.answered.is_some() || row.kind != "question" || !held_by_hook(&row) { return Ok(false); }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(DIALOG_AFTER_HOOK_MS);
+    loop {
+        if state.dialog_shown(row.thread_id).await {
+            q::set_hook_lost(&state.pool, id, true).await?;
+            tracing::info!(target: "applog", component = "pending", pending = id, thread = row.thread_id, "form kept: hook ended, dialog still shown");
+            return Ok(true);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(false);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 }
 
@@ -241,7 +259,10 @@ pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i6
     let stored_json = stored.to_string();
     let again = q::list_open(&state.pool).await?.into_iter().find(|r| r.worker_id == Some(worker_id) && r.kind == kind && r.payload_json == stored_json && !state.pending_waiters.holds(r.id));
     let (id, fresh) = match again {
-        Some(row) => (row.id, false),
+        Some(row) => {
+            q::set_hook_lost(&state.pool, row.id, false).await?;
+            (row.id, false)
+        }
         None => (q::insert(&state.pool, worker_thread, Some(worker_id), kind, &stored_json, now_ms()).await?, true),
     };
     let rx = state.pending_waiters.add(id);
@@ -302,10 +323,14 @@ fn form_questions(payload: &Value) -> Vec<&str> {
     list.iter().map(|q| q.get("question").and_then(Value::as_str).unwrap_or("")).collect()
 }
 
+pub fn form_context(id: i64, payload: &Value) -> String {
+    let numbered: Vec<String> = form_questions(payload).iter().enumerate().map(|(i, q)| format!("{}. {q}", i + 1)).collect();
+    format!("Question #{id} was a form:\n{}", numbered.join("\n"))
+}
+
 pub fn form_answers_paste(id: i64, payload: &Value, a: &AnswerIn) -> (Option<String>, String) {
     let questions = form_questions(payload);
-    let numbered: Vec<String> = questions.iter().enumerate().map(|(i, q)| format!("{}. {q}", i + 1)).collect();
-    let context = format!("Question #{id} was a form:\n{}", numbered.join("\n"));
+    let context = form_context(id, payload);
     match &a.answers {
         Some(m) if !m.is_empty() => {
             let given: Vec<String> = questions.iter().enumerate().filter_map(|(i, q)| m.get(*q).map(|v| format!("{}: {v}", i + 1))).collect();
@@ -363,6 +388,9 @@ pub async fn answer(state: &AppState, id: i64, a: AnswerIn, session: &str) -> Se
         "question" if is_form => match state.pending_waiters.take(id) {
             Some(tx) => tx.send(form_decision(&payload, &a)).is_ok(),
             None => {
+                if row.hook_lost && let Err(e) = state.dismiss_dialog(row.thread_id).await {
+                    tracing::warn!(error = %e, pending_id = id, "the question dialog was not closed before the answers were sent");
+                }
                 let (paste, context) = form_answers_paste(id, &payload, &a);
                 match paste {
                     Some(text) => state.send_with_context(row.thread_id, &text, &context).await.is_ok(),
