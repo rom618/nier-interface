@@ -20,11 +20,11 @@ test.describe("La Poste", () => {
     await expect(card.locator(".lpatt")).toContainText("log.txt 2 KB");
     await expect(card.locator('[data-act="lp-send"]')).toHaveText("Send to camera");
     for (const act of ["lp-other", "lp-new", "lp-later", "lp-reply"]) await expect(card.locator(`[data-act="${act}"]`)).toBeVisible();
-    expect((await events(page, 9)).filter((e) => e.body.text === "the camera import fails")).toHaveLength(0);
+    expect((await events(page, 9)).filter((e) => e.body.text?.endsWith("the camera import fails"))).toHaveLength(0);
     await card.locator('[data-act="lp-send"]').click();
     await expect(page.locator("#toastT")).toHaveText("Sent to camera");
     await expect(page.locator("#lpcards")).toHaveCount(0);
-    const got = (await events(page, 9)).filter((e) => e.body.text === "the camera import fails");
+    const got = (await events(page, 9)).filter((e) => e.body.text?.endsWith("the camera import fails"));
     expect(got).toHaveLength(1);
     expect(got[0].body.sent_text).toMatch(/^<nier-app>/);
   });
@@ -120,8 +120,8 @@ test.describe("La Poste", () => {
     for (const act of ["lp-new", "lp-later", "lp-reply"]) await expect(card.locator(`[data-act="${act}"]`)).toBeVisible();
     await card.locator('[data-act="lp-there"]').click();
     await expect(page.locator("#toastT")).toHaveText("Sent to rabbit");
-    expect((await events(page, 2)).filter((e) => e.body.text === "deploy user lacks sudo")).toHaveLength(1);
-    expect((await events(page, 1)).filter((e) => e.body.text === "deploy user lacks sudo")).toHaveLength(0);
+    expect((await events(page, 2)).filter((e) => e.body.text?.endsWith("deploy user lacks sudo"))).toHaveLength(1);
+    expect((await events(page, 1)).filter((e) => e.body.text?.endsWith("deploy user lacks sudo"))).toHaveLength(0);
 
     await post(page, "/dev/laposte-card", { from: "Yohan", body: "printers on floor 2", advice: { new_topic: "printers", reason: "no topic is about printers" } });
     await expect(card.locator(".lpadvice")).toHaveText("Suggestion: new topic printers — no topic is about printers");
@@ -140,7 +140,8 @@ test.describe("La Poste", () => {
     await expect(card.locator('[data-act="lp-later"]')).toHaveCount(0);
     await card.locator('[data-act="lp-agent"]').click();
     await expect(page.locator("#lpcards")).toHaveCount(0);
-    await expect(page.locator(".msg.user").last()).toContainText("backup is fine");
+    await expect(page.locator(".msg.fromapp").last()).toContainText("backup is fine");
+    await expect(page.locator(".msg.fromapp").last().locator("summary")).toContainText("La Poste: message");
   });
 
   test("UC-laposte-4: Send La Poste message from a topic, and the Chat line when La Poste's popup sorts", async ({ page }) => {
