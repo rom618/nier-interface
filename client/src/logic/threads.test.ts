@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ConversationEvent, Item, Thread, Topic } from "../api/types";
-import { byActivity, byWaiting, defaultThread, deriveStates, flat, groupOf, markOf, nextWait, topicSubtitle, topicState, touchThread, turnThread, waitTargets, waitingSince, workerTurnUpdate } from "./threads";
+import type { ConversationEvent, Item, Thread, Topic, WorkerState } from "../api/types";
+import { byActivity, byWaiting, defaultThread, deriveStates, flat, groupOf, markLabel, markOf, nextWait, topicSubtitle, topicState, touchThread, turnThread, waitTargets, waitingSince, workerTurnUpdate } from "./threads";
 
 const th = (id: number, base: Thread["base"] = "active"): Thread => ({ id, topic_id: 1, parent_thread_id: null, title: "t", base, state: "idle", last_line: "", depth: 0, archived: false, last_activity: 0, engine: "claude-code" });
 const topic = (threads: Thread[], state: Topic["state"] = "active"): Topic => ({ id: 1, name: "a", kind: "area", state, folder: "", perm_mode: "auto", goal: "", doc_page: "", notes: "", open_items: 0, needs_you: false, started: true, default_engine: "claude-code", last_activity: 0, threads });
@@ -9,16 +9,16 @@ const blocking: Item = { id: 1, kind: "permission", text: "", short: "", topic_i
 describe("thread state derivation", () => {
   it("blocked beats working beats your turn", () => {
     const t = [topic([th(1), th(2), th(3), th(4)])];
-    const out = deriveStates(t, [blocking], { 1: "working", 2: "working" }, { 3: true });
+    const out = deriveStates(t, [blocking], { 1: "working", 2: "working" }, { 3: true }, {});
     expect(out[0].threads.map((x) => x.state)).toEqual(["needs-you", "working", "your-turn", "idle"]);
   });
   it("keeps paused and done", () => {
-    const out = deriveStates([topic([th(1, "paused"), th(2, "done")])], [blocking], {}, {});
+    const out = deriveStates([topic([th(1, "paused"), th(2, "done")])], [blocking], {}, {}, {});
     expect(out[0].threads.map((x) => x.state)).toEqual(["paused", "done"]);
   });
   it("returns the same objects when nothing changed", () => {
     const t = [topic([th(1)])];
-    expect(deriveStates(t, [], {}, {})).toBe(t);
+    expect(deriveStates(t, [], {}, {}, {})).toBe(t);
   });
   it("a worker leaving working does not guess the unread mark (the server knows the read position); a new turn clears it", () => {
     expect(workerTurnUpdate("working", "warm", {}, 7)[7]).toBeUndefined();
@@ -139,8 +139,44 @@ describe("a La Poste card waiting in a topic", () => {
   it("marks the topic and its thread as needing the person until the card closes", () => {
     const t = topic([th(1)]);
     expect(markOf(topicState(t, [card]))).toBe("needs");
-    expect(deriveStates([t], [card], {}, {})[0].threads[0].state).toBe("needs-you");
+    expect(deriveStates([t], [card], {}, {}, {})[0].threads[0].state).toBe("needs-you");
     const done = { ...card, closed: { line: "dismissed", fail: false, blocking: true, log: [] } } as Item;
     expect(markOf(topicState(t, [done]))).toBe("none");
+  });
+});
+
+describe("work running in the background", () => {
+  const state = (workers: Record<number, WorkerState>, turn: Record<number, boolean>, bg: Record<number, number>, items: Item[] = []) => {
+    const t = deriveStates([topic([th(1)])], items, workers, turn, bg)[0];
+    return { t, s: topicState(t, items) };
+  };
+  it("a warm worker with 2 agents running is in the background, not working", () => {
+    const { t, s } = state({ 1: "warm" }, {}, { 1: 2 });
+    expect(t.threads[0].bg).toBe(2);
+    expect(s.background).toBe(2);
+    expect(markOf(s)).toBe("none");
+    expect(markLabel(markOf(s), s.background)).toBe("in background");
+    expect(groupOf(t, [])).toBe("working");
+  });
+  it("your turn and background show together", () => {
+    const { t, s } = state({ 1: "warm" }, { 1: true }, { 1: 2 });
+    expect(markOf(s)).toBe("turn");
+    expect(markLabel(markOf(s), s.background)).toBe("your turn, 2 in background");
+    expect(groupOf(t, [])).toBe("turn");
+  });
+  it("a working thread does not count its agents as background", () => {
+    const { s } = state({ 1: "working" }, {}, { 1: 2 });
+    expect(s.background).toBe(0);
+    expect(markOf(s)).toBe("working");
+  });
+  it("needs you stays needs you", () => {
+    const { t, s } = state({ 1: "warm" }, {}, { 1: 2 }, [blocking]);
+    expect(markOf(s)).toBe("needs");
+    expect(groupOf(t, [blocking])).toBe("needs");
+  });
+  it("a thread changes when only its background count changes", () => {
+    const t = deriveStates([topic([th(1)])], [], {}, {}, { 1: 1 });
+    expect(deriveStates(t, [], {}, {}, { 1: 1 })).toBe(t);
+    expect(deriveStates(t, [], {}, {}, { 1: 0 })).not.toBe(t);
   });
 });

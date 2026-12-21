@@ -74,6 +74,7 @@ export interface StreamSlice {
   usage: UsageView;
   workers: Record<number, WorkerState>;
   turn: Record<number, boolean>;
+  bg: Record<number, number>;
   activity: Record<number, Activity | null>;
   subagents: Record<number, SubAgent[]>;
   tasks: Record<number, TaskLine[]>;
@@ -95,6 +96,7 @@ export function streamInitial(): StreamSlice {
     usage: { model: "none" },
     workers: {},
     turn: {},
+    bg: {},
     activity: {},
     subagents: {},
     tasks: {},
@@ -153,13 +155,15 @@ async function loadWorkers() {
     const turn: Record<number, boolean> = {};
     const meta: Record<number, WorkerMeta> = {};
     const hold: Record<number, boolean> = {};
+    const bg: Record<number, number> = {};
     for (const [id, w] of Object.entries(snap)) {
       workers[Number(id)] = w.state;
       turn[Number(id)] = w.turn && Number(id) !== getState().current;
       hold[Number(id)] = !!w.hold;
+      bg[Number(id)] = w.bg;
       if (w.meta) meta[Number(id)] = w.meta;
     }
-    set({ workers, turn, meta, hold });
+    set({ workers, turn, meta, hold, bg });
   } catch {
     return;
   }
@@ -266,6 +270,13 @@ export function stopStream() {
   rt.stream = null;
 }
 
+function setSubagents(thread: number, agents: SubAgent[]) {
+  set((s) => ({
+    subagents: { ...s.subagents, [thread]: agents },
+    bg: { ...s.bg, [thread]: agents.filter((a) => a.state === "running").length },
+  }));
+}
+
 export function handleStream(m: StreamMessage) {
   rt.refreshBuf?.push(m);
   switch (m.type) {
@@ -299,7 +310,7 @@ export function handleStream(m: StreamMessage) {
       break;
     case "subagents":
       markLive("subagents", m.data.thread_id);
-      set((s) => ({ subagents: { ...s.subagents, [m.data.thread_id]: m.data.agents } }));
+      setSubagents(m.data.thread_id, m.data.agents);
       break;
     case "worker_meta":
       set((s) => ({ meta: { ...s.meta, [m.data.thread_id]: m.data.meta } }));
@@ -332,6 +343,7 @@ export function handleStream(m: StreamMessage) {
       const ended = getState().workers[t] === "working" && m.data.state !== "working";
       set((s) => ({
         workers: { ...s.workers, [t]: m.data.state },
+        bg: m.data.state === "cold" || m.data.state === "dead" ? { ...s.bg, [t]: 0 } : s.bg,
         turn: workerTurnUpdate(s.workers[t], m.data.state, s.turn, t),
       }));
       if (ended) {

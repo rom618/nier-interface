@@ -36,6 +36,7 @@ export interface Thread {
   model_effective?: string | null;
   effort_effective?: string | null;
   pending?: boolean;
+  bg?: number;
 }
 
 export interface Topic {

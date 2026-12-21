@@ -29,6 +29,7 @@ const STATE_KEYS = [
   "alt",
   "asOf",
   "assignSlot",
+  "bg",
   "buttonNote",
   "closedFocus",
   "commands",

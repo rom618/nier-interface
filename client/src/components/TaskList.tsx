@@ -57,7 +57,7 @@ export function TaskSection({ thread, topic }: { thread: number; topic: number }
   const now = useNow(30000);
   const kept = agentTodos(items, topic);
   const [open, setOpen] = useState(() => loadLocal(OPEN_KEY) !== "0");
-  const active = useStore((s) => s.workers[thread] === "working" || (s.subagents[thread] ?? []).some((a) => a.state === "running"));
+  const active = useStore((s) => s.workers[thread] === "working" || (s.bg[thread] ?? 0) > 0);
   if (!lines.length && !kept.length) return null;
   const todo = openTasks(lines);
   const done = lines.filter((x) => x.state === "done");

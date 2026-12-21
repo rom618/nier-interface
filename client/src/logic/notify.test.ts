@@ -38,6 +38,10 @@ describe("desktop notifications", () => {
     expect(dueNotes(topics, [block(5, 1)], {}, 20 * MIN, 10, 1, memo).map((n) => n.topic)).toEqual([2]);
     expect(dueNotes(topics, [block(5, 1)], {}, 20 * MIN, 10, null, memo)).toEqual([]);
   });
+  it("a reply unread still notifies while sub-agents run in the background", () => {
+    const bgTurn = topic(2, [{ ...th(2, "your-turn"), bg: 2 }], 1);
+    expect(dueNotes([bgTurn], [], {}, 60 * MIN, 10, null, emptyMemo())).toHaveLength(1);
+  });
   it("skips working and paused topics", () => {
     const memo = emptyMemo();
     const working = topic(3, [th(3, "your-turn"), { ...th(4), state: "working" }]);

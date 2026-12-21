@@ -61,8 +61,8 @@ export function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
   const p = typeof patch === "function" ? patch(next) : patch;
   next = { ...next, ...p };
   if ("items" in p) next = { ...next, picks: syncPicks(next.items, next.picks) };
-  if ("topics" in p || "items" in p || "workers" in p || "turn" in p) {
-    const topics = deriveStates(next.topics, next.items, next.workers, next.turn);
+  if ("topics" in p || "items" in p || "workers" in p || "turn" in p || "bg" in p) {
+    const topics = deriveStates(next.topics, next.items, next.workers, next.turn, next.bg);
     if (topics !== next.topics) next = { ...next, topics };
   }
   state = next;

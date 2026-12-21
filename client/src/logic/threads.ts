@@ -37,6 +37,7 @@ export interface TopicState {
   needs: boolean;
   working: boolean;
   turn: boolean;
+  background: number;
 }
 
 export function topicState(topic: Topic, items: Item[]): TopicState {
@@ -47,6 +48,7 @@ export function topicState(topic: Topic, items: Item[]): TopicState {
     needs,
     working: topic.threads.some((t) => t.state === "working"),
     turn: turnThread(topic) !== null,
+    background: topic.threads.filter((t) => !t.archived && t.state !== "working").reduce((n, t) => n + (t.bg ?? 0), 0),
   };
 }
 
@@ -58,7 +60,7 @@ export function groupOf(topic: Topic, items: Item[]): Group {
   if (topic.state === "paused" || (topic.threads.length > 0 && topic.threads.every((t) => t.base === "paused"))) return "paused";
   if (topic.threads.length > 0 && topic.threads.every((t) => t.base === "done")) return "done";
   const s = topicState(topic, items);
-  return s.needs ? "needs" : s.working ? "working" : s.turn ? "turn" : "recent";
+  return s.needs ? "needs" : s.working || (!s.turn && s.background > 0) ? "working" : s.turn ? "turn" : "recent";
 }
 
 export type Mark = "needs" | "working" | "turn" | "none";
@@ -115,8 +117,11 @@ export function topicSubtitle(topic: Topic, last: number | undefined): string {
   return title && title !== topic.name ? title : topic.goal.trim();
 }
 
-export function markLabel(m: Mark): string {
-  return m === "needs" ? "blocked on you" : m === "working" ? "working" : m === "turn" ? "your turn" : "idle";
+export function markLabel(m: Mark, bg = 0): string {
+  if (m === "needs") return "blocked on you";
+  if (m === "working") return "working";
+  if (m === "turn") return bg > 0 ? `your turn, ${bg} in background` : "your turn";
+  return bg > 0 ? "in background" : "idle";
 }
 
 export function deriveThreadState(
@@ -136,6 +141,7 @@ export function deriveStates(
   items: Item[],
   workers: Record<number, WorkerState>,
   turn: Record<number, boolean>,
+  bg: Record<number, number>,
 ): Topic[] {
   let changed = false;
   const next = topics.map((topic) => {
@@ -143,9 +149,10 @@ export function deriveStates(
     let tChanged = false;
     const threads = topic.threads.map((th) => {
       const state = deriveThreadState(th, own, workers, turn);
-      if (state === th.state) return th;
+      const n = bg[th.id] ?? 0;
+      if (state === th.state && n === (th.bg ?? 0)) return th;
       tChanged = true;
-      return { ...th, state };
+      return { ...th, state, bg: n };
     });
     if (!tChanged) return topic;
     changed = true;
