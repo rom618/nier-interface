@@ -21,15 +21,15 @@ async fn tasks(env: &common::Env, t: i64) -> Vec<(String, String)> {
     v.as_array().unwrap().iter().map(|x| (x["text"].as_str().unwrap().to_string(), x["state"].as_str().unwrap().to_string())).collect()
 }
 
-async fn wait_tasks(env: &common::Env, t: i64, n: usize) -> Vec<(String, String)> {
+async fn wait_tasks(env: &common::Env, t: i64, states: &[&str]) -> Vec<(String, String)> {
     for _ in 0..200 {
         let list = tasks(env, t).await;
-        if list.len() >= n {
+        if list.iter().map(|(_, s)| s.as_str()).eq(states.iter().copied()) {
             return list;
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
-    panic!("never got {n} tasks");
+    panic!("never got tasks in states {states:?}: {:?}", tasks(env, t).await);
 }
 
 #[tokio::test]
@@ -43,8 +43,7 @@ async fn real_transcript_fixture_gives_the_checklist() {
     let calls = kinds.iter().filter(|k| matches!(k, EngineEventKind::ToolCall { .. } | EngineEventKind::ToolResult { .. })).count();
     feed(&env.engine, "nier-1", kinds);
     env.wait_events(t, before + calls).await;
-    let list = wait_tasks(&env, t, 3).await;
-    assert_eq!(list.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(), ["done", "todo", "todo"]);
+    let list = wait_tasks(&env, t, &["done", "todo", "todo"]).await;
     assert_eq!(list[0].0, "Step 1: Confirm task tools are loaded");
 }
 
@@ -193,7 +192,7 @@ async fn a_resumed_worker_keeps_the_tasks_of_its_session() {
     env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(t, 2).await;
     feed(&env.engine, "nier-1", fixture_kinds());
-    wait_tasks(&env, t, 3).await;
+    wait_tasks(&env, t, &["done", "todo", "todo"]).await;
     env.engine.push("nier-1", EngineEventKind::TurnEnd);
     env.settle(t).await;
     let mut answer = (axum::http::StatusCode::CONFLICT, json!(null));
@@ -253,6 +252,10 @@ async fn agy_steps_of_thread_99_give_six_tasks() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
     started(&env, t).await;
+    feed_agy_calls(&env, t).await;
+}
+
+async fn feed_agy_calls(env: &common::Env, t: i64) -> Vec<(String, String, String)> {
     let calls = agy_calls();
     let last = calls[3]["input"]["steps"].as_array().unwrap().clone();
     for c in &calls {
@@ -261,12 +264,13 @@ async fn agy_steps_of_thread_99_give_six_tasks() {
     let states = ["run", "run", "done", "run", "run", "run"];
     let want: Vec<(String, String, String)> = last.iter().zip(states).enumerate().map(|(i, (s, st))| ((i + 1).to_string(), s["title"].as_str().unwrap().to_string(), st.to_string())).collect();
     for _ in 0..200 {
-        if task_rows(&env, t).await == want {
-            return;
+        if task_rows(env, t).await == want {
+            return want;
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
-    assert_eq!(task_rows(&env, t).await, want);
+    assert_eq!(task_rows(env, t).await, want);
+    want
 }
 
 #[tokio::test]
@@ -300,12 +304,7 @@ async fn backfill_imports_agy_steps_once_even_after_an_old_marker() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
     started(&env, t).await;
-    let calls = agy_calls();
-    for c in &calls {
-        feed(&env.engine, "nier-1", tool_pair(c["id"].as_str().unwrap(), "update_steps", c["input"].clone(), ""));
-    }
-    wait_tasks(&env, t, 6).await;
-    let before = task_rows(&env, t).await;
+    let before = feed_agy_calls(&env, t).await;
     sqlx::query("DELETE FROM thread_tasks").execute(&env.state.pool).await.unwrap();
     sqlx::query("DELETE FROM thread_task_links").execute(&env.state.pool).await.unwrap();
     sqlx::query("DELETE FROM thread_task_steps").execute(&env.state.pool).await.unwrap();
