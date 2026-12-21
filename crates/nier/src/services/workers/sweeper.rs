@@ -67,9 +67,9 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             continue;
         }
         match swap(state, &running).await {
-            Ok(()) => {
+            Ok(summary) => {
                 report.swapped += 1;
-                mark_swap(state, &running).await;
+                mark_swap(state, &running, summary).await;
             }
             Err(SwapError::Failed(e)) => tracing::warn!(error = %e, thread_id = running.thread_id, "idle swap failed"),
             Err(_) => {}

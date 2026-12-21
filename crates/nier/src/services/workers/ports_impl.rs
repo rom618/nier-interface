@@ -38,10 +38,10 @@ impl WorkerControl for AppState {
         control::restart_resume(self, thread_id).await
     }
 
-    async fn swap_engine(&self, thread_id: i64, engine: Option<&str>) -> Result<(), SwapError> {
+    async fn swap_engine(&self, thread_id: i64, engine: Option<&str>) -> Result<Option<Summary>, SwapError> {
         match self.workers.get(thread_id) {
-            Some(running) => swap::swap_to(self, &running, engine).await,
-            None => Ok(()),
+            Some(running) => swap::swap_to(self, &running, engine).await.map(Some),
+            None => Ok(None),
         }
     }
 

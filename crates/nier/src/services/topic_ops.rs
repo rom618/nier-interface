@@ -5,7 +5,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::models;
 use std::path::Path;
 use crate::services::ports::WorkerControl;
-use crate::services::ports::{Restart, SwapError};
+use crate::services::ports::{Restart, SwapError, Summary};
 
 pub use crate::services::worker_spec::{AUTO_OFF_NOTICE, Notice, claude_mode, effective_effort, effective_model, engine_label, guarded_notice, unchecked_notice, unchecked_text, worker_mode};
 
@@ -142,25 +142,36 @@ pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> Servi
         return Ok(EngineOut { engine: engine.to_string(), applies: "next_start".into(), auto });
     }
     let mut session = None;
-    let applies = match state.workers.get(thread_id) {
+    let (applies, summary) = match state.workers.get(thread_id) {
         Some(running) => {
             let working = state.lanes.busy(thread_id) || state.busy(thread_id).await || crate::db::pending::count_open_for_thread(&state.pool, thread_id).await? > 0;
             if working {
                 return Err(ServiceError::Conflict("the agent is working; change the engine when it is idle".into()));
             }
             session = running.read(|s| s.session_id.clone());
-            state.swap_engine(thread_id, Some(engine)).await.map_err(|e| match e {
+            let summary = state.swap_engine(thread_id, Some(engine)).await.map_err(|e| match e {
                 SwapError::Failed(e) => e,
                 refused => ServiceError::Conflict(format!("{refused}; the engine is not changed")),
             })?;
-            "now"
+            match summary {
+                Some(_) => ("now", summary),
+                None => {
+                    q::set_thread_engine(&state.pool, thread_id, engine, now_ms()).await?;
+                    ("next_start", None)
+                }
+            }
         }
         None => {
             q::set_thread_engine(&state.pool, thread_id, engine, now_ms()).await?;
-            "next_start"
+            ("next_start", None)
         }
     };
-    let text = format!("Engine changed: {} \u{2192} {}, resumed from a summary", engine_label(&thread.engine), engine_label(engine));
+    let how = match summary {
+        Some(Summary::Written) => "resumed from a summary",
+        Some(Summary::Missing) => "resumed from the record (the previous agent wrote no summary)",
+        None => "resumes from the record at the next message",
+    };
+    let text = format!("Engine changed: {} \u{2192} {}, {how}", engine_label(&thread.engine), engine_label(engine));
     let body = serde_json::json!({"kind": "engine", "text": text, "from": thread.engine, "to": engine, "session_id": session});
     crate::services::conversation::append(state, crate::services::conversation::Append { thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await?;
     state.bus.send(crate::services::stream::StreamMsg::Topics);

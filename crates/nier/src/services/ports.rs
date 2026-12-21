@@ -2,10 +2,15 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::model::event::{Append, EventView, Origin};
 use crate::services::model::turn::TurnReply;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Summary {
+    Written,
+    Missing,
+}
+
 #[derive(Debug)]
 pub enum SwapError {
     Busy(&'static str),
-    NoSummary,
     Failed(ServiceError),
 }
 
@@ -13,7 +18,6 @@ impl std::fmt::Display for SwapError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SwapError::Busy(why) => f.write_str(why),
-            SwapError::NoSummary => f.write_str("the agent did not write its summary"),
             SwapError::Failed(e) => e.fmt(f),
         }
     }
@@ -65,7 +69,7 @@ pub trait WorkerControl {
     async fn stop_thread(&self, thread_id: i64) -> ServiceResult<()>;
     async fn restart_after_rewind(&self, thread_id: i64) -> ServiceResult<()>;
     async fn restart_resume(&self, thread_id: i64) -> ServiceResult<Restart>;
-    async fn swap_engine(&self, thread_id: i64, engine: Option<&str>) -> Result<(), SwapError>;
+    async fn swap_engine(&self, thread_id: i64, engine: Option<&str>) -> Result<Option<Summary>, SwapError>;
     async fn busy(&self, thread_id: i64) -> bool;
     async fn has_open_tool_call(&self, thread_id: i64) -> bool;
     async fn compact(&self, thread_id: i64, focus: Option<&str>) -> ServiceResult<()>;

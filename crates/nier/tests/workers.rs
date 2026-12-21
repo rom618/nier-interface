@@ -110,21 +110,22 @@ async fn swap_waits_for_open_tool_call_and_pending() {
 }
 
 #[tokio::test]
-async fn swap_without_handoff_reports_bug_and_keeps_the_worker() {
+async fn swap_without_handoff_reports_bug_and_restarts_from_the_record() {
     let env = common::env_with(|c| c.idle_swap_secs = 0).await;
     let t = env.new_thread("job").await;
     say(&env, t, "hi").await;
     env.wait_events(t, 2).await;
     env.engine.set_no_handoff(true);
-    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 0);
+    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
     assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 1);
-    let running = env.state.workers.get(t).expect("the worker is kept");
-    assert!(!running.status_for_tests().stopping);
-    assert!(env.engine.live_names().await.contains(&"nier-1".to_string()));
+    assert!(kinds(&env.events(t).await).contains(&"marker:Restarted from the record (the previous agent wrote no summary)".to_string()));
+    assert!(env.state.workers.get(t).is_none());
+    assert!(!env.engine.live_names().await.contains(&"nier-1".to_string()));
     say(&env, t, "next").await;
-    let events = env.wait_events(t, 4).await;
-    assert_eq!(kinds(&events)[3], "assistant_text:echo: next");
-    assert!(!env.engine.names().contains(&"nier-2".to_string()), "no cold restart without a handoff");
+    let events = env.wait_events(t, 5).await;
+    assert!(kinds(&events).contains(&"assistant_text:echo: next".to_string()), "{:?}", kinds(&events));
+    assert!(env.engine.spec("nier-2").unwrap().bootstrap.unwrap().contains("## Where the conversation stands\nnothing recorded"));
+    assert_eq!(env.engine.sent("nier-2").iter().filter(|m| !m.contains("[nier-internal]") && m.contains("next")).count(), 1);
 }
 
 #[tokio::test]
@@ -1568,19 +1569,6 @@ async fn a_swap_whose_stopping_write_fails_keeps_the_worker_and_reports_the_writ
     assert!(!running.read(|s| s.stopping));
     assert!(env.engine.live_names().await.contains(&"nier-1".to_string()));
     assert_eq!(nier::db::workers::live_for_thread(&env.state.pool, t).await.unwrap().unwrap().state, "warm");
-}
-
-#[tokio::test]
-async fn a_swap_aborted_for_a_missing_handoff_reports_a_failed_warm_write() {
-    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
-    let t = env.new_thread("job").await;
-    say(&env, t, "hi").await;
-    env.wait_events(t, 2).await;
-    env.engine.set_no_handoff(true);
-    sqlx::query("CREATE TRIGGER no_warm_back BEFORE UPDATE ON workers WHEN NEW.state = 'warm' BEGIN SELECT RAISE(ABORT, 'no room'); END").execute(&env.state.pool).await.unwrap();
-    assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 0);
-    assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 1);
-    assert_eq!(env.sink.count_of(BugKind::DbWriteFailed), 1);
 }
 
 fn worker_states(rx: &mut tokio::sync::broadcast::Receiver<nier::services::stream::StreamMsg>, thread: i64) -> Vec<String> {
