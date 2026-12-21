@@ -46,7 +46,7 @@ pub fn effective_model(state: &AppState, thread: &q::ThreadRow) -> Option<String
 }
 
 pub fn effective_effort(state: &AppState, thread: &q::ThreadRow) -> Option<String> {
-    thread.effort.clone().or_else(|| Some(state.config.default_effort.clone()).filter(|e| profile_of(&thread.engine).is_some_and(|p| p.config_effort) && !e.is_empty()))
+    thread.effort.clone().or_else(|| profile_of(&thread.engine).and_then(|p| (p.default_effort)(&state.config)))
 }
 
 pub fn engine_label(name: &str) -> &'static str {
