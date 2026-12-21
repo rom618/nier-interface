@@ -230,3 +230,23 @@ async fn a_kept_form_answered_in_the_terminal_is_closed() {
     common::wait_for("the expiry notice", async || notices(&env.events(thread).await).contains(&wanted)).await;
     assert_eq!(item_of(&env, id).await.state, "closed");
 }
+
+#[tokio::test]
+async fn a_dialog_with_no_form_is_adopted_once_as_a_kept_form() {
+    let env = common::env().await;
+    let (thread, _, _) = warm(&env, "job").await;
+    let name = env.engine.names()[0].clone();
+    env.engine.push(&name, EngineEventKind::ToolCall { id: "toolu_q".into(), name: "AskUserQuestion".into(), input: form_input() });
+    common::wait_for("the call to be stored", async || nier::db::events::open_ask_call(&env.state.pool, thread).await.unwrap().is_some()).await;
+    assert_eq!(pending::adopt_open_dialogs(&env.state).await.unwrap(), 0);
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    assert_eq!(pending::adopt_open_dialogs(&env.state).await.unwrap(), 1);
+    let open = pq::list_open_for_thread(&env.state.pool, thread).await.unwrap();
+    assert_eq!(open.len(), 1);
+    let (row, payload) = (&open[0], serde_json::from_str::<Value>(&open[0].payload_json).unwrap());
+    assert_eq!((row.kind.as_str(), row.hook_lost), ("question", true));
+    assert_eq!(payload["questions"], form_input()["questions"]);
+    let item = item_of(&env, row.id).await;
+    assert_eq!(item.state, "open");
+    assert_eq!(pending::adopt_open_dialogs(&env.state).await.unwrap(), 0);
+}
