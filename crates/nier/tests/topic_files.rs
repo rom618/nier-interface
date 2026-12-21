@@ -133,7 +133,7 @@ async fn uc_files_5_list_newest_first_and_raw_serves_bytes_with_type() {
 
     let r = raw_call(&env, "GET", &format!("/api/topics/{id}/folder/raw?path=out%2Fpage.html"), vec![]).await;
     assert_eq!((r.status, r.content_type.as_deref(), r.body.as_slice()), (200, Some("text/html; charset=utf-8"), b"<h1>hi</h1>".as_slice()));
-    assert_eq!(r.csp.as_deref(), Some("sandbox"));
+    assert_eq!(r.csp.as_deref(), Some("sandbox allow-scripts"));
     std::fs::write(folder.join("out/pic.png"), [137u8, 80, 78, 71]).unwrap();
     let r = raw_call(&env, "GET", &format!("/api/topics/{id}/folder/raw?path=out/pic.png"), vec![]).await;
     assert_eq!((r.status, r.content_type.as_deref(), r.body), (200, Some("image/png"), vec![137u8, 80, 78, 71]));

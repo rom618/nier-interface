@@ -45,7 +45,7 @@ pub async fn raw(State(state): State<AppState>, Path(id): Path<i64>, Query(q): Q
             (header::CONTENT_TYPE, file.content_type),
             (header::CONTENT_DISPOSITION, "inline"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::CONTENT_SECURITY_POLICY, "sandbox"),
+            (header::CONTENT_SECURITY_POLICY, "sandbox allow-scripts"),
         ],
         file.bytes,
     )

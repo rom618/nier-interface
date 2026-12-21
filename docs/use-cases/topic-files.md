@@ -59,7 +59,7 @@ Actor: rom through the client (person auth), unless noted.
   outputs` (`outputs` is `out` and `scratch-out` together). Result: files newest first (depth 3, at
   most 2000, hidden and symlinks skipped), each with `backed_up` (false for scratch); `raw` and
   `open` take the same rel paths and answer the bytes with the type from the extension, inline,
-  with `Content-Security-Policy: sandbox`; over `raw_max_bytes` 413; any other prefix 400.
+  with `Content-Security-Policy: sandbox allow-scripts` (scripts run in an opaque origin); over `raw_max_bytes` 413; any other prefix 400.
 - UC-files-6 open on the host. Trigger: `POST .../folder/open {path}`. Main: `xdg-open` runs.
   Alternative: no `WAYLAND_DISPLAY` or `DISPLAY` 409; missing file 404.
 - UC-files-7 retention. Trigger: the daily task or `POST /api/upkeep/retention {dry_run=true}`.
