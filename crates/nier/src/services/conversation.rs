@@ -173,6 +173,7 @@ pub async fn mark_reacted(state: &AppState, thread_id: i64, at: i64) {
 pub const WHY_NOT_DELIVERED: &str = "not delivered: the agent never read it";
 pub const WHY_INTERRUPTED_START: &str = "not sent: you interrupted while the agent was starting";
 pub const WHY_INTERRUPTED_BEFORE_READ: &str = "not sent: interrupted before the agent read it";
+pub const WHY_DIALOG_OPEN: &str = "a question is open in the agent's terminal; answer it first";
 pub const WHY_RESTARTED: &str = "Nier restarted before delivery";
 pub const WHY_HELD_RESENT: &str = "Nier restarted; the held messages will be sent again";
 

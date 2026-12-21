@@ -28,7 +28,7 @@ fn squash(text: &str) -> String {
 
 pub(super) fn plan_for(input: &InputBox, message: &str) -> Plan {
     match input {
-        InputBox::Hidden => Plan::Skip,
+        InputBox::Hidden | InputBox::Dialog => Plan::Skip,
         InputBox::Unreadable | InputBox::Busy => Plan::Resend,
         InputBox::Text(text) => {
             let (typed, wanted) = (squash(text), squash(message));
@@ -110,6 +110,7 @@ mod tests {
         assert_eq!(plan_for(&InputBox::Unreadable, msg), Plan::Resend);
         assert_eq!(plan_for(&InputBox::Busy, msg), Plan::Resend);
         assert_eq!(plan_for(&InputBox::Hidden, msg), Plan::Skip);
+        assert_eq!(plan_for(&InputBox::Dialog, msg), Plan::Skip);
         assert_eq!(plan_for(&InputBox::Text(msg.into()), msg), Plan::Enter);
         assert_eq!(plan_for(&InputBox::Text("please check the build output of the\nlast deploy and tell me what failed".into()), msg), Plan::Enter);
         assert_eq!(plan_for(&InputBox::Text("something else the person typed in the terminal".into()), msg), Plan::Foreign);

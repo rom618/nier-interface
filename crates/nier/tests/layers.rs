@@ -47,6 +47,7 @@ const RANKS: &[(&str, u8)] = &[
     ("mirror_watch", 7),
     ("models", 3),
     ("pending", 4),
+    ("pending_kept", 4),
     ("pending_overtake", 4),
     ("perm_rules", 4),
     ("plan_dialog", 4),

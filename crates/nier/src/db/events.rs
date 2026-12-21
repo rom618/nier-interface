@@ -198,6 +198,12 @@ pub async fn last_internal_text(pool: &Pool, thread_id: i64) -> Result<Option<St
     .await
 }
 
+pub async fn open_ask_call(pool: &Pool, thread_id: i64) -> Result<Option<serde_json::Value>, DbError> {
+    let sql = "SELECT body_json FROM events e WHERE e.thread_id = ? AND e.kind = 'tool_call' AND json_extract(e.body_json, '$.name') = 'AskUserQuestion' AND NOT EXISTS (SELECT 1 FROM events r WHERE r.thread_id = e.thread_id AND r.kind = 'tool_result' AND json_extract(r.body_json, '$.tool_use_id') = json_extract(e.body_json, '$.id')) ORDER BY e.id DESC LIMIT 1";
+    let body: Option<String> = sqlx::query_scalar(sql).bind(thread_id).fetch_optional(pool).await?;
+    body.map(|b| serde_json::from_str(&b).map_err(|e| sqlx::Error::Decode(Box::new(e)))).transpose()
+}
+
 pub async fn tool_pair(pool: &Pool, thread_id: i64, tool_use_id: &str) -> Result<(Option<EventRow>, Option<EventRow>), DbError> {
     let call = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'tool_call' AND json_extract(body_json, '$.id') = ? ORDER BY seq LIMIT 1")).bind(thread_id).bind(tool_use_id).fetch_optional(pool).await?;
     let result = sqlx::query_as(event_select!("WHERE thread_id = ? AND transcript_id IS NULL AND kind = 'tool_result' AND json_extract(body_json, '$.tool_use_id') = ? ORDER BY seq LIMIT 1")).bind(thread_id).bind(tool_use_id).fetch_optional(pool).await?;

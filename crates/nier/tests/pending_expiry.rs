@@ -1,11 +1,14 @@
 mod common;
 use nier::cli::hook;
 use nier::cli::uclient::SocketCaller;
+use nier::engine::{EngineEventKind, InputBox, Key};
+use nier::services::bugs::BugKind;
 use nier::db::{now_ms, pending as pq};
 use nier::services::pending::{self, AnswerIn};
 use nier::services::{live, workers};
 use serde_json::{Value, json};
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 
 async fn warm(env: &common::Env, name: &str) -> (i64, i64, String) {
     let thread = env.new_thread(name).await;
@@ -124,4 +127,175 @@ async fn a_restart_whose_hook_never_comes_back_expires_the_permission_and_unbloc
     assert_ne!(live::thread_live(&fresh, &thread_row).await.unwrap(), "blocked_on_you");
     let shown = notices(&env.events(thread).await);
     assert!(shown.contains(&pending::expired_notice("Run Bash: make deploy", pending::WHY_NOT_ASKED_AGAIN)), "{shown:?}");
+}
+
+fn form_input() -> Value {
+    json!({"questions": [{"question": "Pick a color?", "header": "Color", "options": [{"label": "Red"}, {"label": "Blue"}], "multiSelect": false}]})
+}
+
+async fn serve(env: &common::Env) -> std::path::PathBuf {
+    let socket = env.state.config.socket_path.clone();
+    let (state, path) = (env.state.clone(), socket.clone());
+    tokio::spawn(async move { nier::internal::serve_at(state, &path).await.unwrap() });
+    common::wait_for("the socket", async || socket.exists()).await;
+    socket
+}
+
+async fn ask_through_hook(env: &common::Env, socket: &std::path::Path, token: &str) -> (tokio::net::UnixStream, i64) {
+    let mut stream = tokio::net::UnixStream::connect(socket).await.unwrap();
+    let body = json!({"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": form_input(), "session_id": "s"}).to_string();
+    let req = format!("POST /internal/permission HTTP/1.1\r\nHost: nier\r\nX-Nier-Worker: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let mut id = 0;
+    common::wait_for("the form to open", async || {
+        let open = pq::list_open(&env.state.pool).await.unwrap();
+        id = open.first().map(|r| r.id).unwrap_or(0);
+        id != 0
+    })
+    .await;
+    common::wait_for("its item", async || nier::db::items::by_pending(&env.state.pool, id).await.unwrap().is_some()).await;
+    (stream, id)
+}
+
+async fn kept_form(env: &common::Env, name: &str) -> (i64, i64, String, i64) {
+    let (thread, worker, token) = warm(env, name).await;
+    let socket = serve(env).await;
+    let (stream, id) = ask_through_hook(env, &socket, &token).await;
+    let engine_name = format!("nier-{worker}");
+    env.engine.set_input_box(&engine_name, InputBox::Dialog);
+    drop(stream);
+    common::wait_for("the hook loss", async || env.sink.count_of(BugKind::PermissionHookLost) == 1).await;
+    common::wait_for("the form to be flagged as kept", async || pq::get(&env.state.pool, id).await.unwrap().unwrap().hook_lost).await;
+    (thread, worker, engine_name, id)
+}
+
+#[tokio::test]
+async fn a_form_whose_hook_ended_with_its_dialog_on_screen_stays_open() {
+    let env = common::env().await;
+    let (thread, _, _, id) = kept_form(&env, "job").await;
+    assert!(pq::get(&env.state.pool, id).await.unwrap().unwrap().answered.is_none());
+    assert_eq!(item_of(&env, id).await.state, "open");
+    let shown = notices(&env.events(thread).await);
+    assert!(!shown.iter().any(|n| n.contains("expired")), "{shown:?}");
+}
+
+#[tokio::test]
+async fn a_kept_form_is_answered_by_closing_its_dialog_and_sending_the_answers() {
+    let env = common::env().await;
+    let (thread, _, name, id) = kept_form(&env, "job").await;
+    let item = item_of(&env, id).await;
+    let (s, _) = env.call("POST", &format!("/api/items/{}/answer", item.id), Some(json!({"answers": {"Pick a color?": "Blue"}}))).await;
+    assert_eq!(s, 200);
+    assert!(env.engine.pressed(&name).contains(&Key::Escape));
+    let sent = env.wait_sent(&name, 3).await;
+    assert!(sent.last().unwrap().contains(&format!("Answers to question #{id}: 1: Blue")), "{sent:?}");
+    common::wait_for("the answers to be delivered", async || env.events(thread).await.iter().any(|e| e["body"]["text"].as_str().is_some_and(|t| t.contains("Answers to question")) && e["body"]["delivery"] == "delivered")).await;
+}
+
+#[tokio::test]
+async fn typing_over_a_kept_form_closes_its_dialog_and_tells_the_agent_which_form() {
+    let env = common::env().await;
+    let (thread, _, name, id) = kept_form(&env, "job").await;
+    let (s, _) = env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "actually red"}))).await;
+    assert_eq!(s, 200);
+    assert!(env.engine.pressed(&name).contains(&Key::Escape));
+    let sent = env.wait_sent(&name, 3).await;
+    assert!(sent.iter().any(|t| t.contains(&format!("Question #{id} was a form:"))), "{sent:?}");
+    let item = item_of(&env, id).await;
+    assert_eq!((item.state.as_str(), item.closed_line.as_deref()), ("closed", Some(pending::OVERTAKEN_LINE)));
+}
+
+#[tokio::test]
+async fn a_restart_keeps_a_kept_form_only_while_its_dialog_is_on_screen() {
+    let env = common::env().await;
+    let (_, _, name, id) = kept_form(&env, "job").await;
+    let fresh = restarted(&env);
+    workers::rebuild(&fresh).await.unwrap();
+    assert_eq!(pending::expire_unheld(&fresh).await.unwrap(), 0);
+    assert_eq!(item_of(&env, id).await.state, "open");
+    env.engine.set_input_box(&name, InputBox::Text(String::new()));
+    assert_eq!(pending::expire_unheld(&fresh).await.unwrap(), 1);
+    let shown = notices(&env.events(pq::get(&env.state.pool, id).await.unwrap().unwrap().thread_id).await);
+    assert!(shown.contains(&pending::expired_notice("Pick a color?", pending::WHY_NOT_ASKED_AGAIN)), "{shown:?}");
+}
+
+#[tokio::test]
+async fn a_kept_form_answered_in_the_terminal_is_closed() {
+    let env = common::env().await;
+    let (thread, _, name, id) = kept_form(&env, "job").await;
+    env.engine.push(&name, EngineEventKind::ToolCall { id: "toolu_q".into(), name: "AskUserQuestion".into(), input: form_input() });
+    env.engine.push(&name, EngineEventKind::ToolResult { tool_use_id: "toolu_q".into(), content: "answered".into(), is_error: false });
+    common::wait_for("the kept form to close", async || pq::get(&env.state.pool, id).await.unwrap().unwrap().answered.is_some()).await;
+    let wanted = pending::expired_notice("Pick a color?", pending::WHY_ANSWERED_IN_TERMINAL);
+    common::wait_for("the expiry notice", async || notices(&env.events(thread).await).contains(&wanted)).await;
+    assert_eq!(item_of(&env, id).await.state, "closed");
+}
+
+#[tokio::test]
+async fn a_dialog_with_no_form_is_adopted_once_as_a_kept_form() {
+    let env = common::env().await;
+    let (thread, _, _) = warm(&env, "job").await;
+    let name = env.engine.names()[0].clone();
+    env.engine.push(&name, EngineEventKind::ToolCall { id: "toolu_q".into(), name: "AskUserQuestion".into(), input: form_input() });
+    common::wait_for("the call to be stored", async || nier::db::events::open_ask_call(&env.state.pool, thread).await.unwrap().is_some()).await;
+    assert_eq!(nier::services::pending_kept::adopt_open_dialogs(&env.state).await.unwrap(), 0);
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    assert_eq!(nier::services::pending_kept::adopt_open_dialogs(&env.state).await.unwrap(), 1);
+    let open = pq::list_open_for_thread(&env.state.pool, thread).await.unwrap();
+    assert_eq!(open.len(), 1);
+    let (row, payload) = (&open[0], serde_json::from_str::<Value>(&open[0].payload_json).unwrap());
+    assert_eq!((row.kind.as_str(), row.hook_lost), ("question", true));
+    assert_eq!(payload["questions"], form_input()["questions"]);
+    let item = item_of(&env, row.id).await;
+    assert_eq!(item.state, "open");
+    assert_eq!(nier::services::pending_kept::adopt_open_dialogs(&env.state).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn an_adopted_form_answered_in_the_terminal_closes_after_a_restart_and_only_its_own_form() {
+    let env = common::env().await;
+    let (thread, worker, _) = warm(&env, "job").await;
+    let name = format!("nier-{worker}");
+    env.engine.push(&name, EngineEventKind::ToolCall { id: "toolu_q".into(), name: "AskUserQuestion".into(), input: form_input() });
+    common::wait_for("the call to be stored", async || nier::db::events::open_ask_call(&env.state.pool, thread).await.unwrap().is_some()).await;
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    assert_eq!(nier::services::pending_kept::adopt_open_dialogs(&env.state).await.unwrap(), 1);
+    let other = json!({"verb": "question", "text": "Other?", "questions": [{"question": "Other?", "header": "O", "options": [{"label": "x"}]}], "blocking": true, "choices": [], "allow_other": true});
+    let newer = left_open(&env, thread, worker, "question", &other).await;
+    pq::set_hook_lost(&env.state.pool, newer, true).await.unwrap();
+    env.state.workers.get(thread).unwrap().status_for_tests().turn.tools.clear();
+    env.engine.push(&name, EngineEventKind::ToolResult { tool_use_id: "toolu_q".into(), content: "answered".into(), is_error: false });
+    common::wait_for("the adopted form to close", async || pq::list_open_for_thread(&env.state.pool, thread).await.unwrap().len() == 1).await;
+    assert_eq!(pq::list_open_for_thread(&env.state.pool, thread).await.unwrap()[0].id, newer);
+}
+
+#[tokio::test]
+async fn a_message_held_behind_a_dialog_with_no_form_makes_the_form_appear() {
+    let env = common::env().await;
+    let (thread, worker, _) = warm(&env, "job").await;
+    let name = format!("nier-{worker}");
+    env.engine.push(&name, EngineEventKind::ToolCall { id: "toolu_q".into(), name: "AskUserQuestion".into(), input: form_input() });
+    common::wait_for("the call to be stored", async || nier::db::events::open_ask_call(&env.state.pool, thread).await.unwrap().is_some()).await;
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    let (s, out) = env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hello"}))).await;
+    assert_eq!(s, 200);
+    assert!(out["held_id"].as_i64().is_some(), "{out}");
+    let open = pq::list_open_for_thread(&env.state.pool, thread).await.unwrap();
+    assert_eq!((open.len(), open[0].hook_lost), (1, true));
+}
+
+#[tokio::test]
+async fn a_dialog_that_will_not_close_keeps_its_form_and_holds_the_message_with_the_form_note() {
+    let env = common::env().await;
+    let (thread, _, name, id) = kept_form(&env, "job").await;
+    env.engine.set_escape_ignored(true);
+    let (s, out) = env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "actually red"}))).await;
+    assert_eq!(s, 200);
+    assert!(out["held_id"].as_i64().is_some(), "{out}");
+    assert_eq!(pq::get(&env.state.pool, id).await.unwrap().unwrap().answered, None);
+    assert_eq!(item_of(&env, id).await.state, "open");
+    let (_, held) = env.call("GET", &format!("/api/threads/{thread}/held"), None).await;
+    let text = held[0]["text"].as_str().unwrap();
+    assert!(text.contains(&format!("Question #{id} was a form:")) && text.ends_with("actually red"), "{text}");
+    assert_eq!(env.engine.sent(&name).len(), 2);
 }

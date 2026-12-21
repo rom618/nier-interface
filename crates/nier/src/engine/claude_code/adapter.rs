@@ -516,6 +516,7 @@ impl Engine for ClaudeCodeEngine {
             return InputBox::Hidden;
         }
         match self.tmux(tmux::capture(&handle.name), None).await {
+            Ok(out) if out.success && super::ask::dialog_shown(&out.stdout) => InputBox::Dialog,
             Ok(out) if out.success => match input_box_text(&out.stdout) {
                 Some(text) if text.is_empty() && activity_above_box(&out.stdout) => InputBox::Busy,
                 Some(text) => InputBox::Text(text),
