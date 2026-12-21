@@ -49,7 +49,7 @@ The look follows mockup a8 (kept outside this repo): tokens in
 - File links (`logic/markdown.ts` `topicPath`): a path in a reply becomes a link to the Files tab when it is relative (`in/ out/ pending/ work/ tmp/ scratch-out/`), absolute under the topic folder or its scratch, or `~/` form of either (scratch `out/` maps to `scratch-out/`); the topic view carries `folder`, `scratch` and `home` for this. Other topics' paths, `..` and anything else stay plain text.
 - Files tab (side column next to Agents, opened by the "files" chip): Outputs (`dir=outputs`: `out/` and `scratch-out/` merged, newest first; entries not backed up carry a grey "not backed up" mark), `in/`
   with a drop zone and file picker (a name that exists asks before replacing), `work/` (scratch, not backed up) folded.
-  html previews in a sandboxed iframe without scripts, markdown and images in a viewer, all
+  html previews in a sandboxed iframe that runs their scripts in an opaque origin (no access to Nier, its cookies or its API), markdown and images in a viewer, all
   fetched through the same transport as the API (the iframe cannot send the client header).
   "Open on desktop" calls the folder open route and says when the Nier machine has no display.
 - Notifications (desktop app): `store/notify.ts` (installed by `App`) checks every 5 s with `logic/notify.ts` `dueNotes` (unit tested) and sends through `@tauri-apps/plugin-notification`; prefs `notify` (default on) and `notifyAfter` (5, 10 or 30 minutes, default 10) in Settings, Notifications (hidden on the web and read-only builds). The first check after load only records what is already waiting.

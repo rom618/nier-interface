@@ -49,7 +49,7 @@ function PreviewModal({ topic, preview, onClose }: { topic: number; preview: Pre
         </div>
         <div className="fpb" id="filePreview">
           {preview.error && <p className="note">{preview.error}</p>}
-          {preview.html !== undefined && <iframe title={entry.path} sandbox="" srcDoc={preview.html} />}
+          {preview.html !== undefined && <iframe title={entry.path} sandbox="allow-scripts" srcDoc={preview.html} />}
           {preview.md !== undefined && <Md source={preview.md} />}
           {preview.text !== undefined && <pre className="fpt">{preview.text}</pre>}
           {preview.url && <img src={preview.url} alt={baseName(entry.path)} />}

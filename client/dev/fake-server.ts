@@ -408,7 +408,7 @@ function seed(): Db {
   const file = (dir: string, name: string, ageMin: number, data: Buffer | string): FFile => ({ dir, name, mtime: now - ageMin * 60000, data: Buffer.from(data) });
   const files: Record<number, FFile[]> = {
     1: [
-      file("out", "report.html", 90, "<h1>Backup report</h1><p>Last night's run succeeded.</p><script>document.title='x'</script>"),
+      file("out", "report.html", 90, "<h1>Backup report</h1><p>Last night's run succeeded.</p><script>document.body.insertAdjacentHTML('beforeend','<p id=drawn>Drawn by its script</p>')</script>"),
       file("out", "notes.md", 30, "# Findings\n\n- timer fires at 02:00\n- lock held by `apt`"),
       file("out", "chart.png", 400, png),
       file("out", "data.bin", 2000, "\u0000\u0001"),
