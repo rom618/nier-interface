@@ -9,7 +9,7 @@ use serde_json::json;
 use std::sync::Arc;
 use super::*;
 
-pub async fn swap(state: &AppState, running: &Arc<Running>) -> Result<(), SwapError> {
+pub async fn swap(state: &AppState, running: &Arc<Running>) -> Result<Summary, SwapError> {
     swap_to(state, running, None).await
 }
 
@@ -21,7 +21,7 @@ pub(super) async fn swap_folder(state: &AppState, running: &Running) -> Result<O
     Ok(topics_q::get_topic(&state.pool, thread.topic_id).await?.map(|t| std::path::PathBuf::from(t.folder)))
 }
 
-pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&str>) -> Result<(), SwapError> {
+pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&str>) -> Result<Summary, SwapError> {
     if background_agents_run(state, running).await {
         return Err(SwapError::Busy("background agents are still running; try again when they finish"));
     }
@@ -48,13 +48,13 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
         }
         None => Err("its topic folder was not found".to_string()),
     };
-    if let Err(why) = written {
-        bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} kept its worker: no handoff file ({why})", running.thread_id)).await;
-        abort_swap(state, running);
-        restore_warm(state, running).await;
-        broadcast_state(state, running.thread_id, "warm");
-        return Err(SwapError::NoSummary);
-    }
+    let summary = match written {
+        Ok(()) => Summary::Written,
+        Err(why) => {
+            bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} went on without a handoff file ({why})", running.thread_id)).await;
+            Summary::Missing
+        }
+    };
     if let Some(engine) = engine
         && let Err(e) = topics_q::set_thread_engine(&state.pool, running.thread_id, engine, now_ms()).await
     {
@@ -67,7 +67,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     let _ = state.engine.stop(&running.handle).await;
     mark_dead(state, running, "cold").await;
     tracing::info!(target: "applog", component = "workers", thread = running.thread_id, worker = running.worker_id, reason = if engine.is_some() { "engine_change" } else { "swap" }, "worker stop");
-    Ok(())
+    Ok(summary)
 }
 
 fn abort_swap(state: &AppState, running: &Running) {
@@ -102,7 +102,7 @@ pub async fn retire_thread(state: &AppState, thread_id: i64) {
 
 pub async fn stop_thread(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     match state.workers.get(thread_id) {
-        Some(running) => Ok(swap(state, &running).await?),
+        Some(running) => swap(state, &running).await.map(drop).map_err(Into::into),
         None => Ok(()),
     }
 }

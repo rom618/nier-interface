@@ -19,6 +19,7 @@ pub struct FakeEngine {
     silent: std::sync::atomic::AtomicBool,
     no_echo: std::sync::atomic::AtomicBool,
     no_handoff: std::sync::atomic::AtomicBool,
+    handoff_delay_ms: AtomicU64,
     block_start: std::sync::atomic::AtomicBool,
     start_delay_ms: AtomicU64,
     hold_start: std::sync::atomic::AtomicBool,
@@ -80,6 +81,10 @@ impl FakeEngine {
 
     pub fn set_no_handoff(&self, v: bool) {
         self.no_handoff.store(v, Ordering::SeqCst);
+    }
+
+    pub fn set_handoff_delay_ms(&self, ms: u64) {
+        self.handoff_delay_ms.store(ms, Ordering::SeqCst);
     }
 
     pub fn set_block_start(&self, v: bool) {
@@ -214,6 +219,10 @@ impl Engine for FakeEngine {
     async fn request_handoff(&self, handle: &WorkerHandle, path: &Path) -> EngineResult<()> {
         let prompt = handoff_prompt(path);
         self.send(handle, &prompt).await?;
+        let delay = self.handoff_delay_ms.load(Ordering::SeqCst);
+        if delay > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        }
         if self.no_handoff.load(Ordering::SeqCst) {
             return Err(EngineError::HandoffMissing);
         }

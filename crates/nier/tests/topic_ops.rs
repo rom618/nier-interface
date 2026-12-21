@@ -780,6 +780,57 @@ async fn switching_engine_with_a_live_idle_worker_swaps_now() {
 }
 
 #[tokio::test]
+async fn a_message_sent_during_an_engine_swap_goes_to_the_new_engine_once() {
+    let env = common::env().await;
+    let (_, thread) = warm_topic(&env).await;
+    env.idle(thread).await;
+    env.engine.set_handoff_delay_ms(300);
+    let swap_path = format!("/api/threads/{thread}/engine");
+    let swap = env.call("POST", &swap_path, Some(json!({"engine": "pi"})));
+    let message = async {
+        common::wait_for("the worker is stopping", async || env.state.workers.get(thread).is_some_and(|r| r.status_for_tests().stopping)).await;
+        env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "second"}))).await;
+    };
+    let ((s, v), ()) = tokio::join!(swap, message);
+    assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("now")), "{v}");
+    wait_worker(&env, "nier-pi-2").await;
+    let sent = env.wait_sent("nier-pi-2", 2).await;
+    assert_eq!(sent.iter().filter(|t| !t.contains("[nier-internal]") && t.contains("second")).count(), 1);
+    assert!(!env.engine.sent("nier-1").iter().any(|t| t.contains("second")));
+    assert!(!env.engine.spec("nier-pi-2").unwrap().bootstrap.unwrap().contains("[user] second"));
+    assert!(!env.engine.names().iter().any(|n| n == "nier-2"));
+}
+
+#[tokio::test]
+async fn an_engine_switch_whose_agent_writes_no_summary_still_switches() {
+    let env = common::env().await;
+    let (_, thread) = warm_topic(&env).await;
+    env.idle(thread).await;
+    env.engine.set_no_handoff(true);
+    env.engine.set_handoff_delay_ms(300);
+    let swap_path = format!("/api/threads/{thread}/engine");
+    let swap = env.call("POST", &swap_path, Some(json!({"engine": "pi"})));
+    let message = async {
+        common::wait_for("the worker is stopping", async || env.state.workers.get(thread).is_some_and(|r| r.status_for_tests().stopping)).await;
+        env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "second"}))).await;
+    };
+    let ((s, v), ()) = tokio::join!(swap, message);
+    assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("now")), "{v}");
+    let row = nier::db::topics::get_thread(&env.state.pool, thread).await.unwrap().unwrap();
+    assert_eq!(row.engine, "pi");
+    wait_worker(&env, "nier-pi-2").await;
+    let sent = env.wait_sent("nier-pi-2", 2).await;
+    assert_eq!(sent.iter().filter(|t| !t.contains("[nier-internal]") && t.contains("second")).count(), 1);
+    assert!(!env.engine.sent("nier-1").iter().any(|t| t.contains("second")));
+    let bootstrap = env.engine.spec("nier-pi-2").unwrap().bootstrap.unwrap();
+    assert!(bootstrap.contains("## Where the conversation stands\nnothing recorded"), "{bootstrap}");
+    assert!(bootstrap.contains("[user] hi"), "{bootstrap}");
+    assert!(!bootstrap.contains("[user] second"), "{bootstrap}");
+    let markers = engine_markers(&env.events(thread).await);
+    assert_eq!(markers[0]["text"], "Engine changed: Claude Code \u{2192} pi, resumed from the record (the previous agent wrote no summary)");
+}
+
+#[tokio::test]
 async fn switching_while_the_agent_works_is_409() {
     let env = common::env().await;
     let (_, thread) = warm_topic(&env).await;
@@ -790,20 +841,6 @@ async fn switching_while_the_agent_works_is_409() {
     assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("the agent is working; change the engine when it is idle")), "{v}");
     let row = nier::db::topics::get_thread(&env.state.pool, thread).await.unwrap().unwrap();
     assert_eq!(row.engine, "claude-code");
-    assert!(engine_markers(&env.events(thread).await).is_empty());
-}
-
-#[tokio::test]
-async fn a_failed_summary_keeps_the_engine() {
-    let env = common::env().await;
-    let (_, thread) = warm_topic(&env).await;
-    env.idle(thread).await;
-    env.engine.set_no_handoff(true);
-    let (s, v) = env.call("POST", &format!("/api/threads/{thread}/engine"), Some(json!({"engine": "pi"}))).await;
-    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("the agent did not write its summary; the engine is not changed")), "{v}");
-    let row = nier::db::topics::get_thread(&env.state.pool, thread).await.unwrap().unwrap();
-    assert_eq!(row.engine, "claude-code");
-    assert!(env.engine.live_names().await.contains(&"nier-1".to_string()));
     assert!(engine_markers(&env.events(thread).await).is_empty());
 }
 
@@ -834,7 +871,7 @@ async fn a_database_error_during_a_swap_is_an_error_not_a_question() {
 }
 
 #[tokio::test]
-async fn a_move_whose_worker_keeps_running_gives_the_reason() {
+async fn a_move_whose_agent_writes_no_summary_still_stops_its_worker() {
     let env = common::env().await;
     let (topic, thread) = warm_topic(&env).await;
     env.idle(thread).await;
@@ -842,11 +879,12 @@ async fn a_move_whose_worker_keeps_running_gives_the_reason() {
     let (_, b) = env.call("POST", "/api/topics", Some(json!({"name": "b", "kind": "task"}))).await;
     env.engine.set_no_handoff(true);
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/move"), Some(json!({"topic_id": b["id"], "dry_run": false}))).await;
-    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("the worker of that thread could not be stopped: the agent did not write its summary")), "{v}");
+    assert_eq!(s.as_u16(), 200, "{v}");
+    assert!(env.state.workers.get(thread).is_none());
 }
 
 #[tokio::test]
-async fn a_restart_whose_summary_fails_applies_at_the_next_start() {
+async fn a_restart_whose_agent_writes_no_summary_still_applies_now() {
     let dir = tempfile::tempdir().unwrap();
     let command = fake_models(dir.path(), PI_LIST);
     let env = common::env_with(|c| c.models_command = command).await;
@@ -858,12 +896,11 @@ async fn a_restart_whose_summary_fails_applies_at_the_next_start() {
     env.idle(thread).await;
     env.engine.set_no_handoff(true);
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "ccflare-codex/astra", "effort": "low"}))).await;
-    assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("next_start")), "{v}");
-    assert!(!env.state.workers.get(thread).unwrap().status_for_tests().restart_pending);
-    env.engine.set_no_handoff(false);
+    assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("now")), "{v}");
+    assert!(env.state.workers.get(thread).is_none());
     env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "again"}))).await;
-    env.idle(thread).await;
-    assert_eq!(env.engine.live_names().await, vec!["nier-pi-1".to_string()], "no restart is retried after a failed summary");
+    wait_worker(&env, "nier-pi-2").await;
+    assert_eq!(env.engine.spec("nier-pi-2").unwrap().model, "ccflare-codex/astra");
 }
 
 #[tokio::test]

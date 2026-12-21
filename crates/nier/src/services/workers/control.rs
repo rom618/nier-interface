@@ -298,12 +298,11 @@ pub async fn restart_resume(state: &AppState, thread_id: i64) -> ServiceResult<R
             }
         }
         _ => match swap(state, &running).await {
-            Ok(()) => {}
+            Ok(_) => {}
             Err(SwapError::Busy(_)) => {
                 running.apply(WorkerEvent::RestartWanted(true), now_ms());
                 return Ok(Restart::AfterTurn);
             }
-            Err(SwapError::NoSummary) => return Ok(Restart::NextStart),
             Err(SwapError::Failed(e)) => return Err(e),
         },
     }

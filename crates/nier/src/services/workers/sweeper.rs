@@ -67,7 +67,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             continue;
         }
         match swap(state, &running).await {
-            Ok(()) => {
+            Ok(_) => {
                 report.swapped += 1;
                 mark_swap(state, &running).await;
             }
