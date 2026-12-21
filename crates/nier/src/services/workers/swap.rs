@@ -82,13 +82,14 @@ async fn restore_warm(state: &AppState, running: &Running) {
 }
 
 pub const SWAP_TEXT: &str = "Restarted from a summary";
+pub const SWAP_NO_SUMMARY_TEXT: &str = "Restarted from the record (the previous agent wrote no summary)";
 
-pub(super) async fn mark_swap(state: &AppState, running: &Running) {
+pub(super) async fn mark_swap(state: &AppState, running: &Running, summary: Summary) {
     let context = crate::services::live::context_tokens(state, running).await;
     let session = running.read(|s| s.session_id.clone());
     let tokens = (context > 0).then_some(context);
     tracing::info!(target: "applog", component = "workers", thread = running.thread_id, worker = running.worker_id, context_tokens = context, "worker swap");
-    let body = json!({"kind": "swap", "text": SWAP_TEXT, "session_id": session, "context_tokens": tokens, "engine": running.engine});
+    let body = json!({"kind": "swap", "text": if summary == Summary::Written { SWAP_TEXT } else { SWAP_NO_SUMMARY_TEXT }, "session_id": session, "context_tokens": tokens, "engine": running.engine});
     if let Err(e) = conversation::append(state, Append { thread_id: running.thread_id, kind: "marker", role: "system", body, internal: false, source_uuid: None, ts: None }).await {
         bugs::report(state, BugKind::DbWriteFailed, None, &format!("swap marker write failed: {e}")).await;
     }

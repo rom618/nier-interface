@@ -118,6 +118,7 @@ async fn swap_without_handoff_reports_bug_and_restarts_from_the_record() {
     env.engine.set_no_handoff(true);
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
     assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 1);
+    assert!(kinds(&env.events(t).await).contains(&"marker:Restarted from the record (the previous agent wrote no summary)".to_string()));
     assert!(env.state.workers.get(t).is_none());
     assert!(!env.engine.live_names().await.contains(&"nier-1".to_string()));
     say(&env, t, "next").await;

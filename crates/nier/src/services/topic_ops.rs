@@ -153,7 +153,13 @@ pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> Servi
                 SwapError::Failed(e) => e,
                 refused => ServiceError::Conflict(format!("{refused}; the engine is not changed")),
             })?;
-            ("now", summary)
+            match summary {
+                Some(_) => ("now", summary),
+                None => {
+                    q::set_thread_engine(&state.pool, thread_id, engine, now_ms()).await?;
+                    ("next_start", None)
+                }
+            }
         }
         None => {
             q::set_thread_engine(&state.pool, thread_id, engine, now_ms()).await?;

@@ -831,6 +831,24 @@ async fn an_engine_switch_whose_agent_writes_no_summary_still_switches() {
 }
 
 #[tokio::test]
+async fn a_message_waiting_on_the_start_lock_starts_the_engine_set_meanwhile() {
+    let env = common::env().await;
+    let (_, a) = warm_topic(&env).await;
+    env.idle(a).await;
+    let b = env.new_thread("other").await;
+    env.engine.set_start_delay(std::time::Duration::from_millis(800));
+    env.call("POST", &format!("/api/threads/{b}/messages"), Some(json!({"text": "slow start"}))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    env.call("POST", &format!("/api/threads/{a}/messages"), Some(json!({"text": "second"}))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    let running = env.state.workers.get(a).unwrap();
+    nier::services::workers::swap_to(&env.state, &running, Some("pi")).await.unwrap();
+    wait_worker(&env, "nier-pi-3").await;
+    assert!(!env.engine.names().iter().any(|n| n == "nier-3"), "{:?}", env.engine.names());
+    assert!(!env.engine.sent("nier-1").iter().any(|t| t.contains("second")));
+}
+
+#[tokio::test]
 async fn switching_while_the_agent_works_is_409() {
     let env = common::env().await;
     let (_, thread) = warm_topic(&env).await;

@@ -68,16 +68,22 @@ pub(super) async fn mark_dead(state: &AppState, r: &Running, announce: &str) {
 
 pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Running>> {
     state.disk.ensure_room()?;
-    if !state.workers.wait_not_stopping(thread_id, Duration::from_secs(300)).await {
-        return Err(ServiceError::Conflict("worker swap did not finish".into()));
-    }
-    let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    match thread.state.as_str() {
-        "done" => return Err(ServiceError::Conflict("thread is done".into())),
-        "paused" => return Err(ServiceError::Conflict("thread is paused".into())),
-        _ => {}
-    }
-    let _guard = state.workers.start_lock.lock().await;
+    let (thread, _guard) = loop {
+        if !state.workers.wait_not_stopping(thread_id, Duration::from_secs(300)).await {
+            return Err(ServiceError::Conflict("worker swap did not finish".into()));
+        }
+        let guard = state.workers.start_lock.lock().await;
+        if state.workers.get(thread_id).is_some_and(|r| r.read(|s| s.stopping)) {
+            continue;
+        }
+        let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+        match thread.state.as_str() {
+            "done" => return Err(ServiceError::Conflict("thread is done".into())),
+            "paused" => return Err(ServiceError::Conflict("thread is paused".into())),
+            _ => {}
+        }
+        break (thread, guard);
+    };
     if let Some(running) = state.workers.get(thread_id) {
         if state.engine.alive(&running.handle).await {
             return Ok(running);
