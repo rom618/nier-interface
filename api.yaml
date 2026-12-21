@@ -3658,6 +3658,38 @@ components:
           type: boolean
         delivered:
           type: boolean
+    AppSender:
+      oneOf:
+      - type: object
+        required:
+        - topic_id
+        - topic
+        - thread_id
+        - thread
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - agent
+          thread:
+            type: string
+          thread_id:
+            type: integer
+            format: int64
+          topic:
+            type: string
+          topic_id:
+            type: integer
+            format: int64
+      - type: object
+        required:
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - app
     AppliedView:
       type: object
       required:
@@ -4194,6 +4226,10 @@ components:
       - body
       properties:
         body: {}
+        from_app:
+          oneOf:
+          - $ref: '#/components/schemas/AppSender'
+          - type: 'null'
         id:
           type: integer
           format: int64

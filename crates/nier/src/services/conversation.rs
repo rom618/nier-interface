@@ -12,12 +12,19 @@ use serde_json::Value;
 use utoipa::ToSchema;
 use crate::services::ports::WorkerControl;
 
-pub use crate::services::model::event::{Append, EventView};
+pub use crate::services::model::event::{Append, AppSender, EventView};
 
 impl From<EventRow> for EventView {
     fn from(r: EventRow) -> Self {
         let body = serde_json::from_str(&r.body_json).unwrap_or(Value::Null);
-        EventView { id: r.id, thread_id: r.thread_id, seq: r.seq, ts: r.ts, kind: r.kind, role: r.role, body }
+        let from_app = (r.kind == "user_text" && crate::engine::is_app_message(&body)).then(|| {
+            let text = body.get("text").and_then(Value::as_str).unwrap_or_default();
+            match crate::services::model::event::parse_header(crate::engine::without_app_label(text)) {
+                Some((topic_id, topic, thread_id, thread)) => AppSender::Agent { topic_id, topic, thread_id, thread },
+                None => AppSender::App,
+            }
+        });
+        EventView { id: r.id, thread_id: r.thread_id, seq: r.seq, ts: r.ts, kind: r.kind, role: r.role, body, from_app }
     }
 }
 

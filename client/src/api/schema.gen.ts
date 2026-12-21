@@ -147,6 +147,8 @@ export interface AnswerOut {
   delivered: boolean;
 }
 
+export type AppSender = { kind: "agent"; thread: string; thread_id: number; topic: string; topic_id: number } | { kind: "app" };
+
 export interface AppliedView {
   action: string;
   actor: string;
@@ -354,6 +356,7 @@ export interface EngineView {
 
 export interface EventView {
   body: unknown;
+  from_app?: AppSender | null;
   id: number;
   kind: string;
   role: string;
