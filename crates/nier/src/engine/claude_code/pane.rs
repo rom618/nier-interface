@@ -91,4 +91,21 @@ mod tests {
         assert!(activity_above_box(&shown));
         assert!(!activity_above_box("esc to interrupt\nno box here\n"));
     }
+
+    #[test]
+    fn a_long_paste_shown_as_a_placeholder_line_is_read_as_that_line() {
+        let r = "─".repeat(40);
+        let boot = format!("{r}\n❯ [Pasted text #11 +94 lines]\n{r}\n  ⏸ manual mode on\n");
+        let interrupted = format!("● ok\n✻ Cooked for 1s · done 14:29\n{r}\n❯ [Pasted text #15 +39 lines]\n{r}\n  ⏸ manual mode on\n");
+        let one = format!("{r}\n❯ [Pasted text #12]\n{r}\n");
+        let singular = format!("{r}\n❯ [Pasted text #13 +1 line]\n{r}\n");
+        let mixed = format!("{r}\n❯ xxxxxxxxxxxxxxxx\n  xxxxxxxx[Pasted text #5]\n{r}\n");
+        let escape = format!("{}esc again to clear\n{r}\n❯ [Pasted text #4 +99 lines]\n{r}\n", " ".repeat(40));
+        assert_eq!(input_box_text(&boot), Some("[Pasted text #11 +94 lines]".to_string()));
+        assert_eq!(input_box_text(&interrupted), Some("[Pasted text #15 +39 lines]".to_string()));
+        assert_eq!(input_box_text(&one), Some("[Pasted text #12]".to_string()));
+        assert_eq!(input_box_text(&singular), Some("[Pasted text #13 +1 line]".to_string()));
+        assert_eq!(input_box_text(&escape), Some("[Pasted text #4 +99 lines]".to_string()));
+        assert_eq!(input_box_text(&mixed), Some("xxxxxxxxxxxxxxxx\nxxxxxxxx[Pasted text #5]".to_string()));
+    }
 }
