@@ -87,8 +87,9 @@ async fn successful_script_is_done() {
 async fn refuses_missing_scripts_non_scripts_and_sudo_without_agent() {
     let env = common::env_with(|c| c.polkit_agent = Some(false)).await;
     let (id, _) = script_item(&env, "/nonexistent/x.sh", false).await;
-    let (s, _) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
+    let (s, v) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
     assert_eq!(s, 400);
+    assert!(v.to_string().contains("the script /nonexistent/x.sh no longer exists"), "{v}");
     let sdir = tempfile::tempdir().unwrap();
     let cmd = script(sdir.path(), "root.sh", "id");
     let n = NewItem { kind: "script".into(), text: "root".into(), short: "root".into(), blocking: true, cmd: Some(cmd), sudo: true, ..Default::default() };

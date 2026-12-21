@@ -75,8 +75,11 @@ pub async fn run(state: &AppState, item_id: i64) -> ServiceResult<ItemView> {
         return Err(ServiceError::Conflict("script already ran or is running".into()));
     }
     let cmd = PathBuf::from(item.cmd.clone().unwrap_or_default());
-    if !cmd.is_absolute() || !cmd.is_file() {
-        return Err(ServiceError::BadRequest("the script path is not an existing absolute file".into()));
+    if !cmd.is_absolute() {
+        return Err(ServiceError::BadRequest("the script path is not absolute".into()));
+    }
+    if !cmd.is_file() {
+        return Err(ServiceError::BadRequest(format!("the script {} no longer exists; ask the agent to make it again", cmd.display())));
     }
     if item.sudo && !state.config.polkit_agent.unwrap_or_else(polkit_agent_running) {
         return Err(ServiceError::Conflict("no polkit authentication agent runs in this session; run the script in a terminal with sudo".into()));
