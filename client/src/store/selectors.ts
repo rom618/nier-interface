@@ -45,14 +45,14 @@ export interface FormHoldCtx {
   now: number;
 }
 
-export function blockerList(items: Item[], sending: Record<number, true>, topic: number | null, hold?: FormHoldCtx): Item[] {
-  const open = items.filter((t) => !t.closed && !sending[t.id] && t.blocking && !t.laposte && t.topic_id === topic).sort((a, b) => a.created - b.created);
+export function blockerList(items: Item[], sending: Record<number, true>, thread: number | null, hold?: FormHoldCtx): Item[] {
+  const open = items.filter((t) => !t.closed && !sending[t.id] && t.blocking && !t.laposte && t.thread_id === thread).sort((a, b) => a.created - b.created);
   return expandForms(hold ? visibleForms(open, hold.thread, hold.lastKeyAt, hold.held, hold.now) : open);
 }
 
 export const holdOf = (s: State): FormHoldCtx => ({ thread: s.current, lastKeyAt: s.current === null ? undefined : s.typedAt[s.current], held: s.formHold, now: Date.now() });
 
-export const blockersOf = (s: State, topic: number | null): Item[] => blockerList(s.items, s.sending, topic, holdOf(s));
+export const blockersOf = (s: State, thread: number | null): Item[] => blockerList(s.items, s.sending, thread, holdOf(s));
 
 export const NO_EVENTS: ConversationEvent[] = [];
 export const NO_AGENTS: SubAgent[] = [];

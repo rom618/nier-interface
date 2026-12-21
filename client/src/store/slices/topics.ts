@@ -185,7 +185,7 @@ function moveLocalState(fromThread: number, toThread: number, fromTopic: number 
     workers: rekey(st.workers, fromThread, toThread),
     turn: rekey(st.turn, fromThread, toThread),
     current: st.current === fromThread ? toThread : st.current,
-    forms: fromTopic === null ? st.forms : rekey(st.forms, fromTopic, toTopic),
+    forms: rekey(st.forms, fromThread, toThread),
     lastThread: Object.fromEntries(
       Object.entries(rekey(st.lastThread, fromTopic ?? 0, toTopic)).map(([k, v]) => [k, v === fromThread ? toThread : v]),
     ),

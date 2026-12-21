@@ -6,7 +6,7 @@ import { type FormState, choicesOf, chatOffered, cursorOf, formSends, initialFor
 import { promptChat, promptClamp, promptGo, promptTab, dismissItem, runScript, sendAnswers } from "../store/actions";
 import { promptKey } from "../keyboard";
 import { scriptLabel } from "../logic/topics";
-import { blockerList, blockersOf, currentTopicId } from "../store/selectors";
+import { blockerList, blockersOf } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
 import { Btn, useNow } from "./Primitives";
 import { DiffView } from "./DiffView";
@@ -19,18 +19,17 @@ import { DROP_AT, TABN, tabLabelsOf } from "./PromptTabs";
 export function usePrompt(): {
   items: Item[];
   form: FormState;
-  topic: number | null;
+  thread: number | null;
 } {
-  const topic = useStore(currentTopicId);
   const all = useStore((s) => s.items);
   const sending = useStore((s) => s.sending);
   const forms = useStore((s) => s.forms);
   const thread = useStore((s) => s.current);
   const lastKeyAt = useStore((s) => (s.current === null ? undefined : s.typedAt[s.current]));
   const held = useStore((s) => s.formHold);
-  const items = blockerList(all, sending, topic, { thread, lastKeyAt, held, now: Date.now() });
-  const form = (topic !== null && forms[topic]) || initialForm();
-  return { items, form, topic };
+  const items = blockerList(all, sending, thread, { thread, lastKeyAt, held, now: Date.now() });
+  const form = (thread !== null && forms[thread]) || initialForm();
+  return { items, form, thread };
 }
 
 export function Prompt() {
@@ -286,5 +285,5 @@ const isPickedFree = (item: Item, form: FormState): boolean => freeIndex(item) >
 
 export function promptOpen(): boolean {
   const s = getState();
-  return blockersOf(s, currentTopicId(s)).length > 0;
+  return blockersOf(s, s.current).length > 0;
 }
