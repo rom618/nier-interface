@@ -4,7 +4,7 @@ import { openTopic, post, start } from "./helpers";
 test.describe("sort, engine and usage", () => {
   test("Sort lists proposals by action with the reason; accept, edit, refuse, accept all", async ({ page }) => {
     await start(page);
-    await page.locator("#swBtn").click();
+    await page.locator("#swBtn").dispatchEvent("click");
     await page.locator("#swSort").click();
     await expect(page.locator("#v-sort h2")).toHaveText("Sort");
     await expect(page.locator('[data-group="area"]')).toContainText("Recurring machine, many sessions over weeks");

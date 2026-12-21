@@ -115,7 +115,7 @@ test.describe("conversation", () => {
 
   test("UC-nier-6: a status button press shows in the topic list line", async ({ page }) => {
     await start(page);
-    await page.locator("#swBtn").click();
+    await page.locator("#swBtn").dispatchEvent("click");
     const row = page.locator(".swr").filter({ has: page.locator('.swopen[data-open="camera"]') });
     await post(page, "/dev/button", { thread_id: 9, verb: "status", text: "Importing volume 3 of 5" });
     await expect(row).toContainText("Importing volume 3 of 5");
@@ -138,7 +138,7 @@ test.describe("conversation", () => {
     await start(page);
     await answered;
     await page.waitForTimeout(300);
-    await page.locator("#swBtn").click();
+    await page.locator("#swBtn").dispatchEvent("click");
     const row = page.locator(".swr").filter({ has: page.locator('.swopen[data-open="camera"]') });
     await expect(row).toContainText("Importing volume 4 of 5");
     expect(topicsCalls).toBeGreaterThanOrEqual(2);

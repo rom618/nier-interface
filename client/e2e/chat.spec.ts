@@ -30,7 +30,7 @@ test.describe("chat", () => {
     await page.locator("#chatBtn").click();
     await expect(page.locator("#crumb .area").first()).toHaveText("Chat");
     await expect(page.locator('.slot[data-topic="Chat"]')).toHaveCount(0);
-    await page.locator("#swBtn").click();
+    await page.locator("#swBtn").dispatchEvent("click");
     await expect(page.locator("#swres")).toBeVisible();
     await expect(page.locator('.swopen[data-open="Chat"]')).toHaveCount(0);
   });

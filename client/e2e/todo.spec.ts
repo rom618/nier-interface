@@ -6,7 +6,7 @@ const rows = (page: import("@playwright/test").Page) => page.locator("#swres .sw
 test.describe("topic list as the macro TODO list", () => {
   test("UC-todo-8: rows show the open item count, amber when something blocks you", async ({ page }) => {
     await start(page);
-    await page.locator("#swBtn").click();
+    await page.locator("#swBtn").dispatchEvent("click");
     const rabbit = page.locator('.swopen[data-open="rabbit"] .swc');
     await expect(rabbit).toHaveText("9");
     await expect(rabbit).toHaveClass(/amb/);
@@ -19,14 +19,14 @@ test.describe("topic list as the macro TODO list", () => {
 
   test("UC-todo-8: needs you comes first, then last activity", async ({ page }) => {
     await start(page);
-    await page.locator("#swBtn").click();
+    await page.locator("#swBtn").dispatchEvent("click");
     const first = await rows(page).evaluateAll((els) => els.slice(0, 3).map((e) => e.getAttribute("data-open")));
     expect(first).toEqual(["ciel", "rabbit", "jetson"]);
   });
 
   test("UC-todo-8: the Needs you filter keeps only topics that wait for you", async ({ page }) => {
     await start(page);
-    await page.locator("#swBtn").click();
+    await page.locator("#swBtn").dispatchEvent("click");
     await page.locator("#swNeeds").click();
     await expect(page.locator("#swNeeds")).toHaveAttribute("aria-pressed", "true");
     const names = await rows(page).evaluateAll((els) => els.map((e) => e.getAttribute("data-open")));
@@ -37,7 +37,7 @@ test.describe("topic list as the macro TODO list", () => {
 
   test("a topic archived or renamed elsewhere leaves the open topic list without a reload", async ({ page }) => {
     await start(page);
-    await page.locator("#swBtn").click();
+    await page.locator("#swBtn").dispatchEvent("click");
     await expect(page.locator('.swopen[data-open="jetson"]')).toHaveCount(1);
     await post(page, "/dev/topic", { id: 4, state: "archived" });
     await expect(page.locator('.swopen[data-open="jetson"]')).toHaveCount(0);
@@ -47,7 +47,7 @@ test.describe("topic list as the macro TODO list", () => {
 
   test("UC-todo-8: a topic with no session yet is labelled not started", async ({ page }) => {
     await start(page);
-    await page.locator("#swBtn").click();
+    await page.locator("#swBtn").dispatchEvent("click");
     await expect(page.locator('.swopen[data-open="apartment"]')).toContainText("not started");
     await expect(page.locator('.swopen[data-open="rabbit"]')).not.toContainText("not started");
   });
@@ -110,7 +110,7 @@ test.describe("topic list as the macro TODO list", () => {
     await expect(page.locator(`#laterList .ri[data-id="${mine.id}"]`)).toHaveCount(0);
     await page.locator("#laterChip").click();
     await expect(page.locator("#rb")).not.toContainText("scratch key");
-    await page.locator("#swBtn").click();
+    await page.locator("#swBtn").dispatchEvent("click");
     await expect(page.locator('.swopen[data-open="rabbit"] .swc')).toHaveText("9");
   });
 

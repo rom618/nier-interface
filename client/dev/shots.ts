@@ -26,7 +26,7 @@ const scenarios: Scenario[] = [
   {
     name: "switcher",
     run: async (p) => {
-      await p.locator("#swBtn").click();
+      await p.locator("#swBtn").dispatchEvent("click");
     },
   },
   {

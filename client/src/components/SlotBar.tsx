@@ -1,7 +1,6 @@
 import { useRef } from "react";
 import { ageStr, minutesSince } from "../logic/format";
 import { markLabel, markOf, topicState, topicSubtitle, waitingSince } from "../logic/threads";
-import { firstFree } from "../logic/slots";
 import { closeSlot, openSlot, setModal, setRail, swapSlots, toggleChat } from "../store/actions";
 import { CHAT_NOT_READY, chatMissing, isChatTopic } from "../logic/topics";
 import { useStore } from "../store/store";
@@ -23,10 +22,8 @@ export function SlotBar() {
   const drag = useRef<number | null>(null);
   const curTopic = topics.find((t) => t.threads.some((x) => x.id === current))?.id ?? null;
 
-  const unslotted = topics.filter((t) => t.state === "active" && !isChatTopic(t) && !slots.includes(t.id)).length;
   const onChat = view === "chat" && topics.some((t) => isChatTopic(t) && t.threads.some((x) => x.id === current));
   const noChat = chatMissing(topics, loaded);
-  const full = firstFree(slots) < 0;
   const oneRow = slots.slice(10).every((x) => x === null);
   const chatNeeds = topics.some((t) => isChatTopic(t) && topicState(t, items).needs);
   const nb = items.filter((t) => !t.closed && t.blocking && t.topic_id !== curTopic && !picks[t.id]).length;
@@ -135,14 +132,9 @@ export function SlotBar() {
         })}
       </nav>
       <div className="slotx" id="slotx">
-        <button className="icon sbtn" id="swBtn" aria-label="Switch topic (Ctrl K)" title="Ctrl K" onClick={() => setModal("switcher")}>
+        <button className="icon sbtn phoneonly" id="swBtn" aria-label="Switch topic (Ctrl K)" title="Ctrl K" onClick={() => setModal("switcher")}>
           <IconSearch />
         </button>
-        {full && unslotted > 0 && (
-          <button className="slot more" id="overChip" onClick={() => setModal("switcher")}>
-            +{unslotted} more
-          </button>
-        )}
         {nb > 0 && (
           <button className="slot more phoneonly" id="needChip" onClick={() => setRail(true)}>
             <i className="dot" />
