@@ -68,7 +68,7 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
     let bytes = make_tarball(work.path(), new_build);
     let sum = hex::encode(Sha256::digest(&bytes));
     let fake = Fake {
-        latest: Arc::new(Mutex::new(serde_json::json!({"build": new_build, "commit": "c0ffee", "subject": "a change", "sha256": sum}))),
+        latest: Arc::new(Mutex::new(serde_json::json!({"build": new_build, "commit": "c0ffee", "subject": "a change", "sha256": sum, "committed_at": nier::build_time() + 1000}))),
         tarball: Arc::new(Mutex::new(bytes)),
         stale: Arc::new(Mutex::new((Vec::new(), 0))),
         served: Arc::new(Mutex::new(0)),
@@ -89,6 +89,7 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
         url: format!("http://{addr}"),
         dir: dir.clone(),
         current_build: running.to_string(),
+        current_time: nier::build_time(),
         systemctl: script.to_string_lossy().into_owned(),
         health_url: format!("http://{addr}/api/health"),
         health_wait: Duration::from_millis(1500),
@@ -213,6 +214,27 @@ async fn uc_update_4_the_running_build_is_a_no_op() {
 }
 
 #[tokio::test]
+async fn an_older_commit_is_not_offered_and_apply_downloads_nothing() {
+    let s = setup("oldercommit1", "running0001", "running0001").await;
+    s.fake.latest.lock().unwrap()["committed_at"] = serde_json::json!(nier::build_time() - 1000);
+    assert!(!update::check(&s.opts.url, "running0001", s.opts.current_time).await.unwrap().available);
+    let out = update::apply(&s.opts, &|_| {}).await.unwrap();
+    assert_eq!(out, Outcome::Unchanged);
+    assert_eq!(*s.fake.served.lock().unwrap(), 0);
+    assert!(releases(&s.dir).is_empty());
+    assert!(!s.calls.exists());
+}
+
+#[tokio::test]
+async fn a_manifest_without_a_commit_time_is_not_offered() {
+    let s = setup("notimebuild01", "running0001", "running0001").await;
+    s.fake.latest.lock().unwrap().as_object_mut().unwrap().remove("committed_at");
+    assert!(!update::check(&s.opts.url, "running0001", s.opts.current_time).await.unwrap().available);
+    assert_eq!(update::apply(&s.opts, &|_| {}).await.unwrap(), Outcome::Unchanged);
+    assert_eq!(*s.fake.served.lock().unwrap(), 0);
+}
+
+#[tokio::test]
 async fn uc_update_5_waits_for_deliveries_before_restarting() {
     let mut s = setup("newbuild0001", "old1", "newbuild0001").await;
     s.opts.drain_wait = Duration::from_secs(3);
@@ -255,11 +277,11 @@ async fn uc_update_6_a_delivery_that_never_ends_does_not_block_the_update() {
 #[tokio::test]
 async fn check_reports_the_latest_build_and_whether_it_differs() {
     let s = setup("newbuild0001", "old1", "old1").await;
-    let c = update::check(&s.opts.url, "old1").await.unwrap();
+    let c = update::check(&s.opts.url, "old1", s.opts.current_time).await.unwrap();
     assert!(c.available);
     assert_eq!(c.latest.build, "newbuild0001");
     assert_eq!(c.latest.subject, "a change");
-    assert!(!update::check(&s.opts.url, "newbuild0001").await.unwrap().available);
+    assert!(!update::check(&s.opts.url, "newbuild0001", s.opts.current_time).await.unwrap().available);
 }
 
 #[tokio::test]

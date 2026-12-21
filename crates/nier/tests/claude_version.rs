@@ -9,7 +9,7 @@ async fn serve_latest(build: &'static str) -> String {
     let app = Router::new().route(
         "/latest.json",
         get(move || async move {
-            ([(header::CONTENT_TYPE, "application/json")], serde_json::json!({"build": build, "commit": "c", "subject": "s", "sha256": "h", "claude_version": "2.1.400 (Claude Code)"}).to_string())
+            ([(header::CONTENT_TYPE, "application/json")], serde_json::json!({"build": build, "commit": "c", "subject": "s", "sha256": "h", "committed_at": nier::build_time() + 1000, "claude_version": "2.1.400 (Claude Code)"}).to_string())
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

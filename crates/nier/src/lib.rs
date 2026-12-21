@@ -9,6 +9,11 @@ pub mod services;
 pub mod util;
 
 pub const BUILD_ID: &str = env!("NIER_BUILD_ID");
+pub const BUILD_TIME: &str = env!("NIER_BUILD_TIME");
+
+pub fn build_time() -> i64 {
+    BUILD_TIME.parse().expect("NIER_BUILD_TIME is digits")
+}
 pub const API_VERSION: u32 = 1;
 
 use axum::Router;

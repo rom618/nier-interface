@@ -22,6 +22,8 @@ pub struct Latest {
     pub sha256: String,
     #[serde(default)]
     pub claude_version: Option<String>,
+    #[serde(default)]
+    pub committed_at: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, ToSchema)]
@@ -48,6 +50,7 @@ pub struct Options {
     pub url: String,
     pub dir: PathBuf,
     pub current_build: String,
+    pub current_time: i64,
     pub systemctl: String,
     pub health_url: String,
     pub health_wait: Duration,
@@ -63,6 +66,7 @@ impl Options {
             url,
             dir: config.update_dir.clone(),
             current_build: crate::BUILD_ID.to_string(),
+            current_time: crate::build_time(),
             systemctl: config.systemctl_bin.clone(),
             health_url: format!("http://{}/api/health", config.http_addr),
             health_wait: Duration::from_secs(60),
@@ -86,8 +90,8 @@ pub enum Outcome {
     Updated { build: String },
 }
 
-pub fn is_newer(current: &str, latest: &str) -> bool {
-    !latest.is_empty() && current != latest
+pub fn is_newer(current_build: &str, current_time: i64, latest: &Latest) -> bool {
+    !latest.build.is_empty() && latest.build != current_build && latest.committed_at.is_some_and(|t| t > current_time)
 }
 
 fn http(timeout: Duration) -> anyhow::Result<reqwest::Client> {
@@ -99,9 +103,9 @@ pub async fn fetch_latest(url: &str) -> anyhow::Result<Latest> {
     Ok(res.json::<Latest>().await?)
 }
 
-pub async fn check(url: &str, current: &str) -> anyhow::Result<Check> {
+pub async fn check(url: &str, current: &str, current_time: i64) -> anyhow::Result<Check> {
     let latest = fetch_latest(url).await?;
-    let available = is_newer(current, &latest.build);
+    let available = is_newer(current, current_time, &latest);
     Ok(Check { current: current.to_string(), latest, available })
 }
 
@@ -290,7 +294,7 @@ fn fail_state(o: &Options, build: &str, step: &str, e: anyhow::Error) -> anyhow:
 
 pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
     let latest = fetch_latest(&o.url).await?;
-    if !is_newer(&o.current_build, &latest.build) {
+    if !is_newer(&o.current_build, o.current_time, &latest) {
         if read_state(&o.dir).is_some_and(|s| s.state == Phase::Running) {
             write_state(&o.dir, Phase::Done, &o.current_build, "current", None);
         }
@@ -412,7 +416,7 @@ pub async fn status(config: &Config, cache: &Cache) -> StatusView {
         return StatusView { enabled: false, current, latest: None, available: false, state: None, claude_version: None, checked_with: String::new(), claude_newer: false };
     };
     let latest = latest(url, cache).await;
-    let available = latest.as_ref().is_some_and(|l| is_newer(&current, &l.build));
+    let available = latest.as_ref().is_some_and(|l| is_newer(&current, crate::build_time(), l));
     let mut state = read_state(&config.update_dir);
     if let Some(s) = state.as_mut() {
         if s.state == Phase::Running && !running(s, now()) {
@@ -461,7 +465,7 @@ mod tests {
     fn the_cache_serves_a_fresh_answer_and_keeps_an_old_one_as_fallback() {
         let c = Cache::default();
         assert_eq!(c.fresh(), None);
-        let l = Latest { build: "b".into(), commit: "c".into(), subject: "s".into(), sha256: "h".into(), claude_version: None };
+        let l = Latest { build: "b".into(), commit: "c".into(), subject: "s".into(), sha256: "h".into(), claude_version: None, committed_at: None };
         c.put(l.clone());
         assert_eq!(c.fresh(), Some(l.clone()));
         *c.latest.lock().unwrap() = Some((std::time::Instant::now() - Duration::from_secs(CACHE_SECS + 1), l.clone()));
@@ -470,10 +474,14 @@ mod tests {
     }
 
     #[test]
-    fn a_build_is_newer_when_it_differs_and_is_not_empty() {
-        assert!(is_newer("aaa", "bbb"));
-        assert!(!is_newer("aaa", "aaa"));
-        assert!(!is_newer("aaa", ""));
+    fn a_build_is_newer_only_when_it_differs_and_was_committed_later() {
+        let latest = |build: &str, committed_at: Option<i64>| Latest { build: build.into(), commit: "c".into(), subject: "s".into(), sha256: "h".into(), claude_version: None, committed_at };
+        assert!(is_newer("aaa", 100, &latest("bbb", Some(101))));
+        assert!(!is_newer("aaa", 100, &latest("bbb", Some(99))));
+        assert!(!is_newer("aaa", 100, &latest("bbb", Some(100))));
+        assert!(!is_newer("aaa", 100, &latest("aaa", Some(101))));
+        assert!(!is_newer("aaa", 100, &latest("", Some(101))));
+        assert!(!is_newer("aaa", 100, &latest("bbb", None)));
     }
 
     #[test]
