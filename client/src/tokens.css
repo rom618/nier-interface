@@ -1,15 +1,15 @@
 :root{
   --chat-w:760px;
   --chat-edge:20px;
-  --bg:#f6f4ef;
-  --surface:#fffefb;
-  --surface-2:#eeebe3;
+  --bg:#e8e9eb;
+  --surface:#f1f2f3;
+  --surface-2:#dfe1e4;
   --text:#26231e;
   --text-muted:#6b655b;
-  --border:#e4dfd4;
+  --border:#d2d5d9;
   --accent:#26231e;
   --accent-text:#ffffff;
-  --accent-soft:#e8e4db;
+  --accent-soft:#e3e5e8;
   --attn:#b45309;
   --new:#2563eb;
   --attn-soft:#fbead0;
