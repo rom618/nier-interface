@@ -150,3 +150,48 @@ describe("UC-takeover-7: a form shows only in the thread that asked it", () => {
     expect(here(46)).toEqual([7, 8]);
   });
 });
+
+describe("UC-takeover-8: the other threads show where a question waits", () => {
+  const three = {
+    id: 46,
+    name: "radis",
+    threads: [46, 47, 48].map((id) => ({ id, topic_id: 46, engine: "claude-code" })),
+  } as unknown as Topic;
+  const other = { id: 9, name: "other", threads: [{ id: 90, topic_id: 9, engine: "claude-code" }] } as unknown as Topic;
+  const elsewhere = () => selectors.formsElsewhere(store.getState()).map((i) => i.id);
+
+  beforeEach(() => {
+    store.set({ topics: [three, other], current: 46, items: [item(5, { thread_id: 47 })], sending: {}, formHold: {} });
+  });
+
+  it("lists an item waiting in another thread, and not once that thread is current", () => {
+    expect(elsewhere()).toEqual([5]);
+    store.set({ current: 47 });
+    expect(elsewhere()).toEqual([]);
+  });
+
+  it("leaves out sending, closed, laposte and held items", () => {
+    store.set({
+      items: [
+        item(5, { thread_id: 47 }),
+        item(6, { thread_id: 47 }),
+        item(7, { thread_id: 47, closed: { line: "done", fail: false, blocking: true, log: [] } }),
+        item(8, { thread_id: 47, laposte: { mid: "m", short: "LP", stage: "triage", body: "", replies: [], attachments: [], transfer: false } as unknown as Item["laposte"] }),
+        item(9, { thread_id: 47 }),
+      ],
+      sending: { 6: true },
+      formHold: { 9: 46 },
+    });
+    expect(elsewhere()).toEqual([5]);
+  });
+
+  it("leaves out another topic's item", () => {
+    store.set({ items: [item(5, { thread_id: 90, topic_id: 9 })] });
+    expect(elsewhere()).toEqual([]);
+  });
+
+  it("lists several threads, oldest first", () => {
+    store.set({ items: [item(6, { thread_id: 48, created: 20 }), item(5, { thread_id: 47, created: 10 })] });
+    expect(elsewhere()).toEqual([5, 6]);
+  });
+});

@@ -7,8 +7,9 @@ import { autoNotice, engineLabel } from "../../logic/engines";
 import { userMessages } from "../../logic/events";
 import { isUltrathink } from "../../logic/keys";
 import { expandPastes } from "../../logic/paste";
-import { cycleMode, openAgents, releaseHeldForms, sendComposer } from "../../store/actions";
-import { useCaps, useCurrent, useCurrentAgents } from "../../store/selectors";
+import { cycleMode, openAgents, openWaitItem, releaseHeldForms, sendComposer } from "../../store/actions";
+import { findThread } from "../../logic/threads";
+import { useCaps, useCurrent, useCurrentAgents, useFormsElsewhere } from "../../store/selectors";
 import { set, useStore } from "../../store/store";
 import { IconAttach, IconSend } from "../Icon";
 import { MetaChip } from "../MetaMenu";
@@ -21,6 +22,22 @@ import { useComposerKeys } from "./useComposerKeys";
 import { loadLabels, loadPastes, useDraft } from "./useDraft";
 
 const NO_HELD: Held[] = [];
+
+function FormElsewhere() {
+  const list = useFormsElsewhere();
+  const topics = useStore((s) => s.topics);
+  if (!list.length) return null;
+  const ids = [...new Set(list.map((i) => i.thread_id))];
+  const names = ids.map((id) => findThread(topics, id)!.thread.title);
+  const text = ids.length === 1 ? `Question waiting in ${names[0]}` : `Questions waiting in ${names[0]} and ${ids.length - 1} more`;
+  return (
+    <div className="sysline" id="formElsewhere">
+      <button type="button" title={`${names.join(", ")} · click to open`} onClick={() => openWaitItem(list[0])}>
+        {text}
+      </button>
+    </div>
+  );
+}
 
 function AcList({ ac, pick }: { ac: Ac; pick: (i: number) => void }) {
   return (
@@ -148,6 +165,7 @@ export function Composer() {
   if (readOnly) {
     return (
       <div className="composer ro">
+        <FormElsewhere />
         <Prompt />
         <div className="sysline" id="roNote">
           Read-only on this device
@@ -159,6 +177,7 @@ export function Composer() {
   return (
     <div className={`composer${asking ? " asking" : ""}`}>
       <Outbox />
+      <FormElsewhere />
       <Prompt />
       <ComposerMeta mode={cur?.topic.perm_mode ?? "auto"} shell={shell} detail={detail} stashed={stashed} ultra={isUltrathink(value)} jumpArmed={jumpArmed} />
       <div className="cbw">

@@ -52,3 +52,8 @@ that I never have to answer or refuse a form just to say something else.
   asked it. The other sessions of the topic show a small 'question waiting in plan_infra' mark you can click
   to go there."). The slot dot, the slot tooltip and the desktop notifications still count every thread of the
   topic.
+- UC-takeover-8 (unit, e2e) The other threads of the topic show one line above the card (above the box when no
+  form is open here): "Question waiting in <thread>", or "Questions waiting in <thread> and N more" when
+  several threads wait (N counts threads, not items). Its tooltip lists every waiting thread. A click opens
+  the thread of the oldest waiting form with that form selected. The mark does not count forms held while the
+  person types, and it stays when this thread has a form of its own.
