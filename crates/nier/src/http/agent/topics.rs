@@ -258,7 +258,7 @@ pub async fn folder(State(state): State<AppState>, Path(reference): Path<String>
 #[utoipa::path(get, path = "/api/agent/topics/{reference}/folder/raw", tag = "agent", operation_id = "agent_topics_folder_raw", params(("reference" = String, Path), RawQuery), responses((status = 200, description = "file bytes, content type by extension (not JSON)"), (status = 400, description = "path outside in/ or out/, or hidden"), (status = 404), (status = 413, description = "over raw_max_bytes")))]
 pub async fn folder_raw(State(state): State<AppState>, Path(reference): Path<String>, Query(q): Query<RawQuery>) -> Result<Response, AgentError> {
     let file = agent::folder_raw(&state, &reference, &q.path).await?;
-    Ok(([(header::CONTENT_TYPE, file.content_type), (header::CONTENT_DISPOSITION, "inline"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"), (header::CONTENT_SECURITY_POLICY, "sandbox")], file.bytes).into_response())
+    Ok(([(header::CONTENT_TYPE, file.content_type), (header::CONTENT_DISPOSITION, "inline"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"), (header::CONTENT_SECURITY_POLICY, "sandbox allow-scripts")], file.bytes).into_response())
 }
 
 #[utoipa::path(get, path = "/api/agent/threads/{id}/events", tag = "agent", operation_id = "agent_threads_events", params(("id" = i64, Path), EventsQuery), responses((status = 200, body = Vec<EventView>), (status = 400, description = "after is not an event of that thread"), (status = 404)))]

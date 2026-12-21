@@ -23,7 +23,7 @@ pub async fn run(config: &Config, cmd: Command) -> i32 {
         return 1;
     };
     match cmd {
-        Command::Check => match update::check(&opts.url, &opts.current_build).await {
+        Command::Check => match update::check(&opts.url, &opts.current_build, opts.current_time).await {
             Ok(c) => {
                 println!("{}", serde_json::json!({"current": c.current, "latest": c.latest.build, "available": c.available}));
                 0

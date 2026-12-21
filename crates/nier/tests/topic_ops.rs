@@ -966,6 +966,9 @@ async fn changing_the_topic_default_leaves_existing_threads_and_feeds_the_next_o
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "next", "kind": "task", "parent_topic": id}))).await;
     assert_eq!(t["default_engine"], "agy");
     assert_eq!((t["threads"][0]["engine"].as_str(), t["threads"][1]["engine"].as_str()), (Some("claude-code"), Some("agy")));
+    let (_, list) = env.call("GET", "/api/topics", None).await;
+    let agy = list.as_array().unwrap().iter().flat_map(|t| t["threads"].as_array().unwrap()).find(|th| th["engine"] == "agy").unwrap();
+    assert_eq!(agy["effort_effective"], "medium");
 }
 
 #[tokio::test]

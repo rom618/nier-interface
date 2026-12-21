@@ -32,7 +32,9 @@ jobs:
             [ "$v" = "$tag" ] || { echo "tag v$tag but versions are: workspace $workspace, nier-client $client, tauri.conf $tauri, package.json $npm"; exit 1; }
           done
       - name: Build id
-        run: echo "NIER_BUILD_ID=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+        run: |
+          echo "NIER_BUILD_ID=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+          echo "NIER_BUILD_TIME=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2.9.3
@@ -82,8 +84,9 @@ jobs:
           (cd "$out" && sha256sum nier-linux-x86_64.tar.gz > nier-linux-x86_64.tar.gz.sha256)
           sum="$(cut -d' ' -f1 "$out/nier-linux-x86_64.tar.gz.sha256")"
           subject="$(git log -1 --format=%s)"
+          committed_at="$NIER_BUILD_TIME"
           claude_version="$(jq -r .claude_version crates/nier/tests/fixtures/forms/keys.json)"
-          jq -n --arg build "$NIER_BUILD_ID" --arg commit "$GITHUB_SHA" --arg subject "$subject" --arg sha256 "$sum" --arg claude_version "$claude_version" '{build: $build, commit: $commit, subject: $subject, sha256: $sha256, claude_version: $claude_version}' > "$out/latest.json"
+          jq -n --arg build "$NIER_BUILD_ID" --arg commit "$GITHUB_SHA" --arg subject "$subject" --arg sha256 "$sum" --arg claude_version "$claude_version" --argjson committed_at "$committed_at" '{build: $build, commit: $commit, subject: $subject, sha256: $sha256, claude_version: $claude_version, committed_at: $committed_at}' > "$out/latest.json"
           printf '%s\n\n%s\n' "$NIER_BUILD_ID" "$subject" > "$out/notes.txt"
       - name: Publish
         env:

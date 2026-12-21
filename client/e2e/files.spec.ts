@@ -54,14 +54,16 @@ test.describe("topic files", () => {
     expect(await (await page.request.get("/api/topics/1/folder/raw?path=in/brief.txt")).text()).toBe("new text");
   });
 
-  test("UC-files-9: an out/ html file opens in a sandboxed preview that does not run its script", async ({ page }) => {
+  test("UC-files-9: an out/ html file opens in a sandboxed preview that runs its script without reaching Nier", async ({ page }) => {
     await start(page);
     await openFiles(page);
     await page.locator('#filesPanel [data-path="out/report.html"] .frn').click();
     const frame = page.locator("#filePreview iframe");
-    await expect(frame).toHaveAttribute("sandbox", "");
+    await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
     await expect(page.frameLocator("#filePreview iframe").locator("h1")).toHaveText("Backup report");
     await expect(page.frameLocator("#filePreview iframe").locator("body")).toContainText("Last night's run succeeded");
+    await expect(page.frameLocator("#filePreview iframe").locator("#drawn")).toHaveText("Drawn by its script");
+    expect(await page.frameLocator("#filePreview iframe").locator("body").evaluate(() => { try { return String(window.parent.document); } catch { return "blocked"; } })).toBe("blocked");
     await page.locator('[data-act="close-preview"]').click();
     await expect(page.locator("#fprev")).toHaveCount(0);
   });

@@ -44,3 +44,16 @@ that I never have to answer or refuse a form just to say something else.
   closes as overtaken and the agent's first reply addresses the message.
 - UC-takeover-6 !shell commands and skill commands close forms like any message; the native server commands
   /compact and /clear answer 409 "answer or close the form first" while a form is open and close nothing.
+
+## Forms stay in their thread
+
+- UC-takeover-7 (unit, e2e) A form shows only in the thread that asked it; its answer state belongs to that
+  thread (rom, 2026-12-21, "Own session only (Recommended)": "A question appears only in the session that
+  asked it. The other sessions of the topic show a small 'question waiting in plan_infra' mark you can click
+  to go there."). The slot dot, the slot tooltip and the desktop notifications still count every thread of the
+  topic.
+- UC-takeover-8 (unit, e2e) The other threads of the topic show one line above the card (above the box when no
+  form is open here): "Question waiting in <thread>", or "Questions waiting in <thread> and N more" when
+  several threads wait (N counts threads, not items). Its tooltip lists every waiting thread. A click opens
+  the thread of the oldest waiting form with that form selected. The mark does not count forms held while the
+  person types, and it stays when this thread has a form of its own.

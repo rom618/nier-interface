@@ -149,7 +149,7 @@ async fn run(state: &AppState) -> ServiceResult<()> {
     let Some(latest) = update::latest(url, &state.update).await else {
         return Ok(());
     };
-    if !update::is_newer(crate::BUILD_ID, &latest.build) {
+    if !update::is_newer(crate::BUILD_ID, crate::build_time(), &latest) {
         return Ok(());
     }
     if let Some(id) = notified.and_then(|n| n.item_id) {
