@@ -629,6 +629,7 @@ async fn uc_agent_6_the_spec_route_equals_the_generated_spec() {
     let names: Vec<&str> = v["workflows"].as_array().unwrap().iter().map(|w| w["id"].as_str().unwrap()).collect();
     assert!(names.contains(&"auto-sort") && names.contains(&"undo"));
     assert_eq!(v["app"], "nier");
+    assert!(v["routes"].as_array().unwrap().iter().any(|r| r["id"] == "threads.engine"));
     let merge = v["routes"].as_array().unwrap().iter().find(|r| r["id"] == "topics.merge").unwrap();
     assert!(merge["destructive"].as_bool().unwrap());
     assert_eq!(env.call("GET", "/api/agent", None).await.0, 401);
@@ -929,6 +930,87 @@ async fn an_agent_archives_and_unarchives_a_thread_with_dry_run_log_and_undo() {
     let (_, v) = call(&env, &w, "GET", "/api/agent/topics/vertige", None).await;
     assert_eq!(threads(&v), [("vertige".to_string(), false), ("old".to_string(), true)]);
     assert_eq!(call(&env, &w, "POST", "/api/agent/threads/999/archive", Some(json!({"dry_run": false}))).await.0, 404);
+}
+
+async fn engine_fixture(env: &common::Env) -> (String, i64, i64, i64) {
+    let area = topic(env, "home", "area").await;
+    nier::services::topics::create(&env.state, "scratch", nier::services::topics::TopicKind::Area, Some(area)).await.unwrap();
+    let (_, v) = env.call("GET", "/api/topics", None).await;
+    let threads = v.as_array().unwrap().iter().find(|t| t["id"] == area).unwrap()["threads"].as_array().unwrap().clone();
+    let (own, scratch) = (threads[0]["id"].as_i64().unwrap(), threads[1]["id"].as_i64().unwrap());
+    env.call("POST", &format!("/api/threads/{own}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_sent("nier-1", 1).await;
+    let key = env.engine.spec("nier-1").unwrap().env.into_iter().find(|(k, _)| k == "NIER_AGENT_KEY").unwrap().1;
+    (key, own, scratch, area)
+}
+
+async fn engine_of(env: &common::Env, thread: i64) -> String {
+    let (_, v) = env.call("GET", "/api/topics", None).await;
+    v.as_array().unwrap().iter().flat_map(|t| t["threads"].as_array().unwrap().clone()).find(|t| t["id"] == thread).unwrap()["engine"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn an_agent_switches_a_scratch_thread_of_its_topic_to_another_engine() {
+    let env = common::env().await;
+    let (key, _own, scratch, _) = engine_fixture(&env).await;
+    let path = format!("/api/agent/threads/{scratch}/engine");
+    let (s, v) = call(&env, &key, "POST", &path, Some(json!({"engine": "codex", "dry_run": true}))).await;
+    assert_eq!((s, v["changed"].as_bool(), v["dry_run"].as_bool()), (200, Some(false), Some(true)), "{v}");
+    assert!(!v["plan"].as_array().unwrap().is_empty());
+    assert_eq!(engine_of(&env, scratch).await, "claude-code");
+    assert!(writes(&env).await.is_empty());
+    let (s, v) = call(&env, &key, "POST", &path, Some(json!({"engine": "codex"}))).await;
+    assert_eq!((s, v["engine"].as_str(), v["applies"].as_str(), v["auto"].as_bool(), v["changed"].as_bool()), (200, Some("codex"), Some("next_start"), Some(true), Some(true)), "{v}");
+    assert_eq!(engine_of(&env, scratch).await, "codex");
+    let markers = || async { env.events(scratch).await.into_iter().filter(|e| e["kind"] == "marker" && e["body"]["kind"] == "engine").collect::<Vec<_>>() };
+    let m = markers().await;
+    assert_eq!((m.len(), m[0]["body"]["from"].as_str(), m[0]["body"]["to"].as_str()), (1, Some("claude-code"), Some("codex")));
+    let log = writes(&env).await;
+    assert_eq!((log.len(), log[0]["key_name"].as_str()), (1, Some("worker-1")), "{log:?}");
+    let (s, v) = call(&env, &key, "POST", &path, Some(json!({"engine": "codex"}))).await;
+    assert_eq!((s, v["changed"].as_bool()), (200, Some(false)), "{v}");
+    assert_eq!(markers().await.len(), 1);
+}
+
+#[tokio::test]
+async fn the_engine_route_refuses_the_callers_own_thread_other_topics_and_non_worker_keys() {
+    let env = common::env().await;
+    let (key, own, scratch, _) = engine_fixture(&env).await;
+    let (w, r) = keys(&env).await;
+    let other = env.new_thread("elsewhere").await;
+    let route = |t: i64| format!("/api/agent/threads/{t}/engine");
+    let (s, v) = call(&env, &key, "POST", &route(own), Some(json!({"engine": "codex"}))).await;
+    assert_eq!(s, 400, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("your own thread"), "{v}");
+    assert_eq!(engine_of(&env, own).await, "claude-code");
+    assert_eq!(call(&env, &key, "POST", &route(other), Some(json!({"engine": "codex"}))).await.0, 403);
+    assert_eq!(call(&env, &w, "POST", &route(scratch), Some(json!({"engine": "codex"}))).await.0, 403);
+    assert_eq!(call(&env, &r, "POST", &route(scratch), Some(json!({"engine": "codex"}))).await.0, 403);
+    assert_eq!(call(&env, &key, "POST", &route(scratch), Some(json!({"engine": "gemini"}))).await.0, 400);
+    assert_eq!(call(&env, &key, "POST", &route(999), Some(json!({"engine": "codex"}))).await.0, 404);
+    assert_eq!(call(&env, &key, "POST", &route(scratch), Some(json!({"engine": "codex", "effort": "bogus"}))).await.0, 400);
+    assert_eq!(engine_of(&env, scratch).await, "claude-code");
+    assert_eq!(call(&env, &key, "POST", &route(scratch), Some(json!({"engine": "codex", "color": "red"}))).await.0, 400);
+}
+
+#[tokio::test]
+async fn a_busy_scratch_thread_keeps_its_engine() {
+    let env = common::env().await;
+    let (key, _own, scratch, _) = engine_fixture(&env).await;
+    env.call("POST", &format!("/api/threads/{scratch}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(scratch, 2).await;
+    env.engine.push("nier-2", nier::engine::EngineEventKind::ToolCall { id: "t".into(), name: "Bash".into(), input: json!({}) });
+    env.wait_events(scratch, 3).await;
+    let path = format!("/api/agent/threads/{scratch}/engine");
+    assert_eq!(call(&env, &key, "POST", &path, Some(json!({"engine": "pi"}))).await.0, 409);
+    assert_eq!(engine_of(&env, scratch).await, "claude-code");
+    env.engine.push("nier-2", nier::engine::EngineEventKind::ToolResult { tool_use_id: "t".into(), content: "x".into(), is_error: false });
+    env.engine.push("nier-2", nier::engine::EngineEventKind::AssistantText { text: "ok".into(), message_id: None, stop_reason: Some("end_turn".into()) });
+    env.engine.push("nier-2", nier::engine::EngineEventKind::TurnEnd);
+    env.idle(scratch).await;
+    let (s, v) = call(&env, &key, "POST", &path, Some(json!({"engine": "pi"}))).await;
+    assert_eq!((s, v["applies"].as_str()), (200, Some("now")), "{v}");
+    assert_eq!(engine_of(&env, scratch).await, "pi");
 }
 
 #[tokio::test]

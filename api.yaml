@@ -455,6 +455,38 @@ paths:
         '404': {}
         '409':
           description: the thread has a running session
+  /api/agent/threads/{id}/engine:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_engine
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ThreadEngineIn'
+        required: true
+      responses:
+        '200':
+          description: the same change as POST /api/threads/{id}/engine (swap rules, engine marker), then model and effort when given; applies is now, after_turn or next_start
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThreadEngineOut'
+        '400':
+          description: unknown engine, model or effort outside the target engine's lists, or the caller's own thread
+        '403':
+          description: not a worker key, or a thread of another topic
+        '404': {}
+        '409':
+          description: the thread is done, its agent is working, waits for an answer or runs a background command; or the engine takes no model or effort
   /api/agent/threads/{id}/events:
     get:
       tags:
@@ -6601,6 +6633,62 @@ components:
           - integer
           - 'null'
           format: int64
+        thread_id:
+          type: integer
+          format: int64
+    ThreadEngineIn:
+      type: object
+      required:
+      - engine
+      properties:
+        dry_run:
+          type: boolean
+        effort:
+          type:
+          - string
+          - 'null'
+        engine:
+          type: string
+        model:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    ThreadEngineOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      - thread_id
+      - engine
+      - auto
+      - plan
+      properties:
+        applies:
+          type:
+          - string
+          - 'null'
+          description: now, after_turn or next_start; null on a dry run
+        auto:
+          type: boolean
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        effort:
+          type:
+          - string
+          - 'null'
+        engine:
+          type: string
+        model:
+          type:
+          - string
+          - 'null'
+        plan:
+          type: array
+          items:
+            type: string
         thread_id:
           type: integer
           format: int64

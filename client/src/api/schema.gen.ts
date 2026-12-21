@@ -1119,6 +1119,25 @@ export interface ThreadAccount {
   thread_id: number;
 }
 
+export interface ThreadEngineIn {
+  dry_run?: boolean;
+  effort?: string | null;
+  engine: string;
+  model?: string | null;
+}
+
+export interface ThreadEngineOut {
+  applies?: string | null;
+  auto: boolean;
+  changed: boolean;
+  dry_run: boolean;
+  effort?: string | null;
+  engine: string;
+  model?: string | null;
+  plan: string[];
+  thread_id: number;
+}
+
 export interface ThreadRow {
   archived: boolean;
   created: number;

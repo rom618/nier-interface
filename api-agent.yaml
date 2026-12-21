@@ -598,6 +598,36 @@ routes:
     '401': no key, or a wrong key
     '404': topic, row or file not found
     '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: threads.engine
+  method: POST
+  path: /api/agent/threads/{id}/engine
+  does: 'switch a thread of your own topic to another engine, optionally with a model and effort of that engine; the same change as the engine menu: an idle worker is swapped now, else the next message starts on the new engine; a marker shows it in the conversation; never your own thread'
+  when: you need to run something on another engine (a live check of Antigravity, Codex or pi) in a scratch thread of your topic
+  params:
+    id: row id
+  body:
+    dry_run: true runs every check and answers the plan (empty when nothing would change) without writing; default false
+    effort: effort
+    engine: 'required: engine'
+    model: model
+  destructive: false
+  answer:
+    dry_run: false
+    changed: true
+    thread_id: 102
+    engine: agy
+    model: null
+    effort: null
+    applies: next_start
+    auto: true
+    plan:
+    - engine Claude Code → Antigravity
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '403': a read key on a write, or an item agents may not change (La Poste message, imported TODO line)
+    '404': topic, row or file not found
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
 - id: threads.events
   method: GET
   path: /api/agent/threads/{id}/events

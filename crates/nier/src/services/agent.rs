@@ -505,6 +505,66 @@ pub async fn item_owner(state: &AppState, id: i64, owner: iq::Owner, actor: &str
     recorded(state, "item_owner", &row, after, &summary, actor).await
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ThreadEngineOut {
+    pub dry_run: bool,
+    pub changed: bool,
+    pub thread_id: i64,
+    pub engine: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// now, after_turn or next_start; null on a dry run
+    pub applies: Option<String>,
+    pub auto: bool,
+    pub plan: Vec<String>,
+}
+
+pub async fn thread_engine(state: &AppState, caller_thread: Option<i64>, thread_id: i64, engine: &str, model: Option<String>, effort: Option<String>, dry_run: bool) -> ServiceResult<ThreadEngineOut> {
+    use crate::services::topic_ops;
+    let Some(caller_id) = caller_thread else {
+        return Err(ServiceError::Forbidden("only a Nier worker's own key (NIER_AGENT_KEY) changes a thread's engine, and only in its own topic".into()));
+    };
+    let target = tq::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let caller = tq::get_thread(&state.pool, caller_id).await?.ok_or(ServiceError::NotFound)?;
+    if target.topic_id != caller.topic_id {
+        return Err(ServiceError::Forbidden(format!("thread {thread_id} is not in your topic; only threads of your own topic")));
+    }
+    if target.id == caller.id {
+        return Err(ServiceError::BadRequest("that is your own thread: changing its engine would replace you in the middle of your turn; use another thread of your topic".into()));
+    }
+    if !topic_ops::is_engine(engine) {
+        return Err(ServiceError::BadRequest(format!("engine must be one of {}", topic_ops::engine_ids().join(", "))));
+    }
+    if target.state == "done" {
+        return Err(ServiceError::Conflict("thread is done".into()));
+    }
+    topic_ops::check_model_effort(state, engine, &model.clone().map(Some), &effort.clone().map(Some)).await?;
+    let mut plan = Vec::new();
+    if target.engine != engine {
+        plan.push(format!("engine {} \u{2192} {}", topic_ops::engine_label(&target.engine), topic_ops::engine_label(engine)));
+    }
+    if let Some(m) = model.as_ref().filter(|m| target.model.as_ref() != Some(m)) {
+        plan.push(format!("model {} \u{2192} {m}", target.model.as_deref().unwrap_or("default")));
+    }
+    if let Some(e) = effort.as_ref().filter(|e| target.effort.as_ref() != Some(e)) {
+        plan.push(format!("effort {} \u{2192} {e}", target.effort.as_deref().unwrap_or("default")));
+    }
+    let auto = !state.engine.has(engine, "permission_modes");
+    if dry_run {
+        return Ok(ThreadEngineOut { dry_run: true, changed: false, thread_id, engine: engine.to_string(), model: model.or(target.model), effort: effort.or(target.effort), applies: None, auto, plan });
+    }
+    let switched = topic_ops::set_engine(state, thread_id, engine).await?;
+    let mut applies = switched.applies;
+    if model.is_some() || effort.is_some() {
+        let set = topic_ops::set_model_effort(state, thread_id, model.map(Some), effort.map(Some)).await?;
+        if set.applies != "next_start" {
+            applies = set.applies;
+        }
+    }
+    let now = tq::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    Ok(ThreadEngineOut { dry_run: false, changed: !plan.is_empty(), thread_id, engine: now.engine, model: now.model, effort: now.effort, applies: Some(applies), auto: switched.auto, plan })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

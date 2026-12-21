@@ -77,6 +77,7 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   `unarchive_thread` with Undo; archiving stops the thread's idle worker and answers 409 while the
   thread has a running session. Topic views give each thread `archived` and `last_activity` (its
   last visible message), the topic's `last_activity` is the latest of them.
+- UC-thread-engine-1 (cargo) `POST /api/agent/threads/{id}/engine {engine, model?, effort?, dry_run=false}` with a worker's own key switches a thread of that worker's topic exactly like the engine menu (swap rules, engine marker); 400 on the caller's own thread, an unknown engine, or a model or effort outside the target engine's lists (checked before anything changes); 403 for a thread of another topic or a key that is not a worker's; 409 while that thread's agent works.
 - UC-move-events-1 (cargo) `POST /api/agent/threads/{id}/events/move {from_event, to_event?,
   to_thread, dry_run=true}` moves a span of a thread's messages (to its end without `to_event`)
   after the last message of another existing thread, in the same topic or another; the dry run

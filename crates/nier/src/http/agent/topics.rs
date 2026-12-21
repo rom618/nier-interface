@@ -189,6 +189,27 @@ pub async fn unarchive_thread(State(state): State<AppState>, WriteKey(key): Writ
     thread_archive(&state, &key, "POST /api/agent/threads/{id}/unarchive", id, false, body.dry_run).await
 }
 
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadEngineIn {
+    pub engine: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/api/agent/threads/{id}/engine", tag = "agent", operation_id = "agent_threads_engine", params(("id" = i64, Path)), request_body = ThreadEngineIn, responses((status = 200, body = agent::ThreadEngineOut, description = "the same change as POST /api/threads/{id}/engine (swap rules, engine marker), then model and effort when given; applies is now, after_turn or next_start"), (status = 400, description = "unknown engine, model or effort outside the target engine's lists, or the caller's own thread"), (status = 403, description = "not a worker key, or a thread of another topic"), (status = 404), (status = 409, description = "the thread is done, its agent is working, waits for an answer or runs a background command; or the engine takes no model or effort")))]
+pub async fn thread_engine(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<ThreadEngineIn>) -> Result<Json<Value>, AgentError> {
+    write(&state, &key, "POST /api/agent/threads/{id}/engine", body.dry_run, async {
+        let caller = crate::services::agent_keys::worker_thread(&state.pool, &key).await?;
+        let out = agent::thread_engine(&state, caller, id, &body.engine, body.model.clone(), body.effort.clone(), body.dry_run).await?;
+        let summary = format!("engine of thread {id}: {}", if out.plan.is_empty() { "unchanged".into() } else { out.plan.join(", ") });
+        done(&out, summary, None)
+    })
+    .await
+}
+
 async fn thread_archive(state: &AppState, key: &crate::services::agent_keys::AgentKey, route: &str, id: i64, archived: bool, dry_run: bool) -> Result<Json<Value>, AgentError> {
     write(state, key, route, dry_run, async {
         let out: ChangeOut = crate::services::topic_change::thread_ops::archive_thread(state, id, archived, &actor(key), dry_run).await?;
