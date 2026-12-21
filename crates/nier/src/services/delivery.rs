@@ -4,7 +4,7 @@ use crate::db::events as events_q;
 use crate::db::held::HeldRow;
 use crate::db::items::ItemRow;
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::bugs::{self, BugKind};
+use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::conversation::{Append, EventView};
 pub use crate::services::conversation::{WHY_DIALOG_OPEN, WHY_HELD_RESENT, WHY_INTERRUPTED_START, WHY_RESTARTED, confirm_restarted, publish};
 use crate::services::ports::WorkerControl;
@@ -169,7 +169,7 @@ async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: 
         }
         Err(e) => {
             if !matches!(e, ServiceError::Conflict(_) | ServiceError::DiskFull(_)) {
-                bugs::report(state, BugKind::DeliveryFailed, None, &format!("a message of thread {thread_id} was not delivered: {e}")).await;
+                bugs::report_with(state, BugKind::DeliveryFailed, None, &format!("a message of thread {thread_id} was not delivered: {e}"), BugContext::default().with("thread_id", thread_id)).await;
             }
             publish(state, thread_id, event_id, "failed", Some(&e.to_string())).await;
         }

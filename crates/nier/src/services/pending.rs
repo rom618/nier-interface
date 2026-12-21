@@ -4,7 +4,7 @@ use crate::db::pending::{self as q, PendingRow};
 use crate::db::items::{self as items_q, By, NewItem};
 use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::bugs::{self, BugKind};
+use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::stream::StreamMsg;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -205,7 +205,7 @@ impl Drop for HoldGuard {
         tokio::spawn(async move {
             state.pending_waiters.take(id);
             tracing::warn!(target: "applog", component = "pending", pending = id, "permission hook lost");
-            bugs::report(&state, BugKind::PermissionHookLost, None, &format!("permission hook of pending {id} ended without an answer")).await;
+            bugs::report_with(&state, BugKind::PermissionHookLost, None, &format!("permission hook of pending {id} ended without an answer"), BugContext::default().with("pending_id", id)).await;
             match keeps_form(&state, id).await {
                 Ok(true) => return,
                 Ok(false) => {}

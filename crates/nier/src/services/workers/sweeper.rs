@@ -1,7 +1,7 @@
 use crate::AppState;
 use crate::db::workers::{self as q};
 use crate::db::now_ms;
-use crate::services::bugs::{self, BugKind};
+use crate::services::bugs::{self, BugContext, BugKind};
 use std::time::Duration;
 use super::*;
 
@@ -34,11 +34,11 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
         let waiting_on_user = crate::db::pending::count_open_for_thread(&state.pool, running.thread_id).await.unwrap_or(0) > 0;
         let tick = running.apply(WorkerEvent::SweepTick { waiting_on_user, disk_full, stuck_secs: state.config.stuck_secs }, now);
         if tick.stuck {
-            bugs::report(state, BugKind::WorkerStuck, None, &format!("thread {} works without transcript growth", running.thread_id)).await;
+            bugs::report_with(state, BugKind::WorkerStuck, None, &format!("thread {} works without transcript growth", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
             report.stuck += 1;
         }
         if tick.compact_timeout {
-            bugs::report(state, BugKind::CompactNoBoundary, None, &format!("thread {} asked for /compact and no compact boundary came", running.thread_id)).await;
+            bugs::report_with(state, BugKind::CompactNoBoundary, None, &format!("thread {} asked for /compact and no compact boundary came", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
         }
         let cutoff = now - state.config.undelivered_secs * 1000;
         let tool_holds = running.read(|s| !s.open_tools.is_empty() || s.tools_idle_since >= cutoff || (s.working && !s.stuck_reported && s.turn_open_in_transcript()));

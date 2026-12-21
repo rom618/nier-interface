@@ -6,7 +6,7 @@ use crate::db::{now_ms, pending as pending_q, topics as topics_q};
 use crate::engine::{EngineError, WorkerHandle, WorkerSpec};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bootstrap::{self, HandoffState, TailItem};
-use crate::services::bugs::{self, BugKind};
+use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::conversation::{self, Append};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -99,7 +99,7 @@ pub async fn ensure(state: &AppState, thread_id: i64) -> ServiceResult<Arc<Runni
     if let Some(row) = q::live_for_thread(&state.pool, thread_id).await? {
         let handle = WorkerHandle { name: row.tmux_name.clone() };
         if state.engine.alive(&handle).await {
-            bugs::report(state, BugKind::TwoWorkersOneThread, None, &format!("worker row {} alive but not tracked", row.id)).await;
+            bugs::report_with(state, BugKind::TwoWorkersOneThread, None, &format!("worker row {} alive but not tracked", row.id), BugContext::default().with("thread_id", thread_id).with("worker_id", row.id)).await;
             return Err(ServiceError::Conflict("a worker for this thread is not tracked".into()));
         }
         set_dead(state, row.id).await?;
@@ -163,11 +163,11 @@ pub(super) async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRo
         if !moves.iter().any(|m| m.dir == "in") && bootstrap::is_stale(h.modified_ms, last_ts) {
             let newer = events_q::count_visible_since(&state.pool, thread.id, h.modified_ms).await?;
             if newer > live_rows {
-                bugs::report(state, BugKind::HandoffStale, None, &format!("handoff {} is older than the last visible event and the bootstrap tail lost {} newer events", h.path.display(), newer - live_rows)).await;
+                bugs::report_with(state, BugKind::HandoffStale, None, &format!("handoff {} is older than the last visible event and the bootstrap tail lost {} newer events", h.path.display(), newer - live_rows), BugContext::default().with("thread_id", thread.id)).await;
             }
         }
     } else if had_previous && !tail.is_empty() && !rewound {
-        bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("thread {} restarted without a handoff file", thread.id)).await;
+        bugs::report_with(state, BugKind::BootstrapNoHandoff, None, &format!("thread {} restarted without a handoff file", thread.id), BugContext::default().with("thread_id", thread.id)).await;
     }
     let handoff_state = match handoff {
         Some(h) => HandoffState::Present { text: h.text },
@@ -217,7 +217,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
     let worker_id = match projection::insert(&state.pool, thread.id, &thread.engine, &token_hash(&token), now).await? {
         InsertOutcome::Inserted(id) => id,
         InsertOutcome::LiveWorkerExists => {
-            bugs::report(state, BugKind::TwoWorkersOneThread, None, &format!("second worker requested for thread {}", thread.id)).await;
+            bugs::report_with(state, BugKind::TwoWorkersOneThread, None, &format!("second worker requested for thread {}", thread.id), BugContext::default().with("thread_id", thread.id)).await;
             return Err(ServiceError::Conflict("thread already has a worker".into()));
         }
     };
@@ -256,7 +256,7 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
             set_dead(state, worker_id).await?;
             if matches!(e, EngineError::StartBlocked) {
                 tracing::warn!(target: "applog", component = "workers", topic = topic.id, thread = thread.id, reason = "no_transcript", "worker start blocked");
-                bugs::report(state, BugKind::WorkerStartBlocked, None, &format!("worker {worker_id} of thread {} wrote no transcript (trust dialog?)", thread.id)).await;
+                bugs::report_with(state, BugKind::WorkerStartBlocked, None, &format!("worker {worker_id} of thread {} wrote no transcript (trust dialog?)", thread.id), BugContext::default().with("topic_id", topic.id).with("thread_id", thread.id).with("worker_id", worker_id)).await;
             }
             return Err(ServiceError::Internal(format!("worker did not start: {e}")));
         }
