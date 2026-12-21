@@ -228,6 +228,9 @@ impl Engine for FakeEngine {
         let w = workers.get_mut(&handle.name).ok_or_else(|| EngineError::NoWorker(handle.name.clone()))?;
         w.pressed.push(key);
         drop(workers);
+        if key == Key::Escape && self.boxes.lock().unwrap().get(&handle.name) == Some(&InputBox::Dialog) {
+            self.set_input_box(&handle.name, InputBox::Text(String::new()));
+        }
         if matches!(key, Key::ClearInput(_)) && !self.clear_ignored.load(Ordering::SeqCst) {
             let delay = self.clear_delay_ms.load(Ordering::SeqCst);
             if delay == 0 {
