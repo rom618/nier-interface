@@ -143,8 +143,17 @@ pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: boo
     if overtaken.is_empty() && !now && !text.starts_with('!') && crate::services::held::should_hold(state, &thread).await? {
         return Ok(Posted::Held(crate::services::held::hold(state, thread_id, text).await?));
     }
-    let ids = overtaken.iter().map(|o| o.pending_id).collect();
-    let context = overtaken.iter().filter_map(|o| o.context.as_deref()).collect::<Vec<_>>().join("\n");
+    if !now && super::control::dialog_shown(state, thread_id).await {
+        let note = overtaken.iter().filter(|o| o.blocked).filter_map(|o| o.context.as_deref()).collect::<Vec<_>>().join("\n");
+        let held = if note.is_empty() { text.to_string() } else { format!("{note}\n{text}") };
+        let id = crate::services::held::hold(state, thread_id, &held).await?;
+        if let Err(e) = crate::services::pending_kept::adopt_thread(state, thread_id).await {
+            tracing::warn!(error = %e, thread_id, "the open question dialog was not adopted as a form");
+        }
+        return Ok(Posted::Held(id));
+    }
+    let ids = overtaken.iter().filter(|o| !o.blocked).map(|o| o.pending_id).collect();
+    let context = overtaken.iter().filter(|o| !o.blocked).filter_map(|o| o.context.as_deref()).collect::<Vec<_>>().join("\n");
     let event = if context.is_empty() { send_message(state, thread_id, text).await? } else { send_with_context(state, thread_id, text, &context).await? };
     Ok(Posted::Sent(event, ids))
 }

@@ -44,7 +44,11 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     let written = match folder {
         Some(folder) => {
             let path = bootstrap::thread_handoff_dir(&folder, running.thread_id).join(format!("handoff-{}.md", now_ms()));
-            state.engine.request_handoff(&running.handle, &path).await.map_err(|e| e.to_string())
+            let seen = running.read(|s| s.lines_seen);
+            tokio::select! {
+                written = state.engine.request_handoff(&running.handle, &path) => written.map_err(|e| e.to_string()),
+                why = turn_ended(running, seen, state.config.handoff_grace_ms) => Err(why),
+            }
         }
         None => Err("its topic folder was not found".to_string()),
     };
@@ -68,6 +72,14 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     mark_dead(state, running, "cold").await;
     tracing::info!(target: "applog", component = "workers", thread = running.thread_id, worker = running.worker_id, reason = if engine.is_some() { "engine_change" } else { "swap" }, "worker stop");
     Ok(summary)
+}
+
+async fn turn_ended(running: &Running, seen: u64, grace_ms: u64) -> String {
+    while running.read(|s| s.lines_at_turn_end) <= seen {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(grace_ms)).await;
+    "the agent's turn ended without writing it".to_string()
 }
 
 fn abort_swap(state: &AppState, running: &Running) {

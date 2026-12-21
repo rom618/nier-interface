@@ -102,6 +102,7 @@ pub enum Key {
 pub enum InputBox {
     Unreadable,
     Hidden,
+    Dialog,
     Busy,
     Text(String),
 }

@@ -49,6 +49,11 @@ pub async fn count_open_for_thread(pool: &Pool, thread_id: i64) -> Result<i64, D
     sqlx::query_scalar("SELECT count(*) FROM pending WHERE thread_id = ? AND answered IS NULL").bind(thread_id).fetch_one(pool).await
 }
 
+pub async fn set_hook_lost(pool: &Pool, id: i64, lost: bool) -> Result<(), DbError> {
+    sqlx::query("UPDATE pending SET hook_lost = ? WHERE id = ? AND answered IS NULL").bind(lost).bind(id).execute(pool).await?;
+    Ok(())
+}
+
 pub async fn answer(pool: &Pool, id: i64, answer_json: &str, session: &str, now: i64) -> Result<bool, DbError> {
     let r = sqlx::query("UPDATE pending SET answered = ?, answer_json = ?, answered_by_session = ? WHERE id = ? AND answered IS NULL")
         .bind(now)

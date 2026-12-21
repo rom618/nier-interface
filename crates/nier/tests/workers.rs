@@ -129,6 +129,53 @@ async fn swap_without_handoff_reports_bug_and_restarts_from_the_record() {
 }
 
 #[tokio::test]
+async fn pausing_a_thread_whose_agent_writes_no_summary_stops_its_worker() {
+    let env = common::env().await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.idle(t).await;
+    env.engine.set_no_handoff(true);
+    let (s, _) = env.call("POST", &format!("/api/threads/{t}/pause"), None).await;
+    assert_eq!(s.as_u16(), 200);
+    common::wait_for("the worker is stopped", async || env.state.workers.get(t).is_none()).await;
+    assert!(!env.engine.live_names().await.contains(&"nier-1".to_string()));
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/archive"), Some(json!({"dry_run": false}))).await;
+    assert_eq!(s.as_u16(), 200, "{v}");
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_without_the_handoff_ends_the_wait() {
+    let env = common::env_with(|c| c.handoff_grace_ms = 50).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.idle(t).await;
+    env.engine.set_no_handoff(true);
+    env.engine.set_handoff_delay_ms(60_000);
+    let (s, v) = tokio::time::timeout(std::time::Duration::from_secs(10), env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": "pi"})))).await.unwrap();
+    assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("now")), "{v}");
+    assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 1);
+    assert!(env.state.workers.get(t).is_none());
+}
+
+#[tokio::test]
+async fn a_turn_that_never_ends_leaves_the_wait_to_the_engine() {
+    let env = common::env_with(|c| c.handoff_grace_ms = 50).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.idle(t).await;
+    env.engine.set_hold_turn_end(true);
+    env.engine.set_handoff_delay_ms(1500);
+    let (s, v) = env.call("POST", &format!("/api/threads/{t}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("now")), "{v}");
+    assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 0);
+    let folder = env.topic_folder("job").await;
+    assert!(bootstrap::latest_handoff(&folder, t, None).is_some());
+}
+
+#[tokio::test]
 async fn died_worker_is_reported_and_next_message_starts_a_fresh_one() {
     let env = common::env().await;
     let t = env.new_thread("job").await;

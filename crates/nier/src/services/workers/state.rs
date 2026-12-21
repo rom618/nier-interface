@@ -513,6 +513,19 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_end_with_no_new_line_does_not_pass_the_lines_seen_before_a_request() {
+        let mut s = status();
+        count_lines(&mut s, &EngineEventKind::AssistantText { text: "a".into(), message_id: None, stop_reason: None });
+        count_lines(&mut s, &EngineEventKind::TurnEnd);
+        let seen = s.lines_seen;
+        count_lines(&mut s, &EngineEventKind::TurnEnd);
+        assert!(s.lines_at_turn_end <= seen);
+        count_lines(&mut s, &EngineEventKind::UserText { text: "prompt".into() });
+        count_lines(&mut s, &EngineEventKind::TurnEnd);
+        assert!(s.lines_at_turn_end > seen);
+    }
+
+    #[test]
     fn clearing_the_hold_forgets_it() {
         let mut s = status();
         step(&mut s, WorkerEvent::BootstrapInterrupted(42), 200);
