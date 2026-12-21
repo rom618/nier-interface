@@ -127,7 +127,7 @@ pub async fn dismiss(state: &AppState, id: i64) -> ServiceResult<ItemView> {
         return Err(ServiceError::Conflict("a worker waits for this item; answer it".into()));
     }
     if item.kind == "script" && item.state == "open" {
-        return dismiss_script(state, item).await;
+        return dismiss_script(state, item, "the user chose not to run it now; do not run it yourself".into()).await;
     }
     if item.laposte_mid.is_some() {
         return crate::services::laposte::dismiss(state, item).await;
@@ -138,12 +138,11 @@ pub async fn dismiss(state: &AppState, id: i64) -> ServiceResult<ItemView> {
     publish(state, q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?).await
 }
 
-async fn dismiss_script(state: &AppState, item: ItemRow) -> ServiceResult<ItemView> {
+pub(crate) async fn dismiss_script(state: &AppState, item: ItemRow, note: String) -> ServiceResult<ItemView> {
     if item.run_state.is_some() {
         return Err(ServiceError::Conflict("the script ran or is running".into()));
     }
-    let note = "the user chose not to run it now; do not run it yourself";
-    if !q::select(&state.pool, item.id, Some("not run"), Some(note), now_ms()).await? {
+    if !q::select(&state.pool, item.id, Some("not run"), Some(&note), now_ms()).await? {
         return Err(ServiceError::Conflict("item is already closed".into()));
     }
     let row = q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?;
