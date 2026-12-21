@@ -1174,6 +1174,58 @@ async fn an_interrupted_bootstrap_given_back_in_the_box_is_cleared_without_faili
 }
 
 #[tokio::test]
+async fn an_interrupted_bootstrap_shown_as_a_placeholder_is_cleared_without_failing_a_message() {
+    let env = common::env_with(|c| {
+        c.bootstrap_wait_ms = 60_000;
+        c.background_wait_ms = 200;
+    })
+    .await;
+    let t = env.new_thread("job").await;
+    env.engine.set_hold_turn_end(true);
+    env.engine.set_silent(true);
+    let id = post_message(&env, t, "first words").await;
+    env.wait_sent("nier-1", 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let bootstrap = env.engine.sent("nier-1")[0].clone();
+    let newlines = bootstrap.matches('\n').count();
+    env.engine.set_input_box("nier-1", nier::engine::InputBox::Text(format!("[Pasted text #7 +{newlines} lines]")));
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    assert_held(&env, t, id).await;
+    common::wait_for("the worker to settle", async || !worker_is_working(&env, t).await).await;
+    assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::Escape, nier::engine::Key::ClearInput(2)]);
+}
+
+async fn app_message_shown_as_a_placeholder(extra: usize) -> (common::Env, i64, i64) {
+    let (env, t, _) = settle_env().await;
+    let text = format!("{}\nsecond line\nthird line\nfourth line\nfifth line", nier::engine::APP_LABEL);
+    let id = nier::services::workers::send_from_app(&env.state, t, &text).await.unwrap().id;
+    env.wait_delivery(t, id, "delivered").await;
+    let sent = env.engine.sent("nier-1").last().unwrap().clone();
+    let newlines = sent.matches('\n').count() + extra;
+    env.engine.set_input_box("nier-1", nier::engine::InputBox::Text(format!("[Pasted text #3 +{newlines} lines]")));
+    env.call("POST", &format!("/api/threads/{t}/interrupt"), None).await;
+    (env, t, id)
+}
+
+#[tokio::test]
+async fn an_app_message_shown_as_a_placeholder_is_cleared_and_given_back() {
+    let (env, t, id) = app_message_shown_as_a_placeholder(0).await;
+    let e = env.wait_delivery(t, id, "failed").await;
+    assert_eq!(e["body"]["error"], nier::services::conversation::WHY_INTERRUPTED_BEFORE_READ);
+    assert!(!worker_is_working(&env, t).await);
+    assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::Escape, nier::engine::Key::ClearInput(2)]);
+}
+
+#[tokio::test]
+async fn a_placeholder_with_the_wrong_line_count_is_left_alone() {
+    let (env, t, id) = app_message_shown_as_a_placeholder(3).await;
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    assert_eq!(env.wait_delivery(t, id, "delivered").await["body"]["delivery"], "delivered");
+    assert!(worker_is_working(&env, t).await);
+    assert_eq!(env.engine.pressed("nier-1"), vec![nier::engine::Key::Escape]);
+}
+
+#[tokio::test]
 async fn results_sent_to_a_fresh_worker_wait_for_the_bootstrap_turn() {
     let env = common::env_with(|c| c.bootstrap_wait_ms = 5000).await;
     let t = env.new_thread("job").await;
