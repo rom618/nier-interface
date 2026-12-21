@@ -117,6 +117,8 @@ pub fn verb_for(name: &str, input: &Value) -> String {
     }
 }
 
+pub const WAITING_VERB: &str = "Waiting for your answer";
+
 pub fn result_summary(content: &str) -> String {
     let lines = content.lines().filter(|l| !l.is_empty()).count();
     match lines {
@@ -156,6 +158,7 @@ impl TurnState {
 
     pub fn verb(&self) -> String {
         match self.tools.iter().rev().find(|t| t.running) {
+            Some(t) if crate::services::model::turn::asks_person(&t.name, &Value::Null) => WAITING_VERB.into(),
             Some(t) => {
                 let input = serde_json::json!({"command": t.arg, "file_path": t.arg, "pattern": t.arg, "url": t.arg, "query": t.arg, "description": t.arg});
                 verb_for(&t.name, &input)
@@ -228,6 +231,16 @@ mod tests {
         assert_eq!(background_id("Command did not complete within its 120s timeout and was moved to the background (ID: b3). Output").as_deref(), Some("b3"));
         assert_eq!(background_id("Monitor started (task b4, expires in 30m)").as_deref(), Some("b4"));
         assert_eq!(background_id("ok was moved to the background (ID: b5)"), None);
+    }
+
+    #[test]
+    fn a_running_question_waits_for_the_person() {
+        let mut t = TurnState::default();
+        t.start(1);
+        t.tool_call("q", "AskUserQuestion", &json!({"questions": []}));
+        assert_eq!(t.verb(), WAITING_VERB);
+        t.tool_result("q", "answered");
+        assert_eq!(t.verb(), "Thinking");
     }
 
     #[test]
