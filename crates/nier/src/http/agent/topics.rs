@@ -189,6 +189,12 @@ pub async fn unarchive_thread(State(state): State<AppState>, WriteKey(key): Writ
     thread_archive(&state, &key, "POST /api/agent/threads/{id}/unarchive", id, false, body.dry_run).await
 }
 
+#[utoipa::path(get, path = "/api/agent/threads/{id}/worker", tag = "agent", operation_id = "agent_threads_worker", params(("id" = i64, Path)), responses((status = 200, body = crate::services::model::worker::WorkerSnapshot, description = "the entry GET /api/workers gives for that thread; {\"state\": \"cold\"} when no worker runs"), (status = 403, description = "not a worker key, or a thread of another topic"), (status = 404)))]
+pub async fn thread_worker(State(state): State<AppState>, axum::Extension(key): axum::Extension<crate::services::agent_keys::AgentKey>, Path(id): Path<i64>) -> Result<Json<Value>, AgentError> {
+    let caller = crate::services::agent_keys::worker_thread(&state.pool, &key).await?;
+    Ok(Json(agent::thread_worker(&state, caller, id).await?))
+}
+
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadEngineIn {

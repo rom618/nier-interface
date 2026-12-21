@@ -565,6 +565,21 @@ pub async fn thread_engine(state: &AppState, caller_thread: Option<i64>, thread_
     Ok(ThreadEngineOut { dry_run: false, changed: !plan.is_empty(), thread_id, engine: now.engine, model: now.model, effort: now.effort, applies: Some(applies), auto: switched.auto, plan })
 }
 
+pub async fn thread_worker(state: &AppState, caller_thread: Option<i64>, thread_id: i64) -> ServiceResult<serde_json::Value> {
+    let Some(caller_id) = caller_thread else {
+        return Err(ServiceError::Forbidden("only a Nier worker's own key (NIER_AGENT_KEY) reads a thread's worker, and only in its own topic".into()));
+    };
+    let target = tq::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let caller = tq::get_thread(&state.pool, caller_id).await?.ok_or(ServiceError::NotFound)?;
+    if target.topic_id != caller.topic_id {
+        return Err(ServiceError::Forbidden(format!("thread {thread_id} is not in your topic; only threads of your own topic")));
+    }
+    match state.workers.get(thread_id) {
+        Some(running) => serde_json::to_value(crate::services::workers::live::snapshot_of(state, &running).await?).map_err(|e| ServiceError::Internal(e.to_string())),
+        None => Ok(serde_json::json!({"state": "cold"})),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

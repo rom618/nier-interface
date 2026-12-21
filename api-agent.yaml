@@ -757,6 +757,35 @@ routes:
   errors:
     '401': no key, or a wrong key
     '404': topic, row or file not found
+- id: threads.worker
+  method: GET
+  path: /api/agent/threads/{id}/worker
+  does: 'the live state of the worker of a thread of your own topic, yourself included: the entry of the web app''s worker snapshot (state, turn, hold, bg, and meta with model, effort, context used, size and percent, cache); {"state": "cold"} when no worker runs'
+  when: you check a live run in another thread of your topic, such as the context gauge after an engine switch
+  params:
+    id: row id
+  body: null
+  destructive: false
+  answer:
+    state: idle
+    turn: false
+    hold: false
+    bg: 0
+    meta:
+      model_id: gemini-3-pro
+      model_name: gemini-3-pro
+      effort: high
+      ctx_used: 21000
+      ctx_size: 1000000
+      ctx_pct: 2.0
+      cache_warm: false
+      cache_expires_at: null
+      cache_until: null
+      warm_until: null
+      source: status
+  errors:
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
 - id: todo.import
   method: POST
   path: /api/agent/todo/import

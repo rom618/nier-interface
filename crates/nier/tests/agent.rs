@@ -1014,6 +1014,29 @@ async fn a_busy_scratch_thread_keeps_its_engine() {
 }
 
 #[tokio::test]
+async fn an_agent_reads_the_live_worker_of_threads_of_its_own_topic() {
+    let env = common::env().await;
+    let (key, own, scratch, _) = engine_fixture(&env).await;
+    let (w, _) = keys(&env).await;
+    let other = env.new_thread("elsewhere").await;
+    let route = |t: i64| format!("/api/agent/threads/{t}/worker");
+    assert_eq!(call(&env, &key, "GET", &route(scratch), None).await, (200, json!({"state": "cold"})));
+    env.call("POST", &format!("/api/threads/{scratch}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(scratch, 2).await;
+    env.idle(scratch).await;
+    let (_, all) = env.call("GET", "/api/workers", None).await;
+    let (s, v) = call(&env, &key, "GET", &route(scratch), None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["state"], all[scratch.to_string()]["state"]);
+    assert_eq!(v["meta"]["model_id"], all[scratch.to_string()]["meta"]["model_id"]);
+    assert!(v["meta"]["ctx_size"].as_i64().unwrap() > 0, "{v}");
+    assert_eq!(call(&env, &key, "GET", &route(own), None).await.0, 200);
+    assert_eq!(call(&env, &key, "GET", &route(other), None).await.0, 403);
+    assert_eq!(call(&env, &w, "GET", &route(scratch), None).await.0, 403);
+    assert_eq!(call(&env, &key, "GET", &route(999), None).await.0, 404);
+}
+
+#[tokio::test]
 async fn items_owner_moves_between_person_and_agent_and_undoes() {
     let env = common::env().await;
     let (w, _) = keys(&env).await;

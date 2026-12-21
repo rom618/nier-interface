@@ -632,6 +632,28 @@ paths:
               schema:
                 $ref: '#/components/schemas/ChangeOut'
         '404': {}
+  /api/agent/threads/{id}/worker:
+    get:
+      tags:
+      - agent
+      operationId: agent_threads_worker
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: 'the entry GET /api/workers gives for that thread; {"state": "cold"} when no worker runs'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerSnapshot'
+        '403':
+          description: not a worker key, or a thread of another topic
+        '404': {}
   /api/agent/todo/import:
     post:
       tags:
