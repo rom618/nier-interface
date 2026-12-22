@@ -116,3 +116,11 @@ pub async fn set_processed(pool: &Pool, mid: &str, now: i64) -> Result<(), DbErr
     sqlx::query("UPDATE laposte_messages SET processed = 1, updated = ? WHERE mid = ?").bind(now).bind(mid).execute(pool).await?;
     Ok(())
 }
+
+pub async fn senders_of_events(pool: &Pool, event_ids: &[i64]) -> Result<Vec<(i64, Option<String>, Option<String>)>, DbError> {
+    let marks = vec!["?"; event_ids.len()].join(",");
+    let sql = format!(
+        "SELECT m.forwarded_event_id, COALESCE(json_extract(t.body, '$.from.person'), json_extract(c.body, '$.from.person')), COALESCE(json_extract(t.body, '$.header'), json_extract(c.body, '$.header')) FROM laposte_messages m LEFT JOIN items t ON t.id = m.topic_item_id LEFT JOIN items c ON c.id = m.card_id WHERE m.forwarded_event_id IN ({marks})"
+    );
+    event_ids.iter().fold(sqlx::query_as(sqlx::AssertSqlSafe(sql)), |q, id| q.bind(id)).fetch_all(pool).await
+}

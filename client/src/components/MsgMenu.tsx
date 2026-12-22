@@ -7,6 +7,7 @@ export interface MsgMenuProps {
   text: string;
   rewindId: number | null;
   user: boolean;
+  app?: boolean;
   split?: { topic: number; thread: number; event: number } | null;
 }
 
@@ -17,7 +18,7 @@ const quote = (text: string) =>
     .map((l) => (l ? `> ${l}` : ">"))
     .join("\n") + "\n\n";
 
-export function MsgMenu({ text, rewindId, user, split }: MsgMenuProps) {
+export function MsgMenu({ text, rewindId, user, app, split }: MsgMenuProps) {
   const readOnly = useStore((s) => s.readOnly);
   const copy = () => {
     const done = navigator.clipboard?.writeText(text);
@@ -47,7 +48,7 @@ export function MsgMenu({ text, rewindId, user, split }: MsgMenuProps) {
                 openRewindAt(rewindId);
               }}
             >
-              {user ? "Rewind to before this" : "Rewind to here"}
+              {user || app ? "Rewind to before this" : "Rewind to here"}
             </button>
           )}
           <button

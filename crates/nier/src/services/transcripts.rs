@@ -936,7 +936,7 @@ pub async fn history(state: &AppState, thread_id: i64) -> ServiceResult<Vec<Hist
 pub async fn events(state: &AppState, transcript_id: i64, after: Option<i64>, limit: Option<i64>) -> ServiceResult<Vec<EventView>> {
     q::get(&state.pool, transcript_id).await?.ok_or(ServiceError::NotFound)?;
     let limit = limit.unwrap_or(200).clamp(1, 500);
-    Ok(events_q::events_of_transcript(&state.pool, transcript_id, after.unwrap_or(0), limit).await?.into_iter().map(EventView::from).collect())
+    crate::services::conversation::views(state, events_q::events_of_transcript(&state.pool, transcript_id, after.unwrap_or(0), limit).await?).await
 }
 
 pub fn spawn_scanner(state: AppState) -> tokio::task::JoinHandle<()> {

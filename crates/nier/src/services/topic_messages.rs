@@ -5,7 +5,7 @@ use crate::db::now_ms;
 use serde::Serialize;
 use crate::services::ports::WorkerControl;
 
-pub const HEADER_PREFIX: &str = "Message from the agent of topic ";
+pub use crate::services::model::event::HEADER_PREFIX;
 pub const MAX_PER_WINDOW: i64 = 10;
 pub const WINDOW_MS: i64 = 10 * 60_000;
 
@@ -117,5 +117,18 @@ mod tests {
         let h = header(&topic, Some(3), &thread(9, 1, false, "active"));
         assert!(h.starts_with(HEADER_PREFIX));
         assert!(h.contains("\"home\" (slot 3), thread \"t9\"") && h.contains("topic 7 and thread 9") && h.contains("colleague working for the same user"), "{h}");
+    }
+
+    #[test]
+    fn the_header_reads_back_to_the_names_and_ids_it_was_written_with() {
+        let mut topic = topics_q::TopicRow { id: 7, name: "home".into(), kind: "task".into(), state: "active".into(), folder: String::new(), perm_mode: "auto".into(), created: 0, updated: 0, goal: None, notes: None, doc_page: None, private: false, default_engine: "claude-code".into() };
+        let mut th = thread(9, 1, false, "active");
+        for (name, title, slot) in [("home", "t9", Some(3)), ("radis", "requests", None), ("say \"hi\"", "a \"b\" › c", Some(12)), ("x, thread \"y\"", "z (slot 4)", None), ("a › b", "", Some(1))] {
+            topic.name = name.into();
+            th.title = title.into();
+            let h = header(&topic, slot, &th);
+            assert_eq!(crate::services::model::event::parse_header(&format!("{h}\n\nbody")), Some((7, name.to_string(), 9, title.to_string())), "{h}");
+        }
+        assert_eq!(crate::services::model::event::parse_header("hello"), None);
     }
 }

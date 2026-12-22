@@ -12,13 +12,50 @@ use serde_json::Value;
 use utoipa::ToSchema;
 use crate::services::ports::WorkerControl;
 
-pub use crate::services::model::event::{Append, EventView};
+pub use crate::services::model::event::{Append, AppSender, EventView};
 
 impl From<EventRow> for EventView {
     fn from(r: EventRow) -> Self {
         let body = serde_json::from_str(&r.body_json).unwrap_or(Value::Null);
-        EventView { id: r.id, thread_id: r.thread_id, seq: r.seq, ts: r.ts, kind: r.kind, role: r.role, body }
+        let from_app = (r.kind == "user_text" && crate::engine::is_app_message(&body)).then(|| {
+            let text = body.get("text").and_then(Value::as_str).unwrap_or_default();
+            let text = crate::engine::without_app_label(text);
+            match crate::services::model::event::parse_header(text) {
+                Some((topic_id, topic, thread_id, thread)) => AppSender::Agent { topic_id, topic, thread_id, thread },
+                None if text.starts_with(crate::services::model::event::LAPOSTE_INTRO) => AppSender::Laposte { sender: None },
+                None => AppSender::App,
+            }
+        });
+        EventView { id: r.id, thread_id: r.thread_id, seq: r.seq, ts: r.ts, kind: r.kind, role: r.role, body, from_app }
     }
+}
+
+fn sender_of_header(header: &str) -> Option<String> {
+    let rest = header.split_once("message de ")?.1;
+    Some(rest.split(" (").next()?.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+pub async fn views(state: &AppState, rows: Vec<EventRow>) -> ServiceResult<Vec<EventView>> {
+    let mut views: Vec<EventView> = rows.into_iter().map(EventView::from).collect();
+    let forwards: Vec<i64> = views.iter().filter(|v| matches!(v.from_app, Some(AppSender::Laposte { .. }))).map(|v| v.id).collect();
+    if forwards.is_empty() {
+        return Ok(views);
+    }
+    let senders = crate::db::laposte::senders_of_events(&state.pool, &forwards).await?;
+    for v in &mut views {
+        if let Some(AppSender::Laposte { sender }) = &mut v.from_app {
+            *sender = senders.iter().find(|(id, ..)| *id == v.id).and_then(|(_, person, header)| person.clone().or_else(|| header.as_deref().and_then(sender_of_header)));
+        }
+    }
+    Ok(views)
+}
+
+pub async fn republish(state: &AppState, thread_id: i64, event_id: i64) -> ServiceResult<()> {
+    let Some(row) = q::live_user_text(&state.pool, thread_id, event_id).await? else { return Ok(()) };
+    for event in views(state, vec![row]).await? {
+        state.bus.send(StreamMsg::Event { thread_id, event });
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -286,7 +323,7 @@ pub async fn history_event(state: &AppState, event_id: i64, topic_id: i64) -> Se
 pub async fn page(state: &AppState, thread_id: i64, before_seq: Option<i64>, limit: Option<i64>) -> ServiceResult<Vec<EventView>> {
     topics::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let limit = limit.unwrap_or(50).clamp(1, 200);
-    Ok(q::visible_page(&state.pool, thread_id, before_seq, limit).await?.into_iter().map(EventView::from).collect())
+    views(state, q::visible_page(&state.pool, thread_id, before_seq, limit).await?).await
 }
 
 pub async fn search(state: &AppState, query: &str, limit: Option<i64>, topic_id: Option<i64>) -> ServiceResult<Vec<SearchHit>> {
