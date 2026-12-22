@@ -938,7 +938,7 @@ async fn guarded_env() -> common::Env {
 
 async fn engine_fixture(env: &common::Env) -> (String, i64, i64, i64) {
     let area = topic(env, "home", "area").await;
-    nier::services::topics::create(&env.state, "scratch", nier::services::topics::TopicKind::Area, Some(area)).await.unwrap();
+    nier::services::topics::create(&env.state, "spare", nier::services::topics::TopicKind::Area, Some(area)).await.unwrap();
     let (_, v) = env.call("GET", "/api/topics", None).await;
     let threads = v.as_array().unwrap().iter().find(|t| t["id"] == area).unwrap()["threads"].as_array().unwrap().clone();
     let (own, scratch) = (threads[0]["id"].as_i64().unwrap(), threads[1]["id"].as_i64().unwrap());
@@ -1075,6 +1075,30 @@ async fn an_agent_reads_the_same_usage_and_stats_as_the_person() {
         assert_eq!(call(&env, &w, "GET", agent, None).await, (200, pv));
         assert_eq!(env.call_with("GET", agent, None, &[]).await.0, 401);
     }
+}
+
+#[tokio::test]
+async fn an_agent_cannot_turn_a_real_thread_into_a_scratch_one_or_move_unchecked_threads_in() {
+    let env = guarded_env().await;
+    let (key, _own, spare, _) = engine_fixture(&env).await;
+    let rename = |t: i64| format!("/api/agent/threads/{t}/rename");
+    let (s, v) = call(&env, &key, "POST", &rename(spare), Some(json!({"title": "spare (scratch)", "dry_run": false}))).await;
+    assert_eq!(s, 403, "{v}");
+    assert_eq!(call(&env, &key, "POST", &format!("/api/agent/threads/{spare}/engine"), Some(json!({"engine": "codex"}))).await.0, 403);
+    let (_, v) = call(&env, &key, "POST", "/api/agent/threads", Some(json!({"name": "t (scratch)", "engine": "codex"}))).await;
+    let made = v["thread_id"].as_i64().unwrap();
+    assert_eq!(call(&env, &key, "POST", &rename(made), Some(json!({"title": "t", "dry_run": false}))).await.0, 403);
+    assert_eq!(call(&env, &key, "POST", &rename(made), Some(json!({"title": "u (scratch)", "dry_run": false}))).await.0, 200);
+    assert_eq!(call(&env, &key, "POST", &rename(spare), Some(json!({"title": "other", "dry_run": false}))).await.0, 200);
+    let target = topic(&env, "away", "area").await;
+    nier::services::topics::create(&env.state, "farther", nier::services::topics::TopicKind::Area, Some(target)).await.unwrap();
+    let (_, t) = env.call("GET", "/api/topics", None).await;
+    let farther = t.as_array().unwrap().iter().find(|x| x["id"] == target).unwrap()["threads"].as_array().unwrap().iter().find(|x| x["title"] == "farther").unwrap()["id"].as_i64().unwrap();
+    let mv = |t: i64| format!("/api/agent/threads/{t}/move");
+    sqlx::query("UPDATE threads SET engine = 'codex' WHERE id = ?").bind(farther).execute(&env.state.pool).await.unwrap();
+    assert_eq!(call(&env, &key, "POST", &mv(farther), Some(json!({"to": "home", "dry_run": false}))).await.0, 403);
+    sqlx::query("UPDATE threads SET engine = 'claude-code', title = 'farther (scratch)' WHERE id = ?").bind(farther).execute(&env.state.pool).await.unwrap();
+    assert_eq!(call(&env, &key, "POST", &mv(farther), Some(json!({"to": "home", "dry_run": false}))).await.0, 403);
 }
 
 #[tokio::test]

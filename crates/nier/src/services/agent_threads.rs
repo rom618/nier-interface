@@ -35,7 +35,7 @@ pub async fn thread_engine(state: &AppState, caller_thread: Option<i64>, thread_
     if !topic_ops::is_engine(engine) {
         return Err(ServiceError::BadRequest(format!("engine must be one of {}", topic_ops::engine_ids().join(", "))));
     }
-    if !target.title.ends_with(SCRATCH_SUFFIX) && !state.engine.has(engine, "permission_modes") && !crate::engine::profile_of(engine).is_some_and(|p| (p.guarded)(&state.config)) {
+    if !target.title.ends_with(SCRATCH_SUFFIX) && !engine_checks_commands(state, engine) {
         return Err(ServiceError::Forbidden(format!("switching a thread to {} runs it without command checks; only the person does that", topic_ops::engine_label(engine))));
     }
     if target.state == "done" {
@@ -81,6 +81,26 @@ pub async fn thread_worker(state: &AppState, caller_thread: Option<i64>, thread_
         Some(running) => serde_json::to_value(crate::services::workers::live::snapshot_of(state, &running).await?).map_err(|e| ServiceError::Internal(e.to_string())),
         None => Ok(serde_json::json!({"state": "cold"})),
     }
+}
+
+pub fn engine_checks_commands(state: &AppState, engine: &str) -> bool {
+    state.engine.has(engine, "permission_modes") || crate::engine::profile_of(engine).is_some_and(|p| (p.guarded)(&state.config))
+}
+
+pub async fn check_rename(state: &AppState, thread_id: i64, title: &str) -> ServiceResult<()> {
+    let thread = tq::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    if thread.title.ends_with(SCRATCH_SUFFIX) != title.trim().ends_with(SCRATCH_SUFFIX) {
+        return Err(ServiceError::Forbidden(format!("an agent neither adds nor removes the \"{SCRATCH_SUFFIX}\" suffix of a thread; only the person does that")));
+    }
+    Ok(())
+}
+
+pub async fn check_move(state: &AppState, thread_id: i64) -> ServiceResult<()> {
+    let thread = tq::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    if thread.title.ends_with(SCRATCH_SUFFIX) || !engine_checks_commands(state, &thread.engine) {
+        return Err(ServiceError::Forbidden("an agent does not move a scratch thread or a thread whose engine runs without command checks; only the person does that".into()));
+    }
+    Ok(())
 }
 
 pub const SCRATCH_SUFFIX: &str = " (scratch)";
