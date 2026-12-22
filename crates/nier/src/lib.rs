@@ -95,6 +95,13 @@ pub fn extra_router(state: AppState) -> Router {
     Router::new().route("/api/health", get(http::health::get)).merge(person_routes(&state)).fallback(http::web::fallback).with_state(state)
 }
 
+fn topic_state_routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/topics/{id}/archive", post(http::topics::archive))
+        .route("/api/topics/{id}/unarchive", post(http::topics::unarchive))
+        .route("/api/topics/{id}/kind", post(http::topics::set_kind))
+}
+
 fn person_routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .route("/api/topics", get(http::topics::list).post(http::topics::create))
@@ -127,8 +134,7 @@ fn person_routes(state: &AppState) -> Router<AppState> {
         .route("/api/threads/{id}/commands", get(http::conversation::commands))
         .route("/api/threads/{id}/command", post(http::conversation::command))
         .route("/api/workers", get(http::workers::snapshot))
-        .route("/api/topics/{id}/archive", post(http::topics::archive))
-        .route("/api/topics/{id}/unarchive", post(http::topics::unarchive)).route("/api/topics/{id}/kind", post(http::topics::set_kind))
+        .merge(topic_state_routes())
         .route("/api/items", get(http::items::list))
         .route("/api/items/closed", get(http::items::closed))
         .route("/api/items/{id}/answer", post(http::items::answer))
