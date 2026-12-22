@@ -5,6 +5,7 @@ pub mod spec;
 pub mod todo;
 pub mod topics;
 pub mod transcripts;
+pub mod usage;
 pub mod writes;
 
 use crate::AppState;
@@ -121,12 +122,17 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api/agent/topics/{reference}/folder", get(topics::folder))
         .route("/api/agent/topics/{reference}/folder/raw", get(topics::folder_raw))
         .route("/api/agent/search", get(topics::search_all))
+        .route("/api/agent/usage", get(usage::usage))
+        .route("/api/agent/stats", get(usage::stats))
         .route("/api/agent/threads/{id}/events", get(topics::thread_events))
         .route("/api/agent/threads/{id}/events/move", post(topics::move_events))
         .route("/api/agent/threads/{id}/move", post(topics::move_thread))
         .route("/api/agent/threads/{id}/rename", post(topics::rename_thread))
         .route("/api/agent/threads/{id}/archive", post(topics::archive_thread))
         .route("/api/agent/threads/{id}/unarchive", post(topics::unarchive_thread))
+        .route("/api/agent/threads", post(topics::thread_create))
+        .route("/api/agent/threads/{id}/engine", post(topics::thread_engine))
+        .route("/api/agent/threads/{id}/worker", get(topics::thread_worker))
         .route("/api/agent/transcripts", get(transcripts::list))
         .route("/api/agent/transcripts/scan", post(transcripts::scan))
         .route("/api/agent/transcripts/groups/attach", post(transcripts::groups_attach))

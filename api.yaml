@@ -428,6 +428,44 @@ paths:
           description: no unsorted sessions
         '409':
           description: a run is still running
+  /api/agent/stats:
+    get:
+      tags:
+      - agent
+      operationId: agent_stats
+      responses:
+        '200':
+          description: the same body as GET /api/stats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsView'
+        '500':
+          description: the usage source is not reachable
+  /api/agent/threads:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ThreadCreateIn'
+        required: true
+      responses:
+        '200':
+          description: a thread added to the caller's own topic; its engine is the one given or the topic's default
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThreadCreateOut'
+        '400':
+          description: the name does not end with " (scratch)", is not a valid thread name, the engine is unknown, or the topic is not an area
+        '403':
+          description: not a worker key
+        '409':
+          description: a thread of the topic has that name; not undoable, archive the thread instead
   /api/agent/threads/{id}/archive:
     post:
       tags:
@@ -455,6 +493,38 @@ paths:
         '404': {}
         '409':
           description: the thread has a running session
+  /api/agent/threads/{id}/engine:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_engine
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ThreadEngineIn'
+        required: true
+      responses:
+        '200':
+          description: the same change as POST /api/threads/{id}/engine (swap rules, engine marker), then model and effort when given; applies is now, after_turn or next_start
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThreadEngineOut'
+        '400':
+          description: unknown engine, model or effort outside the target engine's lists, or the caller's own thread
+        '403':
+          description: not a worker key, a thread of another topic, or an engine that runs without command checks (neither permission modes nor a configured guard) on a thread whose name does not end with " (scratch)"
+        '404': {}
+        '409':
+          description: the thread is done, its agent is working, waits for an answer or runs a background command; or the engine takes no model or effort
   /api/agent/threads/{id}/events:
     get:
       tags:
@@ -543,6 +613,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChangeOut'
+        '403':
+          description: a scratch thread, or a thread whose engine runs without command checks
         '404': {}
         '409':
           description: the thread works or waits for an answer, is the only thread of its topic, or is already there
@@ -572,6 +644,8 @@ paths:
                 $ref: '#/components/schemas/ChangeOut'
         '400':
           description: title empty, over 100 characters, or with a slash or newline
+        '403':
+          description: the rename adds or removes the " (scratch)" suffix
         '404': {}
         '409':
           description: another thread of the topic has that title
@@ -599,6 +673,28 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChangeOut'
+        '404': {}
+  /api/agent/threads/{id}/worker:
+    get:
+      tags:
+      - agent
+      operationId: agent_threads_worker
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: 'the entry GET /api/workers gives for that thread; {"state": "cold"} when no worker runs'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerSnapshot'
+        '403':
+          description: not a worker key, or a thread of another topic
         '404': {}
   /api/agent/todo/import:
     post:
@@ -1032,6 +1128,20 @@ paths:
         '404': {}
         '409':
           description: a later change depends on it, or it was undone
+  /api/agent/usage:
+    get:
+      tags:
+      - agent
+      operationId: agent_usage
+      responses:
+        '200':
+          description: the same body as GET /api/usage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageView'
+        '500':
+          description: the usage source is not reachable
   /api/agent/writes:
     get:
       tags:
@@ -6668,6 +6778,106 @@ components:
           - integer
           - 'null'
           format: int64
+        thread_id:
+          type: integer
+          format: int64
+    ThreadCreateIn:
+      type: object
+      required:
+      - name
+      properties:
+        dry_run:
+          type: boolean
+        engine:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+      additionalProperties: false
+    ThreadCreateOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      - topic_id
+      - name
+      - engine
+      - plan
+      properties:
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        engine:
+          type: string
+        name:
+          type: string
+        plan:
+          type: array
+          items:
+            type: string
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        topic_id:
+          type: integer
+          format: int64
+    ThreadEngineIn:
+      type: object
+      required:
+      - engine
+      properties:
+        dry_run:
+          type: boolean
+        effort:
+          type:
+          - string
+          - 'null'
+        engine:
+          type: string
+        model:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+    ThreadEngineOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      - thread_id
+      - engine
+      - auto
+      - plan
+      properties:
+        applies:
+          type:
+          - string
+          - 'null'
+          description: now, after_turn or next_start; null on a dry run
+        auto:
+          type: boolean
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        effort:
+          type:
+          - string
+          - 'null'
+        engine:
+          type: string
+        model:
+          type:
+          - string
+          - 'null'
+        plan:
+          type: array
+          items:
+            type: string
         thread_id:
           type: integer
           format: int64

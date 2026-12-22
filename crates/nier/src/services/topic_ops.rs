@@ -65,28 +65,33 @@ pub fn engine_ids() -> Vec<&'static str> {
     EngineKind::ALL.iter().map(|k| k.id()).collect()
 }
 
-pub async fn set_model_effort(state: &AppState, thread_id: i64, model: Option<Option<String>>, effort: Option<Option<String>>) -> ServiceResult<ModelOut> {
-    let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+pub async fn check_model_effort(state: &AppState, engine: &str, model: &Option<Option<String>>, effort: &Option<Option<String>>) -> ServiceResult<()> {
     if let Some(Some(m)) = &model {
-        if profile_of(&thread.engine).is_some_and(|p| p.free_model_ids) {
+        if profile_of(engine).is_some_and(|p| p.free_model_ids) {
             if !valid_model(m) {
                 return Err(ServiceError::BadRequest(format!("model must be one of {} (optionally with [1m]) or a full id like claude-opus-4-7", MODEL_ALIASES.join(", "))));
             }
-        } else if !models::list(state, &thread.engine, false).await.map_err(ServiceError::Internal)?.iter().any(|c| &c.id == m) {
-            return Err(ServiceError::BadRequest(format!("model {m} is not in the {} model list", engine_label(&thread.engine))));
+        } else if !models::list(state, engine, false).await.map_err(ServiceError::Internal)?.iter().any(|c| &c.id == m) {
+            return Err(ServiceError::BadRequest(format!("model {m} is not in the {} model list", engine_label(engine))));
         }
     }
     if let Some(Some(e)) = &effort
-        && !efforts_of(&thread.engine).contains(&e.as_str())
+        && !efforts_of(engine).contains(&e.as_str())
     {
-        return Err(ServiceError::BadRequest(format!("effort must be one of {}", efforts_of(&thread.engine).join(", "))));
+        return Err(ServiceError::BadRequest(format!("effort must be one of {}", efforts_of(engine).join(", "))));
     }
-    if matches!(model, Some(Some(_))) && !state.engine.has(&thread.engine, "models") {
-        return Err(ServiceError::Conflict(format!("{} takes no model from Nier", engine_label(&thread.engine))));
+    if matches!(model, Some(Some(_))) && !state.engine.has(engine, "models") {
+        return Err(ServiceError::Conflict(format!("{} takes no model from Nier", engine_label(engine))));
     }
-    if matches!(effort, Some(Some(_))) && !state.engine.has(&thread.engine, "effort") {
-        return Err(ServiceError::Conflict(format!("{} takes no effort from Nier", engine_label(&thread.engine))));
+    if matches!(effort, Some(Some(_))) && !state.engine.has(engine, "effort") {
+        return Err(ServiceError::Conflict(format!("{} takes no effort from Nier", engine_label(engine))));
     }
+    Ok(())
+}
+
+pub async fn set_model_effort(state: &AppState, thread_id: i64, model: Option<Option<String>>, effort: Option<Option<String>>) -> ServiceResult<ModelOut> {
+    let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
+    check_model_effort(state, &thread.engine, &model, &effort).await?;
     let new_model = model.unwrap_or_else(|| thread.model.clone());
     let new_effort = effort.unwrap_or_else(|| thread.effort.clone());
     let mut applies = "next_start";
