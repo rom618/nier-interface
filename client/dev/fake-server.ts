@@ -1350,11 +1350,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const claude = ["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id"];
     const choice = (id: string, label: string, group: string) => ({ id, label, group, provider: null });
     const models = [
-      choice("opus", "Opus 5.5", "main"),
-      choice("sonnet", "Sonnet 5.5", "main"),
+      choice("opus", "Opus 5.6", "main"),
+      choice("sonnet", "Sonnet 5.6", "main"),
       choice("haiku", "Haiku 5.5", "main"),
       choice("fable", "Fable 5.2", "main"),
-      ...[["claude-opus-5", "Opus 5"], ["claude-opus-4-8", "Opus 4.8"], ["claude-sonnet-5", "Sonnet 5"], ["claude-sonnet-4-6", "Sonnet 4.6"], ["claude-haiku-4-5", "Haiku 4.5"], ["claude-fable-5-1", "Fable 5.1"]].map(([id, label]) => choice(id, label, "older")),
+      ...[["claude-opus-5-5", "Opus 5.5"], ["claude-opus-5", "Opus 5"], ["claude-opus-4-8", "Opus 4.8"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-sonnet-5", "Sonnet 5"], ["claude-sonnet-4-6", "Sonnet 4.6"], ["claude-haiku-4-5", "Haiku 4.5"], ["claude-fable-5-1", "Fable 5.1"]].map(([id, label]) => choice(id, label, "older")),
     ];
     return json(res, 200, [
       { name: "claude-code", label: "Claude Code", capabilities: claude, models, efforts: ["low", "medium", "high", "xhigh", "max"], default_model: "opus", default_effort: "medium", models_error: null },

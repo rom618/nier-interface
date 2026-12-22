@@ -3,7 +3,7 @@ use crate::AppState;
 use crate::db::{now_ms, pending as pending_q, topics as topics_q};
 use crate::error::ServiceResult;
 use crate::services::bootstrap::{self};
-use crate::services::bugs::{self, BugKind};
+use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::conversation::{self, Append};
 use serde_json::json;
 use std::sync::Arc;
@@ -36,7 +36,7 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
         }
     };
     if let Err(e) = projection::project(&state.pool, running.worker_id, DbState::Stopping).await {
-        bugs::report(state, BugKind::DbWriteFailed, None, &format!("stopping state write failed during swap of thread {}: {e}", running.thread_id)).await;
+        bugs::report_with(state, BugKind::DbWriteFailed, None, &format!("stopping state write failed during swap of thread {}: {e}", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
         abort_swap(state, running);
         return Err(e.into());
     }
@@ -55,14 +55,14 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
     let summary = match written {
         Ok(()) => Summary::Written,
         Err(why) => {
-            bugs::report(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} went on without a handoff file ({why})", running.thread_id)).await;
+            bugs::report_with(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} went on without a handoff file ({why})", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
             Summary::Missing
         }
     };
     if let Some(engine) = engine
         && let Err(e) = topics_q::set_thread_engine(&state.pool, running.thread_id, engine, now_ms()).await
     {
-        bugs::report(state, BugKind::DbWriteFailed, None, &format!("engine write failed during swap of thread {}: {e}", running.thread_id)).await;
+        bugs::report_with(state, BugKind::DbWriteFailed, None, &format!("engine write failed during swap of thread {}: {e}", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
         abort_swap(state, running);
         restore_warm(state, running).await;
         broadcast_state(state, running.thread_id, "warm");
@@ -89,7 +89,7 @@ fn abort_swap(state: &AppState, running: &Running) {
 
 async fn restore_warm(state: &AppState, running: &Running) {
     if let Err(e) = projection::project(&state.pool, running.worker_id, DbState::Warm).await {
-        bugs::report(state, BugKind::DbWriteFailed, None, &format!("warm state write failed after an aborted swap of thread {}: {e}", running.thread_id)).await;
+        bugs::report_with(state, BugKind::DbWriteFailed, None, &format!("warm state write failed after an aborted swap of thread {}: {e}", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
     }
 }
 

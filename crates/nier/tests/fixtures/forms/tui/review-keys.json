@@ -1,5 +1,5 @@
 {
-  "claude_version": "2.1.353 (Claude Code)",
+  "claude_version": "2.1.354 (Claude Code)",
   "context": "question.review",
   "mode": "default",
   "prompt": "Use the AskUserQuestion tool exactly once, with two questions in the one call: Question 1 (header Color, text Which color?) options Red and Blue; Question 2 (header Fruit, text Which fruits?, multiSelect true) options Apple, Pear and Plum. Do nothing else first.",
@@ -7,13 +7,13 @@
     {
       "key": "ArrowRight",
       "action": "next_tab",
-      "before": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Which color?\n  ❯ 1. Red\n       Choose Red\n    2. Blue\n       Choose Blue\n    3. Type something else\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel",
-      "after": "\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Which fruits?\n  ❯ 1. [ ] Apple\n           Choose Apple\n    2. [ ] Pear\n           Choose Pear\n    3. [ ] Plum\n           Choose Plum\n    4. [ ] Type something else\n       Next\n\n  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel"
+      "before": "\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Which color?\n  ❯ 1. Red\n       Choose red\n    2. Blue\n       Choose blue\n    3. Type something else\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel",
+      "after": "\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Which fruits?\n  ❯ 1. [ ] Apple\n           Choose apple\n    2. [ ] Pear\n           Choose pear\n    3. [ ] Plum\n           Choose plum\n    4. [ ] Type something else\n       Next\n\n  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel"
     },
     {
       "key": "ArrowRight",
       "action": "next_tab",
-      "before": "\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Which fruits?\n  ❯ 1. [ ] Apple\n           Choose Apple\n    2. [ ] Pear\n           Choose Pear\n    3. [ ] Plum\n           Choose Plum\n    4. [ ] Type something else\n       Next\n\n  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel",
+      "before": "\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Which fruits?\n  ❯ 1. [ ] Apple\n           Choose apple\n    2. [ ] Pear\n           Choose pear\n    3. [ ] Plum\n           Choose plum\n    4. [ ] Type something else\n       Next\n\n  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel",
       "after": "\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Color:  Not answered\n  Fruit:  Not answered\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"
     },
     {
