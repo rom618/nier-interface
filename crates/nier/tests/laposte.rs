@@ -619,7 +619,7 @@ async fn haiku_suggests_a_topic_by_its_conversation_and_the_helper_declines_the_
     assert_eq!(card["similar"]["topic_id"], ops);
     lp.daemon.notify_conv(&conv, "driver.haiku", json!({"req": "q1", "system": "s", "prompt": "p"}));
     let r = lp.daemon.wait_call("driver.haiku_result", 1).await;
-    assert_eq!(r[0].params, json!({"req": "q1", "text": null, "reason": "hôte Nier"}));
+    assert_eq!(r[0].params, json!({"req": "q1", "text": null, "reason": "Nier host"}));
     let (s, people) = lp.env.call("GET", "/api/laposte/people", None).await;
     assert_eq!(s, 200);
     assert_eq!(people[0], json!({"address": "mathieu", "name": "Mathieu", "machines": ["laptop"], "you": false}));
@@ -996,8 +996,8 @@ async fn refusing_sends_the_reason_and_closes_the_card_and_a_failure_keeps_it() 
     let card = lp.card("f2").await;
     let (s, v) = lp.answer(&card, json!({"choice": "refuse", "text": " "})).await;
     assert_eq!(s, 200, "{v}");
-    assert_eq!(v["closed"]["line"], "refused: refusé");
-    assert_eq!(lp.daemon.calls("popup.decide")[1].params["reason"], "refusé");
+    assert_eq!(v["closed"]["line"], "refused: refused");
+    assert_eq!(lp.daemon.calls("popup.decide")[1].params["reason"], "refused");
 
     lp.daemon.s.lock().unwrap().refusal_ends = Some("kept".into());
     lp.daemon.arrive("f3", "Yohan", "third", None);
