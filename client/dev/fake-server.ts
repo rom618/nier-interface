@@ -42,6 +42,7 @@ interface ActivityView {
   tokens: number;
   queued: number;
   tools: ActivityTool[];
+  catch_up?: { done: number; total: number } | null;
 }
 
 interface FThread {
@@ -105,6 +106,7 @@ interface Db {
   itemId: number;
   turn: { n: number; start: number; running: boolean; emitted: Record<number, number>; bg: number[]; bgInfo: { n: number; at: number; arg: string; out: string[] }[] };
   lastEnd: number;
+  catchUp: Record<number, ActivityView | undefined>;
   metaOver: Record<number, Partial<WorkerMeta>>;
   rules: Record<number, { id: number; rule: string }[]>;
   answers: { id: number; choice: string | null; note: string | null; has_answers: boolean }[];
@@ -529,6 +531,7 @@ function seed(): Db {
     itemId: 100,
     turn: { n: 0, start: 0, running: false, emitted: {}, bg: [], bgInfo: [] },
     lastEnd: now,
+    catchUp: {},
     tasks: [],
     metaOver: {},
     rules: {},
@@ -1114,6 +1117,15 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       const thread = Number(b.thread_id);
       db.bg[thread] = Number(b.running);
       emit("subagents", { type: "subagents", thread_id: thread, agents: bgAgents(thread) });
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/catch-up") {
+      const thread = Number(b.thread_id);
+      const view: ActivityView = b.done === undefined
+        ? { thread_id: thread, running: false, verb: "", started: 0, elapsed_ms: 0, tokens: 0, queued: 0, tools: [], catch_up: null }
+        : { thread_id: thread, running: true, verb: "Catching up", started: Date.now() - 5000, elapsed_ms: 5000, tokens: 0, queued: 0, tools: [], catch_up: { done: Number(b.done), total: Number(b.total) } };
+      db.catchUp[thread] = view.running ? view : undefined;
+      emit("activity", { type: "activity", ...view });
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/hold") {
@@ -1920,7 +1932,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if ((r = /^\/api\/threads\/(\d+)\/activity$/.exec(path))) {
     if (!findThread(Number(r[1]))) return json(res, 404, { error: "no thread" });
-    return json(res, 200, Number(r[1]) === WORKING_THREAD && db.turn.running ? buildActivity() : null);
+    return json(res, 200, db.catchUp[Number(r[1])] ?? (Number(r[1]) === WORKING_THREAD && db.turn.running ? buildActivity() : null));
   }
   if ((r = /^\/api\/threads\/(\d+)\/subagents$/.exec(path))) {
     return json(res, 200, Number(r[1]) === WORKING_THREAD ? buildAgents() : bgAgents(Number(r[1])));

@@ -45,8 +45,12 @@ async fn stored_by_agent(state: &AppState, running: &Running, view: &conversatio
 }
 
 async fn followed(state: &AppState, running: &Running, offset: u64) {
-    if running.apply(WorkerEvent::Followed { offset }, now_ms()).ack {
+    let fx = running.apply(WorkerEvent::Followed { offset }, now_ms());
+    if fx.ack {
         state.engine.followed(&running.handle, offset).await;
+    }
+    if fx.progress_due {
+        crate::services::activity::publish(state, running).await;
     }
 }
 
@@ -54,6 +58,7 @@ async fn begin_catch_up(state: &AppState, running: &Running, restore_until: u64,
     running.apply(WorkerEvent::CatchUpBegan { restore_until, until }, now_ms());
     let topic = topic_of(state, running.thread_id).await;
     tracing::info!(target: "applog", component = "workers", topic, thread = running.thread_id, worker = running.worker_id, from = restore_until, to = until, bytes = until.saturating_sub(restore_until), "catch-up start");
+    crate::services::activity::publish(state, running).await;
 }
 
 async fn end_catch_up(state: &AppState, running: &Running) {

@@ -43,6 +43,7 @@ pub struct CatchUp {
     pub until: u64,
     pub offset: u64,
     pub events: u64,
+    pub published: i64,
 }
 
 impl CatchUp {
@@ -52,6 +53,8 @@ impl CatchUp {
 }
 
 pub(super) const MAX_BG_SHELLS: usize = 50;
+
+pub(super) const CATCH_UP_PUBLISH_MS: i64 = 1000;
 
 pub(super) const ACTIVITY_WRITE_MS: i64 = 1000;
 
@@ -174,6 +177,7 @@ pub struct Effects {
     pub need_estimate: bool,
     pub caught_up: Option<CatchUp>,
     pub ack: bool,
+    pub progress_due: bool,
 }
 
 pub enum WorkerEvent<'a> {
@@ -302,10 +306,14 @@ pub fn transition(s: &mut Status, ev: WorkerEvent, now: i64) -> Effects {
 
 fn catch_up_event(s: &mut Status, ev: WorkerEvent, now: i64, fx: &mut Effects) {
     match ev {
-        WorkerEvent::CatchUpBegan { restore_until, until } => s.catch_up = Some(CatchUp { started: now, restore_until, until, offset: 0, events: 0 }),
+        WorkerEvent::CatchUpBegan { restore_until, until } => s.catch_up = Some(CatchUp { started: now, restore_until, until, offset: 0, events: 0, published: now }),
         WorkerEvent::Followed { offset } => {
             if let Some(c) = &mut s.catch_up {
                 c.offset = c.offset.max(offset);
+                fx.progress_due = now - c.published >= CATCH_UP_PUBLISH_MS;
+                if fx.progress_due {
+                    c.published = now;
+                }
             }
             fx.ack = !s.store_failed;
         }
@@ -806,6 +814,15 @@ mod tests {
         let fx = step(&mut s, WorkerEvent::CaughtUp, 250);
         assert_eq!(fx.caught_up.map(|c| (c.started, c.until)), Some((210, 300)));
         assert!(!s.catching_up());
+    }
+
+    #[test]
+    fn the_catch_up_progress_is_due_once_a_second() {
+        let mut s = status();
+        step(&mut s, WorkerEvent::CatchUpBegan { restore_until: 0, until: 100 }, 10_000);
+        let due: Vec<bool> = [10_200, 10_900, 11_000, 11_300, 12_100, 12_150].iter().enumerate().map(|(i, t)| step(&mut s, WorkerEvent::Followed { offset: i as u64 + 1 }, *t).progress_due).collect();
+        assert_eq!(due, [false, false, true, false, true, false]);
+        assert!(!step(&mut status(), WorkerEvent::Followed { offset: 1 }, 99_999).progress_due, "outside a catch-up there is no progress");
     }
 
     #[test]

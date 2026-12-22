@@ -355,7 +355,7 @@ async fn a_restored_prefix_rebuilds_the_state_of_a_full_replay_and_writes_nothin
     assert!(resumed.running().read(|s| s.catching_up() && !s.restoring()));
     assert_eq!(shape(&resumed.running()), expected);
     assert_eq!(resumed.rows().await, rows_before, "restoring writes no event");
-    assert_eq!(resumed.drain_bus(), Vec::<&str>::new(), "restoring sends nothing on the bus");
+    assert_eq!(resumed.drain_bus(), vec!["activity"], "restoring sends only the catching-up line");
     assert_eq!(resumed.env.engine.saved_positions(&resumed.name), vec![100]);
 }
 
@@ -374,7 +374,7 @@ async fn the_caught_up_part_is_stored_and_acknowledged_in_order_and_ends_with_on
     assert_eq!(p.rows().await, rows_before + 1, "the position 30 is acknowledged after the stored event");
     assert!(p.running().read(|s| s.catching_up()));
     let during = p.drain_bus();
-    assert!(!during.contains(&"worker") && !during.contains(&"activity"), "{during:?}");
+    assert!(!during.contains(&"worker") && during.iter().filter(|n| **n == "activity").count() <= 1, "{during:?}");
 
     p.push(EngineEventKind::CaughtUp);
     common::wait_for("the end of the catch-up", async || !p.running().read(|s| s.catching_up())).await;
@@ -403,4 +403,38 @@ async fn the_database_gives_the_last_stored_line_uuid_of_a_thread() {
             .unwrap();
     }
     assert_eq!(nier::db::workers::last_transcript_uuid(&env.state.pool, thread).await.unwrap().as_deref(), Some("r1"));
+}
+
+async fn next_activity(p: &mut Pump) -> nier::services::model::activity::ActivityView {
+    for _ in 0..400 {
+        while let Ok(m) = p.bus.try_recv() {
+            if let StreamMsg::Activity(view) = m {
+                return view;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no activity message");
+}
+
+#[tokio::test]
+async fn the_thread_shows_catching_up_with_the_bytes_read_and_loses_it_at_the_end() {
+    let mut p = restarted_worker().await;
+    p.drain_bus();
+    p.push(EngineEventKind::CatchUp { restore_until: 10, until: 110 });
+    let view = next_activity(&mut p).await;
+    assert_eq!((view.running, view.verb.as_str()), (true, "Catching up"));
+    assert_eq!(view.catch_up, Some(nier::services::model::activity::CatchUpProgress { done: 0, total: 100 }));
+    let got = nier::services::activity::get(&p.fresh, p.thread).await.unwrap().expect("the activity route shows the catch-up");
+    assert_eq!(got.catch_up, view.catch_up);
+
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    p.push(EngineEventKind::Followed { offset: 60 });
+    let view = next_activity(&mut p).await;
+    assert_eq!(view.catch_up, Some(nier::services::model::activity::CatchUpProgress { done: 50, total: 100 }));
+
+    p.push(EngineEventKind::CaughtUp);
+    let view = next_activity(&mut p).await;
+    assert_eq!((view.running, view.catch_up), (false, None));
+    assert!(nier::services::activity::get(&p.fresh, p.thread).await.unwrap().is_none());
 }
