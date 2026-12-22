@@ -386,7 +386,8 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
             continue;
         };
         let cwd = std::path::PathBuf::from(&topic.folder);
-        let handle = state.engine.attach(&row.tmux_name, &cwd, row.session_id.as_deref()).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
+        let last_stored = q::last_transcript_uuid(&state.pool, row.thread_id).await?;
+        let handle = state.engine.attach_from(&row.tmux_name, &cwd, row.session_id.as_deref(), last_stored.as_deref()).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
         let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
         let running = Running::new(row.id, row.thread_id, &row.engine, handle, now_ms(), row.session_id.is_some());
         running.apply(WorkerEvent::SessionRestored(row.session_id.clone()), now_ms());

@@ -77,6 +77,46 @@ pub fn last_main_turn(path: &Path) -> Option<(ContextRead, Option<i64>)> {
     }
 }
 
+/// Where the line of the transcript that holds `"uuid":"<uuid>"` starts, searching from the end of the file; the last such line wins.
+pub fn line_start_of_uuid(path: &Path, uuid: &str) -> std::io::Result<Option<u64>> {
+    const WINDOW: u64 = 4 << 20;
+    let needle = format!("\"uuid\":\"{uuid}\"").into_bytes();
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut end = len;
+    loop {
+        let start = end.saturating_sub(WINDOW);
+        let mut buf = vec![0u8; (end - start) as usize];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(&mut buf)?;
+        if let Some(at) = buf.windows(needle.len()).rposition(|w| w == needle.as_slice()) {
+            return line_start(&mut file, start + at as u64).map(Some);
+        }
+        if start == 0 {
+            return Ok(None);
+        }
+        end = start + needle.len() as u64 - 1;
+    }
+}
+
+fn line_start(file: &mut std::fs::File, pos: u64) -> std::io::Result<u64> {
+    const WINDOW: u64 = 1 << 20;
+    let mut end = pos;
+    loop {
+        let start = end.saturating_sub(WINDOW);
+        let mut buf = vec![0u8; (end - start) as usize];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(&mut buf)?;
+        if let Some(nl) = buf.iter().rposition(|&b| b == b'\n') {
+            return Ok(start + nl as u64 + 1);
+        }
+        if start == 0 {
+            return Ok(0);
+        }
+        end = start;
+    }
+}
+
 pub fn project_dir(projects_dir: &Path, cwd: &Path) -> PathBuf {
     projects_dir.join(project_dir_name(cwd))
 }
@@ -421,6 +461,15 @@ impl<P: LineParser> Tailer<P> {
         self.read_to(limit).map(|_| ())
     }
 
+    /// Reads and parses up to `limit` bytes of the file, whole lines only.
+    pub fn poll_to(&mut self, limit: u64) -> std::io::Result<Vec<EngineEvent>> {
+        self.read_to(limit)
+    }
+
+    pub fn read_offset(&self) -> u64 {
+        self.offset
+    }
+
     pub fn poll(&mut self) -> std::io::Result<Vec<EngineEvent>> {
         self.read_to(u64::MAX)
     }
@@ -739,6 +788,21 @@ mod tests {
         f.write_all(b"id\":\"u3\",\"message\":{\"content\":\"b\"}}\n").unwrap();
         let e = t.poll().unwrap();
         assert_eq!(e.iter().map(|e| e.uuid.clone().unwrap()).collect::<Vec<_>>(), ["u3"]);
+    }
+
+    #[test]
+    fn the_line_of_a_uuid_is_found_from_the_end_across_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        let pad = "p".repeat(3 << 20);
+        let line = |id: &str, pad: &str| format!("{{\"type\":\"user\",\"uuid\":\"{id}\",\"parentUuid\":\"before-{id}\",\"pad\":\"{pad}\"}}\n");
+        let (first, second, third) = (line("u1", &pad), line("u2", &pad), line("u3", "x"));
+        std::fs::write(&path, format!("{first}{second}{third}")).unwrap();
+        assert_eq!(line_start_of_uuid(&path, "u1").unwrap(), Some(0));
+        assert_eq!(line_start_of_uuid(&path, "u2").unwrap(), Some(first.len() as u64));
+        assert_eq!(line_start_of_uuid(&path, "u3").unwrap(), Some((first.len() + second.len()) as u64));
+        assert_eq!(line_start_of_uuid(&path, "before-u2").unwrap(), None, "only a line's own uuid counts");
+        assert_eq!(line_start_of_uuid(&path, "u").unwrap(), None);
     }
 
     #[test]

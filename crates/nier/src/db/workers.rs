@@ -106,3 +106,9 @@ pub async fn touch(pool: &Pool, id: i64, now: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE workers SET last_activity = ? WHERE id = ?").bind(now).bind(id).execute(pool).await?;
     Ok(())
 }
+
+/// The transcript line uuid of the newest stored event of the thread that came from a transcript.
+pub async fn last_transcript_uuid(pool: &Pool, thread_id: i64) -> Result<Option<String>, DbError> {
+    let uuid: Option<String> = sqlx::query_scalar("SELECT source_uuid FROM events WHERE thread_id = ? AND transcript_id IS NULL AND source_uuid IS NOT NULL AND source_uuid NOT LIKE 'usage:%' ORDER BY id DESC LIMIT 1").bind(thread_id).fetch_optional(pool).await?;
+    Ok(uuid.map(|u| u.split(':').next().unwrap_or_default().to_string()))
+}

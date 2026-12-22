@@ -32,6 +32,7 @@ pub struct FakeEngine {
     clear_ignored: std::sync::atomic::AtomicBool,
     escape_ignored: std::sync::atomic::AtomicBool,
     clear_delay_ms: AtomicU64,
+    saved_positions: Mutex<HashMap<String, Vec<u64>>>,
 }
 
 impl FakeEngine {
@@ -62,6 +63,10 @@ impl FakeEngine {
         } else {
             set.remove(name);
         }
+    }
+
+    pub fn saved_positions(&self, name: &str) -> Vec<u64> {
+        self.saved_positions.lock().unwrap().get(name).cloned().unwrap_or_default()
     }
 
     pub fn context_reads(&self) -> u64 {
@@ -196,6 +201,10 @@ impl Engine for FakeEngine {
         w.tx = tx;
         w.rx = Some(rx);
         Ok(WorkerHandle { name: name.into() })
+    }
+
+    async fn followed(&self, handle: &WorkerHandle, offset: u64) {
+        self.saved_positions.lock().unwrap().entry(handle.name.clone()).or_default().push(offset);
     }
 
     async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()> {

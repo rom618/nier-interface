@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 fn config(dir: &std::path::Path) -> AdapterConfig {
-    let mut c = AdapterConfig::new("claude".into(), dir.join("projects"), "/opt/nier bin/nier".into(), dir.join("sock"));
+    let mut c = AdapterConfig::new("claude".into(), dir.join("projects"), dir.join("workers"), "/opt/nier bin/nier".into(), dir.join("sock"));
     c.poll = Duration::from_millis(20);
     c.paste_delay = Duration::from_millis(0);
     c.ready_wait = Duration::from_millis(500);

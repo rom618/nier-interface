@@ -35,6 +35,22 @@ pub struct BgShell {
     pub ended: Option<i64>,
 }
 
+/// A re-attached worker reading what its transcript gained while Nier was away: the first `restore_until` bytes only rebuild the state, the rest is stored normally up to `until`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CatchUp {
+    pub started: i64,
+    pub restore_until: u64,
+    pub until: u64,
+    pub offset: u64,
+    pub events: u64,
+}
+
+impl CatchUp {
+    pub fn restoring(&self) -> bool {
+        self.offset < self.restore_until
+    }
+}
+
 pub(super) const MAX_BG_SHELLS: usize = 50;
 
 pub(super) const ACTIVITY_WRITE_MS: i64 = 1000;
@@ -79,9 +95,19 @@ pub struct Status {
     pub expect_bg: HashSet<String>,
     pub expect_stop: HashSet<String>,
     pub reply: crate::services::model::turn::TurnReply,
+    pub catch_up: Option<CatchUp>,
+    pub store_failed: bool,
 }
 
 impl Status {
+    pub fn catching_up(&self) -> bool {
+        self.catch_up.is_some()
+    }
+
+    pub fn restoring(&self) -> bool {
+        self.catch_up.as_ref().is_some_and(CatchUp::restoring)
+    }
+
     pub(super) fn new(now: i64, session_saved: bool) -> Self {
         Self {
             bg_shells: Vec::new(),
@@ -123,6 +149,8 @@ impl Status {
             expect_bg: HashSet::new(),
             expect_stop: HashSet::new(),
             reply: Default::default(),
+            catch_up: None,
+            store_failed: false,
         }
     }
 }
@@ -144,6 +172,8 @@ pub struct Effects {
     pub reply: Option<crate::services::model::turn::TurnReply>,
     pub meta_changed: Option<WorkerMeta>,
     pub need_estimate: bool,
+    pub caught_up: Option<CatchUp>,
+    pub ack: bool,
 }
 
 pub enum WorkerEvent<'a> {
@@ -174,6 +204,10 @@ pub enum WorkerEvent<'a> {
     MetaSet { meta: WorkerMeta, guards: bool, context_tokens: i64 },
     MetaRefresh { engine: &'a str, guards: bool, context_tokens: i64 },
     EstimateCache { meta: &'a mut WorkerMeta, guards: bool, context_tokens: i64 },
+    CatchUpBegan { restore_until: u64, until: u64 },
+    Followed { offset: u64 },
+    CaughtUp,
+    StoreFailed,
 }
 
 impl Status {
@@ -196,6 +230,7 @@ pub fn transition(s: &mut Status, ev: WorkerEvent, now: i64) -> Effects {
     let mut fx = Effects::default();
     match ev {
         WorkerEvent::Engine { kind, ts } => engine_event(s, kind, ts, now, &mut fx),
+        ev @ (WorkerEvent::CatchUpBegan { .. } | WorkerEvent::Followed { .. } | WorkerEvent::CaughtUp | WorkerEvent::StoreFailed) => catch_up_event(s, ev, now, &mut fx),
         WorkerEvent::MessageSent => {
             fx.was_working = s.working;
             if !s.working {
@@ -263,6 +298,21 @@ pub fn transition(s: &mut Status, ev: WorkerEvent, now: i64) -> Effects {
         meta_ev @ (WorkerEvent::MetaSet { .. } | WorkerEvent::MetaRefresh { .. } | WorkerEvent::EstimateCache { .. }) => meta_event(s, meta_ev, &mut fx),
     }
     fx
+}
+
+fn catch_up_event(s: &mut Status, ev: WorkerEvent, now: i64, fx: &mut Effects) {
+    match ev {
+        WorkerEvent::CatchUpBegan { restore_until, until } => s.catch_up = Some(CatchUp { started: now, restore_until, until, offset: 0, events: 0 }),
+        WorkerEvent::Followed { offset } => {
+            if let Some(c) = &mut s.catch_up {
+                c.offset = c.offset.max(offset);
+            }
+            fx.ack = !s.store_failed;
+        }
+        WorkerEvent::CaughtUp => fx.caught_up = s.catch_up.take(),
+        WorkerEvent::StoreFailed => s.store_failed = true,
+        _ => {}
+    }
 }
 
 fn swap_begin(s: &mut Status, fx: &mut Effects) {
@@ -394,6 +444,9 @@ fn tool_result(s: &mut Status, tool_use_id: &String, content: &String, is_error:
 }
 
 fn count_lines(s: &mut Status, kind: &EngineEventKind) {
+    if let Some(c) = &mut s.catch_up {
+        c.events += 1;
+    }
     match kind {
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => s.lines_at_turn_end = s.lines_seen,
         EngineEventKind::TurnEnd => s.lines_at_turn_end = s.lines_seen,
@@ -738,4 +791,28 @@ mod tests {
         step(&mut s, WorkerEvent::Engine { kind: &usage, ts: None }, 120);
         assert_eq!(s.context_tokens, 90753);
     }
-}
+
+    #[test]
+    fn a_catch_up_restores_until_the_marker_and_ends_on_its_own_event() {
+        let mut s = status();
+        assert!(step(&mut s, WorkerEvent::Followed { offset: 5 }, 200).ack && !s.catching_up());
+        step(&mut s, WorkerEvent::CatchUpBegan { restore_until: 100, until: 300 }, 210);
+        assert!(s.catching_up() && s.restoring());
+        step(&mut s, WorkerEvent::Engine { kind: &EngineEventKind::TurnEnd, ts: None }, 220);
+        step(&mut s, WorkerEvent::Followed { offset: 100 }, 230);
+        assert!(s.catching_up() && !s.restoring());
+        step(&mut s, WorkerEvent::Followed { offset: 50 }, 240);
+        assert_eq!(s.catch_up.as_ref().map(|c| (c.offset, c.events)), Some((100, 1)), "the offset never goes back");
+        let fx = step(&mut s, WorkerEvent::CaughtUp, 250);
+        assert_eq!(fx.caught_up.map(|c| (c.started, c.until)), Some((210, 300)));
+        assert!(!s.catching_up());
+    }
+
+    #[test]
+    fn a_failed_write_stops_the_position_from_being_saved_for_good() {
+        let mut s = status();
+        assert!(step(&mut s, WorkerEvent::Followed { offset: 10 }, 200).ack);
+        step(&mut s, WorkerEvent::StoreFailed, 210);
+        assert!(!step(&mut s, WorkerEvent::Followed { offset: 20 }, 220).ack);
+        assert!(!step(&mut s, WorkerEvent::Followed { offset: 30 }, 230).ack);
+    }}
