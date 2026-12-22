@@ -1,5 +1,5 @@
 {
-  "claude_version": "2.1.354 (Claude Code)",
+  "claude_version": "2.1.356 (Claude Code)",
   "context": "permission",
   "mode": "default",
   "prompt": "Use the Bash tool to run exactly this command: mkdir fb . Then reply with just: done",
