@@ -308,7 +308,7 @@ pub async fn thread_events(state: &AppState, thread_id: i64, after: Option<i64>,
         Some(id) => crate::db::events::seq_in_thread(&state.pool, thread_id, id).await?.ok_or_else(|| ServiceError::BadRequest("after is not an event of that thread".into()))?,
     };
     let rows = crate::db::events::visible_after_seq(&state.pool, thread_id, after_seq, clamp_limit(limit) as i64).await?;
-    Ok(rows.into_iter().map(Into::into).collect())
+    crate::services::conversation::views(state, rows).await
 }
 
 pub fn item_view(r: iq::ItemRow) -> AgentItem {

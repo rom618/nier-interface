@@ -38,6 +38,10 @@ pub fn without_app_label(text: &str) -> &str {
     t.strip_prefix(APP_LABEL).map(str::trim_start).unwrap_or(t)
 }
 
+pub fn is_app_message(body: &serde_json::Value) -> bool {
+    ["sent_text", "text"].iter().any(|k| body.get(k).and_then(serde_json::Value::as_str).is_some_and(|t| t.trim_start().starts_with(APP_LABEL)))
+}
+
 pub fn is_internal(text: &str) -> bool {
     without_app_label(text).starts_with(INTERNAL_MARKER)
 }

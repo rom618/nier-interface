@@ -135,7 +135,7 @@ test.describe("live agent", () => {
     await page.keyboard.press("Escape");
     await expect(page.locator("#outbox")).toContainText("1 answer go with your next message");
     await page.locator('#outbox [data-act="obsend"]').click();
-    await expect(page.locator(".sent")).toContainText("sent 1 answer");
+    await expect(page.locator(".sent")).toContainText("Your answers in Nier (1)");
     await expect(page.locator("#outbox")).toHaveCount(0);
   });
 
