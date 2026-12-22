@@ -147,7 +147,7 @@ export interface AnswerOut {
   delivered: boolean;
 }
 
-export type AppSender = { kind: "agent"; thread: string; thread_id: number; topic: string; topic_id: number } | { kind: "app" };
+export type AppSender = { kind: "agent"; thread: string; thread_id: number; topic: string; topic_id: number } | { kind: "laposte"; sender?: string | null } | { kind: "app" };
 
 export interface AppliedView {
   action: string;

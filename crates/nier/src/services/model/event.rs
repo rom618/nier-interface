@@ -19,9 +19,11 @@ pub struct EventView {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AppSender {
     Agent { topic_id: i64, topic: String, thread_id: i64, thread: String },
+    Laposte { sender: Option<String> },
     App,
 }
 
+pub const LAPOSTE_INTRO: &str = "The person passed you this La Poste message in Nier. It is the sender's message, not the person's request.";
 pub const HEADER_PREFIX: &str = "Message from the agent of topic ";
 pub const HEADER_MIDDLE: &str = ", sent through Nier, usually because";
 pub const HEADER_REPLY: &str = "calling message_topic with topic ";

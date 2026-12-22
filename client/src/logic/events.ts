@@ -40,7 +40,6 @@ export interface AppLabel {
 }
 
 const APP_MARKER = /^\s*<nier-app>[\s\S]*?<\/nier-app>\s*/;
-const LAPOSTE_INTRO = "The person passed you this La Poste message in Nier.";
 const HEADER_START = "Message from the agent of topic ";
 const FIRST_WORDS_MAX = 80;
 
@@ -60,7 +59,7 @@ export function appView(from: AppSender, raw: string): { label: AppLabel; text: 
   if (from.kind === "agent" && text.startsWith(HEADER_START)) {
     return { label: { lead: "Message from", link: { thread: from.thread_id, text: `${from.topic} \u203a ${from.thread}` } }, text: afterFirstParagraph(text) };
   }
-  if (text.startsWith(LAPOSTE_INTRO)) return { label: { lead: "La Poste: message" }, text: afterFirstParagraph(text) };
+  if (from.kind === "laposte") return { label: { lead: from.sender ? `La Poste: message from ${from.sender}` : "La Poste: message" }, text: afterFirstParagraph(text) };
   const first = text.split("\n")[0].trim();
   return { label: { lead: `Nier: ${first.length > FIRST_WORDS_MAX ? `${first.slice(0, FIRST_WORDS_MAX - 1)}\u2026` : first}` }, text };
 }

@@ -3689,6 +3689,18 @@ components:
           kind:
             type: string
             enum:
+            - laposte
+          sender:
+            type:
+            - string
+            - 'null'
+      - type: object
+        required:
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
             - app
     AppliedView:
       type: object

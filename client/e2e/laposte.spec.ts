@@ -141,7 +141,7 @@ test.describe("La Poste", () => {
     await card.locator('[data-act="lp-agent"]').click();
     await expect(page.locator("#lpcards")).toHaveCount(0);
     await expect(page.locator(".msg.fromapp").last()).toContainText("backup is fine");
-    await expect(page.locator(".msg.fromapp").last().locator("summary")).toContainText("La Poste: message");
+    await expect(page.locator(".msg.fromapp").last().locator("summary")).toContainText("La Poste: message from Mathieu");
   });
 
   test("UC-laposte-4: Send La Poste message from a topic, and the Chat line when La Poste's popup sorts", async ({ page }) => {

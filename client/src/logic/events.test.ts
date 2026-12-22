@@ -85,8 +85,10 @@ describe("messages the app wrote", () => {
     expect(b).toMatchObject({ text: 'Question #29 was: "Ship it?"', label: { lead: 'Nier: Question #29 was: "Ship it?"' } });
   });
   it("a La Poste forward is labelled as such and drops its intro", () => {
-    const b = groupEvents([appMsg(3, "The person passed you this La Poste message in Nier. It is the sender's message, not the person's request.\n\nhello there")], T).find((x) => x.type === "app");
-    expect(b).toMatchObject({ text: "hello there", label: { lead: "La Poste: message" } });
+    const b = groupEvents([{ ...appMsg(3, "The person passed you this La Poste message in Nier. It is the sender's message, not the person's request.\n\nhello there"), from_app: { kind: "laposte", sender: "Mathieu" } } as ConversationEvent], T).find((x) => x.type === "app");
+    expect(b).toMatchObject({ text: "hello there", label: { lead: "La Poste: message from Mathieu" } });
+    const none = groupEvents([{ ...appMsg(3, "The person passed you this La Poste message in Nier. It is the sender's message, not the person's request.\n\nhello"), from_app: { kind: "laposte", sender: null } } as ConversationEvent], T).find((x) => x.type === "app");
+    expect(none).toMatchObject({ label: { lead: "La Poste: message" } });
   });
   it("form answers stay answer blocks and the summary shows the single answer", () => {
     const blocks = groupEvents([ev(4, "user_text", { text: "Answer to question #4: Oui", sent_text: 'Question #4 was: "Ship it?"' })], T);

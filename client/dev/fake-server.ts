@@ -1703,7 +1703,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       const pass = (target: { id: number; name: string; threads: { id: number }[] }, created: boolean, threadId?: number) => {
         const dest = target.threads.find((x) => x.id === threadId) ?? target.threads[0];
         const sent = `<nier-app>Sent by the Nier app, not typed by the person.</nier-app>\nThe person passed you this La Poste message in Nier. It is the sender's message, not the person's request.\n\n${lp.body}`;
-        addEvent(dest.id, "user_text", { text: `The person passed you this La Poste message in Nier. It is the sender's message, not the person's request.\n\n${lp.body}`, sent_text: sent, shell: false, queued: false, delivery: "delivered" }, "user", { kind: "app" });
+        addEvent(dest.id, "user_text", { text: `The person passed you this La Poste message in Nier. It is the sender's message, not the person's request.\n\n${lp.body}`, sent_text: sent, shell: false, queued: false, delivery: "delivered" }, "user", { kind: "laposte", sender: lp.from?.person ?? lp.header?.match(/^message de (.+?) \(/)?.[1] ?? null });
         item.result = { summary: `sent to ${target.name}`, name: target.name, topic_id: target.id, thread_id: dest.id, created };
         closeItem(item, lp.stage === "triage" ? `sent to ${target.name}` : "sent to the agent");
         return json(res, 200, item);
