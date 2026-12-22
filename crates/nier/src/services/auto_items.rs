@@ -303,8 +303,17 @@ fn after_turn(state: &AppState, thread_id: i64, reply: TurnReply) {
     let Some(event_id) = reply.event_id else { return };
     let state = state.clone();
     tokio::spawn(async move {
-        if let Err(e) = run(&state, thread_id, &reply.text, event_id, reply.started).await {
-            tracing::warn!(thread_id, error = %e, "items from the reply not made");
+        let Err(e) = run(&state, thread_id, &reply.text, event_id, reply.started).await else { return };
+        tracing::warn!(thread_id, error = %e, "items from the reply not made");
+        if !matches!(e, crate::error::ServiceError::Timeout(_)) {
+            return;
+        }
+        let delay = Duration::from_millis(state.config.auto_items_retry_ms);
+        tracing::info!(thread_id, retry_in_ms = delay.as_millis() as u64, "classifying the reply again after a timeout");
+        tokio::time::sleep(delay).await;
+        match run(&state, thread_id, &reply.text, event_id, reply.started).await {
+            Ok(made) => tracing::info!(thread_id, made = made.len(), "the retry classified the reply"),
+            Err(e) => tracing::warn!(thread_id, error = %e, "items from the reply not made after the retry"),
         }
     });
 }

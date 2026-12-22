@@ -1,6 +1,6 @@
 use crate::AppState;
 use crate::db::{now_ms, topics as topics_q, transcripts as transcripts_q, workers as workers_q};
-use crate::engine::{EngineEvent, EngineEventKind, Resume, WorkerHandle, WorkerSpec};
+use crate::engine::{EngineError, EngineEvent, EngineEventKind, Resume, WorkerHandle, WorkerSpec};
 use crate::error::{ServiceError, ServiceResult};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -108,12 +108,17 @@ pub async fn one_turn(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &
 }
 
 async fn run(state: &AppState, spec: WorkerSpec, prompt: &str, topic: &topics_q::TopicRow, engine: &str, thread_id: i64, timeout: Duration) -> ServiceResult<String> {
-    let handle = state.engine.start(spec).await.map_err(|e| ServiceError::Internal(format!("side question failed: {e}")))?;
+    let began = std::time::Instant::now();
+    let handle = state.engine.start(spec).await.map_err(|e| match e {
+        EngineError::NotReady(secs) => ServiceError::Timeout(format!("the side question's Claude Code did not start within {secs} s (start phase, {} ms)", began.elapsed().as_millis())),
+        e => ServiceError::Internal(format!("side question failed: {e}")),
+    })?;
+    let asked = std::time::Instant::now();
     let answer = tokio::time::timeout(timeout, answer_of(state, &handle, prompt, topic, engine, thread_id)).await;
     if let Err(e) = state.engine.stop(&handle).await {
         tracing::warn!(error = %e, "side question worker not stopped");
     }
-    answer.unwrap_or_else(|_| Err(ServiceError::Timeout(format!("the side question took longer than {} seconds", timeout.as_secs()))))
+    answer.unwrap_or_else(|_| Err(ServiceError::Timeout(format!("the side question took longer than {} seconds (answer phase, started in {} ms, waited {} ms)", timeout.as_secs(), (asked - began).as_millis(), asked.elapsed().as_millis()))))
 }
 
 async fn answer_of(state: &AppState, handle: &WorkerHandle, prompt: &str, topic: &topics_q::TopicRow, engine: &str, thread_id: i64) -> ServiceResult<String> {

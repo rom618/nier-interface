@@ -21,6 +21,7 @@ pub struct FakeEngine {
     no_handoff: std::sync::atomic::AtomicBool,
     handoff_delay_ms: AtomicU64,
     block_start: std::sync::atomic::AtomicBool,
+    not_ready: std::sync::atomic::AtomicBool,
     start_delay_ms: AtomicU64,
     hold_start: std::sync::atomic::AtomicBool,
     hold_turn_end: std::sync::atomic::AtomicBool,
@@ -94,6 +95,10 @@ impl FakeEngine {
 
     pub fn set_block_start(&self, v: bool) {
         self.block_start.store(v, Ordering::SeqCst);
+    }
+
+    pub fn set_not_ready(&self, v: bool) {
+        self.not_ready.store(v, Ordering::SeqCst);
     }
 
     pub fn set_hold_turn_end(&self, v: bool) {
@@ -177,6 +182,9 @@ impl Engine for FakeEngine {
         }
         if self.block_start.load(Ordering::SeqCst) {
             return Err(EngineError::StartBlocked);
+        }
+        if self.not_ready.load(Ordering::SeqCst) {
+            return Err(EngineError::NotReady(45));
         }
         let (tx, rx) = mpsc::channel(256);
         let name = spec.name.clone();
