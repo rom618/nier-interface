@@ -105,7 +105,7 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
         return Ok(Some(id));
     }
     if let Some(id) = q::claim_unconfirmed_user_text(&state.pool, thread_id, &text, uuid).await? {
-        confirm_restarted(state, thread_id, &[id]).await;
+        confirm_echoed(state, thread_id, &[id]).await;
         publish_read(state, thread_id, &[id], "echo").await;
         tracing::info!(target: "applog", component = "conversation", thread = thread_id, event = id, "echo claimed");
         return Ok(Some(id));
@@ -115,7 +115,7 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
         Some(ids) => {
             let claimed = q::claim_run(&state.pool, &ids, uuid).await?;
             if claimed.is_some() {
-                confirm_restarted(state, thread_id, &ids).await;
+                confirm_echoed(state, thread_id, &ids).await;
                 publish_read(state, thread_id, &ids, "echo").await;
                 tracing::info!(target: "applog", component = "conversation", thread = thread_id, event = ids[0], count = ids.len(), "echo claimed");
             }
@@ -177,8 +177,8 @@ pub const WHY_DIALOG_OPEN: &str = "a question is open in the agent's terminal; a
 pub const WHY_RESTARTED: &str = "Nier restarted before delivery";
 pub const WHY_HELD_RESENT: &str = "Nier restarted; the held messages will be sent again";
 
-pub async fn confirm_restarted(state: &AppState, thread_id: i64, ids: &[i64]) {
-    match events_q::failed_with(&state.pool, ids, WHY_RESTARTED).await {
+pub async fn confirm_echoed(state: &AppState, thread_id: i64, ids: &[i64]) {
+    match events_q::failed_with(&state.pool, ids, [WHY_RESTARTED, WHY_NOT_DELIVERED]).await {
         Ok(found) => {
             for id in found {
                 publish(state, thread_id, id, "delivered", None).await;

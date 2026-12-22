@@ -463,13 +463,14 @@ pub async fn fail_stale_queued(pool: &Pool, error: &str, held_error: &str) -> Re
     Ok(rows)
 }
 
-pub async fn failed_with(pool: &Pool, ids: &[i64], error: &str) -> Result<Vec<i64>, DbError> {
+pub async fn failed_with(pool: &Pool, ids: &[i64], errors: [&str; 2]) -> Result<Vec<i64>, DbError> {
     let mut tx = super::begin_write(pool).await?;
     let mut found = Vec::new();
     for id in ids {
-        let done: Option<i64> = sqlx::query_scalar("UPDATE events SET body_json = json_remove(json_set(body_json, '$.delivery', 'delivered'), '$.error') WHERE id = ? AND json_extract(body_json, '$.delivery') = 'failed' AND json_extract(body_json, '$.error') = ? RETURNING id")
+        let done: Option<i64> = sqlx::query_scalar("UPDATE events SET body_json = json_remove(json_set(body_json, '$.delivery', 'delivered'), '$.error') WHERE id = ? AND json_extract(body_json, '$.delivery') = 'failed' AND json_extract(body_json, '$.error') IN (?, ?) RETURNING id")
             .bind(id)
-            .bind(error)
+            .bind(errors[0])
+            .bind(errors[1])
             .fetch_optional(&mut *tx)
             .await?;
         found.extend(done);

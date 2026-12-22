@@ -89,3 +89,30 @@ async fn a_message_failed_by_a_restart_becomes_delivered_when_its_echo_arrives()
     assert_eq!(nier::services::conversation::claim_echo(&env.state, thread, "never received", "u2").await.unwrap(), Some(other));
     assert_eq!(body_of(&env, other).await["delivery"], "failed");
 }
+
+#[tokio::test]
+async fn a_message_marked_not_delivered_becomes_delivered_when_its_echo_arrives_late() {
+    let env = common::env().await;
+    let thread = env.new_thread("job").await;
+    let red = delivery::append_message(&env.state, thread, "read late", None, false).await.unwrap().id;
+    let refused = delivery::append_message(&env.state, thread, "refused for real", None, false).await.unwrap().id;
+    nier::services::conversation::publish(&env.state, thread, red, "failed", Some(nier::services::conversation::WHY_NOT_DELIVERED)).await;
+    nier::services::conversation::publish(&env.state, thread, refused, "failed", Some("engine refused")).await;
+    let mut bus = env.state.bus.subscribe();
+
+    assert_eq!(nier::services::conversation::claim_echo(&env.state, thread, "read late", "u1").await.unwrap(), Some(red));
+    let body = body_of(&env, red).await;
+    assert_eq!(body["delivery"], "delivered");
+    assert!(body.get("error").is_none());
+    assert_eq!(body["read_by"], "echo");
+    let mut states = Vec::new();
+    while let Ok(m) = bus.try_recv() {
+        if let nier::services::stream::StreamMsg::Delivery { event_id, state, .. } = m {
+            states.push((event_id, state));
+        }
+    }
+    assert_eq!(states, vec![(red, "delivered".to_string()), (red, "read".to_string())]);
+
+    assert_eq!(nier::services::conversation::claim_echo(&env.state, thread, "refused for real", "u2").await.unwrap(), Some(refused));
+    assert_eq!(body_of(&env, refused).await["delivery"], "failed");
+}
