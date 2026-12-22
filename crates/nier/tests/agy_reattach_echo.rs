@@ -68,9 +68,14 @@ async fn collect(rx: &mut tokio::sync::mpsc::Receiver<EngineEvent>) -> Vec<Engin
     }
 }
 
-async fn followed_all(dir: &Path) {
+async fn followed_all(dir: &Path, engine: &AgyEngine, handle: &nier::engine::WorkerHandle, rx: &mut tokio::sync::mpsc::Receiver<EngineEvent>) {
     let size = std::fs::metadata(dir.join("7/out.jsonl")).unwrap().len();
     for _ in 0..200 {
+        while let Ok(e) = rx.try_recv() {
+            if let EngineEventKind::Followed { offset } = e.kind {
+                engine.followed(handle, offset).await;
+            }
+        }
         if std::fs::read_to_string(dir.join("7/followed")).is_ok_and(|s| s.parse::<u64>().ok() == Some(size)) {
             return;
         }
@@ -131,7 +136,7 @@ async fn a_message_sent_after_a_reattach_is_echoed_and_claimed_and_a_replay_adds
     serve(fifo.clone(), out.clone(), turns[0].clone());
     engine.send(&handle, "message A").await.unwrap();
     store(&env, thread, &collect(&mut rx).await).await;
-    followed_all(dir.path()).await;
+    followed_all(dir.path(), &engine, &handle, &mut rx).await;
     engine.stop(&handle).await.unwrap();
     drop(rx);
     assert!(row(&env, a).await.0.is_some());
@@ -147,7 +152,7 @@ async fn a_message_sent_after_a_reattach_is_echoed_and_claimed_and_a_replay_adds
     assert!(missing_echo(&env.state.pool, thread, i64::MAX).await.unwrap().is_empty());
     let (a_uuid, b_uuid) = (row(&env, a).await.0, uuid);
     assert_ne!(a_uuid, b_uuid);
-    followed_all(dir.path()).await;
+    followed_all(dir.path(), &engine, &handle, &mut rx).await;
     engine.stop(&handle).await.unwrap();
     drop(rx);
 

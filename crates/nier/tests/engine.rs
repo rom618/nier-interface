@@ -596,8 +596,17 @@ mod codex {
         panic!("expected {n} lines, got {:?}", lines.lock().unwrap());
     }
 
-    async fn next(rx: &mut tokio::sync::mpsc::Receiver<EngineEvent>) -> EngineEvent {
+    async fn next_raw(rx: &mut tokio::sync::mpsc::Receiver<EngineEvent>) -> EngineEvent {
         tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.expect("event in time").expect("channel open")
+    }
+
+    async fn next(rx: &mut tokio::sync::mpsc::Receiver<EngineEvent>) -> EngineEvent {
+        loop {
+            let e = next_raw(rx).await;
+            if !matches!(e.kind, EngineEventKind::Followed { .. }) {
+                return e;
+            }
+        }
     }
 
     fn turn_started(turn: &str) -> Value {
@@ -823,12 +832,11 @@ mod codex {
         let mut rx = engine.events(&handle).await.unwrap();
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::UserText { .. }));
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::TurnEnd));
-        for _ in 0..100 {
-            if std::fs::read_to_string(dir.path().join("7/followed")).is_ok_and(|s| s.parse::<u64>().ok() == Some(std::fs::metadata(&out).unwrap().len())) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let EngineEventKind::Followed { offset } = next_raw(&mut rx).await.kind else { panic!("no read position after the events") };
+        assert_eq!(offset, std::fs::metadata(&out).unwrap().len());
+        assert!(!dir.path().join("7/followed").exists(), "the position is saved only when the pump says the events are stored");
+        engine.followed(&handle, offset).await;
+        assert_eq!(std::fs::read_to_string(dir.path().join("7/followed")).unwrap(), offset.to_string());
         engine.stop(&handle).await.unwrap();
         drop(rx);
 
@@ -841,6 +849,7 @@ mod codex {
         let mut rx = engine.events(&handle).await.unwrap();
         let e = next(&mut rx).await;
         assert_eq!(e.kind, EngineEventKind::Compacted);
+        assert!(matches!(next_raw(&mut rx).await.kind, EngineEventKind::Followed { .. }));
         assert!(tokio::time::timeout(Duration::from_millis(600), rx.recv()).await.is_err(), "nothing else is replayed");
         engine.send(&handle, "more").await.unwrap();
         let l = wait_lines(&lines, 1).await;
@@ -978,8 +987,17 @@ mod agy {
         panic!("expected {n} lines, got {:?}", lines.lock().unwrap());
     }
 
-    async fn next(rx: &mut tokio::sync::mpsc::Receiver<EngineEvent>) -> EngineEvent {
+    async fn next_raw(rx: &mut tokio::sync::mpsc::Receiver<EngineEvent>) -> EngineEvent {
         tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.expect("event in time").expect("channel open")
+    }
+
+    async fn next(rx: &mut tokio::sync::mpsc::Receiver<EngineEvent>) -> EngineEvent {
+        loop {
+            let e = next_raw(rx).await;
+            if !matches!(e.kind, EngineEventKind::Followed { .. }) {
+                return e;
+            }
+        }
     }
 
     fn chunk(message: &str, text: &str) -> Value {
@@ -1313,12 +1331,11 @@ mod agy {
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::AssistantText { .. }));
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::Usage { .. }));
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::TurnEnd));
-        for _ in 0..100 {
-            if std::fs::read_to_string(dir.path().join("7/followed")).is_ok_and(|s| s.parse::<u64>().ok() == Some(std::fs::metadata(&out).unwrap().len())) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let EngineEventKind::Followed { offset } = next_raw(&mut rx).await.kind else { panic!("no read position after the events") };
+        assert_eq!(offset, std::fs::metadata(&out).unwrap().len());
+        assert!(!dir.path().join("7/followed").exists(), "the position is saved only when the pump says the events are stored");
+        engine.followed(&handle, offset).await;
+        assert_eq!(std::fs::read_to_string(dir.path().join("7/followed")).unwrap(), offset.to_string());
         engine.stop(&handle).await.unwrap();
         drop(rx);
 
@@ -1333,6 +1350,7 @@ mod agy {
         assert!(matches!(e.kind, EngineEventKind::AssistantText { ref text, .. } if text == "two"));
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::Usage { .. }));
         assert!(matches!(next(&mut rx).await.kind, EngineEventKind::TurnEnd));
+        assert!(matches!(next_raw(&mut rx).await.kind, EngineEventKind::Followed { .. }));
         assert!(tokio::time::timeout(Duration::from_millis(400), rx.recv()).await.is_err(), "nothing else is replayed");
     }
 
