@@ -200,3 +200,34 @@ async fn an_agent_withdraws_its_own_question_but_not_the_users_nor_an_answered_o
     let after: (String, Option<String>) = sqlx::query_as("SELECT state, closed_line FROM items WHERE id = ?").bind(answered).fetch_one(&env.state.pool).await.unwrap();
     assert_eq!(before, after);
 }
+
+#[tokio::test]
+async fn an_agent_withdraws_a_script_that_never_ran_but_not_one_that_ran_or_runs() {
+    let (env, c, thread) = worker_rig().await;
+    let topic = env.call("GET", "/api/topics", None).await.1[0]["id"].as_i64().unwrap();
+    let mk = |cmd: &str| nier::db::items::NewItem { kind: "script".into(), short: "install".into(), text: "install".into(), topic_id: Some(topic), thread_id: Some(thread), blocking: true, cmd: Some(cmd.into()), ..Default::default() };
+    let fresh = nier::services::items::create(&env.state, mk("/tmp/fresh.sh")).await.unwrap().id;
+    let (st, r) = c.call("POST", "/internal/button", Some(json!({"verb": "item-done", "text": "not needed", "data": {"id": fresh}}))).await.unwrap();
+    assert_eq!(st, 200, "{r}");
+    let (_, closed) = env.call("GET", "/api/items/closed", None).await;
+    let line = closed.as_array().unwrap().iter().find(|i| i["id"] == fresh).unwrap();
+    assert_eq!((line["line"].as_str(), line["by"].as_str()), (Some("withdrawn by the agent: not needed"), Some("agent")));
+    let state: String = sqlx::query_scalar("SELECT state FROM items WHERE id = ?").bind(fresh).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(state, "closed");
+
+    for (run_state, want) in [("done", "a script that ran is closed by the user"), ("failed", "a script that ran is closed by the user"), ("running", "the script is running")] {
+        let id = nier::services::items::create(&env.state, mk("/tmp/other.sh")).await.unwrap().id;
+        nier::db::items::set_run(&env.state.pool, id, run_state, None, None, nier::db::now_ms()).await.unwrap();
+        let (st, r) = c.call("POST", "/internal/button", Some(json!({"verb": "item-done", "text": "x", "data": {"id": id}}))).await.unwrap();
+        assert_eq!(st, if run_state == "running" { 409 } else { 400 }, "{r}");
+        assert!(r.to_string().contains(want), "{r}");
+        let state: String = sqlx::query_scalar("SELECT state FROM items WHERE id = ?").bind(id).fetch_one(&env.state.pool).await.unwrap();
+        assert_eq!(state, "open");
+    }
+
+    let other = env.new_thread("beta").await;
+    let other_topic: i64 = sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(other).fetch_one(&env.state.pool).await.unwrap();
+    let theirs = nier::services::items::create(&env.state, nier::db::items::NewItem { topic_id: Some(other_topic), thread_id: Some(other), ..mk("/tmp/theirs.sh") }).await.unwrap().id;
+    let (st, r) = c.call("POST", "/internal/button", Some(json!({"verb": "item-done", "text": "x", "data": {"id": theirs}}))).await.unwrap();
+    assert_eq!(st, 400, "{r}");
+}

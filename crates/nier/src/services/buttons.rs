@@ -3,7 +3,7 @@ use crate::db::items::{NewItem, Owner};
 use crate::db::topics as topics_q;
 use crate::db::workers::WorkerRow;
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::bugs::{self, BugKind};
+use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::conversation::{self, Append};
 use crate::services::{items, pending};
 use crate::services::stream::StreamMsg;
@@ -89,7 +89,7 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
     let Some(known) = lookup(verb) else {
         let names: Vec<&str> = REGISTRY.iter().map(|v| v.name).collect();
         if verb != "help" {
-            bugs::report(state, BugKind::ButtonUnknown, Some(verb), &format!("worker {} pressed unknown button {verb}", worker.id)).await;
+            bugs::report_with(state, BugKind::ButtonUnknown, Some(verb), &format!("worker {} pressed unknown button {verb}", worker.id), BugContext::default().with("thread_id", worker.thread_id).with("worker_id", worker.id)).await;
         }
         return Err(ServiceError::BadRequest(format!("unknown verb {verb}; the verbs are: {}", names.join(", "))));
     };

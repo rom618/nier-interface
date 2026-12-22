@@ -127,7 +127,7 @@ pub async fn dismiss(state: &AppState, id: i64) -> ServiceResult<ItemView> {
         return Err(ServiceError::Conflict("a worker waits for this item; answer it".into()));
     }
     if item.kind == "script" && item.state == "open" {
-        return dismiss_script(state, item).await;
+        return dismiss_script(state, item, "the user chose not to run it now; do not run it yourself".into()).await;
     }
     if item.laposte_mid.is_some() {
         return crate::services::laposte::dismiss(state, item).await;
@@ -138,12 +138,11 @@ pub async fn dismiss(state: &AppState, id: i64) -> ServiceResult<ItemView> {
     publish(state, q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?).await
 }
 
-async fn dismiss_script(state: &AppState, item: ItemRow) -> ServiceResult<ItemView> {
+pub(crate) async fn dismiss_script(state: &AppState, item: ItemRow, note: String) -> ServiceResult<ItemView> {
     if item.run_state.is_some() {
         return Err(ServiceError::Conflict("the script ran or is running".into()));
     }
-    let note = "the user chose not to run it now; do not run it yourself";
-    if !q::select(&state.pool, item.id, Some("not run"), Some(note), now_ms()).await? {
+    if !q::select(&state.pool, item.id, Some("not run"), Some(&note), now_ms()).await? {
         return Err(ServiceError::Conflict("item is already closed".into()));
     }
     let row = q::get(&state.pool, item.id).await?.ok_or(ServiceError::NotFound)?;
@@ -164,7 +163,14 @@ pub async fn close_by_agent(state: &AppState, topic_id: i64, item_id: i64, text:
         return Err(ServiceError::BadRequest("no such item in this topic".into()));
     };
     let question = item.kind == "question";
-    if item.kind != "later" && item.kind != "check" && !(question && item.thread_id.is_some()) {
+    let script = item.kind == "script";
+    if script && item.run_state.as_deref() == Some("running") {
+        return Err(ServiceError::Conflict("the script is running".into()));
+    }
+    if script && item.run_state.is_some() {
+        return Err(ServiceError::BadRequest("a script that ran is closed by the user, not the agent".into()));
+    }
+    if item.kind != "later" && item.kind != "check" && !script && !(question && item.thread_id.is_some()) {
         return Err(ServiceError::BadRequest(format!("a {} item is closed by the user, not the agent", item.kind)));
     }
     if item.laposte_mid.is_some() {
@@ -184,7 +190,7 @@ pub async fn close_by_agent(state: &AppState, topic_id: i64, item_id: i64, text:
     if let (true, Some(pending_id)) = (question, item.pending_id) {
         pending::withdraw(state, pending_id, text).await?;
     }
-    let verb = if question { "withdrawn" } else { "done" };
+    let verb = if question || script { "withdrawn" } else { "done" };
     q::close(&state.pool, item_id, &format!("{verb} by the agent: {text}"), false, By::Agent, now_ms()).await?;
     publish(state, q::get(&state.pool, item_id).await?.ok_or(ServiceError::NotFound)?).await
 }

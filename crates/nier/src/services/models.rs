@@ -7,8 +7,8 @@ use utoipa::ToSchema;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 
-const CLAUDE_MAIN: &[(&str, &str)] = &[("opus", "Opus 5.5"), ("sonnet", "Sonnet 5.5"), ("haiku", "Haiku 5.5"), ("fable", "Fable 5.2")];
-const CLAUDE_OLDER: &[(&str, &str)] = &[("claude-opus-5", "Opus 5"), ("claude-opus-4-8", "Opus 4.8"), ("claude-sonnet-5", "Sonnet 5"), ("claude-sonnet-4-6", "Sonnet 4.6"), ("claude-haiku-4-5", "Haiku 4.5"), ("claude-fable-5-1", "Fable 5.1")];
+const CLAUDE_MAIN: &[(&str, &str)] = &[("opus", "Opus 5.6"), ("sonnet", "Sonnet 5.6"), ("haiku", "Haiku 5.5"), ("fable", "Fable 5.2")];
+const CLAUDE_OLDER: &[(&str, &str)] = &[("claude-opus-5-5", "Opus 5.5"), ("claude-opus-5", "Opus 5"), ("claude-opus-4-8", "Opus 4.8"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-sonnet-5", "Sonnet 5"), ("claude-sonnet-4-6", "Sonnet 4.6"), ("claude-haiku-4-5", "Haiku 4.5"), ("claude-fable-5-1", "Fable 5.1")];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ModelChoice {
@@ -186,7 +186,7 @@ gemini-3.8-flash-tiered\tgemini-3.8-flash-tiered\n\
     #[test]
     fn claude_models_are_the_fixed_list() {
         let list = claude_models();
-        assert_eq!((list[0].id.as_str(), list[0].group.as_str(), list.len()), ("opus", "main", 10));
+        assert_eq!((list[0].id.as_str(), list[0].group.as_str(), list.len()), ("opus", "main", 12));
         assert!(list.iter().filter(|m| m.group == "older").all(|m| m.id.starts_with("claude-")));
     }
 }

@@ -79,7 +79,8 @@ pub async fn run(state: &AppState, item_id: i64) -> ServiceResult<ItemView> {
         return Err(ServiceError::BadRequest("the script path is not absolute".into()));
     }
     if !cmd.is_file() {
-        return Err(ServiceError::BadRequest(format!("the script {} no longer exists; ask the agent to make it again", cmd.display())));
+        let note = format!("its script {} no longer exists; do not run it, make it again if it is still needed", cmd.display());
+        return crate::services::item_actions::dismiss_script(state, item, note).await;
     }
     if item.sudo && !state.config.polkit_agent.unwrap_or_else(polkit_agent_running) {
         return Err(ServiceError::Conflict("no polkit authentication agent runs in this session; run the script in a terminal with sudo".into()));

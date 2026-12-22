@@ -1,5 +1,5 @@
 {
-  "claude_version": "2.1.353 (Claude Code)",
+  "claude_version": "2.1.354 (Claude Code)",
   "context": "question.review",
   "mode": "default",
   "prompt": "Use the AskUserQuestion tool exactly once, with two questions in the one call: Question 1 (header Color, text Which color?) options Red and Blue; Question 2 (header Fruit, text Which fruits?, multiSelect true) options Apple, Pear and Plum. Do nothing else first.",
@@ -20,7 +20,7 @@
       "key": "Enter",
       "action": "submit",
       "before": "\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Fruit   Submit\n\n  Color:  Not answered\n  Fruit:  Not answered\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel",
-      "after": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                             You've used 78% of your weekly limit · resets Dec 21, 11pm (Europe/Paris)\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts · ← for agents"
+      "after": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts · ← for agents"
     }
   ]
 }
