@@ -791,7 +791,6 @@ async fn forward(state: &AppState, topic_id: i64, mid: &str, text: &str) -> Serv
     };
     q::set_forwarded(&state.pool, mid, Some(event.id), now_ms()).await?;
     q::set_processed(&state.pool, mid, now_ms()).await?;
-    crate::services::conversation::republish(state, event.thread_id, event.id).await?;
     ack(state, topic_id, mid, "processed").await.inspect_err(|e| tracing::warn!(error = %e, "La Poste processed ack failed")).ok();
     if let Some(row) = q::message(&state.pool, mid).await? {
         let card = row.card_id.filter(|_| row.decided.as_deref() != Some("send"));
@@ -801,6 +800,7 @@ async fn forward(state: &AppState, topic_id: i64, mid: &str, text: &str) -> Serv
             }
         }
     }
+    crate::services::conversation::republish(state, event.thread_id, event.id).await?;
     Ok(event.id)
 }
 

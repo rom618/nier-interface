@@ -171,7 +171,7 @@ export const Blocks = memo(function Blocks({
   for (let i = blocks.length - 1; i >= 0; i--) {
     nextUser[i] = after;
     const b = blocks[i];
-    if (b.type === "user" && b.id > 0 && !b.shell && b.delivery !== "failed") after = b.id;
+    if ((b.type === "user" && !b.shell) || b.type === "app") if (b.id > 0 && b.delivery !== "failed") after = b.id;
   }
   const menus = threadId !== undefined;
   const lastSwap = lastSwapKey(blocks);
