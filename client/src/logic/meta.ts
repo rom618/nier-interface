@@ -1,6 +1,6 @@
 import type { Ms, WorkerMeta } from "../api/types";
 
-const LATEST: Record<string, string> = { opus: "5.5", sonnet: "5.5", haiku: "5.5", fable: "5.2" };
+const LATEST: Record<string, string> = { opus: "5.6", sonnet: "5.6", haiku: "5.5", fable: "5.2" };
 
 export function modelLabel(id: string | null | undefined): string {
   if (!id) return "";

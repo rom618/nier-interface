@@ -130,8 +130,10 @@ mod tests {
 
     #[test]
     fn plan_is_the_tool_input_plan() {
-        let plan = plan_text(&fixture("plan-approval")).unwrap();
-        assert!(plan.starts_with("# Plan: create plan.txt"));
+        let recorded = fixture("plan-approval");
+        let plan = plan_text(&recorded).unwrap();
+        assert!(plan.contains("plan.txt"));
+        assert_eq!(plan.trim(), recorded["tool_input"]["plan"].as_str().unwrap().trim());
         assert_eq!(plan_text(&fixture("permission-bash")), None);
         assert_eq!(plan_text(&json!({"tool_name": "ExitPlanMode", "tool_input": {"plan": "  "}})), None);
     }
