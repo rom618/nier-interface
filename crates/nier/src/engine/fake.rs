@@ -33,6 +33,7 @@ pub struct FakeEngine {
     escape_ignored: std::sync::atomic::AtomicBool,
     clear_delay_ms: AtomicU64,
     saved_positions: Mutex<HashMap<String, Vec<u64>>>,
+    attach_fails: Mutex<HashSet<String>>,
 }
 
 impl FakeEngine {
@@ -63,6 +64,10 @@ impl FakeEngine {
         } else {
             set.remove(name);
         }
+    }
+
+    pub fn fail_attach(&self, name: &str) {
+        self.attach_fails.lock().unwrap().insert(name.to_string());
     }
 
     pub fn saved_positions(&self, name: &str) -> Vec<u64> {
@@ -195,6 +200,9 @@ impl Engine for FakeEngine {
     }
 
     async fn attach(&self, name: &str, _cwd: &Path, _session_id: Option<&str>) -> EngineResult<WorkerHandle> {
+        if self.attach_fails.lock().unwrap().contains(name) {
+            return Err(EngineError::Failed(format!("transcript of {name}: unreadable")));
+        }
         let mut workers = self.workers.lock().unwrap();
         let w = workers.get_mut(name).filter(|w| w.alive).ok_or_else(|| EngineError::NoWorker(name.into()))?;
         let (tx, rx) = mpsc::channel(256);

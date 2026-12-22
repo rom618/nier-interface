@@ -28,6 +28,7 @@ pub enum BugKind {
     HeldFlushedLate,
     LimitsUnavailable,
     EngineWordingDrift,
+    WorkerAttachFailed,
 }
 
 impl BugKind {
@@ -57,6 +58,7 @@ impl BugKind {
             BugKind::HeldFlushedLate => "HeldFlushedLate",
             BugKind::LimitsUnavailable => "LimitsUnavailable",
             BugKind::EngineWordingDrift => "EngineWordingDrift",
+            BugKind::WorkerAttachFailed => "WorkerAttachFailed",
         }
     }
 

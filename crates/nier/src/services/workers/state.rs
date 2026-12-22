@@ -44,6 +44,7 @@ pub struct CatchUp {
     pub offset: u64,
     pub events: u64,
     pub published: i64,
+    pub last_reply: Option<crate::services::model::turn::TurnReply>,
 }
 
 impl CatchUp {
@@ -289,7 +290,12 @@ pub fn transition(s: &mut Status, ev: WorkerEvent, now: i64) -> Effects {
             }
         }
         WorkerEvent::ReplyStored(id) => s.reply.event_id = Some(id),
-        WorkerEvent::ReplyTaken => fx.reply = Some(std::mem::take(&mut s.reply)),
+        WorkerEvent::ReplyTaken => {
+            fx.reply = Some(std::mem::take(&mut s.reply));
+            if let Some(c) = s.catch_up.as_mut().filter(|c| !c.restoring()) {
+                c.last_reply = fx.reply.clone();
+            }
+        }
         WorkerEvent::Growth => s.last_growth = now,
         WorkerEvent::Warmed { ok } => {
             s.last_warm = now;
@@ -306,8 +312,9 @@ pub fn transition(s: &mut Status, ev: WorkerEvent, now: i64) -> Effects {
 
 fn catch_up_event(s: &mut Status, ev: WorkerEvent, now: i64, fx: &mut Effects) {
     match ev {
-        WorkerEvent::CatchUpBegan { restore_until, until } => s.catch_up = Some(CatchUp { started: now, restore_until, until, offset: 0, events: 0, published: now }),
+        WorkerEvent::CatchUpBegan { restore_until, until } => s.catch_up = Some(CatchUp { started: now, restore_until, until, offset: 0, events: 0, published: now, last_reply: None }),
         WorkerEvent::Followed { offset } => {
+            let restoring = s.restoring();
             if let Some(c) = &mut s.catch_up {
                 c.offset = c.offset.max(offset);
                 fx.progress_due = now - c.published >= CATCH_UP_PUBLISH_MS;
@@ -315,7 +322,7 @@ fn catch_up_event(s: &mut Status, ev: WorkerEvent, now: i64, fx: &mut Effects) {
                     c.published = now;
                 }
             }
-            fx.ack = !s.store_failed;
+            fx.ack = !s.store_failed && !restoring;
         }
         WorkerEvent::CaughtUp => fx.caught_up = s.catch_up.take(),
         WorkerEvent::StoreFailed => s.store_failed = true,
@@ -550,6 +557,34 @@ fn engine_event(s: &mut Status, kind: &EngineEventKind, ts: Option<i64>, now: i6
         EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextUsed { .. } => fx.estimate = s.meta.is_none(),
         _ => {}
     }
+
+    #[test]
+    fn the_position_is_not_acknowledged_while_restoring() {
+        let mut s = status();
+        step(&mut s, WorkerEvent::CatchUpBegan { restore_until: 100, until: 300 }, 10);
+        assert!(!step(&mut s, WorkerEvent::Followed { offset: 40 }, 20).ack);
+        assert!(!step(&mut s, WorkerEvent::Followed { offset: 100 }, 30).ack, "the marker that ends the restore is still part of it");
+        assert!(step(&mut s, WorkerEvent::Followed { offset: 150 }, 40).ack);
+    }
+
+    #[test]
+    fn only_the_last_turn_ended_in_the_caught_up_range_keeps_its_reply() {
+        let mut s = status();
+        step(&mut s, WorkerEvent::CatchUpBegan { restore_until: 10, until: 300 }, 10);
+        let said = |s: &mut Status, text: &str| {
+            step(s, WorkerEvent::Engine { kind: &EngineEventKind::UserText { text: "q".into() }, ts: None }, 20);
+            step(s, WorkerEvent::Engine { kind: &EngineEventKind::AssistantText { text: text.into(), message_id: None, stop_reason: Some("end_turn".into()) }, ts: None }, 21);
+            step(s, WorkerEvent::ReplyTaken, 22);
+        };
+        said(&mut s, "restored");
+        step(&mut s, WorkerEvent::Followed { offset: 10 }, 30);
+        said(&mut s, "first caught up");
+        said(&mut s, "last caught up");
+        step(&mut s, WorkerEvent::Engine { kind: &EngineEventKind::UserText { text: "open turn".into() }, ts: None }, 40);
+        let done = step(&mut s, WorkerEvent::CaughtUp, 50).caught_up.unwrap();
+        assert_eq!(done.last_reply.map(|r| r.text), Some("last caught up".to_string()));
+    }
+
 }
 
 #[cfg(test)]

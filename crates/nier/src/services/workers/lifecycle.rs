@@ -387,7 +387,13 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
         };
         let cwd = std::path::PathBuf::from(&topic.folder);
         let last_stored = q::last_transcript_uuid(&state.pool, row.thread_id).await?;
-        let handle = state.engine.attach_from(&row.tmux_name, &cwd, row.session_id.as_deref(), last_stored.as_deref()).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
+        let handle = match state.engine.attach_from(&row.tmux_name, &cwd, row.session_id.as_deref(), last_stored.as_deref()).await {
+            Ok(handle) => handle,
+            Err(e) => {
+                bugs::report_with(state, BugKind::WorkerAttachFailed, None, &format!("worker {} of thread {} was not re-attached: {e}", row.id, row.thread_id), BugContext::default().with("worker_id", row.id).with("thread_id", row.thread_id).with("topic_id", topic.id)).await;
+                continue;
+            }
+        };
         let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
         let running = Running::new(row.id, row.thread_id, &row.engine, handle, now_ms(), row.session_id.is_some());
         running.apply(WorkerEvent::SessionRestored(row.session_id.clone()), now_ms());

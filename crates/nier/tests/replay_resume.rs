@@ -121,6 +121,7 @@ async fn the_position_is_saved_only_when_the_pump_acknowledges_and_only_forward(
     assert!(events.iter().any(|e| e.kind == EngineEventKind::Followed { offset: *ends.last().unwrap() }));
     assert_eq!(r.saved(), None);
     engine.followed(&handle, ends[3]).await;
+    assert!(!r.workers.join("7/followed.tmp").exists(), "the file is replaced in one rename");
     assert_eq!(r.saved().as_deref(), Some(format!("{SESSION} {}", ends[3]).as_str()));
     engine.followed(&handle, ends[1]).await;
     assert_eq!(r.saved().as_deref(), Some(format!("{SESSION} {}", ends[3]).as_str()), "never backwards");
@@ -356,7 +357,7 @@ async fn a_restored_prefix_rebuilds_the_state_of_a_full_replay_and_writes_nothin
     assert_eq!(shape(&resumed.running()), expected);
     assert_eq!(resumed.rows().await, rows_before, "restoring writes no event");
     assert_eq!(resumed.drain_bus(), vec!["activity"], "restoring sends only the catching-up line");
-    assert_eq!(resumed.env.engine.saved_positions(&resumed.name), vec![100]);
+    assert_eq!(resumed.env.engine.saved_positions(&resumed.name), Vec::<u64>::new(), "nothing is saved while restoring");
 }
 
 #[tokio::test]
@@ -370,7 +371,7 @@ async fn the_caught_up_part_is_stored_and_acknowledged_in_order_and_ends_with_on
     p.push(EngineEventKind::AssistantText { text: "while nier was away".into(), message_id: Some("m9".into()), stop_reason: Some("end_turn".into()) });
     p.push(EngineEventKind::TurnEnd);
     p.push(EngineEventKind::Followed { offset: 30 });
-    common::wait_for("the second marker acknowledged", async || p.env.engine.saved_positions(&p.name) == vec![10, 30]).await;
+    common::wait_for("the second marker acknowledged", async || p.env.engine.saved_positions(&p.name) == vec![30]).await;
     assert_eq!(p.rows().await, rows_before + 1, "the position 30 is acknowledged after the stored event");
     assert!(p.running().read(|s| s.catching_up()));
     let during = p.drain_bus();
@@ -403,6 +404,27 @@ async fn the_database_gives_the_last_stored_line_uuid_of_a_thread() {
             .unwrap();
     }
     assert_eq!(nier::db::workers::last_transcript_uuid(&env.state.pool, thread).await.unwrap().as_deref(), Some("r1"));
+    sqlx::query("INSERT INTO events (thread_id, seq, ts, kind, role, body_json, internal, source_uuid) VALUES (?, 99, 1, 'user_text', 'user', '{}', 0, 'u9#2')").bind(thread).execute(&env.state.pool).await.unwrap();
+    assert_eq!(nier::db::workers::last_transcript_uuid(&env.state.pool, thread).await.unwrap().as_deref(), Some("u9"), "a claimed part of a joined echo points to its line");
+}
+
+#[tokio::test]
+async fn one_worker_that_cannot_be_re_attached_is_reported_and_the_others_are_still_attached() {
+    let env = common::env().await;
+    let mut threads = Vec::new();
+    for name in ["one", "two", "three"] {
+        let thread = env.new_thread(name).await;
+        env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "boot"}))).await;
+        env.wait_events(thread, 2).await;
+        threads.push(thread);
+    }
+    let broken: i64 = sqlx::query_scalar("SELECT id FROM workers WHERE thread_id = ?").bind(threads[1]).fetch_one(&env.state.pool).await.unwrap();
+    env.engine.fail_attach(&format!("nier-{broken}"));
+    let fresh = nier::AppState::new(env.state.pool.clone(), env.state.config.clone(), env.engine.clone(), env.sink.clone());
+    workers::rebuild(&fresh).await.unwrap();
+    assert!(fresh.workers.get(threads[0]).is_some() && fresh.workers.get(threads[2]).is_some());
+    assert!(fresh.workers.get(threads[1]).is_none());
+    assert_eq!(env.sink.count_of(nier::services::bugs::BugKind::WorkerAttachFailed), 1);
 }
 
 async fn next_activity(p: &mut Pump) -> nier::services::model::activity::ActivityView {

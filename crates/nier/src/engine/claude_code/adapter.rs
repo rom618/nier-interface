@@ -462,7 +462,8 @@ impl Engine for ClaudeCodeEngine {
         if offset <= *saved {
             return;
         }
-        match std::fs::write(file, format!("{session} {offset}")) {
+        let tmp = file.with_extension("tmp");
+        match std::fs::write(&tmp, format!("{session} {offset}")).and_then(|()| std::fs::rename(&tmp, file)) {
             Ok(()) => *saved = offset,
             Err(e) => tracing::warn!(error = %e, file = %file.display(), "read position not saved"),
         }

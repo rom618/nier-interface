@@ -230,3 +230,15 @@ async fn every_message_of_a_merged_echo_is_read() {
     assert!(marks[0].1.is_some() && marks[1].1.is_some());
     assert_eq!(marks[2], (None, None));
 }
+
+#[tokio::test]
+async fn a_joined_echo_of_two_equal_texts_claims_the_oldest_one() {
+    let env = common::env().await;
+    let t = thread(&env, "a").await;
+    let first_ok = conversation::append(&env.state, text(t, "user_text", "ok", false, None)).await.unwrap().unwrap().id;
+    let go = conversation::append(&env.state, text(t, "user_text", "go", false, None)).await.unwrap().unwrap().id;
+    let held_ok = conversation::append(&env.state, text(t, "user_text", "ok", false, None)).await.unwrap().unwrap().id;
+    assert_eq!(conversation::claim_echo(&env.state, t, "ok\ngo", "u1").await.unwrap(), Some(first_ok));
+    let claimed: Vec<Option<String>> = sqlx::query_scalar("SELECT source_uuid FROM events WHERE id IN (?, ?, ?) ORDER BY id").bind(first_ok).bind(go).bind(held_ok).fetch_all(&env.state.pool).await.unwrap();
+    assert_eq!(claimed, vec![Some("u1".to_string()), Some("u1#2".to_string()), None]);
+}

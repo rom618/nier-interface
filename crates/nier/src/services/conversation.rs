@@ -110,7 +110,8 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
         tracing::info!(target: "applog", component = "conversation", thread = thread_id, event = id, "echo claimed");
         return Ok(Some(id));
     }
-    let candidates = q::unclaimed_user_texts(&state.pool, thread_id, MERGED_ECHO_CANDIDATES).await?;
+    let mut candidates = q::unclaimed_user_texts(&state.pool, thread_id, MERGED_ECHO_CANDIDATES).await?;
+    candidates.reverse();
     match merged_run(&candidates, &text) {
         Some(ids) => {
             let claimed = q::claim_run(&state.pool, &ids, uuid).await?;

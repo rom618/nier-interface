@@ -75,6 +75,9 @@ async fn end_catch_up(state: &AppState, running: &Running) {
         let meta = crate::services::live::meta_of(state, running).await;
         state.bus.send(StreamMsg::WorkerMeta { thread_id: running.thread_id, meta });
     }
+    if let Some(reply) = done.last_reply {
+        crate::services::ports::TurnHooks::after_turn(state, running.thread_id, reply);
+    }
     if !running.read(|s| s.working) {
         crate::services::delivery::enqueue(state, running.thread_id, crate::services::delivery::Job::Flush);
     }
