@@ -465,7 +465,7 @@ paths:
         '403':
           description: not a worker key
         '409':
-          description: a thread of the topic has that name
+          description: a thread of the topic has that name; not undoable, archive the thread instead
   /api/agent/threads/{id}/archive:
     post:
       tags:
@@ -613,6 +613,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChangeOut'
+        '403':
+          description: a scratch thread, or a thread whose engine runs without command checks
         '404': {}
         '409':
           description: the thread works or waits for an answer, is the only thread of its topic, or is already there
@@ -642,6 +644,8 @@ paths:
                 $ref: '#/components/schemas/ChangeOut'
         '400':
           description: title empty, over 100 characters, or with a slash or newline
+        '403':
+          description: the rename adds or removes the " (scratch)" suffix
         '404': {}
         '409':
           description: another thread of the topic has that title

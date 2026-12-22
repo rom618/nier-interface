@@ -601,7 +601,7 @@ routes:
 - id: threads.create
   method: POST
   path: /api/agent/threads
-  does: 'add a scratch thread to your own topic, optionally on a given engine (default: the topic''s); the name must end with " (scratch)"; only area topics take threads'
+  does: 'add a scratch thread to your own topic, optionally on a given engine (default: the topic''s); the name must end with " (scratch)"; only area topics take threads; not undoable (archive the thread)'
   when: 'you need a throwaway thread to run something on another engine: create it, switch or message it, then archive it'
   params: {}
   body:
@@ -626,7 +626,7 @@ routes:
 - id: threads.engine
   method: POST
   path: /api/agent/threads/{id}/engine
-  does: 'switch a thread of your own topic to another engine, optionally with a model and effort of that engine; the same change as the engine menu: an idle worker is swapped now, else the next message starts on the new engine; a marker shows it in the conversation; never your own thread; only engines that check commands (permission modes, or a configured guard) on a normal thread, any engine on a thread whose name ends with " (scratch)"'
+  does: 'switch a thread of your own topic to another engine, optionally with a model and effort of that engine; the same change as the engine menu: an idle worker is swapped now, else the next message starts on the new engine; a marker shows it in the conversation; never your own thread; only engines that check commands (permission modes, or a configured guard) on a normal thread, any engine on a thread whose name ends with " (scratch)"; not undoable (switch back with the same route)'
   when: you need to run something on another engine (a live check on another engine) in a scratch thread of your topic
   params:
     id: row id
@@ -731,6 +731,7 @@ routes:
     hint: nothing changed yet; send dry_run false to apply
   errors:
     '401': no key, or a wrong key
+    '403': a read key on a write, or an item agents may not change (La Poste message, imported TODO line)
     '404': topic, row or file not found
     '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
 - id: threads.rename
@@ -757,6 +758,7 @@ routes:
   errors:
     '400': bad input
     '401': no key, or a wrong key
+    '403': a read key on a write, or an item agents may not change (La Poste message, imported TODO line)
     '404': topic, row or file not found
     '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
 - id: threads.unarchive
