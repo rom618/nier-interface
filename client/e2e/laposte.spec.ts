@@ -105,7 +105,7 @@ test.describe("La Poste", () => {
     await card.locator('[data-act="lp-refuse-send"]').click();
     await expect(page.locator("#lpcards")).toHaveCount(0);
     const log = (await (await page.request.get("/dev/laposte-log")).json()) as { refused: { reason: string }[] };
-    expect(log.refused.map((r) => r.reason)).toEqual(["not my job", "refusé"]);
+    expect(log.refused.map((r) => r.reason)).toEqual(["not my job", "refused"]);
   });
 
   test("UC-laposte-8: Haiku's suggestion names the topic and thread; Send there and Enter on the card deliver into that thread", async ({ page }) => {

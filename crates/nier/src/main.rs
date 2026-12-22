@@ -143,7 +143,7 @@ async fn serve_mirror() -> anyhow::Result<()> {
         nier::http::extra_listener::spawn(addr, nier::extra_router(state.clone()));
     }
     let router = nier::router(state);
-    axum::serve(listener, router).await?;
+    axum::serve(listener, router.into_make_service_with_connect_info::<nier::services::peer::Peer>()).await?;
     Ok(())
 }
 
@@ -186,7 +186,7 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
     if let Some(addr) = state.config.extra_http_addr.clone() {
         nier::http::extra_listener::spawn(addr, nier::extra_router(state.clone()));
     }
-    axum::serve(listener, router).await?;
+    axum::serve(listener, router.into_make_service_with_connect_info::<nier::services::peer::Peer>()).await?;
     Ok(())
 }
 

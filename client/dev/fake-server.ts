@@ -1727,7 +1727,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         return json(res, 200, item);
       }
       if (choice === "refuse") {
-        const reason = text || "refusé";
+        const reason = text || "refused";
         laposte.refused.push({ mid: lp.mid, reason });
         closeItem(item, `refused: ${reason}`);
         return json(res, 200, item);

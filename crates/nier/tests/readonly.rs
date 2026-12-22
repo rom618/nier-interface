@@ -195,7 +195,8 @@ async fn the_extra_listener_serves_the_person_api_without_the_agent_api_or_sign_
             req = req.header("x-nier-gate", GATE);
         }
         let app = app.clone();
-        let req = req.body(Body::empty()).unwrap();
+        let mut req = req.body(Body::empty()).unwrap();
+        req.extensions_mut().insert(axum::extract::ConnectInfo(nier::services::peer::Peer::fixed(nier::services::peer::Verdict::NotAgent)));
         async move { app.oneshot(req).await.unwrap().status().as_u16() }
     };
     assert_eq!(status("/api/topics", true).await, 200);
