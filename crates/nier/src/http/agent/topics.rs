@@ -197,6 +197,26 @@ pub async fn thread_worker(State(state): State<AppState>, axum::Extension(key): 
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ThreadCreateIn {
+    pub name: String,
+    pub engine: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/api/agent/threads", tag = "agent", operation_id = "agent_threads_create", request_body = ThreadCreateIn, responses((status = 200, body = agent::ThreadCreateOut, description = "a thread added to the caller's own topic; its engine is the one given or the topic's default"), (status = 400, description = "the name does not end with \" (scratch)\", is not a valid thread name, the engine is unknown, or the topic is not an area"), (status = 403, description = "not a worker key"), (status = 409, description = "a thread of the topic has that name")))]
+pub async fn thread_create(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<ThreadCreateIn>) -> Result<Json<Value>, AgentError> {
+    write(&state, &key, "POST /api/agent/threads", body.dry_run, async {
+        let caller = crate::services::agent_keys::worker_thread(&state.pool, &key).await?;
+        let out = agent::thread_create(&state, caller, &body.name, body.engine.as_deref(), body.dry_run).await?;
+        let summary = format!("thread {}: {}", out.name, out.plan.join(", "));
+        done(&out, summary, None)
+    })
+    .await
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ThreadEngineIn {
     pub engine: String,
     pub model: Option<String>,
@@ -205,7 +225,7 @@ pub struct ThreadEngineIn {
     pub dry_run: bool,
 }
 
-#[utoipa::path(post, path = "/api/agent/threads/{id}/engine", tag = "agent", operation_id = "agent_threads_engine", params(("id" = i64, Path)), request_body = ThreadEngineIn, responses((status = 200, body = agent::ThreadEngineOut, description = "the same change as POST /api/threads/{id}/engine (swap rules, engine marker), then model and effort when given; applies is now, after_turn or next_start"), (status = 400, description = "unknown engine, model or effort outside the target engine's lists, or the caller's own thread"), (status = 403, description = "not a worker key, a thread of another topic, or an engine that runs without command checks (neither permission modes nor a configured guard)"), (status = 404), (status = 409, description = "the thread is done, its agent is working, waits for an answer or runs a background command; or the engine takes no model or effort")))]
+#[utoipa::path(post, path = "/api/agent/threads/{id}/engine", tag = "agent", operation_id = "agent_threads_engine", params(("id" = i64, Path)), request_body = ThreadEngineIn, responses((status = 200, body = agent::ThreadEngineOut, description = "the same change as POST /api/threads/{id}/engine (swap rules, engine marker), then model and effort when given; applies is now, after_turn or next_start"), (status = 400, description = "unknown engine, model or effort outside the target engine's lists, or the caller's own thread"), (status = 403, description = "not a worker key, a thread of another topic, or an engine that runs without command checks (neither permission modes nor a configured guard) on a thread whose name does not end with \" (scratch)\""), (status = 404), (status = 409, description = "the thread is done, its agent is working, waits for an answer or runs a background command; or the engine takes no model or effort")))]
 pub async fn thread_engine(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<ThreadEngineIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/threads/{id}/engine", body.dry_run, async {
         let caller = crate::services::agent_keys::worker_thread(&state.pool, &key).await?;

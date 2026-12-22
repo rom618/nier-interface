@@ -428,6 +428,44 @@ paths:
           description: no unsorted sessions
         '409':
           description: a run is still running
+  /api/agent/stats:
+    get:
+      tags:
+      - agent
+      operationId: agent_stats
+      responses:
+        '200':
+          description: the same body as GET /api/stats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsView'
+        '500':
+          description: the usage source is not reachable
+  /api/agent/threads:
+    post:
+      tags:
+      - agent
+      operationId: agent_threads_create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ThreadCreateIn'
+        required: true
+      responses:
+        '200':
+          description: a thread added to the caller's own topic; its engine is the one given or the topic's default
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThreadCreateOut'
+        '400':
+          description: the name does not end with " (scratch)", is not a valid thread name, the engine is unknown, or the topic is not an area
+        '403':
+          description: not a worker key
+        '409':
+          description: a thread of the topic has that name
   /api/agent/threads/{id}/archive:
     post:
       tags:
@@ -483,7 +521,7 @@ paths:
         '400':
           description: unknown engine, model or effort outside the target engine's lists, or the caller's own thread
         '403':
-          description: not a worker key, a thread of another topic, or an engine that runs without command checks (neither permission modes nor a configured guard)
+          description: not a worker key, a thread of another topic, or an engine that runs without command checks (neither permission modes nor a configured guard) on a thread whose name does not end with " (scratch)"
         '404': {}
         '409':
           description: the thread is done, its agent is working, waits for an answer or runs a background command; or the engine takes no model or effort
@@ -1086,6 +1124,20 @@ paths:
         '404': {}
         '409':
           description: a later change depends on it, or it was undone
+  /api/agent/usage:
+    get:
+      tags:
+      - agent
+      operationId: agent_usage
+      responses:
+        '200':
+          description: the same body as GET /api/usage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageView'
+        '500':
+          description: the usage source is not reachable
   /api/agent/writes:
     get:
       tags:
@@ -6656,6 +6708,50 @@ components:
           - 'null'
           format: int64
         thread_id:
+          type: integer
+          format: int64
+    ThreadCreateIn:
+      type: object
+      required:
+      - name
+      properties:
+        dry_run:
+          type: boolean
+        engine:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+      additionalProperties: false
+    ThreadCreateOut:
+      type: object
+      required:
+      - dry_run
+      - changed
+      - topic_id
+      - name
+      - engine
+      - plan
+      properties:
+        changed:
+          type: boolean
+        dry_run:
+          type: boolean
+        engine:
+          type: string
+        name:
+          type: string
+        plan:
+          type: array
+          items:
+            type: string
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        topic_id:
           type: integer
           format: int64
     ThreadEngineIn:

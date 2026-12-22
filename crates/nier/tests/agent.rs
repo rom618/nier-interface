@@ -1021,6 +1021,63 @@ async fn the_engine_route_only_switches_to_engines_that_check_commands() {
 }
 
 #[tokio::test]
+async fn an_agent_adds_a_scratch_thread_to_its_own_topic_and_may_use_any_engine_on_it() {
+    let env = common::env().await;
+    let (key, own, _scratch, area) = engine_fixture(&env).await;
+    let (w, _) = keys(&env).await;
+    let (s, v) = call(&env, &key, "POST", "/api/agent/threads", Some(json!({"name": "live check (scratch)", "engine": "codex", "dry_run": true}))).await;
+    assert_eq!((s, v["changed"].as_bool(), v["thread_id"].is_null()), (200, Some(false), true), "{v}");
+    assert!(writes(&env).await.is_empty());
+    let (s, v) = call(&env, &key, "POST", "/api/agent/threads", Some(json!({"name": "live check (scratch)", "engine": "codex"}))).await;
+    assert_eq!((s, v["engine"].as_str(), v["topic_id"].as_i64()), (200, Some("codex"), Some(area)), "{v}");
+    let made = v["thread_id"].as_i64().unwrap();
+    assert_eq!(engine_of(&env, made).await, "codex");
+    let (s, v) = call(&env, &key, "POST", &format!("/api/agent/threads/{made}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!((s, v["engine"].as_str()), (200, Some("pi")), "{v}");
+    let (s, v) = call(&env, &key, "POST", &format!("/api/agent/threads/{own}/engine"), Some(json!({"engine": "pi"}))).await;
+    assert_eq!(s, 400, "{v}");
+    assert_eq!(call(&env, &key, "POST", "/api/agent/threads", Some(json!({"name": "live check (scratch)"}))).await.0, 409);
+    assert_eq!(call(&env, &key, "POST", "/api/agent/threads", Some(json!({"name": "real thread"}))).await.0, 400);
+    assert_eq!(call(&env, &key, "POST", "/api/agent/threads", Some(json!({"name": "x (scratch)", "engine": "gemini"}))).await.0, 400);
+    assert_eq!(call(&env, &key, "POST", "/api/agent/threads", Some(json!({"name": "x (scratch)", "topic": 1}))).await.0, 400);
+    assert_eq!(call(&env, &w, "POST", "/api/agent/threads", Some(json!({"name": "y (scratch)"}))).await.0, 403);
+    let (_, v) = env.call("GET", "/api/topics", None).await;
+    let titles: Vec<&str> = v.as_array().unwrap().iter().find(|t| t["id"] == area).unwrap()["threads"].as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap()).collect();
+    assert_eq!(titles.iter().filter(|t| t.ends_with("(scratch)")).count(), 1, "{titles:?}");
+}
+
+struct FakePool;
+
+#[async_trait::async_trait]
+impl nier::services::usage::JsonApi for FakePool {
+    async fn get(&self, path: &str) -> Result<Value, String> {
+        const DAY0: i64 = 1_796_169_600_000;
+        match path {
+            "/api/me/bar" => Ok(json!({"families": {"claude": {"todayPct": 7.7, "cap": null, "accounts": [{"used5h": null, "used7d": 40.0, "serving": true, "onCredits": false, "creditsPct": null, "blocking": [], "size": 1}]}}})),
+            "/api/me/usage" => {
+                let days: Vec<Value> = (0..7).map(|i| json!({"ts": DAY0 + i * 86_400_000, "accountPct": i as f64, "costEur": i as f64 * 0.5})).collect();
+                Ok(json!({"families": {"claude": {"days": days, "pool": {"live": 1, "total": 1, "banked": 0, "onCredits": 0}, "forecast": {"leftAccounts": 3.9, "dryAt": null, "shortfallPct": 0, "holdsWithBanked": false, "nextWeek": null}, "caps": []}}, "sizes": {}}))
+            }
+            _ => Err(format!("not served: {path}")),
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_agent_reads_the_same_usage_and_stats_as_the_person() {
+    let mut env = common::env().await;
+    env.state.usage = std::sync::Arc::new(nier::services::ccflare::Ccflare::new(std::sync::Arc::new(FakePool)));
+    let (w, r) = keys(&env).await;
+    for (agent, person) in [("/api/agent/usage", "/api/usage"), ("/api/agent/stats", "/api/stats")] {
+        let (ps, pv) = env.call("GET", person, None).await;
+        assert_eq!((ps.as_u16(), pv["model"].as_str()), (200, Some("pool")), "{person} {pv}");
+        assert_eq!(call(&env, &r, "GET", agent, None).await, (200, pv.clone()), "{agent}");
+        assert_eq!(call(&env, &w, "GET", agent, None).await, (200, pv));
+        assert_eq!(env.call_with("GET", agent, None, &[]).await.0, 401);
+    }
+}
+
+#[tokio::test]
 async fn a_busy_scratch_thread_keeps_its_engine() {
     let env = guarded_env().await;
     let (key, _own, scratch, _) = engine_fixture(&env).await;

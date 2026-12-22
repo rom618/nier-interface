@@ -535,7 +535,7 @@ pub async fn thread_engine(state: &AppState, caller_thread: Option<i64>, thread_
     if !topic_ops::is_engine(engine) {
         return Err(ServiceError::BadRequest(format!("engine must be one of {}", topic_ops::engine_ids().join(", "))));
     }
-    if !state.engine.has(engine, "permission_modes") && !crate::engine::profile_of(engine).is_some_and(|p| (p.guarded)(&state.config)) {
+    if !target.title.ends_with(SCRATCH_SUFFIX) && !state.engine.has(engine, "permission_modes") && !crate::engine::profile_of(engine).is_some_and(|p| (p.guarded)(&state.config)) {
         return Err(ServiceError::Forbidden(format!("switching a thread to {} runs it without command checks; only the person does that", topic_ops::engine_label(engine))));
     }
     if target.state == "done" {
@@ -581,6 +581,47 @@ pub async fn thread_worker(state: &AppState, caller_thread: Option<i64>, thread_
         Some(running) => serde_json::to_value(crate::services::workers::live::snapshot_of(state, &running).await?).map_err(|e| ServiceError::Internal(e.to_string())),
         None => Ok(serde_json::json!({"state": "cold"})),
     }
+}
+
+pub const SCRATCH_SUFFIX: &str = " (scratch)";
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ThreadCreateOut {
+    pub dry_run: bool,
+    pub changed: bool,
+    pub thread_id: Option<i64>,
+    pub topic_id: i64,
+    pub name: String,
+    pub engine: String,
+    pub plan: Vec<String>,
+}
+
+pub async fn thread_create(state: &AppState, caller_thread: Option<i64>, name: &str, engine: Option<&str>, dry_run: bool) -> ServiceResult<ThreadCreateOut> {
+    let Some(caller_id) = caller_thread else {
+        return Err(ServiceError::Forbidden("only a Nier worker's own key (NIER_AGENT_KEY) adds a thread, and only to its own topic".into()));
+    };
+    let name = topics::valid_name(name)?;
+    if !name.ends_with(SCRATCH_SUFFIX) {
+        return Err(ServiceError::BadRequest(format!("the name must end with \"{SCRATCH_SUFFIX}\": agents only add scratch threads")));
+    }
+    let caller = tq::get_thread(&state.pool, caller_id).await?.ok_or(ServiceError::NotFound)?;
+    let topic = tq::get_topic(&state.pool, caller.topic_id).await?.ok_or(ServiceError::NotFound)?;
+    let engine = engine.unwrap_or(&topic.default_engine).to_string();
+    if dry_run {
+        if !crate::services::topic_ops::is_engine(&engine) {
+            return Err(ServiceError::BadRequest(format!("unknown engine {engine}")));
+        }
+        if topic.kind != TopicKind::Area.as_str() {
+            return Err(ServiceError::BadRequest("threads are added to area topics only".into()));
+        }
+        if tq::threads_of_topic(&state.pool, topic.id).await?.iter().any(|t| t.title == name) {
+            return Err(ServiceError::Conflict("thread exists".into()));
+        }
+        return Ok(ThreadCreateOut { dry_run: true, changed: false, thread_id: None, topic_id: topic.id, plan: vec![format!("add the thread {name} to {} on {}", topic.name, crate::services::topic_ops::engine_label(&engine))], name, engine });
+    }
+    topics::create_with_engine(state, &name, TopicKind::Area, Some(topic.id), Some(&engine)).await?;
+    let created = tq::threads_of_topic(&state.pool, topic.id).await?.into_iter().find(|t| t.title == name).ok_or(ServiceError::NotFound)?;
+    Ok(ThreadCreateOut { dry_run: false, changed: true, thread_id: Some(created.id), topic_id: topic.id, plan: vec![format!("added the thread {name} to {}", topic.name)], name: created.title, engine: created.engine })
 }
 
 #[cfg(test)]
