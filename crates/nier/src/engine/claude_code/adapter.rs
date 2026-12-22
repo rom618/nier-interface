@@ -597,6 +597,14 @@ mod tests {
     }
 
     #[test]
+    fn a_semicolon_at_the_end_of_a_line_or_a_chunk_survives_typing() {
+        let sent = |calls: Vec<Vec<String>>| calls.into_iter().map(|c| c.last().unwrap().clone()).collect::<Vec<_>>();
+        assert_eq!(sent(keystrokes("w", "loaded);\nthe agent route;\nplain\nleft;")), ["loaded)\\;", "C-j", "the agent route\\;", "C-j", "plain", "C-j", "left\\;"]);
+        let split = format!("{};{}", "a".repeat(TYPE_CHUNK_CHARS - 1), "b");
+        assert_eq!(sent(keystrokes("w", &split)), [format!("{}\\;", "a".repeat(TYPE_CHUNK_CHARS - 1)), "b".to_string()]);
+    }
+
+    #[test]
     fn context_window_follows_claude_code() {
         for m in ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-7", "claude-sonnet-5", "claude-fable-5-2", "opus", "haiku", "my-gateway-opus", "claude-opus-4-6[1m]", "claude-sonnet-4-6[1M]"] {
             assert_eq!(context_window(m, false), 1_000_000, "{m}");
