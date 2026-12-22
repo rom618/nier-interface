@@ -530,6 +530,10 @@ export interface ItemView {
   what?: string | null;
 }
 
+export interface KindIn {
+  kind: TopicKind;
+}
+
 export interface LaposteSendIn {
   body: string;
   to: string;

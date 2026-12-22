@@ -623,3 +623,27 @@ async fn a_worktree_whose_repository_is_gone_is_named_in_the_change_and_its_undo
     assert_eq!(s, 200, "{v}");
     assert!(v["changes"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().starts_with("WARN worktree ")), "{v}");
 }
+
+#[tokio::test]
+async fn the_person_turns_a_task_into_an_area_and_then_adds_a_thread() {
+    let env = common::env().await;
+    let t = topic(&env, "alpha", "task").await;
+    let (s, v) = env.call("POST", "/api/topics", Some(json!({"name": "beta", "kind": "area", "parent_topic": t.id}))).await;
+    assert_eq!(s, 400, "{v}");
+    let (s, v) = env.call("POST", &format!("/api/topics/{}/kind", t.id), Some(json!({"kind": "area"}))).await;
+    assert_eq!((s.as_u16(), v["changed"].clone()), (200, json!(true)), "{v}");
+    assert_eq!(topic_row(&env, t.id).await["kind"], "area");
+    let (s, v) = env.call("POST", "/api/topics", Some(json!({"name": "beta", "kind": "area", "parent_topic": t.id}))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(topic_row(&env, t.id).await["threads"].as_array().unwrap().len(), 2);
+    assert_eq!(undo(&env, v_applied(&env).await).await.0, 200);
+    let (s, _) = env.call("POST", &format!("/api/topics/{}/kind", t.id), Some(json!({"kind": "general"}))).await;
+    assert_eq!(s, 400);
+    let (s, _) = env.call("POST", "/api/topics/99999/kind", Some(json!({"kind": "area"}))).await;
+    assert_eq!(s, 404);
+}
+
+async fn v_applied(env: &common::Env) -> i64 {
+    let (_, list) = env.call("GET", "/api/sort/applied", None).await;
+    list[0]["id"].as_i64().unwrap()
+}
