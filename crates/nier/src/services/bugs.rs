@@ -231,11 +231,22 @@ impl BugSink for SentrySink {
         for (k, v) in &report.context.fields {
             event.extra.insert(k.clone(), v.clone().into());
         }
-        if let Some((_, thread)) = report.context.fields.iter().find(|(k, _)| k == "thread_id") {
-            event.tags.insert("thread_id".into(), thread.clone());
+        for (name, value) in id_tags(&report.context) {
+            event.tags.insert(name.into(), value);
         }
         self.client.capture_event(event, None);
     }
+}
+
+pub fn id_tags(context: &BugContext) -> Vec<(&'static str, String)> {
+    context
+        .fields
+        .iter()
+        .filter_map(|(k, v)| {
+            let short = k.strip_suffix("_id").unwrap_or(k);
+            crate::services::applog::ID_KEYS.iter().find(|n| **n == short).map(|n| (*n, v.clone()))
+        })
+        .collect()
 }
 
 pub fn load_sink(dsn_path: &std::path::Path) -> std::sync::Arc<dyn BugSink> {
@@ -271,5 +282,11 @@ mod tests {
         assert_eq!(BugKind::WorkerDied.fingerprint(None), "nier:WorkerDied");
         assert_eq!(BugKind::TranscriptUnknownType.fingerprint(Some("foo")), "nier:TranscriptUnknownType:foo");
         assert_ne!(BugKind::TranscriptUnknownType.fingerprint(Some("a")), BugKind::TranscriptUnknownType.fingerprint(Some("b")));
+    }
+
+    #[test]
+    fn context_ids_become_tags_named_like_line_ids() {
+        let c = BugContext::default().with("thread_id", 102).with("worker_id", 7).with("cause", "gone").with("pending", 3);
+        assert_eq!(id_tags(&c), vec![("thread", "102".to_string()), ("worker", "7".to_string()), ("pending", "3".to_string())]);
     }
 }

@@ -30,7 +30,7 @@ Actors: rom (web), an agent with a key (scope read or write), the CLI `nier agen
   `GET /api/agent-writes`.
 - UC-agent-4 Absent on purpose. Trigger: an agent tries to answer a pending item, a question, a
   permission, a decision or a proposal item, or to run a script. Result: no route exists (404 or
-  405). Closing a script item (or any kind except later and check) answers 403.
+  405). Closing a script item that ran, or any kind except later, check and a script that never ran, is refused.
 - UC-agent-5 Names. Trigger: a topic given by name. Exact id or name wins; a partial or
   case-clashing name answers 409 with the candidates and is never guessed.
 - UC-agent-6 Spec. Trigger: `GET /api/agent`. Result: the plain agent spec (`app`, `about`, `auth`,

@@ -84,12 +84,8 @@ async fn successful_script_is_done() {
 }
 
 #[tokio::test]
-async fn refuses_missing_scripts_non_scripts_and_sudo_without_agent() {
+async fn refuses_non_scripts_and_sudo_without_agent() {
     let env = common::env_with(|c| c.polkit_agent = Some(false)).await;
-    let (id, _) = script_item(&env, "/nonexistent/x.sh", false).await;
-    let (s, v) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
-    assert_eq!(s, 400);
-    assert!(v.to_string().contains("the script /nonexistent/x.sh no longer exists"), "{v}");
     let sdir = tempfile::tempdir().unwrap();
     let cmd = script(sdir.path(), "root.sh", "id");
     let n = NewItem { kind: "script".into(), text: "root".into(), short: "root".into(), blocking: true, cmd: Some(cmd), sudo: true, ..Default::default() };
@@ -104,6 +100,22 @@ async fn refuses_missing_scripts_non_scripts_and_sudo_without_agent() {
     assert_eq!(s, 400);
     let (s, _) = env.call("POST", "/api/items/999/run", None).await;
     assert_eq!(s, 404);
+}
+
+#[tokio::test]
+async fn running_a_script_whose_file_is_gone_closes_it_and_tells_the_agent() {
+    let env = common::env().await;
+    let (id, thread) = script_item(&env, "/nonexistent/x.sh", false).await;
+    let (s, v) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["state"], "closed");
+    let events = env.wait_events(thread, 1).await;
+    let results = events.iter().find(|e| e["kind"] == "results").unwrap();
+    assert!(results["body"]["text"].as_str().unwrap().contains("not run"));
+    let sent = env.wait_sent("nier-1", 2).await;
+    assert!(sent[1].contains("Not run now: do not run it yourself."), "{sent:?}");
+    let (s, _) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
+    assert_eq!(s, 409);
 }
 
 #[tokio::test]

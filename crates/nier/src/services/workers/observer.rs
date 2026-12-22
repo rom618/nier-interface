@@ -2,7 +2,7 @@ use super::projection;
 use crate::AppState;
 use crate::db::now_ms;
 use crate::engine::{EngineEvent, EngineEventKind};
-use crate::services::bugs::{self, BugKind};
+use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::conversation::{self, Append};
 use crate::services::stream::StreamMsg;
 use crate::util::text::clip_bytes_cut;
@@ -24,7 +24,7 @@ async fn harness_append(state: &AppState, thread_id: i64, text: &str, uuid: Opti
     if let (Some(u), false, Some(typed)) = (&uuid, internal, crate::engine::claude_code::transcript::command_text(text))
         && let Err(e) = conversation::claim_echo(state, thread_id, &typed, u).await
     {
-        bugs::report(state, BugKind::DbWriteFailed, None, &format!("skill command echo of thread {thread_id} not matched: {e}")).await;
+        bugs::report_with(state, BugKind::DbWriteFailed, None, &format!("skill command echo of thread {thread_id} not matched: {e}"), BugContext::default().with("thread_id", thread_id)).await;
     }
     Append { thread_id, kind: "harness", role: "system", body: json!({"text": text}), internal: true, source_uuid: uuid, ts }
 }
@@ -75,7 +75,7 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
                 Ok(Some(_)) => None,
                 Ok(None) => Some(Append { thread_id, kind: "user_text", role: "user", body: json!({"text": text}), internal: observed.internal, source_uuid: uuid, ts: event.ts }),
                 Err(e) => {
-                    bugs::report(state, BugKind::DbWriteFailed, None, &format!("echo of a message of thread {thread_id} not matched, not shown twice: {e}")).await;
+                    bugs::report_with(state, BugKind::DbWriteFailed, None, &format!("echo of a message of thread {thread_id} not matched, not shown twice: {e}"), BugContext::default().with("thread_id", thread_id)).await;
                     None
                 }
             }

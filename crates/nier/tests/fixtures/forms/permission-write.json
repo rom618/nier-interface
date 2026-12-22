@@ -1,6 +1,6 @@
 {
   "name": "permission-write",
-  "claude_version": "2.1.353 (Claude Code)",
+  "claude_version": "2.1.354 (Claude Code)",
   "hook_payload": {
     "session_id": "SESSION",
     "transcript_path": "/work/test/transcript.jsonl",
@@ -17,7 +17,7 @@
     "hook_event_name": "PermissionRequest",
     "tool_name": "Write",
     "tool_input": {
-      "file_path": "/work/topic/created.txt",
+      "file_path": "/work/topic/out/created.txt",
       "content": "hello\n"
     },
     "permission_suggestions": [
@@ -30,8 +30,8 @@
   },
   "item": {
     "kind": "permission",
-    "text": "Use Write: /work/topic/created.txt",
-    "short": "Use Write: /work/topic/created.txt",
+    "text": "Use Write: /work/topic/out/created.txt",
+    "short": "Use Write: /work/topic/out/created.txt",
     "blocking": true,
     "allow_other": true,
     "choices": [
@@ -53,7 +53,7 @@
     "tool": {
       "name": "Write",
       "input": {
-        "file_path": "/work/topic/created.txt",
+        "file_path": "/work/topic/out/created.txt",
         "content": "hello\n"
       }
     }
@@ -65,6 +65,6 @@
     "allow": true
   },
   "accepted": {
-    "evidence": "File created successfully at: /work/topic/created.txt (file state is current in your context — no need to Read it back)"
+    "evidence": "File created successfully at: /work/topic/out/created.txt (file state is current in your context — no need to Read it back)"
   }
 }

@@ -4,7 +4,7 @@ pub use crate::db::held::HeldRow;
 use crate::db::topics::ThreadRow;
 use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::bugs::{self, BugKind};
+use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::conversation::EventView;
 use crate::services::stream::StreamMsg;
 use crate::services::ports::WorkerControl;
@@ -87,7 +87,7 @@ pub async fn sweep(state: &AppState, now: i64) -> usize {
         if working {
             continue;
         }
-        bugs::report(state, BugKind::HeldFlushedLate, None, &format!("held messages of thread {thread_id} waited over {} s without a turn end", state.config.held_flush_secs)).await;
+        bugs::report_with(state, BugKind::HeldFlushedLate, None, &format!("held messages of thread {thread_id} waited over {} s without a turn end", state.config.held_flush_secs), BugContext::default().with("thread_id", thread_id)).await;
         state.note_turn_closed(thread_id, crate::db::now_ms());
         state.flush_held(thread_id).await;
         flushed += 1;

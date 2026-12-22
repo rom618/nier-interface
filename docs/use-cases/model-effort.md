@@ -13,7 +13,7 @@ Nier, so that I never type /model into a hidden dialog.
   streams an estimate (model and context from the transcript, effort from the conversation) to the chip,
   with the cache warm for an hour after that reply (and after each warm-up) like a status would say.
 - UC-context-3 (unit, live) The estimate divides by the window Claude Code gives the model: 1M for
-  Opus 5.5, Sonnet 5.5 and Haiku 5.5 with no `[1m]`, so the chip shows the same percentage as
+  Opus 5.6, Sonnet 5.6 and Haiku 5.5 with no `[1m]`, so the chip shows the same percentage as
   Claude Code's `/context`.
 - Scenario: the percentage turns amber at 80%; the menu has Compact and Clear; "applies after this
   turn" shows when busy. Bypass only in /permissions and this menu (decision D6).
