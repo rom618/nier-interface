@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, Topic } from "../api/types";
-import { canAddThread, chatMissing, filterNeeds, isChatTopic, isRunTopic, kindTarget, listedTopics, newTopicSlot, openCount, scriptLabel, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
+import { canAddThread, chatMissing, filterNeeds, isChatTopic, isRunTopic, kindTarget, listedTopics, needsArea, newTopicSlot, openCount, scriptLabel, sortTopics, sourceLabel, todoGroups, topicLabel } from "./topics";
 
 const t = (id: number, last: number, started = true): Topic => ({
   id,
@@ -107,8 +107,11 @@ describe("new topic entry", () => {
   it("is last when the field is empty", () => {
     expect(newTopicSlot([named("rabbit")], "  ")).toBe("last");
   });
-  it("threads are added to area topics only", () => {
+  it("threads are added to area and task topics, a task becomes an area first", () => {
     expect(canAddThread({ ...named("a"), kind: "area" })).toBe(true);
-    expect(canAddThread({ ...named("a"), kind: "task" })).toBe(false);
+    expect(canAddThread({ ...named("a"), kind: "task" })).toBe(true);
+    expect(canAddThread({ ...named("a"), kind: "general" })).toBe(false);
+    expect(needsArea({ ...named("a"), kind: "task" })).toBe(true);
+    expect(needsArea({ ...named("a"), kind: "area" })).toBe(false);
   });
 });

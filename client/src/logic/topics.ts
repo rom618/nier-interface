@@ -76,4 +76,6 @@ export function newTopicSlot(topics: Topic[], query: string): "first" | "last" {
   return q && !topics.some((t) => t.name.toLowerCase() === q) ? "first" : "last";
 }
 
-export const canAddThread = (topic: Topic) => topic.kind === "area";
+export const canAddThread = (topic: Topic) => topic.kind === "area" || topic.kind === "task";
+
+export const needsArea = (topic: Topic) => topic.kind === "task";
