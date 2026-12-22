@@ -3,6 +3,7 @@ use axum::body::Body;
 use axum::http::Request;
 use futures_util::StreamExt;
 use nier::services::conversation::{self, Append};
+use nier::services::ports::WorkerControl;
 use serde_json::json;
 use tower::ServiceExt;
 
@@ -227,4 +228,42 @@ async fn every_message_of_a_merged_echo_is_read() {
     let marks = read_marks(&env, t).await;
     assert!(marks[0].1.is_some() && marks[1].1.is_some());
     assert_eq!(marks[2], (None, None));
+}
+
+#[tokio::test]
+async fn events_say_who_wrote_them_when_the_app_did() {
+    let env = common::env().await;
+    let from = thread(&env, "radis").await;
+    let to = thread(&env, "beta").await;
+    env.state.send_message(to, "my own words").await.unwrap();
+    env.state.send_with_context(to, "Answer to question #4: Oui", "Question #4 was: \"Ship it?\"").await.unwrap();
+    env.state.send_from_app(to, "from a route card").await.unwrap();
+    let target = nier::services::topic_messages::Target { topic: Some("beta"), slot: None, thread: Some(to) };
+    nier::services::topic_messages::send(&env.state, from, target, "please look").await.unwrap();
+    let (_, page) = env.call("GET", &format!("/api/threads/{to}/events"), None).await;
+    let senders: Vec<serde_json::Value> = page.as_array().unwrap().iter().filter(|e| e["kind"] == "user_text").map(|e| e["from_app"].clone()).collect();
+    let topic_id: i64 = sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(from).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(senders, vec![json!(null), json!(null), json!({"kind": "app"}), json!({"kind": "agent", "topic_id": topic_id, "topic": "radis", "thread_id": from, "thread": "radis"})]);
+}
+
+#[tokio::test]
+async fn a_la_poste_forward_names_its_sender_from_the_original_message() {
+    let env = common::env().await;
+    let to = thread(&env, "beta").await;
+    let topic_id: i64 = sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(to).fetch_one(&env.state.pool).await.unwrap();
+    let kept = env.state.send_from_app(to, &nier::services::laposte::forward_text("deploy is red")).await.unwrap();
+    let gone = env.state.send_from_app(to, &nier::services::laposte::forward_text("who am I")).await.unwrap();
+    let body = json!({"mid": "m1", "short": "s", "stage": "topic", "from": {"person": "Mathieu", "device": "laptop", "machine": "m", "mine": false}, "body": "deploy is red", "attachments": [], "transfer": false, "replies": []}).to_string();
+    sqlx::query("INSERT INTO items (kind, text, short, topic_id, body, created, updated) VALUES ('later', 'x', 'x', ?, ?, 1, 1)").bind(topic_id).bind(body).execute(&env.state.pool).await.unwrap();
+    sqlx::query("INSERT INTO laposte_messages (mid, topic_item_id, forwarded_event_id, created, updated) VALUES ('m1', (SELECT max(id) FROM items), ?, 1, 1)").bind(kept.id).execute(&env.state.pool).await.unwrap();
+    let (_, page) = env.call("GET", &format!("/api/threads/{to}/events"), None).await;
+    let from = |id: i64| page.as_array().unwrap().iter().find(|e| e["id"] == id).unwrap()["from_app"].clone();
+    assert_eq!(from(kept.id), json!({"kind": "laposte", "sender": "Mathieu"}));
+    let by_header = env.state.send_from_app(to, &nier::services::laposte::forward_text("again")).await.unwrap();
+    sqlx::query("INSERT INTO items (kind, text, short, topic_id, body, created, updated) VALUES ('later', 'x', 'x', ?, ?, 1, 1)").bind(topic_id).bind(json!({"header": "message de David (laptop de David) \u{b7} signature vérifiée"}).to_string()).execute(&env.state.pool).await.unwrap();
+    sqlx::query("INSERT INTO laposte_messages (mid, topic_item_id, forwarded_event_id, created, updated) VALUES ('m2', (SELECT max(id) FROM items), ?, 1, 1)").bind(by_header.id).execute(&env.state.pool).await.unwrap();
+    let (_, page) = env.call("GET", &format!("/api/threads/{to}/events"), None).await;
+    let from = |id: i64| page.as_array().unwrap().iter().find(|e| e["id"] == id).unwrap()["from_app"].clone();
+    assert_eq!(from(by_header.id), json!({"kind": "laposte", "sender": "David"}));
+    assert_eq!(from(gone.id), json!({"kind": "laposte", "sender": null}));
 }

@@ -1,4 +1,4 @@
-import type { ConversationEvent, Delivery, ShellOutputBody, ToolCallBody, ToolResultBody } from "../api/types";
+import type { AppSender, ConversationEvent, Delivery, ShellOutputBody, ToolCallBody, ToolResultBody } from "../api/types";
 
 export const INTERRUPTED_START = "not sent: you interrupted while the agent was starting";
 export const INTERRUPTED_BEFORE_READ = "not sent: interrupted before the agent read it";
@@ -34,6 +34,44 @@ export function answerLines(text: string, sent: string | undefined): AnswerLine[
   });
 }
 
+export interface AppLabel {
+  lead: string;
+  link?: { thread: number; text: string };
+}
+
+const APP_MARKER = /^\s*<nier-app>[\s\S]*?<\/nier-app>\s*/;
+const HEADER_START = "Message from the agent of topic ";
+const FIRST_WORDS_MAX = 80;
+
+export const appLabelText = (l: AppLabel): string => (l.link ? `${l.lead} ${l.link.text}` : l.lead);
+
+export function appTooltip(from: AppSender): string {
+  return from.kind === "agent" ? "Sent by the agent of that topic through Nier" : "Sent by the Nier app, not typed by the person";
+}
+
+const afterFirstParagraph = (text: string): string => {
+  const i = text.indexOf("\n\n");
+  return i < 0 ? "" : text.slice(i + 2).trim();
+};
+
+export function appView(from: AppSender, raw: string): { label: AppLabel; text: string } {
+  const text = raw.replace(APP_MARKER, "").trim();
+  if (from.kind === "agent" && text.startsWith(HEADER_START)) {
+    return { label: { lead: "Message from", link: { thread: from.thread_id, text: `${from.topic} \u203a ${from.thread}` } }, text: afterFirstParagraph(text) };
+  }
+  if (from.kind === "laposte") return { label: { lead: from.sender ? `La Poste: message from ${from.sender}` : "La Poste: message" }, text: afterFirstParagraph(text) };
+  const first = text.split("\n")[0].trim();
+  return { label: { lead: `Nier: ${first.length > FIRST_WORDS_MAX ? `${first.slice(0, FIRST_WORDS_MAX - 1)}\u2026` : first}` }, text };
+}
+
+export function answersSummary(answers: AnswerLine[]): string {
+  if (answers.length !== 1) return `Your answers in Nier (${answers.length})`;
+  const [a] = answers;
+  return `Your answers in Nier \u00b7 ${a.question ? `${a.question} \u2192 ` : ""}${a.answer}`;
+}
+
+export const resultsSummary = (n: number): string => `Your answers in Nier (${n})`;
+
 export type AgentPart = { kind: "text"; text: string } | { kind: "tools"; tools: ToolLine[] };
 
 export type Block =
@@ -51,6 +89,7 @@ export type Block =
       output?: ShellOutputBody;
     }
   | { type: "answer"; key: string; answers: AnswerLine[] }
+  | { type: "app"; key: string; id: number; seq: number; from: AppSender; label: AppLabel; text: string; delivery?: Delivery; error?: string }
   | { type: "shell"; key: string; output: ShellOutputBody }
   | { type: "agent"; key: string; ids: number[]; parts: AgentPart[] }
   | { type: "chip"; key: string; text: string; link?: string }
@@ -129,6 +168,15 @@ function userBlock(e: Extract<ConversationEvent, { kind: "user_text" }>): Block 
   return { type: "user", key: `e${e.id}`, id: e.id, seq: e.seq, text: body.text, shell: !!body.shell, queued: !!body.queued, delivery: body.delivery, error: body.error };
 }
 
+function userEntry(e: Extract<ConversationEvent, { kind: "user_text" }>): Block {
+  if (e.from_app) {
+    const { label, text } = appView(e.from_app, e.body.text);
+    return { type: "app", key: `e${e.id}`, id: e.id, seq: e.seq, from: e.from_app, label, text, delivery: e.body.delivery, error: e.body.error };
+  }
+  const answers = e.body.shell || e.body.delivery === "failed" ? null : answerLines(e.body.text, e.body.sent_text);
+  return answers ? { type: "answer", key: `e${e.id}`, answers } : userBlock(e);
+}
+
 export function groupEvents(events: ConversationEvent[], now: number): Block[] {
   const out: Block[] = [];
   const results = new Map<string, ToolResultBody>();
@@ -152,12 +200,7 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
     switch (e.kind) {
       case "user_text": {
         closeAgent();
-        const answers = e.body.shell || e.body.delivery === "failed" ? null : answerLines(e.body.text, e.body.sent_text);
-        if (answers) {
-          out.push({ type: "answer", key: `e${e.id}`, answers });
-          break;
-        }
-        out.push(userBlock(e));
+        out.push(userEntry(e));
         break;
       }
       case "assistant_text":
@@ -226,17 +269,21 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
 }
 
 export function userMessages(events: ConversationEvent[]): string[] {
-  return events.flatMap((e) => (e.kind === "user_text" ? [(e.body.shell ? "!" : "") + e.body.text] : []));
+  return events.flatMap((e) => (e.kind === "user_text" && !e.from_app ? [(e.body.shell ? "!" : "") + e.body.text] : []));
 }
 
 export interface RewindTarget {
   id: number;
   text: string;
+  app?: true;
 }
 
 export function rewindTargets(events: ConversationEvent[]): RewindTarget[] {
   return events
-    .flatMap((e) => (e.kind === "user_text" && e.id > 0 && !e.body.shell ? [{ id: e.id, text: e.body.text }] : []))
+    .flatMap((e) => {
+      if (e.kind !== "user_text" || e.id <= 0 || e.body.shell) return [];
+      return [e.from_app ? { id: e.id, text: appLabelText(appView(e.from_app, e.body.text).label), app: true as const } : { id: e.id, text: e.body.text }];
+    })
     .reverse();
 }
 

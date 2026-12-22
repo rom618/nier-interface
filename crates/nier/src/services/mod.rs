@@ -3,6 +3,7 @@ pub mod agent_keys;
 pub mod agent_log;
 pub mod applog;
 pub mod agent_spec;
+pub mod agent_threads;
 pub mod auth;
 pub mod auto_items;
 pub mod me;

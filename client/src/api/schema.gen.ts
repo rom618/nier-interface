@@ -147,6 +147,8 @@ export interface AnswerOut {
   delivered: boolean;
 }
 
+export type AppSender = { kind: "agent"; thread: string; thread_id: number; topic: string; topic_id: number } | { kind: "laposte"; sender?: string | null } | { kind: "app" };
+
 export interface AppliedView {
   action: string;
   actor: string;
@@ -354,6 +356,7 @@ export interface EngineView {
 
 export interface EventView {
   body: unknown;
+  from_app?: AppSender | null;
   id: number;
   kind: string;
   role: string;
@@ -1120,6 +1123,41 @@ export interface ThreadAccount {
   next?: string | null;
   reason?: string | null;
   sticky_until?: number | null;
+  thread_id: number;
+}
+
+export interface ThreadCreateIn {
+  dry_run?: boolean;
+  engine?: string | null;
+  name: string;
+}
+
+export interface ThreadCreateOut {
+  changed: boolean;
+  dry_run: boolean;
+  engine: string;
+  name: string;
+  plan: string[];
+  thread_id?: number | null;
+  topic_id: number;
+}
+
+export interface ThreadEngineIn {
+  dry_run?: boolean;
+  effort?: string | null;
+  engine: string;
+  model?: string | null;
+}
+
+export interface ThreadEngineOut {
+  applies?: string | null;
+  auto: boolean;
+  changed: boolean;
+  dry_run: boolean;
+  effort?: string | null;
+  engine: string;
+  model?: string | null;
+  plan: string[];
   thread_id: number;
 }
 

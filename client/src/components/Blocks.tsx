@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import { type Block, type ToolLine, failedStamp } from "../logic/events";
-import { editFailed, resumeFullContext, retrySend } from "../store/actions";
+import { type Block, type ToolLine, answersSummary, appTooltip, failedStamp, resultsSummary } from "../logic/events";
+import { editFailed, openThread, resumeFullContext, retrySend } from "../store/actions";
 import { useCaps } from "../store/selectors";
 import { canResume, lastSwapKey, resumeLabel, swapLine } from "../logic/engines";
 import { eventIdOfKey } from "../logic/split";
@@ -139,6 +139,22 @@ function LateStamp({ label }: { label: "sending" | "queued" }) {
   return late ? <div className={`stamp ${label}`}>{label}</div> : null;
 }
 
+function FailedStamp({ error, onRetry, onEdit }: { error: string | undefined; onRetry: () => void; onEdit?: () => void }) {
+  return (
+    <div className="stamp failed" role="alert">
+      <span>{failedStamp(error)}</span>
+      <button className="retry" onClick={onRetry}>
+        {error?.startsWith("not delivered") ? "Resend" : "Retry"}
+      </button>
+      {onEdit && (
+        <button className="editsend" onClick={onEdit}>
+          Edit
+        </button>
+      )}
+    </div>
+  );
+}
+
 export const Blocks = memo(function Blocks({
   blocks,
   detail,
@@ -155,7 +171,7 @@ export const Blocks = memo(function Blocks({
   for (let i = blocks.length - 1; i >= 0; i--) {
     nextUser[i] = after;
     const b = blocks[i];
-    if (b.type === "user" && b.id > 0 && !b.shell && b.delivery !== "failed") after = b.id;
+    if ((b.type === "user" && !b.shell) || b.type === "app") if (b.id > 0 && b.delivery !== "failed") after = b.id;
   }
   const menus = threadId !== undefined;
   const lastSwap = lastSwapKey(blocks);
@@ -220,15 +236,7 @@ export const Blocks = memo(function Blocks({
                 {!b.shell && <ImageStrip topic={topic} paths={imagePaths(b.text, areas)} />}
                 {b.output && <ShellOut output={b.output} />}
                 {b.delivery === "failed" ? (
-                  <div className="stamp failed" role="alert">
-                    <span>{failedStamp(b.error)}</span>
-                    <button className="retry" onClick={() => threadId !== undefined && retrySend(threadId, b.id)}>
-                      {b.error?.startsWith("not delivered") ? "Resend" : "Retry"}
-                    </button>
-                    <button className="editsend" onClick={() => threadId !== undefined && editFailed(threadId, b.id)}>
-                      Edit
-                    </button>
-                  </div>
+                  <FailedStamp error={b.error} onRetry={() => threadId !== undefined && retrySend(threadId, b.id)} onEdit={() => threadId !== undefined && editFailed(threadId, b.id)} />
                 ) : waiting?.has(b.key) ? (
                   <div className="stamp">queued, sent when the agent finishes</div>
                 ) : (
@@ -236,6 +244,42 @@ export const Blocks = memo(function Blocks({
                 )}
               </div>
             );
+          case "app": {
+            const open = detail || b.key === hitKey;
+            return (
+              <div className={`msg fromapp${selCls(b.key)}${hitCls(b.key)}`} key={b.key} data-key={b.key} data-seq={b.seq} onClick={menus ? pick(b.key) : undefined}>
+                {menus && <MsgMenu text={b.text} user={false} app rewindId={b.id > 0 && b.delivery !== "failed" ? b.id : null} split={splitAt(b.id > 0 ? b.id : null)} />}
+                <details className="sent appmsg" open={open || undefined} key={String(open)}>
+                  <summary title={appTooltip(b.from)}>
+                    <span className="lead">{b.label.link ? `${b.label.lead} ` : b.label.lead}</span>
+                    {b.label.link && (
+                      <LinkBtn
+                        className="applink"
+                        title="Open that conversation"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void openThread(b.label.link!.thread);
+                        }}
+                      >
+                        {b.label.link.text}
+                      </LinkBtn>
+                    )}
+                  </summary>
+                  <div className="appbody">
+                    <Md source={b.text} />
+                  </div>
+                </details>
+                {b.delivery === "failed" ? (
+                  <FailedStamp error={b.error} onRetry={() => threadId !== undefined && retrySend(threadId, b.id)} />
+                ) : b.delivery === "sending" ? (
+                  <LateStamp label="sending" />
+                ) : b.delivery === "queued" ? (
+                  <LateStamp label="queued" />
+                ) : null}
+              </div>
+            );
+          }
           case "agent":
             return (
               <div className={`msg agent${selCls(b.key)}${hitCls(b.key)}`} key={b.key} data-key={b.key} onClick={menus ? pick(b.key) : undefined}>
@@ -261,16 +305,21 @@ export const Blocks = memo(function Blocks({
             );
           case "answer":
             return (
-              <div className="answers" key={b.key}>
-                {b.answers.map((a) => (
-                  <div className="chip answer" key={a.id} title={a.question ?? undefined}>
-                    <span className="okc">{"\u2713"}</span>
-                    {a.question && <span className="q">{a.question}</span>}
-                    <b>{a.answer}</b>
-                    <span className="age">sent</span>
-                  </div>
-                ))}
-              </div>
+              <details className="sent" key={b.key} open={detail || undefined}>
+                <summary title="Sent by the Nier app with your answers">
+                  <span className="lead">{answersSummary(b.answers)}</span>
+                </summary>
+                <div className="answers">
+                  {b.answers.map((a) => (
+                    <div className="chip answer" key={a.id} title={a.question ?? undefined}>
+                      <span className="okc">{"\u2713"}</span>
+                      {a.question && <span className="q">{a.question}</span>}
+                      <b>{a.answer}</b>
+                      <span className="age">sent</span>
+                    </div>
+                  ))}
+                </div>
+              </details>
             );
           case "chip":
             return (
@@ -282,7 +331,7 @@ export const Blocks = memo(function Blocks({
             return (
               <details className="sent" key={b.key} open={detail || undefined}>
                 <summary>
-                  sent {b.lines.length} answer{b.lines.length === 1 ? "" : "s"}
+                  <span className="lead">{resultsSummary(b.lines.length)}</span>
                 </summary>
                 <ul>
                   {b.lines.map((l, i) => (

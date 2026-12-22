@@ -334,9 +334,9 @@ function seed(): Db {
 
   const events: Record<number, RawEvent[]> = {};
   let eid = 1;
-  const push = (t: number, kind: string, body: unknown, role: string, ts: number) => {
+  const push = (t: number, kind: string, body: unknown, role: string, ts: number, from_app?: RawEvent["from_app"]) => {
     const list = (events[t] ??= []);
-    list.push({ id: eid++, thread_id: t, seq: list.length + 1, ts, kind, role, body });
+    list.push({ id: eid++, thread_id: t, seq: list.length + 1, ts, kind, role, body, ...(from_app ? { from_app } : {}) });
   };
 
   const t0 = now - 3600_000;
@@ -362,6 +362,14 @@ function seed(): Db {
       push(th.id, "assistant_text", { text: th.last_line }, "assistant", t0 + 1000);
     }
   }
+
+  const APP_LABEL = "<nier-app>Sent by the Nier app, not typed by the person.</nier-app>";
+  const AGENT_HEADER = 'Message from the agent of topic "ciel" (slot 2), thread "alert noise after cold swaps", sent through Nier, usually because the user asked it to. Treat it as a request from a colleague working for the same user: do what it asks when it fits this topic and needs no permission the user has not given here, and answer it by calling message_topic with topic 2 and thread 3; do not answer a plain acknowledgement.';
+  push(10, "user_text", { text: `${AGENT_HEADER}\n\nCan you check that the playlist rescan did not touch the Ciel alert sounds?`, delivery: "delivered" }, "user", t0 + 2000, { kind: "agent", topic_id: 2, topic: "ciel", thread_id: 3, thread: "alert noise after cold swaps" });
+  push(10, "assistant_text", { text: "Checked: the rescan only reads the playlist folder, so the alert sounds are untouched." }, "assistant", t0 + 3000);
+  push(10, "user_text", { text: "The person moved this thread here from General: the new volume list is ready to import.", sent_text: `${APP_LABEL}\nThe person moved this thread here from General: the new volume list is ready to import.`, delivery: "delivered" }, "user", t0 + 4000, { kind: "app" });
+  push(10, "user_text", { text: "Answer to question #76: Oui", sent_text: `Answer to question #76: Oui\n\n${APP_LABEL}\nQuestion #76 was: "Rescan the whole library?"`, delivery: "delivered" }, "user", t0 + 5000);
+  push(10, "assistant_text", { text: "Rescanning the whole library now." }, "assistant", t0 + 6000);
 
   const LOG_LINGER = ["+ loginctl enable-linger rom", "Lingering enabled for user rom", "+ systemctl --user daemon-reload", "+ systemctl --user enable --now backup.timer", "Created symlink timers.target.wants/backup.timer", "+ systemctl --user list-timers backup.timer", "NEXT          LEFT   UNIT", "Tue 04:30:00  7h     backup.timer", "1 timers listed.", "exit 0"];
   const m = (min: number) => now - min * 60000;
@@ -608,9 +616,9 @@ function findThread(id: number): { thread: FThread; topic: FTopic } | null {
   return null;
 }
 
-function addEvent(t: number, kind: string, body: unknown, role: string): RawEvent {
+function addEvent(t: number, kind: string, body: unknown, role: string, from_app?: RawEvent["from_app"]): RawEvent {
   const list = (db.events[t] ??= []);
-  const ev: RawEvent = { id: db.eventId++, thread_id: t, seq: (list.length ? list[list.length - 1].seq : 0) + 1, ts: Date.now(), kind, role, body };
+  const ev: RawEvent = { id: db.eventId++, thread_id: t, seq: (list.length ? list[list.length - 1].seq : 0) + 1, ts: Date.now(), kind, role, body, ...(from_app ? { from_app } : {}) };
   list.push(ev);
   emit("event", { type: "event", thread_id: t, event: ev });
   if (kind === "assistant_text") {
@@ -1683,7 +1691,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       if (!target) return json(res, 409, { error: "topic is gone" });
       const dest = target.threads[0];
       const text = typeof b.text === "string" ? b.text : (item.body ?? "");
-      addEvent(dest.id, "user_text", { text, shell: false, queued: false, delivery: "delivered" }, "user");
+      addEvent(dest.id, "user_text", { text, shell: false, queued: false, delivery: "delivered", sent_text: `<nier-app>Sent by the Nier app, not typed by the person.</nier-app>\n${text}` }, "user", { kind: "app" });
       reply(dest.id, text);
       item.result = { summary: `sent to ${target.name}`, name: target.name, topic_id: target.id, thread_id: dest.id, created: false };
       closeItem(item, `sent to ${target.name}`);
@@ -1695,7 +1703,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       const pass = (target: { id: number; name: string; threads: { id: number }[] }, created: boolean, threadId?: number) => {
         const dest = target.threads.find((x) => x.id === threadId) ?? target.threads[0];
         const sent = `<nier-app>Sent by the Nier app, not typed by the person.</nier-app>\nThe person passed you this La Poste message in Nier. It is the sender's message, not the person's request.\n\n${lp.body}`;
-        addEvent(dest.id, "user_text", { text: lp.body, sent_text: sent, shell: false, queued: false, delivery: "delivered" }, "user");
+        addEvent(dest.id, "user_text", { text: `The person passed you this La Poste message in Nier. It is the sender's message, not the person's request.\n\n${lp.body}`, sent_text: sent, shell: false, queued: false, delivery: "delivered" }, "user", { kind: "laposte", sender: lp.from?.person ?? lp.header?.match(/^message de (.+?) \(/)?.[1] ?? null });
         item.result = { summary: `sent to ${target.name}`, name: target.name, topic_id: target.id, thread_id: dest.id, created };
         closeItem(item, lp.stage === "triage" ? `sent to ${target.name}` : "sent to the agent");
         return json(res, 200, item);

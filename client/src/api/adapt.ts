@@ -105,7 +105,7 @@ export function adaptEvent(raw: RawEvent): ConversationEvent | null {
     case "user_text": {
       const text = str(b.text);
       const bang = text.startsWith("!");
-      return { ...base, kind: "user_text", role, body: { text: bang ? text.slice(1) : text, shell: bang || b.shell === true, queued: b.queued === true, ...(typeof b.sent_text === "string" ? { sent_text: b.sent_text } : {}), ...deliveryOf(b) } };
+      return { ...base, kind: "user_text", role, ...(raw.from_app ? { from_app: raw.from_app } : {}), body: { text: bang ? text.slice(1) : text, shell: bang || b.shell === true, queued: b.queued === true, ...(typeof b.sent_text === "string" ? { sent_text: b.sent_text } : {}), ...deliveryOf(b) } };
     }
     case "shell_output":
       return { ...base, kind: "shell_output", role: "system", body: { stdout: str(b.stdout), stderr: str(b.stderr), cwd: typeof b.cwd === "string" ? b.cwd : null } };

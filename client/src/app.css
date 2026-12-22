@@ -167,11 +167,12 @@ main{flex:1;min-height:0;position:relative}
 .msg.user{align-self:flex-end;max-width:85%}
 .urow{display:flex;align-items:center;justify-content:flex-end;gap:var(--space-1)}
 .msg.agent{position:relative}
-.msg.agent>.mw{position:absolute;right:0;top:100%}
+.msg.agent>.mw,.msg.fromapp>.mw{position:absolute;right:0;top:100%}
+.msg.fromapp{align-self:flex-start;position:relative;width:100%;max-width:85%;min-width:0}
 .mdots{border:0;background:none;color:var(--text-muted);width:32px;height:24px;border-radius:var(--radius-s);display:inline-flex;align-items:center;justify-content:center;font-size:var(--text-l);line-height:1;opacity:0;transition:opacity .12s}
 .mdots:hover,.mdots[aria-expanded="true"]{background:var(--surface-2);color:var(--text)}
 .msg:hover .mdots,.mdots:focus-visible,.mdots[aria-expanded="true"]{opacity:1}
-@media (hover:none){.mdots{visibility:hidden;width:var(--tap);height:var(--tap)}.msg.sel .mdots{visibility:visible;opacity:1}.msg.agent.sel>.mw{position:static;display:flex;justify-content:flex-end}}
+@media (hover:none){.mdots{visibility:hidden;width:var(--tap);height:var(--tap)}.msg.sel .mdots{visibility:visible;opacity:1}.msg.agent.sel>.mw,.msg.fromapp.sel>.mw{position:static;display:flex;justify-content:flex-end}}
 .menu.msgm{min-width:210px}
 .urow .menu.msgm{right:auto;left:0}
 .bubble{background:var(--surface-2);border-radius:var(--radius-m);padding:var(--space-2) var(--space-4);white-space:pre-wrap;overflow-wrap:anywhere}
@@ -296,7 +297,12 @@ details.task p{margin:0 0 var(--space-1)}
 .atx{margin:var(--space-1) 0;font-size:var(--text-s);line-height:1.45}
 .tools ul{margin:0 0 0 var(--space-3);padding:0;list-style:none;display:flex;flex-direction:column;gap:var(--space-1)}
 .tools li code{background:none;padding:0;overflow-wrap:anywhere}
-.sent{align-self:flex-end;font-size:var(--text-s);color:var(--text-muted);max-width:85%}
+.sent{align-self:flex-start;font-size:var(--text-s);color:var(--text-muted);max-width:85%;min-width:0}
+.sent summary{max-width:100%}
+.sent .lead{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sent .applink{flex:none;color:var(--text);text-decoration:underline}
+.sent .appbody{margin:0 0 0 var(--space-4);color:var(--text);font-size:var(--text-m)}
+.msg.fromapp>.sent{max-width:100%}
 .sent ul{margin:0;padding:0 0 0 var(--space-4);list-style:none;display:flex;flex-direction:column;gap:2px}
 
 .card{background:var(--surface-2);border-radius:var(--radius-m);padding:var(--space-4);display:flex;flex-direction:column;gap:var(--space-3)}
@@ -320,7 +326,7 @@ details.task p{margin:0 0 var(--space-1)}
 .link{display:flex;align-items:center;gap:var(--space-3);text-decoration:none;color:inherit;min-height:var(--tap)}
 .link svg{color:var(--ok-text)}
 .link span{color:var(--text-muted);font-size:var(--text-s);overflow-wrap:anywhere}
-.answers{align-self:flex-end;display:flex;flex-direction:column;gap:var(--space-1);align-items:flex-end;max-width:85%}
+.answers{display:flex;flex-direction:column;gap:var(--space-1);align-items:flex-start;padding:0 0 0 var(--space-4)}
 .chip.answer{align-self:auto;align-items:center}.chip.answer .q,.chip.answer .age{color:var(--text-muted)}
 .chip{align-self:flex-start;display:inline-flex;gap:var(--space-2);flex-wrap:wrap;border-radius:999px;padding:var(--space-1) var(--space-4);font-size:var(--text-s);background:var(--accent-soft)}
 .sysline{text-align:center;font-size:var(--text-s);color:var(--text-muted)}
