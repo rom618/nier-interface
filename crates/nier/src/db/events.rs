@@ -312,7 +312,7 @@ pub async fn claim_unconfirmed_user_text(pool: &Pool, thread_id: i64, text: &str
 pub async fn unclaimed_user_texts(pool: &Pool, thread_id: i64, limit: i64) -> Result<Vec<(i64, String)>, DbError> {
     sqlx::query_as(
         "SELECT id, replace(trim(COALESCE(json_extract(body_json, '$.sent_text'), json_extract(body_json, '$.text')), ' ' || char(9) || char(10) || char(13)), char(9), '    ') FROM events
-         WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND kind = 'user_text' AND (internal = 0 OR json_extract(body_json, '$.delivery') IS NOT NULL) AND source_uuid IS NULL ORDER BY seq LIMIT ?",
+         WHERE thread_id = ? AND transcript_id IS NULL AND rewound_at IS NULL AND kind = 'user_text' AND (internal = 0 OR json_extract(body_json, '$.delivery') IS NOT NULL) AND source_uuid IS NULL ORDER BY seq DESC LIMIT ?",
     )
     .bind(thread_id)
     .bind(limit)
@@ -463,14 +463,14 @@ pub async fn fail_stale_queued(pool: &Pool, error: &str, held_error: &str) -> Re
     Ok(rows)
 }
 
-pub async fn failed_with(pool: &Pool, ids: &[i64], errors: [&str; 2]) -> Result<Vec<i64>, DbError> {
+pub async fn failed_with(pool: &Pool, ids: &[i64], errors: Option<[&str; 2]>) -> Result<Vec<i64>, DbError> {
     let mut tx = super::begin_write(pool).await?;
     let mut found = Vec::new();
     for id in ids {
-        let done: Option<i64> = sqlx::query_scalar("UPDATE events SET body_json = json_remove(json_set(body_json, '$.delivery', 'delivered'), '$.error') WHERE id = ? AND json_extract(body_json, '$.delivery') = 'failed' AND json_extract(body_json, '$.error') IN (?, ?) RETURNING id")
+        let done: Option<i64> = sqlx::query_scalar("UPDATE events SET body_json = json_remove(json_set(body_json, '$.delivery', 'delivered'), '$.error') WHERE id = ? AND json_extract(body_json, '$.delivery') = 'failed' AND (? OR json_extract(body_json, '$.error') IN (?, ?)) RETURNING id")
             .bind(id)
-            .bind(errors[0])
-            .bind(errors[1])
+            .bind(errors.is_none())
+            .bind(errors.map_or("", |e| e[0])).bind(errors.map_or("", |e| e[1]))
             .fetch_optional(&mut *tx)
             .await?;
         found.extend(done);

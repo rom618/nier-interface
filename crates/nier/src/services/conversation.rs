@@ -105,7 +105,7 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
         return Ok(Some(id));
     }
     if let Some(id) = q::claim_unconfirmed_user_text(&state.pool, thread_id, &text, uuid).await? {
-        confirm_echoed(state, thread_id, &[id]).await;
+        confirm_echoed(state, thread_id, &[id], false).await;
         publish_read(state, thread_id, &[id], "echo").await;
         tracing::info!(target: "applog", component = "conversation", thread = thread_id, event = id, "echo claimed");
         return Ok(Some(id));
@@ -115,7 +115,7 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
         Some(ids) => {
             let claimed = q::claim_run(&state.pool, &ids, uuid).await?;
             if claimed.is_some() {
-                confirm_echoed(state, thread_id, &ids).await;
+                confirm_echoed(state, thread_id, &ids, true).await;
                 publish_read(state, thread_id, &ids, "echo").await;
                 tracing::info!(target: "applog", component = "conversation", thread = thread_id, event = ids[0], count = ids.len(), "echo claimed");
             }
@@ -127,21 +127,22 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
 
 const MERGED_ECHO_CANDIDATES: i64 = 10;
 
+/// The unclaimed messages, in the order their texts appear, that one echo joins with newlines (Claude Code merges the commands it queued while busy, in its own order).
 pub fn merged_run(candidates: &[(i64, String)], text: &str) -> Option<Vec<i64>> {
-    for start in 0..candidates.len() {
-        let mut joined = candidates[start].1.clone();
-        for end in start + 1..candidates.len() {
-            joined.push('\n');
-            joined.push_str(&candidates[end].1);
-            if joined == text {
-                return Some(candidates[start..=end].iter().map(|(id, _)| *id).collect());
+    fn follow(candidates: &[(i64, String)], used: &mut Vec<usize>, rest: &str) -> bool {
+        for (i, (_, t)) in candidates.iter().enumerate() {
+            let Some(after) = rest.strip_prefix(t.as_str()).filter(|_| !t.is_empty() && !used.contains(&i)) else { continue };
+            used.push(i);
+            let next = after.trim_start_matches('\n');
+            if (after.is_empty() && used.len() >= 2) || (next.len() < after.len() && !next.is_empty() && follow(candidates, used, next)) {
+                return true;
             }
-            if joined.len() >= text.len() {
-                break;
-            }
+            used.pop();
         }
+        false
     }
-    None
+    let mut used = Vec::new();
+    follow(candidates, &mut used, text).then(|| used.iter().map(|i| candidates[*i].0).collect())
 }
 
 pub async fn publish(state: &AppState, thread_id: i64, event_id: i64, delivery: &str, error: Option<&str>) {
@@ -177,8 +178,9 @@ pub const WHY_DIALOG_OPEN: &str = "a question is open in the agent's terminal; a
 pub const WHY_RESTARTED: &str = "Nier restarted before delivery";
 pub const WHY_HELD_RESENT: &str = "Nier restarted; the held messages will be sent again";
 
-pub async fn confirm_echoed(state: &AppState, thread_id: i64, ids: &[i64]) {
-    match events_q::failed_with(&state.pool, ids, [WHY_RESTARTED, WHY_NOT_DELIVERED]).await {
+/// An echo proves the agent read the message: its restart or not-delivered mark goes, and for a joined echo any failed mark does.
+pub async fn confirm_echoed(state: &AppState, thread_id: i64, ids: &[i64], joined: bool) {
+    match events_q::failed_with(&state.pool, ids, (!joined).then_some([WHY_RESTARTED, WHY_NOT_DELIVERED])).await {
         Ok(found) => {
             for id in found {
                 publish(state, thread_id, id, "delivered", None).await;
@@ -204,12 +206,24 @@ mod merged_run_tests {
     }
 
     #[test]
-    fn order_and_single_texts_do_not_match() {
+    fn the_parts_may_come_in_any_order_and_be_separated_by_any_number_of_newlines() {
+        let list = c(&[(1, "a"), (2, "b"), (3, "c")]);
+        assert_eq!(merged_run(&list, "b\na"), Some(vec![2, 1]));
+        assert_eq!(merged_run(&list, "c\n\n\na\nb"), Some(vec![3, 1, 2]));
+        let paragraphs = c(&[(1, "one\n\ntwo"), (2, "three")]);
+        assert_eq!(merged_run(&paragraphs, "three\n\n\none\n\ntwo"), Some(vec![2, 1]));
+    }
+
+    #[test]
+    fn a_single_text_a_missing_part_or_a_glued_part_does_not_match() {
         let list = c(&[(1, "a"), (2, "b")]);
-        assert_eq!(merged_run(&list, "b\na"), None);
         assert_eq!(merged_run(&list, "a"), None);
         assert_eq!(merged_run(&list, "a\nc"), None);
+        assert_eq!(merged_run(&list, "a\na"), None);
+        assert_eq!(merged_run(&list, "ab"), None);
+        assert_eq!(merged_run(&list, "a\n"), None);
         assert_eq!(merged_run(&[], "a\nb"), None);
+        assert_eq!(merged_run(&c(&[(1, ""), (2, "a")]), "a\n"), None);
     }
 }
 

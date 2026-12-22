@@ -94,14 +94,16 @@ async fn merged_queued_echo_claims_every_message_of_the_run() {
 }
 
 #[tokio::test]
-async fn reversed_merged_echo_claims_nothing() {
+async fn a_merged_echo_in_the_agents_order_claims_every_part_whatever_the_send_order() {
     let env = common::env().await;
     let t = thread(&env, "a").await;
-    conversation::append(&env.state, text(t, "user_text", "a", false, None)).await.unwrap();
-    conversation::append(&env.state, text(t, "user_text", "b", false, None)).await.unwrap();
-    assert_eq!(conversation::claim_echo(&env.state, t, "b\na", "u1").await.unwrap(), None);
+    let a = conversation::append(&env.state, text(t, "user_text", "a", false, None)).await.unwrap().unwrap().id;
+    let b = conversation::append(&env.state, text(t, "user_text", "b", false, None)).await.unwrap().unwrap().id;
+    assert_eq!(conversation::claim_echo(&env.state, t, "b\na", "u1").await.unwrap(), Some(b));
     let open: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND source_uuid IS NULL").bind(t).fetch_one(&env.state.pool).await.unwrap();
-    assert_eq!(open, 2);
+    assert_eq!(open, 0);
+    let uuids: Vec<String> = sqlx::query_scalar("SELECT source_uuid FROM events WHERE id IN (?, ?) ORDER BY id").bind(a).bind(b).fetch_all(&env.state.pool).await.unwrap();
+    assert_eq!(uuids, vec!["u1#2".to_string(), "u1".to_string()]);
 }
 
 #[tokio::test]
