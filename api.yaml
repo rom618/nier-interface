@@ -483,7 +483,7 @@ paths:
         '400':
           description: unknown engine, model or effort outside the target engine's lists, or the caller's own thread
         '403':
-          description: not a worker key, or a thread of another topic
+          description: not a worker key, a thread of another topic, or an engine that runs without command checks (neither permission modes nor a configured guard)
         '404': {}
         '409':
           description: the thread is done, its agent is working, waits for an answer or runs a background command; or the engine takes no model or effort

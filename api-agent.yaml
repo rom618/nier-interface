@@ -601,8 +601,8 @@ routes:
 - id: threads.engine
   method: POST
   path: /api/agent/threads/{id}/engine
-  does: 'switch a thread of your own topic to another engine, optionally with a model and effort of that engine; the same change as the engine menu: an idle worker is swapped now, else the next message starts on the new engine; a marker shows it in the conversation; never your own thread'
-  when: you need to run something on another engine (a live check of Antigravity, Codex or pi) in a scratch thread of your topic
+  does: 'switch a thread of your own topic to another engine, optionally with a model and effort of that engine; the same change as the engine menu: an idle worker is swapped now, else the next message starts on the new engine; a marker shows it in the conversation; never your own thread; only engines that check commands (permission modes, or a configured guard), the others stay with the person'
+  when: you need to run something on another engine (a live check on another engine) in a scratch thread of your topic
   params:
     id: row id
   body:

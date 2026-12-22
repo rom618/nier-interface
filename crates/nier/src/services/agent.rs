@@ -535,6 +535,9 @@ pub async fn thread_engine(state: &AppState, caller_thread: Option<i64>, thread_
     if !topic_ops::is_engine(engine) {
         return Err(ServiceError::BadRequest(format!("engine must be one of {}", topic_ops::engine_ids().join(", "))));
     }
+    if !state.engine.has(engine, "permission_modes") && !crate::engine::profile_of(engine).is_some_and(|p| (p.guarded)(&state.config)) {
+        return Err(ServiceError::Forbidden(format!("switching a thread to {} runs it without command checks; only the person does that", topic_ops::engine_label(engine))));
+    }
     if target.state == "done" {
         return Err(ServiceError::Conflict("thread is done".into()));
     }
