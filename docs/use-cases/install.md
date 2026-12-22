@@ -37,6 +37,10 @@ the first install, versions change through `nier update apply` or the Update but
 - UC-install-5 `nier.env`: only the keys that are missing are added, in the order of the profile
   template; a key already there changes only when its variable is given (`note: changed KEY`);
   other lines, comments and order stay; the previous file is saved first; values are never printed.
+- UC-install-18 No usage service: with no aether (or ccflare) address, `NIER_USAGE` is written empty,
+  so Nier starts on the account `claude` is signed in to, without a usage meter, and a note says so.
+  A `nier.env` that names the service without its address, which stops Nier at start, is repaired by
+  running the installer again; giving the address later turns the meter on.
 - UC-install-6 Vital prerequisite missing: no `claude` in the unit's `PATH` (or only outside it),
   no `~/.claude.json`, glibc older than 2.39, no user systemd session: the script stops before
   writing anything and prints the fix.

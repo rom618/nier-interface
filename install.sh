@@ -103,10 +103,10 @@ pkg_hint() {
 
 key_label() {
     case $1 in
-        NIER_CCFLARE_URL) echo "ccflare URL of your company" ;;
+        NIER_CCFLARE_URL) echo "ccflare URL of your company, for the usage meter" ;;
         NIER_CIEL_URL) echo "Ciel URL" ;;
         NIER_SIGNIN_USER) echo "Ciel user allowed to sign in" ;;
-        NIER_AETHER_URL) echo "aether URL" ;;
+        NIER_AETHER_URL) echo "aether URL, for the usage meter" ;;
         NIER_HTTP_EXTRA) echo "extra address for the phone mirror proxy (ip:port)" ;;
         NIER_MIRROR_HOST_LABEL) echo "name of this computer" ;;
         NIER_LEGACY_ISSUES) echo "folder of the old issues" ;;
@@ -115,6 +115,28 @@ key_label() {
         NIER_DOCS_OTHER_HOSTS) echo "other computers (comma list)" ;;
         *) echo "" ;;
     esac
+}
+
+settle_usage() {
+    local kind=aether url usage
+    USAGE_URL_KEY=NIER_AETHER_URL
+    USAGE_OFF=0
+    if [ "$PROFILE" = work ]; then kind=ccflare; USAGE_URL_KEY=NIER_CCFLARE_URL; fi
+    url=${ADD[$USAGE_URL_KEY]:-$(envval "$USAGE_URL_KEY")}
+    usage=${ADD[NIER_USAGE]:-$(envval NIER_USAGE)}
+    if [ -z "$url" ]; then
+        USAGE_OFF=1
+        [ "$usage" = "$kind" ] || return 0
+        if [ -n "${ADD[NIER_USAGE]:-}" ]; then
+            ADD[NIER_USAGE]=""
+        else
+            CHANGE[NIER_USAGE]=""
+            CHANGE_ORDER+=(NIER_USAGE)
+        fi
+    elif [ -z "$usage" ] && [ -n "${ADD[$USAGE_URL_KEY]:-}" ] && has_key NIER_USAGE; then
+        CHANGE[NIER_USAGE]=$kind
+        CHANGE_ORDER+=(NIER_USAGE)
+    fi
 }
 
 channel_url() {
@@ -449,6 +471,9 @@ main() {
             die "nier.env has NIER_USAGE=$usage_now ($from_env) but --profile $PROFILE was given: change NIER_USAGE yourself first"
         fi
         if [ -z "$PROFILE" ] && [ -n "$from_env" ]; then PROFILE=$from_env; PROFILE_FROM="from NIER_USAGE"; fi
+    elif [ -z "$PROFILE" ] && has_key NIER_USAGE; then
+        if [ "$(envval NIER_PERMISSION_JUDGE)" = external ]; then PROFILE=work; else PROFILE=personal; fi
+        PROFILE_FROM="from nier.env"
     fi
     if [ -z "$PROFILE" ]; then
         default=personal
@@ -456,7 +481,7 @@ main() {
         if [ "$INTERACTIVE" = 1 ]; then
             say "Setup:"
             say "  1) work: usage from ccflare (key by concierge), permissions answered by garde-fou, La Poste"
-            say "  2) personal: usage from aether, Ciel sign-in, phone mirror"
+            say "  2) personal: your own Claude account; aether usage, Ciel sign-in and phone mirror are optional"
             ans=$(ask_text "Choose 1 or 2 [$([ "$default" = work ] && echo 1 || echo 2)]: ")
             case $ans in 1) PROFILE=work ;; 2) PROFILE=personal ;; *) PROFILE=$default ;; esac
             PROFILE_FROM=asked
@@ -552,7 +577,7 @@ main() {
             elif has_key "$key"; then
                 continue
             elif [ "$key" = NIER_MIRROR_HOST_LABEL ]; then
-                new=$(hostname)
+                new=$(uname -n)
                 if [ "$INTERACTIVE" = 1 ]; then
                     ans=$(ask_text "$label ($key, Enter for $new): ")
                     new=${ans:-$new}
@@ -579,6 +604,7 @@ main() {
             ADD_ORDER+=("$key")
         fi
     done 3< "$template"
+    settle_usage
     if has_key NIER_UPDATE_URL; then
         if [ "$URL_NOW" != "$URL_TARGET" ]; then CHANGE[NIER_UPDATE_URL]=$URL_TARGET; CHANGE_ORDER+=(NIER_UPDATE_URL); fi
     else
@@ -594,7 +620,9 @@ main() {
     if [ "$PROFILE" = work ] && ! find_engine concierge >/dev/null; then
         note "work profile without concierge: no usage meter, no model list (NIER_CCFLARE_KEY_COMMAND, NIER_MODELS_COMMAND)"
     fi
-    if [ "$PROFILE" = personal ] && [ ! -f "$HOME/.config/aether/key" ]; then
+    if [ "$USAGE_OFF" = 1 ]; then
+        note "no $USAGE_URL_KEY: no usage meter, Nier runs on the account claude is signed in to (run this again with $USAGE_URL_KEY=... to turn it on)"
+    elif [ "$PROFILE" = personal ] && [ ! -f "$HOME/.config/aether/key" ]; then
         note "personal profile without ~/.config/aether/key: no usage meter"
     fi
 
