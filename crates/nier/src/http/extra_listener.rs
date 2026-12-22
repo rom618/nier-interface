@@ -9,7 +9,7 @@ pub fn spawn(addr: String, router: Router) -> tokio::task::JoinHandle<()> {
             match tokio::net::TcpListener::bind(&addr).await {
                 Ok(listener) => {
                     tracing::info!(addr = %addr, "nier listening on the extra address");
-                    if let Err(e) = axum::serve(listener, router.clone()).await {
+                    if let Err(e) = axum::serve(listener, router.clone().into_make_service_with_connect_info::<crate::services::peer::Peer>()).await {
                         tracing::warn!(addr = %addr, error = %e, "extra listener stopped");
                     }
                 }

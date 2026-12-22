@@ -667,3 +667,46 @@ esac"#,
     let o = env.run(&["status"], &[]);
     assert!(o.out.contains("installed: release c1c1c1c1c1c1 (stable: d2d2d2d2d2d2)"), "{}", o.out);
 }
+
+fn env_line(envfile: &Path, key: &str) -> Option<String> {
+    std::fs::read_to_string(envfile).unwrap().lines().find_map(|l| l.strip_prefix(&format!("{key}=")).map(String::from))
+}
+
+#[test]
+fn uc_install_18_without_a_usage_address_usage_is_off_and_giving_it_later_turns_it_on() {
+    for (build, profile, url_key, kind) in [("d1d1d1d1d1d1", "personal", "NIER_AETHER_URL", "aether"), ("d2d2d2d2d2d2", "work", "NIER_CCFLARE_URL", "ccflare")] {
+        let Some(env) = Env::new(build) else { return };
+        let tar = env.tarball(build);
+        let o = env.run(&["--yes", "--profile", profile, "--tarball", tar.to_str().unwrap()], &[]);
+        assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+        let envfile = env.path(".config/nier/nier.env");
+        assert_eq!(env_line(&envfile, "NIER_USAGE").as_deref(), Some(""));
+        assert_eq!(env_line(&envfile, url_key), None);
+        assert!(o.out.contains(&format!("note: no {url_key}: no usage meter")), "{}", o.out);
+
+        let before = fingerprint(&env.home);
+        let o = env.run(&["--yes"], &[]);
+        assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+        assert!(o.out.contains(&format!("profile: {profile} (from nier.env)")), "{}", o.out);
+        assert_eq!(fingerprint(&env.home), before);
+
+        let o = env.run(&["--yes"], &[(url_key, "https://usage.test")]);
+        assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+        assert_eq!(env_line(&envfile, "NIER_USAGE").as_deref(), Some(kind));
+        assert_eq!(env_line(&envfile, url_key).as_deref(), Some("https://usage.test"));
+        assert!(!o.out.contains("no usage meter, Nier runs"), "{}", o.out);
+    }
+}
+
+#[test]
+fn uc_install_18_a_nier_env_that_names_the_service_without_its_address_is_repaired() {
+    let Some(env) = Env::new("d3d3d3d3d3d3") else { return };
+    let tar = env.tarball("d3d3d3d3d3d3");
+    std::fs::create_dir_all(env.path(".config/nier")).unwrap();
+    let envfile = env.path(".config/nier/nier.env");
+    std::fs::write(&envfile, "# kept\nNIER_USAGE=aether\nNIER_PERMISSION_JUDGE=nier\n").unwrap();
+    let o = env.run(&["--yes", "--tarball", tar.to_str().unwrap()], &[]);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert!(std::fs::read_to_string(&envfile).unwrap().starts_with("# kept\nNIER_USAGE=\nNIER_PERMISSION_JUDGE=nier\n"));
+    assert!(o.out.contains("note: changed NIER_USAGE"), "{}", o.out);
+}

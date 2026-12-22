@@ -29,7 +29,7 @@ pub const LANE_SOON: &str = "soon";
 pub const FOLLOW_HOURS: u32 = 168;
 pub const LATER_SECS: i64 = 3600;
 const LATER_MAX_SECS: i64 = 30 * 86400;
-const DEFAULT_REFUSAL: &str = "refusé";
+const DEFAULT_REFUSAL: &str = "refused";
 pub const HARNESS: &str = crate::engine::EngineKind::DEFAULT.id();
 const NOTIFY_WAIT: Duration = Duration::from_secs(10);
 const REBIND_MAX: Duration = Duration::from_secs(60);
@@ -644,7 +644,7 @@ async fn helper_loop(state: AppState, topic_id: i64, helper: Arc<Helper>, mut no
             },
             "driver.haiku" => {
                 if let Ok(r) = serde_json::from_value::<wire::Req>(n.params) {
-                    let _ = helper.rpc.call("driver.haiku_result", json!({"req": r.req, "text": null, "reason": "hôte Nier"})).await;
+                    let _ = helper.rpc.call("driver.haiku_result", json!({"req": r.req, "text": null, "reason": "Nier host"})).await;
                 }
             }
             "driver.background" => {
