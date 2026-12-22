@@ -2203,6 +2203,7 @@ paths:
         required: true
       responses:
         '200':
+          description: with client_id, a second call with the same id for this thread returns the event already stored instead of sending twice
           content:
             application/json:
               schema:
@@ -4880,6 +4881,10 @@ components:
       required:
       - text
       properties:
+        client_id:
+          type:
+          - string
+          - 'null'
         now:
           type:
           - boolean

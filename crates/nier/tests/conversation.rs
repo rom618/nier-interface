@@ -228,3 +228,21 @@ async fn every_message_of_a_merged_echo_is_read() {
     assert!(marks[0].1.is_some() && marks[1].1.is_some());
     assert_eq!(marks[2], (None, None));
 }
+
+#[tokio::test]
+async fn same_client_id_stores_one_event_and_answers_it_again() {
+    let env = common::env().await;
+    let t = thread(&env, "a").await;
+    let path = format!("/api/threads/{t}/messages");
+    let (s1, first) = env.call("POST", &path, Some(json!({"text": "hello", "client_id": "c1"}))).await;
+    assert_eq!(s1, 200);
+    let (s2, again) = env.call("POST", &path, Some(json!({"text": "hello", "client_id": "c1"}))).await;
+    assert_eq!(s2, 200);
+    assert_eq!(first["event_id"], again["event_id"]);
+    assert!(first["event_id"].is_i64());
+    let (_, other) = env.call("POST", &path, Some(json!({"text": "hello", "client_id": "c2"}))).await;
+    assert_ne!(first["event_id"], other["event_id"]);
+    let (_, page) = env.call("GET", &format!("/api/threads/{t}/events"), None).await;
+    let users = page.as_array().unwrap().iter().filter(|e| e["kind"] == "user_text").count();
+    assert_eq!(users, 2);
+}

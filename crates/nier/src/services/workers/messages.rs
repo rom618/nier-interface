@@ -135,7 +135,20 @@ pub enum Posted {
     Held(i64),
 }
 
-pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: bool) -> ServiceResult<Posted> {
+pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: bool, client_id: Option<&str>) -> ServiceResult<Posted> {
+    if let Some(cid) = client_id
+        && let Some(row) = crate::db::client_ids::event_of(&state.pool, thread_id, cid).await?
+    {
+        return Ok(Posted::Sent(EventView::from(row), Vec::new()));
+    }
+    let posted = post_new(state, thread_id, text, now).await?;
+    if let (Some(cid), Posted::Sent(e, _)) = (client_id, &posted) {
+        crate::db::client_ids::set(&state.pool, e.id, cid).await?;
+    }
+    Ok(posted)
+}
+
+async fn post_new(state: &AppState, thread_id: i64, text: &str, now: bool) -> ServiceResult<Posted> {
     state.disk.ensure_room()?;
     validate_message(text)?;
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;

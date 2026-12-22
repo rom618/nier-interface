@@ -138,9 +138,8 @@ export function Composer() {
     const t = expandPastes(expandLabels(text.trim(), loadLabels(threadId)), loadPastes(threadId));
     if (!t) return;
     setAc(null);
-    if (!sendComposer(t, shell, now)) return;
+    if (!sendComposer(t, shell, now, true)) return;
     if (shell) set({ shell: false });
-    drafts.pushCleared(threadId, t);
     const back = drafts.takeStash(threadId);
     setStashed(false);
     setValue(back);

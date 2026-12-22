@@ -6,7 +6,9 @@ import { routeFor } from "../../logic/commands";
 import { capsOf, commandAllowed } from "../../logic/engines";
 import { appliesNote } from "../../logic/meta";
 import { takeBackTarget, withHeld, withoutHeld } from "../../logic/queue";
-import { replaceLocal } from "../../logic/events";
+import { UNSENT_RETRYING, replaceLocal } from "../../logic/events";
+import { drafts, returnedDraft } from "../../logic/drafts";
+import { retryDelay, unsent } from "../../logic/unsent";
 import { isPendingId } from "../../logic/pending";
 import { currentCaps, currentThread } from "../selectors";
 import { rt } from "../runtime";
@@ -70,18 +72,43 @@ export function formsBack(ids: number[], e: unknown) {
   toast(`Message not sent, the form is back: ${fail(e)}`);
 }
 
+const isTransient = (e: unknown) => !(e instanceof api.ApiError) || e.status >= 500;
+
+function scheduleRetry(id: number) {
+  const job = rt.inFlight.get(id);
+  if (!job) return;
+  const prev = rt.retries.get(id);
+  const attempt = prev ? prev.attempt + 1 : 0;
+  if (prev?.timer) clearTimeout(prev.timer);
+  rt.retries.set(id, { attempt, timer: setTimeout(() => retrySend(job.thread, id), retryDelay(attempt)) });
+}
+
+function giveBack(thread: number, id: number, text: string, shell: boolean, forms: number[], e: unknown) {
+  set((s) => ({ events: { ...s.events, [thread]: (s.events[thread] ?? []).filter((x) => x.id !== id) }, shell }));
+  if (currentThread(getState())?.thread.id === thread) window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: returnedDraft(drafts.get(thread), text) }));
+  else drafts.set(thread, returnedDraft(drafts.get(thread), text));
+  if (forms.length) setSending(forms, false);
+  toast(`Message not sent, it is back in the box${forms.length ? ", the form is back" : ""}: ${fail(e)}`);
+}
+
 function postLocal(thread: number, id: number) {
   const job = rt.inFlight.get(id);
   if (!job) return;
   let target = thread;
+  let posted = false;
   const ready = isPendingId(thread) ? (rt.creations.get(thread) ?? Promise.reject(new Error("the thread was not created"))) : Promise.resolve(thread);
   ready
     .then((real) => {
       target = real;
-      return api.sendMessage(real, { text: job.shell ? `!${job.text}` : job.text, ...(job.now ? { now: true } : {}) });
+      posted = true;
+      unsent.add(real, { clientId: job.clientId, text: job.text, shell: job.shell, now: job.now, created: Date.now() });
+      return api.sendMessage(real, { text: job.shell ? `!${job.text}` : job.text, ...(job.now ? { now: true } : {}), client_id: job.clientId });
     })
     .then((out) => {
       rt.inFlight.delete(id);
+      rt.retries.delete(id);
+      unsent.remove(target, job.clientId);
+      if (job.remember) drafts.pushCleared(thread, job.text);
       settleForms(job.hidden ?? [], (out.overtaken?.length ?? 0) > 0);
       const list = getState().events[target] ?? [];
       const mine = list.find((e) => e.id === id);
@@ -101,13 +128,42 @@ function postLocal(thread: number, id: number) {
       }
     })
     .catch((e) => {
+      if (posted && isTransient(e)) {
+        patchDelivery(target, id, "failed", e instanceof api.ApiError ? `${UNSENT_RETRYING} (${e.message})` : UNSENT_RETRYING);
+        scheduleRetry(id);
+        return;
+      }
       rt.inFlight.delete(id);
-      formsBack(job.hidden ?? [], e);
-      patchDelivery(target, id, "failed", fail(e));
+      rt.retries.delete(id);
+      unsent.remove(target, job.clientId);
+      giveBack(target, id, job.text, job.shell, job.hidden ?? [], e);
     });
 }
 
-export function sendComposer(text: string, shell: boolean, now = false): boolean {
+export function retryUnsentNow() {
+  for (const [id, r] of [...rt.retries]) if (r.timer) retrySend(rt.inFlight.get(id)?.thread ?? 0, id);
+}
+
+export function resumeUnsent() {
+  const live = new Set([...rt.inFlight.values()].map((j) => j.clientId));
+  for (const thread of unsent.threads()) {
+    for (const u of unsent.list(thread)) {
+      if (live.has(u.clientId)) continue;
+      const id = rt.localId;
+      rt.inFlight.set(id, { thread, text: u.text, shell: u.shell, now: u.now, clientId: u.clientId, remember: true });
+      if (getState().events[thread]) localEvent(thread, "user_text", { text: u.text, shell: u.shell, queued: false, delivery: "sending" }, "user");
+      else rt.localId--;
+      postLocal(thread, id);
+    }
+  }
+}
+
+rt.onLive = () => {
+  retryUnsentNow();
+  resumeUnsent();
+};
+
+export function sendComposer(text: string, shell: boolean, now = false, remember = false): boolean {
   const s = getState();
   const cur = currentThread(s);
   if (!cur) return false;
@@ -115,6 +171,7 @@ export function sendComposer(text: string, shell: boolean, now = false): boolean
   if (!v) return false;
   const thread = cur.thread.id;
   if (v.startsWith("/") && !shell) {
+    if (remember) drafts.pushCleared(thread, v);
     if (isPendingId(thread)) {
       toast("Still creating this thread");
       return true;
@@ -124,7 +181,7 @@ export function sendComposer(text: string, shell: boolean, now = false): boolean
   }
   const id = rt.localId;
   noteTyping(thread, "");
-  rt.inFlight.set(id, { thread, text: v, shell, now, hidden: hideForms(thread) });
+  rt.inFlight.set(id, { thread, text: v, shell, now, clientId: crypto.randomUUID(), remember, hidden: hideForms(thread) });
   localEvent(thread, "user_text", { text: v, shell, queued: s.workers[thread] === "working", delivery: "sending" }, "user");
   set((st) => ({ turn: { ...st.turn, [thread]: false } }));
   postLocal(thread, id);
@@ -155,8 +212,11 @@ export function retrySend(thread: number, eventId: number) {
   if (eventId < 0) {
     const list = getState().events[thread] ?? [];
     const ev = list.find((e) => e.id === eventId);
-    if (!ev || ev.kind !== "user_text") return;
-    rt.inFlight.set(eventId, { thread, text: ev.body.text, shell: !!ev.body.shell, now: false });
+    const job = rt.inFlight.get(eventId);
+    if (!ev || ev.kind !== "user_text" || !job) return;
+    const retry = rt.retries.get(eventId);
+    if (retry?.timer) clearTimeout(retry.timer);
+    if (retry) rt.retries.set(eventId, { attempt: retry.attempt, timer: null });
     patchDelivery(thread, eventId, "sending");
     postLocal(thread, eventId);
     return;

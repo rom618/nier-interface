@@ -582,6 +582,7 @@ export interface MergeIn {
 }
 
 export interface MessageIn {
+  client_id?: string | null;
   now?: boolean | null;
   text: string;
 }
