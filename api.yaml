@@ -4956,6 +4956,11 @@ components:
         topic_id:
           type: integer
           format: int64
+        wait:
+          oneOf:
+          - $ref: '#/components/schemas/WaitView'
+            description: What an agent's own to-do waits for; null without a wait and for every other item.
+          - type: 'null'
         what:
           type:
           - string
@@ -7332,6 +7337,27 @@ components:
             type: string
             enum:
             - pool
+    WaitView:
+      type: object
+      required:
+      - due
+      - text
+      properties:
+        after_item:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        due:
+          type: boolean
+        not_before:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        text:
+          type: string
+          description: '`due`, `from 2027-01-05 09:00`, `after #12` or both.'
     WarmupRow:
       type: object
       required:

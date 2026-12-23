@@ -60,6 +60,8 @@ export function appView(from: AppSender, raw: string): { label: AppLabel; text: 
     return { label: { lead: "Message from", link: { thread: from.thread_id, text: `${from.topic} \u203a ${from.thread}` } }, text: afterFirstParagraph(text) };
   }
   if (from.kind === "laposte") return { label: { lead: from.sender ? `La Poste: message from ${from.sender}` : "La Poste: message" }, text: afterFirstParagraph(text) };
+  const reminder = /^Reminder from Nier: ([^.\n]+)/.exec(text);
+  if (reminder) return { label: { lead: `Reminder: ${reminder[1]}` }, text };
   const first = text.split("\n")[0].trim();
   return { label: { lead: `Nier: ${first.length > FIRST_WORDS_MAX ? `${first.slice(0, FIRST_WORDS_MAX - 1)}\u2026` : first}` }, text };
 }

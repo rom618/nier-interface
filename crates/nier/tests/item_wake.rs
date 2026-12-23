@@ -190,6 +190,19 @@ async fn the_bootstrap_and_topic_items_mark_due_to_dos_and_list_them_first() {
 }
 
 #[tokio::test]
+async fn the_item_list_says_what_an_agent_to_do_waits_for() {
+    let r = rig().await;
+    let first = r.mine("first", json!({})).await;
+    let waiting = r.mine("waiting", json!({"after_item": first})).await;
+    let due = r.mine("due", json!({"not_before": "2020-01-05"})).await;
+    let (_, list) = r.env.call("GET", "/api/items", None).await;
+    let wait = |id: i64| list.as_array().unwrap().iter().find(|i| i["id"] == id).unwrap()["wait"].clone();
+    assert!(wait(first).is_null());
+    assert_eq!(wait(waiting), json!({"not_before": null, "after_item": first, "due": false, "text": format!("after #{first}")}));
+    assert_eq!((wait(due)["due"].as_bool(), wait(due)["text"].as_str()), (Some(true), Some("due")));
+}
+
+#[tokio::test]
 async fn the_agent_api_creates_updates_and_undoes_waits() {
     let env = common::env().await;
     env.new_thread("alpha").await;

@@ -2,6 +2,7 @@ use crate::AppState;
 use crate::db::items::{self as iq, ItemRow};
 use crate::db::{item_wake as wq, now_ms, topics as tq};
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::model::item::WaitView;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -144,6 +145,11 @@ pub async fn after_of(state: &AppState, item: &ItemRow) -> ServiceResult<Option<
 
 pub async fn due(state: &AppState, item: &ItemRow, now: i64) -> ServiceResult<bool> {
     Ok(can_wait(item) && has_wait(item) && is_due(item, after_of(state, item).await?.as_ref(), now))
+}
+
+pub async fn view(state: &AppState, item: &ItemRow, now: i64) -> ServiceResult<Option<WaitView>> {
+    let Some(text) = describe(state, item, now).await? else { return Ok(None) };
+    Ok(Some(WaitView { not_before: item.not_before, after_item: item.after_item, due: text == "due", text }))
 }
 
 pub async fn describe(state: &AppState, item: &ItemRow, now: i64) -> ServiceResult<Option<String>> {

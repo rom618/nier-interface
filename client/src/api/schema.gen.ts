@@ -541,6 +541,7 @@ export interface ItemView {
   tool?: ToolView | null;
   topic_closed: boolean;
   topic_id: number;
+  wait?: WaitView | null;
   what?: string | null;
 }
 
@@ -1281,6 +1282,13 @@ export interface UsageRow {
 }
 
 export type UsageView = { model: "none" } | { accounts: UsageAccount[]; model: "accounts" } | { families: PoolFamily[]; model: "pool" };
+
+export interface WaitView {
+  after_item?: number | null;
+  due: boolean;
+  not_before?: number | null;
+  text: string;
+}
 
 export interface WarmupRow {
   cache_read: number;

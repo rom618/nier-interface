@@ -11,7 +11,7 @@ use std::path::Path;
 use utoipa::ToSchema;
 use crate::services::ports::WorkerControl;
 
-pub use crate::services::model::item::{Selected, SourceRef, RunView, ClosedView, ItemResult, ItemView, ToolView};
+pub use crate::services::model::item::{Selected, SourceRef, RunView, ClosedView, ItemResult, ItemView, ToolView, WaitView};
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 pub struct ItemAnswer {
@@ -137,7 +137,9 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
     if laposte.is_some() {
         body = None;
     }
+    let wait = crate::services::item_wait::view(state, &r, now_ms()).await?;
     Ok(ItemView {
+        wait,
         id: r.id,
         kind: r.kind.clone(),
         text: r.text,

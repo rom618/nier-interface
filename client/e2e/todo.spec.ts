@@ -114,6 +114,22 @@ test.describe("topic list as the macro TODO list", () => {
     await expect(page.locator('.swopen[data-open="rabbit"] .swc')).toHaveText("9");
   });
 
+  test("UC-todo-14: a to-do the agent kept says what it waits for, and when it is due", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the left column is a desktop surface");
+    await start(page);
+    const later = { kind: "later", short: "move", choices: [{ id: "done", label: "Done" }], allow_other: false, blocking: false, owner: "agent" };
+    const add = async (text: string, wait: { due: boolean; text: string }) =>
+      ((await (await post(page, "/dev/item", { topic_id: 1, item: { ...later, text, wait: { not_before: null, after_item: null, ...wait } } })).json()) as { id: number }).id;
+    const waiting = await add("Move the backups", { due: false, text: "after #490" });
+    const due = await add("Delete the old data", { due: true, text: "due" });
+    await page.locator("#tasks .tkkept summary").click();
+    const tag = (id: number) => page.locator(`#agentTodos .ri[data-id="${id}"] [data-wait]`);
+    await expect(tag(waiting)).toHaveText("after #490");
+    await expect(tag(waiting)).not.toHaveClass(/act/);
+    await expect(tag(due)).toHaveText("due");
+    await expect(tag(due)).toHaveClass(/act/);
+  });
+
   test("UC-todo-11: Closed lists what closing each item did, who closed it and when, per topic and for all topics", async ({ page, isMobile }) => {
     test.skip(isMobile, "the for-later menu is a desktop surface");
     await start(page);
