@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { getSubAgentTranscript } from "../api/client";
 import type { SubAgent, SubAgentStep } from "../api/types";
-import { agentTokensTitle, fmtS, tok } from "../logic/format";
+import { agentTimeTitle, buildTree, findNode, runs, type AgentNode } from "../logic/agentTree";
 import { useCurrentAgents } from "../store/selectors";
 import { set, useStore } from "../store/store";
 import { useCurrent, useSideView } from "../store/selectors";
 import { showSide } from "../store/actions";
+import { AgentEntry, AgentMeta, AgentTable, markOf, openAgent } from "./AgentRows";
 import { FilesPanel } from "./FilesPanel";
 import { IconLeft } from "./Icon";
 import { IconBtn, Ind, useMobile, useNow } from "./Primitives";
@@ -19,67 +20,26 @@ export function useAgentsOpen(): boolean {
   return !mobile || agPhone;
 }
 
-export function elapsedOf(a: SubAgent, now: number): number {
-  return ((a.ended ?? now) - a.started) / 1000;
-}
-
-function ShellRow({ a, now }: { a: SubAgent; now: number }) {
-  const running = a.state === "running";
-  return (
-    <div className="agr shell" data-shell={a.id}>
-      <Ind mark={running ? "working" : "ok"} />
-      <span className="agt">
-        <span className="agn">{a.desc}</span>
-        <span className="agm">
-          {running ? "running" : "done"}, {fmtS(elapsedOf(a, now))}
-        </span>
-      </span>
-    </div>
-  );
-}
-
-function AgentRow({ a, now }: { a: SubAgent; now: number }) {
-  if (a.kind === "shell") return <ShellRow a={a} now={now} />;
-  return (
-    <button className="agr" data-ag={a.id} onClick={() => set({ agSel: a.id, agPhone: false })}>
-      <Ind mark={a.state === "running" ? "working" : a.state === "failed" ? "fail" : "ok"} />
-      <span className="agt">
-        <span className="agn">{a.desc}</span>
-        <span className="agm">
-          {a.model}, {fmtS(elapsedOf(a, now))}
-          {a.tokens ? (
-            <>
-              {", "}
-              <span className="agtok" title={agentTokensTitle(a)}>
-                {tok(a.tokens)}
-              </span>
-            </>
-          ) : null}
-        </span>
-      </span>
-    </button>
-  );
-}
-
-export function backgroundOrder(agents: SubAgent[]): SubAgent[] {
-  return [...agents.filter((a) => a.kind === "shell"), ...agents.filter((a) => a.kind !== "shell")];
+function shellsFirst(nodes: AgentNode[]): AgentNode[] {
+  return [...nodes.filter((n) => n.a.kind === "shell"), ...nodes.filter((n) => n.a.kind !== "shell")];
 }
 
 function AgentList({ agents, now }: { agents: SubAgent[]; now: number }) {
-  const running = backgroundOrder(agents.filter((a) => a.state === "running"));
-  const done = backgroundOrder(agents.filter((a) => a.state !== "running"));
+  const roots = buildTree(agents);
+  const running = shellsFirst(roots.filter(runs));
+  const done = shellsFirst(roots.filter((n) => !runs(n)));
   return (
     <>
       <div className="swg bgh">Background</div>
-      {running.map((a) => (
-        <AgentRow key={a.id} a={a} now={now} />
+      {running.map((n) => (
+        <AgentEntry key={n.a.id} node={n} now={now} />
       ))}
       {!running.length && <div className="swg">Nothing running</div>}
       {done.length > 0 && (
         <details className="agdone">
           <summary>Finished ({done.length})</summary>
-          {done.map((a) => (
-            <AgentRow key={a.id} a={a} now={now} />
+          {done.map((n) => (
+            <AgentEntry key={n.a.id} node={n} now={now} />
           ))}
         </details>
       )}
@@ -159,21 +119,24 @@ export function AgentView() {
   }, [sel, a, agents.length]);
 
   if (!a) return null;
+  const parent = agents.find((x) => x.id === a.parent);
+  const children = findNode(buildTree(agents), a.id)?.children ?? [];
   return (
     <div className="agview" id="agview">
       <div className="agvin">
-        <div className="agmeta">
-          <Ind mark={a.state === "running" ? "working" : a.state === "failed" ? "fail" : "ok"} />
-          {a.type}, {a.model}, {fmtS(elapsedOf(a, now))}
-          {a.tokens ? (
-            <>
-              {", "}
-              <span className="agtok" title={agentTokensTitle(a)}>
-                {tok(a.tokens)}
-              </span>
-            </>
-          ) : null}
+        <div className="agmeta" title={agentTimeTitle(a, now)}>
+          <Ind mark={markOf(a)} />
+          {a.type} {"\u00b7"} <AgentMeta a={a} now={now} />
         </div>
+        {parent && (
+          <div className="agfrom">
+            Launched by{" "}
+            <button type="button" onClick={() => openAgent(parent.id)}>
+              {parent.desc}
+            </button>
+          </div>
+        )}
+        {children.length > 0 && <AgentTable nodes={children} now={now} />}
         <details className="task">
           <summary>Task</summary>
           <p>{a.prompt || "Run a background command."}</p>

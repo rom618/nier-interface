@@ -9,7 +9,7 @@ use std::path::PathBuf;
 pub use crate::services::model::subagent::SubAgentView;
 
 fn view(thread_id: i64, s: sa::SubAgentInfo) -> SubAgentView {
-    SubAgentView { id: format!("{thread_id}-{}", s.agent_id), thread_id, agent_type: s.kind, kind: "agent".into(), desc: s.desc, prompt: s.prompt, model: s.model, state: s.state, started: s.started, ended: s.ended, tokens: s.tokens, input_tokens: s.input_tokens, output_tokens: s.output_tokens, cache_read_tokens: s.cache_read_tokens, cache_write_tokens: s.cache_write_tokens, background: s.background, now: s.now }
+    SubAgentView { id: format!("{thread_id}-{}", s.agent_id), thread_id, agent_type: s.kind, kind: "agent".into(), desc: s.desc, prompt: s.prompt, model: s.model, effort: s.effort, parent: s.parent.map(|p| format!("{thread_id}-{p}")), depth: s.depth, state: s.state, started: s.started, ended: s.ended, active_ms: s.active_ms, active_until: s.active_until, last_active: s.last_active, turns: s.turns, tokens: s.tokens, input_tokens: s.input_tokens, output_tokens: s.output_tokens, cache_read_tokens: s.cache_read_tokens, cache_write_tokens: s.cache_write_tokens, background: s.background, now: s.now }
 }
 
 fn orphaned(mut v: SubAgentView, session_gone: bool) -> SubAgentView {
@@ -63,9 +63,16 @@ fn shell_view(thread_id: i64, b: BgShell) -> SubAgentView {
         desc: b.command,
         prompt: String::new(),
         model: String::new(),
+        effort: String::new(),
+        parent: None,
+        depth: 0,
         state: if b.ended.is_some() { "done" } else { "running" }.into(),
         started: b.started,
         ended: b.ended,
+        active_ms: 0,
+        active_until: None,
+        last_active: 0,
+        turns: 0,
         tokens: 0,
         input_tokens: 0,
         output_tokens: 0,
@@ -122,7 +129,7 @@ mod tests {
     use super::*;
 
     fn agent(state: &str) -> SubAgentView {
-        SubAgentView { id: "1-a".into(), thread_id: 1, agent_type: "general-purpose".into(), kind: "agent".into(), desc: "Fix A".into(), prompt: String::new(), model: "sonnet".into(), state: state.into(), started: 0, ended: None, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: String::new() }
+        SubAgentView { id: "1-a".into(), thread_id: 1, agent_type: "general-purpose".into(), kind: "agent".into(), desc: "Fix A".into(), prompt: String::new(), model: "sonnet".into(), effort: String::new(), parent: None, depth: 1, state: state.into(), started: 0, ended: None, active_ms: 0, active_until: None, last_active: 0, turns: 0, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: String::new() }
     }
 
     #[test]

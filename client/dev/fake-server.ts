@@ -89,6 +89,7 @@ interface Db {
   topics: FTopic[];
   workers: Record<number, { state: WorkerState; turn: boolean }>;
   bg: Record<number, number>;
+  nested: boolean;
   events: Record<number, RawEvent[]>;
   items: Item[];
   slots: (number | null)[];
@@ -487,6 +488,7 @@ function seed(): Db {
     topics,
     workers,
     bg: {},
+    nested: false,
     events,
     items,
     slots,
@@ -828,8 +830,26 @@ function buildActivity(): ActivityView {
 function bgAgents(thread: number): SubAgent[] {
   return Array.from({ length: db.bg[thread] ?? 0 }, (_, i) => ({
     id: `${thread}bg${i}`, thread_id: thread, type: "Explore", desc: `background check ${i + 1}`, prompt: "Run in the background.", model: "haiku", state: "running" as const,
-    started: Date.now() - 60000, ended: null, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: "running in the background",
+    started: Date.now() - 60000, ended: null, effort: "", depth: 1, active_ms: 60000, active_until: null, last_active: 0, turns: 1, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: "running in the background",
   }));
+}
+
+function nestedAgents(): SubAgent[] {
+  const now = Date.now();
+  const hour = 3600_000;
+  const one = (id: string, desc: string, model: string, state: SubAgent["state"], age: number, active: number, tokens: number, parent?: string): SubAgent => ({
+    id: `${WORKING_THREAD}-${id}`, thread_id: WORKING_THREAD, type: "general-purpose", desc, parent: parent && `${WORKING_THREAD}-${parent}`, depth: parent ? 2 : 1,
+    prompt: `Model choice: ${model}, effort medium\n${desc}.`, model, effort: "medium", state, started: now - age, ended: state === "running" ? null : now - age + active * 3,
+    active_ms: active, active_until: state === "running" ? now - 30_000 : null, last_active: state === "running" ? now - 30_000 : now - age + active * 3, turns: parent ? 1 : 3,
+    tokens, input_tokens: 40, output_tokens: 900, cache_read_tokens: tokens * 3, cache_write_tokens: 500, background: true, now: state,
+  });
+  return [
+    one("lead", "Plan and drive the engine switch", "opus", "done", 22 * hour, 5 * hour, 182_400),
+    one("route", "Code agent engine-switch route", "sonnet", "done", 21 * hour, 4 * hour + 45 * 60_000, 143_000, "lead"),
+    one("folded", "Code app messages folded", "sonnet", "failed", 20 * hour, 72 * 60_000, 61_200, "lead"),
+    one("review", "Blind review of the provided diff files", "sol", "running", 25 * 60_000, 12 * 60_000, 9_800, "lead"),
+    one("solo", "Map the hook call sites", "haiku", "done", 30 * 60_000, 4 * 60_000, 4_600),
+  ];
 }
 
 function bgCount(thread: number): number {
@@ -850,15 +870,16 @@ function buildAgents(): SubAgent[] {
       const upto = Math.min(te, d.end);
       const step = [...d.tr].filter((x) => x.at <= upto).pop();
       out.push({
-        id: `${n}${d.id}`, thread_id: WORKING_THREAD, type: d.type, desc: d.desc, prompt: d.prompt, model: d.model, state,
+        id: `${n}${d.id}`, thread_id: WORKING_THREAD, type: d.type, desc: d.desc, prompt: d.prompt, model: d.model, effort: "medium", depth: 1, state,
         started: startMs + d.start * 1000, ended: done ? startMs + d.end * 1000 : null,
+        active_ms: (upto - d.start) * 1000, active_until: done ? null : startMs + upto * 1000, last_active: startMs + upto * 1000, turns: 1,
         tokens: d.tok * Math.min(1, (upto - d.start) / (d.end - d.start)), input_tokens: 40, output_tokens: Math.round(d.tok / 10), cache_read_tokens: d.tok * 3, cache_write_tokens: Math.round(d.tok / 2), background: false,
         now: state !== "running" ? state : step ? (step.m ?? `${step.tool} ${step.arg}`) : "starting",
       });
     }
     for (const b of db.turn.bgInfo) {
       if (b.n !== n) continue;
-      out.push({ id: `${n}bg${b.at}`, thread_id: WORKING_THREAD, type: "Background", desc: b.arg, prompt: "Run a background command.", model: "shell", state: runningTurn ? "running" : "done", started: startMs + b.at * 1000, ended: runningTurn ? null : startMs + TURN_LEN * 1000, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: "running in the background", kind: "shell" });
+      out.push({ id: `${n}bg${b.at}`, thread_id: WORKING_THREAD, type: "Background", desc: b.arg, prompt: "Run a background command.", model: "shell", effort: "", depth: 0, state: runningTurn ? "running" : "done", started: startMs + b.at * 1000, ended: runningTurn ? null : startMs + TURN_LEN * 1000, active_ms: 0, active_until: null, last_active: 0, turns: 0, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: "running in the background", kind: "shell" });
     }
   }
   return out;
@@ -1140,6 +1161,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/dev/delay") {
       hooks.delay = Number(b.ms ?? 0);
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/nested") {
+      db.nested = true;
+      emit("subagents", { type: "subagents", thread_id: WORKING_THREAD, agents: nestedAgents() });
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/bg") {
@@ -2002,7 +2028,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, 200, db.catchUp[Number(r[1])] ?? (Number(r[1]) === WORKING_THREAD && db.turn.running ? buildActivity() : null));
   }
   if ((r = /^\/api\/threads\/(\d+)\/subagents$/.exec(path))) {
-    return json(res, 200, Number(r[1]) === WORKING_THREAD ? buildAgents() : bgAgents(Number(r[1])));
+    return json(res, 200, Number(r[1]) === WORKING_THREAD ? (db.nested ? nestedAgents() : buildAgents()) : bgAgents(Number(r[1])));
   }
   if ((r = /^\/api\/topics\/(\d+)\/permissions$/.exec(path)) && m === "GET") {
     const t = db.topics.find((x) => x.id === Number(r![1]));
