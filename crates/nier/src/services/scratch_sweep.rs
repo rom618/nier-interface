@@ -1,8 +1,9 @@
 use crate::AppState;
-use crate::error::ServiceResult;
+use crate::error::{ServiceError, ServiceResult};
+use crate::services::proc_use::{self, Holder};
 use crate::services::topic_files;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use utoipa::ToSchema;
@@ -14,6 +15,8 @@ const WALK_CAP: usize = 1_000_000;
 const SCAN_DEPTH: u8 = 3;
 const RUSTC_INFO: &str = ".rustc_info.json";
 const CACHEDIR_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
+const PROC: &str = "/proc";
+const IN_USE: &str = "in use:";
 const MAIN_REFS: [&str; 3] = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/heads/main"];
 
 pub const KIND_WORKTREE: &str = "worktree";
@@ -272,6 +275,15 @@ async fn remove_worktree(main: &Path, wt: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn holders_of(scratch: &Path, paths: &[PathBuf]) -> std::io::Result<HashMap<PathBuf, Holder>> {
+    let scratch = scratch.canonicalize()?;
+    let real: Vec<(&PathBuf, PathBuf)> = paths.iter().filter_map(|p| Some((p, p.canonicalize().ok()?))).collect();
+    let canonical: Vec<PathBuf> = real.iter().map(|(_, c)| c.clone()).collect();
+    let scope = if canonical.iter().all(|c| c.starts_with(&scratch)) { scratch.as_path() } else { Path::new("/") };
+    let held = proc_use::holders(Path::new(PROC), scope, &canonical)?;
+    Ok(real.into_iter().filter_map(|(p, c)| Some((p.clone(), held.get(&c)?.clone()))).collect())
+}
+
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())
 }
@@ -279,6 +291,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 struct Sweep {
     dry_run: bool,
     now: SystemTime,
+    held: HashMap<PathBuf, Holder>,
     report: SweepReport,
 }
 
@@ -303,8 +316,7 @@ impl Sweep {
         self.report.entries.push(SweepEntry { topic_id, kind: kind.into(), path: dir.to_string_lossy().into_owned(), bytes, status: status.into() });
     }
 
-    async fn topic(&mut self, topic_id: i64, work: &Path) {
-        let found = find(work);
+    async fn topic(&mut self, topic_id: i64, found: &[Found]) {
         let mut worktrees: Vec<&Found> = found.iter().filter(|f| f.kind == Kind::Worktree).collect();
         worktrees.sort_by(|a, b| b.depth.cmp(&a.depth).then_with(|| a.path.cmp(&b.path)));
         let mut gone: Vec<&Path> = Vec::new();
@@ -329,6 +341,9 @@ impl Sweep {
         if !newest.is_some_and(|t| is_idle(t, self.now, TARGET_IDLE)) {
             return self.skip(topic_id, dir, "build folder used within 3 days");
         }
+        if let Some(reason) = self.held.get(dir).map(Holder::reason) {
+            return self.skip(topic_id, dir, &reason);
+        }
         let owned = dir.to_path_buf();
         let Ok(bytes) = blocking(move || tree_bytes(&owned)).await else { return self.fail(topic_id, dir, "size walk failed") };
         if !self.dry_run {
@@ -343,6 +358,10 @@ impl Sweep {
     }
 
     async fn worktree(&mut self, topic_id: i64, dir: &Path) -> bool {
+        if let Some(reason) = self.held.get(dir).map(Holder::reason) {
+            self.skip(topic_id, dir, &reason);
+            return false;
+        }
         let main = match judge_worktree(dir, self.now).await {
             Ok(Verdict::Remove(main)) => main,
             Ok(Verdict::Keep(reason)) => {
@@ -376,14 +395,29 @@ fn topic_dirs(scratch: &Path) -> Vec<(i64, PathBuf)> {
     out
 }
 
+type Survey = (Vec<(i64, Vec<Found>)>, HashMap<PathBuf, Holder>);
+
+fn survey(scratch: &Path) -> std::io::Result<Survey> {
+    let topics: Vec<(i64, Vec<Found>)> = topic_dirs(scratch).into_iter().map(|(id, dir)| (id, find(&dir.join(topic_files::WORK)))).collect();
+    let paths: Vec<PathBuf> = topics.iter().flat_map(|(_, found)| found.iter().map(|f| f.path.clone())).collect();
+    let held = if paths.is_empty() { HashMap::new() } else { holders_of(scratch, &paths)? };
+    Ok((topics, held))
+}
+
 pub async fn run(state: &AppState, dry_run: bool) -> ServiceResult<SweepReport> {
     let report = SweepReport { dry_run, worktrees: 0, targets: 0, bytes: 0, errors: 0, entries: Vec::new(), skipped: Vec::new() };
-    let mut sweep = Sweep { dry_run, now: SystemTime::now(), report };
-    for (id, dir) in topic_dirs(&state.config.scratch_dir) {
-        sweep.topic(id, &dir.join(topic_files::WORK)).await;
+    let scratch = state.config.scratch_dir.clone();
+    let (topics, held) = blocking(move || survey(&scratch))
+        .await
+        .map_err(ServiceError::Internal)?
+        .map_err(|e| ServiceError::Internal(format!("cannot tell what is in use: {e}")))?;
+    let mut sweep = Sweep { dry_run, now: SystemTime::now(), held, report };
+    for (id, found) in &topics {
+        sweep.topic(*id, found).await;
     }
     let r = &sweep.report;
-    tracing::info!(dry_run, worktrees = r.worktrees, targets = r.targets, bytes = r.bytes, errors = r.errors, skipped = r.skipped.len(), "scratch sweep done");
+    let kept_in_use = r.skipped.iter().filter(|s| s.reason.starts_with(IN_USE)).count();
+    tracing::info!(target: "applog", component = "scratch_sweep", dry_run, worktrees = r.worktrees, targets = r.targets, bytes = r.bytes, errors = r.errors, skipped = r.skipped.len(), kept_in_use, "scratch sweep done");
     Ok(sweep.report)
 }
 

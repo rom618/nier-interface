@@ -2,7 +2,7 @@ mod common;
 use nier::services::scratch_sweep;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# cargo cache dir\n";
@@ -211,4 +211,71 @@ async fn a_target_known_only_by_rustc_info_is_removed_when_idle() {
     let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
     assert_eq!((r.targets, r.errors), (1, 0), "{r:?}");
     assert!(!shared.exists() && fresh.exists());
+}
+
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn sleep_in(dir: &Path) -> Running {
+    Running(Command::new("sleep").arg("60").current_dir(dir).spawn().unwrap())
+}
+
+fn sleep_reading(file: &Path) -> Running {
+    let child = Running(Command::new("sh").args(["-c", "exec 3<\"$1\"; exec sleep 60", "_"]).arg(file).spawn().unwrap());
+    let comm = format!("/proc/{}/comm", child.0.id());
+    let start = SystemTime::now();
+    while std::fs::read_to_string(&comm).unwrap().trim() != "sleep" {
+        assert!(start.elapsed().unwrap() < Duration::from_secs(10), "sleep did not start");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child
+}
+
+fn cargo_building_into(fx: &Fx, target: &Path) -> Running {
+    let bin = fx.env.dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", bin.join("cargo")).unwrap();
+    Running(Command::new(bin.join("cargo")).args(["-c", "read line"]).env("CARGO_TARGET_DIR", target).current_dir(&bin).stdin(Stdio::piped()).spawn().unwrap())
+}
+
+#[tokio::test]
+async fn an_idle_target_a_process_uses_is_kept() {
+    let fx = fixture().await;
+    let by_cwd = target(&fx, "target-cwd", 4);
+    let by_file = target(&fx, "target-file", 4);
+    let by_env = target(&fx, "target-env", 4);
+    let free = target(&fx, "target-free", 4);
+    let a = sleep_in(&by_cwd);
+    let b = sleep_reading(&by_file.join("debug/big.bin"));
+    let c = cargo_building_into(&fx, &by_env);
+    let (layer, mut feed) = nier::services::applog::channel();
+    let guard = tracing::subscriber::set_default(tracing_subscriber::layer::SubscriberExt::with(tracing_subscriber::registry(), layer));
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    drop(guard);
+    assert_eq!((r.targets, r.errors), (1, 0), "{r:?}");
+    assert!(by_cwd.exists() && by_file.exists() && by_env.exists() && !free.exists());
+    let reason = |dir: &Path| r.skipped.iter().find(|s| s.path == dir.to_string_lossy()).map(|s| s.reason.clone()).unwrap_or_default();
+    assert_eq!(reason(&by_cwd), format!("in use: sleep pid {} (cwd)", a.0.id()));
+    assert_eq!(reason(&by_file), format!("in use: sleep pid {} (open file)", b.0.id()));
+    assert_eq!(reason(&by_env), format!("in use: cargo pid {} (CARGO_TARGET_DIR)", c.0.id()));
+    let done = feed.drain().into_iter().find(|l| l.msg == "scratch sweep done").expect("the report line");
+    assert_eq!(done.fields.get("kept_in_use"), Some(&json!(3)), "{done:?}");
+}
+
+#[tokio::test]
+async fn a_merged_old_worktree_a_process_works_in_is_kept() {
+    let fx = fixture().await;
+    let wt = worktree(&fx, "done", false);
+    old(&wt);
+    let running = sleep_in(&wt);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.worktrees, r.errors), (0, 0), "{r:?}");
+    assert!(wt.exists());
+    assert_eq!(r.skipped[0].reason, format!("in use: sleep pid {} (cwd)", running.0.id()));
 }
