@@ -499,3 +499,40 @@ async fn scan_of_unchanged_sessions_commits_in_batches() {
         assert!(row.scanned > 1 && row.bytes > 0 && row.path.ends_with(&format!("bulk-{i}.jsonl")), "row {i}: {row:?}");
     }
 }
+
+#[tokio::test]
+async fn scan_skips_an_unchanged_subagent_and_rewrites_it_when_the_file_grows() {
+    let (fx, _) = fixture().await;
+    fx.scan(false).await;
+    let sub = fx.row("claude-code", "c-alpha-1", "s1").await;
+    sql(&fx.env, "UPDATE transcripts SET first_user = 'kept', scanned = 1 WHERE id = ?", &[&sub.id.to_string()]).await;
+    fx.scan(false).await;
+    let again = fx.row("claude-code", "c-alpha-1", "s1").await;
+    assert_eq!(again.first_user.as_deref(), Some("kept"));
+    assert!(again.scanned > 1, "scanned was not advanced: {}", again.scanned);
+    assert_eq!((again.id, again.state.as_str(), again.topic_id, again.thread_id, again.bytes), (sub.id, "linked", sub.topic_id, sub.thread_id, sub.bytes));
+
+    let path = PathBuf::from(&sub.path);
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(&format!("{}\n", json!({"type": "user", "uuid": "c-alpha-1-u9", "timestamp": "2026-11-20T10:02:00.000Z", "cwd": "x", "message": {"role": "user", "content": "one more"}})));
+    std::fs::write(&path, &text).unwrap();
+    set_age(&path, 3600);
+    fx.scan(false).await;
+    let grown = fx.row("claude-code", "c-alpha-1", "s1").await;
+    assert_eq!(grown.first_user, None);
+    assert_eq!(grown.bytes, text.len() as i64);
+}
+
+#[tokio::test]
+async fn scan_rewrites_an_unchanged_subagent_when_its_parent_moved() {
+    let (fx, ids) = fixture().await;
+    fx.scan(false).await;
+    let parent = fx.row("claude-code", "c-alpha-1", "").await;
+    let sub = fx.row("claude-code", "c-alpha-1", "s1").await;
+    sql(&fx.env, "UPDATE transcripts SET first_user = 'kept', state = 'unsorted', topic_id = NULL, thread_id = NULL WHERE id = ?", &[&sub.id.to_string()]).await;
+    fx.scan(false).await;
+    let fixed = fx.row("claude-code", "c-alpha-1", "s1").await;
+    assert_eq!((fixed.state.as_str(), fixed.topic_id, fixed.thread_id), ("linked", parent.topic_id, parent.thread_id));
+    assert_eq!(parent.topic_id, Some(ids.alpha.0));
+    assert_eq!(fixed.first_user, None);
+}
