@@ -1,6 +1,7 @@
 use crate::AppState;
 use crate::db::events::{self as q, EventRow, NewEvent};
-pub use crate::db::events::{AllHit, SearchHit};
+pub use crate::db::events::SearchHit;
+pub use crate::db::search_all::AllHit;
 use crate::db::{now_ms, topics};
 use crate::error::{ServiceError, ServiceResult};
 use crate::db::events as events_q;
@@ -372,10 +373,10 @@ pub async fn search_all(state: &AppState, query: &str, limit: Option<i64>) -> Se
     let Some(expr) = prefix_expression(query) else { return Ok(Vec::new()) };
     let limit = limit.unwrap_or(20).clamp(1, 100);
     let like = like_terms(query);
-    let mut hits = q::search_all_topics(&state.pool, &like, limit).await?;
-    hits.extend(q::search_all_sessions(&state.pool, &like, limit).await?);
+    let mut hits = crate::db::search_all::topics(&state.pool, &like, limit).await?;
+    hits.extend(crate::db::search_all::sessions(&state.pool, &like, limit).await?);
     let mut seen = std::collections::HashSet::new();
-    hits.extend(q::search_all_messages(&state.pool, &expr, limit * 3).await?.into_iter().filter(|h| seen.insert((h.thread_id, h.snippet.clone()))));
+    hits.extend(crate::db::search_all::messages(&state.pool, &expr, limit * 3).await?.into_iter().filter(|h| seen.insert((h.thread_id, h.snippet.clone()))));
     hits.truncate(limit as usize);
     Ok(hits)
 }
