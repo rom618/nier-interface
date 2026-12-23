@@ -36,20 +36,17 @@ fn display_width(s: &str) -> usize {
     s.chars().map(char_width).sum()
 }
 
-fn is_task_line(line: &str) -> bool {
-    let l = line.trim_start();
-    l.starts_with(['◼', '◻', '✔', '✓', '☐', '☒', '■', '□'])
-        || l.split_once(' ').is_some_and(|(count, rest)| {
-            let mut parts = count.split('/');
-            let numbers = parts.next().is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) && parts.next().is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) && parts.next().is_none();
-            numbers && rest.starts_with("task")
-        })
+fn is_task_header(line: &str) -> bool {
+    line.trim_start().split_once(' ').is_some_and(|(count, rest)| {
+        let number = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
+        count.split_once('/').is_some_and(|(done, all)| number(done) && number(all)) && rest.starts_with("task")
+    })
 }
 
 fn without_task_block<'a, 'b>(lines: &'a [&'b str]) -> &'a [&'b str] {
     let end = lines.iter().rposition(|l| !l.trim().is_empty()).map_or(0, |i| i + 1);
     let start = lines[..end].iter().rposition(|l| l.trim().is_empty()).map_or(0, |i| i + 1);
-    if lines[start..end].iter().all(|l| is_task_line(l)) { &lines[..start] } else { &lines[..end] }
+    if lines[start..end].first().is_some_and(|l| is_task_header(l)) { &lines[..start] } else { &lines[..end] }
 }
 
 fn is_box_row(row: &str) -> bool {
@@ -231,6 +228,9 @@ mod tests {
         assert_eq!(read_above(proposal, 60).unwrap(), whole);
         let with_tasks = format!("{proposal}\n  1/2 tasks done · 1 in progress\n  ✔ Read the code\n  ◼ Write the page\n\n");
         assert_eq!(read_above(&with_tasks, 60).unwrap(), whole);
+        let clipped = format!("{proposal}\n  0/7 tasks done · 5 in progress\n  ◼ Read the code\n  … +2 tasks (open)\n\n");
+        assert_eq!(read_above(&clipped, 60).unwrap(), whole);
+        assert_eq!(read_above("● My proposal:\n\n  ✓ Keep the email switch\n  ☐ Add quiet hours\n", 60).unwrap(), "My proposal:\n\n✓ Keep the email switch\n☐ Add quiet hours");
         assert_eq!(read_above("● My proposal:\n  ✓ Keep the email switch\n  ☐ Add quiet hours\n", 60).unwrap(), "My proposal:\n✓ Keep the email switch\n☐ Add quiet hours");
     }
 
