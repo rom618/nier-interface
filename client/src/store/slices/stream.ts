@@ -183,7 +183,7 @@ export async function init() {
   rt.meTimer = setInterval(() => void pollMe(), 60000);
   void loadLaposte();
   rt.laposteTimer = setInterval(() => void loadLaposte(), 60000);
-  void loadEngines();
+  rt.enginesLoad = loadEngines();
   try {
     const topics = await api.listTopics();
     set({ topics });
