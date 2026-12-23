@@ -9,7 +9,8 @@ use crate::services::proc_use::{Holder, Holders};
 use crate::services::scratch_scan::{Kind, PROC, find, holders_of, newest_mtime, topic_dirs, tree_bytes};
 use crate::services::scratch_sweep::{self, SweepEntry, SweepSkip};
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 use utoipa::ToSchema;
@@ -190,7 +191,8 @@ fn survey(scratch: &Path, proc_root: &Path, live: &BTreeSet<i64>, now: SystemTim
     Ok(Survey { cands, unreadable, blind })
 }
 
-struct Pass<'a> {
+struct Pass<'a, L> {
+    live: L,
     proc_root: &'a Path,
     scratch: PathBuf,
     now: SystemTime,
@@ -199,7 +201,7 @@ struct Pass<'a> {
     blocked: Vec<(Candidate, Holder)>,
 }
 
-impl Pass<'_> {
+impl<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64>>>> Pass<'_, L> {
     fn idle(&self, c: &Candidate) -> Duration {
         self.now.duration_since(c.last_use).unwrap_or_default()
     }
@@ -306,6 +308,14 @@ impl Pass<'_> {
         Ok(bytes)
     }
 
+    async fn held_since_the_survey(&self, c: &Candidate, limits: &Limits) -> ServiceResult<Option<Candidate>> {
+        let live = (self.live)().await?.contains(&c.topic_id);
+        let path = c.path.clone();
+        let last_use = blocking(move || newest_mtime(&path, 2)).await?.unwrap_or(c.last_use);
+        let hold = hold_of(None, live, SystemTime::now().duration_since(last_use).unwrap_or_default(), limits);
+        Ok((hold != Hold::Free).then(|| Candidate { last_use, hold, ..c.clone() }))
+    }
+
     async fn free_space(&mut self, cands: &[Candidate], limits: &Limits) -> ServiceResult<()> {
         let urgent = self.report.mode == Mode::Urgent;
         let needed = urgent || self.report.free_before < limits.start;
@@ -316,10 +326,23 @@ impl Pass<'_> {
                 self.keep(c);
             }
         }
-        for (i, tier) in ordered {
+        let mut queue: VecDeque<(usize, Tier)> = ordered.into();
+        while let Some((i, tier)) = queue.pop_front() {
             let goal = if tier == Tier::Free { limits.stop } else { limits.urgent };
             if !needed || self.report.free_before.saturating_add(self.report.freed) >= goal {
                 self.report.not_needed += 1;
+                continue;
+            }
+            if tier == Tier::Free
+                && !self.report.dry_run
+                && let Some(now) = self.held_since_the_survey(&cands[i], limits).await?
+            {
+                if urgent {
+                    let at = queue.iter().position(|(j, t)| *t == Tier::Soft && cands[*j].last_use > cands[i].last_use).unwrap_or(queue.len());
+                    queue.insert(at, (i, Tier::Soft));
+                } else {
+                    self.keep(&now);
+                }
                 continue;
             }
             self.remove(&cands[i], tier).await?;
@@ -346,6 +369,10 @@ impl Pass<'_> {
                     self.report.not_needed += 1;
                     continue;
                 }
+                if !self.report.dry_run && let Some(now) = self.held_since_the_survey(&own[i], limits).await? {
+                    self.keep(&now);
+                    continue;
+                }
                 total = total.saturating_sub(self.remove(&own[i], tier).await?);
             }
         }
@@ -363,7 +390,7 @@ async fn close_warnings(state: &AppState) -> ServiceResult<()> {
     Ok(())
 }
 
-async fn warn_person(state: &AppState, pass: &mut Pass<'_>) -> ServiceResult<()> {
+async fn warn_person<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64>>>>(state: &AppState, pass: &mut Pass<'_, L>) -> ServiceResult<()> {
     for (c, h) in std::mem::take(&mut pass.blocked) {
         let topic_id = match topics_q::get_topic(&state.pool, c.topic_id).await? {
             Some(t) => t.id,
@@ -388,7 +415,11 @@ async fn warn_person(state: &AppState, pass: &mut Pass<'_>) -> ServiceResult<()>
     Ok(())
 }
 
-pub async fn pass_with(state: &AppState, mode: Mode, limits: &Limits, dry_run: bool, memory: &mut Memory, live: &BTreeSet<i64>, proc_root: &Path) -> ServiceResult<LowDiskReport> {
+pub async fn pass_with<L, F>(state: &AppState, mode: Mode, limits: &Limits, dry_run: bool, memory: &mut Memory, live: L, proc_root: &Path) -> ServiceResult<LowDiskReport>
+where
+    L: Fn() -> F,
+    F: Future<Output = ServiceResult<BTreeSet<i64>>>,
+{
     let _lock = scratch_sweep::SWEEP_LOCK.lock().await;
     let free_before = free_of(state).await?;
     if !dry_run && free_before >= limits.urgent {
@@ -396,12 +427,12 @@ pub async fn pass_with(state: &AppState, mode: Mode, limits: &Limits, dry_run: b
     }
     let now = SystemTime::now();
     let scratch = state.config.scratch_dir.clone();
-    let (at, root, busy, bounds) = (scratch.clone(), proc_root.to_path_buf(), live.clone(), *limits);
+    let (at, root, busy, bounds) = (scratch.clone(), proc_root.to_path_buf(), live().await?, *limits);
     let found = blocking(move || survey(&at, &root, &busy, now, &bounds)).await?.map_err(in_use_error)?;
     let present: HashSet<&PathBuf> = found.cands.iter().map(|c| &c.path).collect();
     memory.sizes.retain(|path, _| present.contains(path));
     let report = LowDiskReport { mode, dry_run, free_before, freed: 0, removed: 0, not_needed: 0, kept_process: 0, kept_live: 0, kept_recent: 0, errors: 0, entries: Vec::new(), skipped: Vec::new() };
-    let mut pass = Pass { proc_root, scratch, now, memory, report, blocked: Vec::new() };
+    let mut pass = Pass { live, proc_root, scratch, now, memory, report, blocked: Vec::new() };
     for (topic_id, path) in &found.unreadable {
         pass.skip(*topic_id, path, "cannot read");
     }
@@ -435,8 +466,7 @@ pub async fn pass_with(state: &AppState, mode: Mode, limits: &Limits, dry_run: b
 }
 
 pub async fn pass(state: &AppState, mode: Mode, limits: &Limits, dry_run: bool, memory: &mut Memory) -> ServiceResult<LowDiskReport> {
-    let live = live_topics(state).await?;
-    pass_with(state, mode, limits, dry_run, memory, &live, Path::new(PROC)).await
+    pass_with(state, mode, limits, dry_run, memory, || live_topics(state), Path::new(PROC)).await
 }
 
 async fn tick(state: &AppState, memory: &mut Memory) -> ServiceResult<()> {

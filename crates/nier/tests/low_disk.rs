@@ -53,7 +53,7 @@ async fn run(env: &common::Env, mode: Mode, limits: &Limits, dry_run: bool, live
     env.disk.set_path(&env.state.config.scratch_dir, 1, 0);
     let live: BTreeSet<i64> = live.iter().copied().collect();
     let mut memory = Memory::new(Instant::now());
-    low_disk::pass_with(&env.state, mode, limits, dry_run, &mut memory, &live, Path::new("/proc")).await.unwrap()
+    low_disk::pass_with(&env.state, mode, limits, dry_run, &mut memory, || std::future::ready(Ok(live.clone())), Path::new("/proc")).await.unwrap()
 }
 
 fn removed(r: &LowDiskReport) -> Vec<String> {
@@ -117,6 +117,42 @@ async fn a_topic_with_a_working_agent_keeps_folders_used_in_the_last_six_hours()
     assert_eq!((removed(&r), r.kept_live), (vec!["eight".to_string()], 1), "{r:?}");
     assert_eq!(reason(&r, &three), "in use: agent working in this topic, used 3 h ago");
     assert!(three.exists() && !eight.exists());
+}
+
+async fn run_when_topic_5_starts_working_mid_pass(env: &common::Env, mode: Mode, limits: &Limits) -> LowDiskReport {
+    env.disk.set_path(&env.state.config.scratch_dir, 1, 0);
+    let mut memory = Memory::new(Instant::now());
+    let reads = std::cell::Cell::new(0);
+    let live = || {
+        reads.set(reads.get() + 1);
+        std::future::ready(Ok(if reads.get() == 1 { BTreeSet::new() } else { BTreeSet::from([5]) }))
+    };
+    low_disk::pass_with(&env.state, mode, limits, false, &mut memory, live, Path::new("/proc")).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_topic_that_starts_working_during_a_pass_keeps_its_recent_folders() {
+    let env = common::env().await;
+    let three = target(&env, 5, "three", 3 * HOUR);
+    let eight = target(&env, 5, "eight", 8 * HOUR);
+    let r = run_when_topic_5_starts_working_mid_pass(&env, Mode::Low, &limits(u64::MAX)).await;
+    assert_eq!((removed(&r), r.kept_live), (vec!["eight".to_string()], 1), "{r:?}");
+    assert_eq!(reason(&r, &three), "in use: agent working in this topic, used 3 h ago");
+    assert!(three.exists() && !eight.exists());
+}
+
+#[tokio::test]
+async fn a_folder_that_becomes_busy_during_an_urgent_pass_only_goes_while_still_urgent() {
+    let env = common::env().await;
+    let free = target(&env, 6, "free", 9 * DAY);
+    let busy = target(&env, 5, "busy", 3 * HOUR);
+    let bounds = Limits { urgent: size(&free), ..limits(u64::MAX) };
+    let r = run_when_topic_5_starts_working_mid_pass(&env, Mode::Urgent, &bounds).await;
+    assert_eq!((removed(&r), r.not_needed), (vec!["free".to_string()], 1), "{r:?}");
+    assert!(busy.exists());
+    let still = Limits { urgent: 1 << 30, ..limits(u64::MAX) };
+    let r = run_when_topic_5_starts_working_mid_pass(&env, Mode::Urgent, &still).await;
+    assert_eq!(removed(&r), vec!["busy".to_string()], "{r:?}");
 }
 
 #[tokio::test]
@@ -194,7 +230,7 @@ async fn an_urgent_pass_warns_once_about_a_used_folder_and_closes_the_warning_wh
     assert!(item.text.contains(&format!("because sleep (pid {}) is using it", running.0.id())) && item.text.contains(&format!("{topic}/work/held")), "{}", item.text);
     env.disk.set_path(&env.state.config.scratch_dir, 1, 1 << 30);
     let mut memory = Memory::new(Instant::now());
-    low_disk::pass_with(&env.state, Mode::Size, &bounds, false, &mut memory, &BTreeSet::new(), Path::new("/proc")).await.unwrap();
+    low_disk::pass_with(&env.state, Mode::Size, &bounds, false, &mut memory, || std::future::ready(Ok(BTreeSet::new())), Path::new("/proc")).await.unwrap();
     let closed = warnings(&env).await;
     assert_eq!((closed[0].state.as_str(), closed[0].closed_line.as_deref()), ("closed", Some("disk space is back")));
     assert!(held.exists());
