@@ -8,9 +8,17 @@ const WALK_CAP: usize = 1_000_000;
 const SCAN_DEPTH: u8 = 3;
 const RUSTC_INFO: &str = ".rustc_info.json";
 const CACHEDIR_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
+const BY_CARGO: &[u8] = b"created by cargo";
+const CARGO_FILES: [&str; 4] = [RUSTC_INFO, "CACHEDIR.TAG", ".cargo-lock", ".future-incompat-report.json"];
+const CARGO_DIRS: [&str; 5] = ["debug", "release", "doc", "package", "tmp"];
+const PROFILE_MARKS: [&str; 4] = ["deps", "build", ".fingerprint", "incremental"];
 
 pub fn is_cache_tag(content: &[u8]) -> bool {
     content.starts_with(CACHEDIR_SIGNATURE)
+}
+
+pub fn is_cargo_tag(content: &[u8]) -> bool {
+    is_cache_tag(content) && content.windows(BY_CARGO.len()).any(|w| w == BY_CARGO)
 }
 
 pub(crate) fn newest_mtime(path: &Path, depth: u8) -> Option<SystemTime> {
@@ -64,24 +72,56 @@ pub(crate) struct Found {
     pub depth: u8,
 }
 
-fn classify(dir: &Path) -> Kind {
-    if let Ok(head) = read_head(&dir.join("CACHEDIR.TAG"))
-        && is_cache_tag(&head)
-    {
-        return Kind::Target;
+fn real_file(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_file())
+}
+
+fn real_dir(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_dir())
+}
+
+fn has_git(dir: &Path) -> bool {
+    dir.join(".git").symlink_metadata().is_ok()
+}
+
+fn is_profile(dir: &Path) -> bool {
+    !has_git(dir) && PROFILE_MARKS.iter().any(|m| real_dir(&dir.join(m)))
+}
+
+fn entries(dir: &Path) -> Option<Vec<(String, std::fs::FileType, PathBuf)>> {
+    std::fs::read_dir(dir).ok()?.map(|e| e.ok().and_then(|e| Some((e.file_name().into_string().ok()?, e.file_type().ok()?, e.path())))).collect()
+}
+
+fn is_triple(dir: &Path) -> bool {
+    !has_git(dir) && entries(dir).is_some_and(|all| all.iter().any(|(_, t, p)| t.is_dir() && is_profile(p)) && all.iter().all(|(name, t, p)| is_cargo_output(name, *t, p)))
+}
+
+fn is_cargo_output(name: &str, kind: std::fs::FileType, path: &Path) -> bool {
+    if kind.is_file() {
+        return CARGO_FILES.contains(&name);
     }
-    if dir.join(RUSTC_INFO).symlink_metadata().is_ok_and(|m| m.is_file()) {
+    kind.is_dir() && (CARGO_DIRS.contains(&name) || is_profile(path))
+}
+
+fn is_target(dir: &Path) -> bool {
+    let tag = dir.join("CACHEDIR.TAG");
+    let marked = real_file(&dir.join(RUSTC_INFO)) || (real_file(&tag) && read_head(&tag).is_ok_and(|h| is_cargo_tag(&h)));
+    marked && !has_git(dir) && entries(dir).is_some_and(|all| all.iter().all(|(name, t, p)| is_cargo_output(name, *t, p) || (t.is_dir() && is_triple(p))))
+}
+
+fn classify(dir: &Path) -> Kind {
+    if is_target(dir) {
         return Kind::Target;
     }
     let git = dir.join(".git");
-    if git.symlink_metadata().is_ok_and(|m| m.is_file()) && read_head(&git).is_ok_and(|h| h.starts_with(b"gitdir:")) {
+    if real_file(&git) && read_head(&git).is_ok_and(|h| h.starts_with(b"gitdir:")) {
         return Kind::Worktree;
     }
     Kind::Plain
 }
 
 fn has_git_dir(dir: &Path) -> bool {
-    dir.join(".git").symlink_metadata().is_ok_and(|m| m.is_dir())
+    real_dir(&dir.join(".git"))
 }
 
 fn visible_subdirs(dir: &Path) -> Vec<PathBuf> {
@@ -145,7 +185,7 @@ pub(crate) fn find(work: &Path) -> Vec<Found> {
 fn read_head(path: &Path) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     let mut buf = Vec::new();
-    std::fs::File::open(path)?.take(64).read_to_end(&mut buf)?;
+    std::fs::File::open(path)?.take(256).read_to_end(&mut buf)?;
     Ok(buf)
 }
 
@@ -182,12 +222,21 @@ mod tests {
         assert!(!is_cache_tag(b""));
     }
 
+    const BY_CARGO_TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n";
+
+    #[test]
+    fn only_cargo_writes_a_cargo_tag() {
+        assert!(is_cargo_tag(BY_CARGO_TAG.as_bytes()));
+        assert!(!is_cargo_tag(b"Signature: 8a477f597d28d172789f06886806bc55"));
+        assert!(!is_cargo_tag(b"# created by cargo"));
+    }
+
     #[test]
     fn classify_tells_targets_worktrees_and_plain_folders_apart() {
         let d = tempfile::tempdir().unwrap();
         let t = d.path().join("t");
         std::fs::create_dir_all(&t).unwrap();
-        std::fs::write(t.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
+        std::fs::write(t.join("CACHEDIR.TAG"), BY_CARGO_TAG).unwrap();
         let w = d.path().join("w");
         std::fs::create_dir_all(&w).unwrap();
         std::fs::write(w.join(".git"), "gitdir: /x/.git/worktrees/w\n").unwrap();
@@ -200,7 +249,7 @@ mod tests {
 
     fn mk_target(dir: &Path) {
         std::fs::create_dir_all(dir.join("debug")).unwrap();
-        std::fs::write(dir.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
+        std::fs::write(dir.join("CACHEDIR.TAG"), BY_CARGO_TAG).unwrap();
     }
 
     fn mk_worktree(dir: &Path) {

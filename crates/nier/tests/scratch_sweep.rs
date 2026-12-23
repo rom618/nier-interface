@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime};
 
-const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# cargo cache dir\n";
+const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n";
 
 const LONG_AGO: u64 = 40 * 24;
 
@@ -69,6 +69,18 @@ fn worktree_at(fx: &Fx, rel: &str, branch: &str, commit: bool) -> PathBuf {
         git(&wt, &["commit", "-q", "-m", "work"]);
     }
     wt
+}
+
+fn age_tree(dir: &Path, hours: u64) {
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let kind = e.file_type().unwrap();
+        if kind.is_dir() {
+            age_tree(&e.path(), hours);
+        } else if kind.is_file() {
+            age(&e.path(), hours);
+        }
+    }
+    age(dir, hours);
 }
 
 fn age_all(wt: &Path, hours: u64) {
@@ -516,4 +528,62 @@ async fn a_decision_without_the_verb_is_answered_as_before() {
     let (status, body) = answer(&fx, id, "a").await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(row(&fx, id).await.state, "selected");
+}
+
+fn cargo_marks(dir: &Path) {
+    std::fs::create_dir_all(dir.join("debug")).unwrap();
+    std::fs::write(dir.join(".rustc_info.json"), "{}").unwrap();
+    std::fs::write(dir.join("CACHEDIR.TAG"), TAG).unwrap();
+}
+
+fn survivors<'a>(paths: &[&'a Path]) -> Vec<&'a Path> {
+    paths.iter().copied().filter(|p| p.exists()).collect()
+}
+
+#[tokio::test]
+async fn a_folder_with_cargo_marks_and_other_content_is_not_a_build_folder() {
+    let fx = fixture().await;
+    let clone = fx.work.join("clone");
+    git(&fx.work, &["clone", "-q", fx.env.dir.path().join("origin.git").to_str().unwrap(), "clone"]);
+    cargo_marks(&clone);
+    std::fs::write(clone.join("unpushed.txt"), "only here\n").unwrap();
+    let wt = worktree(&fx, "wt", true);
+    cargo_marks(&wt);
+    let notes = fx.work.join("notes");
+    cargo_marks(&notes);
+    std::fs::write(notes.join("notes.md"), "mine\n").unwrap();
+    let venv = fx.work.join("venv");
+    std::fs::create_dir_all(venv.join("bin")).unwrap();
+    std::fs::write(venv.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
+    std::fs::write(venv.join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+    let bare_tag = fx.work.join("bare-tag");
+    std::fs::create_dir_all(&bare_tag).unwrap();
+    std::fs::write(bare_tag.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
+    let nested_clone = fx.work.join("shared");
+    cargo_marks(&nested_clone);
+    std::fs::create_dir_all(nested_clone.join("mine/build")).unwrap();
+    std::fs::create_dir_all(nested_clone.join("mine/.git")).unwrap();
+    let all = [&clone, &wt, &notes, &venv, &bare_tag, &nested_clone];
+    for d in all {
+        age_tree(d, 100);
+    }
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    let all: Vec<&Path> = all.iter().map(|p| p.as_path()).collect();
+    assert_eq!(survivors(&all), all, "{r:?}");
+}
+
+#[tokio::test]
+async fn a_build_folder_with_triples_custom_profiles_and_docs_still_goes() {
+    let fx = fixture().await;
+    let t = target(&fx, "target-full", 5);
+    for d in ["release/deps", "doc/app", "package", "tmp", "fast/.fingerprint", "x86_64-unknown-linux-gnu/debug/deps", "wasm32-unknown-unknown/release/build"] {
+        std::fs::create_dir_all(t.join(d)).unwrap();
+    }
+    std::fs::write(t.join("x86_64-unknown-linux-gnu/CACHEDIR.TAG"), TAG).unwrap();
+    std::fs::write(t.join(".rustc_info.json"), "{}").unwrap();
+    std::fs::write(t.join(".future-incompat-report.json"), "{}").unwrap();
+    age_tree(&t, 100);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.targets, r.errors), (1, 0), "{r:?}");
+    assert!(!t.exists());
 }

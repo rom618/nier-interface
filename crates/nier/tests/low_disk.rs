@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant, SystemTime};
 
-const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# cargo cache dir\n";
+const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n";
 const HOUR: u64 = 3600;
 const DAY: u64 = 24 * HOUR;
 
