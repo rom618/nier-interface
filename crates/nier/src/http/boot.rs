@@ -1,10 +1,14 @@
+use crate::http::extra_listener;
 use crate::services::boot_status::{BootStatus, BootStep, HealthPhase};
+use crate::services::peer::Peer;
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
+use std::future::{Future, IntoFuture};
 use std::sync::{Arc, OnceLock};
+use tokio::net::TcpListener;
 use tower::ServiceExt;
 use utoipa::ToSchema;
 
@@ -76,4 +80,31 @@ fn starting(boot: &BootStatus) -> Response {
         error,
     };
     (StatusCode::SERVICE_UNAVAILABLE, axum::Json(out)).into_response()
+}
+
+pub struct Ready {
+    pub main: Router,
+    pub extra: Router,
+}
+
+pub async fn serve(listener: TcpListener, extra_addr: Option<String>, boot: Arc<BootStatus>, prepare: impl Future<Output = anyhow::Result<Ready>>) -> anyhow::Result<()> {
+    let addr = listener.local_addr()?;
+    let main_gate = Gate::new(boot.clone());
+    let extra_gate = Gate::new(boot);
+    let server = tokio::spawn(axum::serve(listener, gate(main_gate.clone()).into_make_service_with_connect_info::<Peer>()).into_future());
+    if let Some(extra) = extra_addr {
+        extra_listener::spawn(extra, gate(extra_gate.clone()));
+    }
+    let ready = match prepare.await {
+        Ok(ready) => ready,
+        Err(e) => {
+            server.abort();
+            return Err(e);
+        }
+    };
+    main_gate.open(ready.main);
+    extra_gate.open(ready.extra);
+    tracing::info!(addr = %addr, "nier listening");
+    server.await??;
+    Ok(())
 }
