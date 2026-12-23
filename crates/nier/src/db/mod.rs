@@ -62,10 +62,37 @@ async fn backup_before_migrations(pool: &SqlitePool, path: &Path) -> Result<(), 
     let version = applied.iter().copied().max().unwrap_or(0);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let dest = path.with_file_name(format!("{name}.before-{version}-{}", now_ms()));
-    sqlx::query("VACUUM INTO ?").bind(dest.to_string_lossy().into_owned()).execute(pool).await?;
+    copy_consistent(pool, path, &dest).await?;
     tracing::info!(backup = %dest.display(), "database copied before pending migrations");
     prune_backups(path, &name);
     Ok(())
+}
+
+pub async fn copy_consistent(pool: &SqlitePool, live: &Path, dest: &Path) -> Result<(), sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    let (busy, log, checkpointed): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(TRUNCATE)").fetch_one(&mut *conn).await?;
+    if busy != 0 || log != checkpointed {
+        return Err(sqlx::Error::Protocol(format!("wal checkpoint incomplete before the copy: busy {busy}, log {log}, checkpointed {checkpointed}")));
+    }
+    sqlx::query("BEGIN").execute(&mut *conn).await?;
+    let copied = copy_while_reading(&mut conn, live, dest).await;
+    sqlx::query("COMMIT").execute(&mut *conn).await?;
+    if copied.is_err() {
+        std::fs::remove_file(dest).ok();
+    }
+    copied
+}
+
+async fn copy_while_reading(conn: &mut sqlx::SqliteConnection, live: &Path, dest: &Path) -> Result<(), sqlx::Error> {
+    sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sqlite_master").fetch_one(&mut *conn).await?;
+    let (live, dest) = (live.to_path_buf(), dest.to_path_buf());
+    tokio::task::spawn_blocking(move || {
+        std::fs::copy(&live, &dest)?;
+        std::fs::File::open(&dest)?.sync_all()
+    })
+    .await
+    .map_err(std::io::Error::other)?
+    .map_err(sqlx::Error::Io)
 }
 
 const KEPT_BACKUPS: usize = 2;

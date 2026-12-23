@@ -30,7 +30,7 @@ async fn pending_migrations_copy_the_database_first_and_only_then() {
     assert!(made[0].starts_with(&format!("old.db.before-{before_last}-")), "{made:?}");
     assert_eq!(nier::db::applied_migration(&live).await.unwrap(), last);
 
-    let copy = SqlitePoolOptions::new().max_connections(1).connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join(&made[0])).read_only(true)).await.unwrap();
+    let copy = SqlitePoolOptions::new().max_connections(1).connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join(&made[0])).read_only(true).immutable(true)).await.unwrap();
     assert_eq!(nier::db::applied_migration(&copy).await.unwrap(), before_last, "the copy is the database before the run");
     let name: String = sqlx::query_scalar("SELECT name FROM topics WHERE id = 1").fetch_one(&copy).await.unwrap();
     assert_eq!(name, "alpha");
@@ -75,4 +75,50 @@ async fn a_new_database_gets_no_copy() {
     let pool = nier::db::connect(&dir.path().join("old.db")).await.unwrap();
     pool.close().await;
     assert!(backups(dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn a_consistent_copy_of_a_wal_database_holds_every_committed_row_and_passes_the_integrity_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("live.db");
+    let pool = nier::db::connect(&path).await.unwrap();
+    for i in 0..300 {
+        sqlx::query("INSERT INTO topics (name, kind, state, folder, created, updated) VALUES (?, 'task', 'active', ?, 1, 2)").bind(format!("t{i}")).bind(format!("/t/{i}")).execute(&pool).await.unwrap();
+    }
+    let wal = std::fs::metadata(dir.path().join("live.db-wal")).unwrap().len();
+    assert!(wal > 0, "the writes must still be in the wal");
+
+    let dest = dir.path().join("copy.db");
+    nier::db::copy_consistent(&pool, &path, &dest).await.unwrap();
+    assert_eq!(std::fs::metadata(dir.path().join("live.db-wal")).unwrap().len(), 0);
+    sqlx::query("INSERT INTO topics (name, kind, state, folder, created, updated) VALUES ('after', 'task', 'active', '/t/after', 1, 2)").execute(&pool).await.unwrap();
+
+    let copy = SqlitePoolOptions::new().max_connections(1).connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&dest).read_only(true)).await.unwrap();
+    let check: String = sqlx::query_scalar("PRAGMA integrity_check").fetch_one(&copy).await.unwrap();
+    assert_eq!(check, "ok");
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM topics ORDER BY id").fetch_all(&copy).await.unwrap();
+    assert_eq!(names, (0..300).map(|i| format!("t{i}")).collect::<Vec<_>>());
+    let live: i64 = sqlx::query_scalar("SELECT count(*) FROM topics").fetch_one(&pool).await.unwrap();
+    assert_eq!(live, 301);
+    let applied = nier::db::applied_migration(&copy).await.unwrap();
+    assert_eq!(applied, nier::db::applied_migration(&pool).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_copy_is_refused_when_a_reader_keeps_the_wal_from_being_checkpointed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("live.db");
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(&path).create_if_missing(true).journal_mode(sqlx::sqlite::SqliteJournalMode::Wal).busy_timeout(std::time::Duration::from_millis(100));
+    let pool = SqlitePoolOptions::new().max_connections(3).connect_with(options).await.unwrap();
+    sqlx::query("CREATE TABLE t (x INTEGER)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO t VALUES (1)").execute(&pool).await.unwrap();
+    let mut reader = pool.acquire().await.unwrap();
+    sqlx::query("BEGIN").execute(&mut *reader).await.unwrap();
+    sqlx::query_scalar::<_, i64>("SELECT count(*) FROM t").fetch_one(&mut *reader).await.unwrap();
+    sqlx::query("INSERT INTO t VALUES (2)").execute(&pool).await.unwrap();
+
+    let dest = dir.path().join("copy.db");
+    let err = nier::db::copy_consistent(&pool, &path, &dest).await.unwrap_err();
+    assert!(err.to_string().contains("wal checkpoint incomplete"), "{err}");
+    assert!(!dest.exists());
 }
