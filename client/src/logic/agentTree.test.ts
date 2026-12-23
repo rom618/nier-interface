@@ -3,7 +3,7 @@ import type { SubAgent } from "../api/types";
 import { activeOf, agentTimeTitle, elapsedOf } from "./agentTree";
 
 const agent = (over: Partial<SubAgent>): SubAgent => ({
-  id: "1-a", thread_id: 1, type: "Explore", desc: "a", prompt: "", model: "haiku", state: "running", started: 0, ended: null, active_ms: 60_000, active_until: null, last_active: 0, turns: 1,
+  id: "1-a", thread_id: 1, type: "Explore", desc: "a", prompt: "", model: "haiku", effort: "", depth: 1, state: "running", started: 0, ended: null, active_ms: 60_000, active_until: null, last_active: 0, turns: 1,
   tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: false, now: "", ...over,
 });
 

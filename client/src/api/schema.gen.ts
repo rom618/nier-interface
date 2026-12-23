@@ -1105,7 +1105,9 @@ export interface SubAgentView {
   background: boolean;
   cache_read_tokens: number;
   cache_write_tokens: number;
+  depth: number;
   desc: string;
+  effort: string;
   ended?: number | null;
   id: string;
   input_tokens: number;
@@ -1114,6 +1116,7 @@ export interface SubAgentView {
   model: string;
   now: string;
   output_tokens: number;
+  parent?: string | null;
   prompt: string;
   started: number;
   state: string;

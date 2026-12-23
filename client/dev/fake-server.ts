@@ -828,7 +828,7 @@ function buildActivity(): ActivityView {
 function bgAgents(thread: number): SubAgent[] {
   return Array.from({ length: db.bg[thread] ?? 0 }, (_, i) => ({
     id: `${thread}bg${i}`, thread_id: thread, type: "Explore", desc: `background check ${i + 1}`, prompt: "Run in the background.", model: "haiku", state: "running" as const,
-    started: Date.now() - 60000, ended: null, active_ms: 60000, active_until: null, last_active: 0, turns: 1, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: "running in the background",
+    started: Date.now() - 60000, ended: null, effort: "", depth: 1, active_ms: 60000, active_until: null, last_active: 0, turns: 1, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: "running in the background",
   }));
 }
 
@@ -850,7 +850,7 @@ function buildAgents(): SubAgent[] {
       const upto = Math.min(te, d.end);
       const step = [...d.tr].filter((x) => x.at <= upto).pop();
       out.push({
-        id: `${n}${d.id}`, thread_id: WORKING_THREAD, type: d.type, desc: d.desc, prompt: d.prompt, model: d.model, state,
+        id: `${n}${d.id}`, thread_id: WORKING_THREAD, type: d.type, desc: d.desc, prompt: d.prompt, model: d.model, effort: "medium", depth: 1, state,
         started: startMs + d.start * 1000, ended: done ? startMs + d.end * 1000 : null,
         active_ms: (upto - d.start) * 1000, active_until: done ? null : startMs + upto * 1000, last_active: startMs + upto * 1000, turns: 1,
         tokens: d.tok * Math.min(1, (upto - d.start) / (d.end - d.start)), input_tokens: 40, output_tokens: Math.round(d.tok / 10), cache_read_tokens: d.tok * 3, cache_write_tokens: Math.round(d.tok / 2), background: false,
@@ -859,7 +859,7 @@ function buildAgents(): SubAgent[] {
     }
     for (const b of db.turn.bgInfo) {
       if (b.n !== n) continue;
-      out.push({ id: `${n}bg${b.at}`, thread_id: WORKING_THREAD, type: "Background", desc: b.arg, prompt: "Run a background command.", model: "shell", state: runningTurn ? "running" : "done", started: startMs + b.at * 1000, ended: runningTurn ? null : startMs + TURN_LEN * 1000, active_ms: 0, active_until: null, last_active: 0, turns: 0, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: "running in the background", kind: "shell" });
+      out.push({ id: `${n}bg${b.at}`, thread_id: WORKING_THREAD, type: "Background", desc: b.arg, prompt: "Run a background command.", model: "shell", effort: "", depth: 0, state: runningTurn ? "running" : "done", started: startMs + b.at * 1000, ended: runningTurn ? null : startMs + TURN_LEN * 1000, active_ms: 0, active_until: null, last_active: 0, turns: 0, tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, background: true, now: "running in the background", kind: "shell" });
     }
   }
   return out;

@@ -6800,6 +6800,8 @@ components:
       - desc
       - prompt
       - model
+      - effort
+      - depth
       - state
       - started
       - active_ms
@@ -6829,7 +6831,12 @@ components:
         cache_write_tokens:
           type: integer
           format: int64
+        depth:
+          type: integer
+          format: int64
         desc:
+          type: string
+        effort:
           type: string
         ended:
           type:
@@ -6853,6 +6860,10 @@ components:
         output_tokens:
           type: integer
           format: int64
+        parent:
+          type:
+          - string
+          - 'null'
         prompt:
           type: string
         started:

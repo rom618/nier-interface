@@ -14,6 +14,9 @@ pub struct SubAgentInfo {
     pub desc: String,
     pub prompt: String,
     pub model: String,
+    pub effort: String,
+    pub parent: Option<String>,
+    pub depth: i64,
     pub state: String,
     pub started: i64,
     pub ended: Option<i64>,
@@ -128,6 +131,12 @@ impl TurnClock {
 }
 
 pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
+    read_agent(agent_id, jsonl).map(|(info, _)| info)
+}
+
+type Ended = std::collections::HashMap<String, i64>;
+
+fn read_agent(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, Ended)> {
     let text = std::fs::read_to_string(jsonl).ok()?;
     let meta: Value = std::fs::read_to_string(jsonl.with_extension("meta.json")).ok().and_then(|m| serde_json::from_str(&m).ok()).unwrap_or(Value::Null);
     let mut parser = Parser::new();
@@ -137,6 +146,9 @@ pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
         desc: meta.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
         prompt: String::new(),
         model: meta.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
+        effort: meta.get("effort").and_then(Value::as_str).unwrap_or("").to_string(),
+        parent: meta.get("parentAgentId").and_then(Value::as_str).map(str::to_string),
+        depth: meta.get("spawnDepth").and_then(Value::as_i64).unwrap_or(0),
         state: "running".into(),
         started: 0,
         ended: None,
@@ -199,7 +211,7 @@ pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
         info.state = "done".into();
         info.ended = Some(last_ts);
     }
-    Some(info)
+    Some((info, notifications(&text)))
 }
 
 fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
@@ -209,9 +221,8 @@ fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     Some(text[start..end].trim())
 }
 
-fn ended_by_notification(parent: &Path) -> std::collections::HashMap<String, i64> {
-    let mut out = std::collections::HashMap::new();
-    let Ok(text) = std::fs::read_to_string(parent) else { return out };
+fn notifications(text: &str) -> Ended {
+    let mut out = Ended::new();
     let mut seen = std::collections::HashSet::new();
     let mut pending: Vec<String> = Vec::new();
     let record = |out: &mut std::collections::HashMap<String, i64>, line: &str, ts: i64| {
@@ -255,22 +266,21 @@ pub fn list(projects_dir: &Path, cwd: &Path, session: &str) -> Vec<SubAgentInfo>
 }
 
 pub fn list_in(dir: &Path) -> Vec<SubAgentInfo> {
-    let found: Vec<SubAgentInfo> = agent_files(dir).into_iter().filter_map(|(id, p)| describe(&id, &p)).collect();
-    let ended = if found.iter().any(|i| i.state == "running") {
-        dir.parent().map(|s| ended_by_notification(&s.with_extension("jsonl"))).unwrap_or_default()
+    let (mut found, told): (Vec<SubAgentInfo>, Vec<Ended>) = agent_files(dir).into_iter().filter_map(|(id, p)| read_agent(&id, &p)).unzip();
+    let told: std::collections::HashMap<String, Ended> = found.iter().map(|i| i.agent_id.clone()).zip(told).collect();
+    let main = if found.iter().any(|i| i.state == "running") {
+        dir.parent().and_then(|s| std::fs::read_to_string(s.with_extension("jsonl")).ok()).map(|t| notifications(&t)).unwrap_or_default()
     } else {
-        Default::default()
+        Ended::new()
     };
+    for info in found.iter_mut().filter(|i| i.state == "running") {
+        let by_parent = info.parent.as_ref().and_then(|p| told.get(p)).and_then(|t| t.get(&info.agent_id));
+        if let Some(&at) = main.get(&info.agent_id).into_iter().chain(by_parent).max().filter(|&&at| at >= info.last_active) {
+            info.state = "done".into();
+            info.ended = Some(at);
+        }
+    }
     found
-        .into_iter()
-        .map(|mut info| {
-            if let Some(&at) = ended.get(&info.agent_id).filter(|&&at| info.state == "running" && at >= info.last_active) {
-                info.state = "done".into();
-                info.ended = Some(at);
-            }
-            info
-        })
-        .collect()
 }
 
 pub fn dir_of_transcript(transcript_path: &Path) -> PathBuf {
@@ -401,6 +411,53 @@ mod tests {
         write_lines(&path, &lines);
         let after = describe("t", &path).unwrap();
         assert_eq!((after.active_ms, after.turns, after.active_until), (730_000, 3, None));
+    }
+
+    fn nested(dir: &Path, id: &str, meta: serde_json::Value, lines: &[serde_json::Value]) {
+        write_lines(&dir.join(format!("agent-{id}.jsonl")), lines);
+        std::fs::write(dir.join(format!("agent-{id}.meta.json")), meta.to_string()).unwrap();
+    }
+
+    fn told(ts: &str, id: &str) -> serde_json::Value {
+        let prompt = format!("<task-notification>\n<task-id>{id}</task-id>\n<status>killed</status>\n</task-notification>");
+        json!({"type": "attachment", "timestamp": format!("2026-11-{ts}.000Z"), "attachment": {"type": "queued_command", "prompt": prompt}})
+    }
+
+    #[test]
+    fn nested_agent_has_its_parent_and_depth() {
+        let dir = tempfile::tempdir().unwrap();
+        let go = [at("user", "30T10:00:00", json!("go"))];
+        nested(dir.path(), "p", json!({"spawnDepth": 1, "effort": "high"}), &go);
+        nested(dir.path(), "c", json!({"parentAgentId": "p", "spawnDepth": 2}), &go);
+        let got: Vec<_> = list_in(dir.path()).into_iter().map(|i| (i.agent_id, i.parent, i.depth, i.effort)).collect();
+        assert_eq!(got, [("c".into(), Some("p".into()), 2, String::new()), ("p".into(), None, 1, "high".into())]);
+    }
+
+    #[test]
+    fn nested_agent_ends_by_notification_in_its_parents_file_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sess").join("subagents");
+        std::fs::create_dir_all(&sub).unwrap();
+        let go = at("user", "30T10:00:00", json!("go"));
+        nested(&sub, "p", json!({}), &[go.clone()]);
+        nested(&sub, "c", json!({"parentAgentId": "p"}), std::slice::from_ref(&go));
+        nested(&sub, "other", json!({}), &[go.clone(), told("30T10:00:09", "c")]);
+        assert_eq!(list_in(&sub)[0].state, "running");
+        nested(&sub, "p", json!({}), &[go, told("30T10:00:07", "c")]);
+        let child = &list_in(&sub)[0];
+        assert_eq!((child.state.as_str(), child.ended), ("done", Some(child.started + 7000)));
+    }
+
+    #[test]
+    fn forked_skill_without_tool_use_id_is_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sess").join("subagents");
+        std::fs::create_dir_all(&sub).unwrap();
+        nested(&sub, "p", json!({"agentType": "sous-agents:sol", "finished": true}), &[told("30T10:00:02", "f")]);
+        let lines = [at("user", "30T10:00:00", json!("Review target")), at("user", "30T10:00:02", json!([{"type": "text", "text": "[Request interrupted by user]"}]))];
+        nested(&sub, "f", json!({"name": "code-review", "description": "/code-review", "parentAgentId": "p", "spawnDepth": 2, "model": "sol"}), &lines);
+        let fork = &list_in(&sub)[0];
+        assert_eq!((fork.agent_id.as_str(), fork.state.as_str(), fork.active_ms, fork.last_active), ("f", "done", 2000, 0));
     }
 
     #[test]

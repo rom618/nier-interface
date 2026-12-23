@@ -16,12 +16,13 @@ async fn subagents_are_listed_and_browsable_read_only() {
         json!({"type": "assistant", "uuid": "a1", "timestamp": "2026-11-30T10:00:04.000Z", "message": {"id": "m1", "model": "haiku", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}], "usage": {"input_tokens": 1, "output_tokens": 2}}}),
     ];
     std::fs::write(sub.join("agent-zz9.jsonl"), lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n") + "\n").unwrap();
-    std::fs::write(sub.join("agent-zz9.meta.json"), json!({"agentType": "Explore", "description": "Scan", "finished": false}).to_string()).unwrap();
+    std::fs::write(sub.join("agent-zz9.meta.json"), json!({"agentType": "Explore", "description": "Scan", "finished": false, "parentAgentId": "top", "spawnDepth": 2, "effort": "low"}).to_string()).unwrap();
     let (s, list) = env.call("GET", &format!("/api/threads/{t}/subagents"), None).await;
     assert_eq!(s, 200);
     assert_eq!(list.as_array().unwrap().len(), 1);
     assert_eq!(list[0]["id"], format!("{t}-zz9"));
     assert_eq!(list[0]["type"], "Explore");
+    assert_eq!((list[0]["parent"].as_str(), list[0]["depth"].as_i64(), list[0]["effort"].as_str()), (Some(format!("{t}-top").as_str()), Some(2), Some("low")));
     assert_eq!(list[0]["kind"], "agent");
     assert_eq!(list[0]["state"], "running");
     assert_eq!(list[0]["tokens"], 1);
