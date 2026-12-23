@@ -85,13 +85,7 @@ pub async fn insert_imported(pool: &Pool, e: &NewImported<'_>) -> Result<Option<
     }
     let id = result.last_insert_rowid();
     if let Some(text) = e.fts_text {
-        sqlx::query("INSERT INTO events_fts (rowid, text, thread_id, topic_id) VALUES (?, ?, ?, ?)")
-            .bind(id)
-            .bind(text)
-            .bind(e.thread_id)
-            .bind(e.topic_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query("INSERT INTO events_fts (rowid, text, thread_id, topic_id) VALUES (?, ?, ?, ?)").bind(id).bind(text).bind(e.thread_id).bind(e.topic_id).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     Ok(Some(id))

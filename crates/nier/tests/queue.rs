@@ -392,3 +392,26 @@ async fn a_held_copy_of_a_message_already_sent_is_dropped_and_its_neighbour_stil
     assert_eq!(env.events(thread).await.iter().filter(|e| e["body"]["text"] == "a text").count(), 1);
     assert_eq!(env.events(thread).await.iter().filter(|e| e["body"]["text"] == "c text").count(), 1);
 }
+
+#[tokio::test]
+async fn a_merge_that_hits_a_message_sent_meanwhile_keeps_the_other_held_rows() {
+    let env = holding_env().await;
+    let (thread, name) = busy_thread(&env).await;
+    let pasted = env.engine.sent(&name).len();
+    nier::db::held::insert(&env.state.pool, thread, "b text", nier::db::now_ms(), None).await.unwrap();
+    nier::db::held::insert(&env.state.pool, thread, "a text", nier::db::now_ms(), Some("a")).await.unwrap();
+    let rows = env.state.lanes.take_held(nier::db::held::list(&env.state.pool, thread).await.unwrap());
+    assert_eq!(rows.len(), 2);
+    let (_, duplicate) = env.state.send_message_ids(thread, "a text", &["a".to_string()]).await.unwrap();
+    assert!(!duplicate);
+    env.wait_sent(&name, pasted + 1).await;
+    assert!(nier::services::delivery::flush_taken(&env.state, thread, rows).await);
+    let left = held(&env, thread).await;
+    assert_eq!(left.iter().map(|h| h["text"].as_str().unwrap()).collect::<Vec<_>>(), ["b text"]);
+    end_turn(&env, &name);
+    let all = env.wait_sent(&name, pasted + 2).await;
+    assert_eq!(all[pasted + 1], "b text");
+    wait_for_empty_held(&env, thread).await;
+    assert_eq!(env.events(thread).await.iter().filter(|e| e["body"]["text"] == "b text").count(), 1);
+    assert_eq!(env.events(thread).await.iter().filter(|e| e["body"]["text"] == "a text").count(), 1);
+}

@@ -63,7 +63,7 @@ pub struct Accepted {
 #[allow(async_fn_in_trait)]
 pub trait WorkerControl {
     async fn send_message(&self, thread_id: i64, text: &str) -> ServiceResult<EventView>;
-    async fn send_message_ids(&self, thread_id: i64, text: &str, client_ids: &[String]) -> ServiceResult<EventView>;
+    async fn send_message_ids(&self, thread_id: i64, text: &str, client_ids: &[String]) -> ServiceResult<(EventView, bool)>;
     async fn send_with_context(&self, thread_id: i64, text: &str, context: &str) -> ServiceResult<EventView>;
     async fn send_from_app(&self, thread_id: i64, text: &str) -> ServiceResult<EventView>;
     async fn send_raw(&self, thread_id: i64, text: &str, event: Append) -> ServiceResult<EventView>;

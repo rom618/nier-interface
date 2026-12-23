@@ -176,6 +176,18 @@ export function resumeUnsent() {
   }
 }
 
+export function dropGoneBubbles() {
+  const kept = new Set(unsent.threads().flatMap((t) => unsent.list(t).map((u) => u.clientId)));
+  const owned = new Set([...rt.inFlight.values()].map((j) => j.clientId));
+  const gone = [...rt.shown].filter(([cid]) => !kept.has(cid) && !owned.has(cid));
+  if (!gone.length) return;
+  const ids = new Set(gone.map(([, id]) => id));
+  for (const [cid] of gone) rt.shown.delete(cid);
+  set((s) => ({ events: Object.fromEntries(Object.entries(s.events).map(([t, list]) => [t, list.filter((e) => !ids.has(e.id))])) }));
+}
+
+if (typeof window !== "undefined") window.addEventListener("storage", dropGoneBubbles);
+
 rt.onLive = () => {
   retryUnsentNow();
   resumeUnsent();

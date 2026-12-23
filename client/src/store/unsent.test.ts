@@ -104,6 +104,17 @@ describe("a message is not lost when the send fails", () => {
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
+  it("drops the bubble of another window's message when its stored entry disappears", async () => {
+    unsent.add(46, { clientId: "gone", text: "refused over there", shell: false, now: false, created: 1, owner: "other-window", lease: Date.now() + 20000 });
+    actions.resumeUnsent();
+    await flush();
+    await flush();
+    expect(mine()).toHaveLength(1);
+    unsent.remove(46, "gone");
+    window.dispatchEvent(new Event("storage"));
+    expect(mine()).toHaveLength(0);
+  });
+
   it("does not retry a 500, it brings the text back like a 4xx", async () => {
     vi.useFakeTimers();
     const filled: string[] = [];

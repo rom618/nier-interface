@@ -184,33 +184,51 @@ pub async fn flush(state: &AppState, thread_id: i64) {
     if state.turn_active(thread_id) || state.dialog_shown(thread_id).await {
         return;
     }
-    let rows = match crate::db::held::list(&state.pool, thread_id).await {
-        Ok(rows) => state.lanes.take_held(rows),
-        Err(e) => {
-            bugs::report(state, BugKind::DbWriteFailed, None, &format!("held messages not read: {e}")).await;
+    loop {
+        let rows = match crate::db::held::list(&state.pool, thread_id).await {
+            Ok(rows) => state.lanes.take_held(rows),
+            Err(e) => {
+                bugs::report(state, BugKind::DbWriteFailed, None, &format!("held messages not read: {e}")).await;
+                return;
+            }
+        };
+        if rows.is_empty() {
             return;
         }
-    };
-    if rows.is_empty() {
-        return;
-    }
-    let rows = match crate::services::held::without_sent(state, thread_id, rows.clone()).await {
-        Ok(rows) => rows,
-        Err(e) => {
-            tracing::warn!(error = %e, thread_id, "held messages not checked against what was sent");
-            state.lanes.untake_held(&rows);
+        let rows = match crate::services::held::without_sent(state, thread_id, rows.clone()).await {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!(error = %e, thread_id, "held messages not checked against what was sent");
+                state.lanes.untake_held(&rows);
+                return;
+            }
+        };
+        crate::services::held::publish(state, thread_id).await;
+        if rows.is_empty() || !flush_taken(state, thread_id, rows).await {
             return;
         }
-    };
-    crate::services::held::publish(state, thread_id).await;
-    if rows.is_empty() {
-        return;
     }
+}
+
+pub async fn flush_taken(state: &AppState, thread_id: i64, rows: Vec<HeldRow>) -> bool {
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
     state.lanes.flushing.fetch_add(1, Ordering::SeqCst);
     let ids: Vec<String> = rows.iter().filter_map(|r| r.client_id.clone()).collect();
+    let mut again = false;
     match state.accept_message(thread_id, &text, crate::services::message::Origin::Person, None, true, &ids).await {
-        Ok(accepted) if accepted.duplicate => crate::services::held::clear_held(state, thread_id, &rows).await,
+        Ok(accepted) if accepted.duplicate => {
+            match crate::services::held::without_sent(state, thread_id, rows.clone()).await {
+                Ok(rest) if rest.len() < rows.len() => {
+                    state.lanes.untake_held(&rest);
+                    again = !rest.is_empty();
+                }
+                Ok(_) => state.lanes.untake_held(&rows),
+                Err(e) => {
+                    tracing::warn!(error = %e, thread_id, "held messages not checked against what was sent");
+                    state.lanes.untake_held(&rows);
+                }
+            }
+        }
         Ok(accepted) => {
             deliver_message(state, thread_id, accepted.event.id, &accepted.sent_text, accepted.outbox).await;
             crate::services::held::clear_held(state, thread_id, &rows).await;
@@ -222,6 +240,7 @@ pub async fn flush(state: &AppState, thread_id: i64) {
     }
     state.lanes.flushing.fetch_sub(1, Ordering::SeqCst);
     crate::services::held::publish(state, thread_id).await;
+    again
 }
 
 pub async fn append_message(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool) -> ServiceResult<EventView> {
