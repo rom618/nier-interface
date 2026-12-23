@@ -7,6 +7,8 @@ async fn health_reports_db_and_workers() {
     let (s, body) = env.call("GET", "/api/health", None).await;
     assert_eq!(s, 200);
     assert_eq!(body["ok"], true);
+    assert_eq!(body["phase"], "ready");
+    assert_eq!(body["pid"], std::process::id());
     assert_eq!(body["db"], true);
     assert_eq!(body["workers"], 0);
     assert_eq!(body["delivering"], 0);
