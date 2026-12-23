@@ -1,9 +1,9 @@
 import { flat } from "../logic/threads";
 import { forPerson } from "../logic/closed";
-import { changeEngine, changeTopicEngine, createThreadNamed, takeRetryName, openThread, openWaitOthers, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks, toggleThreadArchive } from "../store/actions";
+import { changeEngine, changeTopicEngine, createThreadNamed, startEngine, takeRetryName, openThread, openWaitOthers, openTopicInfo, setModal, setRail, showSide, startMove, startSplit, toggleArchive, togglePause, toggleDone, showTasks, toggleThreadArchive } from "../store/actions";
 import { useState } from "react";
 import type { Thread, Topic, WorkerState } from "../api/types";
-import { autoNotice, engineBadge, initialEngine, isAuto, pickable } from "../logic/engines";
+import { autoNotice, engineBadge, isAuto } from "../logic/engines";
 import { canAddThread, isChatTopic, needsArea } from "../logic/topics";
 import { useCurrent, useCurrentAgents, useSideView } from "../store/selectors";
 import { openTasks } from "../logic/tasks";
@@ -288,12 +288,10 @@ function EngineTag({ thread }: { thread: Thread }) {
 }
 
 function NewThread({ close, topic }: { close: () => void; topic: Topic }) {
-  const engines = useStore((s) => s.engines);
   const [title, setTitle] = useState(() => takeRetryName("thread"));
   const [naming, setNaming] = useState(() => title !== "");
   const [confirming, setConfirming] = useState(false);
   const [engine, setEngine] = useState<string | null>(null);
-  const preselect = () => initialEngine(pickable(engines), topic.default_engine);
   const create = (name: string, chosen: string) => {
     createThreadNamed(name, chosen);
     close();
@@ -342,7 +340,7 @@ function NewThread({ close, topic }: { close: () => void; topic: Topic }) {
             setNaming(false);
             setTitle("");
           }
-          if (e.key === "Enter" && title.trim()) setEngine(preselect());
+          if (e.key === "Enter" && title.trim()) void startEngine(topic.default_engine).then(setEngine);
         }}
       />
     </div>
