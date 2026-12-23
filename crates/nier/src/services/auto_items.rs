@@ -207,6 +207,7 @@ pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>,
             continue;
         }
         if example_questions().contains(&normalized_text(&text)) && !reply.contains(&normalized_text(&text)) {
+            tracing::debug!(thread_id, kind = %raw.kind, "item dropped: its text is an example from the prompt");
             continue;
         }
         if !answer_fits(raw.answer.as_deref(), choices.len()) {
