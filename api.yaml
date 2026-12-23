@@ -3001,6 +3001,34 @@ paths:
       responses:
         '200': {}
         '404': {}
+  /api/topics/{id}/kind:
+    post:
+      tags:
+      - http::topics
+      operationId: set_kind
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KindIn'
+        required: true
+      responses:
+        '200':
+          description: applied at once and logged; undo through POST /api/sort/applied/{id}/undo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400':
+          description: the general topic keeps its kind
+        '404': {}
   /api/topics/{id}/laposte:
     post:
       tags:
@@ -4908,6 +4936,13 @@ components:
           type:
           - string
           - 'null'
+    KindIn:
+      type: object
+      required:
+      - kind
+      properties:
+        kind:
+          $ref: '#/components/schemas/TopicKind'
     LaposteSendIn:
       type: object
       required:

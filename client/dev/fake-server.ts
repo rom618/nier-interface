@@ -1829,6 +1829,16 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const topicId = Number(r[1]);
     return json(res, 200, { sent: deliver(topicId, outboxOf(topicId)) });
   }
+  if ((r = /^\/api\/topics\/(\d+)\/kind$/.exec(path)) && m === "POST") {
+    const t = db.topics.find((x) => x.id === Number(r![1]));
+    if (!t) return json(res, 404, { error: "not found" });
+    const b = await body(req);
+    if (b.kind !== "area" && b.kind !== "task") return json(res, 400, { error: "kind must be area or task" });
+    const changed = t.kind !== b.kind;
+    t.kind = b.kind;
+    emit("topics", { type: "topics" });
+    return json(res, 200, { id: null, dry_run: false, changed, action: "kind", topic_id: t.id, summary: `kind set to ${b.kind}`, plan: [] });
+  }
   if ((r = /^\/api\/topics\/(\d+)\/(archive|unarchive)$/.exec(path)) && m === "POST") {
     const t = db.topics.find((x) => x.id === Number(r![1]));
     if (!t) return json(res, 404, { error: "no topic" });
