@@ -272,7 +272,7 @@ mod tests {
         let f = fake();
         std::fs::create_dir_all(f.proc_root.join("50")).unwrap();
         let locked = process(&f, 51, "locked");
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o0)).unwrap();
         let ok = process(&f, 52, "sleep");
         symlink(&f.target, ok.join("cwd")).unwrap();
         let got = found(&f);

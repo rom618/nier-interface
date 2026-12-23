@@ -65,10 +65,10 @@ pub(crate) struct Found {
 }
 
 fn classify(dir: &Path) -> Kind {
-    if let Ok(head) = read_head(&dir.join("CACHEDIR.TAG")) {
-        if is_cache_tag(&head) {
-            return Kind::Target;
-        }
+    if let Ok(head) = read_head(&dir.join("CACHEDIR.TAG"))
+        && is_cache_tag(&head)
+    {
+        return Kind::Target;
     }
     if dir.join(RUSTC_INFO).symlink_metadata().is_ok_and(|m| m.is_file()) {
         return Kind::Target;
