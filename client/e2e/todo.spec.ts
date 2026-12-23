@@ -163,18 +163,28 @@ for (const scheme of ["light", "dark"] as const) {
   test.describe(`later list geometry, ${scheme}`, () => {
     test.use({ colorScheme: scheme });
 
-    for (const width of [1601, 1700, 2560]) {
+    for (const width of [1600, 1920, 2560]) {
       test(`UC-todo-margin-1: the margin list never overlaps the conversation at ${width}px`, async ({ page }, info) => {
         test.skip(info.project.name !== "desktop", "the margin list is a wide desktop surface");
         await page.setViewportSize({ width, height: 900 });
         await start(page);
-        await expect(page.locator("#thread .inner")).toBeVisible();
+        const inner = page.locator("#thread .inner");
+        await expect(inner).toBeVisible();
         await expect(page.locator("#v-chat")).toHaveAttribute("data-ag", "open");
         for (const wide of [false, true]) {
           const widened = await page.evaluate(() => document.documentElement.hasAttribute("data-wide-chat"));
           if (widened !== wide) await page.locator(".chatedge.left").click();
-          await expect(page.locator("#mgR")).toBeHidden();
-          await expect(page.locator("#laterChip")).toBeVisible();
+          if (wide || width < 1632) {
+            await expect(page.locator("#mgR")).toBeHidden();
+            await expect(page.locator("#laterChip")).toBeVisible();
+          } else {
+            await expect(page.locator("#mgR")).toBeVisible();
+            await expect(page.locator("#laterWrap")).toBeHidden();
+            const m = (await page.locator("#mgR").boundingBox())!;
+            const i = (await inner.boundingBox())!;
+            expect(m.x).toBeGreaterThanOrEqual(i.x + i.width + 8);
+            expect(m.x + m.width).toBeLessThanOrEqual(width);
+          }
         }
       });
     }

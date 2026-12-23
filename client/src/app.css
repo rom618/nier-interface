@@ -618,12 +618,16 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .outbox{max-width:var(--chat-w);margin:0 auto var(--space-2);font-size:var(--text-s);color:var(--text-muted);background:var(--surface-2);border-radius:var(--radius-s);padding:var(--space-1) var(--space-3)}
 .phoneonly{display:none}
 .laterpop{right:0;left:auto;width:min(420px,calc(100vw - 32px));max-height:60dvh;overflow:auto;padding:var(--space-1) var(--space-2)}
-.mgR{position:absolute;top:84px;z-index:1;display:none;width:calc(50% - 380px - 56px);max-width:300px;max-height:calc(100% - 160px);overflow:auto}
+.mgR{position:absolute;top:84px;z-index:1;display:none;width:calc((100% - var(--agw) - var(--chat-w)) / 2 - 56px);max-width:300px;max-height:calc(100% - 160px);overflow:auto}
 .mgR{right:var(--space-5)}
 .mgh{font-size:var(--text-s);color:var(--text-muted);padding:0 var(--space-3)}
 @media (min-width:1601px){
   :root:not([data-wide-chat]) #v-chat[data-rail="closed"][data-ag="closed"] .mgR:not(:empty){display:block}
   :root:not([data-wide-chat]) #v-chat[data-rail="closed"][data-ag="closed"] #laterWrap{display:none}
+}
+@media (min-width:1632px){
+  :root:not([data-wide-chat]) #v-chat[data-rail="closed"][data-ag="open"] .mgR:not(:empty){display:block}
+  :root:not([data-wide-chat]) #v-chat[data-rail="closed"][data-ag="open"] #laterWrap{display:none}
 }
 .prnav2{display:flex;gap:var(--space-1);flex:none;align-items:center}
 .prnav2 .prw{margin-right:var(--space-2)}
