@@ -12,7 +12,7 @@ import time
 CLIENT = os.environ.get("NIER_AGENT_CLIENT") or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "nier", "scripts", "agent-client.py")
 TODAY = datetime.date.today().isoformat()
 TAG = f"item-triage {TODAY}"
-SURE = {"done", "test", "step", "meta", "dup", "agent", "move"}
+SURE = {"done", "test", "step", "meta", "dup", "agent", "move", "reword"}
 CLOSING = {"done", "test", "step", "meta", "dup", "close"}
 SECTIONS = [
     ("ask", "Your decision", True),
