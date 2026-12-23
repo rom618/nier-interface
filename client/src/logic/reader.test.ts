@@ -106,7 +106,7 @@ describe("askDraft and commitAge", () => {
     const now = 10_000_000_000;
     expect(commitAge(now - 30_000, now)).toBe("1 min ago");
     expect(commitAge(now - 5 * 60_000, now)).toBe("5 min ago");
-    expect(commitAge(now - 3 * 3600_000, now)).toBe("3 h ago");
-    expect(commitAge(now - 72 * 3600_000, now)).toBe("3 d ago");
+    expect(commitAge(now - 3 * 3600_000, now)).toBe("3h 00m ago");
+    expect(commitAge(now - 72 * 3600_000, now)).toBe("3d 0h 00m ago");
   });
 });

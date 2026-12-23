@@ -1,6 +1,7 @@
 pub mod activity;
 pub mod agent;
 pub mod auth;
+pub mod boot;
 pub mod chat;
 pub mod conversation;
 pub mod health;

@@ -3982,6 +3982,69 @@ components:
           type: string
         name:
           type: string
+    BootHealthOut:
+      type: object
+      required:
+      - ok
+      - phase
+      - step
+      - since
+      - pid
+      - build
+      - api
+      - error
+      properties:
+        api:
+          type: integer
+          format: int32
+          minimum: 0
+        build:
+          type: string
+        done:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        error:
+          type: string
+        io:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        ok:
+          type: boolean
+        pending:
+          type: array
+          items:
+            type: integer
+            format: int64
+        phase:
+          $ref: '#/components/schemas/HealthPhase'
+        pid:
+          type: integer
+          format: int32
+          minimum: 0
+        since:
+          type: integer
+          format: int64
+        step:
+          $ref: '#/components/schemas/BootStep'
+        total:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+    BootStep:
+      type: string
+      enum:
+      - open
+      - backup
+      - migrate
+      - startup
     BtwIn:
       type: object
       required:
@@ -4574,6 +4637,8 @@ components:
       type: object
       required:
       - ok
+      - phase
+      - pid
       - workers
       - db
       - disk_full
@@ -4610,9 +4675,20 @@ components:
           - 'null'
         ok:
           type: boolean
+        phase:
+          $ref: '#/components/schemas/HealthPhase'
+        pid:
+          type: integer
+          format: int32
+          minimum: 0
         workers:
           type: integer
           minimum: 0
+    HealthPhase:
+      type: string
+      enum:
+      - migrating
+      - ready
     HeldRow:
       type: object
       required:

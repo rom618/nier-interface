@@ -1,4 +1,5 @@
-import type { DiskView, HealthOut } from "../api/types";
+import type { BootHealthOut, DiskView, HealthOut } from "../api/types";
+import { bootLine } from "./boot";
 import { clock } from "./meta";
 
 export function bytesStr(n: number): string {
@@ -29,7 +30,11 @@ export function diskTitle(d: DiskView): string {
   return `${free}. Nier warns under 5 GB; below 256 MB it refuses messages.`;
 }
 
-export function serverLine(h: HealthOut): string {
+export function serverLine(h: HealthOut | BootHealthOut): string {
+  if ("step" in h) {
+    const b = bootLine(h);
+    return `${b.text}, ${b.detail}`;
+  }
   if (h.ok) return `running, ${h.workers} agent${h.workers === 1 ? "" : "s"} live`;
   if (h.disk_full) return `not healthy, disk full (${bytesStr(h.disk_free)} free)`;
   if (!h.db) return "not healthy, database not answering";

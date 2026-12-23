@@ -24,8 +24,22 @@ a machine that builds from source never sets it and sees no update row.
 - UC-update-9 Stale tarball: right after a release the tarball may still be the previous build; on a
   sha256 mismatch the update waits 20 s, re-reads `latest.json` and downloads again, up to 3 more times,
   then fails as in UC-update-2; a tarball that does not match is never unpacked.
-- UC-update-3 Health never reaches the new build within the wait: `current` is switched back, the
-  service is restarted again, the state file ends `rolled_back`, exit code 1.
+- UC-update-3 The new build never reaches health: it does not answer within the wait (60 s), answers
+  but stays unhealthy for the wait, restarts (crash), stops answering for 10 minutes, `systemctl
+  restart` fails, or the database copy or opening makes no progress for 10 minutes: the service is
+  stopped, the database is read, and when it holds only versions the old build knows `current` is
+  switched back, the service is started again, the state file ends `rolled_back`, exit code 1.
+- UC-update-10 Database update in progress: while the new build answers `phase: migrating` (copy of
+  the database, migrations, startup tasks), the update waits with no fixed deadline as long as the
+  progress mark (step, bytes copied, bytes read and written by the process) keeps changing; the
+  state file stays `running` with step `health:<step>`, refreshed once a minute; it ends `done`
+  once the build reports `ok`.
+- UC-update-11 Stalled database update: the new build still answers but the progress mark is frozen
+  for 10 minutes during the migrations or the startup tasks: nothing is stopped or rolled back, the
+  new build keeps running, the state file ends `failed` with step `kept`, exit code 1.
+- UC-update-12 Rollback refused: before switching back the service is stopped and the database is
+  read; when it already holds a version the old build does not know, or cannot be read, `current` stays
+  on the new build, the service is started again, the state file ends `failed` with step `kept`.
 - UC-update-7 Drain: before restarting (and before a rollback restart), the update polls `/api/health`
   until `delivering` is 0 so no message is lost in flight; it waits at most 120 s, then restarts anyway
   (a message still queued then becomes "Not sent" at startup).

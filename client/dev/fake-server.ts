@@ -121,6 +121,7 @@ const scriptLogs = new Map<number, string[]>();
 const scriptExits = new Map<number, number>();
 const undoers = new Map<number, () => void>();
 let db: Db = seed();
+let boot: Record<string, unknown> | null = null;
 const diskState = { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" };
 const ENGINE_NAMES = ["claude-code", "pi", "codex", "agy"];
 const hooks = { delay: 0, failDelivery: false, holdDelivery: false, holdRead: false, holdReply: false, hold: false, failPost: 0 };
@@ -1067,6 +1068,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   const m = req.method ?? "GET";
   let r: RegExpExecArray | null;
 
+  if (boot && path.startsWith("/api/")) return json(res, 503, boot);
+
   if (path === "/api/stream") {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
     res.write(`event: hello\ndata: ${JSON.stringify({ type: "hello", build: "fake", api: 1, disk: diskState })}\n\n`);
@@ -1101,12 +1104,23 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       Object.assign(laposte, { state: "off", detail: null, sent: [], replies: [], refused: [] });
       Object.assign(update, { enabled: false, current: "fake", latest: null, available: false, state: null });
       Object.assign(me, { read_only: false, mirror: false, as_of: null, host_label: null });
+      boot = null;
       held = [];
       heldId = 1;
       failing.clear();
       for (const c of clients) c.end();
       clients.clear();
       return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/boot") {
+      if (b.off) {
+        boot = null;
+        return json(res, 200, { ok: true });
+      }
+      boot = { ok: false, phase: "migrating", step: b.step, since: Date.now(), done: b.done, total: b.total, pending: b.pending, pid: 1, build: "fake", api: 1, error: "the database is being updated" };
+      for (const c of clients) c.end();
+      clients.clear();
+      return json(res, 200, boot);
     }
     if (path === "/dev/usage") {
       db.usageModel = b.model === "pool" ? "pool" : "accounts";
@@ -1397,7 +1411,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       { name: "agy", label: "Antigravity", capabilities: ["session_id", "models"], models: [{ id: "gemini-pro", label: "Gemini Pro", group: "main", provider: null }], efforts: [], default_model: null, default_effort: null, models_error: null },
     ]);
   }
-  if (path === "/api/health" && m === "GET") return json(res, diskState.full ? 503 : 200, { ok: !diskState.full, workers: 1, db: true, disk_full: diskState.full, disk_free: diskState.free_bytes, delivering: 0, build: "fake", api: 1 });
+  if (path === "/api/health" && m === "GET") return json(res, diskState.full ? 503 : 200, { ok: !diskState.full, workers: 1, db: true, disk_full: diskState.full, disk_free: diskState.free_bytes, delivering: 0, build: "fake", api: 1, phase: "ready", pid: 1 });
   if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics.map(topicView));
   if ((r = /^\/api\/threads\/(\d+)\/tasks$/.exec(path)) && m === "GET") {
     if (!findThread(Number(r[1]))) return json(res, 404, { error: "no such thread" });

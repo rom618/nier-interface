@@ -1,4 +1,5 @@
 import type { Ms, WorkerMeta } from "../api/types";
+import { minutesLeft } from "./format";
 
 const LATEST: Record<string, string> = { opus: "5.6", sonnet: "5.6", haiku: "5.5", fable: "5.2" };
 
@@ -71,11 +72,11 @@ export function keptShort(life: CacheLife): string {
 export function cacheLine(meta: WorkerMeta, now: number): string {
   const life = cacheLife(meta, now);
   if (life === null) return "cache cold";
-  if (life) return `cache warm, ${life.left} min left${keptNote(life)}`;
+  if (life) return `cache warm, ${minutesLeft(life.left)}${keptNote(life)}`;
   if (!meta.cache_warm) return "cache cold";
   if (!meta.cache_expires_at) return "cache warm";
   const left = Math.max(0, Math.round((toMs(meta.cache_expires_at) - now) / 60000));
-  return left > 0 ? `cache warm, ${left} min left` : "cache warm";
+  return left > 0 ? `cache warm, ${minutesLeft(left)}` : "cache warm";
 }
 
 export function modelMatches(topicModel: string | null | undefined, option: string | null): boolean {

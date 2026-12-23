@@ -1,4 +1,5 @@
 import type { ReaderRefresh, ReaderRepo } from "../api/types";
+import { dur } from "./format";
 
 export interface PageRef {
   repo: string;
@@ -87,8 +88,5 @@ export function statusTone(status: string | null | undefined): "ok" | "muted" | 
 
 export function commitAge(ms: number, now: number): string {
   const min = Math.max(0, Math.floor((now - ms) / 60000));
-  if (min < 60) return `${Math.max(min, 1)} min ago`;
-  const h = Math.floor(min / 60);
-  if (h < 48) return `${h} h ago`;
-  return `${Math.floor(h / 24)} d ago`;
+  return `${dur(min * 60, () => `${Math.max(min, 1)} min`)} ago`;
 }
