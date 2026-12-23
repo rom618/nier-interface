@@ -2,6 +2,7 @@ use crate::AppState;
 use crate::error::ServiceResult;
 use crate::services::topic_files;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use utoipa::ToSchema;
@@ -77,7 +78,9 @@ fn newest_mtime(path: &Path, depth: u8) -> Option<SystemTime> {
 }
 
 fn tree_bytes(root: &Path) -> i64 {
+    use std::os::unix::fs::MetadataExt;
     let mut stack = vec![root.to_path_buf()];
+    let mut linked: HashSet<(u64, u64)> = HashSet::new();
     let mut seen = 0usize;
     let mut total = 0u64;
     while let Some(dir) = stack.pop() {
@@ -90,8 +93,8 @@ fn tree_bytes(root: &Path) -> i64 {
             let Ok(meta) = entry.metadata() else { continue };
             if meta.is_dir() {
                 stack.push(entry.path());
-            } else {
-                total += meta.len();
+            } else if meta.nlink() <= 1 || linked.insert((meta.dev(), meta.ino())) {
+                total += meta.blocks() * 512;
             }
         }
     }
@@ -479,5 +482,18 @@ mod tests {
                 (Kind::Target, "repo/target".to_string(), 2),
             ]
         );
+    }
+
+    #[test]
+    fn tree_bytes_counts_allocated_blocks_and_a_hard_link_once() {
+        use std::os::unix::fs::MetadataExt;
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.bin"), vec![1u8; 4096]).unwrap();
+        let blocks = d.path().join("a.bin").metadata().unwrap().blocks() as i64 * 512;
+        assert_eq!(tree_bytes(d.path()), blocks);
+        std::fs::hard_link(d.path().join("a.bin"), d.path().join("b.bin")).unwrap();
+        assert_eq!(tree_bytes(d.path()), blocks);
+        std::fs::write(d.path().join("c.bin"), vec![2u8; 4096]).unwrap();
+        assert_eq!(tree_bytes(d.path()), 2 * blocks);
     }
 }
