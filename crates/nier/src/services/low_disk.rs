@@ -6,8 +6,8 @@ use crate::services::disk;
 use crate::services::{items, topics};
 use crate::services::ports::WorkerControl;
 use crate::services::proc_use::{Holder, Holders};
-use crate::services::scratch_remove::{Removal, holder_of_any, remove_build};
-use crate::services::scratch_scan::{Kind, PROC, find, holders_of, last_used, topic_dirs, tree_bytes};
+use crate::services::scratch_remove::{HOLDS_REPOSITORY, Removal, holder_of_any, remove_build};
+use crate::services::scratch_scan::{Kind, PROC, find, holders_of, holds_repository, last_used, topic_dirs, tree_bytes};
 use crate::services::scratch_sweep::{self, SweepEntry, SweepSkip};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -300,13 +300,20 @@ impl<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64>>>> Pass<'_, L>
     async fn remove(&mut self, c: &Candidate, tier: Tier) -> ServiceResult<u64> {
         let bytes = self.size(c).await?;
         let dry_run = self.report.dry_run;
-        if !dry_run {
+        if dry_run {
+            let owned = c.path.clone();
+            if blocking(move || holds_repository(&owned, &[], None)).await? {
+                self.skip(c.topic_id, &c.path, HOLDS_REPOSITORY);
+                return Ok(0);
+            }
+        } else {
             if self.taken_since_the_survey(c).await? {
                 return Ok(0);
             }
             let (proc_root, scratch, owned) = (self.proc_root.to_path_buf(), self.scratch.clone(), c.path.clone());
             let used = (self.report.mode != Mode::Urgent).then_some(c.last_use);
-            match blocking(move || remove_build(&scratch, &owned, used, |paths| holder_of_any(&proc_root, &scratch, paths))).await? {
+            let work = scratch.join(c.topic_id.to_string()).join(crate::services::topic_files::WORK);
+            match blocking(move || remove_build(&scratch, &work, &owned, used, |paths| holder_of_any(&proc_root, &scratch, paths))).await? {
                 Ok(Removal::Removed) => {}
                 Ok(Removal::Held(h)) => {
                     self.held_now(c, &h);
@@ -314,6 +321,10 @@ impl<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64>>>> Pass<'_, L>
                 }
                 Ok(Removal::Used) => {
                     self.used_now(c);
+                    return Ok(0);
+                }
+                Ok(Removal::Kept(reason)) => {
+                    self.skip(c.topic_id, &c.path, reason);
                     return Ok(0);
                 }
                 Err(e) => {

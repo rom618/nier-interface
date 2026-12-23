@@ -6,13 +6,13 @@ use std::time::SystemTime;
 pub(crate) const PROC: &str = "/proc";
 pub(crate) const WALK_CAP: usize = 1_000_000;
 const SCAN_DEPTH: u8 = 3;
-pub(crate) const LEFTOVER: &str = ".nier-removing-";
+pub(crate) const ASIDE: &str = ".nier-removing-";
 const RUSTC_INFO: &str = ".rustc_info.json";
 const CACHEDIR_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 const BY_CARGO: &[u8] = b"created by cargo";
 const CARGO_FILES: [&str; 4] = [RUSTC_INFO, "CACHEDIR.TAG", ".cargo-lock", ".future-incompat-report.json"];
 const CARGO_DIRS: [&str; 5] = ["debug", "release", "doc", "package", "tmp"];
-const PROFILE_MARKS: [&str; 4] = ["deps", "build", ".fingerprint", "incremental"];
+const PROFILE_MARK: &str = ".fingerprint";
 
 pub fn is_cache_tag(content: &[u8]) -> bool {
     content.starts_with(CACHEDIR_SIGNATURE)
@@ -94,7 +94,7 @@ fn has_git(dir: &Path) -> bool {
 }
 
 fn is_profile(dir: &Path) -> bool {
-    !has_git(dir) && PROFILE_MARKS.iter().any(|m| real_dir(&dir.join(m)))
+    !has_git(dir) && real_dir(&dir.join(PROFILE_MARK))
 }
 
 fn entries(dir: &Path) -> Option<Vec<(String, std::fs::FileType, PathBuf)>> {
@@ -112,21 +112,60 @@ fn is_cargo_output(name: &str, kind: std::fs::FileType, path: &Path) -> bool {
     kind.is_dir() && (CARGO_DIRS.contains(&name) || is_profile(path))
 }
 
-fn is_target(dir: &Path) -> bool {
+pub(crate) fn is_target(dir: &Path) -> bool {
     let tag = dir.join("CACHEDIR.TAG");
     let marked = real_file(&dir.join(RUSTC_INFO)) || (real_file(&tag) && read_head(&tag).is_ok_and(|h| is_cargo_tag(&h)));
     marked && !has_git(dir) && entries(dir).is_some_and(|all| all.iter().all(|(name, t, p)| is_cargo_output(name, *t, p) || (t.is_dir() && is_triple(p))))
 }
 
-fn is_leftover(dir: &Path) -> bool {
-    let parts = dir.file_name().and_then(|n| n.to_str()).and_then(|n| n.rsplit_once(LEFTOVER));
-    !has_git(dir) && parts.is_some_and(|(name, at)| !name.is_empty() && !at.is_empty() && at.bytes().all(|b| b.is_ascii_digit()))
+/// A name `remove_build` gives: `.nier-removing-<ms>-<n>`.
+fn is_aside(dir: &Path) -> bool {
+    let rest = dir.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix(ASIDE));
+    rest.and_then(|r| r.split_once('-')).is_some_and(|(at, n)| [at, n].iter().all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())))
+}
+
+fn is_bare_repository(dir: &Path) -> bool {
+    real_file(&dir.join("HEAD")) && real_dir(&dir.join("objects")) && real_dir(&dir.join("refs"))
+}
+
+fn is_submodule_link(git: &Path, store: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(git) else { return false };
+    let to = text.strip_prefix("gitdir:").and_then(|to| git.parent()?.join(to.trim()).canonicalize().ok());
+    to.is_some_and(|to| to.starts_with(store))
+}
+
+/// Whether a repository lies in `root`; true when in doubt. For a worktree, `store` is where git keeps its own submodules.
+pub(crate) fn holds_repository(root: &Path, skip: &[PathBuf], store: Option<&Path>) -> bool {
+    let mut stack = vec![root.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = stack.pop() {
+        if skip.contains(&dir) {
+            continue;
+        }
+        if is_bare_repository(&dir) {
+            return true;
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else { return true };
+        for entry in rd {
+            seen += 1;
+            let Ok((entry, kind)) = entry.and_then(|e| e.file_type().map(|t| (e, t))) else { return true };
+            if seen >= WALK_CAP {
+                return true;
+            }
+            if entry.file_name() == ".git" {
+                let own = store.is_some_and(|store| dir == root || (kind.is_file() && is_submodule_link(&entry.path(), store)));
+                if !own {
+                    return true;
+                }
+            } else if kind.is_dir() {
+                stack.push(entry.path());
+            }
+        }
+    }
+    false
 }
 
 fn classify(dir: &Path) -> Kind {
-    if is_leftover(dir) {
-        return Kind::Leftover;
-    }
     if is_target(dir) {
         return Kind::Target;
     }
@@ -166,12 +205,12 @@ fn claude_worktrees(dir: &Path, depth: u8, out: &mut Vec<Found>) {
     }
     for child in subdirs(&worktrees) {
         match classify(&child) {
-            kind @ (Kind::Target | Kind::Leftover) => out.push(Found { kind, path: child, depth: depth + 1 }),
+            Kind::Target => out.push(Found { kind: Kind::Target, path: child, depth: depth + 1 }),
             Kind::Worktree => {
                 out.push(Found { kind: Kind::Worktree, path: child.clone(), depth: depth + 1 });
                 checkout(&child, depth + 1, out);
             }
-            Kind::Plain => {}
+            Kind::Leftover | Kind::Plain => {}
         }
     }
 }
@@ -179,12 +218,12 @@ fn claude_worktrees(dir: &Path, depth: u8, out: &mut Vec<Found>) {
 pub(crate) fn checkout(dir: &Path, depth: u8, out: &mut Vec<Found>) {
     for child in visible_subdirs(dir) {
         match classify(&child) {
-            kind @ (Kind::Target | Kind::Leftover) => out.push(Found { kind, path: child, depth: depth + 1 }),
+            Kind::Target => out.push(Found { kind: Kind::Target, path: child, depth: depth + 1 }),
             Kind::Worktree => {
                 out.push(Found { kind: Kind::Worktree, path: child.clone(), depth: depth + 1 });
                 checkout(&child, depth + 1, out);
             }
-            Kind::Plain => {}
+            Kind::Leftover | Kind::Plain => {}
         }
     }
     claude_worktrees(dir, depth, out);
@@ -194,14 +233,14 @@ fn scan(dir: &Path, depth: u8, out: &mut Vec<Found>) {
     for child in visible_subdirs(dir) {
         let d = depth + 1;
         match classify(&child) {
-            kind @ (Kind::Target | Kind::Leftover) => out.push(Found { kind, path: child, depth: d }),
+            Kind::Target => out.push(Found { kind: Kind::Target, path: child, depth: d }),
             Kind::Worktree => {
                 out.push(Found { kind: Kind::Worktree, path: child.clone(), depth: d });
                 checkout(&child, d, out);
             }
             Kind::Plain if has_git_dir(&child) => checkout(&child, d, out),
             Kind::Plain if d <= SCAN_DEPTH => scan(&child, d, out),
-            Kind::Plain => {}
+            Kind::Leftover | Kind::Plain => {}
         }
     }
     claude_worktrees(dir, depth, out);
@@ -214,6 +253,7 @@ pub(crate) fn find(work: &Path) -> Vec<Found> {
         return out;
     }
     scan(work, 0, &mut out);
+    out.extend(subdirs(work).into_iter().filter(|p| is_aside(p)).map(|path| Found { kind: Kind::Leftover, path, depth: 1 }));
     out.retain(|f| {
         let inside = unlinked_below(work, &f.path);
         if !inside {
@@ -232,7 +272,7 @@ fn read_head(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(buf)
 }
 
-fn subdirs(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn subdirs(dir: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<PathBuf> = rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect();
     out.sort();

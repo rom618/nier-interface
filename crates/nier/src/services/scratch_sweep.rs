@@ -4,8 +4,8 @@ use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::proc_use::{Holder, Holders};
 use crate::services::items::{self, ItemAnswer, ItemResult, ItemView};
-use crate::services::scratch_remove::{Removal, holder_of_any, remove_build};
-use crate::services::scratch_scan::{Found, Kind, PROC, checkout, find, holders_of, last_used, topic_dirs, tree_bytes};
+use crate::services::scratch_remove::{HOLDS_REPOSITORY, Removal, holder_of_any, remove_build};
+use crate::services::scratch_scan::{Found, Kind, PROC, checkout, find, holders_of, holds_repository, last_used, topic_dirs, tree_bytes};
 use crate::services::scratch_worktree::{Loss, Unmerged, Verdict, git_out, holds_other_work, is_idle, judge_worktree, loss_of, main_repo, remove_worktree};
 use crate::services::{topic_files, topics};
 use serde::Serialize;
@@ -164,15 +164,22 @@ impl Sweep {
         }
         let owned = dir.to_path_buf();
         let Ok(bytes) = blocking(move || tree_bytes(&owned)).await else { return self.fail(topic_id, dir, "size walk failed") };
-        if !self.dry_run {
+        if self.dry_run {
+            let owned = dir.to_path_buf();
+            if blocking(move || holds_repository(&owned, &[], None)).await != Ok(false) {
+                return self.skip(topic_id, dir, HOLDS_REPOSITORY);
+            }
+        } else {
             if self.taken_since_the_survey(topic_id, dir, newest).await {
                 return;
             }
             let (scratch, owned) = (self.scratch.clone(), dir.to_path_buf());
-            match blocking(move || remove_build(&scratch, &owned, newest, |paths| holder_of_any(Path::new(PROC), &scratch, paths))).await {
+            let work = scratch.join(topic_id.to_string()).join(topic_files::WORK);
+            match blocking(move || remove_build(&scratch, &work, &owned, newest, |paths| holder_of_any(Path::new(PROC), &scratch, paths))).await {
                 Ok(Ok(Removal::Removed)) => {}
                 Ok(Ok(Removal::Held(h))) => return self.skip(topic_id, dir, &h.reason()),
                 Ok(Ok(Removal::Used)) => return self.skip(topic_id, dir, "used while this sweep ran"),
+                Ok(Ok(Removal::Kept(reason))) => return self.skip(topic_id, dir, reason),
                 Ok(Err(e)) => return self.fail(topic_id, dir, &e.to_string()),
                 Err(e) => return self.fail(topic_id, dir, &e),
             }

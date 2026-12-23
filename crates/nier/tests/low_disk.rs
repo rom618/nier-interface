@@ -158,13 +158,57 @@ async fn a_folder_that_becomes_busy_during_an_urgent_pass_only_goes_while_still_
 #[tokio::test]
 async fn every_pass_removes_the_leftover_of_an_interrupted_removal() {
     let env = common::env().await;
-    let left = env.state.config.scratch_dir.join("5/work/target.nier-removing-1700000000000");
+    let left = env.state.config.scratch_dir.join("5/work/.nier-removing-1700000000000-0");
     std::fs::create_dir_all(left.join("debug")).unwrap();
     std::fs::write(left.join("debug/big.bin"), vec![1u8; 4096]).unwrap();
     let bounds = Limits { start: 0, ..limits(u64::MAX) };
     let r = run(&env, Mode::Low, &bounds, false, &[]).await;
     assert_eq!((r.removed, r.errors), (1, 0), "{r:?}");
     assert!(!left.exists());
+}
+
+struct Build {
+    cargo: Child,
+    go: PathBuf,
+}
+
+impl Drop for Build {
+    fn drop(&mut self) {
+        let _ = std::fs::write(&self.go, "");
+        let _ = self.cargo.wait();
+    }
+}
+
+fn real_cargo_stopped_mid_build(krate: &Path, target: &Path) -> Build {
+    std::fs::create_dir_all(krate.join("src")).unwrap();
+    std::fs::write(krate.join("Cargo.toml"), "[package]\nname = \"probe\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n").unwrap();
+    std::fs::write(krate.join("src/lib.rs"), "").unwrap();
+    std::fs::write(krate.join("build.rs"), "fn main() {\n    std::fs::write(\"started\", \"\").unwrap();\n    for _ in 0..6000 {\n        if std::path::Path::new(\"go\").exists() || !std::path::Path::new(\"build.rs\").exists() {\n            break;\n        }\n        std::thread::sleep(std::time::Duration::from_millis(10));\n    }\n}\n").unwrap();
+    let cargo = Command::new(env!("CARGO")).args(["build", "--offline", "--quiet"]).current_dir(krate).env("CARGO_TARGET_DIR", target).env_remove("CARGO_BUILD_TARGET_DIR").spawn().unwrap();
+    let build = Build { cargo, go: krate.join("go") };
+    let start = Instant::now();
+    while !krate.join("started").exists() {
+        assert!(start.elapsed() < Duration::from_secs(90), "the build did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    build
+}
+
+#[tokio::test]
+async fn a_folder_a_real_cargo_is_building_into_is_kept_even_when_proc_shows_nothing() {
+    let env = common::env().await;
+    let t = env.state.config.scratch_dir.join("5/work/target");
+    std::fs::create_dir_all(t.parent().unwrap()).unwrap();
+    let _build = real_cargo_stopped_mid_build(&env.dir.path().join("probe"), &t);
+    let lock = std::fs::File::open(t.join("debug/.cargo-lock")).unwrap();
+    assert!(lock.try_lock().is_err(), "a running build no longer locks .cargo-lock");
+    let no_processes = tempfile::tempdir().unwrap();
+    env.disk.set_path(&env.state.config.scratch_dir, 1, 0);
+    let bounds = Limits { min_idle: Duration::ZERO, ..limits(u64::MAX) };
+    let mut memory = Memory::new(Instant::now());
+    let r = low_disk::pass_with(&env.state, Mode::Low, &bounds, false, &mut memory, || std::future::ready(Ok(BTreeSet::new())), no_processes.path()).await.unwrap();
+    assert_eq!(r.removed, 0, "{r:?}");
+    assert!(t.join("debug/.cargo-lock").exists(), "{r:?}");
 }
 
 #[tokio::test]

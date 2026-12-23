@@ -585,7 +585,7 @@ async fn a_folder_with_cargo_marks_and_other_content_is_not_a_build_folder() {
 async fn a_build_folder_with_triples_custom_profiles_and_docs_still_goes() {
     let fx = fixture().await;
     let t = target(&fx, "target-full", 5);
-    for d in ["release/deps", "doc/app", "package", "tmp", "fast/.fingerprint", "x86_64-unknown-linux-gnu/debug/deps", "wasm32-unknown-unknown/release/build"] {
+    for d in ["release/deps", "doc/app", "package", "tmp", "fast/.fingerprint", "x86_64-unknown-linux-gnu/debug/deps", "x86_64-unknown-linux-gnu/debug/.fingerprint", "wasm32-unknown-unknown/release/.fingerprint", "wasm32-unknown-unknown/release/build"] {
         std::fs::create_dir_all(t.join(d)).unwrap();
     }
     std::fs::write(t.join("x86_64-unknown-linux-gnu/CACHEDIR.TAG"), TAG).unwrap();
@@ -771,10 +771,10 @@ async fn a_change_deep_in_the_files_or_in_the_history_counts_as_the_last_change(
 #[tokio::test]
 async fn a_leftover_of_an_interrupted_removal_goes_at_the_next_pass() {
     let fx = fixture().await;
-    let left = fx.work.join("target.nier-removing-1700000000000");
+    let left = fx.work.join(".nier-removing-1700000000000-0");
     std::fs::create_dir_all(left.join("debug")).unwrap();
     std::fs::write(left.join("debug/big.bin"), vec![0u8; 4096]).unwrap();
-    let held = fx.work.join("other.nier-removing-1700000000001");
+    let held = fx.work.join(".nier-removing-1700000000001-1");
     std::fs::create_dir_all(&held).unwrap();
     let not_ours = fx.work.join("notes.nier-removing-soon");
     std::fs::create_dir_all(&not_ours).unwrap();
@@ -791,6 +791,7 @@ async fn a_cross_compiled_build_counts_as_the_last_use() {
     for (t, leaf) in [(&by_deps, "deps"), (&by_fingerprint, ".fingerprint")] {
         let dir = t.join("x86_64-unknown-linux-gnu/debug").join(leaf);
         std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(t.join("x86_64-unknown-linux-gnu/debug/.fingerprint")).unwrap();
         age_tree(t, 5 * 24);
         age(&dir, 1);
     }
@@ -814,4 +815,93 @@ async fn the_daily_sweep_logs_each_folder_it_removes_with_its_size() {
     got.sort_by(|a, b| a.0.cmp(b.0));
     let bytes = |dir: &Path| r.entries.iter().find(|e| e.path == dir.to_string_lossy()).map(|e| json!(e.bytes));
     assert_eq!(got, vec![("build folder removed", true, bytes(&stale)), ("worktree removed", true, bytes(&wt))], "{lines:?}");
+}
+
+fn ignore(fx: &Fx, patterns: &str) {
+    std::fs::write(fx.main.join(".git/info/exclude"), patterns).unwrap();
+}
+
+fn put(at: &Path, content: &str) {
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::fs::write(at, content).unwrap();
+}
+
+fn gitdir_of(wt: &Path) -> PathBuf {
+    PathBuf::from(std::fs::read_to_string(wt.join(".git")).unwrap().strip_prefix("gitdir:").unwrap().trim())
+}
+
+const CHANGED: &str = "not removed: the worktree changed since the question";
+
+async fn asked_now(fx: &Fx) -> i64 {
+    scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    questions(fx).await.last().expect("a question").id
+}
+
+#[tokio::test]
+async fn a_repository_git_status_does_not_show_keeps_the_worktree() {
+    let fx = fixture().await;
+    put(&fx.main.join("docs/readme.md"), "doc\n");
+    git(&fx.main, &["add", "docs/readme.md"]);
+    git(&fx.main, &["commit", "-q", "-m", "docs"]);
+    git(&fx.main, &["push", "-q", "origin", "main"]);
+    ignore(&fx, "node_modules/\n");
+    let bare = worktree(&fx, "bare", false);
+    std::fs::create_dir_all(bare.join("node_modules/x/mirror.git")).unwrap();
+    git(&bare.join("node_modules/x/mirror.git"), &["init", "-q", "--bare"]);
+    let inner = worktree(&fx, "inner", false);
+    git(&inner.join("docs"), &["init", "-q"]);
+    git(&inner.join("docs"), &["add", "readme.md"]);
+    git(&inner.join("docs"), &["commit", "-q", "-m", "only here"]);
+    old(&bare);
+    old(&inner);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert!(bare.exists() && inner.join("docs/.git").exists(), "{r:?}");
+}
+
+#[tokio::test]
+async fn a_build_folder_holding_a_repository_or_only_looking_like_a_profile_is_kept() {
+    let fx = fixture().await;
+    let cloned = target(&fx, "target-clone", 5);
+    clone_with_work(&fx, &cloned.join("debug/vendor/clone"));
+    let bare = target(&fx, "target-bare", 5);
+    std::fs::create_dir_all(bare.join("tmp/mirror.git")).unwrap();
+    git(&bare.join("tmp/mirror.git"), &["init", "-q", "--bare"]);
+    let shared = fx.work.join("shared");
+    cargo_marks(&shared);
+    put(&shared.join("project/build/out.py"), "x\n");
+    put(&shared.join("project/main.py"), "mine\n");
+    let all = [&cloned, &bare, &shared];
+    for d in all {
+        age_tree(d, 100);
+    }
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    let all: Vec<&Path> = all.iter().map(|p| p.as_path()).collect();
+    assert_eq!(survivors(&all), all, "{r:?}");
+}
+
+#[tokio::test]
+async fn removing_a_build_folder_does_not_change_when_its_worktree_last_changed() {
+    let fx = fixture().await;
+    ignore(&fx, "target/\n");
+    let wt = worktree(&fx, "idea", true);
+    let build = target(&fx, "idea/target", 30);
+    ancient(&wt);
+    let first = scratch_sweep::run_with(&fx.env.state, false, 0).await.unwrap();
+    assert!(!build.exists(), "{first:?}");
+    let r = scratch_sweep::run_with(&fx.env.state, false, 1).await.unwrap();
+    assert_eq!((r.asked, reason_of(&r, &wt)), (1, String::new()), "{r:?}");
+}
+
+#[tokio::test]
+async fn only_the_leftovers_nier_writes_at_the_top_of_a_work_folder_go() {
+    let fx = fixture().await;
+    let ours = fx.work.join(".nier-removing-1700000000000-0");
+    let theirs = fx.work.join("data.nier-removing-2024");
+    let nested = fx.work.join("repo/.nier-removing-1700000000000-0");
+    let near = fx.work.join(".nier-removing-soon");
+    for d in [&ours, &theirs, &nested, &near] {
+        put(&d.join("debug/big.bin"), "x\n");
+    }
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert!(theirs.exists() && nested.exists() && near.exists() && !ours.exists(), "{r:?}");
 }

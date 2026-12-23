@@ -1,4 +1,4 @@
-use crate::services::scratch_scan::{WALK_CAP, newest_mtime};
+use crate::services::scratch_scan::{holds_repository, newest_mtime};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -67,6 +67,10 @@ pub(crate) async fn main_repo(wt: &Path) -> Result<PathBuf, String> {
         return common.parent().map(Path::to_path_buf).ok_or_else(|| "cannot find the main repository".to_string());
     }
     Ok(common)
+}
+
+async fn git_dir(wt: &Path) -> Result<PathBuf, String> {
+    git_out(wt, &["rev-parse", "--path-format=absolute", "--git-dir"]).await.map(PathBuf::from)
 }
 
 pub(crate) async fn git_out(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -155,28 +159,6 @@ fn status_entries(raw: &[u8]) -> Vec<([u8; 2], PathBuf)> {
     out
 }
 
-fn holds_git(dir: &Path, gone: &[PathBuf]) -> bool {
-    let mut stack = vec![dir.to_path_buf()];
-    let mut seen = 0usize;
-    while let Some(dir) = stack.pop() {
-        if gone.contains(&dir) {
-            continue;
-        }
-        let Ok(rd) = std::fs::read_dir(&dir) else { return true };
-        for entry in rd {
-            seen += 1;
-            let Ok((entry, kind)) = entry.and_then(|e| e.file_type().map(|t| (e, t))) else { return true };
-            if seen >= WALK_CAP || entry.file_name() == ".git" {
-                return true;
-            }
-            if kind.is_dir() {
-                stack.push(entry.path());
-            }
-        }
-    }
-    false
-}
-
 /// Why removing this worktree would take other work with it; `gone` are folders this run already removed.
 pub(crate) async fn holds_other_work(wt: &Path, gone: &[PathBuf]) -> Result<Option<String>, String> {
     let real = wt.canonicalize().map_err(|e| e.to_string())?;
@@ -190,10 +172,14 @@ pub(crate) async fn holds_other_work(wt: &Path, gone: &[PathBuf]) -> Result<Opti
             return Ok(Some("holds another worktree".into()));
         }
     }
-    let status = git_bytes(wt, &["--no-optional-locks", "status", "--porcelain", "-z", "--ignored", "--untracked-files=normal"]).await?;
-    let outside_git: Vec<PathBuf> = status_entries(&status).into_iter().filter(|(code, _)| code == b"??" || code == b"!!").map(|(_, p)| real.join(p)).collect();
-    let found = tokio::task::spawn_blocking(move || outside_git.iter().any(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()) && holds_git(p, &gone))).await.map_err(|e| e.to_string())?;
+    let store = submodule_store(wt).await?;
+    let found = tokio::task::spawn_blocking(move || holds_repository(&real, &gone, Some(&store))).await.map_err(|e| e.to_string())?;
     Ok(found.then(|| "holds a git repository".into()))
+}
+
+async fn submodule_store(wt: &Path) -> Result<PathBuf, String> {
+    let gitdir = git_dir(wt).await?;
+    Ok(gitdir.canonicalize().map_err(|e| e.to_string())?.join("modules"))
 }
 
 pub(crate) struct Loss {
