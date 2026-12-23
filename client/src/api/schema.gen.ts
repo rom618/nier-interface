@@ -791,6 +791,14 @@ export interface PoolTopicRow {
   warm_eur: number;
 }
 
+export interface PreviewIn {
+  path: string;
+}
+
+export interface PreviewOut {
+  url: string;
+}
+
 export interface ProposalRow {
   action: string;
   applied_note?: string | null;

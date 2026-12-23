@@ -54,6 +54,7 @@ const RANKS: &[(&str, u8)] = &[
     ("perm_rules", 4),
     ("plan_dialog", 4),
     ("ports", 2),
+    ("previews", 3),
     ("procs", 2),
     ("proposals", 6),
     ("reader", 6),

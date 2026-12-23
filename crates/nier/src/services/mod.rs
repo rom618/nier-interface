@@ -41,6 +41,7 @@ pub mod migrate;
 pub mod model;
 pub mod pending;
 pub mod plan_dialog;
+pub mod previews;
 pub mod pending_kept;
 pub mod pending_overtake;
 pub mod peer;
