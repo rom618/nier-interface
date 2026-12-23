@@ -198,3 +198,94 @@ async fn open_works_for_scratch_files_and_refuses_a_scratch_symlink_out() {
     let r = raw_call(&env, "GET", &format!("/api/topics/{id}/folder/raw?path=work/link"), vec![]).await;
     assert_eq!(r.status, 400);
 }
+
+struct Page {
+    status: u16,
+    headers: axum::http::HeaderMap,
+    body: Vec<u8>,
+}
+
+async fn preview_get(env: &common::Env, url: &str) -> Page {
+    let req = Request::builder().method("GET").uri(url).body(Body::empty()).unwrap();
+    let res = env.app().oneshot(req).await.unwrap();
+    let (status, headers) = (res.status().as_u16(), res.headers().clone());
+    Page { status, headers, body: res.into_body().collect().await.unwrap().to_bytes().to_vec() }
+}
+
+async fn mint(env: &common::Env, id: i64, path: &str) -> (u16, serde_json::Value) {
+    let (s, v) = env.call("POST", &format!("/api/topics/{id}/folder/preview"), Some(json!({"path": path}))).await;
+    (s.as_u16(), v)
+}
+
+#[tokio::test]
+async fn a_preview_url_serves_the_page_once_without_the_client_token_and_sandboxed() {
+    let env = common::env().await;
+    let (id, folder) = topic(&env, "prev").await;
+    std::fs::write(folder.join("out/page.html"), "<h1>hi</h1><script>1</script>").unwrap();
+    let (s, v) = mint(&env, id, "out/page.html").await;
+    assert_eq!(s, 200, "{v}");
+    let url = v["url"].as_str().unwrap().to_string();
+    let token = url.strip_prefix("/preview/").unwrap();
+    assert!(token.len() >= 32 && token.chars().all(|c| c.is_ascii_hexdigit()), "{token}");
+    let page = preview_get(&env, &url).await;
+    assert_eq!(page.status, 200);
+    assert_eq!(page.body, b"<h1>hi</h1><script>1</script>");
+    let h = |k: &str| page.headers.get(k).map(|v| v.to_str().unwrap().to_string());
+    assert_eq!(h("content-type").as_deref(), Some("text/html; charset=utf-8"));
+    assert_eq!(h("content-security-policy").as_deref(), Some("sandbox allow-scripts"));
+    assert_eq!(h("referrer-policy").as_deref(), Some("no-referrer"));
+    assert_eq!(h("x-content-type-options").as_deref(), Some("nosniff"));
+    assert_eq!(h("cache-control").as_deref(), Some("no-store"));
+    assert_eq!(preview_get(&env, &url).await.status, 404);
+}
+
+#[tokio::test]
+async fn each_preview_url_is_its_own_single_use_token_and_an_unknown_one_is_404() {
+    let env = common::env().await;
+    let (id, folder) = topic(&env, "prev2").await;
+    std::fs::write(folder.join("out/a.html"), "A").unwrap();
+    std::fs::write(folder.join("out/b.png"), [137u8, 80]).unwrap();
+    let (_, a) = mint(&env, id, "out/a.html").await;
+    let (_, a2) = mint(&env, id, "out/a.html").await;
+    let (_, b) = mint(&env, id, "out/b.png").await;
+    assert_ne!(a["url"], a2["url"]);
+    let page = preview_get(&env, b["url"].as_str().unwrap()).await;
+    assert_eq!((page.status, page.headers["content-type"].to_str().unwrap(), page.body.as_slice()), (200, "image/png", [137u8, 80].as_slice()));
+    assert_eq!(preview_get(&env, a["url"].as_str().unwrap()).await.status, 200);
+    assert_eq!(preview_get(&env, a2["url"].as_str().unwrap()).await.status, 200);
+    for url in ["/preview/nope", "/preview/", "/preview"] {
+        assert_ne!(preview_get(&env, url).await.status, 200, "{url}");
+    }
+    assert_eq!(preview_get(&env, "/preview/0000000000000000000000000000000000000000000000000000000000000000").await.status, 404);
+}
+
+#[tokio::test]
+async fn a_preview_is_refused_at_mint_time_outside_the_topic_for_hidden_files_and_big_files() {
+    let env = common::env_with(|c| c.raw_max_bytes = 8).await;
+    let (id, folder) = topic(&env, "prev3").await;
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("x"), "secret").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("x"), folder.join("out/link")).unwrap();
+    std::fs::write(folder.join(".hidden"), "h").unwrap();
+    std::fs::write(folder.join("out/big.html"), "123456789").unwrap();
+    std::fs::write(folder.join("out/ok.html"), "12345678").unwrap();
+    for path in ["../x", "out/../../x", "/etc/passwd", "out/link", ".hidden", ".claude/settings.json", "README.md", "scratch-out/../../x"] {
+        let (s, v) = mint(&env, id, path).await;
+        assert_eq!(s, 400, "{path}");
+        assert!(v.get("url").is_none(), "{path}");
+    }
+    assert_eq!(mint(&env, id, "out/missing.html").await.0, 404);
+    assert_eq!(mint(&env, id, "out").await.0, 404);
+    assert_eq!(mint(&env, id, "out/big.html").await.0, 413);
+    assert_eq!(mint(&env, 999, "out/ok.html").await.0, 404);
+    assert_eq!(mint(&env, id, "out/ok.html").await.0, 200);
+}
+
+#[tokio::test]
+async fn minting_a_preview_needs_the_client_token() {
+    let env = common::env().await;
+    let (id, folder) = topic(&env, "prev4").await;
+    std::fs::write(folder.join("out/a.html"), "A").unwrap();
+    let (s, _) = env.call_with("POST", &format!("/api/topics/{id}/folder/preview"), Some(json!({"path": "out/a.html"})), &[]).await;
+    assert_eq!(s, 401);
+}

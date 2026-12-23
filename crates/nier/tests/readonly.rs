@@ -70,7 +70,7 @@ async fn uc_phone_2_every_write_route_is_refused_for_a_gate_request() {
     let writes = spec_routes(true);
     assert!(writes.len() > 40, "spec yielded {} write routes", writes.len());
     for (method, path) in writes {
-        if path.starts_with("/api/agent") || path.starts_with("/auth") {
+        if path.starts_with("/api/agent") || path.starts_with("/auth") || nier::services::previews::is_mint_path(&concrete(&path)) {
             continue;
         }
         let url = concrete(&path);
@@ -78,6 +78,17 @@ async fn uc_phone_2_every_write_route_is_refused_for_a_gate_request() {
         assert_eq!(s, 403, "{method} {path}");
         assert_eq!(body["error"], "read-only", "{method} {path}");
     }
+}
+
+#[tokio::test]
+async fn uc_phone_2_a_gate_request_may_mint_an_html_preview_it_only_reads() {
+    let env = gated().await;
+    let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
+    let id = t["id"].as_i64().unwrap();
+    std::fs::write(env.topic_folder("job").await.join("out/page.html"), "<h1>hi</h1>").unwrap();
+    let (s, v) = env.call_with("POST", &format!("/api/topics/{id}/folder/preview"), Some(json!({"path": "out/page.html"})), &gate()).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["url"].as_str().unwrap().starts_with("/preview/"));
 }
 
 #[tokio::test]
