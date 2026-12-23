@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use utoipa::ToSchema;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
 pub const KEEP_RELEASES: usize = 3;
@@ -13,6 +13,8 @@ pub const STATE_FILE: &str = "update-state.json";
 pub const TARBALL: &str = "nier-linux-x86_64.tar.gz";
 pub const STALE_RETRIES: u32 = 3;
 pub const STALE_RETRY_SECS: u64 = 20;
+pub const STALL_SECS: u64 = 600;
+pub const STATE_REFRESH_SECS: u64 = 60;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Latest {
@@ -57,6 +59,9 @@ pub struct Options {
     pub health_every: Duration,
     pub drain_wait: Duration,
     pub retry_delay: Duration,
+    pub stall: Duration,
+    pub state_refresh: Duration,
+    pub db_path: PathBuf,
 }
 
 impl Options {
@@ -73,6 +78,9 @@ impl Options {
             health_every: Duration::from_secs(1),
             drain_wait: Duration::from_secs(120),
             retry_delay: Duration::from_secs(STALE_RETRY_SECS),
+            stall: Duration::from_secs(STALL_SECS),
+            state_refresh: Duration::from_secs(STATE_REFRESH_SECS),
+            db_path: config.db_path.clone(),
         })
     }
 }
@@ -188,31 +196,195 @@ fn install_client(dir: &Path, release: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn restart(systemctl: &str) -> anyhow::Result<()> {
-    let status = tokio::process::Command::new(systemctl).args(["--user", "daemon-reload"]).status().await?;
+async fn systemctl(bin: &str, args: &[&str]) -> anyhow::Result<()> {
+    let status = tokio::process::Command::new(bin).arg("--user").args(args).status().await?;
     if !status.success() {
-        anyhow::bail!("systemctl daemon-reload failed: {status}");
-    }
-    let status = tokio::process::Command::new(systemctl).args(["--user", "restart", "nier"]).status().await?;
-    if !status.success() {
-        anyhow::bail!("systemctl restart nier failed: {status}");
+        anyhow::bail!("systemctl {} failed: {status}", args.join(" "));
     }
     Ok(())
 }
 
-async fn healthy_on(o: &Options, build: &str) -> bool {
-    let Ok(client) = http(Duration::from_secs(5)) else { return false };
-    let deadline = tokio::time::Instant::now() + o.health_wait;
+async fn restart(bin: &str) -> anyhow::Result<()> {
+    systemctl(bin, &["daemon-reload"]).await?;
+    systemctl(bin, &["restart", "nier"]).await
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Depth {
+    Open,
+    Backup,
+    Migrate,
+    Startup,
+    Ready,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Answer {
+    pub ready: bool,
+    pub ok: bool,
+    pub step: Option<String>,
+    pub done: Option<u64>,
+    pub total: Option<u64>,
+    pub pending: Vec<i64>,
+    pub io: Option<u64>,
+    pub pid: Option<u32>,
+}
+
+impl Answer {
+    pub fn from_json(v: &serde_json::Value, build: &str) -> Option<Self> {
+        if v["build"] != build {
+            return None;
+        }
+        Some(Self {
+            ready: v["phase"] != "migrating",
+            ok: v["ok"] == true,
+            step: v["step"].as_str().map(str::to_string),
+            done: v["done"].as_u64(),
+            total: v["total"].as_u64(),
+            pending: v["pending"].as_array().map(|a| a.iter().filter_map(|n| n.as_i64()).collect()).unwrap_or_default(),
+            io: v["io"].as_u64(),
+            pid: v["pid"].as_u64().map(|p| p as u32),
+        })
+    }
+
+    fn depth(&self) -> Depth {
+        if self.ready {
+            return Depth::Ready;
+        }
+        match self.step.as_deref() {
+            Some("backup") => Depth::Backup,
+            Some("migrate") => Depth::Migrate,
+            Some("startup") => Depth::Startup,
+            _ => Depth::Open,
+        }
+    }
+
+    fn line(&self) -> String {
+        match self.depth() {
+            Depth::Open => "starting: opening the database".to_string(),
+            Depth::Backup => format!("database: backup {}/{} MB", self.done.unwrap_or(0) >> 20, self.total.unwrap_or(0) >> 20),
+            Depth::Migrate => format!("database: applying {}", self.pending.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", ")),
+            Depth::Startup => "startup tasks".to_string(),
+            Depth::Ready => "ready".to_string(),
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self.depth() {
+            Depth::Open => "open",
+            Depth::Backup => "backup",
+            Depth::Migrate => "migrate",
+            Depth::Startup => "startup",
+            Depth::Ready => "ready",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Verdict {
+    Wait,
+    Healthy,
+    Rollback(String),
+    Keep(String),
+}
+
+pub struct Watch {
+    build: String,
+    started: Instant,
+    last_answer: Option<Instant>,
+    mark: Option<(Option<String>, Option<u64>, Option<u64>)>,
+    mark_at: Instant,
+    pid: Option<u32>,
+    deepest: Option<Depth>,
+    ready_at: Option<Instant>,
+}
+
+fn span(d: Duration) -> String {
+    match (d.as_secs(), d.as_millis()) {
+        (s, _) if s >= 60 && s % 60 == 0 => format!("{} min", s / 60),
+        (s, _) if s > 0 => format!("{s}s"),
+        (_, ms) => format!("{ms}ms"),
+    }
+}
+
+impl Watch {
+    pub fn new(now: Instant, build: &str) -> Self {
+        Self { build: build.to_string(), started: now, last_answer: None, mark: None, mark_at: now, pid: None, deepest: None, ready_at: None }
+    }
+
+    fn fail_by_depth(&self, reason: String) -> Verdict {
+        match self.deepest {
+            Some(Depth::Migrate | Depth::Startup) => Verdict::Keep(reason),
+            _ => Verdict::Rollback(reason),
+        }
+    }
+
+    pub fn see(&mut self, now: Instant, answer: Option<Answer>, o: &Options) -> Verdict {
+        let Some(answer) = answer else {
+            return match self.last_answer {
+                None if now - self.started >= o.health_wait => Verdict::Rollback(format!("the service did not report build {} within {}s", self.build, o.health_wait.as_secs())),
+                Some(last) if now - last >= o.stall => self.fail_by_depth("the service stopped answering".to_string()),
+                _ => Verdict::Wait,
+            };
+        };
+        self.last_answer = Some(now);
+        if let Some(first) = self.pid {
+            if answer.pid.is_some_and(|p| p != first) {
+                return self.fail_by_depth("the service restarted".to_string());
+            }
+        } else {
+            self.pid = answer.pid;
+        }
+        let depth = answer.depth();
+        self.deepest = Some(self.deepest.map_or(depth, |d| d.max(depth)));
+        if answer.ready {
+            let since = *self.ready_at.get_or_insert(now);
+            if answer.ok {
+                return Verdict::Healthy;
+            }
+            if now - since >= o.health_wait {
+                return Verdict::Rollback(format!("the service answered but stayed unhealthy for {}s", o.health_wait.as_secs()));
+            }
+            return Verdict::Wait;
+        }
+        let mark = (answer.step.clone(), answer.done, answer.io);
+        if self.mark.as_ref() != Some(&mark) {
+            self.mark = Some(mark);
+            self.mark_at = now;
+            return Verdict::Wait;
+        }
+        if now - self.mark_at >= o.stall {
+            return self.fail_by_depth(format!("the database update made no progress for {} (step {})", span(o.stall), answer.label()));
+        }
+        Verdict::Wait
+    }
+}
+
+async fn wait_new(o: &Options, build: &str, log: &dyn Fn(&str)) -> anyhow::Result<Verdict> {
+    let client = http(Duration::from_secs(5))?;
+    let mut watch = Watch::new(Instant::now(), build);
+    let mut shown: Option<&'static str> = None;
+    let mut written = Instant::now();
     loop {
-        if let Ok(res) = client.get(&o.health_url).send().await {
-            if let Ok(v) = res.json::<serde_json::Value>().await {
-                if v["ok"] == true && v["build"] == build {
-                    return true;
+        let answer = match client.get(&o.health_url).send().await {
+            Ok(res) => res.json::<serde_json::Value>().await.ok().and_then(|v| Answer::from_json(&v, build)),
+            Err(_) => None,
+        };
+        let now = Instant::now();
+        if let Some(a) = &answer {
+            let changed = shown != Some(a.label());
+            if changed || now - written >= o.state_refresh {
+                if changed {
+                    log(&a.line());
                 }
+                write_state(&o.dir, Phase::Running, build, &format!("health:{}", a.label()), None);
+                shown = Some(a.label());
+                written = now;
             }
         }
-        if tokio::time::Instant::now() >= deadline {
-            return false;
+        let verdict = watch.see(now, answer, o);
+        if verdict != Verdict::Wait {
+            return Ok(verdict);
         }
         tokio::time::sleep(o.health_every).await;
     }
@@ -292,6 +464,41 @@ fn fail_state(o: &Options, build: &str, step: &str, e: anyhow::Error) -> anyhow:
     anyhow::anyhow!(msg)
 }
 
+async fn guarded_rollback(o: &Options, build: &str, old: &Path, msg: String, log: &dyn Fn(&str)) -> anyhow::Error {
+    log(&format!("{msg}; rolling back"));
+    drained(o, log).await;
+    if let Err(e) = systemctl(&o.systemctl, &["stop", "nier"]).await {
+        return fail_state(o, build, "rollback", e);
+    }
+    let keep = match crate::db::unknown_applied(&o.db_path).await {
+        Ok(versions) if versions.is_empty() && old.file_name().is_some_and(|n| n == o.current_build.as_str()) => None,
+        Ok(versions) if versions.is_empty() => Some(format!("{msg}; the previous release {} is not build {}: kept {build}", old.display(), o.current_build)),
+        Ok(versions) => Some(format!("{msg}; the database already has version(s) {versions:?}, which build {} does not know: kept {build}", o.current_build)),
+        Err(e) => Some(format!("{msg}; the database could not be read ({e}): kept {build}")),
+    };
+    let Some(reason) = keep else {
+        if let Err(e) = switch_current(&o.dir, old) {
+            return fail_state(o, build, "rollback", e);
+        }
+        if let Err(e) = restart_stopped(&o.systemctl).await {
+            return fail_state(o, build, "rollback", e);
+        }
+        write_state(&o.dir, Phase::RolledBack, build, "health", Some(msg.clone()));
+        return anyhow::anyhow!(msg);
+    };
+    log(&reason);
+    if let Err(e) = restart_stopped(&o.systemctl).await {
+        return fail_state(o, build, "rollback", e);
+    }
+    write_state(&o.dir, Phase::Failed, build, "kept", Some(reason.clone()));
+    anyhow::anyhow!(reason)
+}
+
+async fn restart_stopped(bin: &str) -> anyhow::Result<()> {
+    systemctl(bin, &["daemon-reload"]).await?;
+    systemctl(bin, &["start", "nier"]).await
+}
+
 pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
     let latest = fetch_latest(&o.url).await?;
     if !is_newer(&o.current_build, o.current_time, &latest) {
@@ -326,23 +533,41 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
         restart(&o.systemctl).await.map_err(|e| ("restart", e))?;
         log("waiting for health");
         write_state(&o.dir, Phase::Running, &build, "health", None);
-        if !healthy_on(o, &build).await {
-            return Err(("health", anyhow::anyhow!("the service did not report build {build} within {}s", o.health_wait.as_secs())));
-        }
-        Ok(())
+        wait_new(o, &build, log).await.map_err(|e| ("health", e))
     };
-    if let Err((step, e)) = go.await {
-        let msg = format!("{step}: {e}");
-        let Some(old) = old_target else {
-            write_state(&o.dir, Phase::Failed, &build, step, Some(msg.clone()));
+    let verdict = match go.await {
+        Ok(v) => v,
+        Err((step, e)) => {
+            let msg = format!("{step}: {e}");
+            let Some(old) = old_target else {
+                write_state(&o.dir, Phase::Failed, &build, step, Some(msg.clone()));
+                anyhow::bail!(msg);
+            };
+            log(&format!("{msg}; rolling back"));
+            let _ = switch_current(&o.dir, &old);
+            drained(o, log).await;
+            let _ = restart(&o.systemctl).await;
+            write_state(&o.dir, Phase::RolledBack, &build, step, Some(msg.clone()));
             anyhow::bail!(msg);
-        };
-        log(&format!("{msg}; rolling back"));
-        let _ = switch_current(&o.dir, &old);
-        drained(o, log).await;
-        let _ = restart(&o.systemctl).await;
-        write_state(&o.dir, Phase::RolledBack, &build, step, Some(msg.clone()));
-        anyhow::bail!(msg);
+        }
+    };
+    match verdict {
+        Verdict::Wait => unreachable!("wait_new returns only a final verdict"),
+        Verdict::Healthy => {}
+        Verdict::Keep(r) => {
+            let msg = format!("{r}; the database update had started, so the old build may no longer start on it: {build} keeps running");
+            write_state(&o.dir, Phase::Failed, &build, "kept", Some(msg.clone()));
+            log(&msg);
+            anyhow::bail!(msg);
+        }
+        Verdict::Rollback(r) => {
+            let msg = format!("health: {r}");
+            let Some(old) = old_target else {
+                write_state(&o.dir, Phase::Failed, &build, "health", Some(msg.clone()));
+                anyhow::bail!(msg);
+            };
+            return Err(guarded_rollback(o, &build, &old, msg, log).await);
+        }
     }
     let mut protect = vec![release];
     if let Some(old) = &old_target {
@@ -514,5 +739,112 @@ mod tests {
         let mut left: Vec<String> = std::fs::read_dir(&releases).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(left, ["a", "c", "d", "e"]);
+    }
+
+    fn opts() -> Options {
+        Options {
+            url: String::new(),
+            dir: PathBuf::new(),
+            current_build: "old".into(),
+            current_time: 0,
+            systemctl: String::new(),
+            health_url: String::new(),
+            health_wait: Duration::from_secs(60),
+            health_every: Duration::from_secs(1),
+            drain_wait: Duration::from_secs(120),
+            retry_delay: Duration::from_secs(20),
+            stall: Duration::from_secs(STALL_SECS),
+            state_refresh: Duration::from_secs(STATE_REFRESH_SECS),
+            db_path: PathBuf::new(),
+        }
+    }
+
+    fn migrating(step: &str, done: u64) -> Option<Answer> {
+        Some(Answer { step: Some(step.into()), done: Some(done), pid: Some(7), ..Answer::default() })
+    }
+
+    fn ready(ok: bool) -> Option<Answer> {
+        Some(Answer { ready: true, ok, pid: Some(7), ..Answer::default() })
+    }
+
+    fn secs(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    #[test]
+    fn migrating_ten_minutes_with_progress_then_ready_is_healthy() {
+        let (o, t0) = (opts(), Instant::now());
+        let mut w = Watch::new(t0, "new");
+        for i in 0..=20 {
+            assert_eq!(w.see(t0 + secs(i * 30), migrating("backup", i), &o), Verdict::Wait, "at {}s", i * 30);
+        }
+        assert_eq!(w.see(t0 + secs(601), ready(true), &o), Verdict::Healthy);
+    }
+
+    #[test]
+    fn migrating_with_a_frozen_mark_in_migrate_keeps() {
+        let (o, t0) = (opts(), Instant::now());
+        let mut w = Watch::new(t0, "new");
+        assert_eq!(w.see(t0, migrating("migrate", 0), &o), Verdict::Wait);
+        assert_eq!(w.see(t0 + secs(599), migrating("migrate", 0), &o), Verdict::Wait);
+        let Verdict::Keep(why) = w.see(t0 + secs(600), migrating("migrate", 0), &o) else { panic!("expected Keep") };
+        assert!(why.contains("no progress for 10 min (step migrate)"), "{why}");
+    }
+
+    #[test]
+    fn a_frozen_backup_rolls_back() {
+        let (o, t0) = (opts(), Instant::now());
+        let mut w = Watch::new(t0, "new");
+        assert_eq!(w.see(t0, migrating("backup", 5), &o), Verdict::Wait);
+        assert!(matches!(w.see(t0 + secs(600), migrating("backup", 5), &o), Verdict::Rollback(_)));
+    }
+
+    #[test]
+    fn a_restart_after_migrate_keeps_and_during_backup_rolls_back() {
+        let (o, t0) = (opts(), Instant::now());
+        let mut w = Watch::new(t0, "new");
+        w.see(t0, migrating("migrate", 0), &o);
+        let again = Some(Answer { pid: Some(8), ..migrating("migrate", 0).unwrap() });
+        assert!(matches!(w.see(t0 + secs(5), again, &o), Verdict::Keep(why) if why == "the service restarted"));
+        let mut w = Watch::new(t0, "new");
+        w.see(t0, migrating("backup", 0), &o);
+        let again = Some(Answer { pid: Some(8), ..migrating("backup", 1).unwrap() });
+        assert!(matches!(w.see(t0 + secs(5), again, &o), Verdict::Rollback(why) if why == "the service restarted"));
+    }
+
+    #[test]
+    fn no_answer_after_migrate_keeps() {
+        let (o, t0) = (opts(), Instant::now());
+        let mut w = Watch::new(t0, "new");
+        w.see(t0, migrating("migrate", 0), &o);
+        assert_eq!(w.see(t0 + secs(599), None, &o), Verdict::Wait);
+        assert!(matches!(w.see(t0 + secs(600), None, &o), Verdict::Keep(why) if why == "the service stopped answering"));
+    }
+
+    #[test]
+    fn ready_but_not_ok_for_the_wait_rolls_back() {
+        let (o, t0) = (opts(), Instant::now());
+        let mut w = Watch::new(t0, "new");
+        assert_eq!(w.see(t0, ready(false), &o), Verdict::Wait);
+        assert_eq!(w.see(t0 + secs(59), ready(false), &o), Verdict::Wait);
+        assert!(matches!(w.see(t0 + secs(60), ready(false), &o), Verdict::Rollback(_)));
+    }
+
+    #[test]
+    fn no_answer_from_the_new_build_for_the_wait_rolls_back() {
+        let (o, t0) = (opts(), Instant::now());
+        let mut w = Watch::new(t0, "new");
+        assert_eq!(w.see(t0 + secs(59), None, &o), Verdict::Wait);
+        assert!(matches!(w.see(t0 + secs(60), None, &o), Verdict::Rollback(why) if why == "the service did not report build new within 60s"));
+    }
+
+    #[test]
+    fn answers_from_another_build_count_as_none() {
+        let other = serde_json::json!({"ok": true, "build": "old"});
+        assert_eq!(Answer::from_json(&other, "new"), None);
+        let mine = serde_json::json!({"ok": false, "phase": "migrating", "step": "backup", "done": 3, "total": 9, "pid": 4, "build": "new", "pending": [43]});
+        let a = Answer::from_json(&mine, "new").unwrap();
+        assert_eq!((a.ready, a.ok, a.step.as_deref(), a.done, a.total, a.pid, a.pending), (false, false, Some("backup"), Some(3), Some(9), Some(4), vec![43]));
+        assert!(Answer::from_json(&serde_json::json!({"ok": true, "build": "new"}), "new").unwrap().ready);
     }
 }
