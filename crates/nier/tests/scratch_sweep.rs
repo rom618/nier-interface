@@ -797,3 +797,21 @@ async fn a_cross_compiled_build_counts_as_the_last_use() {
     let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
     assert!(by_deps.exists() && by_fingerprint.exists(), "{r:?}");
 }
+
+#[tokio::test]
+async fn the_daily_sweep_logs_each_folder_it_removes_with_its_size() {
+    let fx = fixture().await;
+    let wt = worktree(&fx, "done", false);
+    old(&wt);
+    let stale = target(&fx, "target-old", 5);
+    let (mut feed, guard) = capture();
+    let dry = scratch_sweep::run(&fx.env.state, true).await.unwrap();
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    drop(guard);
+    assert_eq!((dry.targets, dry.worktrees, r.targets, r.worktrees), (1, 1, 1, 1), "{r:?}");
+    let lines: Vec<_> = feed.drain().into_iter().filter(|l| l.msg.ends_with(" removed")).collect();
+    let mut got: Vec<_> = lines.iter().map(|l| (l.msg.as_str(), l.fields.contains_key("path"), l.fields.get("bytes").cloned())).collect();
+    got.sort_by(|a, b| a.0.cmp(b.0));
+    let bytes = |dir: &Path| r.entries.iter().find(|e| e.path == dir.to_string_lossy()).map(|e| json!(e.bytes));
+    assert_eq!(got, vec![("build folder removed", true, bytes(&stale)), ("worktree removed", true, bytes(&wt))], "{lines:?}");
+}

@@ -108,6 +108,11 @@ impl Sweep {
             self.report.targets += 1;
         }
         self.report.bytes += bytes;
+        if removed {
+            let path = dir.to_string_lossy();
+            let what = if kind == KIND_WORKTREE { "worktree removed" } else { "build folder removed" };
+            tracing::info!(target: "applog", component = "scratch_sweep", topic = topic_id, path = %path, bytes, "{what}");
+        }
         let status = if removed { STATUS_REMOVED } else { STATUS_PLANNED };
         self.report.entries.push(SweepEntry { topic_id, kind: kind.into(), path: dir.to_string_lossy().into_owned(), bytes, status: status.into() });
     }
