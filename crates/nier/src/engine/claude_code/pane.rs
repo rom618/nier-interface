@@ -1,9 +1,6 @@
 pub fn input_box_shown(pane: &str) -> bool {
     let lines: Vec<&str> = pane.lines().collect();
-    lines.windows(2).any(|w| {
-        let rule = w[0].trim();
-        !rule.is_empty() && rule.chars().all(|c| c == '─') && w[1].trim_start().starts_with('❯')
-    })
+    box_top(&lines).is_some()
 }
 
 const ACTIVITY_LINES: usize = 4;
@@ -19,8 +16,16 @@ fn is_rule(l: &str) -> bool {
     !r.is_empty() && r.chars().all(|c| c == '─')
 }
 
+const TITLED_RULE_MIN: usize = 10;
+
+/// The rule above the box carries the conversation's title once it has one: a run of rule characters, the title, a rule character.
+fn is_top_rule(l: &str) -> bool {
+    let r = l.trim();
+    is_rule(r) || (r.ends_with('─') && r.chars().take_while(|c| *c == '─').count() >= TITLED_RULE_MIN)
+}
+
 fn box_top(lines: &[&str]) -> Option<usize> {
-    (0..lines.len().saturating_sub(1)).rev().find(|&i| is_rule(lines[i]) && lines[i + 1].trim_start().starts_with('❯'))
+    (0..lines.len().saturating_sub(1)).rev().find(|&i| is_top_rule(lines[i]) && lines[i + 1].trim_start().starts_with('❯'))
 }
 
 const PLACEHOLDER_HINT: &str = "Try \"";
@@ -55,6 +60,18 @@ mod tests {
         let trust = "Do you trust the files in this folder?\n\n❯ 1. Yes, proceed\n  2. No, exit\n";
         assert!(!input_box_shown(trust));
         assert!(!input_box_shown(""));
+    }
+
+    #[test]
+    fn the_box_of_a_titled_conversation_is_read_like_any_other() {
+        let long = "─".repeat(188);
+        let bottom = "─".repeat(200);
+        let pane = |body: &str| format!("● earlier answer\n{long} sentient ─\n{body}\n{bottom}\n  ⏵⏵ auto mode on\n");
+        assert!(input_box_shown(&pane("❯ ")));
+        assert_eq!(input_box_text(&pane("❯ ")), Some(String::new()));
+        assert_eq!(input_box_text(&pane("❯ hello there\n  and more")), Some("hello there\nand more".to_string()));
+        assert!(activity_above_box(&format!("✻ Thinking… (3s · esc to interrupt)\n{}", pane("❯ "))));
+        assert!(!input_box_shown("─ a line of the answer ─\n❯ 1. Yes\n"));
     }
 
     #[test]

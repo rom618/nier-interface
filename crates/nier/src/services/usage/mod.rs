@@ -119,6 +119,7 @@ impl JsonApi for HttpJson {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Limits {
     pub refuse: Option<String>,
+    pub exhausted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

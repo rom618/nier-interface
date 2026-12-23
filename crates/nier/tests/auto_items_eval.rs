@@ -1,15 +1,8 @@
-use nier::services::auto_items::{MODEL, Need, prompt, validate, without_named_open_items};
+use nier::services::auto_items::{MODEL, prompt, validate};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::process::{Command, Stdio};
-
-fn kind_name(need: Need) -> &'static str {
-    match need {
-        Need::Question => "question",
-        Need::Todo => "todo",
-    }
-}
 
 fn ask(model: &str, prompt: &str) -> String {
     let dir = std::env::temp_dir();
@@ -41,7 +34,7 @@ fn the_classifier_on_real_replies() {
     for case in &cases {
         let name = case["name"].as_str().unwrap();
         let reply = case["reply"].as_str().unwrap();
-        let want = case["expect"].as_str();
+        let want = case["expect"].as_str().filter(|w| *w == "question");
         let open: Vec<(i64, String, String)> =
             case["open"].as_array().unwrap().iter().map(|o| (o["id"].as_i64().unwrap(), o["kind"].as_str().unwrap().to_string(), o["text"].as_str().unwrap().to_string())).collect();
         for run in 1..=runs {
@@ -54,9 +47,7 @@ fn the_classifier_on_real_replies() {
                     continue;
                 }
             };
-            let open_ids: Vec<i64> = open.iter().map(|o| o.0).collect();
-            let found = without_named_open_items(found, &open_ids);
-            let got: Vec<&str> = found.iter().map(|f| kind_name(f.need)).collect();
+            let got: Vec<&str> = found.iter().map(|_| "question").collect();
             let allowed = case["count"].as_u64().unwrap_or(1);
             let mut right = 0;
             for k in &got {
@@ -68,7 +59,6 @@ fn the_classifier_on_real_replies() {
                 }
             }
             if let Some(w) = want {
-                let w = ["question", "todo"].into_iter().find(|k| *k == w).unwrap();
                 *expected.entry(w).or_default() += 1;
                 if right == 0 {
                     *fneg.entry(w).or_default() += 1;
@@ -78,7 +68,7 @@ fn the_classifier_on_real_replies() {
         }
     }
     println!("model {model}, {} cases x {runs} runs, {unusable} unusable answers", cases.len());
-    for k in ["question", "todo"] {
+    for k in ["question"] {
         let (t, f) = (tp.get(k).copied().unwrap_or(0), fp.get(k).copied().unwrap_or(0));
         let (e, m) = (expected.get(k).copied().unwrap_or(0), fneg.get(k).copied().unwrap_or(0));
         let precision = if t + f > 0 { format!("{:.0}%", 100.0 * t as f64 / (t + f) as f64) } else { "n/a".into() };
