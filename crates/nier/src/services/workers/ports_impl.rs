@@ -10,6 +10,10 @@ impl WorkerControl for AppState {
         messages::send_message(self, thread_id, text).await
     }
 
+    async fn send_message_ids(&self, thread_id: i64, text: &str, client_ids: &[String]) -> ServiceResult<EventView> {
+        Ok(messages::send_as_ids(self, thread_id, text, Origin::Person, None, client_ids).await?.0)
+    }
+
     async fn send_with_context(&self, thread_id: i64, text: &str, context: &str) -> ServiceResult<EventView> {
         messages::send_with_context(self, thread_id, text, context).await
     }
@@ -88,8 +92,8 @@ impl WorkerControl for AppState {
         messages::deliver_text(self, thread_id, text).await
     }
 
-    async fn accept_message(&self, thread_id: i64, text: &str, origin: Origin, context: Option<&str>, from_held: bool) -> ServiceResult<Accepted> {
-        messages::accept_message(self, thread_id, text, origin, context, from_held).await
+    async fn accept_message(&self, thread_id: i64, text: &str, origin: Origin, context: Option<&str>, from_held: bool, client_ids: &[String]) -> ServiceResult<Accepted> {
+        messages::accept_message(self, thread_id, text, origin, context, from_held, client_ids).await
     }
 
     async fn flush_held(&self, thread_id: i64) {

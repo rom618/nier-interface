@@ -8,13 +8,13 @@ import { appliesNote } from "../../logic/meta";
 import { takeBackTarget, withHeld, withoutHeld } from "../../logic/queue";
 import { UNSENT_RETRYING, replaceLocal } from "../../logic/events";
 import { drafts, returnedDraft } from "../../logic/drafts";
-import { retryDelay, unsent } from "../../logic/unsent";
+import { LEASE_MS, WINDOW, retryDelay, unsent } from "../../logic/unsent";
 import { isPendingId } from "../../logic/pending";
 import { currentCaps, currentThread } from "../selectors";
 import { rt } from "../runtime";
 import { getState, set } from "../store";
 import { setSending } from "./items";
-import { fail, loadThread, localEvent, patchDelivery, toast } from "./nav";
+import { applyEvent, fail, loadThread, localEvent, patchDelivery, toast } from "./nav";
 import { askSide, openAgents } from "./side";
 import { PERM_MODES, applyMode, openPerms } from "./perms";
 
@@ -101,7 +101,7 @@ function postLocal(thread: number, id: number) {
     .then((real) => {
       target = real;
       posted = true;
-      unsent.add(real, { clientId: job.clientId, text: job.text, shell: job.shell, now: job.now, created: Date.now() });
+      unsent.add(real, { clientId: job.clientId, text: job.text, shell: job.shell, now: job.now, created: Date.now(), owner: WINDOW, lease: Date.now() + LEASE_MS });
       return api.sendMessage(real, { text: job.shell ? `!${job.text}` : job.text, ...(job.now ? { now: true } : {}), client_id: job.clientId });
     })
     .then((out) => {
@@ -146,14 +146,19 @@ export function retryUnsentNow() {
 
 export function resumeUnsent() {
   const live = new Set([...rt.inFlight.values()].map((j) => j.clientId));
+  const now = Date.now();
   for (const thread of unsent.threads()) {
-    for (const u of unsent.list(thread)) {
+    for (const u of unsent.claimable(thread, now)) {
       if (live.has(u.clientId)) continue;
-      const id = rt.localId;
+      const id = rt.localId--;
       rt.inFlight.set(id, { thread, text: u.text, shell: u.shell, now: u.now, clientId: u.clientId, remember: true });
-      if (getState().events[thread]) localEvent(thread, "user_text", { text: u.text, shell: u.shell, queued: false, delivery: "sending" }, "user");
-      else rt.localId--;
-      postLocal(thread, id);
+      void loadThread(thread).then(() => {
+        if (!rt.inFlight.has(id)) return;
+        const list = getState().events[thread] ?? [];
+        const seq = (list.length ? list[list.length - 1].seq : 0) + 1;
+        applyEvent({ id, thread_id: thread, seq, ts: Date.now(), kind: "user_text", role: "user", body: { text: u.text, shell: u.shell, queued: false, delivery: "sending" } });
+        postLocal(thread, id);
+      });
     }
   }
 }
@@ -161,6 +166,7 @@ export function resumeUnsent() {
 rt.onLive = () => {
   retryUnsentNow();
   resumeUnsent();
+  rt.resumeTimer ??= setInterval(resumeUnsent, LEASE_MS / 2);
 };
 
 export function sendComposer(text: string, shell: boolean, now = false, remember = false): boolean {

@@ -45,38 +45,38 @@ macro_rules! event_select {
 }
 
 pub async fn append(pool: &Pool, e: &NewEvent<'_>) -> Result<Option<EventRow>, DbError> {
+    Ok(match append_ids(pool, e, &[]).await? {
+        super::client_ids::Appended::Stored(row) => Some(row),
+        _ => None,
+    })
+}
+
+pub async fn append_ids(pool: &Pool, e: &NewEvent<'_>, client_ids: &[String]) -> Result<super::client_ids::Appended, DbError> {
+    use super::client_ids::{Appended, claim};
     let mut tx = super::begin_write(pool).await?;
     let result = sqlx::query(
         "INSERT OR IGNORE INTO events (thread_id, seq, ts, kind, role, body_json, internal, source_uuid)
          SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5, ?6, ?7 FROM events WHERE thread_id = ?1",
     )
-    .bind(e.thread_id)
-    .bind(e.ts)
-    .bind(e.kind)
-    .bind(e.role)
-    .bind(e.body_json)
-    .bind(e.internal)
-    .bind(e.source_uuid)
+    .bind(e.thread_id).bind(e.ts).bind(e.kind).bind(e.role).bind(e.body_json).bind(e.internal).bind(e.source_uuid)
     .execute(&mut *tx)
     .await?;
     if result.rows_affected() == 0 {
         tx.rollback().await?;
-        return Ok(None);
+        return Ok(Appended::Ignored);
     }
     let id = result.last_insert_rowid();
+    if let Some(existing) = claim(&mut tx, e.thread_id, client_ids, id).await? {
+        tx.rollback().await?;
+        return Ok(get(pool, existing).await?.map_or(Appended::Ignored, Appended::Duplicate));
+    }
     if let Some(text) = e.fts_text {
-        sqlx::query("INSERT INTO events_fts (rowid, text, thread_id, topic_id) VALUES (?, ?, ?, ?)")
-            .bind(id)
-            .bind(text)
-            .bind(e.thread_id)
-            .bind(e.topic_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query("INSERT INTO events_fts (rowid, text, thread_id, topic_id) VALUES (?, ?, ?, ?)").bind(id).bind(text).bind(e.thread_id).bind(e.topic_id).execute(&mut *tx).await?;
     }
     sqlx::query("UPDATE topics SET updated = ? WHERE id = ?").bind(e.ts).bind(e.topic_id).execute(&mut *tx).await?;
     let row = sqlx::query_as(event_select!("WHERE id = ?")).bind(id).fetch_optional(&mut *tx).await?;
     tx.commit().await?;
-    Ok(row)
+    Ok(row.map_or(Appended::Ignored, Appended::Stored))
 }
 
 pub struct NewImported<'a> {

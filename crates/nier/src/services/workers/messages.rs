@@ -1,7 +1,7 @@
 use crate::AppState;
 use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::conversation::{self, Append, EventView};
+use crate::services::conversation::{self, Append, Appended, EventView};
 use std::time::Duration;
 use super::*;
 use crate::services::ports::Accepted;
@@ -62,7 +62,7 @@ pub async fn deliver_text(state: &AppState, thread_id: i64, text: &str) -> Servi
     Ok(())
 }
 
-pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin: Origin, context: Option<&str>, from_held: bool) -> ServiceResult<Accepted> {
+pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin: Origin, context: Option<&str>, from_held: bool, client_ids: &[String]) -> ServiceResult<Accepted> {
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     match thread.state.as_str() {
         "done" => return Err(ServiceError::Conflict("thread is done".into())),
@@ -96,18 +96,26 @@ pub async fn accept_message(state: &AppState, thread_id: i64, text: &str, origin
         return Err(e);
     }
     let appended = if from_held {
-        crate::services::delivery::append_flush(state, thread_id, text, sent_text.as_deref(), outbox.is_some()).await
+        crate::services::delivery::append_flush_ids(state, thread_id, text, sent_text.as_deref(), outbox.is_some(), client_ids).await
     } else {
-        crate::services::delivery::append_message(state, thread_id, text, sent_text.as_deref(), outbox.is_some()).await
+        crate::services::delivery::append_message_ids(state, thread_id, text, sent_text.as_deref(), outbox.is_some(), client_ids).await
     };
-    let event = match appended {
-        Ok(e) => e,
+    let (event, duplicate) = match appended {
+        Ok(Appended::Stored(e)) => (e, false),
+        Ok(Appended::Duplicate(e)) => (e, true),
+        Ok(Appended::Ignored) => {
+            release(&outbox);
+            return Err(ServiceError::Internal("message event was not stored".into()));
+        }
         Err(e) => {
             release(&outbox);
             return Err(e);
         }
     };
-    Ok(Accepted { event, sent_text: sent_text.unwrap_or_else(|| text.to_string()), outbox: outbox.map(|(_, rows)| rows) })
+    if duplicate {
+        release(&outbox);
+    }
+    Ok(Accepted { event, sent_text: sent_text.unwrap_or_else(|| text.to_string()), outbox: if duplicate { None } else { outbox.map(|(_, rows)| rows) }, duplicate })
 }
 
 pub async fn send_message(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<EventView> {
@@ -123,11 +131,17 @@ pub async fn send_from_app(state: &AppState, thread_id: i64, text: &str) -> Serv
 }
 
 pub(super) async fn send_as(state: &AppState, thread_id: i64, text: &str, origin: Origin, context: Option<&str>) -> ServiceResult<EventView> {
+    Ok(send_as_ids(state, thread_id, text, origin, context, &[]).await?.0)
+}
+
+pub(super) async fn send_as_ids(state: &AppState, thread_id: i64, text: &str, origin: Origin, context: Option<&str>, client_ids: &[String]) -> ServiceResult<(EventView, bool)> {
     state.disk.ensure_room()?;
     validate_message(text)?;
-    let accepted = accept_message(state, thread_id, text, origin, context, false).await?;
-    crate::services::delivery::enqueue(state, thread_id, crate::services::delivery::Job::Message { event_id: accepted.event.id, text: accepted.sent_text, outbox: accepted.outbox });
-    Ok(accepted.event)
+    let accepted = accept_message(state, thread_id, text, origin, context, false, client_ids).await?;
+    if !accepted.duplicate {
+        crate::services::delivery::enqueue(state, thread_id, crate::services::delivery::Job::Message { event_id: accepted.event.id, text: accepted.sent_text, outbox: accepted.outbox });
+    }
+    Ok((accepted.event, accepted.duplicate))
 }
 
 pub enum Posted {
@@ -136,37 +150,33 @@ pub enum Posted {
 }
 
 pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: bool, client_id: Option<&str>) -> ServiceResult<Posted> {
-    if let Some(cid) = client_id
-        && let Some(row) = crate::db::client_ids::event_of(&state.pool, thread_id, cid).await?
-    {
-        return Ok(Posted::Sent(EventView::from(row), Vec::new()));
+    let ids: Vec<String> = client_id.map(str::to_string).into_iter().collect();
+    if let Some(cid) = client_id {
+        if let Some(row) = crate::db::client_ids::event_of(&state.pool, thread_id, cid).await? {
+            return Ok(Posted::Sent(EventView::from(row), Vec::new()));
+        }
+        if let Some(held) = crate::db::client_ids::held_of(&state.pool, thread_id, cid).await? {
+            return Ok(Posted::Held(held));
+        }
     }
-    let posted = post_new(state, thread_id, text, now).await?;
-    if let (Some(cid), Posted::Sent(e, _)) = (client_id, &posted) {
-        crate::db::client_ids::set(&state.pool, e.id, cid).await?;
-    }
-    Ok(posted)
-}
-
-async fn post_new(state: &AppState, thread_id: i64, text: &str, now: bool) -> ServiceResult<Posted> {
     state.disk.ensure_room()?;
     validate_message(text)?;
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let overtaken = if matches!(thread.state.as_str(), "done" | "paused") { Vec::new() } else { crate::services::pending_overtake::overtake_thread(state, thread_id).await? };
     if overtaken.is_empty() && !now && !text.starts_with('!') && crate::services::held::should_hold(state, &thread).await? {
-        return Ok(Posted::Held(crate::services::held::hold(state, thread_id, text).await?));
+        return Ok(Posted::Held(crate::services::held::hold(state, thread_id, text, client_id).await?));
     }
     if !now && super::control::dialog_shown(state, thread_id).await {
         let note = overtaken.iter().filter(|o| o.blocked).filter_map(|o| o.context.as_deref()).collect::<Vec<_>>().join("\n");
         let held = if note.is_empty() { text.to_string() } else { format!("{note}\n{text}") };
-        let id = crate::services::held::hold(state, thread_id, &held).await?;
+        let id = crate::services::held::hold(state, thread_id, &held, client_id).await?;
         if let Err(e) = crate::services::pending_kept::adopt_thread(state, thread_id).await {
             tracing::warn!(error = %e, thread_id, "the open question dialog was not adopted as a form");
         }
         return Ok(Posted::Held(id));
     }
-    let ids = overtaken.iter().filter(|o| !o.blocked).map(|o| o.pending_id).collect();
+    let ids_of_forms = overtaken.iter().filter(|o| !o.blocked).map(|o| o.pending_id).collect();
     let context = overtaken.iter().filter(|o| !o.blocked).filter_map(|o| o.context.as_deref()).collect::<Vec<_>>().join("\n");
-    let event = if context.is_empty() { send_message(state, thread_id, text).await? } else { send_with_context(state, thread_id, text, &context).await? };
-    Ok(Posted::Sent(event, ids))
+    let (event, _) = send_as_ids(state, thread_id, text, Origin::Person, (!context.is_empty()).then_some(context.as_str()), &ids).await?;
+    Ok(Posted::Sent(event, ids_of_forms))
 }

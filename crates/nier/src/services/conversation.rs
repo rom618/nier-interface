@@ -107,32 +107,45 @@ pub fn match_expression(q: &str) -> Option<String> {
 }
 
 pub async fn append(state: &AppState, a: Append) -> ServiceResult<Option<EventView>> {
+    Ok(match append_ids(state, a, &[]).await? {
+        Appended::Stored(e) => Some(e),
+        _ => None,
+    })
+}
+
+pub enum Appended {
+    Stored(EventView),
+    Duplicate(EventView),
+    Ignored,
+}
+
+pub async fn append_ids(state: &AppState, a: Append, client_ids: &[String]) -> ServiceResult<Appended> {
     let thread = topics::get_thread(&state.pool, a.thread_id).await?.ok_or(ServiceError::NotFound)?;
     let (body, _) = redact::redact_body(a.kind, &a.body, &redact::live_paths(state));
     let body_json = body.to_string();
     let fts = if a.internal { None } else { searchable_text(a.kind, &body) };
     let ts = a.ts.unwrap_or_else(now_ms);
-    let row = q::append(
-        &state.pool,
-        &NewEvent {
-            thread_id: a.thread_id,
-            topic_id: thread.topic_id,
-            ts,
-            kind: a.kind,
-            role: a.role,
-            body_json: &body_json,
-            internal: a.internal,
-            source_uuid: a.source_uuid.as_deref(),
-            fts_text: fts.as_deref(),
-        },
-    )
-    .await?;
-    let Some(row) = row else { return Ok(None) };
+    let new = NewEvent {
+        thread_id: a.thread_id,
+        topic_id: thread.topic_id,
+        ts,
+        kind: a.kind,
+        role: a.role,
+        body_json: &body_json,
+        internal: a.internal,
+        source_uuid: a.source_uuid.as_deref(),
+        fts_text: fts.as_deref(),
+    };
+    let row = match q::append_ids(&state.pool, &new, client_ids).await? {
+        crate::db::client_ids::Appended::Stored(row) => row,
+        crate::db::client_ids::Appended::Duplicate(row) => return Ok(Appended::Duplicate(EventView::from(row))),
+        crate::db::client_ids::Appended::Ignored => return Ok(Appended::Ignored),
+    };
     let view = EventView::from(row);
     if !a.internal {
         state.bus.send(StreamMsg::Event { thread_id: a.thread_id, event: view.clone() });
     }
-    Ok(Some(view))
+    Ok(Appended::Stored(view))
 }
 
 pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str) -> ServiceResult<Option<i64>> {

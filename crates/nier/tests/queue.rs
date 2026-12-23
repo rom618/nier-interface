@@ -236,7 +236,7 @@ async fn held_messages_stay_until_they_are_sent() {
     })
     .await;
     let thread = env.new_thread("job").await;
-    let id = nier::db::held::insert(&env.state.pool, thread, "keep me", 1).await.unwrap();
+    let id = nier::db::held::insert(&env.state.pool, thread, "keep me", 1, None).await.unwrap();
     sqlx::query("UPDATE threads SET state = 'done' WHERE id = ?").bind(thread).execute(&env.state.pool).await.unwrap();
     let (s, v) = env.call("POST", &format!("/api/threads/{thread}/held/send"), None).await;
     assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("thread is done")));
@@ -347,4 +347,29 @@ async fn a_message_is_never_marked_delivered_while_a_dialog_is_open() {
     let e = env.wait_delivery(thread, event.id, "failed").await;
     assert_eq!(e["body"]["error"], nier::services::conversation::WHY_DIALOG_OPEN);
     assert_eq!(env.engine.sent(&name).len(), pasted);
+}
+
+#[tokio::test]
+async fn a_held_message_retried_with_its_client_id_stays_one_held_row_then_one_event() {
+    let env = holding_env().await;
+    let (thread, name) = busy_thread(&env).await;
+    let path = format!("/api/threads/{thread}/messages");
+    let (_, first) = env.call("POST", &path, Some(json!({"text": "later", "client_id": "h1"}))).await;
+    let (_, again) = env.call("POST", &path, Some(json!({"text": "later", "client_id": "h1"}))).await;
+    assert!(first["held_id"].as_i64().is_some());
+    assert_eq!(first["held_id"], again["held_id"]);
+    assert_eq!(held(&env, thread).await.len(), 1);
+    let pasted = env.engine.sent(&name).len();
+    end_turn(&env, &name);
+    env.wait_sent(&name, pasted + 1).await;
+    wait_for_empty_held(&env, thread).await;
+    let (_, after) = env.call("POST", &path, Some(json!({"text": "later", "client_id": "h1"}))).await;
+    assert!(after["event_id"].as_i64().is_some(), "{after}");
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert_eq!(env.engine.sent(&name).len(), pasted + 1);
+    assert_eq!(env.events(thread).await.iter().filter(|e| e["body"]["text"] == "later").count(), 1);
+}
+
+async fn wait_for_empty_held(env: &common::Env, thread: i64) {
+    common::wait_for("the held list emptying", async || held(env, thread).await.is_empty()).await;
 }

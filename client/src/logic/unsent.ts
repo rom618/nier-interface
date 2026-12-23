@@ -1,6 +1,8 @@
 const PREFIX = "nier.pending.";
 const DELAYS = [1000, 2000, 5000];
 const STEADY = 10000;
+export const LEASE_MS = 30000;
+export const WINDOW = crypto.randomUUID();
 
 export interface Unsent {
   clientId: string;
@@ -8,12 +10,15 @@ export interface Unsent {
   shell: boolean;
   now: boolean;
   created: number;
+  owner: string;
+  lease: number;
 }
 
 export interface UnsentStore {
   add(thread: number, u: Unsent): void;
   remove(thread: number, clientId: string): void;
   list(thread: number): Unsent[];
+  claimable(thread: number, now: number): Unsent[];
   threads(): number[];
 }
 
@@ -21,7 +26,7 @@ export const retryDelay = (attempt: number): number => DELAYS[attempt] ?? STEADY
 
 const isUnsent = (v: unknown): v is Unsent => {
   const u = v as Unsent;
-  return !!u && typeof u.clientId === "string" && typeof u.text === "string" && typeof u.shell === "boolean" && typeof u.now === "boolean" && typeof u.created === "number";
+  return !!u && typeof u.clientId === "string" && typeof u.text === "string" && typeof u.shell === "boolean" && typeof u.now === "boolean" && typeof u.created === "number" && typeof u.owner === "string" && typeof u.lease === "number";
 };
 
 type Storage_ = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
@@ -53,6 +58,7 @@ export function createUnsent(storage: Storage_ | null): UnsentStore {
       write(thread, read(thread).filter((x) => x.clientId !== clientId));
     },
     list: read,
+    claimable: (thread, now) => read(thread).filter((u) => u.owner === WINDOW || u.lease < now),
     threads() {
       if (!storage) return [];
       const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i) ?? "");

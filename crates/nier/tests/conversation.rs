@@ -261,7 +261,9 @@ async fn same_client_id_stores_one_event_and_answers_it_again() {
     let (_, page) = env.call("GET", &format!("/api/threads/{t}/events"), None).await;
     let users = page.as_array().unwrap().iter().filter(|e| e["kind"] == "user_text").count();
     assert_eq!(users, 2);
+}
 
+#[tokio::test]
 async fn a_joined_echo_of_two_equal_texts_claims_the_oldest_one() {
     let env = common::env().await;
     let t = thread(&env, "a").await;
@@ -309,4 +311,24 @@ async fn a_la_poste_forward_names_its_sender_from_the_original_message() {
     let from = |id: i64| page.as_array().unwrap().iter().find(|e| e["id"] == id).unwrap()["from_app"].clone();
     assert_eq!(from(by_header.id), json!({"kind": "laposte", "sender": "David"}));
     assert_eq!(from(gone.id), json!({"kind": "laposte", "sender": null}));
+}
+
+#[tokio::test]
+async fn two_simultaneous_posts_with_one_client_id_store_and_deliver_once() {
+    let env = common::env().await;
+    let t = thread(&env, "a").await;
+    let path = format!("/api/threads/{t}/messages");
+    let body = json!({"text": "hello", "client_id": "race"});
+    let ((s1, a), (s2, b)) = tokio::join!(env.call("POST", &path, Some(body.clone())), env.call("POST", &path, Some(body)));
+    assert_eq!((s1.as_u16(), s2.as_u16()), (200, 200));
+    assert_eq!(a["event_id"], b["event_id"]);
+    env.settle(t).await;
+    let name = env.engine.names()[0].clone();
+    assert_eq!(env.engine.sent(&name).iter().filter(|s| s.as_str() == "hello").count(), 1);
+    let users = env.events(t).await.iter().filter(|e| e["kind"] == "user_text").count();
+    assert_eq!(users, 1);
+    let (_, again) = env.call("POST", &path, Some(json!({"text": "hello", "client_id": "race"}))).await;
+    assert_eq!(again["event_id"], a["event_id"]);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(env.engine.sent(&name).iter().filter(|s| s.as_str() == "hello").count(), 1);
 }

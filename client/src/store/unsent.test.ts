@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Topic } from "../api/types";
 
-const { sendMessage, storage } = vi.hoisted(() => {
+const { sendMessage, listEvents, storage } = vi.hoisted(() => {
   const data = new Map<string, string>();
   const storage = {
     getItem: (k: string) => data.get(k) ?? null,
@@ -14,9 +14,9 @@ const { sendMessage, storage } = vi.hoisted(() => {
     },
   };
   vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: storage }));
-  return { sendMessage: vi.fn(), storage };
+  return { sendMessage: vi.fn(), listEvents: vi.fn().mockResolvedValue([]), storage };
 });
-vi.mock("../api/client", async (orig) => ({ ...(await orig<object>()), sendMessage }));
+vi.mock("../api/client", async (orig) => ({ ...(await orig<object>()), sendMessage, listEvents }));
 
 const store = await import("./store");
 const actions = await import("./actions");
@@ -86,12 +86,31 @@ describe("a message is not lost when the send fails", () => {
   });
 
   it("sends again, after a reload, what was still pending", async () => {
-    unsent.add(46, { clientId: "left-over", text: "from before the restart", shell: false, now: false, created: 1 });
+    unsent.add(46, { clientId: "left-over", text: "from before the restart", shell: false, now: false, created: 1, owner: "closed-window", lease: 0 });
     sendMessage.mockResolvedValue({ event_id: 12 });
     actions.resumeUnsent();
     await flush();
+    await flush();
     expect(sendMessage).toHaveBeenCalledWith(46, expect.objectContaining({ text: "from before the restart", client_id: "left-over" }));
     expect(unsent.list(46)).toEqual([]);
+  });
+
+  it("leaves alone what another open window is still sending", async () => {
+    unsent.add(46, { clientId: "theirs", text: "in flight elsewhere", shell: false, now: false, created: 1, owner: "other-window", lease: Date.now() + 20000 });
+    actions.resumeUnsent();
+    await flush();
+    await flush();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(unsent.list(46)).toHaveLength(1);
+  });
+
+  it("shows the bubble of a resumed message even when the thread was not loaded yet", async () => {
+    unsent.add(46, { clientId: "cold", text: "shown at once", shell: false, now: false, created: 1, owner: "closed-window", lease: 0 });
+    sendMessage.mockReturnValue(new Promise(() => {}));
+    actions.resumeUnsent();
+    await flush();
+    await flush();
+    expect(mine().map((e) => e.kind === "user_text" && e.body.text)).toEqual(["shown at once"]);
   });
 
   it("stops retrying and forgets the text when the person edits it", async () => {

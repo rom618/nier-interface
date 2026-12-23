@@ -45,8 +45,8 @@ pub async fn should_hold(state: &AppState, thread: &ThreadRow) -> ServiceResult<
     Ok(running_active || state.lanes.busy(thread.id))
 }
 
-pub async fn hold(state: &AppState, thread_id: i64, text: &str) -> ServiceResult<i64> {
-    let id = q::insert(&state.pool, thread_id, text, now_ms()).await?;
+pub async fn hold(state: &AppState, thread_id: i64, text: &str, client_id: Option<&str>) -> ServiceResult<i64> {
+    let id = q::insert(&state.pool, thread_id, text, now_ms(), client_id).await?;
     publish(state, thread_id).await;
     Ok(id)
 }
@@ -69,7 +69,8 @@ pub async fn send_now(state: &AppState, thread_id: i64) -> ServiceResult<EventVi
         return Err(ServiceError::Conflict("nothing is queued".into()));
     }
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
-    let sent = state.send_message(thread_id, &text).await;
+    let ids: Vec<String> = rows.iter().filter_map(|r| r.client_id.clone()).collect();
+    let sent = state.send_message_ids(thread_id, &text, &ids).await;
     match &sent {
         Ok(_) => clear_held(state, thread_id, &rows).await,
         Err(_) => state.lanes.untake_held(&rows),

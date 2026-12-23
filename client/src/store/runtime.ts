@@ -19,6 +19,7 @@ export const rt = {
   liveCounter: 0,
   waitLast: null as string | null,
   inFlight: new Map<number, { thread: number; text: string; shell: boolean; now: boolean; clientId: string; remember: boolean; hidden?: number[] }>(),
+  resumeTimer: undefined as ReturnType<typeof setInterval> | undefined,
   onLive: null as (() => void) | null,
   retries: new Map<number, { attempt: number; timer: ReturnType<typeof setTimeout> | null }>(),
   closedSlots: [] as { topic: number; index: number; pinned: boolean }[],
