@@ -344,8 +344,8 @@ async fn an_old_unmerged_worktree_becomes_one_question() {
     assert_eq!(serde_json::from_str::<serde_json::Value>(q.choices_json.as_deref().unwrap()).unwrap(), json!([{"id": "remove", "label": "Remove"}, {"id": "keep", "label": "Keep"}]));
     let body: serde_json::Value = serde_json::from_str(q.body.as_deref().unwrap()).unwrap();
     assert_eq!((body["verb"].clone(), body["branch"].clone()), (json!("scratch-worktree"), json!("idea")));
-    assert!(q.text.starts_with("Old worktree not merged: idea (branch idea, 1 commit not in main, last change "), "{}", q.text);
-    assert!(q.text.ends_with("The branch and its commits stay in the repository."), "{}", q.text);
+    assert!(q.text.starts_with("Old worktree not merged: idea (branch idea, 1 commit not in main, 1 not pushed, last change "), "{}", q.text);
+    assert!(q.text.ends_with("The branch stays in the repository with its 1 unpushed commit."), "{}", q.text);
     let again = scratch_sweep::run(&fx.env.state, false).await.unwrap();
     assert_eq!((again.asked, reason_of(&again, &wt)), (0, format!("waiting for your answer (item #{})", q.id)));
     assert_eq!(questions(&fx).await.len(), 1);
@@ -377,8 +377,8 @@ async fn the_question_warns_about_uncommitted_changes_and_about_commits_on_no_br
     let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
     assert_eq!((r.asked, r.errors), (2, 0), "{r:?}");
     let texts: Vec<String> = questions(&fx).await.into_iter().map(|q| q.text).collect();
-    assert!(texts.iter().any(|t| t.contains("dirty") && t.ends_with("Its uncommitted changes would be lost.")), "{texts:?}");
-    assert!(texts.iter().any(|t| t.contains("(no branch, 1 commit not in main") && t.contains("on no branch: git would delete them")), "{texts:?}");
+    assert!(texts.iter().any(|t| t.contains("dirty") && t.ends_with("Removing it would lose 1 uncommitted file. The branch stays in the repository.")), "{texts:?}");
+    assert!(texts.iter().any(|t| t.contains("(no branch, 1 commit not in main") && t.contains("1 commit on no branch (") && t.ends_with("loose); git would delete it after a while.")), "{texts:?}");
 }
 
 #[tokio::test]
@@ -515,7 +515,7 @@ async fn answering_remove_after_a_new_commit_or_new_changes_removes_nothing() {
     ancient(&other);
     scratch_sweep::run(&fx.env.state, false).await.unwrap();
     let again = questions(&fx).await.pop().unwrap();
-    assert!(again.id > second && again.text.ends_with("Its uncommitted changes would be lost."), "{again:?}");
+    assert!(again.id > second && again.text.contains("Removing it would lose 1 uncommitted file."), "{again:?}");
 }
 
 #[tokio::test]
@@ -671,4 +671,64 @@ async fn answering_remove_is_refused_once_the_worktree_holds_a_repository() {
     assert_eq!(status, 409, "{body}");
     assert!(wt.join("vendor/clone/only.txt").exists());
     assert_eq!(row(&fx, id).await.state, "open");
+}
+
+async fn asked_dirty(fx: &Fx, name: &str) -> (PathBuf, i64) {
+    let wt = worktree(fx, name, true);
+    std::fs::write(wt.join("a.txt"), "edited\n").unwrap();
+    std::fs::create_dir_all(wt.join("drafts")).unwrap();
+    std::fs::write(wt.join("drafts/one.md"), "one\n").unwrap();
+    ancient(&wt);
+    scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    let id = questions(fx).await.last().unwrap().id;
+    (wt, id)
+}
+
+#[tokio::test]
+async fn answering_remove_after_the_uncommitted_files_changed_removes_nothing() {
+    let fx = fixture().await;
+    let changes: [(&str, &str, &str); 3] = [("edit", "a.txt", "edited again, longer\n"), ("add", "drafts/two.md", "two\n"), ("rewrite", "drafts/one.md", "new one\n")];
+    let mut removed = Vec::new();
+    for (name, file, content) in changes {
+        let (wt, id) = asked_dirty(&fx, name).await;
+        std::fs::write(wt.join(file), content).unwrap();
+        let (status, body) = answer(&fx, id, "remove").await;
+        assert_eq!(status, 200, "{body}");
+        let line = row(&fx, id).await.closed_line.unwrap_or_default();
+        if !wt.exists() || line != "not removed: the worktree changed since the question" {
+            removed.push((name, line));
+        }
+    }
+    assert!(removed.is_empty(), "{removed:?}");
+}
+
+#[tokio::test]
+async fn answering_remove_on_unchanged_uncommitted_files_removes_the_worktree() {
+    let fx = fixture().await;
+    let (wt, id) = asked_dirty(&fx, "same").await;
+    let (status, body) = answer(&fx, id, "remove").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!wt.exists());
+    assert_eq!(row(&fx, id).await.closed_line.as_deref(), Some("removed; branch same kept"));
+}
+
+#[tokio::test]
+async fn the_question_says_how_much_would_be_lost() {
+    let fx = fixture().await;
+    let (_, id) = asked_dirty(&fx, "dirty").await;
+    let text = row(&fx, id).await.text;
+    assert!(text.contains("1 commit not in main, 1 not pushed"), "{text}");
+    assert!(text.ends_with("Removing it would lose 2 uncommitted files. The branch stays in the repository with its 1 unpushed commit."), "{text}");
+    let loose = worktree(&fx, "loose", false);
+    git(&loose, &["checkout", "-q", "--detach"]);
+    for (file, subject) in [("c.txt", "try the cache"), ("d.txt", "half a parser")] {
+        std::fs::write(loose.join(file), "x\n").unwrap();
+        git(&loose, &["add", file]);
+        git(&loose, &["commit", "-q", "-m", subject]);
+    }
+    ancient(&loose);
+    scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    let text = questions(&fx).await.pop().unwrap().text;
+    assert!(text.contains("Removing it would lose 0 uncommitted files and 2 commits on no branch ("), "{text}");
+    assert!(text.contains("try the cache") && text.contains("half a parser") && text.ends_with("git would delete them after a while."), "{text}");
 }

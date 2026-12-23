@@ -5,7 +5,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::proc_use::Holder;
 use crate::services::items::{self, ItemAnswer, ItemResult, ItemView};
 use crate::services::scratch_scan::{Found, Kind, PROC, checkout, find, holders_of, newest_mtime, topic_dirs, tree_bytes};
-use crate::services::scratch_worktree::{Unmerged, Verdict, git_out, holds_other_work, is_dirty, is_idle, judge_worktree, main_repo, remove_worktree};
+use crate::services::scratch_worktree::{Loss, Unmerged, Verdict, git_out, holds_other_work, is_idle, judge_worktree, loss_of, main_repo, remove_worktree};
 use crate::services::{topic_files, topics};
 use serde::Serialize;
 use serde_json::json;
@@ -20,6 +20,7 @@ pub const ASK_OPEN_MAX: usize = 10;
 const QUESTION: &str = "worktree:";
 const VERB: &str = "scratch-worktree";
 const CHANGED_SINCE: &str = "not removed: the worktree changed since the question";
+const NAMED_COMMITS: usize = 10;
 pub(crate) static SWEEP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const IN_USE: &str = "in use:";
 
@@ -241,20 +242,47 @@ fn asked_before(row: &ItemRow) -> Option<String> {
     }
 }
 
+fn counted(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+fn what_is_lost(loss: &Loss, unpushed: usize) -> String {
+    let files = counted(loss.uncommitted, "uncommitted file");
+    if !loss.loose.is_empty() {
+        let mut named: Vec<String> = loss.loose.iter().take(NAMED_COMMITS).cloned().collect();
+        if loss.loose.len() > NAMED_COMMITS {
+            named.push(format!("and {} more", loss.loose.len() - NAMED_COMMITS));
+        }
+        let them = if loss.loose.len() == 1 { "it" } else { "them" };
+        return format!("Removing it would lose {files} and {} on no branch ({}); git would delete {them} after a while.", counted(loss.loose.len(), "commit"), named.join("; "));
+    }
+    let kept = match (loss.branch == "HEAD", unpushed) {
+        (true, _) => "Its commits stay in the repository.".to_string(),
+        (false, 0) => "The branch stays in the repository.".to_string(),
+        (false, n) => format!("The branch stays in the repository with its {}.", counted(n, "unpushed commit")),
+    };
+    format!("Removing it would lose {files}. {kept}")
+}
+
+async fn count_commits(wt: &Path, args: &[&str]) -> Result<usize, String> {
+    git_out(wt, &[&["rev-list", "--count"], args].concat()).await?.parse().map_err(|_| "cannot count the commits".to_string())
+}
+
 async fn ask(state: &AppState, sweep: &mut Sweep, old: &Old, open: &mut usize, open_max: usize) -> ServiceResult<Result<(), String>> {
     let wt = old.path.as_path();
     let facts = async {
-        let head = git_out(wt, &["rev-parse", "HEAD"]).await?;
-        let branch = git_out(wt, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
-        let ahead: u64 = git_out(wt, &["rev-list", "--count", &format!("{}..HEAD", old.state.reference)]).await?.parse().map_err(|_| "cannot count the commits".to_string())?;
-        let on_a_ref = branch != "HEAD" || !git_out(wt, &["for-each-ref", "--count=1", "--contains", "HEAD", "refs/heads", "refs/remotes"]).await?.is_empty();
+        let loss = loss_of(wt).await?;
+        let range = format!("{}..HEAD", old.state.reference);
+        let ahead = count_commits(wt, &[&range]).await?;
+        let unpushed = count_commits(wt, &[&range, "--not", "--remotes"]).await?;
         let canonical = wt.canonicalize().map_err(|e| e.to_string())?;
-        Ok::<_, String>((head, branch, ahead, on_a_ref, canonical))
+        Ok::<_, String>((loss, ahead, unpushed, canonical))
     };
-    let (head, branch, ahead, on_a_ref, canonical) = match facts.await {
+    let (loss, ahead, unpushed, canonical) = match facts.await {
         Ok(f) => f,
         Err(e) => return Ok(Err(e)),
     };
+    let head = &loss.head;
     let name = format!("{QUESTION}{}@{head}", canonical.display());
     let existing = topics_q::get_topic(&state.pool, old.topic_id).await?;
     let lookup = match &existing {
@@ -282,21 +310,14 @@ async fn ask(state: &AppState, sweep: &mut Sweep, old: &Old, open: &mut usize, o
     };
     let work = sweep.scratch.join(old.topic_id.to_string()).join(topic_files::WORK);
     let date = time::OffsetDateTime::from(old.state.activity).date();
-    let commits = if ahead == 1 { "commit" } else { "commits" };
-    let mut text = format!(
-        "Old worktree not merged: {} ({}, {ahead} {commits} not in main, last change {date}). Remove it? {}",
+    let text = format!(
+        "Old worktree not merged: {} ({}, {} not in main, {unpushed} not pushed, last change {date}). Remove it? {}",
         wt.strip_prefix(&work).unwrap_or(wt).display(),
-        if branch == "HEAD" { "no branch".to_string() } else { format!("branch {branch}") },
-        match (on_a_ref, branch == "HEAD") {
-            (false, _) => "Its commits are on no branch: git would delete them after a while.",
-            (true, true) => "Its commits stay in the repository.",
-            (true, false) => "The branch and its commits stay in the repository.",
-        }
+        if loss.branch == "HEAD" { "no branch".to_string() } else { format!("branch {}", loss.branch) },
+        counted(ahead, "commit"),
+        what_is_lost(&loss, unpushed)
     );
-    if old.state.dirty {
-        text.push_str(" Its uncommitted changes would be lost.");
-    }
-    let body = json!({"verb": VERB, "path": canonical, "repo": old.state.main, "head": head, "branch": branch, "dirty": old.state.dirty});
+    let body = json!({"verb": VERB, "path": canonical, "repo": old.state.main, "head": loss.head, "branch": loss.branch, "fingerprint": loss.fingerprint});
     let choices = json!([{"id": "remove", "label": "Remove"}, {"id": "keep", "label": "Keep"}]);
     let n = NewItem {
         kind: "decision".into(),
@@ -360,7 +381,7 @@ struct Question {
     path: PathBuf,
     head: String,
     branch: String,
-    dirty: bool,
+    fingerprint: String,
 }
 
 fn question_of(item: &ItemRow) -> Option<Question> {
@@ -382,10 +403,6 @@ async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static
     if !still_there {
         return Ok(("already gone", None));
     }
-    let head = git_out(&q.path, &["rev-parse", "HEAD"]).await.map_err(internal)?;
-    if head != q.head || (!q.dirty && is_dirty(&q.path).await.map_err(internal)?) {
-        return Ok((CHANGED_SINCE, None));
-    }
     let (scratch, path) = (state.config.scratch_dir.clone(), q.path.clone());
     let holder = blocking(move || holders_of(Path::new(PROC), &scratch, std::slice::from_ref(&path)).map(|mut h| h.remove(&path)))
         .await
@@ -401,6 +418,10 @@ async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static
         return Err(ServiceError::Conflict(format!("this worktree {why}; move or remove it first")));
     }
     let main = main_repo(&q.path).await.map_err(internal)?;
+    let now = loss_of(&q.path).await.map_err(internal)?;
+    if now.head != q.head || now.fingerprint != q.fingerprint {
+        return Ok((CHANGED_SINCE, None));
+    }
     remove_worktree(&main, &q.path).await.map_err(internal)?;
     let summary = if q.branch == "HEAD" { format!("removed; it was at commit {}", q.head) } else { format!("removed; branch {} kept", q.branch) };
     Ok(("remove", Some(summary)))

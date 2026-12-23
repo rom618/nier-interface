@@ -1,6 +1,8 @@
 use crate::services::scratch_scan::{WALK_CAP, newest_mtime};
+use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -84,7 +86,7 @@ fn worktree_mtime(wt: &Path) -> Option<SystemTime> {
     paths.iter().filter_map(|p| newest_mtime(p, 0)).max()
 }
 
-pub(crate) async fn is_dirty(wt: &Path) -> Result<bool, String> {
+async fn is_dirty(wt: &Path) -> Result<bool, String> {
     Ok(!git_out(wt, &["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"]).await?.is_empty())
 }
 
@@ -173,6 +175,42 @@ pub(crate) async fn holds_other_work(wt: &Path, gone: &[PathBuf]) -> Result<Opti
     let outside_git: Vec<PathBuf> = status_entries(&status).into_iter().filter(|(code, _)| code == b"??" || code == b"!!").map(|(_, p)| real.join(p)).collect();
     let found = tokio::task::spawn_blocking(move || outside_git.iter().any(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()) && holds_git(p, &gone))).await.map_err(|e| e.to_string())?;
     Ok(found.then(|| "holds a git repository".into()))
+}
+
+pub(crate) struct Loss {
+    pub head: String,
+    pub branch: String,
+    pub uncommitted: usize,
+    pub loose: Vec<String>,
+    pub fingerprint: String,
+}
+
+fn hash_of(head: &str, branch: &str, loose: &str, status: &[u8], files: &[PathBuf]) -> String {
+    let mut hash = Sha256::new();
+    for part in [head.as_bytes(), branch.as_bytes(), loose.as_bytes(), status] {
+        hash.update(part);
+        hash.update([0]);
+    }
+    for file in files {
+        let stat = file.symlink_metadata().map(|m| format!("{} {} {}", m.len(), m.mtime(), m.mtime_nsec())).unwrap_or_else(|_| "gone".into());
+        hash.update(stat);
+        hash.update([0]);
+    }
+    hex::encode(hash.finalize())
+}
+
+/// What removing this worktree would lose, and a fingerprint that changes whenever that does.
+pub(crate) async fn loss_of(wt: &Path) -> Result<Loss, String> {
+    let head = git_out(wt, &["rev-parse", "HEAD"]).await?;
+    let branch = git_out(wt, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
+    let loose = git_out(wt, &["log", "--format=%h %s", "HEAD", "--not", "--branches", "--remotes", "--tags"]).await?;
+    let status = git_bytes(wt, &["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all"]).await?;
+    let files: Vec<PathBuf> = status_entries(&status).into_iter().map(|(_, p)| wt.join(p)).collect();
+    let uncommitted = files.len();
+    let lost = loose.lines().map(str::to_string).collect();
+    let (h, b) = (head.clone(), branch.clone());
+    let fingerprint = tokio::task::spawn_blocking(move || hash_of(&h, &b, &loose, &status, &files)).await.map_err(|e| e.to_string())?;
+    Ok(Loss { head, branch, uncommitted, loose: lost, fingerprint })
 }
 
 #[cfg(test)]
