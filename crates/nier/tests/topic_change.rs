@@ -641,6 +641,10 @@ async fn the_person_turns_a_task_into_an_area_and_then_adds_a_thread() {
     assert_eq!(s, 400);
     let (s, _) = env.call("POST", "/api/topics/99999/kind", Some(json!({"kind": "area"}))).await;
     assert_eq!(s, 404);
+    nier::services::topics::ensure_chat(&env.state).await.unwrap();
+    let chat: i64 = sqlx::query_scalar("SELECT id FROM topics WHERE kind = 'chat'").fetch_one(&env.state.pool).await.unwrap();
+    let (s, v) = env.call("POST", &format!("/api/topics/{chat}/kind"), Some(json!({"kind": "area"}))).await;
+    assert_eq!(s, 400, "{v}");
 }
 
 async fn v_applied(env: &common::Env) -> i64 {

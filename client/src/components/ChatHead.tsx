@@ -312,7 +312,7 @@ function NewThread({ close, topic }: { close: () => void; topic: Topic }) {
     return (
       <div className="newname" id="newThreadArea">
         <small>{`This makes ${topic.name} an area that holds several threads`}</small>
-        <button id="newThreadAreaOk" className="btn primary sm" onClick={() => { setConfirming(false); setNaming(true); }}>
+        <button id="newThreadAreaOk" className="btn primary sm" autoFocus onClick={() => { setConfirming(false); setNaming(true); }}>
           Confirm
         </button>
         <button id="newThreadAreaNo" className="btn sm" onClick={() => setConfirming(false)}>
