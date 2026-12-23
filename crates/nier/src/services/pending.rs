@@ -140,6 +140,7 @@ pub const WHY_WORKER_DEAD: &str = "the agent's session ended";
 pub const WHY_NOT_ASKED_AGAIN: &str = "the agent did not ask again after Nier restarted";
 pub const WHY_ANSWERED_IN_TERMINAL: &str = "it was answered or closed in the agent's terminal";
 const DIALOG_AFTER_HOOK_MS: u64 = 3000;
+const PREFACE_WAIT_MS: u64 = 8000;
 
 pub fn held_by_hook(row: &PendingRow) -> bool {
     row.kind == "permission" || serde_json::from_str::<Value>(&row.payload_json).is_ok_and(|p| p.get("questions").is_some())
@@ -251,13 +252,51 @@ pub fn ask_form(payload: &Value) -> Option<Value> {
     Some(json!({"verb": "question", "text": text, "questions": questions, "blocking": true, "choices": [], "allow_other": true, "session_id": payload.get("session_id")}))
 }
 
+fn same_payload(row_json: &str, stored: &Value) -> bool {
+    serde_json::from_str::<Value>(row_json).is_ok_and(|mut row| {
+        if let Some(object) = row.as_object_mut() {
+            object.remove("preface");
+        }
+        row == *stored
+    })
+}
+
+fn spawn_preface(state: &AppState, thread_id: i64, pending_id: i64) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        if let Err(e) = attach_preface(&state, thread_id, pending_id).await {
+            tracing::warn!(target: "applog", component = "pending", pending = pending_id, thread = thread_id, error = %e, "the text above a question was not read from the pane");
+        }
+    });
+}
+
+async fn attach_preface(state: &AppState, thread_id: i64, pending_id: i64) -> ServiceResult<()> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(PREFACE_WAIT_MS);
+    let text = loop {
+        if let Some(text) = state.dialog_text(thread_id).await? {
+            break text;
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    if text.is_empty() || !q::set_preface(&state.pool, pending_id, &text).await? {
+        return Ok(());
+    }
+    if let Some(item) = items_q::by_pending(&state.pool, pending_id).await? {
+        crate::services::items::publish(state, item).await?;
+    }
+    Ok(())
+}
+
 pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i64, payload: Value) -> ServiceResult<Decision> {
     let (kind, stored) = match ask_form(&payload) {
         Some(form) => ("question", form),
         None => ("permission", payload),
     };
     let stored_json = stored.to_string();
-    let again = q::list_open(&state.pool).await?.into_iter().find(|r| r.worker_id == Some(worker_id) && r.kind == kind && r.payload_json == stored_json && !state.pending_waiters.holds(r.id));
+    let again = q::list_open(&state.pool).await?.into_iter().find(|r| r.worker_id == Some(worker_id) && r.kind == kind && same_payload(&r.payload_json, &stored) && !state.pending_waiters.holds(r.id));
     let (id, fresh) = match again {
         Some(row) => {
             q::set_hook_lost(&state.pool, row.id, false).await?;
@@ -272,6 +311,9 @@ pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i6
         let tool = stored.get("tool_name").and_then(|t| t.as_str()).map(str::to_string);
         tracing::info!(target: "applog", component = "pending", thread = worker_thread, worker = worker_id, pending = id, kind, tool = tool.as_deref(), "pending asked");
         mirror_pending(state, worker_thread, id, kind, &stored).await?;
+        if kind == "question" {
+            spawn_preface(state, worker_thread, id);
+        }
     }
     let decision = rx.await;
     guard.armed = false;
@@ -581,6 +623,18 @@ mod tests {
         let (paste, context) = form_answers_paste(7, &p, &AnswerIn { text: Some("let's talk".into()), ..Default::default() });
         assert_eq!(paste, None);
         assert!(context.ends_with("The person did not pick answers: let's talk"));
+    }
+
+    #[test]
+    fn a_form_with_its_preface_is_still_the_form_the_hook_asks_again() {
+        let form = json!({"verb": "question", "text": "Which?", "questions": [{"question": "Which?"}]});
+        let mut stored = form.clone();
+        stored["preface"] = json!("Two proposals.");
+        assert!(same_payload(&stored.to_string(), &form));
+        assert!(same_payload(&form.to_string(), &form));
+        let mut other = form.clone();
+        other["text"] = json!("Else?");
+        assert!(!same_payload(&stored.to_string(), &other));
     }
 
     #[test]

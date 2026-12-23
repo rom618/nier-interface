@@ -16,6 +16,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 pub const CTRL_B_PRESSES: usize = 1;
+const DIALOG_HISTORY_LINES: u32 = 1000;
 pub const CAPABILITIES: &[&str] = &["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id", "tool_search", "steer"];
 
 /// The window Claude Code gives a model (docs, model-config "Extended context"): 1M natively from Opus 4.7, Sonnet 5 and Haiku 5.5, for Fable and any id it does not recognise, 1M with `[1m]`; 200K for older models or with CLAUDE_CODE_DISABLE_1M_CONTEXT=1.
@@ -532,6 +533,15 @@ impl Engine for ClaudeCodeEngine {
             },
             _ => InputBox::Hidden,
         }
+    }
+
+    async fn dialog_text(&self, handle: &WorkerHandle) -> EngineResult<Option<String>> {
+        self.rt(handle)?;
+        let out = self.tmux(tmux::capture_history(&handle.name, DIALOG_HISTORY_LINES), None).await?;
+        if !out.success {
+            return Err(EngineError::Failed("tmux: capture-pane failed".into()));
+        }
+        Ok(super::ask::dialog_shown(&out.stdout).then(|| super::ask::text_above_dialog(&out.stdout).unwrap_or_default()))
     }
 
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {

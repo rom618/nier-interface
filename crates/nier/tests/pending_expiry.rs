@@ -299,3 +299,41 @@ async fn a_dialog_that_will_not_close_keeps_its_form_and_holds_the_message_with_
     assert!(text.contains(&format!("Question #{id} was a form:")) && text.ends_with("actually red"), "{text}");
     assert_eq!(env.engine.sent(&name).len(), 2);
 }
+
+async fn question_item(env: &common::Env, pending_id: i64) -> Value {
+    let item_id = item_of(env, pending_id).await.id;
+    let (_, list) = env.call("GET", "/api/items", None).await;
+    list.as_array().unwrap().iter().find(|i| i["id"] == item_id).unwrap().clone()
+}
+
+#[tokio::test]
+async fn the_text_drawn_above_a_question_is_shown_with_its_form_and_ends_with_it() {
+    let env = common::env().await;
+    let (_, worker, token) = warm(&env, "job").await;
+    let name = format!("nier-{worker}");
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    env.engine.set_dialog_text(&name, "Two proposals.\n\n- first\n- second");
+    let socket = serve(&env).await;
+    let (_stream, id) = ask_through_hook(&env, &socket, &token).await;
+    let mut shown = Value::Null;
+    common::wait_for("the preface", async || {
+        shown = question_item(&env, id).await["preface"].clone();
+        !shown.is_null()
+    })
+    .await;
+    assert_eq!(shown, "Two proposals.\n\n- first\n- second");
+    let row = pq::get(&env.state.pool, id).await.unwrap().unwrap();
+    assert!(row.payload_json.contains("Two proposals."));
+}
+
+#[tokio::test]
+async fn a_question_with_no_text_above_it_has_no_preface() {
+    let env = common::env().await;
+    let (_, worker, token) = warm(&env, "job").await;
+    let name = format!("nier-{worker}");
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    let socket = serve(&env).await;
+    let (_stream, id) = ask_through_hook(&env, &socket, &token).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(question_item(&env, id).await["preface"].is_null());
+}

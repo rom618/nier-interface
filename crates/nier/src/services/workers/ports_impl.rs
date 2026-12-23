@@ -60,6 +60,10 @@ impl WorkerControl for AppState {
         control::dialog_shown(self, thread_id).await
     }
 
+    async fn dialog_text(&self, thread_id: i64) -> ServiceResult<Option<String>> {
+        control::dialog_text(self, thread_id).await
+    }
+
     async fn dismiss_dialog(&self, thread_id: i64) -> ServiceResult<()> {
         control::dismiss_dialog(self, thread_id).await
     }

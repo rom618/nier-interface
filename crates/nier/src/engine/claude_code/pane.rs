@@ -11,7 +11,7 @@ pub fn activity_above_box(pane: &str) -> bool {
     lines[top.saturating_sub(ACTIVITY_LINES)..top].iter().any(|l| l.contains("esc to interrupt"))
 }
 
-fn is_rule(l: &str) -> bool {
+pub(super) fn is_rule(l: &str) -> bool {
     let r = l.trim();
     !r.is_empty() && r.chars().all(|c| c == '─')
 }

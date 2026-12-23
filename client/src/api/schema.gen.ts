@@ -522,6 +522,7 @@ export interface ItemView {
   owner: string;
   plain?: string | null;
   plan?: string | null;
+  preface?: string | null;
   questions?: unknown;
   result?: ItemResult | null;
   run?: RunView | null;

@@ -28,6 +28,7 @@ pub struct FakeEngine {
     context_reads: AtomicU64,
     session_reads: Mutex<HashMap<String, SessionRead>>,
     boxes: Arc<Mutex<HashMap<String, InputBox>>>,
+    dialog_texts: Mutex<HashMap<String, String>>,
     activity: Mutex<HashSet<String>>,
     clear_ignored: std::sync::atomic::AtomicBool,
     escape_ignored: std::sync::atomic::AtomicBool,
@@ -43,6 +44,10 @@ impl FakeEngine {
 
     pub fn set_input_box(&self, name: &str, text: InputBox) {
         self.boxes.lock().unwrap().insert(name.to_string(), text);
+    }
+
+    pub fn set_dialog_text(&self, name: &str, text: &str) {
+        self.dialog_texts.lock().unwrap().insert(name.to_string(), text.to_string());
     }
 
     pub fn set_escape_ignored(&self, ignored: bool) {
@@ -283,6 +288,11 @@ impl Engine for FakeEngine {
             return InputBox::Busy;
         }
         read
+    }
+
+    async fn dialog_text(&self, handle: &WorkerHandle) -> EngineResult<Option<String>> {
+        let shown = self.boxes.lock().unwrap().get(&handle.name) == Some(&InputBox::Dialog);
+        Ok(shown.then(|| self.dialog_texts.lock().unwrap().get(&handle.name).cloned().unwrap_or_default()))
     }
 
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {
