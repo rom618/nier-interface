@@ -19,7 +19,7 @@ const store = await import("./store");
 const actions = await import("./actions");
 
 const item = (id: number, over: Partial<Item> = {}): Item => ({ id, kind: "later", text: `Item ${id}`, short: `Item ${id}`, topic_id: 46, thread_id: 46, blocking: false, created: id, state: "open", ...over });
-const closedRow = (id: number): ClosedItem => ({ id, kind: "question", short: "q", text: "q", topic_id: 46, state: "closed", line: "replied", fail: false, by: "person", owner: "person", at: 1 });
+const closedRow = (id: number): ClosedItem => ({ id, kind: "question", short: "q", text: "q", topic_id: 46, state: "closed", line: "replied", fail: false, can_run_again: false, sudo: false, by: "person", owner: "person", at: 1 });
 const topics = [
   { id: 46, name: "radis", threads: [{ id: 46, topic_id: 46 }] },
   { id: 7, name: "other", threads: [{ id: 7, topic_id: 7 }] },

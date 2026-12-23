@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "../api/types";
-import { chipText, clearPick, closedLine, planSendBlocking, planSendQueued, queued, rowChoices, setPick, sortLater, syncPicks } from "./outbox";
+import { answeredThereOnly, chipText, clearPick, closedLine, planSendBlocking, planSendQueued, queued, rowChoices, setPick, sortLater, syncPicks } from "./outbox";
 
 const base: Item = { id: 1, kind: "later", text: "t", short: "did it", topic_id: 1, thread_id: 1, blocking: false, created: 100 };
 const items: Item[] = [
@@ -56,5 +56,14 @@ describe("batching outbox", () => {
     expect(out[3]).toBeDefined();
     expect(out[4]).toBeUndefined();
     expect(syncPicks([items[2]], { 3: local[3] })[3]).toBeDefined();
+  });
+});
+
+describe("answeredThereOnly", () => {
+  it("is a question with no choices for its row, and nothing else", () => {
+    expect(answeredThereOnly({ ...base, kind: "question", choices: [] })).toBe(true);
+    expect(answeredThereOnly({ ...base, kind: "question", choices: [{ id: "a", label: "A" }] })).toBe(false);
+    expect(answeredThereOnly({ ...base, kind: "permission" })).toBe(false);
+    expect(answeredThereOnly({ ...base, kind: "decision" })).toBe(false);
   });
 });

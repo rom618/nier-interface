@@ -434,7 +434,7 @@ async fn a_held_back_reminder_stays_due_and_goes_at_a_later_tick() {
     held("a question is open").await;
     sql(&env, "DELETE FROM pending".into()).await;
 
-    nier::services::held::hold(&env.state, thread, "queued").await.unwrap();
+    nier::services::held::hold(&env.state, thread, "queued", None).await.unwrap();
     held("a held message waits").await;
     sql(&env, "DELETE FROM held_messages".into()).await;
 

@@ -88,5 +88,8 @@ describe("wire adapters", () => {
       kind: "results",
       body: { items: [{ id: 3, line: "a: yes" }] },
     });
+    expect(adaptEvent(raw("results", { text: "x", items: [{ id: 4, line: "b: failed", script_failed: true, sudo: true }] }))).toMatchObject({
+      body: { items: [{ id: 4, line: "b: failed", script_failed: true, sudo: true }] },
+    });
   });
 });

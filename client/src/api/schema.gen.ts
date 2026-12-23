@@ -231,6 +231,7 @@ export interface CloseIn {
 export interface ClosedItem {
   at: number;
   by?: string | null;
+  can_run_again: boolean;
   fail: boolean;
   id: number;
   kind: string;
@@ -238,6 +239,7 @@ export interface ClosedItem {
   owner: string;
   short: string;
   state: string;
+  sudo: boolean;
   text: string;
   topic_id: number;
 }
@@ -531,6 +533,7 @@ export interface ItemView {
   questions?: unknown;
   result?: ItemResult | null;
   run?: RunView | null;
+  run_note?: string | null;
   selected?: Selected | null;
   short: string;
   similar?: SimilarTopic | null;
@@ -602,6 +605,7 @@ export interface MergeIn {
 }
 
 export interface MessageIn {
+  client_id?: string | null;
   now?: boolean | null;
   text: string;
 }

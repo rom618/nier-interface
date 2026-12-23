@@ -205,7 +205,7 @@ export function Prompt() {
                   </Btn>
                   {item.sudo && <span className="prw">asks your password first</span>}
                 </div>
-                {itemNote[item.id] && <div className="fst">{itemNote[item.id]}</div>}
+                {(itemNote[item.id] || item.run_note) && <div className="fst">{itemNote[item.id] || item.run_note}</div>}
                 {viewScript === item.id && <ScriptText item={item} />}
               </>
             )

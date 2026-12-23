@@ -129,6 +129,35 @@ async fn swap_without_handoff_reports_bug_and_restarts_from_the_record() {
 }
 
 #[tokio::test]
+async fn an_idle_swap_the_model_never_answers_keeps_the_worker_and_is_tried_again() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "hi").await;
+    env.wait_events(t, 2).await;
+    env.idle(t).await;
+    env.engine.set_silent(true);
+    env.engine.set_hold_turn_end(true);
+    env.engine.set_no_handoff(true);
+    env.engine.set_handoff_delay_ms(300);
+    let sweep = async || workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped;
+    assert_eq!(sweep().await, 0);
+    assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 0);
+    assert!(env.state.workers.get(t).is_some());
+    assert!(!kinds(&env.events(t).await).iter().any(|k| k.starts_with("marker:Restarted")));
+    let asked = || env.engine.sent("nier-1").iter().filter(|m| m.contains("[nier-internal] handoff")).count();
+    assert_eq!(asked(), 1);
+    assert_eq!(sweep().await, 0);
+    assert_eq!(asked(), 1, "the open request is not repeated");
+    env.engine.push("nier-1", EngineEventKind::TurnEnd);
+    env.idle(t).await;
+    env.engine.set_silent(false);
+    env.engine.set_hold_turn_end(false);
+    env.engine.set_no_handoff(false);
+    assert_eq!(sweep().await, 1);
+    assert!(kinds(&env.events(t).await).contains(&"marker:Restarted from a summary".to_string()));
+}
+
+#[tokio::test]
 async fn pausing_a_thread_whose_agent_writes_no_summary_stops_its_worker() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
@@ -1701,6 +1730,7 @@ async fn a_worker_found_gone_is_announced_dead_once() {
     let t = env.new_thread("job").await;
     say(&env, t, "hi").await;
     env.wait_events(t, 2).await;
+    env.idle(t).await;
     let mut rx = env.state.bus.subscribe();
     env.engine.die("nier-1");
     assert_eq!(workers::sweep_once(&env.state, nier::db::now_ms()).await.died, 1);

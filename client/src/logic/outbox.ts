@@ -85,6 +85,11 @@ export function labelFor(item: Item, choice: string | null | undefined): string 
   return rowChoices(item).find((c) => c.ans === choice)?.label ?? choice;
 }
 
+/** A question that came as a form has no choices to offer on its row. */
+export function answeredThereOnly(item: Item): boolean {
+  return item.kind === "question" && !rowChoices(item).length;
+}
+
 export function syncPicks(items: Item[], local: Picks): Picks {
   const next: Picks = {};
   for (const item of items) {

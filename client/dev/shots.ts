@@ -30,12 +30,10 @@ const scenarios: Scenario[] = [
     },
   },
   {
-    name: "triage",
+    name: "walk",
     run: async (p, mobile) => {
-      if (mobile) {
-        await p.locator("#needChip").click();
-        await p.locator('[data-act="triage"]').click();
-      } else await p.locator('[data-act="triage"]').click();
+      if (mobile) await p.locator("#needChip").click();
+      await p.locator('[data-act="walk"]').click();
     },
   },
   {

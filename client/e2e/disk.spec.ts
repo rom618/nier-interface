@@ -7,7 +7,7 @@ for (const theme of ["light", "dark"] as const) {
   test.describe(`disk full, ${theme}`, () => {
     test.use({ colorScheme: theme });
 
-    test("UC-send-7: the line shows while the disk is full, a send is marked failed with the server text, and it clears when space is back", async ({ page }, info) => {
+    test("UC-send-7: the line shows while the disk is full, a send waits as not sent yet with the server text, and goes by itself when space is back", async ({ page }, info) => {
       await start(page);
       await openTopic(page, "camera");
       const line = page.locator("#diskBanner");
@@ -23,12 +23,11 @@ for (const theme of ["light", "dark"] as const) {
 
       await sendMessage(page, "while full");
       const stamp = page.locator(".msg.user .stamp.failed").last();
-      await expect(stamp).toContainText("not sent: disk full: 120 MB free on /");
+      await expect(stamp).toContainText("not sent yet, retrying (disk full: 120 MB free on /)");
 
       await post(page, "/dev/disk", { full: false, low: false, free_bytes: 50 * 1024 ** 3 });
       await expect(line).toHaveCount(0);
-      await stamp.getByRole("button", { name: "Retry" }).click();
-      await expect(page.locator(".stamp.failed")).toHaveCount(0);
+      await expect(page.locator(".stamp.failed")).toHaveCount(0, { timeout: 15000 });
       await expect(page.locator(".msg.agent").last()).toContainText("Echo: while full", { timeout: 8000 });
     });
   });

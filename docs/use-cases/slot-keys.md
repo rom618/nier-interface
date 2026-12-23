@@ -20,7 +20,7 @@ digits, so Alt+digit and Ctrl+digit are free (checked 2026-12-02). Keys use `e.c
 - UC-slots-5 (e2e, live) A plain digit types the digit in the composer and switches nothing, also when
   the focus was outside the box.
 - UC-slots-4 (e2e, live) `Alt+1..0` switches to slot 1-10, `Alt+Shift+1..0` to slot 11-20, from
-  anywhere: while typing in the box and with a modal open (the modal closes first). Not during
-  triage. The typed draft stays.
+  anywhere: while typing in the box and with a modal open (the modal closes first). The typed
+  draft stays.
 - Failure: Ctrl+digit in
   a modal does nothing.

@@ -41,6 +41,32 @@ impl ProcessLister for ProcFs {
     }
 }
 
+pub fn start_time(pid: u32) -> Option<u64> {
+    live_start(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+fn live_start(stat: &str) -> Option<u64> {
+    let mut fields = stat.rsplit_once(')')?.1.split_ascii_whitespace();
+    if matches!(fields.next()?, "Z" | "X") {
+        return None;
+    }
+    fields.nth(18)?.parse().ok()
+}
+
 pub fn claude_processes(procs: &[ProcInfo], own_pid: u32) -> Vec<ProcInfo> {
     procs.iter().filter(|p| p.pid != own_pid && p.comm == "claude").cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_start_time_is_field_22_and_a_dead_process_has_none() {
+        let rest = "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 424242 20";
+        assert_eq!(live_start(&format!("77 (a ) b) S {rest}")), Some(424242));
+        assert_eq!(live_start(&format!("77 (bash) Z {rest}")), None);
+        assert_eq!(live_start("garbage"), None);
+        assert!(start_time(std::process::id()).is_some());
+    }
 }
