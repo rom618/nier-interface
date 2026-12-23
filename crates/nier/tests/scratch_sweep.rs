@@ -284,6 +284,14 @@ fn cargo_building_into(fx: &Fx, target: &Path) -> Running {
     Running(Command::new(bin.join("cargo")).args(["-c", "read line"]).env("CARGO_TARGET_DIR", target).current_dir(&bin).stdin(Stdio::piped()).spawn().unwrap())
 }
 
+fn capture() -> (nier::services::applog::Feed, (tracing::Dispatch, tracing::subscriber::DefaultGuard)) {
+    // With a single dispatcher, tracing asks whichever test thread reaches a log line first whether anyone wants it.
+    let second = tracing::Dispatch::new(tracing_subscriber::registry());
+    let (layer, feed) = nier::services::applog::channel();
+    let guard = tracing::subscriber::set_default(tracing_subscriber::layer::SubscriberExt::with(tracing_subscriber::registry(), layer));
+    (feed, (second, guard))
+}
+
 #[tokio::test]
 async fn an_idle_target_a_process_uses_is_kept() {
     let fx = fixture().await;
@@ -294,8 +302,7 @@ async fn an_idle_target_a_process_uses_is_kept() {
     let a = sleep_in(&by_cwd);
     let b = sleep_reading(&by_file.join("debug/big.bin"));
     let c = cargo_building_into(&fx, &by_env);
-    let (layer, mut feed) = nier::services::applog::channel();
-    let guard = tracing::subscriber::set_default(tracing_subscriber::layer::SubscriberExt::with(tracing_subscriber::registry(), layer));
+    let (mut feed, guard) = capture();
     let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
     drop(guard);
     assert_eq!((r.targets, r.errors), (1, 0), "{r:?}");
@@ -619,4 +626,49 @@ async fn a_symlink_never_leads_the_sweep_out_of_the_work_folder() {
     let all = [by_claude.as_path(), by_worktrees.as_path(), by_work.as_path(), by_topic.as_path(), by_link.as_path()];
     assert_eq!(survivors(&all), all, "{r:?}");
     assert_eq!(r.targets, 0, "{r:?}");
+}
+
+fn clone_with_work(fx: &Fx, at: &Path) {
+    std::fs::create_dir_all(at).unwrap();
+    git(at, &["init", "-q"]);
+    std::fs::write(at.join("only.txt"), "only here\n").unwrap();
+    git(at, &["add", "only.txt"]);
+    git(at, &["commit", "-q", "-m", "unpushed"]);
+    assert!(at.starts_with(&fx.work));
+}
+
+#[tokio::test]
+async fn a_worktree_holding_another_worktree_or_a_repository_is_neither_removed_nor_asked_about() {
+    let fx = fixture().await;
+    std::fs::write(fx.main.join(".git/info/exclude"), "nested/\nvendor/\n").unwrap();
+    let registered = worktree(&fx, "registered", false);
+    let inner = worktree_at(&fx, "registered/nested/deep/inner", "inner", true);
+    let ignored = worktree(&fx, "ignored", false);
+    clone_with_work(&fx, &ignored.join("vendor/x/clone"));
+    let old_registered = worktree(&fx, "old-registered", true);
+    let old_inner = worktree_at(&fx, "old-registered/nested/x/y", "old-inner", false);
+    let old_untracked = worktree(&fx, "old-untracked", true);
+    clone_with_work(&fx, &old_untracked.join("scratch/clone"));
+    old(&registered);
+    old(&ignored);
+    ancient(&old_registered);
+    ancient(&old_untracked);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    let all = [registered.as_path(), inner.as_path(), ignored.as_path(), old_registered.as_path(), old_inner.as_path(), old_untracked.as_path()];
+    assert_eq!(survivors(&all), all, "{r:?}");
+    assert!(ignored.join("vendor/x/clone/only.txt").exists());
+    assert_eq!((r.worktrees, r.asked, r.errors), (0, 0, 0), "{r:?}");
+    assert!(questions(&fx).await.is_empty());
+}
+
+#[tokio::test]
+async fn answering_remove_is_refused_once_the_worktree_holds_a_repository() {
+    let fx = fixture().await;
+    std::fs::write(fx.main.join(".git/info/exclude"), "vendor/\n").unwrap();
+    let (wt, id) = asked_about(&fx, "idea").await;
+    clone_with_work(&fx, &wt.join("vendor/clone"));
+    let (status, body) = answer(&fx, id, "remove").await;
+    assert_eq!(status, 409, "{body}");
+    assert!(wt.join("vendor/clone/only.txt").exists());
+    assert_eq!(row(&fx, id).await.state, "open");
 }

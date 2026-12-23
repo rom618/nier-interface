@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub(crate) const PROC: &str = "/proc";
-const WALK_CAP: usize = 1_000_000;
+pub(crate) const WALK_CAP: usize = 1_000_000;
 const SCAN_DEPTH: u8 = 3;
 const RUSTC_INFO: &str = ".rustc_info.json";
 const CACHEDIR_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";

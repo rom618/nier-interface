@@ -5,25 +5,23 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::proc_use::Holder;
 use crate::services::items::{self, ItemAnswer, ItemResult, ItemView};
 use crate::services::scratch_scan::{Found, Kind, PROC, checkout, find, holders_of, newest_mtime, topic_dirs, tree_bytes};
+use crate::services::scratch_worktree::{Unmerged, Verdict, git_out, holds_other_work, is_dirty, is_idle, judge_worktree, main_repo, remove_worktree};
 use crate::services::{topic_files, topics};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 use utoipa::ToSchema;
 
-const WORKTREE_IDLE: Duration = Duration::from_secs(24 * 3600);
 const TARGET_IDLE: Duration = Duration::from_secs(3 * 24 * 3600);
 const ASK_AFTER: Duration = Duration::from_secs(21 * 24 * 3600);
 pub const ASK_OPEN_MAX: usize = 10;
 const QUESTION: &str = "worktree:";
 const VERB: &str = "scratch-worktree";
 const CHANGED_SINCE: &str = "not removed: the worktree changed since the question";
-const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) static SWEEP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const IN_USE: &str = "in use:";
-const MAIN_REFS: [&str; 3] = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/heads/main"];
 
 pub const KIND_WORKTREE: &str = "worktree";
 pub const KIND_TARGET: &str = "target";
@@ -67,107 +65,10 @@ pub fn enabled() -> bool {
     enabled_from(std::env::var("NIER_SCRATCH_SWEEP").ok().as_deref())
 }
 
-pub fn is_idle(newest: SystemTime, now: SystemTime, min: Duration) -> bool {
-    now.duration_since(newest).is_ok_and(|age| age >= min)
-}
-
-async fn git(dir: &Path, args: &[&str]) -> Result<(Option<i32>, String), String> {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C").arg(dir).args(args).kill_on_drop(true).stdin(std::process::Stdio::null()).env("GIT_TERMINAL_PROMPT", "0");
-    let out = tokio::time::timeout(GIT_TIMEOUT, cmd.output()).await.map_err(|_| "git timed out".to_string())?.map_err(|e| e.to_string())?;
-    Ok((out.status.code(), String::from_utf8_lossy(&out.stdout).trim().to_string()))
-}
-
-enum Verdict {
-    Remove(PathBuf),
-    Keep(&'static str),
-    Unmerged(Unmerged),
-}
-
-struct Unmerged {
-    main: PathBuf,
-    reference: &'static str,
-    dirty: bool,
-    activity: SystemTime,
-}
-
 struct Old {
     topic_id: i64,
     path: PathBuf,
     state: Unmerged,
-}
-
-async fn main_ref(main: &Path) -> Result<Option<&'static str>, String> {
-    for candidate in MAIN_REFS {
-        let spec = format!("{candidate}^{{commit}}");
-        if git(main, &["rev-parse", "--verify", "--quiet", &spec]).await?.0 == Some(0) {
-            return Ok(Some(candidate));
-        }
-    }
-    Ok(None)
-}
-
-async fn main_repo(wt: &Path) -> Result<PathBuf, String> {
-    let (code, out) = git(wt, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await?;
-    if code != Some(0) || out.is_empty() {
-        return Err("cannot find the main repository".into());
-    }
-    let common = PathBuf::from(out);
-    if common.file_name().is_some_and(|n| n == ".git") {
-        return common.parent().map(Path::to_path_buf).ok_or_else(|| "cannot find the main repository".to_string());
-    }
-    Ok(common)
-}
-
-async fn git_out(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let (code, out) = git(dir, args).await?;
-    if code != Some(0) {
-        return Err(format!("git {} failed", args.join(" ")));
-    }
-    Ok(out)
-}
-
-fn worktree_mtime(wt: &Path) -> Option<SystemTime> {
-    let dot_git = wt.join(".git");
-    let mut paths = vec![wt.to_path_buf(), dot_git.clone()];
-    if let Some(gitdir) = std::fs::read_to_string(&dot_git).ok().and_then(|t| Some(wt.join(t.strip_prefix("gitdir:")?.trim()))) {
-        paths.extend(["HEAD", "logs/HEAD", "index"].map(|f| gitdir.join(f)));
-    }
-    paths.iter().filter_map(|p| newest_mtime(p, 0)).max()
-}
-
-async fn is_dirty(wt: &Path) -> Result<bool, String> {
-    Ok(!git_out(wt, &["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"]).await?.is_empty())
-}
-
-async fn judge_worktree(wt: &Path, now: SystemTime) -> Result<Verdict, String> {
-    let touched = worktree_mtime(wt);
-    if !touched.is_some_and(|t| is_idle(t, now, WORKTREE_IDLE)) {
-        return Ok(Verdict::Keep("changed within 24 h"));
-    }
-    let committed = git_out(wt, &["log", "-1", "--format=%ct", "HEAD"]).await?.parse().map_err(|_| "cannot read the last commit date".to_string())?;
-    let Some(activity) = touched.max(Some(UNIX_EPOCH + Duration::from_secs(committed))) else { return Err("cannot date the worktree".into()) };
-    if !is_idle(activity, now, WORKTREE_IDLE) {
-        return Ok(Verdict::Keep("changed within 24 h"));
-    }
-    let dirty = is_dirty(wt).await?;
-    let main = main_repo(wt).await?;
-    let Some(reference) = main_ref(&main).await? else { return Ok(Verdict::Keep(if dirty { "uncommitted changes" } else { "no main branch to compare with" })) };
-    match git(wt, &["merge-base", "--is-ancestor", "HEAD", reference]).await?.0 {
-        Some(0) if !dirty => Ok(Verdict::Remove(main)),
-        Some(0 | 1) => Ok(Verdict::Unmerged(Unmerged { main, reference, dirty, activity })),
-        _ => Err("merge check failed".into()),
-    }
-}
-
-async fn remove_worktree(main: &Path, wt: &Path) -> Result<(), String> {
-    let target = wt.to_string_lossy().into_owned();
-    let (code, _) = git(main, &["worktree", "remove", "--force", &target]).await?;
-    if code != Some(0) {
-        return Err("git worktree remove failed".into());
-    }
-    git(main, &["worktree", "prune"]).await?;
-    Ok(())
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
@@ -225,17 +126,17 @@ impl Sweep {
     async fn topic(&mut self, topic_id: i64, found: &[Found]) {
         let mut worktrees: Vec<&Found> = found.iter().filter(|f| f.kind == Kind::Worktree).collect();
         worktrees.sort_by(|a, b| b.depth.cmp(&a.depth).then_with(|| a.path.cmp(&b.path)));
-        let mut gone: Vec<&Path> = Vec::new();
+        let mut gone: Vec<PathBuf> = Vec::new();
         for wt in worktrees {
             if gone.iter().any(|g| wt.path.starts_with(g)) {
                 continue;
             }
-            if found.iter().any(|o| o.kind == Kind::Worktree && o.path != wt.path && o.path.starts_with(&wt.path) && !gone.contains(&o.path.as_path())) {
+            if found.iter().any(|o| o.kind == Kind::Worktree && o.path != wt.path && o.path.starts_with(&wt.path) && !gone.contains(&o.path)) {
                 self.skip(topic_id, &wt.path, "holds another worktree");
                 continue;
             }
-            if self.worktree(topic_id, &wt.path).await {
-                gone.push(&wt.path);
+            if self.worktree(topic_id, &wt.path, &gone).await {
+                gone.push(wt.path.clone());
             }
         }
         for t in found.iter().filter(|f| f.kind == Kind::Target) {
@@ -270,7 +171,16 @@ impl Sweep {
         self.took(topic_id, KIND_TARGET, dir, bytes, !self.dry_run);
     }
 
-    async fn worktree(&mut self, topic_id: i64, dir: &Path) -> bool {
+    async fn shares(&mut self, topic_id: i64, dir: &Path, gone: &[PathBuf]) -> bool {
+        match holds_other_work(dir, gone).await {
+            Ok(None) => return false,
+            Ok(Some(reason)) => self.skip(topic_id, dir, &reason),
+            Err(e) => self.fail(topic_id, dir, &e),
+        }
+        true
+    }
+
+    async fn worktree(&mut self, topic_id: i64, dir: &Path, gone: &[PathBuf]) -> bool {
         if let Some(reason) = self.held.get(dir).map(Holder::reason) {
             self.skip(topic_id, dir, &reason);
             return false;
@@ -283,6 +193,9 @@ impl Sweep {
             }
             Ok(Verdict::Unmerged(state)) => {
                 if is_idle(state.activity, self.now, ASK_AFTER) {
+                    if self.shares(topic_id, dir, gone).await {
+                        return false;
+                    }
                     self.old.push(Old { topic_id, path: dir.to_path_buf(), state });
                 } else {
                     self.skip(topic_id, dir, if state.dirty { "uncommitted changes" } else { "commits not merged into main" });
@@ -294,6 +207,9 @@ impl Sweep {
                 return false;
             }
         };
+        if self.shares(topic_id, dir, gone).await {
+            return false;
+        }
         let owned = dir.to_path_buf();
         let Ok(bytes) = blocking(move || tree_bytes(&owned)).await else {
             self.fail(topic_id, dir, "size walk failed");
@@ -481,6 +397,9 @@ async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static
     if let Some(inner) = inner_worktree(&q.path) {
         return Err(ServiceError::Conflict(format!("this worktree holds another one ({}); remove that one first", inner.display())));
     }
+    if let Some(why) = holds_other_work(&q.path, &[]).await.map_err(internal)? {
+        return Err(ServiceError::Conflict(format!("this worktree {why}; move or remove it first")));
+    }
     let main = main_repo(&q.path).await.map_err(internal)?;
     remove_worktree(&main, &q.path).await.map_err(internal)?;
     let summary = if q.branch == "HEAD" { format!("removed; it was at commit {}", q.head) } else { format!("removed; branch {} kept", q.branch) };
@@ -520,14 +439,6 @@ pub async fn answer_if_worktree(state: &AppState, id: i64, a: &ItemAnswer) -> Se
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn idle_needs_the_full_minimum_age() {
-        let now = SystemTime::now();
-        assert!(is_idle(now - Duration::from_secs(25 * 3600), now, WORKTREE_IDLE));
-        assert!(!is_idle(now - Duration::from_secs(23 * 3600), now, WORKTREE_IDLE));
-        assert!(!is_idle(now + Duration::from_secs(60), now, WORKTREE_IDLE));
-    }
 
     #[test]
     fn only_off_disables_the_sweep() {
