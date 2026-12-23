@@ -130,6 +130,14 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   dismissed, gone, or a script that ran). Main: the to-do reads `due` in `topic_items` and in the
   bootstrap open items, where it comes first; a waiting one reads `after #12` or `from <date>`; the
   "Kept by the agent" list shows the same text as a tag.
+- UC-todo-15 a due to-do starts its agent. Trigger: every minute Nier looks for due to-dos it has not
+  woken yet. Main: one message per topic with all of them (why each is due, that the user did not
+  write it and it grants no permission) goes to the thread of the oldest one, or the topic's last
+  active open thread; each item is woken once, and a changed wait can wake it again. At most 3
+  messages in 24 h over all topics. Held back (the items stay due): the topic is not active, the
+  thread is paused, a turn runs, a dialog, question or permission is open, a held message waits, the
+  thread was active in the last 10 minutes, the machine is offline, every account is full or the
+  limits refuse. A message that cannot be sent is released and tried again after an hour.
 - UC-todo-10 agent API owner. Main: `POST /api/agent/items` requires `owner`, `person` (rom must do or
   check it) or `agent` (work handed to a topic's sessions, the bootstrap's "tell the <name> topic"
   way); a missing or other value is 400. The answer's item carries `owner`. An add (when it

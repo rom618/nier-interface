@@ -1,13 +1,19 @@
 mod common;
 use nier::cli::uclient::{InternalCaller, SocketCaller};
 use nier::config::Config;
-use nier::db::items::{NewItem, Owner};
+use nier::db::items::{self as iq, By, NewItem, Owner};
 use nier::db::item_wake::set_wait;
 use nier::services::topic_export::{self, ExportOpts};
 use nier::services::topic_import::{self, ImportOpts};
 use nier::services::workers::token_hash;
+use nier::services::item_alarm::tick;
+use nier::services::usage::Limits;
 use serde_json::{Value, json};
 use std::time::Duration;
+
+const MIN: i64 = 60_000;
+const HOUR: i64 = 60 * MIN;
+const DAY: i64 = 24 * HOUR;
 
 async fn agent_todo(env: &common::Env, topic: i64, thread: Option<i64>, text: &str) -> i64 {
     let n = NewItem { kind: "later".into(), short: text.into(), text: text.into(), topic_id: Some(topic), thread_id: thread, allow_other: true, owner: Owner::Agent, ..Default::default() };
@@ -232,4 +238,225 @@ async fn the_agent_api_creates_updates_and_undoes_waits() {
     let (_, theirs) = post(items.clone(), json!({"topic": "alpha", "kind": "later", "text": "theirs", "owner": "person"})).await;
     let (s, v) = post(format!("/api/agent/items/{}/update", theirs["item"]["id"]), json!({"not_before": "2027-01-05"})).await;
     assert_eq!(s, 400, "{v}");
+}
+
+fn later() -> i64 {
+    nier::db::now_ms() + HOUR
+}
+
+fn utc_date(ms: i64) -> String {
+    let t = time::OffsetDateTime::from_unix_timestamp(ms / 1000).unwrap();
+    format!("{}-{:02}-{:02}T{:02}:{:02}Z", t.year(), u8::from(t.month()), t.day(), t.hour(), t.minute())
+}
+
+async fn reminders(env: &common::Env, thread: i64) -> Vec<String> {
+    env.events(thread).await.iter().filter_map(|e| e["body"]["text"].as_str()).filter(|t| t.starts_with("Reminder from Nier: ")).map(str::to_string).collect()
+}
+
+async fn due_todo(env: &common::Env, name: &str) -> (i64, i64, i64) {
+    let thread = env.new_thread(name).await;
+    let topic = topic_of(env, thread).await;
+    let id = agent_todo(env, topic, Some(thread), &format!("{name} job")).await;
+    set_wait(&env.state.pool, id, Some(1000), None, 1).await.unwrap();
+    (thread, topic, id)
+}
+
+async fn woken(env: &common::Env, id: i64) -> Option<i64> {
+    sqlx::query_scalar("SELECT woken_at FROM items WHERE id = ?").bind(id).fetch_one(&env.state.pool).await.unwrap()
+}
+
+async fn sql(env: &common::Env, text: String) {
+    sqlx::query(sqlx::AssertSqlSafe(text)).execute(&env.state.pool).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_dated_to_do_wakes_its_agent_once_when_the_date_passes() {
+    let r = rig().await;
+    let start = later();
+    let id = r.mine("renew it", json!({"not_before": utc_date(start + 2 * DAY)})).await;
+    sql(&r.env, "DELETE FROM workers".into()).await;
+    assert_eq!(tick(&r.env.state, start).await.unwrap(), 0, "not due yet");
+    assert_eq!(tick(&r.env.state, start + 3 * DAY).await.unwrap(), 1);
+    assert_eq!(woken(&r.env, id).await, Some(start + 3 * DAY));
+    r.env.idle(r.thread).await;
+    assert_eq!(tick(&r.env.state, start + 4 * DAY).await.unwrap(), 0, "never twice");
+    let got = reminders(&r.env, r.thread).await;
+    assert_eq!(got.len(), 1);
+    assert!(got[0].contains(&format!("#{id} renew it (its date, ")), "{}", got[0]);
+}
+
+#[tokio::test]
+async fn a_chain_wakes_one_link_at_a_time() {
+    let env = common::env().await;
+    let thread = env.new_thread("alpha").await;
+    let topic = topic_of(&env, thread).await;
+    let a = agent_todo(&env, topic, Some(thread), "a").await;
+    let b = agent_todo(&env, topic, Some(thread), "b").await;
+    let c = agent_todo(&env, topic, Some(thread), "c").await;
+    set_wait(&env.state.pool, b, None, Some(a), 1).await.unwrap();
+    set_wait(&env.state.pool, c, None, Some(b), 1).await.unwrap();
+    let now = later();
+    assert_eq!(tick(&env.state, now).await.unwrap(), 0);
+    for (done, wakes) in [(a, b), (b, c)] {
+        iq::close(&env.state.pool, done, "finished", false, By::Agent, now).await.unwrap();
+        env.idle(thread).await;
+        assert_eq!(tick(&env.state, now).await.unwrap(), 1);
+        assert!(woken(&env, wakes).await.is_some());
+        env.idle(thread).await;
+    }
+    let got = reminders(&env, thread).await;
+    assert_eq!(got.len(), 2);
+    assert!(got[0].contains(&format!("#{b} b (item #{a} \"a\" was closed: finished)")) && !got[0].contains(&format!("#{c} ")), "{}", got[0]);
+    assert!(got[1].contains(&format!("#{c} c (item #{b} \"b\" was closed: finished)")), "{}", got[1]);
+}
+
+#[tokio::test]
+async fn an_answered_question_a_dismissed_item_and_a_script_that_ran_are_over() {
+    let env = common::env().await;
+    let thread = env.new_thread("alpha").await;
+    let topic = topic_of(&env, thread).await;
+    let mut links = Vec::new();
+    for (kind, name) in [("question", "which one"), ("later", "drop me"), ("script", "run me")] {
+        let n = NewItem { kind: kind.into(), short: name.into(), text: name.into(), topic_id: Some(topic), allow_other: true, ..Default::default() };
+        let before = nier::services::items::create(&env.state, n).await.unwrap().id;
+        let after = agent_todo(&env, topic, Some(thread), &format!("after {name}")).await;
+        set_wait(&env.state.pool, after, None, Some(before), 1).await.unwrap();
+        links.push(before);
+    }
+    let now = later();
+    assert_eq!(tick(&env.state, now).await.unwrap(), 0);
+    iq::close(&env.state.pool, links[0], "which one: this", false, By::Person, now).await.unwrap();
+    assert_eq!(env.call("POST", &format!("/api/items/{}/dismiss", links[1]), None).await.0, 200);
+    iq::set_run(&env.state.pool, links[2], "done", Some(3), None, now).await.unwrap();
+    env.idle(thread).await;
+    assert_eq!(tick(&env.state, now).await.unwrap(), 1);
+    let got = reminders(&env, thread).await;
+    for want in ["3 of your own to-dos are due", "\"which one\" was closed: which one: this", "\"drop me\" was dismissed", "\"run me\" ran and answered exit code 3"] {
+        assert!(got[0].contains(want), "{want}: {}", got[0]);
+    }
+}
+
+#[tokio::test]
+async fn a_date_and_an_item_must_both_be_met() {
+    let env = common::env().await;
+    let thread = env.new_thread("alpha").await;
+    let topic = topic_of(&env, thread).await;
+    let first = agent_todo(&env, topic, Some(thread), "first").await;
+    let second = agent_todo(&env, topic, Some(thread), "second").await;
+    set_wait(&env.state.pool, second, Some(1000), Some(first), 1).await.unwrap();
+    let now = later();
+    assert_eq!(tick(&env.state, now).await.unwrap(), 0, "the date passed but the item is open");
+    iq::close(&env.state.pool, first, "ok", false, By::Agent, now).await.unwrap();
+    assert_eq!(tick(&env.state, now).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn three_wakes_a_day_and_a_new_wait_does_not_reset_the_count() {
+    let env = common::env().await;
+    let mut jobs = Vec::new();
+    for name in ["alpha", "beta", "gamma", "delta"] {
+        jobs.push(due_todo(&env, name).await);
+    }
+    let now = later();
+    assert_eq!(tick(&env.state, now).await.unwrap(), 3);
+    assert_eq!(woken(&env, jobs[3].2).await, None, "the fourth topic waits");
+    set_wait(&env.state.pool, jobs[0].2, Some(2000), None, now).await.unwrap();
+    assert_eq!(woken(&env, jobs[0].2).await, None, "a changed wait can wake again");
+    for job in &jobs {
+        env.idle(job.0).await;
+    }
+    assert_eq!(tick(&env.state, now + DAY - MIN).await.unwrap(), 0);
+    assert_eq!(tick(&env.state, now + DAY).await.unwrap(), 2);
+    assert_eq!(reminders(&env, jobs[3].0).await.len(), 1);
+}
+
+#[tokio::test]
+async fn the_due_to_dos_of_one_topic_go_in_one_message() {
+    let env = common::env().await;
+    let (thread, topic, first) = due_todo(&env, "alpha").await;
+    let second = agent_todo(&env, topic, None, "another").await;
+    set_wait(&env.state.pool, second, Some(1000), None, 1).await.unwrap();
+    assert_eq!(tick(&env.state, later()).await.unwrap(), 1);
+    let got = reminders(&env, thread).await;
+    assert_eq!(got.len(), 1);
+    assert!(got[0].contains("2 of your own to-dos are due") && got[0].contains(&format!("#{first} ")) && got[0].contains(&format!("#{second} ")), "{}", got[0]);
+}
+
+#[tokio::test]
+async fn a_held_back_reminder_stays_due_and_goes_at_a_later_tick() {
+    let env = common::env().await;
+    let (thread, topic, id) = due_todo(&env, "alpha").await;
+    env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "hi"}))).await;
+    env.wait_events(thread, 2).await;
+    env.idle(thread).await;
+    let now = later();
+    let held = async |why: &str| {
+        assert_eq!(tick(&env.state, now).await.unwrap(), 0, "{why}");
+        assert_eq!(woken(&env, id).await, None, "{why}");
+    };
+    let limits = |refuse: Option<&str>, exhausted: bool| *env.state.accounts.limits.lock().unwrap() = Some((now, Limits { refuse: refuse.map(str::to_string), exhausted }));
+
+    limits(None, true);
+    held("every account is full").await;
+    limits(Some("over the guard"), false);
+    held("the limits refuse").await;
+    *env.state.accounts.limits.lock().unwrap() = None;
+    let file = &env.state.config.rate_limits_path;
+    std::fs::write(file, format!(r#"{{"five_hour":{{"used_percentage":95}},"updated_at":{}}}"#, now / 1000)).unwrap();
+    held("the limits file says 95 percent").await;
+    std::fs::remove_file(file).unwrap();
+
+    let link = env.state.config.net_dir.join("wlo1");
+    std::fs::create_dir_all(link.join("device")).unwrap();
+    std::fs::write(link.join("operstate"), "down\n").unwrap();
+    held("offline").await;
+    std::fs::remove_dir_all(link).unwrap();
+
+    let running = env.state.workers.get(thread).unwrap();
+    running.status_for_tests().turn_open = true;
+    held("a turn is running").await;
+    running.status_for_tests().turn_open = false;
+
+    sql(&env, format!("INSERT INTO pending (thread_id, kind, payload_json, created) VALUES ({thread}, 'question', '{{}}', 1)")).await;
+    held("a question is open").await;
+    sql(&env, "DELETE FROM pending".into()).await;
+
+    nier::services::held::hold(&env.state, thread, "queued").await.unwrap();
+    held("a held message waits").await;
+    sql(&env, "DELETE FROM held_messages".into()).await;
+
+    sql(&env, format!("UPDATE events SET ts = {} WHERE thread_id = {thread}", now - 5 * MIN)).await;
+    held("the thread spoke 5 minutes ago").await;
+    sql(&env, "UPDATE events SET ts = 1".into()).await;
+
+    sql(&env, format!("UPDATE threads SET state = 'paused' WHERE id = {thread}")).await;
+    held("the thread is paused").await;
+    sql(&env, format!("UPDATE threads SET state = 'active' WHERE id = {thread}")).await;
+    for state in ["paused", "archived"] {
+        sql(&env, format!("UPDATE topics SET state = '{state}' WHERE id = {topic}")).await;
+        held(state).await;
+    }
+    sql(&env, format!("UPDATE topics SET state = 'active' WHERE id = {topic}")).await;
+
+    assert_eq!(tick(&env.state, now).await.unwrap(), 1);
+    assert_eq!(reminders(&env, thread).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_reminder_that_cannot_be_sent_is_released_and_retried_an_hour_later() {
+    let env = common::env().await;
+    let (thread, _, id) = due_todo(&env, "alpha").await;
+    let now = later();
+    env.disk.set_free(0);
+    nier::services::disk::check_once(&env.state).await;
+    assert_eq!(tick(&env.state, now).await.unwrap(), 0);
+    assert_eq!(woken(&env, id).await, None);
+    assert_eq!(nier::db::item_wake::wakes_since(&env.state.pool, 0).await.unwrap(), 0);
+    env.disk.set_free(10 << 30);
+    for _ in 0..5 {
+        nier::services::disk::check_once(&env.state).await;
+    }
+    assert_eq!(tick(&env.state, now + 59 * MIN).await.unwrap(), 0);
+    assert_eq!(tick(&env.state, now + HOUR).await.unwrap(), 1);
+    assert_eq!(reminders(&env, thread).await.len(), 1);
 }

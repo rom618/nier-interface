@@ -36,6 +36,7 @@ pub mod dev;
 pub mod item_change;
 pub mod item_wait;
 pub mod item_actions;
+pub mod item_alarm;
 pub mod items;
 pub mod laposte;
 pub mod migrate;

@@ -50,6 +50,7 @@ pub struct AppState {
     pub models: Arc<services::models::Cache>,
     pub update: Arc<services::update::Cache>,
     pub disk: Arc<services::disk::Watch>,
+    pub wake_failures: Arc<std::sync::Mutex<std::collections::HashMap<i64, i64>>>,
 }
 
 impl AppState {
@@ -64,6 +65,7 @@ impl AppState {
             models: Arc::new(services::models::Cache::default()),
             update: Arc::new(services::update::Cache::default()),
             disk: Arc::new(services::disk::Watch::new(Arc::new(services::disk::StatvfsProbe))),
+            wake_failures: Arc::default(),
             signin, pool, config, bus: services::stream::Bus::default(), engine, sink, workers: Arc::new(services::workers::Registry::default()), lanes: Arc::new(services::delivery::Lanes::default()), pending_waiters: Arc::new(services::pending::Waiters::default()),
         }
     }

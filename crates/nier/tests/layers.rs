@@ -33,6 +33,7 @@ const RANKS: &[(&str, u8)] = &[
     ("held", 4),
     ("http", 8),
     ("internal", 8),
+    ("item_alarm", 7),
     ("item_change", 4),
     ("item_wait", 4),
     ("item_actions", 6),
