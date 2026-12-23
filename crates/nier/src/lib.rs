@@ -42,6 +42,7 @@ pub struct AppState {
     pub lanes: Arc<services::delivery::Lanes>,
     pub pending_waiters: Arc<services::pending::Waiters>,
     pub client_token: Arc<String>,
+    pub pkexec: Arc<str>,
     pub signin: Arc<dyn services::auth::Signin>,
     pub usage: Arc<dyn services::usage::UsageSource>,
     pub accounts: Arc<services::stats::AccountCache>,
@@ -59,6 +60,7 @@ impl AppState {
         let signin: Arc<dyn services::auth::Signin> = Arc::new(services::auth::CielSignin::new(config.ciel_url.as_deref()));
         Self {
             client_token: Arc::new(services::auth::random_token()),
+            pkexec: Arc::from("pkexec"),
             usage: services::usage::from_config(&config.usage),
             accounts: Arc::new(services::stats::AccountCache::default()),
             snapshot: Arc::new(services::mirror_watch::Snapshot::default()),

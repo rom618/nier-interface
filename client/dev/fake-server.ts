@@ -471,11 +471,11 @@ function seed(): Db {
   workers[8].state = "working";
 
   const ended: ClosedItem[] = [
-    { id: 90, kind: "proposal", short: "set the kind of radis to area", text: "Make radis an area: it has several threads", topic_id: 1, state: "closed", line: "applied: set the kind of radis to area", fail: false, by: "person", owner: "person", at: m(50) },
-    { id: 91, kind: "later", short: "La Poste U1: to test with a real message", text: "La Poste U1: to test here with a real message from a colleague, then propose", topic_id: 1, state: "closed", line: "done by the agent: tested with Ana's message", fail: false, by: "agent", owner: "agent", at: m(130) },
-    { id: 92, kind: "route", short: "This goes to fun", text: "This goes to fun", topic_id: 5, state: "closed", line: "sent to fun", fail: false, by: "person", owner: "person", at: m(300) },
-    { id: 93, kind: "later", short: "La Poste · Ana (laptop)", text: "La Poste · Ana (laptop)", topic_id: 9, state: "closed", line: "replied", fail: false, by: "person", owner: "person", at: m(1600) },
-    { id: 94, kind: "later", short: "Prune the old snapshots", text: "Prune the old snapshots", topic_id: 1, state: "dismissed", line: "dismissed", fail: false, by: "person", owner: "person", at: m(4000) },
+    { id: 90, kind: "proposal", short: "set the kind of radis to area", text: "Make radis an area: it has several threads", topic_id: 1, state: "closed", line: "applied: set the kind of radis to area", fail: false, can_run_again: false, sudo: false, by: "person", owner: "person", at: m(50) },
+    { id: 91, kind: "later", short: "La Poste U1: to test with a real message", text: "La Poste U1: to test here with a real message from a colleague, then propose", topic_id: 1, state: "closed", line: "done by the agent: tested with Ana's message", fail: false, can_run_again: false, sudo: false, by: "agent", owner: "agent", at: m(130) },
+    { id: 92, kind: "route", short: "This goes to fun", text: "This goes to fun", topic_id: 5, state: "closed", line: "sent to fun", fail: false, can_run_again: false, sudo: false, by: "person", owner: "person", at: m(300) },
+    { id: 93, kind: "later", short: "La Poste · Ana (laptop)", text: "La Poste · Ana (laptop)", topic_id: 9, state: "closed", line: "replied", fail: false, can_run_again: false, sudo: false, by: "person", owner: "person", at: m(1600) },
+    { id: 94, kind: "later", short: "Prune the old snapshots", text: "Prune the old snapshots", topic_id: 1, state: "dismissed", line: "dismissed", fail: false, can_run_again: false, sudo: false, by: "person", owner: "person", at: m(4000) },
   ];
 
   return {
@@ -679,7 +679,7 @@ function publish(item: Item) {
 function closeItem(item: Item, line: string, fail = false, log: string[] = [], by: ClosedItem["by"] = "person", state: ClosedItem["state"] = "closed") {
   item.state = "closed";
   item.closed = { line, fail, blocking: item.blocking, log };
-  db.ended.unshift({ id: item.id, kind: item.kind, short: item.short, text: item.text, topic_id: item.topic_id, state, line, fail, by, owner: item.owner ?? "person", at: Date.now() });
+  db.ended.unshift({ id: item.id, kind: item.kind, short: item.short, text: item.text, topic_id: item.topic_id, state, line, fail, can_run_again: fail && item.kind === "script", sudo: item.sudo ?? false, by, owner: item.owner ?? "person", at: Date.now() });
   item.selected = null;
   publish(item);
   if (isPending(item)) emit("pending", { type: "pending", pending_id: item.id, thread_id: item.thread_id, kind: item.kind, open: false });

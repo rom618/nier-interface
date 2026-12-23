@@ -67,8 +67,7 @@ async fn failing_script_streams_logs_beside_itself_and_tells_the_agent() {
     let sent = env.wait_sent("nier-1", 2).await;
     let report = sent.iter().find(|t| t.contains("setup.log")).unwrap();
     assert!(report.starts_with(&format!("{}\nScripts the user ran from Nier:\n- install: failed (note: exit 3;", nier::engine::APP_LABEL)), "Nier's own report keeps the label: {report}");
-    let (s, _) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
-    assert_eq!(s, 409);
+    assert_eq!(results["body"]["items"][0]["script_failed"], true);
 }
 
 #[tokio::test]
@@ -81,6 +80,177 @@ async fn successful_script_is_done() {
     let done = wait_run(&env, id, "done").await;
     assert_eq!(done["run"]["exit_code"], 0);
     assert_eq!(done["closed"]["fail"], false);
+    let (s, _) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
+    assert_eq!(s, 409);
+    let closed = closed_entry(&env, id).await;
+    assert_eq!(closed["can_run_again"], false);
+}
+
+async fn closed_entry(env: &common::Env, id: i64) -> serde_json::Value {
+    let (_, list) = env.call("GET", "/api/items/closed", None).await;
+    list.as_array().unwrap().iter().find(|i| i["id"] == id).unwrap().clone()
+}
+
+async fn item(env: &common::Env, id: i64) -> serde_json::Value {
+    let (_, list) = env.call("GET", "/api/items?all=true", None).await;
+    list.as_array().unwrap().iter().find(|i| i["id"] == id).unwrap().clone()
+}
+
+async fn result_texts(env: &common::Env, thread: i64, n: usize) -> Vec<String> {
+    for _ in 0..300 {
+        let texts: Vec<String> = env.events(thread).await.iter().filter(|e| e["kind"] == "results").map(|e| e["body"]["text"].as_str().unwrap().to_string()).collect();
+        if texts.len() >= n {
+            return texts;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("fewer than {n} results");
+}
+
+async fn run_to(env: &common::Env, id: i64, want: &str) -> serde_json::Value {
+    let (s, v) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["state"], "open");
+    wait_run(env, id, want).await
+}
+
+#[tokio::test]
+async fn a_failed_script_runs_again_and_the_agent_gets_the_new_result() {
+    let env = common::env().await;
+    let sdir = tempfile::tempdir().unwrap();
+    let cmd = script(sdir.path(), "flaky.sh", "if [ -e ready ]; then echo ok; else echo not yet; exit 1; fi");
+    let (id, thread) = script_item(&env, &cmd, false).await;
+    let failed = run_to(&env, id, "failed").await;
+    assert_eq!(failed["closed"]["fail"], true);
+    assert_eq!(closed_entry(&env, id).await["can_run_again"], true);
+    result_texts(&env, thread, 1).await;
+    run_to(&env, id, "failed").await;
+    result_texts(&env, thread, 2).await;
+    let folder = env.topic_folder("job").await;
+    std::fs::write(folder.join("ready"), "").unwrap();
+    let done = run_to(&env, id, "done").await;
+    assert_eq!(done["closed"]["fail"], false);
+    assert_eq!(done["run"]["lines"], json!(["ok"]));
+    let texts = result_texts(&env, thread, 3).await;
+    assert!(!texts[0].contains("run again; "), "{texts:?}");
+    assert!(texts[1].contains("run again; exit 1") && texts[2].contains("run again; exit 0"), "{texts:?}");
+}
+
+#[tokio::test]
+async fn two_run_again_calls_at_once_start_one_run() {
+    let env = common::env().await;
+    let sdir = tempfile::tempdir().unwrap();
+    let cmd = script(sdir.path(), "count.sh", "echo x >> \"$(dirname \"$0\")/runs\"; sleep 0.3; exit 1");
+    let (id, _) = script_item(&env, &cmd, false).await;
+    run_to(&env, id, "failed").await;
+    let path = format!("/api/items/{id}/run");
+    let (a, b) = tokio::join!(env.call("POST", &path, None), env.call("POST", &path, None));
+    let mut codes = [a.0.as_u16(), b.0.as_u16()];
+    codes.sort();
+    assert_eq!(codes, [200, 409]);
+    wait_run(&env, id, "failed").await;
+    assert_eq!(std::fs::read_to_string(sdir.path().join("runs")).unwrap(), "x\nx\n");
+}
+
+#[tokio::test]
+async fn running_again_a_script_whose_file_is_gone_is_refused_and_leaves_it_closed() {
+    let env = common::env().await;
+    let sdir = tempfile::tempdir().unwrap();
+    let cmd = script(sdir.path(), "gone.sh", "exit 2");
+    let (id, _) = script_item(&env, &cmd, false).await;
+    run_to(&env, id, "failed").await;
+    std::fs::remove_file(&cmd).unwrap();
+    let (s, v) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
+    assert_eq!(s, 409);
+    assert_eq!(v["error"], "the script file no longer exists; ask the agent for a new one");
+    let kept = item(&env, id).await;
+    assert_eq!((kept["state"].as_str(), kept["run"]["state"].as_str()), (Some("closed"), Some("failed")));
+}
+
+async fn with_fake_pkexec(dir: &std::path::Path) -> common::Env {
+    let mut env = common::env_with(|c| c.polkit_agent = Some(true)).await;
+    let flag = dir.join("dismiss");
+    let fake = script(dir, "pkexec", &format!("if [ -e {} ]; then echo 'Error executing command as another user: Request dismissed' >&2; exit 126; fi\nexec \"$@\"", flag.display()));
+    env.state.pkexec = fake.into();
+    env
+}
+
+async fn wait_until(env: &common::Env, id: i64, ready: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+    for _ in 0..300 {
+        let found = item(env, id).await;
+        if ready(&found) {
+            return found;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("item {id} never got there: {}", item(env, id).await);
+}
+
+#[tokio::test]
+async fn a_closed_password_window_leaves_a_first_run_as_not_run() {
+    let sdir = tempfile::tempdir().unwrap();
+    let env = with_fake_pkexec(sdir.path()).await;
+    std::fs::write(sdir.path().join("dismiss"), "").unwrap();
+    let cmd = script(sdir.path(), "root.sh", "echo as root");
+    let (id, thread) = script_item(&env, &cmd, true).await;
+    let (s, _) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
+    assert_eq!(s, 200);
+    let back = wait_until(&env, id, |i| !i["run_note"].is_null()).await;
+    assert_eq!(back["state"], "open");
+    assert!(back["run"].is_null());
+    assert_eq!(back["run_note"], "The password window was closed, so nothing ran.");
+    assert!(env.events(thread).await.iter().all(|e| e["kind"] != "results"), "nothing is delivered");
+    std::fs::remove_file(sdir.path().join("dismiss")).unwrap();
+    let done = run_to(&env, id, "done").await;
+    assert!(done["run_note"].is_null());
+    assert_eq!(done["run"]["lines"], json!(["as root"]));
+}
+
+#[tokio::test]
+async fn a_cancelled_first_run_can_still_be_dismissed() {
+    let sdir = tempfile::tempdir().unwrap();
+    let env = with_fake_pkexec(sdir.path()).await;
+    std::fs::write(sdir.path().join("dismiss"), "").unwrap();
+    let cmd = script(sdir.path(), "root.sh", "true");
+    let (id, _) = script_item(&env, &cmd, true).await;
+    env.call("POST", &format!("/api/items/{id}/run"), None).await;
+    wait_until(&env, id, |i| !i["run_note"].is_null()).await;
+    let (s, v) = env.call("POST", &format!("/api/items/{id}/dismiss"), None).await;
+    assert_eq!(s, 200, "{v}");
+}
+
+#[tokio::test]
+async fn a_closed_password_window_on_a_run_again_puts_the_failure_back() {
+    let sdir = tempfile::tempdir().unwrap();
+    let env = with_fake_pkexec(sdir.path()).await;
+    let cmd = script(sdir.path(), "root.sh", "echo broke; exit 5");
+    let (id, thread) = script_item(&env, &cmd, true).await;
+    let failed = run_to(&env, id, "failed").await;
+    result_texts(&env, thread, 1).await;
+    let line = failed["closed"]["line"].clone();
+    std::fs::write(sdir.path().join("dismiss"), "").unwrap();
+    let (s, _) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
+    assert_eq!(s, 200);
+    let back = wait_until(&env, id, |i| i["state"] == "closed").await;
+    assert_eq!(back["closed"]["line"], line);
+    assert_eq!(back["closed"]["fail"], true);
+    assert_eq!(back["run"]["state"], "failed");
+    assert_eq!(back["run"]["exit_code"], 5);
+    assert_eq!(back["run"]["lines"], json!(["broke"]));
+    assert!(back["run_note"].is_null());
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(result_texts(&env, thread, 1).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_script_that_exits_126_itself_is_a_normal_failure() {
+    let sdir = tempfile::tempdir().unwrap();
+    let env = with_fake_pkexec(sdir.path()).await;
+    let cmd = script(sdir.path(), "root.sh", "echo not allowed; exit 126");
+    let (id, thread) = script_item(&env, &cmd, true).await;
+    let failed = run_to(&env, id, "failed").await;
+    assert_eq!(failed["run"]["exit_code"], 126);
+    assert!(result_texts(&env, thread, 1).await[0].contains("exit 126"));
 }
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -275,6 +445,8 @@ async fn dismissing_a_script_closes_it_and_tells_the_agent_not_to_run_it() {
     assert_eq!(sent[1..], [format!("My answers in Nier:\n- Item #{id}: Not now\n\n{context}")], "one message: the person's choice first, Nier's part after");
     assert!(!sdir.path().join("later.log").exists());
     let (s, _) = env.call("POST", &format!("/api/items/{id}/dismiss"), None).await;
+    assert_eq!(s, 409);
+    let (s, _) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
     assert_eq!(s, 409);
 }
 

@@ -3,6 +3,17 @@
 As rom, I want a script an agent asks me to run to end properly and to be runnable again when it
 failed, so that nothing is left half done or stuck.
 
+- UC-script-1 (e2e waiting.spec) Actor: rom. Trigger: a script ran and failed.
+  1. "Run again" sits on its red row, on the failed result in the conversation and in the Closed
+     list. It runs the same script, asking the password first when it needs root.
+  2. The item shows its live log as on a first run; the agent gets the new result, marked "run
+     again". A script can be run again as often as it fails.
+  - Failures: the file is gone ("ask the agent for a new one", the item stays closed); it ended
+    well, is running or was dismissed (refused).
+- UC-script-2 (integration) Actor: rom. Trigger: the password window of a root script is closed
+  without a password.
+  1. Nothing ran and the agent is told nothing. The item stays as before with "The password window
+     was closed, so nothing ran." and Run still there; a run again goes back to its earlier failure.
 - UC-script-4 (integration) Actor: Nier. Trigger: Nier restarts while a script runs. The script
   goes on and its output keeps reaching the log beside it.
   1. When Nier is back it follows the script as before and settles the item with its exit code,
