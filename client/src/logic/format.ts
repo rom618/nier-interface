@@ -1,13 +1,24 @@
-export function fmt(s: number): string {
-  s = Math.floor(Math.max(0, s));
+const two = (n: number) => String(n).padStart(2, "0");
+
+export function dur(seconds: number, underAnHour: (s: number) => string): string {
+  const s = Math.floor(Math.max(0, seconds));
+  if (s < 3600) return underAnHour(s);
   const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}m ${r < 10 ? "0" : ""}${r}s`;
+  const h = Math.floor(m / 60);
+  const d = Math.floor(h / 24);
+  return d ? `${d}d ${h % 24}h ${two(m % 60)}m` : `${h}h ${two(m % 60)}m`;
+}
+
+export function fmt(s: number): string {
+  return dur(s, (r) => `${Math.floor(r / 60)}m ${two(r % 60)}s`);
 }
 
 export function fmtS(s: number): string {
-  s = Math.floor(Math.max(0, s));
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+  return dur(s, (r) => (r < 60 ? `${r}s` : `${Math.floor(r / 60)}m ${r % 60}s`));
+}
+
+export function minutesLeft(minutes: number): string {
+  return `${dur(minutes * 60, () => `${minutes} min`)} left`;
 }
 
 export function tok(n: number): string {
@@ -29,9 +40,7 @@ export function agentTokensTitle(a: { tokens: number; input_tokens: number; outp
 }
 
 export function ageStr(minutes: number): string {
-  if (minutes < 60) return `${Math.max(0, Math.floor(minutes))}m`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
-  return `${Math.floor(minutes / 1440)}d`;
+  return dur(minutes * 60, (s) => `${Math.floor(s / 60)}m`);
 }
 
 export function minutesSince(created: number, now: number): number {
