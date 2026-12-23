@@ -39,6 +39,7 @@ import type {
   LaposteType,
   NewTopicIn,
   PermMode,
+  PreviewOut,
   PermissionsView,
   ProposalView,
   RawEvent,
@@ -129,7 +130,7 @@ export async function authHeaders(): Promise<Record<string, string>> {
 }
 
 export async function rawFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  if (blocksWrite(readOnly, init.method ?? "GET")) throw new ApiError(403, "read-only (this view is read-only)");
+  if (blocksWrite(readOnly, init.method ?? "GET", path)) throw new ApiError(403, "read-only (this view is read-only)");
   const f = await transport();
   await resolveBase();
   const headers = { ...(await authHeaders()), ...((init.headers as Record<string, string>) ?? {}) };
@@ -363,6 +364,12 @@ export async function uploadFile(topic: number, name: string, data: ArrayBuffer,
 }
 
 export const openFolderFile = (topic: number, path: string) => request<{ opened: boolean }>("POST", `/api/topics/${topic}/folder/open`, { path });
+
+export async function previewUrl(topic: number, path: string): Promise<string> {
+  const out = await request<PreviewOut>("POST", `/api/topics/${topic}/folder/preview`, { path });
+  await resolveBase();
+  return apiBase() + out.url;
+}
 
 export async function fetchRaw(topic: number, path: string): Promise<Blob> {
   const res = await rawFetch(`/api/topics/${topic}/folder/raw?path=${encodeURIComponent(path)}`);

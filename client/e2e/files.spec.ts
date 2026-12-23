@@ -60,12 +60,51 @@ test.describe("topic files", () => {
     await page.locator('#filesPanel [data-path="out/report.html"] .frn').click();
     const frame = page.locator("#filePreview iframe");
     await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+    await expect(frame).toHaveAttribute("src", /^\/preview\/[0-9a-f]{64}$/);
     await expect(page.frameLocator("#filePreview iframe").locator("h1")).toHaveText("Backup report");
     await expect(page.frameLocator("#filePreview iframe").locator("body")).toContainText("Last night's run succeeded");
     await expect(page.frameLocator("#filePreview iframe").locator("#drawn")).toHaveText("Drawn by its script");
     expect(await page.frameLocator("#filePreview iframe").locator("body").evaluate(() => { try { return String(window.parent.document); } catch { return "blocked"; } })).toBe("blocked");
     await page.locator('[data-act="close-preview"]').click();
     await expect(page.locator("#fprev")).toHaveCount(0);
+  });
+
+  test("UC-files-9: an in-page link scrolls the preview and the frame never loads Nier", async ({ page, baseURL }) => {
+    await start(page);
+    await openFiles(page);
+    const loaded: string[] = [];
+    page.on("framenavigated", (f) => {
+      if (f !== page.mainFrame()) loaded.push(f.url());
+    });
+    await page.locator('#filesPanel [data-path="out/report.html"] .frn').click();
+    const src = await page.locator("#filePreview iframe").getAttribute("src");
+    const inner = page.frameLocator("#filePreview iframe");
+    await expect(inner.locator("#drawn")).toHaveText("Drawn by its script");
+    const frame = page.frames().find((f) => f !== page.mainFrame())!;
+    expect(frame.url()).toBe(`${baseURL}${src}`);
+    expect(await frame.evaluate(() => window.scrollY)).toBe(0);
+    await inner.locator("#jump").click();
+    await expect.poll(() => frame.url()).toBe(`${baseURL}${src}#far`);
+    await expect.poll(() => frame.evaluate(() => window.scrollY)).toBeGreaterThan(1000);
+    await expect(inner.locator("#far")).toHaveText("Far section");
+    await expect(inner.locator("#root")).toHaveCount(0);
+    expect(loaded.every((u) => u.startsWith(`${baseURL}/preview/`))).toBe(true);
+    expect(loaded.length).toBeGreaterThan(0);
+    expect((await page.request.get(src!)).status()).toBe(404);
+  });
+
+  test("UC-files-9: Ctrl+click on an external link in the preview still opens it in a new tab", async ({ page, context }) => {
+    await context.route("https://example.com/**", (r) => r.fulfill({ contentType: "text/html", body: "<title>Example</title>" }));
+    await start(page);
+    await openFiles(page);
+    await page.locator('#filesPanel [data-path="out/report.html"] .frn').click();
+    const inner = page.frameLocator("#filePreview iframe");
+    await expect(inner.locator("#drawn")).toHaveText("Drawn by its script");
+    const opened = context.waitForEvent("page");
+    await inner.locator("#ext").click({ modifiers: ["Control"] });
+    const tab = await opened;
+    await expect.poll(() => tab.url()).toBe("https://example.com/");
+    expect(page.frames().find((f) => f !== page.mainFrame())!.url()).toMatch(/\/preview\/[0-9a-f]{64}$/);
   });
 
   test("UC-files-9: markdown and images preview, Open on desktop reports a missing display", async ({ page }) => {
