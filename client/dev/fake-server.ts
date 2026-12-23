@@ -1320,6 +1320,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       emit("pending", { type: "pending", pending_id: item.id, thread_id: item.thread_id, kind: item.kind, open: true });
       return json(res, 200, { id: item.id });
     }
+    if (path === "/dev/run-lines") {
+      scriptLogs.set(Number(b.id), b.lines as string[]);
+      return json(res, 200, {});
+    }
     if (path === "/dev/shell") {
       db.turn.bgInfo.push({ n: db.turn.n, at: db.turn.bgInfo.length + 20, arg: String(b.command ?? "sleep 600"), out: [] });
       emit("subagents", { type: "subagents", thread_id: WORKING_THREAD, agents: buildAgents() });
