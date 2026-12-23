@@ -473,6 +473,7 @@ details.task p{margin:0 0 var(--space-1)}
 .agr.nested{min-height:32px}
 .agline{display:flex;align-items:center;gap:var(--space-1)}
 .agline>.agr{flex:1;min-width:0}
+.agline .agm{white-space:normal}
 .agchip{flex:none;display:inline-flex;align-items:center;gap:var(--space-1);min-height:28px;padding:0 var(--space-2);border:1px solid var(--border);border-radius:999px;background:none;font-size:var(--text-s);color:var(--text-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .agchip:hover{background:var(--surface-2)}
 .agbox{container-type:inline-size;margin:var(--space-1) 0 var(--space-2);border:1px solid var(--border);border-radius:var(--radius-s);overflow-x:auto}

@@ -12,6 +12,8 @@ test("sub-agents of a sub-agent stay under a count chip on their caller, and the
   await expect(page.locator("#agbody > .agfam")).toHaveCount(1);
   await expect(page.locator("#agbody .agdone .agr")).toHaveCount(1);
   await expect(page.locator("#agbody .agr")).toHaveCount(2);
+  const cut = await page.locator("#agbody .agline .agm").first().evaluate((el) => el.scrollWidth > el.clientWidth);
+  expect(cut, "model, active time and tokens of the caller are shown in full").toBe(false);
   await chip.click();
   const rows = page.locator("#agbody .agtbl tbody tr");
   await expect(rows.locator(".agdesc")).toHaveText(["Blind review of the provided diff files", "Code agent engine-switch route", "Code app messages folded"]);
