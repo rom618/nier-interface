@@ -2,7 +2,7 @@ use super::{DbError, Pool};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
-#[derive(Clone, Debug, FromRow)]
+#[derive(Clone, Debug, Default, FromRow)]
 pub struct ItemRow {
     pub id: i64,
     pub kind: String,
@@ -38,6 +38,9 @@ pub struct ItemRow {
     pub closed_by: Option<String>,
     pub origin: Option<String>,
     pub event_id: Option<i64>,
+    pub not_before: Option<i64>,
+    pub after_item: Option<i64>,
+    pub woken_at: Option<i64>,
     pub created: i64,
     pub updated: i64,
 }
@@ -55,6 +58,10 @@ pub struct ItemSnap {
     pub short: String,
     pub topic_id: Option<i64>,
     pub owner: String,
+    #[serde(default)]
+    pub not_before: Option<i64>,
+    #[serde(default)]
+    pub after_item: Option<i64>,
 }
 
 impl ItemSnap {
@@ -71,6 +78,8 @@ impl ItemSnap {
             short: r.short.clone(),
             topic_id: r.topic_id,
             owner: r.owner.clone(),
+            not_before: r.not_before,
+            after_item: r.after_item,
         }
     }
 }
@@ -115,11 +124,13 @@ macro_rules! item_select {
     ($tail:literal) => {
         concat!(
             "SELECT id, kind, text, short, topic_id, thread_id, blocking, state, choice, note, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, \
-             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, target_topic_id, lane, laposte_mid, owner, closed_by, origin, event_id, created, updated FROM items ",
+             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, target_topic_id, lane, laposte_mid, owner, closed_by, origin, event_id, not_before, after_item, woken_at, created, updated FROM items ",
             $tail
         )
     };
 }
+
+pub(crate) use item_select;
 
 #[derive(Default, Clone)]
 pub struct NewItem {
@@ -333,8 +344,9 @@ pub async fn reopen(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
 
 pub async fn restore_snap(pool: &Pool, expected: &ItemSnap, snap: &ItemSnap, now: i64) -> Result<bool, DbError> {
     let res = sqlx::query(
-        "UPDATE items SET state = ?, choice = ?, note = ?, closed_line = ?, closed_fail = ?, closed_by = ?, text = ?, short = ?, topic_id = ?, owner = ?, updated = ? \
-         WHERE id = ? AND state = ? AND choice IS ? AND note IS ? AND closed_line IS ? AND closed_fail = ? AND closed_by IS ? AND text = ? AND short = ? AND topic_id IS ? AND owner = ?",
+        "UPDATE items SET state = ?, choice = ?, note = ?, closed_line = ?, closed_fail = ?, closed_by = ?, text = ?, short = ?, topic_id = ?, owner = ?, not_before = ?, after_item = ?, \
+         woken_at = CASE WHEN not_before IS ? AND after_item IS ? THEN woken_at ELSE NULL END, updated = ? \
+         WHERE id = ? AND state = ? AND choice IS ? AND note IS ? AND closed_line IS ? AND closed_fail = ? AND closed_by IS ? AND text = ? AND short = ? AND topic_id IS ? AND owner = ? AND not_before IS ? AND after_item IS ?",
     )
     .bind(&snap.state)
     .bind(&snap.choice)
@@ -346,6 +358,10 @@ pub async fn restore_snap(pool: &Pool, expected: &ItemSnap, snap: &ItemSnap, now
     .bind(&snap.short)
     .bind(snap.topic_id)
     .bind(&snap.owner)
+    .bind(snap.not_before)
+    .bind(snap.after_item)
+    .bind(snap.not_before)
+    .bind(snap.after_item)
     .bind(now)
     .bind(snap.id)
     .bind(&expected.state)
@@ -358,6 +374,8 @@ pub async fn restore_snap(pool: &Pool, expected: &ItemSnap, snap: &ItemSnap, now
     .bind(&expected.short)
     .bind(expected.topic_id)
     .bind(&expected.owner)
+    .bind(expected.not_before)
+    .bind(expected.after_item)
     .execute(pool)
     .await;
     match res {

@@ -570,6 +570,9 @@ mod tests {
             closed_by: None,
             origin: None,
             event_id: None,
+            not_before: None,
+            after_item: None,
+            woken_at: None,
             created: 0,
             updated: 0,
         };

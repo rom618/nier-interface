@@ -23,7 +23,7 @@ const FNS_OVER: &[(&str, usize)] = &[
     ("services/topic_change/mod.rs:undo", 121),
     ("services/topic_change/split.rs:apply", 131),
     ("services/topic_export.rs:export_from", 122),
-    ("services/topic_import.rs:import_rows", 213),
+    ("services/topic_import.rs:import_rows", 183),
 ];
 
 fn measure() -> (BTreeMap<String, usize>, BTreeMap<String, usize>) {
