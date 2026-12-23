@@ -227,6 +227,7 @@ export type StatsView = { model: "none" } | { model: "accounts"; accounts: Stats
 export type FolderDir = "in" | "out" | "pending" | "work" | "scratch-out" | "outputs";
 export type FileEntry = G.FileEntry;
 export type Saved = G.Saved;
+export type PreviewOut = G.PreviewOut;
 export type InfoPatch = G.InfoPatch;
 export type HistoryEntry = With<G.HistoryEntry, { import_state?: "done" | "settling" | "queued" | "merged" }>;
 export type AppliedView = G.AppliedView;

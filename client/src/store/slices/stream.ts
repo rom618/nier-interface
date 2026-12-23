@@ -183,12 +183,12 @@ export async function init() {
   rt.meTimer = setInterval(() => void pollMe(), 60000);
   void loadLaposte();
   rt.laposteTimer = setInterval(() => void loadLaposte(), 60000);
+  rt.enginesLoad = loadEngines();
   try {
     const topics = await api.listTopics();
     set({ topics });
     const items = await loadItems();
     set({ items });
-    await loadEngines();
     await loadWorkers();
     await loadSlots();
     api.getStats().then((stats) => set({ stats })).catch(() => undefined);

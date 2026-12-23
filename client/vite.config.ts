@@ -12,6 +12,7 @@ export default defineConfig({
     proxy: {
       "/api": target,
       "/auth": target,
+      "/preview": target,
     },
   },
   build: { target: "es2022", sourcemap: false },

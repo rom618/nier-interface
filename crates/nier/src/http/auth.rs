@@ -3,6 +3,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::internal::TOKEN_HEADER;
 use crate::services::auth::{self, SESSION_COOKIE};
 use crate::services::bugs::{self, BugKind};
+use crate::services::previews;
 use crate::services::peer::{Peer, ProcPeer, Verdict};
 use axum::Json;
 use axum::extract::{ConnectInfo, Query, Request, State};
@@ -62,7 +63,7 @@ pub async fn require_person(State(state): State<AppState>, mut req: Request, nex
             {
                 return refused;
             }
-            if person.read_only && !matches!(*req.method(), Method::GET | Method::HEAD) {
+            if person.read_only && !matches!(*req.method(), Method::GET | Method::HEAD) && !previews::is_mint_path(req.uri().path()) {
                 return (StatusCode::FORBIDDEN, Json(serde_json::json!({"error": "read-only", "hint": "this view is read-only"}))).into_response();
             }
             req.extensions_mut().insert(person);

@@ -7,7 +7,9 @@ export interface Me {
 
 export const NOT_READ_ONLY: Me = { read_only: false, mirror: false, as_of: null, host_label: null };
 
-export const blocksWrite = (readOnly: boolean, method: string): boolean => readOnly && !["GET", "HEAD"].includes(method.toUpperCase());
+const READS_ONLY = /^\/api\/topics\/\d+\/folder\/preview$/;
+
+export const blocksWrite = (readOnly: boolean, method: string, path = ""): boolean => readOnly && !["GET", "HEAD"].includes(method.toUpperCase()) && !READS_ONLY.test(path);
 
 export function mirrorLine(asOf: number | null, host: string | null): string {
   const offline = `${host ?? "the main computer"} is offline`;
