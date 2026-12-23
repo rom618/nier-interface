@@ -291,6 +291,9 @@ fn what_is_lost(loss: &Loss, unpushed: usize) -> String {
         lost.push(format!("the ignored {}", named(&loss.ignored, ", ")));
     }
     lost.extend(loss.operations.iter().map(|operation| format!("an unfinished {operation}")));
+    if !loss.refs.is_empty() {
+        lost.push(format!("the refs only this worktree has, {}", named(&loss.refs, ", ")));
+    }
     if !loss.hidden.is_empty() {
         lost.push(format!("the changes git hides in {}", named(&loss.hidden, ", ")));
     }

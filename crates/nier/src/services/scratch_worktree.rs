@@ -11,7 +11,8 @@ const WORKTREE_IDLE: Duration = Duration::from_secs(24 * 3600);
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const REBUILDABLE: [&str; 7] = ["node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".turbo", ".phpunit.result.cache"];
-const OPERATIONS: [(&str, &str); 6] = [("rebase-merge", "rebase"), ("rebase-apply", "rebase"), ("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"), ("BISECT_LOG", "bisect")];
+const OPERATIONS: [(&str, &str); 7] = [("rebase-merge", "rebase"), ("rebase-apply", "rebase"), ("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"), ("BISECT_LOG", "bisect"), ("sequencer", "sequence of cherry-picks or reverts")];
+const PRIVATE_REFS: [&str; 3] = ["refs/worktree", "refs/bisect", "refs/rewritten"];
 const MAIN_REFS: [&str; 3] = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/heads/main"];
 
 pub fn is_idle(newest: SystemTime, now: SystemTime, min: Duration) -> bool {
@@ -145,7 +146,7 @@ pub(crate) async fn judge_worktree(wt: &Path, now: SystemTime) -> Result<Verdict
     let main = main_repo(wt).await?;
     let Some(reference) = main_ref(&main).await? else { return Ok(Verdict::Keep(if dirty { "uncommitted changes" } else { "no main branch to compare with" })) };
     match git(wt, &["merge-base", "--is-ancestor", "HEAD", reference]).await?.0 {
-        Some(0) if !dirty && stores_submodules(wt).await? => Ok(Verdict::Keep("holds a submodule stored in its git folder")),
+        Some(0 | 1) if stores_submodules(wt).await? => Ok(Verdict::Keep("holds a submodule stored in its git folder")),
         Some(0) if !dirty => Ok(only_here(wt).await?.kept_for().map_or(Verdict::Remove(main), Verdict::Keep)),
         Some(0 | 1) => Ok(Verdict::Unmerged(Unmerged { main, reference, dirty, activity })),
         _ => Err("merge check failed".into()),
@@ -243,6 +244,7 @@ struct OnlyHere {
     ignored: Vec<PathBuf>,
     commits: Vec<String>,
     operations: Vec<&'static str>,
+    refs: Vec<(String, String)>,
     hidden: Vec<PathBuf>,
 }
 
@@ -252,6 +254,7 @@ impl OnlyHere {
             (!self.ignored.is_empty(), "ignored files"),
             (!self.commits.is_empty(), "commits only this worktree remembers"),
             (!self.operations.is_empty(), "an unfinished git operation"),
+            (!self.refs.is_empty(), "refs private to this worktree"),
             (!self.hidden.is_empty(), "changes git hides"),
         ];
         reasons.into_iter().find_map(|(found, reason)| found.then_some(reason))
@@ -276,10 +279,12 @@ async fn only_here(wt: &Path) -> Result<OnlyHere, String> {
             operations.push(operation);
         }
     }
+    let listed = git_out(wt, &[&["for-each-ref", "--format=%(refname) %(objectname)"][..], &PRIVATE_REFS].concat()).await?;
+    let refs = listed.lines().filter_map(|l| l.split_once(' ')).map(|(name, at)| (name.to_string(), at.to_string())).collect();
     let flagged = git_bytes(wt, &["ls-files", "-v", "-z"]).await?;
     let hidden = flagged.split(|b| *b == 0).filter(|f| f.len() > 2 && (f[0] == b'S' || f[0].is_ascii_lowercase()));
     let hidden = hidden.map(|f| PathBuf::from(OsStr::from_bytes(&f[2..]))).collect();
-    Ok(OnlyHere { changed, ignored, commits: commits.lines().map(str::to_string).collect(), operations, hidden })
+    Ok(OnlyHere { changed, ignored, commits: commits.lines().map(str::to_string).collect(), operations, refs, hidden })
 }
 
 pub(crate) struct Loss {
@@ -289,6 +294,7 @@ pub(crate) struct Loss {
     pub ignored: Vec<String>,
     pub commits: Vec<String>,
     pub operations: Vec<&'static str>,
+    pub refs: Vec<String>,
     pub hidden: Vec<String>,
     pub fingerprint: String,
 }
@@ -333,9 +339,10 @@ fn hash_of(parts: &[String], files: &[PathBuf]) -> String {
 pub(crate) async fn loss_of(wt: &Path) -> Result<Loss, String> {
     let head = git_out(wt, &["rev-parse", "HEAD"]).await?;
     let branch = git_out(wt, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
-    let OnlyHere { changed, ignored, commits, operations, hidden } = only_here(wt).await?;
+    let OnlyHere { changed, ignored, commits, operations, refs, hidden } = only_here(wt).await?;
     let uncommitted = changed.len();
     let mut parts = vec![head.clone(), branch.clone(), commits.join("\n"), operations.join(" ")];
+    parts.extend(refs.iter().map(|(name, at)| format!("{name} {at}")));
     parts.extend(changed.iter().map(|(code, p)| format!("{} {}", String::from_utf8_lossy(code), p.display())));
     let lossy = |paths: &[PathBuf]| paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>();
     let (named_ignored, named_hidden) = (lossy(&ignored), lossy(&hidden));
@@ -346,7 +353,8 @@ pub(crate) async fn loss_of(wt: &Path) -> Result<Loss, String> {
         Ok::<_, String>(hash_of(&parts, &files))
     });
     let fingerprint = hashed.await.map_err(|e| e.to_string())??;
-    Ok(Loss { head, branch, uncommitted, ignored: named_ignored, commits, operations, hidden: named_hidden, fingerprint })
+    let refs = refs.into_iter().map(|(name, _)| name).collect();
+    Ok(Loss { head, branch, uncommitted, ignored: named_ignored, commits, operations, refs, hidden: named_hidden, fingerprint })
 }
 
 #[cfg(test)]

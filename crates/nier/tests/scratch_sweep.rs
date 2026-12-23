@@ -918,11 +918,15 @@ fn with_submodule(fx: &Fx) {
 
 fn submodule_worktree(fx: &Fx, name: &str, commit: bool) -> PathBuf {
     let wt = worktree(fx, name, commit);
-    git(&wt, &["-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init"]);
+    own_submodule(&wt);
+    wt
+}
+
+fn own_submodule(wt: &Path) {
+    git(wt, &["-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init"]);
     put(&wt.join("third/party/lib/lib.txt"), "only in this worktree\n");
     git(&wt.join("third/party/lib"), &["commit", "-q", "-am", "only here"]);
     git(&wt.join("third/party/lib"), &["checkout", "-q", "HEAD~1"]);
-    wt
 }
 
 #[tokio::test]
@@ -936,12 +940,13 @@ async fn a_merged_worktree_with_its_own_submodule_is_not_forced_out() {
 }
 
 #[tokio::test]
-async fn answering_remove_is_refused_for_a_worktree_with_its_own_submodule() {
+async fn answering_remove_is_refused_once_the_worktree_has_its_own_submodule() {
     let fx = fixture().await;
     with_submodule(&fx);
-    let wt = submodule_worktree(&fx, "sub", true);
+    let wt = worktree(&fx, "sub", true);
     ancient(&wt);
     let id = asked_now(&fx).await;
+    own_submodule(&wt);
     let (status, body) = answer(&fx, id, "remove").await;
     assert!(wt.exists(), "{status} {body}");
     assert_eq!(status, 409, "{body}");
@@ -953,17 +958,33 @@ async fn a_deinitialised_submodule_store_is_not_forced_out() {
     let fx = fixture().await;
     with_submodule(&fx);
     let merged = submodule_worktree(&fx, "gone", false);
-    let unmerged = submodule_worktree(&fx, "kept", true);
-    for w in [&merged, &unmerged] {
-        git(w, &["submodule", "deinit", "-f", "third/party/lib"]);
-    }
+    git(&merged, &["submodule", "deinit", "-f", "third/party/lib"]);
     old(&merged);
+    let unmerged = worktree(&fx, "kept", true);
     ancient(&unmerged);
     let id = asked_now(&fx).await;
     assert!(merged.exists() && gitdir_of(&merged).join("modules/third/party/lib").exists());
+    own_submodule(&unmerged);
+    git(&unmerged, &["submodule", "deinit", "-f", "third/party/lib"]);
     let (status, body) = answer(&fx, id, "remove").await;
     assert!(gitdir_of(&unmerged).join("modules/third/party/lib").exists(), "{status} {body}");
     assert_eq!(status, 409, "{body}");
+}
+
+#[tokio::test]
+async fn a_worktree_remove_would_always_refuse_is_not_asked_about() {
+    let fx = fixture().await;
+    with_submodule(&fx);
+    let live = submodule_worktree(&fx, "live", true);
+    let deinitialised = submodule_worktree(&fx, "deinitialised", true);
+    git(&deinitialised, &["submodule", "deinit", "-f", "third/party/lib"]);
+    ancient(&live);
+    ancient(&deinitialised);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.asked, r.errors, questions(&fx).await.len()), (0, 0, 0), "{r:?}");
+    for wt in [&live, &deinitialised] {
+        assert_eq!(reason_of(&r, wt), "holds a submodule stored in its git folder", "{r:?}");
+    }
 }
 
 fn tried_and_left(wt: &Path, branch: &str, subject: &str) {
@@ -1171,4 +1192,42 @@ async fn every_removal_can_be_read_in_the_journal_with_its_full_path() {
         let line = line.unwrap_or_else(|| panic!("no line for {path} in:\n{text}"));
         assert!(line.contains(&format!("kind=\"{kind}\"")) && line.contains("bytes=") && line.contains("topic=5"), "{line}");
     }
+}
+
+#[tokio::test]
+async fn private_refs_and_a_sequence_keep_a_merged_worktree() {
+    let fx = fixture().await;
+    git(&fx.main, &["update-ref", "refs/bisect/bad", "HEAD"]);
+    let mut kept = Vec::new();
+    for (name, private) in [("by-worktree", "refs/worktree/keep"), ("by-bisect", "refs/bisect/good-1"), ("by-rewritten", "refs/rewritten/onto")] {
+        let wt = worktree(&fx, name, false);
+        git(&wt, &["update-ref", private, "HEAD"]);
+        kept.push(wt);
+    }
+    let sequence = worktree(&fx, "sequence", false);
+    put(&gitdir_of(&sequence).join("sequencer/todo"), "pick abc later\n");
+    kept.push(sequence);
+    let plain = worktree(&fx, "plain", false);
+    kept.iter().chain([&plain]).for_each(|wt| old(wt));
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    let kept: Vec<&Path> = kept.iter().map(|p| p.as_path()).collect();
+    assert_eq!(survivors(&kept), kept, "{r:?}");
+    assert!(!plain.exists(), "{r:?}");
+}
+
+#[tokio::test]
+async fn the_question_names_private_refs_and_a_sequence() {
+    let fx = fixture().await;
+    let wt = worktree(&fx, "idea", true);
+    git(&wt, &["update-ref", "refs/worktree/keep", "HEAD"]);
+    put(&gitdir_of(&wt).join("sequencer/todo"), "pick abc later\n");
+    ancient(&wt);
+    let id = asked_now(&fx).await;
+    let text = row(&fx, id).await.text;
+    git(&wt, &["update-ref", "refs/worktree/keep", "HEAD~1"]);
+    let (status, body) = answer(&fx, id, "remove").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(wt.exists(), "removed: {text}");
+    assert_eq!(row(&fx, id).await.closed_line.as_deref(), Some(CHANGED));
+    assert!(text.contains("refs/worktree/keep") && text.contains("unfinished sequence"), "{text}");
 }
