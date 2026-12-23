@@ -323,14 +323,14 @@ impl Watch {
         let Some(answer) = answer else {
             return match self.last_answer {
                 None if now - self.started >= o.health_wait => Verdict::Rollback(format!("the service did not report build {} within {}s", self.build, o.health_wait.as_secs())),
-                Some(last) if now - last >= o.stall => self.fail_by_depth("the service stopped answering".to_string()),
+                Some(last) if now - last >= o.stall => Verdict::Rollback("the service stopped answering".to_string()),
                 _ => Verdict::Wait,
             };
         };
         self.last_answer = Some(now);
         if let Some(first) = self.pid {
             if answer.pid.is_some_and(|p| p != first) {
-                return self.fail_by_depth("the service restarted".to_string());
+                return Verdict::Rollback("the service restarted".to_string());
             }
         } else {
             self.pid = answer.pid;
@@ -464,7 +464,23 @@ fn fail_state(o: &Options, build: &str, step: &str, e: anyhow::Error) -> anyhow:
     anyhow::anyhow!(msg)
 }
 
-async fn guarded_rollback(o: &Options, build: &str, old: &Path, msg: String, log: &dyn Fn(&str)) -> anyhow::Error {
+async fn recover(o: &Options, build: &str, old: Option<&Path>, step: &str, msg: String, log: &dyn Fn(&str)) -> anyhow::Error {
+    let Some(old) = old else {
+        write_state(&o.dir, Phase::Failed, build, step, Some(msg.clone()));
+        return anyhow::anyhow!(msg);
+    };
+    if matches!(step, "restart" | "health") {
+        return guarded_rollback(o, build, old, step, msg, log).await;
+    }
+    log(&format!("{msg}; rolling back"));
+    let _ = switch_current(&o.dir, old);
+    drained(o, log).await;
+    let _ = restart(&o.systemctl).await;
+    write_state(&o.dir, Phase::RolledBack, build, step, Some(msg.clone()));
+    anyhow::anyhow!(msg)
+}
+
+async fn guarded_rollback(o: &Options, build: &str, old: &Path, step: &str, msg: String, log: &dyn Fn(&str)) -> anyhow::Error {
     log(&format!("{msg}; rolling back"));
     drained(o, log).await;
     if let Err(e) = systemctl(&o.systemctl, &["stop", "nier"]).await {
@@ -483,7 +499,7 @@ async fn guarded_rollback(o: &Options, build: &str, old: &Path, msg: String, log
         if let Err(e) = restart_stopped(&o.systemctl).await {
             return fail_state(o, build, "rollback", e);
         }
-        write_state(&o.dir, Phase::RolledBack, build, "health", Some(msg.clone()));
+        write_state(&o.dir, Phase::RolledBack, build, step, Some(msg.clone()));
         return anyhow::anyhow!(msg);
     };
     log(&reason);
@@ -537,19 +553,7 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
     };
     let verdict = match go.await {
         Ok(v) => v,
-        Err((step, e)) => {
-            let msg = format!("{step}: {e}");
-            let Some(old) = old_target else {
-                write_state(&o.dir, Phase::Failed, &build, step, Some(msg.clone()));
-                anyhow::bail!(msg);
-            };
-            log(&format!("{msg}; rolling back"));
-            let _ = switch_current(&o.dir, &old);
-            drained(o, log).await;
-            let _ = restart(&o.systemctl).await;
-            write_state(&o.dir, Phase::RolledBack, &build, step, Some(msg.clone()));
-            anyhow::bail!(msg);
-        }
+        Err((step, e)) => return Err(recover(o, &build, old_target.as_deref(), step, format!("{step}: {e}"), log).await),
     };
     match verdict {
         Verdict::Wait => unreachable!("wait_new returns only a final verdict"),
@@ -560,14 +564,7 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
             log(&msg);
             anyhow::bail!(msg);
         }
-        Verdict::Rollback(r) => {
-            let msg = format!("health: {r}");
-            let Some(old) = old_target else {
-                write_state(&o.dir, Phase::Failed, &build, "health", Some(msg.clone()));
-                anyhow::bail!(msg);
-            };
-            return Err(guarded_rollback(o, &build, &old, msg, log).await);
-        }
+        Verdict::Rollback(r) => return Err(recover(o, &build, old_target.as_deref(), "health", format!("health: {r}"), log).await),
     }
     let mut protect = vec![release];
     if let Some(old) = &old_target {
@@ -800,25 +797,27 @@ mod tests {
     }
 
     #[test]
-    fn a_restart_after_migrate_keeps_and_during_backup_rolls_back() {
+    fn a_restart_rolls_back_at_any_step() {
         let (o, t0) = (opts(), Instant::now());
         let mut w = Watch::new(t0, "new");
         w.see(t0, migrating("migrate", 0), &o);
         let again = Some(Answer { pid: Some(8), ..migrating("migrate", 0).unwrap() });
-        assert!(matches!(w.see(t0 + secs(5), again, &o), Verdict::Keep(why) if why == "the service restarted"));
-        let mut w = Watch::new(t0, "new");
-        w.see(t0, migrating("backup", 0), &o);
-        let again = Some(Answer { pid: Some(8), ..migrating("backup", 1).unwrap() });
         assert!(matches!(w.see(t0 + secs(5), again, &o), Verdict::Rollback(why) if why == "the service restarted"));
+        for step in ["backup", "startup"] {
+            let mut w = Watch::new(t0, "new");
+            w.see(t0, migrating(step, 0), &o);
+            let again = Some(Answer { pid: Some(8), ..migrating(step, 1).unwrap() });
+            assert!(matches!(w.see(t0 + secs(5), again, &o), Verdict::Rollback(why) if why == "the service restarted"), "{step}");
+        }
     }
 
     #[test]
-    fn no_answer_after_migrate_keeps() {
+    fn no_answer_after_migrate_rolls_back() {
         let (o, t0) = (opts(), Instant::now());
         let mut w = Watch::new(t0, "new");
         w.see(t0, migrating("migrate", 0), &o);
         assert_eq!(w.see(t0 + secs(599), None, &o), Verdict::Wait);
-        assert!(matches!(w.see(t0 + secs(600), None, &o), Verdict::Keep(why) if why == "the service stopped answering"));
+        assert!(matches!(w.see(t0 + secs(600), None, &o), Verdict::Rollback(why) if why == "the service stopped answering"));
     }
 
     #[test]

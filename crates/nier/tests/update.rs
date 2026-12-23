@@ -368,10 +368,8 @@ async fn uc_update_12_rollback_is_refused_when_the_database_moved_on() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
     old_release(&s.dir, "old1", 1000);
     std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
-    *s.fake.health.lock().unwrap() = serde_json::json!({"ok": false, "phase": "ready", "pid": 7, "build": "newbuild0001"});
-    let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&s.opts.db_path)).await.unwrap();
-    sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (99999, 'future', 1, x'00', 0)").execute(&pool).await.unwrap();
-    pool.close().await;
+    *s.fake.health.lock().unwrap() = ready_release();
+    apply_an_unknown_migration(&s.opts.db_path).await;
     let err = update::apply(&s.opts, &|_| {}).await.unwrap_err();
     assert!(err.to_string().contains("99999"), "{err}");
     assert_eq!(link(&s.dir).unwrap(), Path::new("releases/newbuild0001"));
@@ -379,4 +377,96 @@ async fn uc_update_12_rollback_is_refused_when_the_database_moved_on() {
     assert_eq!(calls[calls.len() - 3..], ["--user stop nier", "--user daemon-reload", "--user start nier"]);
     let st = update::read_state(&s.dir).unwrap();
     assert_eq!((st.state, st.step.as_str()), (Phase::Failed, "kept"));
+}
+
+fn ready_release() -> serde_json::Value {
+    serde_json::json!({"ok": false, "phase": "ready", "pid": 7, "build": "newbuild0001"})
+}
+
+async fn apply_an_unknown_migration(db: &Path) {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(db)).await.unwrap();
+    sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (99999, 'future', 1, x'00', 0)").execute(&pool).await.unwrap();
+    pool.close().await;
+}
+
+async fn crash_during(step: &'static str, migration_applied: bool) -> (Setup, String) {
+    let s = setup("newbuild0001", "old1", "newbuild0001").await;
+    old_release(&s.dir, "old1", 1000);
+    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    *s.fake.health.lock().unwrap() = migrating("newbuild0001", step, 0);
+    if migration_applied {
+        apply_an_unknown_migration(&s.opts.db_path).await;
+    }
+    let health = s.fake.health.clone();
+    let crash = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut again = migrating("newbuild0001", "open", 0);
+        again["pid"] = serde_json::json!(8);
+        *health.lock().unwrap() = again;
+    });
+    let err = update::apply(&s.opts, &|_| {}).await.unwrap_err().to_string();
+    crash.await.unwrap();
+    assert!(err.contains("the service restarted"), "{err}");
+    (s, err)
+}
+
+fn assert_rolled_back(s: &Setup, step: &str) {
+    assert_eq!(link(&s.dir).unwrap(), Path::new("releases/old1"));
+    assert_eq!(systemctl_args(&s.calls), ["--user daemon-reload", "--user restart nier", "--user stop nier", "--user daemon-reload", "--user start nier"]);
+    let st = update::read_state(&s.dir).unwrap();
+    assert_eq!((st.state, st.step.as_str()), (Phase::RolledBack, step));
+}
+
+fn assert_kept(s: &Setup) {
+    assert_eq!(link(&s.dir).unwrap(), Path::new("releases/newbuild0001"));
+    let calls = systemctl_args(&s.calls);
+    assert_eq!(calls[calls.len() - 3..], ["--user stop nier", "--user daemon-reload", "--user start nier"]);
+    let st = update::read_state(&s.dir).unwrap();
+    assert_eq!((st.state, st.step.as_str()), (Phase::Failed, "kept"));
+}
+
+#[tokio::test]
+async fn uc_update_3_a_crash_during_startup_with_nothing_pending_rolls_back() {
+    let (s, _) = crash_during("startup", false).await;
+    assert_rolled_back(&s, "health");
+}
+
+#[tokio::test]
+async fn uc_update_3_a_crash_during_migrate_before_the_migration_is_applied_rolls_back() {
+    let (s, _) = crash_during("migrate", false).await;
+    assert_rolled_back(&s, "health");
+}
+
+#[tokio::test]
+async fn uc_update_12_a_crash_after_an_unknown_migration_keeps_the_new_build() {
+    let (s, err) = crash_during("startup", true).await;
+    assert!(err.contains("99999"), "{err}");
+    assert_kept(&s);
+}
+
+async fn failing_restart(migration_applied: bool) -> (Setup, String) {
+    let s = setup("newbuild0001", "old1", "newbuild0001").await;
+    old_release(&s.dir, "old1", 1000);
+    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    *s.fake.health.lock().unwrap() = ready_release();
+    std::fs::write(&s.opts.systemctl, format!("#!/bin/sh\necho \"$(date +%s%N) $@\" >> {}\n[ \"$2\" != restart ]\n", s.calls.display())).unwrap();
+    if migration_applied {
+        apply_an_unknown_migration(&s.opts.db_path).await;
+    }
+    let err = update::apply(&s.opts, &|_| {}).await.unwrap_err().to_string();
+    assert!(err.starts_with("restart: systemctl restart nier failed"), "{err}");
+    (s, err)
+}
+
+#[tokio::test]
+async fn uc_update_12_a_failed_restart_keeps_the_new_build_when_the_database_moved_on() {
+    let (s, err) = failing_restart(true).await;
+    assert!(err.contains("99999"), "{err}");
+    assert_kept(&s);
+}
+
+#[tokio::test]
+async fn uc_update_3_a_failed_restart_rolls_back_when_the_database_allows_it() {
+    let (s, _) = failing_restart(false).await;
+    assert_rolled_back(&s, "restart");
 }
