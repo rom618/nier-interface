@@ -51,8 +51,12 @@ async fn fixture() -> Fx {
 }
 
 fn worktree(fx: &Fx, name: &str, commit: bool) -> PathBuf {
-    let wt = fx.work.join(name);
-    git(&fx.main, &["worktree", "add", "-q", "-b", name, wt.to_str().unwrap(), "origin/main"]);
+    worktree_at(fx, name, name, commit)
+}
+
+fn worktree_at(fx: &Fx, rel: &str, branch: &str, commit: bool) -> PathBuf {
+    let wt = fx.work.join(rel);
+    git(&fx.main, &["worktree", "add", "-q", "-b", branch, wt.to_str().unwrap(), "origin/main"]);
     if commit {
         std::fs::write(wt.join("b.txt"), "b\n").unwrap();
         git(&wt, &["add", "b.txt"]);
@@ -72,6 +76,17 @@ fn target(fx: &Fx, name: &str, days: u64) -> PathBuf {
     std::fs::write(t.join("CACHEDIR.TAG"), TAG).unwrap();
     std::fs::write(t.join("debug/big.bin"), vec![0u8; 4096]).unwrap();
     for p in [t.join("debug/big.bin"), t.join("debug"), t.join("CACHEDIR.TAG"), t.clone()] {
+        age(&p, days * 24);
+    }
+    t
+}
+
+fn rustc_target(fx: &Fx, name: &str, days: u64) -> PathBuf {
+    let t = fx.work.join(name);
+    std::fs::create_dir_all(t.join("debug")).unwrap();
+    std::fs::write(t.join(".rustc_info.json"), "{}").unwrap();
+    std::fs::write(t.join("debug/big.bin"), vec![0u8; 4096]).unwrap();
+    for p in [t.join("debug/big.bin"), t.join("debug"), t.join(".rustc_info.json"), t.clone()] {
         age(&p, days * 24);
     }
     t
@@ -159,4 +174,41 @@ async fn the_agent_route_defaults_to_a_dry_run_and_applies_on_request() {
     let (s, v) = fx.env.call_with("POST", "/api/agent/scratch/sweep", Some(json!({"dry_run": false})), &[("authorization", auth.as_str())]).await;
     assert_eq!(s, 200, "{v}");
     assert!(!stale.exists());
+}
+
+#[tokio::test]
+async fn a_merged_worktree_under_claude_worktrees_is_removed() {
+    let fx = fixture().await;
+    std::fs::create_dir_all(fx.work.join("repo/.git")).unwrap();
+    let wt = worktree_at(&fx, "repo/.claude/worktrees/a", "agent-a", false);
+    old(&wt);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.worktrees, r.targets, r.errors), (1, 0, 0), "{r:?}");
+    assert!(!wt.exists());
+}
+
+#[tokio::test]
+async fn an_old_target_inside_a_kept_claude_worktree_is_removed() {
+    let fx = fixture().await;
+    std::fs::create_dir_all(fx.work.join("repo/.git")).unwrap();
+    let wt = worktree_at(&fx, "repo/.claude/worktrees/a", "agent-a", true);
+    old(&wt);
+    let nested = wt.join("target");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("CACHEDIR.TAG"), TAG).unwrap();
+    age(&nested.join("CACHEDIR.TAG"), 100);
+    age(&nested, 100);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.worktrees, r.targets), (0, 1), "{r:?}");
+    assert!(wt.exists() && !nested.exists());
+}
+
+#[tokio::test]
+async fn a_target_known_only_by_rustc_info_is_removed_when_idle() {
+    let fx = fixture().await;
+    let shared = rustc_target(&fx, "target-shared", 4);
+    let fresh = rustc_target(&fx, "target-fresh", 1);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.targets, r.errors), (1, 0), "{r:?}");
+    assert!(!shared.exists() && fresh.exists());
 }

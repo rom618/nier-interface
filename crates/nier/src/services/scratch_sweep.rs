@@ -10,6 +10,8 @@ const WORKTREE_IDLE: Duration = Duration::from_secs(24 * 3600);
 const TARGET_IDLE: Duration = Duration::from_secs(3 * 24 * 3600);
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 const WALK_CAP: usize = 1_000_000;
+const SCAN_DEPTH: u8 = 3;
+const RUSTC_INFO: &str = ".rustc_info.json";
 const CACHEDIR_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 const MAIN_REFS: [&str; 3] = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/heads/main"];
 
@@ -96,11 +98,18 @@ fn tree_bytes(root: &Path) -> i64 {
     i64::try_from(total).unwrap_or(i64::MAX)
 }
 
-#[derive(Debug, PartialEq)]
-enum Kind {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Kind {
     Target,
     Worktree,
     Plain,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Found {
+    pub kind: Kind,
+    pub path: PathBuf,
+    pub depth: u8,
 }
 
 fn classify(dir: &Path) -> Kind {
@@ -109,11 +118,76 @@ fn classify(dir: &Path) -> Kind {
             return Kind::Target;
         }
     }
+    if dir.join(RUSTC_INFO).symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Kind::Target;
+    }
     let git = dir.join(".git");
     if git.symlink_metadata().is_ok_and(|m| m.is_file()) && read_head(&git).is_ok_and(|h| h.starts_with(b"gitdir:")) {
         return Kind::Worktree;
     }
     Kind::Plain
+}
+
+fn has_git_dir(dir: &Path) -> bool {
+    dir.join(".git").symlink_metadata().is_ok_and(|m| m.is_dir())
+}
+
+fn visible_subdirs(dir: &Path) -> Vec<PathBuf> {
+    subdirs(dir)
+        .into_iter()
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n != "node_modules" && !n.starts_with('.')))
+        .collect()
+}
+
+fn claude_worktrees(dir: &Path, depth: u8, out: &mut Vec<Found>) {
+    for child in subdirs(&dir.join(".claude/worktrees")) {
+        match classify(&child) {
+            Kind::Target => out.push(Found { kind: Kind::Target, path: child, depth: depth + 1 }),
+            Kind::Worktree => {
+                out.push(Found { kind: Kind::Worktree, path: child.clone(), depth: depth + 1 });
+                checkout(&child, depth + 1, out);
+            }
+            Kind::Plain => {}
+        }
+    }
+}
+
+fn checkout(dir: &Path, depth: u8, out: &mut Vec<Found>) {
+    for child in visible_subdirs(dir) {
+        match classify(&child) {
+            Kind::Target => out.push(Found { kind: Kind::Target, path: child, depth: depth + 1 }),
+            Kind::Worktree => {
+                out.push(Found { kind: Kind::Worktree, path: child.clone(), depth: depth + 1 });
+                checkout(&child, depth + 1, out);
+            }
+            Kind::Plain => {}
+        }
+    }
+    claude_worktrees(dir, depth, out);
+}
+
+fn scan(dir: &Path, depth: u8, out: &mut Vec<Found>) {
+    for child in visible_subdirs(dir) {
+        let d = depth + 1;
+        match classify(&child) {
+            Kind::Target => out.push(Found { kind: Kind::Target, path: child, depth: d }),
+            Kind::Worktree => {
+                out.push(Found { kind: Kind::Worktree, path: child.clone(), depth: d });
+                checkout(&child, d, out);
+            }
+            Kind::Plain if has_git_dir(&child) => checkout(&child, d, out),
+            Kind::Plain if d <= SCAN_DEPTH => scan(&child, d, out),
+            Kind::Plain => {}
+        }
+    }
+    claude_worktrees(dir, depth, out);
+}
+
+pub(crate) fn find(work: &Path) -> Vec<Found> {
+    let mut out = Vec::new();
+    scan(work, 0, &mut out);
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
 }
 
 fn read_head(path: &Path) -> std::io::Result<Vec<u8>> {
@@ -227,24 +301,23 @@ impl Sweep {
     }
 
     async fn topic(&mut self, topic_id: i64, work: &Path) {
-        for dir in subdirs(work) {
-            if self.consider(topic_id, &dir).await {
+        let found = find(work);
+        let mut worktrees: Vec<&Found> = found.iter().filter(|f| f.kind == Kind::Worktree).collect();
+        worktrees.sort_by(|a, b| b.depth.cmp(&a.depth).then_with(|| a.path.cmp(&b.path)));
+        let mut gone: Vec<&Path> = Vec::new();
+        for wt in worktrees {
+            if gone.iter().any(|g| wt.path.starts_with(g)) {
                 continue;
             }
-            for child in subdirs(&dir) {
-                self.consider(topic_id, &child).await;
+            if self.worktree(topic_id, &wt.path).await {
+                gone.push(&wt.path);
             }
         }
-    }
-
-    async fn consider(&mut self, topic_id: i64, dir: &Path) -> bool {
-        match classify(dir) {
-            Kind::Target => {
-                self.target(topic_id, dir).await;
-                true
+        for t in found.iter().filter(|f| f.kind == Kind::Target) {
+            if gone.iter().any(|g| t.path.starts_with(g)) {
+                continue;
             }
-            Kind::Worktree => self.worktree(topic_id, dir).await,
-            Kind::Plain => false,
+            self.target(topic_id, &t.path).await;
         }
     }
 
@@ -353,5 +426,58 @@ mod tests {
         let p = d.path().join("p");
         std::fs::create_dir_all(&p).unwrap();
         assert_eq!((classify(&t), classify(&w), classify(&g), classify(&p)), (Kind::Target, Kind::Worktree, Kind::Plain, Kind::Plain));
+    }
+
+    fn mk_target(dir: &Path) {
+        std::fs::create_dir_all(dir.join("debug")).unwrap();
+        std::fs::write(dir.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
+    }
+
+    fn mk_worktree(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(".git"), "gitdir: /x/.git/worktrees/w\n").unwrap();
+    }
+
+    fn found(work: &Path) -> Vec<(Kind, String, u8)> {
+        find(work).into_iter().map(|f| (f.kind, f.path.strip_prefix(work).unwrap().to_string_lossy().into_owned(), f.depth)).collect()
+    }
+
+    #[test]
+    fn a_rustc_info_file_without_a_tag_makes_a_target() {
+        let d = tempfile::tempdir().unwrap();
+        let t = d.path().join("target-shared");
+        std::fs::create_dir_all(t.join("debug")).unwrap();
+        std::fs::write(t.join(".rustc_info.json"), "{}").unwrap();
+        assert_eq!(classify(&t), Kind::Target);
+        let odd_dir = d.path().join("odd");
+        std::fs::create_dir_all(odd_dir.join(".rustc_info.json")).unwrap();
+        assert_eq!(classify(&odd_dir), Kind::Plain);
+    }
+
+    #[test]
+    fn find_reaches_claude_worktrees_and_their_targets_but_not_source_trees() {
+        let d = tempfile::tempdir().unwrap();
+        let w = d.path();
+        std::fs::create_dir_all(w.join("repo/.git")).unwrap();
+        mk_worktree(&w.join("repo/.claude/worktrees/a"));
+        mk_target(&w.join("repo/.claude/worktrees/a/target"));
+        mk_target(&w.join("repo/target"));
+        mk_target(&w.join("repo/src/deep/target"));
+        mk_target(&w.join("a/b/c/target"));
+        mk_target(&w.join("a/b/c/d/target"));
+        mk_target(&w.join("x/node_modules/t"));
+        mk_target(&w.join(".hidden/t"));
+        mk_target(&w.join("y/.cache/t"));
+        std::fs::create_dir_all(w.join("repo/target/debug/deps/inner")).unwrap();
+        let got = found(w);
+        assert_eq!(
+            got,
+            vec![
+                (Kind::Target, "a/b/c/target".to_string(), 4),
+                (Kind::Worktree, "repo/.claude/worktrees/a".to_string(), 2),
+                (Kind::Target, "repo/.claude/worktrees/a/target".to_string(), 3),
+                (Kind::Target, "repo/target".to_string(), 2),
+            ]
+        );
     }
 }
