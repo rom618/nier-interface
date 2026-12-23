@@ -156,13 +156,24 @@ pub async fn refresh_limits(state: &AppState, now_ms: i64) {
     match source.limits(now_ms).await {
         Ok(limits) => *state.accounts.limits.lock().unwrap() = Some((now_ms, limits)),
         Err(why) => {
-            let lost = state.accounts.limits.lock().unwrap().as_ref().is_none_or(|(at, _)| now_ms - at > LIMITS_MAX_AGE_SECS * 1000);
+            if crate::util::net::offline(&state.config.net_dir) {
+                state.accounts.offline_at.store(now_ms, std::sync::atomic::Ordering::Relaxed);
+                return;
+            }
+            let back = state.accounts.offline_at.load(std::sync::atomic::Ordering::Relaxed);
+            let lost = now_ms - back > LIMITS_MAX_AGE_SECS * 1000 && state.accounts.limits.lock().unwrap().as_ref().is_none_or(|(at, _)| now_ms - at > LIMITS_MAX_AGE_SECS * 1000);
             if lost {
                 let then = if source.limits_file_fallback() { "the warming guard falls back to the rate-limits file" } else { "no warm-up until they come back" };
                 crate::services::bugs::report(state, crate::services::bugs::BugKind::LimitsUnavailable, None, &format!("{} gave no usage limits ({why}): {then}", source.name())).await;
             }
         }
     }
+}
+
+/// True while a turn cannot be answered through no fault of the agent: the laptop is offline, or every account behind the usage source waits for its reset.
+pub fn no_service(state: &AppState, engine: &str, now_ms: i64) -> bool {
+    let exhausted = || crate::util::sync::lock(&state.accounts.limits).as_ref().is_some_and(|(at, limits)| now_ms - at <= LIMITS_MAX_AGE_SECS * 1000 && limits.exhausted);
+    crate::util::net::offline(&state.config.net_dir) || (state.engine.has(engine, "warming") && exhausted())
 }
 
 pub fn guards_ok(state: &AppState, now_ms: i64) -> bool {

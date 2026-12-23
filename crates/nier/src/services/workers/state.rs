@@ -194,7 +194,7 @@ pub enum WorkerEvent<'a> {
     SwapBegin,
     SwapAborted,
     StopBegin,
-    SweepTick { waiting_on_user: bool, disk_full: bool, stuck_secs: i64 },
+    SweepTick { waiting: bool, disk_full: bool, stuck_secs: i64 },
     RestartWanted(bool),
     RestartTaken,
     TurnClosed,
@@ -274,7 +274,7 @@ pub fn transition(s: &mut Status, ev: WorkerEvent, now: i64) -> Effects {
         WorkerEvent::SwapBegin => swap_begin(s, &mut fx),
         WorkerEvent::SwapAborted => s.stopping = false,
         WorkerEvent::StopBegin => s.stopping = true,
-        WorkerEvent::SweepTick { waiting_on_user, disk_full, stuck_secs } => sweep_tick(s, waiting_on_user, disk_full, stuck_secs, now, &mut fx),
+        WorkerEvent::SweepTick { waiting, disk_full, stuck_secs } => sweep_tick(s, waiting, disk_full, stuck_secs, now, &mut fx),
         WorkerEvent::RestartWanted(on) => s.restart_pending = on,
         WorkerEvent::RestartTaken => fx.restart = std::mem::take(&mut s.restart_pending),
         WorkerEvent::TurnClosed => s.turn_open = false,
@@ -345,11 +345,11 @@ fn swap_begin(s: &mut Status, fx: &mut Effects) {
     }
 }
 
-fn sweep_tick(s: &mut Status, waiting_on_user: bool, disk_full: bool, stuck_secs: i64, now: i64, fx: &mut Effects) {
-    if waiting_on_user {
+fn sweep_tick(s: &mut Status, waiting: bool, disk_full: bool, stuck_secs: i64, now: i64, fx: &mut Effects) {
+    if waiting {
         s.last_growth = now;
     }
-    fx.stuck = !disk_full && !waiting_on_user && s.working && !s.stuck_reported && now - s.last_growth >= stuck_secs * 1000;
+    fx.stuck = !disk_full && !waiting && s.working && !s.stuck_reported && now - s.last_growth >= stuck_secs * 1000;
     if fx.stuck {
         s.stuck_reported = true;
     }
@@ -713,7 +713,7 @@ mod tests {
     fn e16_a_working_worker_without_growth_is_stuck_once() {
         let mut s = status();
         s.working = true;
-        let tick = |disk_full, waiting_on_user| WorkerEvent::SweepTick { waiting_on_user, disk_full, stuck_secs: 10 };
+        let tick = |disk_full, waiting| WorkerEvent::SweepTick { waiting, disk_full, stuck_secs: 10 };
         assert!(!step(&mut s, tick(false, false), 5_000).stuck);
         assert!(step(&mut s, tick(false, false), 11_000).stuck);
         assert!(s.stuck_reported);
@@ -724,21 +724,21 @@ mod tests {
     fn e16_a_full_disk_or_a_waiting_question_is_never_stuck_and_a_question_resets_growth() {
         let mut s = status();
         s.working = true;
-        assert!(!step(&mut s, WorkerEvent::SweepTick { waiting_on_user: false, disk_full: true, stuck_secs: 10 }, 500_000).stuck);
+        assert!(!step(&mut s, WorkerEvent::SweepTick { waiting: false, disk_full: true, stuck_secs: 10 }, 500_000).stuck);
         assert!(!s.stuck_reported);
-        assert!(!step(&mut s, WorkerEvent::SweepTick { waiting_on_user: true, disk_full: false, stuck_secs: 10 }, 500_000).stuck);
+        assert!(!step(&mut s, WorkerEvent::SweepTick { waiting: true, disk_full: false, stuck_secs: 10 }, 500_000).stuck);
         assert_eq!(s.last_growth, 500_000);
         let mut idle = status();
-        assert!(!step(&mut idle, WorkerEvent::SweepTick { waiting_on_user: false, disk_full: false, stuck_secs: 10 }, 500_000).stuck);
+        assert!(!step(&mut idle, WorkerEvent::SweepTick { waiting: false, disk_full: false, stuck_secs: 10 }, 500_000).stuck);
     }
 
     #[test]
     fn e17_a_compact_without_a_boundary_times_out_once() {
         let mut s = status();
         s.compacting_since = Some(1000);
-        let tick = WorkerEvent::SweepTick { waiting_on_user: false, disk_full: false, stuck_secs: 10 };
+        let tick = WorkerEvent::SweepTick { waiting: false, disk_full: false, stuck_secs: 10 };
         assert!(!step(&mut s, tick, 1000 + COMPACT_TIMEOUT_MS - 1).compact_timeout);
-        let tick = WorkerEvent::SweepTick { waiting_on_user: false, disk_full: false, stuck_secs: 10 };
+        let tick = WorkerEvent::SweepTick { waiting: false, disk_full: false, stuck_secs: 10 };
         assert!(step(&mut s, tick, 1000 + COMPACT_TIMEOUT_MS).compact_timeout);
         assert_eq!(s.compacting_since, None);
     }
