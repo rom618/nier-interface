@@ -16,6 +16,8 @@ export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: (
   const now = useNow(30000);
   const list = useRef<HTMLUListElement>(null);
   const newId = useStore((s) => s.newItemId);
+  const running = useStore((s) => s.items.flatMap((i) => (i.run?.state === "running" ? [i.id] : [])).join());
+  const wasRunning = useRef(running);
   useEffect(() => {
     let live = true;
     setRows(null);
@@ -28,6 +30,18 @@ export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: (
       live = false;
     };
   }, [topic]);
+  useEffect(() => {
+    if (wasRunning.current === running) return;
+    wasRunning.current = running;
+    let live = true;
+    api.closedItems(topic).then(
+      (r) => live && setRows(r),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [running, topic]);
   useEffect(() => {
     if (focus !== undefined && rows) list.current?.querySelector(`[data-id="${focus}"]`)?.scrollIntoView({ block: "center" });
   }, [focus, rows]);
