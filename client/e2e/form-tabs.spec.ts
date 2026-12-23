@@ -45,3 +45,16 @@ for (const n of [2, 5, 8]) {
     await page.screenshot({ path: `${SHOTS}/${n}-${info.project.name}.png` });
   });
 }
+
+test("free text on the first question, then Enter: the next question's choices have the focus, not its text field", async ({ page }) => {
+  await start(page);
+  await openTopic(page, "nier");
+  await post(page, "/dev/item", { topic_id: 5, item: { kind: "question", text: "Questions", short: "questions", choices: [], allow_other: true, questions: questions(2) } });
+  const prompt = page.locator("#prompt");
+  await expect(prompt).toBeVisible();
+  await prompt.locator(".pfin").first().click();
+  await page.keyboard.type("my own answer");
+  await page.keyboard.press("Enter");
+  await expect(prompt.locator(".ptab.on")).toContainText("2");
+  expect(await page.evaluate(() => document.activeElement?.classList.contains("pfin") ?? false)).toBe(false);
+});

@@ -210,6 +210,7 @@ export function Prompt() {
               </div>
               {(wantsInput || ownsField(item)) && (
                 <FormField
+                  key={item.id}
                   item={item}
                   inputRef={inputRef}
                   className={`pfin${cursorOn(item, form) ? " cur" : ""}${isPickedFree(item, form) ? " on" : ""}`}
@@ -232,7 +233,7 @@ export function Prompt() {
                   </span>
                 </button>
               )}
-              {takesComment(item) && <FormField item={item} className="pfin pcom" label="Comment" placeholder={plan !== null ? "What to change in the plan" : "Why not, or what to do instead (optional)"} value={form.answers[item.id]?.free ?? ""} />}
+              {takesComment(item) && <FormField key={`c${item.id}`} item={item} className="pfin pcom" label="Comment" placeholder={plan !== null ? "What to change in the plan" : "Why not, or what to do instead (optional)"} value={form.answers[item.id]?.free ?? ""} />}
               <KeyHints item={item} lone={lone} />
             </>
           )}
