@@ -69,7 +69,13 @@ fn all_hit_text(h: &Value) -> String {
 }
 
 fn signal_reply(v: &Value) -> String {
-    v.get("task_id").and_then(Value::as_i64).map(|n| format!("task #{n}")).unwrap_or_else(|| "shown to the user".into())
+    if let Some(n) = v.get("task_id").and_then(Value::as_i64) {
+        return format!("task #{n}");
+    }
+    match (v.get("item_id").and_then(Value::as_i64), v.get("wait").and_then(Value::as_str)) {
+        (Some(id), Some(wait)) => format!("shown to the user; item #{id}: {wait}"),
+        _ => "shown to the user".into(),
+    }
 }
 
 fn text_result(text: String, is_error: bool) -> Value {

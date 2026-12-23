@@ -133,10 +133,22 @@ async fn wake(state: &AppState, thread: &ThreadRow, items: &[ItemRow], now: i64)
     Ok(true)
 }
 
+/// Clients learn that an item came due, once per item: nothing else changes on it when its date passes or the item before it ends.
+async fn show_due(state: &AppState, groups: &[(i64, Vec<ItemRow>)]) -> ServiceResult<()> {
+    let due: std::collections::HashSet<i64> = groups.iter().flat_map(|(_, items)| items.iter().map(|i| i.id)).collect();
+    let before = std::mem::replace(&mut *lock(&state.due_shown), due);
+    for item in groups.iter().flat_map(|(_, items)| items).filter(|i| !before.contains(&i.id)) {
+        crate::services::items::publish(state, item.clone()).await?;
+    }
+    Ok(())
+}
+
 /// Sends what can be sent now; the rest stays due for a later tick.
 pub async fn tick(state: &AppState, now: i64) -> ServiceResult<usize> {
     let mut sent = 0;
-    for (topic_id, items) in due_by_topic(state, now).await? {
+    let groups = due_by_topic(state, now).await?;
+    show_due(state, &groups).await?;
+    for (topic_id, items) in groups {
         if wq::wakes_since(&state.pool, now - DAY_MS).await? >= WAKES_PER_DAY {
             break;
         }

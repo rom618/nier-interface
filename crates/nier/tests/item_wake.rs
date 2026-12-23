@@ -473,3 +473,22 @@ async fn a_reminder_that_cannot_be_sent_is_released_and_retried_an_hour_later() 
     assert_eq!(tick(&env.state, now + HOUR).await.unwrap(), 1);
     assert_eq!(reminders(&env, thread).await.len(), 1);
 }
+
+#[tokio::test]
+async fn an_item_that_came_due_is_published_once_even_while_held_back() {
+    let env = common::env().await;
+    let (thread, _, id) = due_todo(&env, "alpha").await;
+    sql(&env, format!("UPDATE threads SET state = 'paused' WHERE id = {thread}")).await;
+    let mut rx = env.state.bus.subscribe();
+    let now = later();
+    for _ in 0..2 {
+        assert_eq!(tick(&env.state, now).await.unwrap(), 0);
+    }
+    let mut shown = Vec::new();
+    while let Ok(m) = rx.try_recv() {
+        if let nier::services::stream::StreamMsg::Item(v) = m {
+            shown.push((v.id, v.wait.map(|w| w.text)));
+        }
+    }
+    assert_eq!(shown, vec![(id, Some("due".to_string()))]);
+}
