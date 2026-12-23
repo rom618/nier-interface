@@ -905,3 +905,131 @@ async fn only_the_leftovers_nier_writes_at_the_top_of_a_work_folder_go() {
     let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
     assert!(theirs.exists() && nested.exists() && near.exists() && !ours.exists(), "{r:?}");
 }
+
+fn with_submodule(fx: &Fx) {
+    let lib = fx.env.dir.path().join("lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    git(&lib, &["init", "-q"]);
+    put(&lib.join("lib.txt"), "lib\n");
+    git(&lib, &["add", "lib.txt"]);
+    git(&lib, &["commit", "-q", "-m", "lib"]);
+    git(&fx.main, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", lib.to_str().unwrap(), "third/party/lib"]);
+    git(&fx.main, &["commit", "-q", "-m", "add lib"]);
+    git(&fx.main, &["push", "-q", "origin", "main"]);
+}
+
+fn submodule_worktree(fx: &Fx, name: &str, commit: bool) -> PathBuf {
+    let wt = worktree(fx, name, commit);
+    git(&wt, &["-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init"]);
+    put(&wt.join("third/party/lib/lib.txt"), "only in this worktree\n");
+    git(&wt.join("third/party/lib"), &["commit", "-q", "-am", "only here"]);
+    git(&wt.join("third/party/lib"), &["checkout", "-q", "HEAD~1"]);
+    wt
+}
+
+#[tokio::test]
+async fn a_merged_worktree_with_its_own_submodule_is_not_forced_out() {
+    let fx = fixture().await;
+    with_submodule(&fx);
+    let wt = submodule_worktree(&fx, "sub", false);
+    old(&wt);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert!(wt.exists() && gitdir_of(&wt).join("modules/third/party/lib").exists(), "{r:?}");
+}
+
+#[tokio::test]
+async fn answering_remove_is_refused_for_a_worktree_with_its_own_submodule() {
+    let fx = fixture().await;
+    with_submodule(&fx);
+    let wt = submodule_worktree(&fx, "sub", true);
+    ancient(&wt);
+    let id = asked_now(&fx).await;
+    let (status, body) = answer(&fx, id, "remove").await;
+    assert!(wt.exists(), "{status} {body}");
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(row(&fx, id).await.state, "open");
+}
+
+#[tokio::test]
+async fn a_deinitialised_submodule_store_is_not_forced_out() {
+    let fx = fixture().await;
+    with_submodule(&fx);
+    let merged = submodule_worktree(&fx, "gone", false);
+    let unmerged = submodule_worktree(&fx, "kept", true);
+    for w in [&merged, &unmerged] {
+        git(w, &["submodule", "deinit", "-f", "third/party/lib"]);
+    }
+    old(&merged);
+    ancient(&unmerged);
+    let id = asked_now(&fx).await;
+    assert!(merged.exists() && gitdir_of(&merged).join("modules/third/party/lib").exists());
+    let (status, body) = answer(&fx, id, "remove").await;
+    assert!(gitdir_of(&unmerged).join("modules/third/party/lib").exists(), "{status} {body}");
+    assert_eq!(status, 409, "{body}");
+}
+
+#[tokio::test]
+async fn removing_a_worktree_leaves_what_git_knows_about_the_others() {
+    let fx = fixture().await;
+    let done = worktree(&fx, "done", false);
+    let moved = worktree(&fx, "moved-away", true);
+    let admin = gitdir_of(&moved);
+    std::fs::rename(&moved, fx.env.dir.path().join("elsewhere")).unwrap();
+    old(&done);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert!(!done.exists() && admin.join("HEAD").exists(), "{r:?}");
+}
+
+#[tokio::test]
+async fn a_checkout_that_is_not_a_linked_worktree_is_not_asked_about() {
+    let fx = fixture().await;
+    let origin = fx.env.dir.path().join("origin.git");
+    let apart = fx.env.dir.path().join("apart.git");
+    git(&fx.work, &["clone", "-q", &format!("--separate-git-dir={}", apart.display()), origin.to_str().unwrap(), "apart"]);
+    let wt = fx.work.join("apart");
+    put(&wt.join("b.txt"), "b\n");
+    git(&wt, &["add", "b.txt"]);
+    git(&wt, &["commit", "-q", "-m", "work"]);
+    ancient(&wt);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.asked, questions(&fx).await.len()), (0, 0), "{r:?}");
+}
+
+#[tokio::test]
+async fn answering_remove_waits_for_a_running_pass() {
+    use nier::services::low_disk::{self, Limits, Memory, Mode};
+    let fx = fixture().await;
+    let (wt, id) = asked_about(&fx, "idea").await;
+    let (entered, inside) = tokio::sync::oneshot::channel::<()>();
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
+    let gate = std::sync::Mutex::new(Some((entered, released)));
+    let live = || {
+        let gate = gate.lock().unwrap().take();
+        async move {
+            if let Some((entered, released)) = gate {
+                entered.send(()).unwrap();
+                released.await.unwrap();
+            }
+            Ok(std::collections::BTreeSet::new())
+        }
+    };
+    let mut memory = Memory::new(std::time::Instant::now());
+    let pass = low_disk::pass_with(&fx.env.state, Mode::Size, &Limits::PROD, true, &mut memory, live, Path::new("/proc"));
+    let remove = answer(&fx, id, "remove");
+    tokio::pin!(pass, remove);
+    tokio::select! {
+        _ = &mut pass => panic!("the pass did not wait"),
+        got = inside => got.unwrap(),
+    }
+    tokio::select! {
+        got = &mut remove => panic!("answered while a pass was running: {got:?}"),
+        _ = &mut pass => panic!("the pass did not wait"),
+        _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+    }
+    assert!(wt.exists());
+    release.send(()).unwrap();
+    let (answered, passed) = tokio::join!(remove, pass);
+    passed.unwrap();
+    assert_eq!(answered.0, 200, "{answered:?}");
+    assert!(!wt.exists());
+}

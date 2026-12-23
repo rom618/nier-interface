@@ -1,6 +1,7 @@
 use crate::services::scratch_scan::{holds_repository, newest_mtime};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
+use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -8,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const WORKTREE_IDLE: Duration = Duration::from_secs(24 * 3600);
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
+const REMOVE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const MAIN_REFS: [&str; 3] = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/heads/main"];
 
 pub fn is_idle(newest: SystemTime, now: SystemTime, min: Duration) -> bool {
@@ -15,9 +17,13 @@ pub fn is_idle(newest: SystemTime, now: SystemTime, min: Duration) -> bool {
 }
 
 async fn git_raw(dir: &Path, args: &[&str]) -> Result<(Option<i32>, Vec<u8>), String> {
+    git_within(GIT_TIMEOUT, dir, args).await
+}
+
+async fn git_within(limit: Duration, dir: &Path, args: &[&str]) -> Result<(Option<i32>, Vec<u8>), String> {
     let mut cmd = tokio::process::Command::new("git");
     cmd.arg("-C").arg(dir).args(args).kill_on_drop(true).stdin(std::process::Stdio::null()).env("GIT_TERMINAL_PROMPT", "0");
-    let out = tokio::time::timeout(GIT_TIMEOUT, cmd.output()).await.map_err(|_| "git timed out".to_string())?.map_err(|e| e.to_string())?;
+    let out = tokio::time::timeout(limit, cmd.output()).await.map_err(|_| "git timed out".to_string())?.map_err(|e| e.to_string())?;
     Ok((out.status.code(), out.stdout))
 }
 
@@ -69,10 +75,6 @@ pub(crate) async fn main_repo(wt: &Path) -> Result<PathBuf, String> {
     Ok(common)
 }
 
-async fn git_dir(wt: &Path) -> Result<PathBuf, String> {
-    git_out(wt, &["rev-parse", "--path-format=absolute", "--git-dir"]).await.map(PathBuf::from)
-}
-
 pub(crate) async fn git_out(dir: &Path, args: &[&str]) -> Result<String, String> {
     let (code, out) = git(dir, args).await?;
     if code != Some(0) {
@@ -113,10 +115,24 @@ async fn last_change(wt: &Path) -> Result<SystemTime, String> {
     Ok([moved, written].into_iter().flatten().fold(committed, SystemTime::max))
 }
 
+async fn git_dir(wt: &Path) -> Result<PathBuf, String> {
+    git_out(wt, &["rev-parse", "--path-format=absolute", "--git-dir"]).await.map(PathBuf::from)
+}
+
+/// A checkout made by `git worktree add`: its git folder is `<common>/worktrees/<name>`.
+async fn is_linked(wt: &Path) -> Result<bool, String> {
+    let common = git_out(wt, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await?;
+    let real = |p: &Path| p.canonicalize().map_err(|e| e.to_string());
+    Ok(real(&git_dir(wt).await?)?.parent() == Some(real(Path::new(&common))?.join("worktrees").as_path()))
+}
+
 pub(crate) async fn judge_worktree(wt: &Path, now: SystemTime) -> Result<Verdict, String> {
     let touched = worktree_mtime(wt);
     if !touched.is_some_and(|t| is_idle(t, now, WORKTREE_IDLE)) {
         return Ok(Verdict::Keep("changed within 24 h"));
+    }
+    if !is_linked(wt).await? {
+        return Ok(Verdict::Keep("not a linked worktree"));
     }
     let changed = last_change(wt).await?;
     let activity = touched.map_or(changed, |t| t.max(changed));
@@ -127,20 +143,42 @@ pub(crate) async fn judge_worktree(wt: &Path, now: SystemTime) -> Result<Verdict
     let main = main_repo(wt).await?;
     let Some(reference) = main_ref(&main).await? else { return Ok(Verdict::Keep(if dirty { "uncommitted changes" } else { "no main branch to compare with" })) };
     match git(wt, &["merge-base", "--is-ancestor", "HEAD", reference]).await?.0 {
+        Some(0) if !dirty && stores_submodules(wt).await? => Ok(Verdict::Keep("holds a submodule stored in its git folder")),
         Some(0) if !dirty => Ok(Verdict::Remove(main)),
         Some(0 | 1) => Ok(Verdict::Unmerged(Unmerged { main, reference, dirty, activity })),
         _ => Err("merge check failed".into()),
     }
 }
 
-pub(crate) async fn remove_worktree(main: &Path, wt: &Path) -> Result<(), String> {
+async fn remove_worktree(main: &Path, wt: &Path, force: bool) -> Result<(), String> {
     let target = wt.to_string_lossy().into_owned();
-    let (code, _) = git(main, &["worktree", "remove", "--force", &target]).await?;
-    if code != Some(0) {
+    let mut args = vec!["worktree", "remove", target.as_str()];
+    if force {
+        args.push("--force");
+    }
+    if git_within(REMOVE_TIMEOUT, main, &args).await?.0 != Some(0) {
         return Err("git worktree remove failed".into());
     }
-    git(main, &["worktree", "prune"]).await?;
     Ok(())
+}
+
+/// Removes a worktree the person agreed to lose.
+pub(crate) async fn remove_answered(main: &Path, wt: &Path) -> Result<(), String> {
+    remove_worktree(main, wt, true).await
+}
+
+/// Removes a merged worktree if every reason to keep it is still absent; else says which one appeared.
+pub(crate) async fn remove_merged(wt: &Path, gone: &[PathBuf], now: SystemTime) -> Result<Option<String>, String> {
+    let main = match judge_worktree(wt, now).await? {
+        Verdict::Remove(main) => main,
+        Verdict::Keep(reason) => return Ok(Some(reason.into())),
+        Verdict::Unmerged(_) => return Ok(Some("changed while this sweep ran".into())),
+    };
+    if let Some(reason) = holds_other_work(wt, gone).await? {
+        return Ok(Some(reason));
+    }
+    remove_worktree(&main, wt, false).await?;
+    Ok(None)
 }
 
 fn status_entries(raw: &[u8]) -> Vec<([u8; 2], PathBuf)> {
@@ -180,6 +218,12 @@ pub(crate) async fn holds_other_work(wt: &Path, gone: &[PathBuf]) -> Result<Opti
 async fn submodule_store(wt: &Path) -> Result<PathBuf, String> {
     let gitdir = git_dir(wt).await?;
     Ok(gitdir.canonicalize().map_err(|e| e.to_string())?.join("modules"))
+}
+
+/// A submodule of a linked worktree keeps its commits in that worktree's git folder; true when in doubt.
+pub(crate) async fn stores_submodules(wt: &Path) -> Result<bool, String> {
+    let store = submodule_store(wt).await?;
+    Ok(std::fs::read_dir(store).map_or_else(|e| e.kind() != ErrorKind::NotFound, |mut entries| entries.next().is_some()))
 }
 
 pub(crate) struct Loss {

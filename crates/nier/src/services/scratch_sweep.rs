@@ -6,7 +6,7 @@ use crate::services::proc_use::{Holder, Holders};
 use crate::services::items::{self, ItemAnswer, ItemResult, ItemView};
 use crate::services::scratch_remove::{HOLDS_REPOSITORY, Removal, holder_of_any, remove_build};
 use crate::services::scratch_scan::{Found, Kind, PROC, checkout, find, holders_of, holds_repository, last_used, topic_dirs, tree_bytes};
-use crate::services::scratch_worktree::{Loss, Unmerged, Verdict, git_out, holds_other_work, is_idle, judge_worktree, loss_of, main_repo, remove_worktree};
+use crate::services::scratch_worktree::{Loss, Unmerged, Verdict, git_out, holds_other_work, is_idle, judge_worktree, loss_of, main_repo, remove_answered, remove_merged, stores_submodules};
 use crate::services::{topic_files, topics};
 use serde::Serialize;
 use serde_json::json;
@@ -201,8 +201,8 @@ impl Sweep {
             self.skip(topic_id, dir, &reason);
             return false;
         }
-        let main = match judge_worktree(dir, self.now).await {
-            Ok(Verdict::Remove(main)) => main,
+        match judge_worktree(dir, self.now).await {
+            Ok(Verdict::Remove(_)) => {}
             Ok(Verdict::Keep(reason)) => {
                 self.skip(topic_id, dir, reason);
                 return false;
@@ -222,7 +222,7 @@ impl Sweep {
                 self.fail(topic_id, dir, &e);
                 return false;
             }
-        };
+        }
         if self.shares(topic_id, dir, gone).await {
             return false;
         }
@@ -235,9 +235,16 @@ impl Sweep {
             if self.taken_since_the_survey(topic_id, dir, None).await {
                 return false;
             }
-            if let Err(e) = remove_worktree(&main, dir).await {
-                self.fail(topic_id, dir, &e);
-                return false;
+            match remove_merged(dir, gone, self.now).await {
+                Ok(None) => {}
+                Ok(Some(reason)) => {
+                    self.skip(topic_id, dir, &reason);
+                    return false;
+                }
+                Err(e) => {
+                    self.fail(topic_id, dir, &e);
+                    return false;
+                }
             }
         }
         self.took(topic_id, KIND_WORKTREE, dir, bytes, !self.dry_run);
@@ -412,6 +419,7 @@ fn is_swept_worktree(scratch: &Path, path: &Path) -> bool {
 }
 
 async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static str, Option<String>)> {
+    let _lock = SWEEP_LOCK.lock().await;
     let internal = ServiceError::Internal;
     let (scratch, path) = (state.config.scratch_dir.clone(), q.path.clone());
     let still_there = blocking(move || is_swept_worktree(&scratch, &path)).await.map_err(internal)?;
@@ -437,7 +445,10 @@ async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static
     if now.head != q.head || now.fingerprint != q.fingerprint {
         return Ok((CHANGED_SINCE, None));
     }
-    remove_worktree(&main, &q.path).await.map_err(internal)?;
+    if stores_submodules(&q.path).await.map_err(internal)? {
+        return Err(ServiceError::Conflict("this worktree holds a submodule stored in its git folder; move or remove it first".into()));
+    }
+    remove_answered(&main, &q.path).await.map_err(internal)?;
     let summary = if q.branch == "HEAD" { format!("removed; it was at commit {}", q.head) } else { format!("removed; branch {} kept", q.branch) };
     Ok(("remove", Some(summary)))
 }
