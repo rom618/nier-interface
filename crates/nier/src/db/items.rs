@@ -293,6 +293,10 @@ pub async fn set_owner(pool: &Pool, id: i64, from_state: &str, owner: &str, now:
     Ok(r.rows_affected() == 1)
 }
 
+pub async fn running_scripts(pool: &Pool) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE kind = 'script' AND run_state = 'running' ORDER BY id")).fetch_all(pool).await
+}
+
 pub async fn set_run(pool: &Pool, id: i64, state: &str, exit_code: Option<i64>, log_path: Option<&str>, now: i64) -> Result<(), DbError> {
     sqlx::query("UPDATE items SET run_state = ?, exit_code = COALESCE(?, exit_code), log_path = COALESCE(?, log_path), updated = ? WHERE id = ?").bind(state).bind(exit_code).bind(log_path).bind(now).bind(id).execute(pool).await?;
     Ok(())

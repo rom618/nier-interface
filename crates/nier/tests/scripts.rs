@@ -83,6 +83,146 @@ async fn successful_script_is_done() {
     assert_eq!(done["closed"]["fail"], false);
 }
 
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+}
+
+struct Started {
+    env: common::Env,
+    id: i64,
+    thread: i64,
+    dir: tempfile::TempDir,
+}
+
+fn start_then_stop_nier(body: &str) -> Started {
+    let first = runtime();
+    let started = first.block_on(async {
+        let env = common::env().await;
+        let dir = tempfile::tempdir().unwrap();
+        let cmd = script(dir.path(), "long.sh", body);
+        let (id, thread) = script_item(&env, &cmd, false).await;
+        let (s, v) = env.call("POST", &format!("/api/items/{id}/run"), None).await;
+        assert_eq!(s, 200, "{v}");
+        for _ in 0..200 {
+            let log = std::fs::read_to_string(dir.path().join("long.log")).unwrap_or_default();
+            if log.contains("started") && run_file(&env, "run").is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        Started { env, id, thread, dir }
+    });
+    drop(first);
+    started
+}
+
+fn run_file(env: &common::Env, ext: &str) -> Option<std::path::PathBuf> {
+    let dir = nier::services::scripts::runs_dir(&env.state);
+    std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == ext))
+}
+
+async fn restarted(env: &common::Env) -> nier::AppState {
+    let pool = nier::db::connect(&env.state.config.db_path).await.unwrap();
+    let state = nier::AppState::new(pool, env.state.config.clone(), env.engine.clone(), env.sink.clone());
+    nier::services::scripts::resume(&state).await.unwrap();
+    state
+}
+
+async fn settled(state: &nier::AppState, id: i64) -> nier::services::items::ItemView {
+    for _ in 0..300 {
+        let found = items::list(state, None, None, true).await.unwrap().into_iter().find(|i| i.id == id && i.state == "closed");
+        if let Some(item) = found {
+            return item;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("item {id} never settled");
+}
+
+fn result_text(env: &common::Env, thread: i64) -> String {
+    runtime().block_on(async {
+        let events = env.wait_events(thread, 1).await;
+        events.iter().find(|e| e["kind"] == "results").unwrap()["body"]["text"].as_str().unwrap().to_string()
+    })
+}
+
+#[test]
+fn a_script_still_running_over_a_restart_writes_on_and_is_settled() {
+    let s = start_then_stop_nier("echo started; sleep 1.5; echo after the restart; echo and more; exit 4");
+    let second = runtime();
+    let done = second.block_on(async {
+        let state = restarted(&s.env).await;
+        settled(&state, s.id).await
+    });
+    let run = done.run.unwrap();
+    assert_eq!((run.state.as_str(), run.exit_code), ("failed", Some(4)), "no SIGPIPE: {:?}", run.lines);
+    assert_eq!(run.lines, ["started", "after the restart", "and more"]);
+    assert!(result_text(&s.env, s.thread).contains("exit 4"));
+    assert!(run_file(&s.env, "run").is_none() && run_file(&s.env, "end").is_none());
+}
+
+#[test]
+fn a_script_that_ended_while_nier_was_down_is_settled_with_its_code() {
+    let s = start_then_stop_nier("echo started; sleep 0.5; echo finished; exit 0");
+    for _ in 0..200 {
+        if run_file(&s.env, "end").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(run_file(&s.env, "end").is_some());
+    let done = runtime().block_on(async {
+        let state = restarted(&s.env).await;
+        settled(&state, s.id).await
+    });
+    let run = done.run.unwrap();
+    assert_eq!((run.state.as_str(), run.exit_code), ("done", Some(0)));
+    assert_eq!(run.lines, ["started", "finished"]);
+    assert!(s.dir.path().join("long.log").exists());
+}
+
+fn assert_unknown(s: &Started) {
+    let done = runtime().block_on(async {
+        let state = restarted(&s.env).await;
+        settled(&state, s.id).await
+    });
+    let run = done.run.unwrap();
+    assert_eq!((run.state.as_str(), run.exit_code), ("failed", None));
+    assert!(result_text(&s.env, s.thread).contains("Nier restarted while it ran, so how it ended is unknown"));
+}
+
+fn kill_run(env: &common::Env) -> serde_json::Value {
+    let wrapper: serde_json::Value = serde_json::from_slice(&std::fs::read(run_file(env, "run").unwrap()).unwrap()).unwrap();
+    let group = format!("-{}", wrapper["pid"].as_u64().unwrap());
+    assert!(std::process::Command::new("kill").args(["-KILL", "--", &group]).status().unwrap().success());
+    wrapper
+}
+
+#[test]
+fn a_script_that_is_gone_after_a_restart_is_settled_as_unknown() {
+    let s = start_then_stop_nier("echo started; sleep 30");
+    kill_run(&s.env);
+    assert_unknown(&s);
+}
+
+#[test]
+fn a_running_item_with_no_run_file_is_settled_as_unknown() {
+    let s = start_then_stop_nier("echo started; sleep 30");
+    let file = run_file(&s.env, "run").unwrap();
+    kill_run(&s.env);
+    std::fs::remove_file(file).unwrap();
+    assert_unknown(&s);
+}
+
+#[test]
+fn a_pid_reused_by_another_process_is_not_followed() {
+    let s = start_then_stop_nier("echo started; sleep 30");
+    let file = run_file(&s.env, "run").unwrap();
+    kill_run(&s.env);
+    std::fs::write(file, json!({"pid": std::process::id(), "start": 1}).to_string()).unwrap();
+    assert_unknown(&s);
+}
+
 #[tokio::test]
 async fn refuses_non_scripts_and_sudo_without_agent() {
     let env = common::env_with(|c| c.polkit_agent = Some(false)).await;

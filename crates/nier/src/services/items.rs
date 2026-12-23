@@ -81,8 +81,8 @@ async fn similar_of(state: &AppState, r: &ItemRow) -> ServiceResult<Option<Simil
 
 fn read_log(path: &Option<String>) -> Vec<String> {
     let Some(p) = path else { return Vec::new() };
-    let text = std::fs::read_to_string(p).unwrap_or_default();
-    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let bytes = std::fs::read(p).unwrap_or_default();
+    let lines: Vec<String> = String::from_utf8_lossy(&bytes).lines().map(str::to_string).collect();
     let skip = lines.len().saturating_sub(200);
     lines.into_iter().skip(skip).collect()
 }
