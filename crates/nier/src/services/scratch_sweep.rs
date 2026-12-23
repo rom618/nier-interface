@@ -1,10 +1,11 @@
 use crate::AppState;
 use crate::db::items::{self as items_q, ItemRow, NewItem, Owner};
-use crate::db::topics as topics_q;
+use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::proc_use::Holder;
-use crate::services::scratch_scan::{Found, Kind, PROC, find, holders_of, newest_mtime, topic_dirs, tree_bytes};
-use crate::services::{items, topic_files, topics};
+use crate::services::items::{self, ItemAnswer, ItemResult, ItemView};
+use crate::services::scratch_scan::{Found, Kind, PROC, checkout, find, holders_of, newest_mtime, topic_dirs, tree_bytes};
+use crate::services::{topic_files, topics};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -435,6 +436,85 @@ pub async fn run_with(state: &AppState, dry_run: bool, ask_open_max: usize) -> S
     let kept_in_use = r.skipped.iter().filter(|s| s.reason.starts_with(IN_USE)).count();
     tracing::info!(target: "applog", component = "scratch_sweep", dry_run, worktrees = r.worktrees, targets = r.targets, asked = r.asked, bytes = r.bytes, errors = r.errors, skipped = r.skipped.len(), kept_in_use, "scratch sweep done");
     Ok(sweep.report)
+}
+
+#[derive(serde::Deserialize)]
+struct Question {
+    verb: String,
+    path: PathBuf,
+    head: String,
+    branch: String,
+    dirty: bool,
+}
+
+fn question_of(item: &ItemRow) -> Option<Question> {
+    if item.kind != "decision" {
+        return None;
+    }
+    let q: Question = serde_json::from_str(item.body.as_deref()?).ok()?;
+    (q.verb == VERB).then_some(q)
+}
+
+fn is_swept_worktree(scratch: &Path, path: &Path) -> bool {
+    topic_dirs(scratch).into_iter().flat_map(|(_, dir)| find(&dir.join(topic_files::WORK))).any(|f| f.kind == Kind::Worktree && f.path.canonicalize().is_ok_and(|p| p == path))
+}
+
+async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static str, Option<String>)> {
+    let internal = ServiceError::Internal;
+    let (scratch, path) = (state.config.scratch_dir.clone(), q.path.clone());
+    let still_there = blocking(move || is_swept_worktree(&scratch, &path)).await.map_err(internal)?;
+    if !still_there {
+        return Ok(("already gone", None));
+    }
+    let head = git_out(&q.path, &["rev-parse", "HEAD"]).await.map_err(internal)?;
+    if head != q.head || (!q.dirty && is_dirty(&q.path).await.map_err(internal)?) {
+        return Ok((CHANGED_SINCE, None));
+    }
+    let (scratch, path) = (state.config.scratch_dir.clone(), q.path.clone());
+    let holder = blocking(move || holders_of(Path::new(PROC), &scratch, std::slice::from_ref(&path)).map(|mut h| h.remove(&path)))
+        .await
+        .map_err(internal)?
+        .map_err(|e| internal(format!("cannot tell what is in use: {e}")))?;
+    if let Some(h) = holder {
+        return Err(ServiceError::Conflict(format!("an agent is using this worktree right now ({} pid {}); try again later", h.comm, h.pid)));
+    }
+    if let Some(inner) = inner_worktree(&q.path) {
+        return Err(ServiceError::Conflict(format!("this worktree holds another one ({}); remove that one first", inner.display())));
+    }
+    let main = main_repo(&q.path).await.map_err(internal)?;
+    remove_worktree(&main, &q.path).await.map_err(internal)?;
+    let summary = if q.branch == "HEAD" { format!("removed; it was at commit {}", q.head) } else { format!("removed; branch {} kept", q.branch) };
+    Ok(("remove", Some(summary)))
+}
+
+fn inner_worktree(wt: &Path) -> Option<PathBuf> {
+    let mut out = Vec::new();
+    checkout(wt, 0, &mut out);
+    out.into_iter().find(|f| f.kind == Kind::Worktree).map(|f| f.path)
+}
+
+pub async fn answer_if_worktree(state: &AppState, id: i64, a: &ItemAnswer) -> ServiceResult<Option<ItemView>> {
+    let Some(item) = items_q::get(&state.pool, id).await? else { return Ok(None) };
+    let Some(question) = question_of(&item) else { return Ok(None) };
+    if item.state != "open" {
+        return Err(ServiceError::Conflict("item is not open; undo it first".into()));
+    }
+    let (choice, line, result) = match a.choice.as_deref() {
+        Some("keep") => ("keep", "kept".to_string(), "null".to_string()),
+        Some("remove") => match remove_asked(state, &question).await? {
+            ("remove", Some(summary)) => {
+                let result = ItemResult { summary: summary.clone(), name: None, topic_id: None, thread_id: None, created: false };
+                ("remove", summary, serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?)
+            }
+            (why, _) => ("remove", why.to_string(), "null".to_string()),
+        },
+        _ => return Err(ServiceError::BadRequest("choice must be remove or keep".into())),
+    };
+    if !items_q::close_answered(&state.pool, id, choice, &line, &result, now_ms()).await? {
+        return Err(ServiceError::Conflict("item is not open".into()));
+    }
+    let row = items_q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
+    Ok(Some(items::publish(state, row).await?))
 }
 
 #[cfg(test)]

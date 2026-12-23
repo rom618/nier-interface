@@ -257,6 +257,19 @@ pub async fn close_with_result(pool: &Pool, id: i64, line: &str, result_json: &s
     Ok(r.rows_affected() == 1)
 }
 
+pub async fn close_answered(pool: &Pool, id: i64, choice: &str, line: &str, result_json: &str, now: i64) -> Result<bool, DbError> {
+    let r = sqlx::query("UPDATE items SET state = 'closed', choice = ?, closed_line = ?, closed_fail = 0, result_json = ?, closed_by = ?, updated = ? WHERE id = ? AND state = 'open'")
+        .bind(choice)
+        .bind(line)
+        .bind(result_json)
+        .bind(By::Person.as_str())
+        .bind(now)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() == 1)
+}
+
 pub async fn dismiss(pool: &Pool, id: i64, by: By, now: i64) -> Result<bool, DbError> {
     Ok(sqlx::query("UPDATE items SET state = 'dismissed', closed_by = ?, updated = ? WHERE id = ? AND state IN ('open', 'selected')").bind(by.as_str()).bind(now).bind(id).execute(pool).await?.rows_affected() == 1)
 }

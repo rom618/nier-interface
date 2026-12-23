@@ -104,7 +104,7 @@ fn claude_worktrees(dir: &Path, depth: u8, out: &mut Vec<Found>) {
     }
 }
 
-fn checkout(dir: &Path, depth: u8, out: &mut Vec<Found>) {
+pub(crate) fn checkout(dir: &Path, depth: u8, out: &mut Vec<Found>) {
     for child in visible_subdirs(dir) {
         match classify(&child) {
             Kind::Target => out.push(Found { kind: Kind::Target, path: child, depth: depth + 1 }),

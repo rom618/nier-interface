@@ -417,3 +417,103 @@ async fn a_merged_worktree_that_holds_a_kept_one_stays() {
     assert_eq!((r.worktrees, reason_of(&r, &outer)), (0, "holds another worktree".to_string()), "{r:?}");
     assert!(outer.exists() && inner.exists());
 }
+
+async fn asked_about(fx: &Fx, name: &str) -> (PathBuf, i64) {
+    let wt = worktree(fx, name, true);
+    ancient(&wt);
+    scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    let id = questions(fx).await.last().unwrap().id;
+    (wt, id)
+}
+
+async fn answer(fx: &Fx, id: i64, choice: &str) -> (u16, serde_json::Value) {
+    let (status, body) = fx.env.call("POST", &format!("/api/items/{id}/answer"), Some(json!({"choice": choice}))).await;
+    (status.as_u16(), body)
+}
+
+async fn row(fx: &Fx, id: i64) -> nier::db::items::ItemRow {
+    nier::db::items::get(&fx.env.state.pool, id).await.unwrap().unwrap()
+}
+
+fn git_text(dir: &Path, args: &[&str]) -> String {
+    String::from_utf8_lossy(&Command::new("git").arg("-C").arg(dir).args(args).output().unwrap().stdout).into_owned()
+}
+
+#[tokio::test]
+async fn answering_remove_deletes_the_worktree_and_keeps_the_branch() {
+    let fx = fixture().await;
+    let (wt, id) = asked_about(&fx, "idea").await;
+    let (status, body) = answer(&fx, id, "remove").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!wt.exists());
+    assert!(!git_text(&fx.main, &["worktree", "list"]).contains("work/idea"));
+    assert!(git_text(&fx.main, &["branch", "--list", "idea"]).contains("idea"));
+    let item = row(&fx, id).await;
+    assert_eq!((item.state.as_str(), item.choice.as_deref(), item.closed_line.as_deref(), item.closed_by.as_deref()), ("closed", Some("remove"), Some("removed; branch idea kept"), Some("person")));
+    assert_eq!(body["result"]["summary"], json!("removed; branch idea kept"), "{body}");
+    assert_eq!(answer(&fx, id, "remove").await.0, 409);
+}
+
+#[tokio::test]
+async fn answering_keep_leaves_the_folder() {
+    let fx = fixture().await;
+    let (wt, id) = asked_about(&fx, "idea").await;
+    assert_eq!(answer(&fx, id, "yes").await.0, 400);
+    let (status, body) = answer(&fx, id, "keep").await;
+    assert_eq!(status, 200, "{body}");
+    let item = row(&fx, id).await;
+    assert_eq!((item.state.as_str(), item.choice.as_deref(), item.closed_line.as_deref()), ("closed", Some("keep"), Some("kept")));
+    assert!(wt.exists());
+}
+
+#[tokio::test]
+async fn answering_remove_while_a_process_works_there_is_refused() {
+    let fx = fixture().await;
+    let (wt, id) = asked_about(&fx, "idea").await;
+    let running = sleep_in(&wt);
+    let (status, body) = answer(&fx, id, "remove").await;
+    assert_eq!(status, 409, "{body}");
+    assert!(body.to_string().contains(&format!("sleep pid {}", running.0.id())), "{body}");
+    assert!(wt.exists());
+    assert_eq!(row(&fx, id).await.state, "open");
+}
+
+#[tokio::test]
+async fn answering_remove_after_a_new_commit_or_new_changes_removes_nothing() {
+    let fx = fixture().await;
+    let (wt, id) = asked_about(&fx, "idea").await;
+    std::fs::write(wt.join("d.txt"), "d\n").unwrap();
+    git(&wt, &["add", "d.txt"]);
+    git(&wt, &["commit", "-q", "-m", "more"]);
+    assert_eq!(answer(&fx, id, "remove").await.0, 200);
+    let line = "not removed: the worktree changed since the question";
+    assert_eq!(row(&fx, id).await.closed_line.as_deref(), Some(line));
+    let (other, second) = asked_about(&fx, "other").await;
+    std::fs::write(other.join("notes.md"), "n\n").unwrap();
+    assert_eq!(answer(&fx, second, "remove").await.0, 200);
+    assert_eq!(row(&fx, second).await.closed_line.as_deref(), Some(line));
+    assert!(wt.exists() && other.join("notes.md").exists());
+    ancient(&other);
+    scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    let again = questions(&fx).await.pop().unwrap();
+    assert!(again.id > second && again.text.ends_with("Its uncommitted changes would be lost."), "{again:?}");
+}
+
+#[tokio::test]
+async fn answering_remove_for_a_folder_deleted_by_hand_says_so() {
+    let fx = fixture().await;
+    let (wt, id) = asked_about(&fx, "idea").await;
+    std::fs::remove_dir_all(&wt).unwrap();
+    assert_eq!(answer(&fx, id, "remove").await.0, 200);
+    assert_eq!(row(&fx, id).await.closed_line.as_deref(), Some("already gone"));
+}
+
+#[tokio::test]
+async fn a_decision_without_the_verb_is_answered_as_before() {
+    let fx = fixture().await;
+    let n = nier::db::items::NewItem { kind: "decision".into(), text: "Which one?".into(), choices_json: Some(json!([{"id": "a", "label": "A"}]).to_string()), ..Default::default() };
+    let id = nier::services::items::create(&fx.env.state, n).await.unwrap().id;
+    let (status, body) = answer(&fx, id, "a").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(row(&fx, id).await.state, "selected");
+}
