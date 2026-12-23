@@ -98,44 +98,6 @@ pub fn is_agent_comm(comm: &str) -> bool {
     (comm.contains("polkit") || comm.contains("policykit")) && comm != "polkitd"
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn agent_names_are_told_apart_from_the_daemon() {
-        for ok in ["hyprpolkitagent\n", "polkit-gnome-au", "lxqt-policykit", "polkit-kde-auth"] {
-            assert!(is_agent_comm(ok), "{ok}");
-        }
-        for no in ["polkitd\n", "bash", "systemd", ""] {
-            assert!(!is_agent_comm(no), "{no}");
-        }
-    }
-
-    #[test]
-    fn a_shell_that_maps_the_polkit_agent_library_counts_as_an_agent_but_pkexec_does_not() {
-        let maps = "7f00-7f01 r--p 0 00:00 0 /usr/lib/libpolkit-agent-1.so.0.0.0\n7f02-7f03 r--p 0 00:00 0 /usr/lib/libc.so.6\n";
-        assert!(has_agent_library(maps));
-        assert!(!has_agent_library("7f02-7f03 r--p 0 00:00 0 /usr/lib/libpolkit-gobject-1.so.0.0.0\n"));
-        assert!(is_helper_comm("pkexec\n") && is_helper_comm("pkttyagent") && !is_helper_comm("qs\n"));
-    }
-
-    #[test]
-    fn a_closed_password_window_needs_sudo_the_code_and_the_message() {
-        let log = "Error executing command as another user: Request dismissed\n\n";
-        assert!(password_dismissed(true, Some(126), log));
-        assert!(!password_dismissed(false, Some(126), log));
-        assert!(!password_dismissed(true, Some(1), log));
-        assert!(!password_dismissed(true, Some(126), "permission denied\n"));
-        assert!(!password_dismissed(true, Some(126), &format!("{log}done\n")));
-    }
-
-    #[test]
-    fn log_sits_beside_the_script() {
-        assert_eq!(log_path_for(Path::new("/a/b/setup.sh")), PathBuf::from("/a/b/setup.log"));
-    }
-}
-
 pub fn log_path_for(script: &Path) -> PathBuf {
     script.with_extension("log")
 }
@@ -335,5 +297,43 @@ async fn settle(state: &AppState, run: &Run, outcome: Outcome) {
         if !delivered {
             tracing::warn!(item_id, "script result could not be delivered to the agent");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_names_are_told_apart_from_the_daemon() {
+        for ok in ["hyprpolkitagent\n", "polkit-gnome-au", "lxqt-policykit", "polkit-kde-auth"] {
+            assert!(is_agent_comm(ok), "{ok}");
+        }
+        for no in ["polkitd\n", "bash", "systemd", ""] {
+            assert!(!is_agent_comm(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_shell_that_maps_the_polkit_agent_library_counts_as_an_agent_but_pkexec_does_not() {
+        let maps = "7f00-7f01 r--p 0 00:00 0 /usr/lib/libpolkit-agent-1.so.0.0.0\n7f02-7f03 r--p 0 00:00 0 /usr/lib/libc.so.6\n";
+        assert!(has_agent_library(maps));
+        assert!(!has_agent_library("7f02-7f03 r--p 0 00:00 0 /usr/lib/libpolkit-gobject-1.so.0.0.0\n"));
+        assert!(is_helper_comm("pkexec\n") && is_helper_comm("pkttyagent") && !is_helper_comm("qs\n"));
+    }
+
+    #[test]
+    fn a_closed_password_window_needs_sudo_the_code_and_the_message() {
+        let log = "Error executing command as another user: Request dismissed\n\n";
+        assert!(password_dismissed(true, Some(126), log));
+        assert!(!password_dismissed(false, Some(126), log));
+        assert!(!password_dismissed(true, Some(1), log));
+        assert!(!password_dismissed(true, Some(126), "permission denied\n"));
+        assert!(!password_dismissed(true, Some(126), &format!("{log}done\n")));
+    }
+
+    #[test]
+    fn log_sits_beside_the_script() {
+        assert_eq!(log_path_for(Path::new("/a/b/setup.sh")), PathBuf::from("/a/b/setup.log"));
     }
 }

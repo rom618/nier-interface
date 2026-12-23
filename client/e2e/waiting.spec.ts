@@ -122,3 +122,93 @@ test.describe("a script that failed", () => {
     await expect(row).toHaveCount(0);
   });
 });
+
+const jobs = [{ question: "Which jobs are finished?", header: "Jobs", options: [{ label: "keepers" }, { label: "vesscam" }] }];
+
+async function formInNier(page: import("@playwright/test").Page) {
+  const made = await post(page, "/dev/item", { topic_id: 5, item: { thread_id: 7, kind: "question", text: "Which of these jobs are finished?", short: "finished jobs", choices: [], allow_other: true, questions: jobs, created: ago(60) } });
+  return ((await made.json()) as { id: number }).id;
+}
+
+async function openRail(page: import("@playwright/test").Page, isMobile: boolean) {
+  await page.locator(isMobile ? "#needChip" : "#todoBtn").click();
+}
+
+test.describe("going through what waits", () => {
+  test("UC-attention-6: the walk shows each conversation with its form and says where I am", async ({ page, isMobile }) => {
+    await start(page);
+    await formInNier(page);
+    await openRail(page, isMobile);
+    await page.getByRole("button", { name: "Go through them (3)" }).click();
+    if (isMobile) await expect(page.locator("#rail")).not.toBeInViewport();
+    const bar = page.locator("#walk");
+    await expect(page.locator("#crumb .area").first()).toHaveText("nier");
+    await expect(bar).toContainText("Waiting on you: 1 of 3");
+    await expect(bar.getByRole("button", { name: "Previous" })).toHaveCount(0);
+    await expect(page.locator("#prompt")).toContainText("Which jobs are finished?");
+    await page.locator("#prompt .opt", { hasText: "vesscam" }).click();
+    const send = page.locator('#prompt [data-pr="send"]');
+    if (await send.isVisible()) await send.click();
+    await expect(bar).toContainText("Answered");
+    await expect(page.locator("#crumb .area").first()).toHaveText("nier");
+    const next = bar.getByRole("button", { name: "Next: jetson" });
+    await expect(next).toHaveClass(/primary/);
+    await next.click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("jetson");
+    await expect(bar).toContainText("Waiting on you: 2 of 3");
+    await expect(page.locator("#prompt .ptab.on")).toHaveText("Script");
+    await bar.getByRole("button", { name: "Previous" }).click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("nier");
+    await expect(bar).toContainText("Answered");
+    await bar.getByRole("button", { name: "Back to rabbit" }).click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("rabbit");
+    await expect(bar).toHaveCount(0);
+  });
+
+  test("UC-attention-6: a single waiting conversation has neither Previous nor Next", async ({ page, isMobile }) => {
+    await start(page);
+    await post(page, "/api/items/19/answer", { choice: "deny" });
+    await post(page, "/api/items/6/dismiss", {});
+    await openRail(page, isMobile);
+    await page.getByRole("button", { name: "Go through them (1)" }).click();
+    const bar = page.locator("#walk");
+    await expect(bar).toContainText("Waiting on you: 1 of 1");
+    await expect(bar.getByRole("button")).toHaveText(["Back to rabbit"]);
+    await page.locator('#prompt [data-act="dismiss"]').click();
+    await expect(bar).toContainText("Answered");
+    await expect(bar.getByRole("button", { name: "Back to rabbit" })).toHaveClass(/primary/);
+  });
+
+  test("UC-attention-6: opening another conversation ends the walk", async ({ page, isMobile }) => {
+    await start(page);
+    await openRail(page, isMobile);
+    await page.getByRole("button", { name: "Go through them (2)" }).click();
+    await expect(page.locator("#walk")).toBeVisible();
+    await page.locator('.slot[data-topic="camera"]').click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("camera");
+    await expect(page.locator("#walk")).toHaveCount(0);
+  });
+
+  test("UC-attention-6: t goes to the next one when no field has the keys", async ({ page, isMobile }) => {
+    test.skip(isMobile, "a phone has no keys");
+    await start(page);
+    await openRail(page, isMobile);
+    await page.getByRole("button", { name: "Go through them (2)" }).click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("jetson");
+    await page.locator("#walk .walkc").click();
+    await page.keyboard.press("t");
+    await expect(page.locator("#crumb .area").first()).toHaveText("ciel");
+  });
+
+  test("UC-attention-7: a question without choices has no chevron and opens its conversation", async ({ page, isMobile }) => {
+    await start(page);
+    const id = await formInNier(page);
+    await openRail(page, isMobile);
+    const row = page.locator(`#rb .ri[data-id="${id}"]`);
+    await expect(row.locator(".chevb, .chev")).toHaveCount(0);
+    await row.getByRole("button", { name: "Open" }).click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("nier");
+    await expect(page.locator("#prompt")).toContainText("Which jobs are finished?");
+    if (isMobile) await expect(page.locator("#rail")).not.toBeInViewport();
+  });
+});

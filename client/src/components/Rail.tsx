@@ -3,8 +3,9 @@ import type { Item } from "../api/types";
 import { forPerson } from "../logic/closed";
 import { chipText, planSendBlocking, planSendQueued, queued, sortLater } from "../logic/outbox";
 import { findThread } from "../logic/threads";
+import { walkQueue } from "../logic/walk";
 import { currentTopicId } from "../store/selectors";
-import { openTopic, openTriage, sendQueued, sendTopic, setRail } from "../store/actions";
+import { openTopic, openWalk, sendQueued, sendTopic, setRail } from "../store/actions";
 import { set, useStore } from "../store/store";
 import { ClosedLink, ClosedList } from "./ClosedList";
 import { IconRight } from "./Icon";
@@ -66,7 +67,7 @@ export function Rail() {
 
   const all = items.filter((t) => t.topic_id !== cur && forPerson(t));
   const live = all.filter((t) => !t.closed);
-  const tn = live.filter((t) => t.blocking && !t.laposte && !t.run).length;
+  const tn = walkQueue(items, cur).length;
 
   const groups: [string, boolean][] = [
     ["Blocked on you", true],
@@ -146,8 +147,8 @@ export function Rail() {
             );
           })}
           {!closedOpen && tn > 0 && (
-            <Btn small className="goall" data-act="triage" onClick={openTriage}>
-              Go through blocking ({tn})
+            <Btn small className="goall" data-act="walk" onClick={() => { openWalk(); if (mobile) setRail(false); }}>
+              Go through them ({tn})
             </Btn>
           )}
           {!closedOpen && <ClosedLink id="railClosed" onClick={() => setClosedOpen(true)} />}

@@ -14,7 +14,7 @@ import { SendSlice, sendInitial } from "./slices/send";
 import { PromptSlice, promptInitial } from "./slices/prompt";
 import { TopicsSlice, topicsInitial } from "./slices/topics";
 import { LaposteSlice, laposteInitial } from "./slices/laposte";
-import { TriageSlice, triageInitial } from "./slices/triage";
+import { WalkSlice, walkInitial } from "./slices/walk";
 
 export type { Modal, ToastAction, ReaderState } from "./slices/nav";
 export { initialReader } from "./slices/nav";
@@ -23,7 +23,7 @@ export type { PickTarget } from "./slices/laposte";
 export type { MoveSheet, SplitSheet } from "./slices/topics";
 export type { SideTab } from "../logic/sideView";
 
-export type State = NavSlice & TriageSlice & LaposteSlice & TopicsSlice & PromptSlice & SendSlice & PicksSlice & StreamSlice & ItemsSlice & SlotsSlice & SideSlice & StatsSlice & SettingsSlice;
+export type State = NavSlice & WalkSlice & LaposteSlice & TopicsSlice & PromptSlice & SendSlice & PicksSlice & StreamSlice & ItemsSlice & SlotsSlice & SideSlice & StatsSlice & SettingsSlice;
 
 function buildInitial(): State {
   return {
@@ -39,7 +39,7 @@ function buildInitial(): State {
     ...promptInitial(),
     ...topicsInitial(),
     ...laposteInitial(),
-    ...triageInitial(),
+    ...walkInitial(),
   };
 }
 

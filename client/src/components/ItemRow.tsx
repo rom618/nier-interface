@@ -2,7 +2,7 @@ import { useRef } from "react";
 import type { Item } from "../api/types";
 import { ageStr, minutesSince } from "../logic/format";
 import { letterKeys } from "../logic/keys";
-import { pickText, rowChoices } from "../logic/outbox";
+import { answeredThereOnly, pickText, rowChoices } from "../logic/outbox";
 import { kindTarget, scriptLabel, sourceLabel } from "../logic/topics";
 import { dismissItem, openThread, openWaitItem, pickItem, removeRow, runScript, setRail, toggleOpenItem, unpick } from "../store/actions";
 import { RunAgain } from "./RunAgain";
@@ -51,8 +51,13 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
   const cls = ["ri", item.blocking ? "blk" : "", pick ? "picked" : "", open ? "open" : "", item.id === newId ? "new" : "", railCur === item.id ? "kb" : ""]
     .filter(Boolean)
     .join(" ");
+  const go = () => {
+    openWaitItem(item);
+    if (mobile) setRail(false);
+  };
   const short = inlineOk(item);
   const wait = item.blocking && !pick;
+  const there = answeredThereOnly(item) && !pick;
   const target = kindTarget(item);
   const commit = (i: number) => pickItem(item, i, noteRef.current?.value.trim() ?? "");
   const toggleNote = () => {
@@ -63,11 +68,10 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
 
   return (
     <li className={cls} data-id={item.id}>
-      <div className="rr" data-act={wait ? "go" : "exp"} title={wait ? "Open the conversation it waits in" : undefined} onClick={(e) => {
+      <div className="rr" data-act={wait || there ? "go" : "exp"} title={wait || there ? "Open the conversation it waits in" : undefined} onClick={(e) => {
         if ((e.target as HTMLElement).closest("button,input")) return;
-        if (!wait) return toggleOpenItem(item.id);
-        openWaitItem(item);
-        if (mobile) setRail(false);
+        if (!wait && !there) return toggleOpenItem(item.id);
+        go();
       }}>
         <span className="ki" title={item.kind}>
           <KindIcon kind={item.kind} />
@@ -112,6 +116,10 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
             </span>
             {item.topic_closed ? (
               <LinkBtn onClick={() => dismissItem(item.id)}>Dismiss</LinkBtn>
+            ) : there ? (
+              <LinkBtn data-act="openconv" onClick={go}>
+                Open
+              </LinkBtn>
             ) : wait && !item.laposte ? (
               <button type="button" className="chevb" data-act="exp" aria-label={open ? "Fold" : "Answer here"} title={open ? "Fold" : "Answer here"} aria-expanded={open} onClick={() => toggleOpenItem(item.id)}>
                 <Chev open={open} />

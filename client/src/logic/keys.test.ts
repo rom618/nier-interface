@@ -85,7 +85,7 @@ describe("global keys", () => {
     expect(globalKeyAction({ key: "b", ctrlKey: true }, idle)?.type).toBe("background");
   });
   it("maps plain letters outside inputs", () => {
-    expect(globalKeyAction({ key: "t" }, idle)?.type).toBe("triage");
+    expect(globalKeyAction({ key: "t" }, idle)?.type).toBe("walk");
     expect(globalKeyAction({ key: "g" }, idle)?.type).toBe("switcher");
     expect(globalKeyAction({ key: "?" }, idle)?.type).toBe("help");
     expect(globalKeyAction({ key: "t" }, { ...idle, typing: true })).toBeNull();
@@ -109,9 +109,8 @@ describe("slot placement keys", () => {
   it("Alt+Shift+3 switches to slot 13", () => {
     expect(globalKeyAction({ key: "#", code: "Digit3", altKey: true, shiftKey: true }, typing)).toEqual({ type: "slot", index: 12 });
   });
-  it("Alt+digit switches with a modal open but not during triage", () => {
+  it("Alt+digit switches with a modal open", () => {
     expect(globalKeyAction({ key: "1", code: "Digit1", altKey: true }, { ...chat, modalOpen: true })).toEqual({ type: "slot", index: 0 });
-    expect(globalKeyAction({ key: "1", code: "Digit1", altKey: true }, { ...chat, modalOpen: true, triage: true })).toBeNull();
   });
   it("Ctrl+3 places the open topic in slot 3", () => {
     expect(globalKeyAction({ key: "3", code: "Digit3", ctrlKey: true }, typing)).toEqual({ type: "placeSlot", index: 2 });
