@@ -292,12 +292,12 @@ test.describe("composer", () => {
     await expect(page.locator("#act [data-act=interrupt]")).toHaveCount(0);
   });
 
-  test("UC-send-2: a send the server refused with a 5xx says not sent yet and Retry sends it again at once", async ({ page }) => {
+  test("UC-send-2: a send the server refused with a 503 says not sent yet and Retry sends it again at once", async ({ page }) => {
     await start(page);
     await openTopic(page, "camera");
     let refuse = true;
     await page.route("**/api/threads/*/messages", async (route) => {
-      if (route.request().method() === "POST" && refuse) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "server down" }) });
+      if (route.request().method() === "POST" && refuse) return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "server down" }) });
       return route.continue();
     });
     await sendMessage(page, "offline one");

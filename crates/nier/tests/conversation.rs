@@ -344,3 +344,14 @@ async fn two_simultaneous_posts_with_one_client_id_store_and_deliver_once() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(env.engine.sent(&name).iter().filter(|s| s.as_str() == "hello").count(), 1);
 }
+
+#[tokio::test]
+async fn a_client_id_over_64_characters_is_a_400() {
+    let env = common::env().await;
+    let t = thread(&env, "a").await;
+    let path = format!("/api/threads/{t}/messages");
+    let (s, _) = env.call("POST", &path, Some(json!({"text": "x", "client_id": "a".repeat(65)}))).await;
+    assert_eq!(s.as_u16(), 400);
+    let (s, _) = env.call("POST", &path, Some(json!({"text": "x", "client_id": "a".repeat(64)}))).await;
+    assert_eq!(s.as_u16(), 200);
+}

@@ -136,7 +136,7 @@ pub async fn append_ids(state: &AppState, a: Append, client_ids: &[String]) -> S
         source_uuid: a.source_uuid.as_deref(),
         fts_text: fts.as_deref(),
     };
-    let row = match q::append_ids(&state.pool, &new, client_ids).await? {
+    let row = match crate::db::client_ids::append_ids(&state.pool, &new, client_ids).await? {
         crate::db::client_ids::Appended::Stored(row) => row,
         crate::db::client_ids::Appended::Duplicate(row) => return Ok(Appended::Duplicate(EventView::from(row))),
         crate::db::client_ids::Appended::Ignored => return Ok(Appended::Ignored),

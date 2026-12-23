@@ -9,6 +9,7 @@ export function abandonSend(id: number) {
   rt.retries.delete(id);
   rt.inFlight.delete(id);
   if (!job) return;
+  rt.shown.delete(job.clientId);
   unsent.remove(job.thread, job.clientId);
   if (job.hidden?.length) setSending(job.hidden, false);
 }

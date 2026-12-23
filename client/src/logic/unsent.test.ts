@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { WINDOW, createUnsent, retryDelay } from "./unsent";
+import { WINDOW, createUnsent, retryDelay, windowId } from "./unsent";
 
 function memory() {
   const data: Record<string, string> = {};
@@ -44,6 +44,18 @@ describe("unsent messages", () => {
     d.add(7, u("theirs", "hi", "other-window", 5000));
     d.add(7, u("dead", "hi", "closed-window", 500));
     expect(d.claimable(7, 1000).map((x) => x.clientId)).toEqual(["mine", "dead"]);
+  });
+  it("a reload keeps its window id through session storage", () => {
+    const s = memory();
+    expect(windowId(s)).toBe(windowId(s));
+    expect(windowId(memory())).not.toBe(windowId(s));
+  });
+  it("reports a refused write", () => {
+    const s = memory();
+    s.setItem = () => {
+      throw new Error("quota");
+    };
+    expect(createUnsent(s).add(1, u("a"))).toBe(false);
   });
   it("retries after 1 s, 2 s, 5 s, then every 10 s", () => {
     expect([0, 1, 2, 3, 9].map(retryDelay)).toEqual([1000, 2000, 5000, 10000, 10000]);

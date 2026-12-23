@@ -194,7 +194,18 @@ pub async fn flush(state: &AppState, thread_id: i64) {
     if rows.is_empty() {
         return;
     }
+    let rows = match crate::services::held::without_sent(state, thread_id, rows.clone()).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!(error = %e, thread_id, "held messages not checked against what was sent");
+            state.lanes.untake_held(&rows);
+            return;
+        }
+    };
     crate::services::held::publish(state, thread_id).await;
+    if rows.is_empty() {
+        return;
+    }
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
     state.lanes.flushing.fetch_add(1, Ordering::SeqCst);
     let ids: Vec<String> = rows.iter().filter_map(|r| r.client_id.clone()).collect();

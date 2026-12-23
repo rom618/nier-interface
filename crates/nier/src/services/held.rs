@@ -61,11 +61,38 @@ pub async fn take_back(state: &AppState, thread_id: i64, held_id: i64) -> Servic
     Ok(row.text)
 }
 
+pub async fn without_sent(state: &AppState, thread_id: i64, rows: Vec<q::HeldRow>) -> ServiceResult<Vec<q::HeldRow>> {
+    let mut keep = Vec::new();
+    let mut sent = Vec::new();
+    for row in rows {
+        let done = match &row.client_id {
+            Some(cid) => crate::db::client_ids::event_of(&state.pool, thread_id, cid).await?.is_some(),
+            None => false,
+        };
+        if done { sent.push(row) } else { keep.push(row) }
+    }
+    if !sent.is_empty() {
+        clear_held(state, thread_id, &sent).await;
+    }
+    Ok(keep)
+}
+
 pub async fn send_now(state: &AppState, thread_id: i64) -> ServiceResult<EventView> {
     state.disk.ensure_room()?;
     topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
-    let rows = state.lanes.take_held(q::list(&state.pool, thread_id).await?);
+    let taken = state.lanes.take_held(q::list(&state.pool, thread_id).await?);
+    if taken.is_empty() {
+        return Err(ServiceError::Conflict("nothing is queued".into()));
+    }
+    let rows = match without_sent(state, thread_id, taken.clone()).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            state.lanes.untake_held(&taken);
+            return Err(e);
+        }
+    };
     if rows.is_empty() {
+        publish(state, thread_id).await;
         return Err(ServiceError::Conflict("nothing is queued".into()));
     }
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");

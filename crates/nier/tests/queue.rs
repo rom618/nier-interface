@@ -373,3 +373,22 @@ async fn a_held_message_retried_with_its_client_id_stays_one_held_row_then_one_e
 async fn wait_for_empty_held(env: &common::Env, thread: i64) {
     common::wait_for("the held list emptying", async || held(env, thread).await.is_empty()).await;
 }
+
+#[tokio::test]
+async fn a_held_copy_of_a_message_already_sent_is_dropped_and_its_neighbour_still_goes() {
+    let env = holding_env().await;
+    let (thread, name) = busy_thread(&env).await;
+    let path = format!("/api/threads/{thread}/messages");
+    let pasted = env.engine.sent(&name).len();
+    let (_, sent) = env.call("POST", &path, Some(json!({"text": "c text", "client_id": "c", "now": true}))).await;
+    assert!(sent["event_id"].as_i64().is_some(), "{sent}");
+    env.wait_sent(&name, pasted + 1).await;
+    nier::db::held::insert(&env.state.pool, thread, "a text", nier::db::now_ms(), None).await.unwrap();
+    nier::db::held::insert(&env.state.pool, thread, "c text", nier::db::now_ms(), Some("c")).await.unwrap();
+    env.call("POST", &format!("/api/threads/{thread}/held/send"), None).await;
+    let sent = env.wait_sent(&name, pasted + 2).await;
+    assert_eq!(sent[pasted + 1], "a text");
+    wait_for_empty_held(&env, thread).await;
+    assert_eq!(env.events(thread).await.iter().filter(|e| e["body"]["text"] == "a text").count(), 1);
+    assert_eq!(env.events(thread).await.iter().filter(|e| e["body"]["text"] == "c text").count(), 1);
+}

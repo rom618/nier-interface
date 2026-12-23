@@ -72,7 +72,12 @@ export function formsBack(ids: number[], e: unknown) {
   toast(`Message not sent, the form is back: ${fail(e)}`);
 }
 
-const isTransient = (e: unknown) => !(e instanceof api.ApiError) || e.status >= 500;
+const RETRIED_STATUS = [502, 503, 504, 507];
+const isTransient = (e: unknown) => !(e instanceof api.ApiError) || RETRIED_STATUS.includes(e.status);
+
+function saved(ok: boolean) {
+  if (!ok) toast("Could not save the unsent message in this browser; it will not survive a reload");
+}
 
 function scheduleRetry(id: number) {
   const job = rt.inFlight.get(id);
@@ -101,13 +106,14 @@ function postLocal(thread: number, id: number) {
     .then((real) => {
       target = real;
       posted = true;
-      unsent.add(real, { clientId: job.clientId, text: job.text, shell: job.shell, now: job.now, created: Date.now(), owner: WINDOW, lease: Date.now() + LEASE_MS });
+      saved(unsent.add(real, { clientId: job.clientId, text: job.text, shell: job.shell, now: job.now, created: Date.now(), owner: WINDOW, lease: Date.now() + LEASE_MS }));
       return api.sendMessage(real, { text: job.shell ? `!${job.text}` : job.text, ...(job.now ? { now: true } : {}), client_id: job.clientId });
     })
     .then((out) => {
       rt.inFlight.delete(id);
+      rt.shown.delete(job.clientId);
       rt.retries.delete(id);
-      unsent.remove(target, job.clientId);
+      saved(unsent.remove(target, job.clientId));
       if (job.remember) drafts.pushCleared(thread, job.text);
       settleForms(job.hidden ?? [], (out.overtaken?.length ?? 0) > 0);
       const list = getState().events[target] ?? [];
@@ -134,8 +140,9 @@ function postLocal(thread: number, id: number) {
         return;
       }
       rt.inFlight.delete(id);
+      rt.shown.delete(job.clientId);
       rt.retries.delete(id);
-      unsent.remove(target, job.clientId);
+      saved(unsent.remove(target, job.clientId));
       giveBack(target, id, job.text, job.shell, job.hidden ?? [], e);
     });
 }
@@ -148,16 +155,22 @@ export function resumeUnsent() {
   const live = new Set([...rt.inFlight.values()].map((j) => j.clientId));
   const now = Date.now();
   for (const thread of unsent.threads()) {
-    for (const u of unsent.claimable(thread, now)) {
+    const mine = new Set(unsent.claimable(thread, now).map((u) => u.clientId));
+    for (const u of unsent.list(thread)) {
       if (live.has(u.clientId)) continue;
-      const id = rt.localId--;
-      rt.inFlight.set(id, { thread, text: u.text, shell: u.shell, now: u.now, clientId: u.clientId, remember: true });
+      const claim = mine.has(u.clientId);
+      const shown = rt.shown.get(u.clientId);
+      if (shown !== undefined && !claim) continue;
+      const id = shown ?? rt.localId--;
+      rt.shown.set(u.clientId, id);
+      if (claim) rt.inFlight.set(id, { thread, text: u.text, shell: u.shell, now: u.now, clientId: u.clientId, remember: true });
       void loadThread(thread).then(() => {
-        if (!rt.inFlight.has(id)) return;
         const list = getState().events[thread] ?? [];
-        const seq = (list.length ? list[list.length - 1].seq : 0) + 1;
-        applyEvent({ id, thread_id: thread, seq, ts: Date.now(), kind: "user_text", role: "user", body: { text: u.text, shell: u.shell, queued: false, delivery: "sending" } });
-        postLocal(thread, id);
+        if (!list.some((e) => e.id === id)) {
+          const seq = (list.length ? list[list.length - 1].seq : 0) + 1;
+          applyEvent({ id, thread_id: thread, seq, ts: Date.now(), kind: "user_text", role: "user", body: { text: u.text, shell: u.shell, queued: false, delivery: "sending" } });
+        }
+        if (claim && rt.inFlight.has(id)) postLocal(thread, id);
       });
     }
   }

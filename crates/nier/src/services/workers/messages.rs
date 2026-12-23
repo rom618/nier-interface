@@ -152,6 +152,9 @@ pub enum Posted {
 pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: bool, client_id: Option<&str>) -> ServiceResult<Posted> {
     let ids: Vec<String> = client_id.map(str::to_string).into_iter().collect();
     if let Some(cid) = client_id {
+        if cid.chars().count() > 64 {
+            return Err(ServiceError::BadRequest("client_id is longer than 64 characters".into()));
+        }
         if let Some(row) = crate::db::client_ids::event_of(&state.pool, thread_id, cid).await? {
             return Ok(Posted::Sent(EventView::from(row), Vec::new()));
         }
@@ -164,19 +167,31 @@ pub async fn post_message(state: &AppState, thread_id: i64, text: &str, now: boo
     let thread = topics_q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     let overtaken = if matches!(thread.state.as_str(), "done" | "paused") { Vec::new() } else { crate::services::pending_overtake::overtake_thread(state, thread_id).await? };
     if overtaken.is_empty() && !now && !text.starts_with('!') && crate::services::held::should_hold(state, &thread).await? {
-        return Ok(Posted::Held(crate::services::held::hold(state, thread_id, text, client_id).await?));
+        return held_unless_sent(state, thread_id, text, client_id).await;
     }
     if !now && super::control::dialog_shown(state, thread_id).await {
         let note = overtaken.iter().filter(|o| o.blocked).filter_map(|o| o.context.as_deref()).collect::<Vec<_>>().join("\n");
         let held = if note.is_empty() { text.to_string() } else { format!("{note}\n{text}") };
-        let id = crate::services::held::hold(state, thread_id, &held, client_id).await?;
+        let posted = held_unless_sent(state, thread_id, &held, client_id).await?;
         if let Err(e) = crate::services::pending_kept::adopt_thread(state, thread_id).await {
             tracing::warn!(error = %e, thread_id, "the open question dialog was not adopted as a form");
         }
-        return Ok(Posted::Held(id));
+        return Ok(posted);
     }
     let ids_of_forms = overtaken.iter().filter(|o| !o.blocked).map(|o| o.pending_id).collect();
     let context = overtaken.iter().filter(|o| !o.blocked).filter_map(|o| o.context.as_deref()).collect::<Vec<_>>().join("\n");
     let (event, _) = send_as_ids(state, thread_id, text, Origin::Person, (!context.is_empty()).then_some(context.as_str()), &ids).await?;
     Ok(Posted::Sent(event, ids_of_forms))
+}
+
+async fn held_unless_sent(state: &AppState, thread_id: i64, text: &str, client_id: Option<&str>) -> ServiceResult<Posted> {
+    let id = crate::services::held::hold(state, thread_id, text, client_id).await?;
+    if let Some(cid) = client_id
+        && let Some(row) = crate::db::client_ids::event_of(&state.pool, thread_id, cid).await?
+    {
+        crate::db::held::delete_ids(&state.pool, thread_id, &[id]).await?;
+        crate::services::held::publish(state, thread_id).await;
+        return Ok(Posted::Sent(EventView::from(row), Vec::new()));
+    }
+    Ok(Posted::Held(id))
 }

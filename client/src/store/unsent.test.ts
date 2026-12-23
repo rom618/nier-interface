@@ -95,6 +95,40 @@ describe("a message is not lost when the send fails", () => {
     expect(unsent.list(46)).toEqual([]);
   });
 
+  it("shows the bubble of what another window is sending, without sending it", async () => {
+    unsent.add(46, { clientId: "theirs2", text: "theirs shown", shell: false, now: false, created: 1, owner: "other-window", lease: Date.now() + 20000 });
+    actions.resumeUnsent();
+    await flush();
+    await flush();
+    expect(mine().map((e) => e.kind === "user_text" && e.body.text)).toEqual(["theirs shown"]);
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("does not retry a 500, it brings the text back like a 4xx", async () => {
+    vi.useFakeTimers();
+    const filled: string[] = [];
+    window.addEventListener("nier-fill-composer", (e) => filled.push((e as CustomEvent<string>).detail));
+    sendMessage.mockRejectedValue(new apiClient.ApiError(500, "internal error"));
+    actions.sendComposer("plain 500", false, false, true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(filled).toContain("plain 500");
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when the browser refuses to keep the message", async () => {
+    vi.useFakeTimers();
+    const set = storage.setItem;
+    storage.setItem = () => {
+      throw new Error("quota");
+    };
+    sendMessage.mockReturnValue(new Promise(() => {}));
+    actions.sendComposer("no room", false, false, true);
+    await vi.advanceTimersByTimeAsync(0);
+    storage.setItem = set;
+    expect(store.getState().toast?.text).toContain("Could not save the unsent message");
+  });
+
   it("leaves alone what another open window is still sending", async () => {
     unsent.add(46, { clientId: "theirs", text: "in flight elsewhere", shell: false, now: false, created: 1, owner: "other-window", lease: Date.now() + 20000 });
     actions.resumeUnsent();
