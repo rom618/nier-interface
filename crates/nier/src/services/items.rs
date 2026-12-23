@@ -354,6 +354,7 @@ pub fn results_event(thread_id: i64, block: &str, rows: &[ItemRow], sent_text: O
             let mut item = json!({"id": r.id, "line": result_line(r)});
             if r.kind == "script" && r.choice.as_deref() == Some("failed") {
                 item["script_failed"] = json!(true);
+                item["sudo"] = json!(r.sudo);
             }
             item
         })

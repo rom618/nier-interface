@@ -6,6 +6,7 @@ import { ageStr, minutesSince } from "../logic/format";
 import { setModal } from "../store/actions";
 import { useStore } from "../store/store";
 import { Empty, LinkBtn, Modal, useNow } from "./Primitives";
+import { RunAgain } from "./RunAgain";
 
 export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: () => void; focus?: number }) {
   const [rows, setRows] = useState<ClosedItem[] | null>(null);
@@ -63,6 +64,11 @@ export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: (
                 {r.line} &middot; {closerLabel(r.by)}
                 {global && nameOf(r.topic_id) ? ` · ${nameOf(r.topic_id)}` : ""}
               </div>
+              {r.can_run_again && (
+                <div className="acts clra">
+                  <RunAgain id={r.id} sudo={r.sudo} />
+                </div>
+              )}
             </li>
           ))}
         </ul>

@@ -4,7 +4,8 @@ import { ageStr, minutesSince } from "../logic/format";
 import { letterKeys } from "../logic/keys";
 import { pickText, rowChoices } from "../logic/outbox";
 import { kindTarget, scriptLabel, sourceLabel } from "../logic/topics";
-import { dismissItem, openWaitItem, pickItem, runScript, setRail, toggleOpenItem, unpick } from "../store/actions";
+import { dismissItem, openThread, openWaitItem, pickItem, removeRow, runScript, setRail, toggleOpenItem, unpick } from "../store/actions";
+import { RunAgain } from "./RunAgain";
 import { set, useStore } from "../store/store";
 import { Chev, LinkBtn, useMobile } from "./Primitives";
 import { KindIcon } from "./Icon";
@@ -34,7 +35,8 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
   const newId = useStore((s) => s.newItemId);
   const railCur = useStore((s) => s.railCur);
   const noteOpen = useStore((s) => s.noteOpenId === item.id);
-  const runNote = useStore((s) => s.itemNote[item.id]);
+  const failNote = useStore((s) => s.itemNote[item.id]);
+  const runNote = failNote || item.run_note;
   const noteRef = useRef<HTMLInputElement>(null);
   const mobile = useMobile();
 
@@ -171,8 +173,44 @@ function Controls({ item, short, note, toggleNote, commit }: { item: Item; short
   );
 }
 
+function FailedScript({ item }: { item: Item }) {
+  const mobile = useMobile();
+  const label = scriptLabel(item);
+  const code = item.run?.exit_code;
+  return (
+    <li className="ri closed failed blk" data-id={item.id}>
+      <div className="rr">
+        <span className="ki">
+          <span className="bad">{"\u2715"}</span>
+        </span>
+        <span className="rtx" title={`${label.name} ${label.what}`.trim()}>
+          <b>{label.name}</b> {label.what}
+        </span>
+        <span className="tag bad">{code === null || code === undefined ? "failed" : `failed (exit ${code})`}</span>
+      </div>
+      <pre className="out bad">{item.closed!.log.slice(-4).join("\n")}</pre>
+      <div className="acts">
+        <RunAgain id={item.id} sudo={!!item.sudo} />
+        <LinkBtn
+          data-act="openconv"
+          onClick={() => {
+            void openThread(item.thread_id);
+            if (mobile) setRail(false);
+          }}
+        >
+          Open conversation
+        </LinkBtn>
+        <LinkBtn data-act="remove" onClick={() => removeRow(item.id)}>
+          Remove
+        </LinkBtn>
+      </div>
+    </li>
+  );
+}
+
 function ClosedRow({ item }: { item: Item }) {
   const f = item.closed!;
+  if (f.fail && item.kind === "script") return <FailedScript item={item} />;
   return (
     <li className={`ri closed${f.fail ? " blk" : ""}`} data-id={item.id}>
       <div className="rr">

@@ -68,3 +68,57 @@ test.describe("what waits on you opens its conversation", () => {
     await expect(page.locator("#prompt .ptab.on")).toHaveText("Permission");
   });
 });
+
+const LONG = `/home/someone/.local/share/nier/topics/91/pending/${"very-long-path-segment-".repeat(12)}check.sh: line 3: not found`;
+
+async function failedScript(page: import("@playwright/test").Page, isMobile: boolean) {
+  await start(page);
+  const made = await post(page, "/dev/item", { topic_id: 5, item: { thread_id: 7, kind: "script", text: "", name: "clean-up.sh", what: "turns the old backup off", short: "clean-up.sh", sudo: false, choices: [] } });
+  const id = ((await made.json()) as { id: number }).id;
+  await post(page, "/dev/run-lines", { id, lines: ["checking", LONG, "stopped"], exit: 1 });
+  await page.locator(isMobile ? "#needChip" : "#todoBtn").click();
+  const row = page.locator(`#rb .ri[data-id="${id}"]`);
+  await row.locator(".chevb").click();
+  await row.locator('[data-act="run"]').click();
+  await expect(row.locator(".tag")).toHaveText("failed (exit 1)");
+  return { id, row };
+}
+
+test.describe("a script that failed", () => {
+  test("UC-script-1: it runs again from its red row, which then shows the live log", async ({ page, isMobile }) => {
+    const { id, row } = await failedScript(page, isMobile);
+    await post(page, "/dev/run-lines", { id, lines: ["checking", "done"] });
+    await expect(row).toContainText("clean-up.sh turns the old backup off");
+    await row.getByRole("button", { name: "Run again" }).click();
+    await expect(row.locator(".out")).toContainText("checking");
+    await expect(row).toContainText("ran clean-up.sh");
+  });
+
+  test("UC-script-1: it runs again from the conversation, and from the Closed list", async ({ page, isMobile }) => {
+    const { id, row } = await failedScript(page, isMobile);
+    await row.getByRole("button", { name: "Open conversation" }).click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("nier");
+    const block = page.locator(`#thread .fl[data-fid="${id}"]`).last();
+    await expect(block.getByRole("button", { name: "Run again" })).toBeVisible();
+    await expect(page.locator(`#thread [data-act="runagain"]`)).toHaveCount(1);
+    await block.getByRole("button", { name: "Run again" }).click();
+    await expect(page.locator(`#thread .fl[data-fid="${id}"]`).last()).toContainText("run again; exit 1");
+    await expect(page.locator(`#thread [data-act="runagain"]`)).toHaveCount(1);
+    await page.locator('.slot[data-topic="rabbit"]').click();
+    if (isMobile) await page.locator("#needChip").click();
+    await page.locator("#railClosed").click();
+    const closed = page.locator(`#closedAll .ri[data-id="${id}"]`);
+    await post(page, "/dev/run-lines", { id, lines: ["checking", "done"] });
+    await closed.getByRole("button", { name: "Run again" }).click();
+    await expect(closed.getByRole("button", { name: "Run again" })).toHaveCount(0);
+  });
+
+  test("UC-script-3: the red row wraps a long log line, and Remove takes it off the screen", async ({ page, isMobile }) => {
+    const { row } = await failedScript(page, isMobile);
+    const log = row.locator(".out.bad");
+    await expect(log).toContainText("very-long-path-segment-");
+    expect(await log.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await row.getByRole("button", { name: "Remove" }).click();
+    await expect(row).toHaveCount(0);
+  });
+});

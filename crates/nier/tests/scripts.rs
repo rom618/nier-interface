@@ -68,6 +68,7 @@ async fn failing_script_streams_logs_beside_itself_and_tells_the_agent() {
     let report = sent.iter().find(|t| t.contains("setup.log")).unwrap();
     assert!(report.starts_with(&format!("{}\nScripts the user ran from Nier:\n- install: failed (note: exit 3;", nier::engine::APP_LABEL)), "Nier's own report keeps the label: {report}");
     assert_eq!(results["body"]["items"][0]["script_failed"], true);
+    assert_eq!(results["body"]["items"][0]["sudo"], false);
 }
 
 #[tokio::test]

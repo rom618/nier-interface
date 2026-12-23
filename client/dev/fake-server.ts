@@ -117,6 +117,7 @@ interface Db {
 }
 
 const scriptLogs = new Map<number, string[]>();
+const scriptExits = new Map<number, number>();
 const undoers = new Map<number, () => void>();
 let db: Db = seed();
 const diskState = { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" };
@@ -1081,6 +1082,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       timers.forEach(clearTimeout);
       timers.clear();
       undoers.clear();
+      scriptExits.clear();
       db = seed();
       poolPending = 0;
       hooks.delay = 0;
@@ -1322,6 +1324,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/dev/run-lines") {
       scriptLogs.set(Number(b.id), b.lines as string[]);
+      if (b.exit) scriptExits.set(Number(b.id), Number(b.exit));
+      else scriptExits.delete(Number(b.id));
       return json(res, 200, {});
     }
     if (path === "/dev/shell") {
@@ -1805,9 +1809,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const item = db.items.find((i) => i.id === Number(r![1]));
     if (!item) return json(res, 404, { error: "no item" });
     if (item.kind !== "script") return json(res, 400, { error: "only script items can run" });
-    if (item.state !== "open" || item.run) return json(res, 409, { error: "script already ran or is running" });
+    const again = item.state === "closed" && item.run?.state === "failed";
+    if (!again && (item.state !== "open" || item.run)) return json(res, 409, { error: "script already ran or is running" });
     if (item.sudo) return json(res, 409, { error: "no polkit authentication agent runs in this session" });
     const log = scriptLogs.get(item.id) ?? ["exit 0"];
+    const exit = scriptExits.get(item.id) ?? 0;
+    item.state = "open";
+    item.closed = null;
+    db.ended = db.ended.filter((e) => e.id !== item.id);
     item.run = { state: "running", lines: [] };
     let i = 0;
     const step = () => {
@@ -1815,6 +1824,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         item.run!.lines.push(log[i++]);
         publish(item);
         later(300, step);
+      } else if (exit) {
+        const line = `${item.name}: failed (note: ${again ? "run again; " : ""}exit ${exit})`;
+        item.run = { state: "failed", exit_code: exit, lines: log };
+        addEvent(item.thread_id, "results", { text: line, items: [{ id: item.id, line, script_failed: true, sudo: item.sudo }] }, "system");
+        closeItem(item, line, true, log);
       } else {
         item.run = { state: "done", exit_code: 0, lines: log };
         closeItem(item, `ran ${item.name}, log ${log.length} lines`, false, log);

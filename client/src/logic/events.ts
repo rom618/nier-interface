@@ -1,4 +1,4 @@
-import type { AppSender, ConversationEvent, Delivery, ShellOutputBody, ToolCallBody, ToolResultBody } from "../api/types";
+import type { ResultsItem, AppSender, ConversationEvent, Delivery, ShellOutputBody, ToolCallBody, ToolResultBody } from "../api/types";
 
 export const INTERRUPTED_START = "not sent: you interrupted while the agent was starting";
 export const INTERRUPTED_BEFORE_READ = "not sent: interrupted before the agent read it";
@@ -95,7 +95,7 @@ export type Block =
   | { type: "shell"; key: string; output: ShellOutputBody }
   | { type: "agent"; key: string; ids: number[]; parts: AgentPart[] }
   | { type: "chip"; key: string; text: string; link?: string }
-  | { type: "results"; key: string; lines: string[] }
+  | { type: "results"; key: string; items: ResultsItem[] }
   | { type: "system"; key: string; text: string }
   | { type: "marker"; key: string; kind: string; text: string; ts: number; sessionId: string | null; tokens: number | null; engine: string | null }
   | { type: "flow"; key: string; itemId: number; line: string; state: "sent" | "pending"; fail: boolean; log: string[] };
@@ -242,7 +242,7 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
         break;
       case "results":
         closeAgent();
-        out.push({ type: "results", key: `e${e.id}`, lines: e.body.items.map((i) => i.line) });
+        out.push({ type: "results", key: `e${e.id}`, items: e.body.items });
         break;
       case "system":
         closeAgent();
@@ -268,6 +268,16 @@ export function groupEvents(events: ConversationEvent[], now: number): Block[] {
   }
   const answered = new Set(out.flatMap((b) => (b.type === "answer" ? b.answers.map((a) => a.answer) : [])));
   return out.filter((b) => !(b.type === "flow" && !b.fail && answered.has(b.line)));
+}
+
+/** The block that speaks last of each item: only that one offers to run its failed script again. */
+export function lastBlockOfItem(blocks: Block[]): Map<number, string> {
+  const last = new Map<number, string>();
+  for (const b of blocks) {
+    if (b.type === "flow") last.set(b.itemId, b.key);
+    if (b.type === "results") for (const i of b.items) last.set(i.id, b.key);
+  }
+  return last;
 }
 
 export function userMessages(events: ConversationEvent[]): string[] {
