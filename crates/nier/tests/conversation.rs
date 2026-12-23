@@ -71,6 +71,18 @@ async fn claim_echo_sets_uuid_once() {
 }
 
 #[tokio::test]
+async fn a_typed_message_whose_end_was_taken_for_a_paste_is_still_matched_to_its_echo() {
+    let env = common::env().await;
+    let t = thread(&env, "a").await;
+    let sent = "completed only when done and verified, in_progress when you are working on it";
+    let ev = conversation::append(&env.state, text(t, "user_text", sent, false, None)).await.unwrap().unwrap();
+    let echo = "completed only when done and verified, in_progress when\n\n<pasted_content id=\"5147\">\n you are working on it\n</pasted_content id=\"5147\">\n";
+    let read = nier::engine::claude_code::transcript::unwrap_pasted(echo);
+    assert_ne!(read, sent);
+    assert_eq!(conversation::claim_echo(&env.state, t, &read, "u1").await.unwrap(), Some(ev.id));
+}
+
+#[tokio::test]
 async fn an_echo_read_again_is_already_matched_even_when_a_message_with_its_text_is_unclaimed() {
     let env = common::env().await;
     let t = thread(&env, "a").await;
