@@ -327,6 +327,8 @@ pub async fn item_list(state: &AppState, topic: Option<&str>, state_filter: Opti
         None => None,
     };
     let rows = iq::list(&state.pool, topic_id, None, true).await?;
+    let open_only = state_filter.is_none_or(|s| s == "open" || s == "selected");
+    let take = if limit.is_none() && open_only { usize::MAX } else { clamp_limit(limit) };
     Ok(rows
         .into_iter()
         .filter(|r| match state_filter {
@@ -334,7 +336,7 @@ pub async fn item_list(state: &AppState, topic: Option<&str>, state_filter: Opti
             None => matches!(r.state.as_str(), "open" | "selected"),
         })
         .filter(|r| kind.is_none_or(|k| r.kind == k) && r.laposte_mid.is_none())
-        .take(clamp_limit(limit))
+        .take(take)
         .map(item_view)
         .collect())
 }

@@ -255,8 +255,9 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
         Err(e) => {
             set_dead(state, worker_id).await?;
             if matches!(e, EngineError::StartBlocked) {
-                tracing::warn!(target: "applog", component = "workers", topic = topic.id, thread = thread.id, reason = "no_transcript", "worker start blocked");
-                bugs::report_with(state, BugKind::WorkerStartBlocked, None, &format!("worker {worker_id} of thread {} wrote no transcript (trust dialog?)", thread.id), BugContext::default().with("topic_id", topic.id).with("thread_id", thread.id).with("worker_id", worker_id)).await;
+                tracing::warn!(target: "applog", component = "workers", topic = topic.id, thread = thread.id, reason = if reason == "resume" { "no_input_box" } else { "no_transcript" }, "worker start blocked");
+                let what = if reason == "resume" { "did not show its input box while resuming its session" } else { "wrote no transcript (trust dialog?)" };
+                bugs::report_with(state, BugKind::WorkerStartBlocked, None, &format!("worker {worker_id} of thread {} {what}", thread.id), BugContext::default().with("topic_id", topic.id).with("thread_id", thread.id).with("worker_id", worker_id)).await;
             }
             return Err(ServiceError::Internal(format!("worker did not start: {e}")));
         }

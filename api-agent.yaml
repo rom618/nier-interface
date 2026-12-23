@@ -76,7 +76,7 @@ routes:
 - id: items.list
   method: GET
   path: /api/agent/items
-  does: list items (open by default); global when no topic is given
+  does: list items (open by default); global when no topic is given; without limit every open one comes back, ended ones stop at 100
   when: to see what is open for rom or for a topic
   params:
     kind: 'item kind: later or check'
