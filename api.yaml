@@ -5046,6 +5046,11 @@ components:
           - string
           - 'null'
           description: The plan (markdown) of a plan approval; null for every other item.
+        preface:
+          type:
+          - string
+          - 'null'
+          description: The assistant text Claude Code drew above an open question but has not yet written to its transcript; null for every other item.
         questions: {}
         result:
           oneOf:

@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { Item } from "../api/types";
 import { diffOf } from "../logic/diff";
 import { ageStr, minutesSince } from "../logic/format";
-import { type FormState, choicesOf, chatOffered, cursorOf, formSends, initialForm, isAnswered, isPicked, loneFree, readyAnswers, takesComment, showsFree, planOf } from "../logic/promptForm";
+import { type FormState, choicesOf, chatOffered, cursorOf, formSends, initialForm, isAnswered, isPicked, loneFree, readyAnswers, takesComment, showsFree, planOf, prefaceOf } from "../logic/promptForm";
 import { promptChat, promptClamp, promptGo, promptTab, dismissItem, runScript, sendAnswers } from "../store/actions";
 import { promptKey } from "../keyboard";
 import { scriptLabel } from "../logic/topics";
@@ -75,6 +75,7 @@ export function Prompt() {
   const tabLabels = tabLabelsOf(items);
   const tabNums = new Set(items.map((t) => (t.form ? t.form.header : TABN[t.kind]))).size < n;
   const plan = item ? planOf(item) : null;
+  const preface = item ? prefaceOf(item) : null;
 
   return (
     <div
@@ -163,7 +164,14 @@ export function Prompt() {
           ) : plan !== null ? (
             <p className="pkind">Plan to approve</p>
           ) : (
-            <p className={`prq${item.kind === "permission" && item.plain ? " plain" : ""}`}>{item.kind === "permission" && item.plain ? item.plain : item.text}</p>
+            <>
+              {preface !== null && (
+                <div className="prpref" data-testid="preface">
+                  {preface}
+                </div>
+              )}
+              <p className={`prq${item.kind === "permission" && item.plain ? " plain" : ""}`}>{item.kind === "permission" && item.plain ? item.plain : item.text}</p>
+            </>
           )}
           <span className="prw prage">waiting {ageStr(minutesSince(item.created, now))}</span>
           {plan !== null ? (

@@ -114,13 +114,12 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
             body = script_text(Path::new(&topic.folder), cmd);
         }
     }
-    let questions = match (r.kind.as_str(), r.pending_id) {
-        ("question", Some(pid)) => crate::db::pending::get(&state.pool, pid)
-            .await?
-            .and_then(|p| serde_json::from_str::<serde_json::Value>(&p.payload_json).ok())
-            .and_then(|p| p.get("questions").cloned()),
+    let form = match (r.kind.as_str(), r.pending_id) {
+        ("question", Some(pid)) => crate::db::pending::get(&state.pool, pid).await?.and_then(|p| serde_json::from_str::<serde_json::Value>(&p.payload_json).ok()),
         _ => None,
     };
+    let questions = form.as_ref().and_then(|p| p.get("questions").cloned());
+    let preface = form.as_ref().and_then(|p| p.get("preface")?.as_str().map(str::to_string));
     let payload = match (r.kind.as_str(), r.pending_id) {
         ("permission", Some(pid)) => crate::db::pending::get(&state.pool, pid).await?.and_then(|p| serde_json::from_str::<serde_json::Value>(&p.payload_json).ok()),
         _ => None,
@@ -166,6 +165,7 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         result: r.result_json.as_deref().and_then(|j| serde_json::from_str(j).ok()),
         topic_closed,
         questions,
+        preface,
         tool,
         plain,
         plan,
