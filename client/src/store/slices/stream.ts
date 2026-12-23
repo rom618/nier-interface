@@ -11,6 +11,7 @@ import {
   type WorkerMeta,
   type DiskView,
   type StreamMessage,
+  type BootHealthOut,
 } from "../../api/types";
 import { accountsFromRows, routesFromRows } from "../../logic/accounts";
 import { defaultThread, findThread, workerTurnUpdate } from "../../logic/threads";
@@ -70,6 +71,7 @@ export function editFailed(thread: number, eventId: number, opts?: { auto?: bool
 export interface StreamSlice {
   loaded: boolean;
   live: boolean;
+  boot: BootHealthOut | null;
   loadError: string | null;
   usage: UsageView;
   workers: Record<number, WorkerState>;
@@ -92,6 +94,7 @@ export function streamInitial(): StreamSlice {
   return {
     loaded: false,
     live: true,
+    boot: null,
     loadError: null,
     usage: { model: "none" },
     workers: {},
@@ -199,9 +202,9 @@ export async function init() {
     set({ loaded: true, loadError: fail(e) });
   }
   rt.stream?.close();
-  rt.stream = openStream(handleStream, (live) => {
+  rt.stream = openStream(handleStream, (live, boot) => {
     const was = getState().live;
-    set({ live });
+    set({ live, boot: live ? null : (boot ?? null) });
     if (live && (!was || !rt.streamSeen)) void refresh();
     if (live) rt.streamSeen = true;
   });

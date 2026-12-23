@@ -25,6 +25,7 @@ import { UsageStrip } from "./components/UsageMeter";
 import { useMobile } from "./components/Primitives";
 import { installKeyboard } from "./keyboard";
 import { diskLine, diskTitle } from "./logic/disk";
+import { ConnectionLine } from "./components/ConnectionLine";
 import { mirrorLine } from "./logic/readonly";
 import { init, loadTheme, markCurrentRead, setRail, stopStream } from "./store/actions";
 import { installNotifications } from "./store/notify";
@@ -40,6 +41,7 @@ export function App() {
   const provider = useCurrentProvider();
   const toast = useStore((s) => s.toast);
   const live = useStore((s) => s.live);
+  const boot = useStore((s) => s.boot);
   const alt = useStore((s) => s.alt);
   const mirror = useStore((s) => s.mirror);
   const updateBanner = useStore((s) => s.updateBanner);
@@ -80,11 +82,7 @@ export function App() {
     <div className="app">
       <UsageStrip usage={usage} engine={engine} provider={provider} />
       <Header />
-      {!live && (
-        <div className="sysline" role="status" id="offline">
-          Connection lost, retrying
-        </div>
-      )}
+      {!live && <ConnectionLine boot={boot} />}
       {updateBanner && (
         <div className="sysline" role="status" id="updateBanner">
           New version installed —{" "}

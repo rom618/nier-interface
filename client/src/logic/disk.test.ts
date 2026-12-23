@@ -36,12 +36,13 @@ describe("bytesStr", () => {
 });
 
 describe("serverLine", () => {
-  const h = { ok: true, workers: 2, db: true, disk_full: false, disk_free: 50e9, delivering: 0, build: "b", api: 1 };
+  const h = { ok: true, workers: 2, db: true, disk_full: false, disk_free: 50e9, delivering: 0, build: "b", api: 1, phase: "ready" as const, pid: 1 };
   it("names why the server is not healthy", () => {
     expect(serverLine(h)).toBe("running, 2 agents live");
     expect(serverLine({ ...h, ok: false, disk_full: true, disk_free: 1024 * 1024 })).toBe("not healthy, disk full (1 MB free)");
     expect(serverLine({ ...h, ok: false, db: false })).toBe("not healthy, database not answering");
     expect(serverLine({ ...h, ok: false })).toBe("not healthy");
+    expect(serverLine({ ok: false, phase: "migrating", step: "backup", since: 1, done: 312 * 1024 ** 2, total: 1033 * 1024 ** 2, pid: 2, build: "b", api: 1, error: "the database is being updated" })).toBe("Updating the database, copying 312 / 1033 MB");
   });
 });
 

@@ -1,5 +1,5 @@
 import { rawFetch } from "./client";
-import type { StreamMessage } from "./types";
+import type { BootHealthOut, StreamMessage } from "./types";
 
 export interface RawSse {
   event: string;
@@ -40,11 +40,12 @@ export interface StreamHandle {
 
 export function openStream(
   onMessage: (m: StreamMessage) => void,
-  onState: (live: boolean) => void,
+  onState: (live: boolean, boot?: BootHealthOut) => void,
 ): StreamHandle {
   let closed = false;
   let abort: AbortController | null = null;
   let delay = 500;
+  let boot: BootHealthOut | undefined;
 
   const run = async () => {
     while (!closed) {
@@ -54,7 +55,12 @@ export function openStream(
           headers: { Accept: "text/event-stream" },
           signal: abort.signal,
         });
+        if (res.status === 503) {
+          const out = JSON.parse(await res.text()) as BootHealthOut;
+          if (out.phase === "migrating") boot = out;
+        }
         if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
+        boot = undefined;
         onState(true);
         delay = 500;
         const reader = res.body.getReader();
@@ -74,7 +80,7 @@ export function openStream(
       } catch {
         if (closed) return;
       }
-      onState(false);
+      onState(false, boot);
       await new Promise((r) => setTimeout(r, delay));
       delay = Math.min(delay * 2, 8000);
     }

@@ -23,6 +23,7 @@ import type {
   FileEntry,
   FolderDir,
   HealthOut,
+  BootHealthOut,
   UpdateStatus,
   HistoryEntry,
   InfoPatch,
@@ -169,10 +170,10 @@ export async function request<T>(method: string, path: string, body?: unknown): 
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
-export async function health(): Promise<HealthOut> {
+export async function health(): Promise<HealthOut | BootHealthOut> {
   const res = await rawFetch("/api/health", { method: "GET" });
   if (!res.ok && res.status !== 503) throw new ApiError(res.status, res.statusText);
-  return JSON.parse(await res.text()) as HealthOut;
+  return JSON.parse(await res.text()) as HealthOut | BootHealthOut;
 }
 
 export const getUpdate = () => request<UpdateStatus>("GET", "/api/update");
