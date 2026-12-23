@@ -26,6 +26,8 @@ test.describe("topic files", () => {
     await openFiles(page);
     await expect(names(page, "outputs")).toHaveText(["dump.log", "notes.md", "report.html", "chart.png", "data.bin"]);
     await expect(page.locator('#filesPanel [data-path="scratch-out/dump.log"] .nbk')).toHaveText("not backed up");
+    const cut = await names(page, "outputs").first().evaluate((el) => el.scrollWidth > el.clientWidth);
+    expect(cut, "the name next to \"not backed up\" is shown in full").toBe(false);
     await expect(page.locator('#filesPanel [data-path="out/notes.md"] .nbk')).toHaveCount(0);
     await expect(names(page, "in")).toHaveText(["brief.txt"]);
     await expect(page.locator("#fileDrop")).toContainText("Drop files here");
