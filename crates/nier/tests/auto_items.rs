@@ -91,6 +91,7 @@ async fn a_question_left_in_the_reply_becomes_an_item_an_action_does_not_and_the
     let spec = env.engine.spec(&name).unwrap();
     assert_eq!((spec.model.as_str(), spec.ephemeral, spec.resume.is_none()), ("haiku", true, true));
     let prompt = spec.bootstrap.unwrap();
+    assert!(prompt.starts_with(nier::engine::APP_LABEL), "the question is pasted, not typed");
     assert!(prompt.contains(REPLY) && prompt.contains("Open items of this conversation:\n(none)"), "{prompt}");
     haiku_says(
         &env,
@@ -357,4 +358,25 @@ async fn a_classifier_that_answers_too_slowly_times_out_in_the_answer_phase_and_
     env.engine.set_not_ready(true);
     let e = nier::services::side::throwaway(&env.state, format!("{PREFIX}9-2"), "haiku", Vec::new(), "q", Duration::from_millis(200)).await.unwrap_err();
     assert!(matches!(e, nier::error::ServiceError::Timeout(_)) && e.to_string().contains("did not start within 45 s"), "{e}");
+}
+
+#[tokio::test]
+async fn the_retry_does_nothing_when_a_newer_reply_exists() {
+    let env = common::env_with(|c| {
+        c.auto_items = true;
+        c.auto_items_retry_ms = 600;
+    })
+    .await;
+    nier::services::topics::ensure_chat(&env.state).await.unwrap();
+    let (t, worker) = busy(&env, "job").await;
+    env.engine.set_not_ready(true);
+    end_turn(&env, &worker, REPLY);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "and then?"}))).await;
+    env.wait_sent(&worker, 3).await;
+    end_turn(&env, &worker, "Fini, rien d'autre.");
+    env.engine.set_not_ready(false);
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(items(&env, t).await.is_empty());
+    assert!(classifiers(&env).len() <= 1, "only the newer reply may be classified, not the old one again");
 }

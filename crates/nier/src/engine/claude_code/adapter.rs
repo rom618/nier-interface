@@ -315,7 +315,18 @@ impl ClaudeCodeEngine {
             return Err(EngineError::StartBlocked);
         }
         let waited = std::time::Instant::now();
-        while !self.input_ready(&spec.name).await? {
+        loop {
+            match self.input_ready(&spec.name).await {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(e) => {
+                    let _ = self.kill(&spec.name).await;
+                    if spec.ephemeral {
+                        discard_session(&path);
+                    }
+                    return Err(e);
+                }
+            }
             if waited.elapsed() >= self.cfg.ready_wait {
                 let _ = self.kill(&spec.name).await;
                 if spec.ephemeral {

@@ -366,3 +366,7 @@ pub async fn restore_snap(pool: &Pool, expected: &ItemSnap, snap: &ItemSnap, now
         Err(e) => Err(e),
     }
 }
+
+pub async fn assistant_text_after(pool: &Pool, thread_id: i64, event_id: i64) -> Result<bool, DbError> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM events WHERE thread_id = ? AND id > ? AND kind = 'assistant_text' AND internal = 0 AND rewound_at IS NULL)").bind(thread_id).bind(event_id).fetch_one(pool).await
+}

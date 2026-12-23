@@ -19,12 +19,17 @@ fn nonce() -> String {
     hex::encode(b)
 }
 
+fn same_text(a: &str, b: &str) -> bool {
+    let flat = |s: &str| s.replace("\r\n", "\n").replace('\r', "\n").replace('\t', crate::engine::TAB).trim().to_string();
+    flat(a) == flat(b)
+}
+
 pub async fn read_answer(rx: &mut mpsc::Receiver<EngineEvent>, prompt: &str) -> ServiceResult<String> {
     let mut asked = false;
     let mut answer: Vec<String> = Vec::new();
     while let Some(event) = rx.recv().await {
         match event.kind {
-            EngineEventKind::UserText { text } if text.trim() == prompt.trim() => {
+            EngineEventKind::UserText { text } if same_text(&text, prompt) => {
                 asked = true;
                 answer.clear();
             }
@@ -139,6 +144,12 @@ mod tests {
 
     fn said(text: &str) -> EngineEventKind {
         EngineEventKind::AssistantText { text: text.into(), message_id: None, stop_reason: None }
+    }
+
+    #[test]
+    fn a_question_read_back_with_tabs_or_carriage_returns_is_the_same_question() {
+        assert!(same_text("a\r\nb\tc \n", "a\nb    c"));
+        assert!(!same_text("a\nb", "a\nc"));
     }
 
     #[tokio::test]
