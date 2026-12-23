@@ -75,13 +75,18 @@ pub fn resume_choice(i: ResumeInput) -> ResumeChoice {
     ResumeChoice::Resume
 }
 
-pub fn guards_allow(limits_json: &str, now_secs: i64) -> bool {
-    let Ok(v) = serde_json::from_str::<Value>(limits_json) else { return false };
-    let Some(updated) = v.get("updated_at").and_then(Value::as_i64) else { return false };
+/// Whether every window of a fresh limits document is under the guard; None when it is missing, old or unreadable.
+fn under_guard(limits_json: &str, now_secs: i64) -> Option<bool> {
+    let v = serde_json::from_str::<Value>(limits_json).ok()?;
+    let updated = v.get("updated_at").and_then(Value::as_i64)?;
     if now_secs - updated > LIMITS_MAX_AGE_SECS {
-        return false;
+        return None;
     }
-    ["five_hour", "seven_day"].iter().all(|w| v.pointer(&format!("/{w}/used_percentage")).and_then(Value::as_f64).is_none_or(|p| p < GUARD_PERCENT))
+    Some(["five_hour", "seven_day"].iter().all(|w| v.pointer(&format!("/{w}/used_percentage")).and_then(Value::as_f64).is_none_or(|p| p < GUARD_PERCENT)))
+}
+
+pub fn guards_allow(limits_json: &str, now_secs: i64) -> bool {
+    under_guard(limits_json, now_secs) == Some(true)
 }
 
 pub struct CacheInputs {
@@ -176,10 +181,31 @@ pub fn no_service(state: &AppState, engine: &str, now_ms: i64) -> bool {
     crate::util::net::offline(&state.config.net_dir) || (state.engine.has(engine, "warming") && exhausted())
 }
 
+/// Whether the limits read in the last 15 minutes refuse; None without such a reading.
+fn cached_refusal(state: &AppState, now_ms: i64) -> Option<bool> {
+    crate::util::sync::lock(&state.accounts.limits).as_ref().filter(|(at, _)| now_ms - at <= LIMITS_MAX_AGE_SECS * 1000).map(|(_, limits)| limits.refuse.is_some())
+}
+
+/// Whether a turn nobody asked for may start: unlike warming, a missing or old limits file allows it, since that file is written only while a session runs.
+pub fn wake_allowed(state: &AppState, engine: &str, now_ms: i64) -> bool {
+    if no_service(state, engine, now_ms) {
+        return false;
+    }
+    if !state.engine.has(engine, "warming") {
+        return true;
+    }
+    if let Some(refused) = cached_refusal(state, now_ms) {
+        return !refused;
+    }
+    if state.usage.limits_file_fallback() {
+        return std::fs::read_to_string(&state.config.rate_limits_path).ok().and_then(|t| under_guard(&t, now_ms / 1000)) != Some(false);
+    }
+    state.usage.name() == "none"
+}
+
 pub fn guards_ok(state: &AppState, now_ms: i64) -> bool {
-    let fresh = state.accounts.limits.lock().unwrap().clone().filter(|(at, _)| now_ms - at <= LIMITS_MAX_AGE_SECS * 1000);
-    if let Some((_, limits)) = fresh {
-        return limits.refuse.is_none();
+    if let Some(refused) = cached_refusal(state, now_ms) {
+        return !refused;
     }
     state.usage.limits_file_fallback() && std::fs::read_to_string(&state.config.rate_limits_path).is_ok_and(|t| guards_allow(&t, now_ms / 1000))
 }

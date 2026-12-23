@@ -18,34 +18,8 @@ pub const MAX_QUESTIONS: usize = 6;
 const REPLY_CHARS: usize = 4000;
 const MAX_CHOICES: usize = 6;
 
-/// What the person must answer or do, as found in a reply.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Need {
-    Question,
-    Todo,
-}
-
-impl Need {
-    fn parse(s: &str) -> Option<Self> {
-        match s {
-            "question" => Some(Self::Question),
-            "todo" => Some(Self::Todo),
-            _ => None,
-        }
-    }
-
-    /// The item kind and whether it blocks, as the question and todo-for-you buttons make them.
-    pub fn item_kind(self) -> (&'static str, bool) {
-        match self {
-            Self::Question => ("question", true),
-            Self::Todo => ("later", false),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
-    pub need: Need,
     pub text: String,
     pub quote: String,
     pub choices: Vec<String>,
@@ -115,33 +89,6 @@ fn has_marker(text: &str) -> bool {
     REQUEST_MARKERS.iter().any(|m| text.contains(m))
 }
 
-const ACTION_MARKERS: [&str; 18] = [
-    "il faut que tu",
-    "il te faut",
-    "il te reste",
-    "à toi de",
-    "tu dois",
-    "tu devras",
-    "pense à",
-    "n'oublie pas",
-    "you need to",
-    "you have to",
-    "you must",
-    "you should",
-    "can you",
-    "could you",
-    "please",
-    "make sure you",
-    "don't forget",
-    "it's up to you",
-];
-
-const ACTION_VERBS: [&str; 22] = [
-    "lance", "fusionne", "vérifie", "clique", "touche", "ouvre", "envoie", "relis", "regarde", "essaie", "teste", "réponds", "signe", "supprime", "installe", "run", "click", "open", "send", "merge", "check", "restart",
-];
-
-const OTHER_ACTORS: [&str; 8] = ["je", "j", "i", "ll", "il", "elle", "on", "nous"];
-
 const NOTIFY_WHEN: [&str; 14] = [
     "dis-moi quand",
     "dis moi quand",
@@ -164,19 +111,8 @@ fn is_notify_when(quote: &str) -> bool {
     NOTIFY_WHEN.iter().any(|m| quote.contains(m))
 }
 
-fn asks_action(text: &str) -> bool {
-    let text = text.to_lowercase();
-    if is_notify_when(&text) || ACTION_MARKERS.iter().any(|m| text.contains(m)) {
-        return true;
-    }
-    text.split(|c: char| ",;:.?!".contains(c)).any(|clause| {
-        let words: Vec<&str> = clause.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-        !words.iter().any(|w| OTHER_ACTORS.contains(w)) && words.iter().any(|w| ACTION_VERBS.contains(w))
-    })
-}
-
-fn addresses_person(quote: &str, reply: &str, marked: fn(&str) -> bool) -> bool {
-    if marked(quote) {
+fn addresses_person(quote: &str, reply: &str) -> bool {
+    if has_marker(quote) {
         return true;
     }
     let (lower_reply, lower_quote) = (reply.to_lowercase(), quote.trim().to_lowercase());
@@ -185,7 +121,7 @@ fn addresses_person(quote: &str, reply: &str, marked: fn(&str) -> bool) -> bool 
     let item = lower_reply[line_start..].trim_start();
     let in_list = item.starts_with(|c: char| c.is_ascii_digit()) || item.starts_with("- ") || item.starts_with("* ");
     let para_start = lower_reply[..at].rfind("\n\n").map_or(0, |i| i + 2);
-    in_list && marked(&lower_reply[para_start..at])
+    in_list && has_marker(&lower_reply[para_start..at])
 }
 
 fn whole_text(text: &str) -> String {
@@ -214,7 +150,10 @@ pub fn prompt(reply: &str, open: &[(i64, String, String)], topic: &str) -> Strin
     render(TEMPLATE, &[("topic", topic), ("max_choices", &MAX_CHOICES.to_string()), ("max_questions", &MAX_QUESTIONS.to_string()), ("max_items", &MAX_ITEMS.to_string()), ("reply", &reply), ("list", &list)])
 }
 
-/// Checks the classifier's answer: a malformed answer is an error; an item whose quote is not in the reply is dropped; at most `MAX_ITEMS`, or `MAX_QUESTIONS` for a list of questions.
+/// The kinds the classifier may name besides a question. They are never items: what a reply tells the person to do stays in the reply (30 days of them: 62 made, 1 closed by the person).
+const NEVER_ITEMS: [&str; 2] = ["todo", "check"];
+
+/// Checks the classifier's answer: a malformed answer is an error; an item whose quote is not in the reply is dropped; at most `MAX_QUESTIONS`.
 pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>, String> {
     let (start, end) = (answer.find('{').ok_or("no JSON object")?, answer.rfind('}').ok_or("no JSON object")?);
     let a: Answer = serde_json::from_str(answer.get(start..=end).ok_or("no JSON object")?).map_err(|e| e.to_string())?;
@@ -222,10 +161,12 @@ pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>,
     let reply = folded(reply);
     let mut out: Vec<Found> = Vec::new();
     for raw in a.items {
-        if raw.kind.trim() == "check" {
+        if NEVER_ITEMS.contains(&raw.kind.trim()) {
             continue;
         }
-        let mut need = Need::parse(raw.kind.trim()).ok_or_else(|| format!("unknown kind {:?}", raw.kind))?;
+        if raw.kind.trim() != "question" {
+            return Err(format!("unknown kind {:?}", raw.kind));
+        }
         let text = whole_text(&raw.text);
         if text.is_empty() {
             return Err("empty text".into());
@@ -235,7 +176,7 @@ pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>,
             continue;
         }
         if is_notify_when(&quote) {
-            need = Need::Todo;
+            continue;
         }
         let mut choices: Vec<String> = Vec::new();
         for c in raw.choices.iter().map(|c| first_line(c)).filter(|c| !c.is_empty()) {
@@ -243,44 +184,21 @@ pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>,
                 choices.push(c);
             }
         }
-        if !match need {
-            Need::Question => addresses_person(&quote, raw_reply, has_marker),
-            Need::Todo => addresses_person(&quote, raw_reply, asks_action),
-        } {
+        if !addresses_person(&quote, raw_reply) {
             tracing::debug!(thread_id, kind = %raw.kind, quote = %quote, "item dropped: its quote asks nothing of the person");
             continue;
         }
-        if need == Need::Question {
-            if !answer_fits(raw.answer.as_deref(), choices.len()) {
-                tracing::warn!(thread_id, kind = %raw.kind, answer = ?raw.answer, choices = choices.len(), "question kept as open: its answer type and its choices do not fit");
-                choices.clear();
-            }
-        } else {
+        if !answer_fits(raw.answer.as_deref(), choices.len()) {
+            tracing::warn!(thread_id, kind = %raw.kind, answer = ?raw.answer, choices = choices.len(), "question kept as open: its answer type and its choices do not fit");
             choices.clear();
         }
         if out.iter().any(|f| normalized_text(&f.text) == normalized_text(&text) || folded(&f.quote) == folded(&quote)) {
             continue;
         }
-        out.push(Found { need, text, quote, choices });
+        out.push(Found { text, quote, choices });
     }
-    let questions = out.iter().filter(|f| f.need == Need::Question).count();
-    out.truncate(if questions > MAX_ITEMS { MAX_QUESTIONS } else { MAX_ITEMS });
+    out.truncate(MAX_QUESTIONS);
     Ok(out)
-}
-
-fn named_items(quote: &str) -> Vec<i64> {
-    let lower = quote.to_lowercase();
-    lower
-        .match_indices("item #")
-        .filter_map(|(i, m)| {
-            let digits: String = lower[i + m.len()..].chars().take_while(char::is_ascii_digit).collect();
-            digits.parse().ok()
-        })
-        .collect()
-}
-
-pub fn without_named_open_items(found: Vec<Found>, open_ids: &[i64]) -> Vec<Found> {
-    found.into_iter().filter(|f| f.need == Need::Question || !named_items(&f.quote).iter().any(|n| open_ids.contains(n))).collect()
 }
 
 /// An open item of the thread already covers it: same text, or made from the same sentence.
@@ -323,7 +241,6 @@ pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64, t
     let started = Instant::now();
     let answer = crate::services::side::throwaway(state, format!("{PREFIX}{thread_id}-{}", now_ms()), MODEL, crate::services::laposte::worker_env(), &prompt(reply, &listed, &topic.name), WAIT).await?;
     let found = validate(thread_id, &answer, reply).map_err(|e| crate::error::ServiceError::Internal(format!("the classifier's answer was not usable: {e}")))?;
-    let found = without_named_open_items(found, &open.iter().map(|r| r.id).collect::<Vec<_>>());
     tracing::info!(thread_id, ms = started.elapsed().as_millis() as u64, found = found.len(), "reply classified for items");
     if found.is_empty() || events_q::last_text_kind(&state.pool, thread_id).await?.as_deref() == Some("user_text") {
         return Ok(Vec::new());
@@ -337,15 +254,14 @@ pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64, t
         if already_open(&f, &open) {
             continue;
         }
-        let (kind, blocking) = f.need.item_kind();
         let choices: Vec<Choice> = f.choices.iter().map(|c| Choice { id: c.clone(), label: c.clone() }).collect();
         let n = NewItem {
-            kind: kind.into(),
+            kind: "question".into(),
             short: items::short_of(&f.text),
             text: f.text.clone(),
             topic_id: Some(topic.id),
             thread_id: Some(thread_id),
-            blocking,
+            blocking: true,
             choices_json: (!choices.is_empty()).then(|| serde_json::to_string(&choices).unwrap_or_default()),
             allow_other: true,
             body: Some(f.quote.clone()),
@@ -371,9 +287,9 @@ pub async fn set(state: &AppState, thread_id: i64, arg: &str) -> ServiceResult<S
         other => return Err(crate::error::ServiceError::BadRequest(format!("/auto-items takes on or off, not {other}"))),
     }
     Ok(if items_q::auto_items_on(&state.pool, thread.topic_id).await? {
-        "Questions and to-dos left in replies become items in this topic. Use /auto-items off to stop".into()
+        "Questions left in replies become items in this topic. Use /auto-items off to stop".into()
     } else {
-        "Questions and to-dos left in replies stay in the replies in this topic. Use /auto-items on to turn it back on".into()
+        "Questions left in replies stay in the replies in this topic. Use /auto-items on to turn it back on".into()
     })
 }
 
@@ -481,51 +397,18 @@ mod tests {
     }
 
     #[test]
-    fn a_to_do_is_kept_only_when_its_quote_asks_the_person_to_act() {
-        let ask = |quote: &str| {
-            let answer = json!({"items": [{"kind": "todo", "text": "T", "quote": quote}]}).to_string();
-            validate(1, &answer, quote).unwrap().len() == 1
+    fn what_a_reply_tells_the_person_to_do_is_no_item() {
+        let found = |kind: &str, quote: &str| {
+            let answer = json!({"items": [{"kind": kind, "text": "T", "quote": quote, "answer": "yes_no", "choices": ["Yes", "No"]}]}).to_string();
+            validate(1, &answer, quote).unwrap().len()
         };
-        for kept in [
-            "Il te reste à prévenir Mathieu.",
-            "Il faut que tu valides la clé avant demain.",
-            "À toi de relire la migration.",
-            "Pense à renouveler le certificat.",
-            "Clique « Valider » en bas de la fenêtre, puis touche ta clé de sécurité.",
-            "Fusionne la PR quand tu veux.",
-            "You need to renew the certificate.",
-            "Can you merge the PR when ready",
-            "Please run the installer on your machine.",
-            "Run the script and send me the log.",
-        ] {
-            assert!(ask(kept), "{kept}");
+        for quote in ["Il te reste à prévenir Mathieu.", "Please tick the rest here.", "Can you merge the PR when ready?", "If it's lit, turn it off."] {
+            assert_eq!((found("todo", quote), found("check", quote)), (0, 0), "{quote}");
         }
-        for dropped in [
-            "Ensuite je lance le script et je fusionne la PR.",
-            "Je vais vérifier que l'ajout à blanc ne change rien.",
-            "Il me préviendra quand il aura lancé le script.",
-            "I'll run the tests and merge afterwards.",
-            "L'étape 3 est en cours : publier le script avec chaque version.",
-        ] {
-            assert!(!ask(dropped), "{dropped}");
+        for quote in ["Dis-moi quand tu as fini avec la page de test.", "Préviens-moi dès que c'est terminé.", "Let me know when you are done.", "Tell me once the server can be stopped."] {
+            assert_eq!(found("question", quote), 0, "{quote}");
         }
-    }
-
-    #[test]
-    fn a_tell_me_when_sentence_becomes_a_to_do_without_buttons() {
-        for quote in [
-            "Dis-moi quand tu as fini avec la page de test pour que j'arrête le serveur.",
-            "Préviens-moi dès que c'est terminé de ton côté.",
-            "Let me know when you are done with the test page.",
-            "Tell me once the server can be stopped.",
-        ] {
-            let answer = json!({"items": [{"kind": "question", "text": "Prévenir l'agent", "quote": quote, "answer": "yes_no", "choices": ["Oui", "Non"]}]}).to_string();
-            let found = validate(1, &answer, quote).unwrap();
-            assert_eq!(found.len(), 1, "{quote}");
-            assert!(found[0].need == Need::Todo && found[0].choices.is_empty(), "{quote}");
-        }
-        let still = r#"{"items": [{"kind": "question", "text": "Q", "quote": "Dis-moi si tu la préfères.", "answer": "open"}]}"#;
-        assert_eq!(validate(1, still, "Dis-moi si tu la préfères.").unwrap()[0].need, Need::Question);
+        assert_eq!(found("question", "Dis-moi si tu la préfères."), 1);
     }
 
     #[test]
@@ -535,17 +418,6 @@ mod tests {
         assert!(p.contains("is never a question: it is no item when it closes a step of the exchange in progress"), "{p}");
         assert!(p.contains("a conditional instruction (") && p.contains("advice, tips and optional extras"), "{p}");
         assert!(p.contains("stays a \"question\" even inside an exchange in progress"), "{p}");
-    }
-
-    #[test]
-    fn a_to_do_in_a_list_is_kept_when_the_paragraph_above_tells_the_person_to_act() {
-        let ask = |reply: &str, quote: &str| {
-            let answer = json!({"items": [{"kind": "todo", "text": "T", "quote": quote}]}).to_string();
-            validate(1, &answer, reply).unwrap().len() == 1
-        };
-        let asking = "Il te reste à faire :\n1. le certificat ;\n2. la clé.";
-        assert!(ask(asking, "le certificat ;"));
-        assert!(!ask("Ensuite :\n1. le certificat ;\n2. la clé.", "le certificat ;"));
     }
 
     #[test]
@@ -567,7 +439,7 @@ mod tests {
         let items: Vec<_> = lines.iter().map(|l| json!({"kind": "question", "text": &l[3..l.find(" (").unwrap()], "quote": &l[3..], "answer": "yes_no", "choices": ["Non (recommandé)", "Oui"]})).collect();
         let found = validate(1, &json!({"items": items}).to_string(), RADIS_REPLY).unwrap();
         assert_eq!(found.len(), 5);
-        assert!(found.iter().all(|f| f.need == Need::Question && f.choices == ["Non (recommandé)", "Oui"]), "{found:?}");
+        assert!(found.iter().all(|f| f.choices == ["Non (recommandé)", "Oui"]), "{found:?}");
         assert_eq!(found[1].text, "Le texte de l'admin qui dit oui est-il obligatoire ?");
         let seven: Vec<_> = (1..=7).map(|i| json!({"kind": "question", "text": format!("Q{i} ?"), "quote": format!("Q{i} ?"), "answer": "yes_no", "choices": ["Oui (recommandé)", "Non"]})).collect();
         let reply = (1..=7).map(|i| format!("{i}. Q{i} ?")).collect::<Vec<_>>().join("\n");
@@ -583,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn the_answer_keeps_questions_and_actions_quoted_from_the_reply() {
+    fn the_answer_keeps_the_questions_quoted_from_the_reply() {
         let answer = json!({"items": [
             {"kind": "question", "text": "Déployer en prod maintenant ?\n  \nsecond line", "quote": "Tu veux que je déploie en prod maintenant ?", "answer": "options", "choices": ["Oui", "Non", "Demain", "oui"]},
             {"kind": "todo", "text": "Prévenir Mathieu", "quote": "Il te reste à prévenir Mathieu.", "choices": ["x", "y"]},
@@ -593,8 +465,7 @@ mod tests {
         assert_eq!(
             found,
             vec![
-                Found { need: Need::Question, text: "Déployer en prod maintenant ? second line".into(), quote: "Tu veux que je déploie en prod maintenant ?".into(), choices: vec!["Oui".into(), "Non".into(), "Demain".into()] },
-                Found { need: Need::Todo, text: "Prévenir Mathieu".into(), quote: "Il te reste à prévenir Mathieu.".into(), choices: vec![] },
+                Found { text: "Déployer en prod maintenant ? second line".into(), quote: "Tu veux que je déploie en prod maintenant ?".into(), choices: vec!["Oui".into(), "Non".into(), "Demain".into()] },
             ]
         );
         assert_eq!(validate(1, r#"{"items": []}"#, REPLY).unwrap(), vec![]);
@@ -602,25 +473,22 @@ mod tests {
 
     #[test]
     fn a_question_whose_answer_type_does_not_fit_its_choices_is_kept_as_an_open_question() {
-        let item = |kind: &str, answer: Option<&str>, choices: &[&str]| {
-            let quote = if kind == "todo" { "Il te reste à prévenir Mathieu." } else { "Tu veux que je déploie en prod maintenant ?" };
-            let mut v = json!({"kind": kind, "text": "Déployer ?", "quote": quote, "choices": choices});
+        let item = |answer: Option<&str>, choices: &[&str]| {
+            let mut v = json!({"kind": "question", "text": "Déployer ?", "quote": "Tu veux que je déploie en prod maintenant ?", "choices": choices});
             if let Some(a) = answer {
                 v["answer"] = json!(a);
             }
-            json!({"items": [v, {"kind": "todo", "text": "Prévenir Mathieu", "quote": "Il te reste à prévenir Mathieu."}]}).to_string()
+            json!({"items": [v]}).to_string()
         };
-        let kept = |answer: Option<&str>, choices: &[&str]| validate(1, &item("question", answer, choices), REPLY).unwrap().len() == 2;
+        let kept = |answer: Option<&str>, choices: &[&str]| validate(1, &item(answer, choices), REPLY).unwrap()[0].choices.len() == choices.len();
         assert!(kept(Some("yes_no"), &["Oui", "Non"]));
         assert!(kept(Some("options"), &["A", "B", "C"]));
         assert!(kept(Some("open"), &[]));
         for (answer, choices) in [(Some("yes_no"), vec![]), (Some("yes_no"), vec!["Oui", "Non", "Peut-être"]), (Some("options"), vec!["A"]), (Some("open"), vec!["Oui", "Non"]), (None, vec!["Oui", "Non"]), (Some("maybe"), vec!["Oui", "Non"])] {
-            let found = validate(1, &item("question", answer, &choices), REPLY).unwrap();
-            assert_eq!(found.len(), 2, "{answer:?} {choices:?}");
-            assert!(found[0].need == Need::Question && found[0].choices.is_empty(), "{answer:?} {choices:?}");
+            let found = validate(1, &item(answer, &choices), REPLY).unwrap();
+            assert_eq!(found.len(), 1, "{answer:?} {choices:?}");
+            assert!(found[0].choices.is_empty(), "{answer:?} {choices:?}");
         }
-        let todo = validate(1, &item("todo", Some("yes_no"), &["a", "b"]), REPLY).unwrap();
-        assert!(todo.len() == 1 && todo[0].choices.is_empty());
     }
 
     #[test]
@@ -644,12 +512,12 @@ mod tests {
 
     #[test]
     fn invented_quotes_are_dropped_and_bad_answers_refused() {
-        let invented = validate(1, r#"{"items": [{"kind": "todo", "text": "Relire la PR", "quote": "Relis la PR stp."}]}"#, REPLY).unwrap();
+        let invented = validate(1, r#"{"items": [{"kind": "question", "text": "Relire la PR ?", "quote": "Tu relis la PR ?"}]}"#, REPLY).unwrap();
         assert!(invented.is_empty());
         for bad in [
             "nothing to see",
             r#"{"items": [{"kind": "wish", "text": "t", "quote": "Il te reste à prévenir Mathieu."}]}"#,
-            r#"{"items": [{"kind": "todo", "text": "  ", "quote": "Il te reste à prévenir Mathieu."}]}"#,
+            r#"{"items": [{"kind": "question", "text": "  ", "quote": "Il te reste à prévenir Mathieu."}]}"#,
             r#"{"items": [{"kind": "todo", "text": "t", "quote": "q", "extra": 1}]}"#,
             r#"{"found": []}"#,
             r#"{"items": [{"kind": "todo", "text": "t"}]}"#,
@@ -659,42 +527,14 @@ mod tests {
     }
 
     #[test]
-    fn a_check_item_is_dropped_and_the_others_stay() {
-        let answer = json!({"items": [
-            {"kind": "check", "text": "Essayer le lien", "quote": "Il te reste à prévenir Mathieu."},
-            {"kind": "todo", "text": "Prévenir Mathieu", "quote": "Il te reste à prévenir Mathieu."},
-        ]})
-        .to_string();
-        let found = validate(1, &answer, REPLY).unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].need, Need::Todo);
-    }
-
-    #[test]
-    fn at_most_three_items_and_no_twice_the_same() {
-        let reply = "Vérifie A. Vérifie B. Vérifie C. Vérifie D.";
-        let items: Vec<_> = ["A", "B", "C", "D"].iter().map(|x| json!({"kind": "todo", "text": format!("Vérifier {x}"), "quote": format!("Vérifie {x}.")})).collect();
-        assert_eq!(validate(1, &json!({"items": items}).to_string(), reply).unwrap().len(), MAX_ITEMS);
-        let twice = json!({"items": [{"kind": "todo", "text": "Vérifier A", "quote": "Vérifie A."}, {"kind": "todo", "text": "vérifier  a", "quote": "Vérifie B."}]});
-        assert_eq!(validate(1, &twice.to_string(), reply).unwrap().len(), 1);
-    }
-
-    #[test]
-    fn a_line_that_names_an_open_item_is_dropped_and_one_naming_a_closed_item_stays() {
-        let quote = "**À toi (item #93) :** fusionne la PR du tableau de bord.";
-        let answer = json!({"items": [{"kind": "todo", "text": "Fusionner la PR", "quote": quote}]}).to_string();
-        let found = validate(1, &answer, quote).unwrap();
-        assert!(without_named_open_items(found.clone(), &[93, 94]).is_empty());
-        let asked = "Tu veux que je fusionne la PR de l'item #93 ?";
-        let question = validate(1, &json!({"items": [{"kind": "question", "text": "Fusionner ?", "quote": asked, "answer": "yes_no", "choices": ["Oui", "Non"]}]}).to_string(), asked).unwrap();
-        assert_eq!(without_named_open_items(question, &[93]).len(), 1, "a question naming an open item is still asked");
-        assert_eq!(without_named_open_items(found.clone(), &[12]).len(), 1);
-        assert_eq!(without_named_open_items(found, &[9]).len(), 1, "#9 is not #93");
+    fn the_same_question_is_kept_once() {
+        let twice = json!({"items": [{"kind": "question", "text": "A ?", "quote": "On fait A ?", "answer": "open"}, {"kind": "question", "text": "a  ?", "quote": "On fait B ?", "answer": "open"}]});
+        assert_eq!(validate(1, &twice.to_string(), "On fait A ? On fait B ?").unwrap().len(), 1);
     }
 
     #[test]
     fn an_open_item_with_the_same_text_or_sentence_covers_it() {
-        let f = Found { need: Need::Todo, text: "Prévenir Mathieu".into(), quote: "Il te reste à prévenir Mathieu.".into(), choices: vec![] };
+        let f = Found { text: "Prévenir Mathieu".into(), quote: "Il te reste à prévenir Mathieu.".into(), choices: vec![] };
         let row = |text: &str, body: Option<&str>| ItemRow {
             id: 1,
             kind: "later".into(),
@@ -730,6 +570,9 @@ mod tests {
             closed_by: None,
             origin: None,
             event_id: None,
+            not_before: None,
+            after_item: None,
+            woken_at: None,
             created: 0,
             updated: 0,
         };

@@ -1311,3 +1311,18 @@ async fn the_agent_route_creates_a_topic_on_a_chosen_engine() {
     let (s, v) = call(&env, &w, "GET", &format!("/api/agent/topics/{id}"), None).await;
     assert_eq!((s, v["default_engine"].as_str()), (200, Some("agy")));
 }
+
+#[tokio::test]
+async fn every_open_item_is_listed_without_a_limit_and_a_limit_still_counts() {
+    let env = common::env().await;
+    let (w, _) = keys(&env).await;
+    let t = topic(&env, "alpha", "task").await;
+    for i in 0..120 {
+        let item = nier::db::items::NewItem { kind: "later".into(), short: format!("s{i}"), text: format!("job {i}"), topic_id: Some(t), ..Default::default() };
+        nier::db::items::insert(&env.state.pool, &item, i).await.unwrap();
+    }
+    let (_, all) = call(&env, &w, "GET", "/api/agent/items", None).await;
+    assert_eq!(all.as_array().unwrap().len(), 120);
+    let (_, some) = call(&env, &w, "GET", "/api/agent/items?limit=7", None).await;
+    assert_eq!(some.as_array().unwrap().len(), 7);
+}

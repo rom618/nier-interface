@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { post, start } from "./helpers";
+import { openTopic, post, start } from "./helpers";
 
 const rows = (page: import("@playwright/test").Page) => page.locator("#swres .swopen[data-open]");
 
@@ -86,6 +86,8 @@ test.describe("topic list as the macro TODO list", () => {
     await expect(page.locator("#laterChip")).toHaveText(/^later \d+$/);
     expect(await page.locator("#mgR .mgh").allTextContents()).toEqual(["Later", "Checks"]);
     expect(await page.locator("#rb .rg").allTextContents()).toEqual(["Blocked on you", "Later"]);
+    const painted = await page.locator("#rb .rg").evaluateAll((els) => els.map((e) => getComputedStyle(e)).map((c) => [c.backgroundColor, c.backdropFilter, c.position]));
+    expect(painted).toEqual([["rgba(0, 0, 0, 0)", "none", "static"], ["rgba(0, 0, 0, 0)", "none", "static"]]);
   });
 
   test("UC-todo-9: an agent's own to-do stays out of Later and the counts, and shows with the topic's tasks", async ({ page, isMobile }) => {
@@ -112,6 +114,22 @@ test.describe("topic list as the macro TODO list", () => {
     await expect(page.locator("#rb")).not.toContainText("scratch key");
     await page.locator("#swBtn").dispatchEvent("click");
     await expect(page.locator('.swopen[data-open="rabbit"] .swc')).toHaveText("9");
+  });
+
+  test("UC-todo-14: a to-do the agent kept says what it waits for, and when it is due", async ({ page, isMobile }) => {
+    test.skip(isMobile, "the left column is a desktop surface");
+    await start(page);
+    const later = { kind: "later", short: "move", choices: [{ id: "done", label: "Done" }], allow_other: false, blocking: false, owner: "agent" };
+    const add = async (text: string, wait: { due: boolean; text: string }) =>
+      ((await (await post(page, "/dev/item", { topic_id: 1, item: { ...later, text, wait: { not_before: null, after_item: null, ...wait } } })).json()) as { id: number }).id;
+    const waiting = await add("Move the backups", { due: false, text: "after #490" });
+    const due = await add("Delete the old data", { due: true, text: "due" });
+    await page.locator("#tasks .tkkept summary").click();
+    const tag = (id: number) => page.locator(`#agentTodos .ri[data-id="${id}"] [data-wait]`);
+    await expect(tag(waiting)).toHaveText("after #490");
+    await expect(tag(waiting)).not.toHaveClass(/act/);
+    await expect(tag(due)).toHaveText("due");
+    await expect(tag(due)).toHaveClass(/act/);
   });
 
   test("UC-todo-11: Closed lists what closing each item did, who closed it and when, per topic and for all topics", async ({ page, isMobile }) => {
@@ -158,3 +176,62 @@ test.describe("topic list as the macro TODO list", () => {
     await expect(page.locator("#crumb")).toContainText("iPhone backup");
   });
 });
+
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`later list geometry, ${scheme}`, () => {
+    test.use({ colorScheme: scheme });
+
+    for (const width of [1600, 1920, 2560]) {
+      test(`UC-todo-margin-1: the margin list never overlaps the conversation at ${width}px`, async ({ page }, info) => {
+        test.skip(info.project.name !== "desktop", "the margin list is a wide desktop surface");
+        await page.setViewportSize({ width, height: 900 });
+        await start(page);
+        const inner = page.locator("#thread .inner");
+        await expect(inner).toBeVisible();
+        await expect(page.locator("#v-chat")).toHaveAttribute("data-ag", "open");
+        for (const wide of [false, true]) {
+          const widened = await page.evaluate(() => document.documentElement.hasAttribute("data-wide-chat"));
+          if (widened !== wide) await page.locator(".chatedge.left").click();
+          if (wide || width < 1632) {
+            await expect(page.locator("#mgR")).toBeHidden();
+            await expect(page.locator("#laterChip")).toBeVisible();
+          } else {
+            await expect(page.locator("#mgR")).toBeVisible();
+            await expect(page.locator("#laterWrap")).toBeHidden();
+            const m = (await page.locator("#mgR").boundingBox())!;
+            const i = (await inner.boundingBox())!;
+            expect(m.x).toBeGreaterThanOrEqual(i.x + i.width + 8);
+            expect(m.x + m.width).toBeLessThanOrEqual(width);
+          }
+        }
+      });
+    }
+
+    test("UC-todo-log-1: a ran script shows four whole log lines and does not touch the next heading", async ({ page }, info) => {
+      test.skip(info.project.name !== "desktop", "geometry checked on the desktop rail");
+      await page.setViewportSize({ width: 1700, height: 900 });
+      await start(page);
+      const lines = Array.from({ length: 30 }, (_, n) => `line ${n + 1}: /home/dev/.cache/nier/topics/69/work/vertige-app/.claude/worktrees/some-long-name/file-${n + 1}.txt`);
+      await post(page, "/dev/run-lines", { id: 20, lines });
+      await openTopic(page, "camera");
+      await page.locator("#todoBtn").click();
+      const row = page.locator('#rb .ri[data-id="20"]');
+      await row.locator(".rr").click();
+      await row.getByRole("button", { name: "Run", exact: true }).click();
+      const o = row.locator("pre.out");
+      await expect(o).toContainText("line 5:");
+      const r = await o.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const lh = parseFloat(cs.lineHeight);
+        const span = el.firstElementChild!.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        const pb = parseFloat(cs.paddingBottom);
+        const next = el.closest(".ri")!.nextElementSibling;
+        return { lines: (el.clientHeight - parseFloat(cs.paddingTop) - pb) / lh, gap: Math.abs(span.bottom - (box.bottom - pb)), bottom: box.bottom, next: next ? next.getBoundingClientRect().top : null };
+      });
+      expect(r.lines).toBeCloseTo(4, 1);
+      expect(r.gap).toBeLessThan(1);
+      if (r.next !== null) expect(r.bottom).toBeLessThanOrEqual(r.next);
+    });
+  });
+}

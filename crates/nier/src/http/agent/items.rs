@@ -2,6 +2,7 @@ use super::{AgentJson, WriteKey, actor, done, write};
 use crate::AppState;
 use crate::error::AgentError;
 use crate::services::agent::{self, AgentItem, ItemOut, Owner};
+use crate::services::item_wait::WaitIn;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
@@ -25,6 +26,10 @@ pub struct CreateItemIn {
     pub text: String,
     /// `person`: the user must do or check it (their Later list); `agent`: a to-do for the topic's sessions, shown with its tasks.
     pub owner: Owner,
+    /// owner `agent` only: the to-do is not due before this date.
+    pub not_before: Option<String>,
+    /// owner `agent` only: the to-do is due once this item is over.
+    pub after_item: Option<i64>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -50,8 +55,18 @@ pub struct UpdateItemIn {
     pub text: Option<String>,
     /// topic id or name to move the item to.
     pub topic: Option<String>,
+    /// absent keeps, null clears.
+    #[serde(default, deserialize_with = "present")]
+    pub not_before: Option<Option<String>>,
+    /// absent keeps, null clears.
+    #[serde(default, deserialize_with = "present")]
+    pub after_item: Option<Option<i64>>,
     #[serde(default)]
     pub dry_run: bool,
+}
+
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -72,7 +87,8 @@ pub async fn list(State(state): State<AppState>, Query(q): Query<ItemsQuery>) ->
 pub async fn create(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<CreateItemIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/items", body.dry_run, async {
         let thread_id = crate::services::agent_keys::worker_thread(&state.pool, &key).await?;
-        let out = agent::item_create(&state, &body.topic, &body.kind, &body.text, body.owner, thread_id, &actor(&key), body.dry_run).await?;
+        let wait = WaitIn { not_before: body.not_before.clone().map(Some), after_item: body.after_item.map(Some) };
+        let out = agent::item_create(&state, &body.topic, &body.kind, &body.text, body.owner, thread_id, &wait, &actor(&key), body.dry_run).await?;
         let Some(item) = &out.item else { return done(&out, String::new(), None) };
         let summary = if out.changed { format!("created {} item {}: {}", item.kind, item.id, item.short) } else { format!("item {} already open", item.id) };
         done(&out, summary, out.id)
@@ -105,7 +121,8 @@ pub async fn reopen(State(state): State<AppState>, WriteKey(key): WriteKey, Path
 #[utoipa::path(post, path = "/api/agent/items/{id}/update", tag = "agent", operation_id = "agent_items_update", params(("id" = i64, Path)), request_body = UpdateItemIn, responses((status = 200, body = ItemOut), (status = 400), (status = 403, description = "a La Poste message or an imported TODO line"), (status = 404), (status = 409, description = "the item is not open, or a partial topic name is ambiguous")))]
 pub async fn update(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<UpdateItemIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/items/{id}/update", body.dry_run, async {
-        let out = agent::item_update(&state, id, body.text.as_deref(), body.topic.as_deref(), &actor(&key), body.dry_run).await?;
+        let wait = WaitIn { not_before: body.not_before.clone(), after_item: body.after_item };
+        let out = agent::item_update(&state, id, body.text.as_deref(), body.topic.as_deref(), &wait, &actor(&key), body.dry_run).await?;
         let Some(item) = &out.item else { return done(&out, String::new(), None) };
         let summary = if out.changed { format!("updated item {id}: {}", item.short) } else { format!("item {id} already as asked") };
         done(&out, summary, out.id)

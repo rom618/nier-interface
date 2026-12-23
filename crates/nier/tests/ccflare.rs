@@ -15,11 +15,12 @@ struct FakeCcflare {
     calls: Mutex<Vec<String>>,
     used7d: Mutex<f64>,
     fail: Mutex<bool>,
+    day: Mutex<(f64, f64)>,
 }
 
 impl FakeCcflare {
     fn new() -> Arc<Self> {
-        Arc::new(Self { calls: Mutex::new(Vec::new()), used7d: Mutex::new(40.0), fail: Mutex::new(false) })
+        Arc::new(Self { calls: Mutex::new(Vec::new()), used7d: Mutex::new(40.0), fail: Mutex::new(false), day: Mutex::new((2.5, 1.2)) })
     }
 }
 
@@ -51,7 +52,8 @@ impl JsonApi for FakeCcflare {
             let ids = path.split("ids=").nth(1).unwrap_or("");
             let from: i64 = path.split("from=").nth(1).and_then(|x| x.split('&').next()).and_then(|x| x.parse().ok()).unwrap_or(0);
             let quiet_day = (0..6).any(|i| from == DAY0 + i * DAY);
-            let items: Vec<Value> = ids.split(',').filter(|id| *id == "session-nier-1" && !quiet_day).map(|id| json!({"id": id, "turns": 3, "accountPct": 2.5, "costEur": 1.2, "models": ["claude-haiku-5-5", "claude-opus-5-5"]})).collect();
+            let (day_pct, day_eur) = *self.day.lock().unwrap();
+            let items: Vec<Value> = ids.split(',').filter(|id| *id == "session-nier-1" && !quiet_day).map(|id| json!({"id": id, "turns": 3, "accountPct": day_pct, "costEur": day_eur, "models": ["claude-haiku-5-5", "claude-opus-5-5"]})).collect();
             return Ok(json!({"items": items, "nextCursor": null, "total": items.len()}));
         }
         if path.starts_with("/api/requests/list?conversationId=session-nier-1&") {
@@ -155,6 +157,26 @@ async fn stats_price_each_topic_by_family_and_day_then_fill_in_the_model_split_f
     let (_, v) = env.call("GET", "/api/stats", None).await;
     assert_eq!(v["pool"]["topics"][0]["models"][0]["model"].as_str(), Some("opus"));
     assert_eq!(calls_since(&fake, before), ["/api/me/bar", "/api/me/usage"], "after a restart the days and the split come from the database");
+}
+
+#[tokio::test]
+async fn a_past_day_is_repriced_once_an_hour_not_frozen_after_its_first_read() {
+    let (env, fake) = ccflare_env().await;
+    let thread = worked_topic(&env, "poste").await;
+    let topic: i64 = sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(thread).fetch_one(&env.state.pool).await.unwrap();
+    sqlx::query("INSERT INTO warmups (thread_id, topic_id, session_id, ts, ok, cache_read, input, output) VALUES (?, ?, 'session-nier-1', 1, 1, 120000, 5, 4)").bind(thread).bind(topic).execute(&env.state.pool).await.unwrap();
+    let day = DAY0 + 6 * DAY;
+    let fetched = day + DAY + 10 * 60 * MIN;
+    sqlx::query("INSERT INTO ccflare_costs (kind, conversation, part, window_start, account_pct, eur, models, version, fetched_at) VALUES ('day', 'session-nier-1', '', ?, 0.130362, 0.054150, 'claude-opus-5-5', 0, ?)").bind(day).bind(fetched).execute(&env.state.pool).await.unwrap();
+    *fake.day.lock().unwrap() = (0.146639, 0.060912);
+    let pct = |v: &nier::services::usage::StatsView| match v {
+        nier::services::usage::StatsView::Pool { pool } => pool.day_topics.iter().find(|d| d.ts == day && d.name == "poste").map(|d| d.account_pct),
+        _ => None,
+    };
+    let within = env.state.usage.stats(&env.state, fetched + 30 * MIN).await.unwrap();
+    assert_eq!(pct(&within), Some(0.130362), "no refetch within the hour");
+    let later = env.state.usage.stats(&env.state, fetched + 11 * 60 * MIN).await.unwrap();
+    assert_eq!(pct(&later), Some(0.146639), "a past day older than an hour is read again");
 }
 
 #[tokio::test]

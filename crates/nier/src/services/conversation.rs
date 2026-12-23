@@ -162,11 +162,12 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
     }
     let mut candidates = q::unclaimed_user_texts(&state.pool, thread_id, MERGED_ECHO_CANDIDATES).await?;
     candidates.reverse();
-    match merged_run(&candidates, &text) {
+    let found = merged_run(&candidates, &text).or_else(|| respaced(&candidates, &text).map(|id| vec![id]));
+    match found {
         Some(ids) => {
             let claimed = q::claim_run(&state.pool, &ids, uuid).await?;
             if claimed.is_some() {
-                confirm_echoed(state, thread_id, &ids, true).await;
+                confirm_echoed(state, thread_id, &ids, ids.len() > 1).await;
                 publish_read(state, thread_id, &ids, "echo").await;
                 tracing::info!(target: "applog", component = "conversation", thread = thread_id, event = ids[0], count = ids.len(), "echo claimed");
             }
@@ -177,6 +178,13 @@ pub async fn claim_echo(state: &AppState, thread_id: i64, text: &str, uuid: &str
 }
 
 const MERGED_ECHO_CANDIDATES: i64 = 10;
+
+/// The oldest unclaimed message that differs from the echo only in spacing: when Claude Code reads typed chunks late it takes them for a paste and wraps them in blank lines, even inside a word.
+pub fn respaced(candidates: &[(i64, String)], text: &str) -> Option<i64> {
+    let bare = |t: &str| t.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let wanted = bare(text);
+    candidates.iter().find(|(_, t)| !wanted.is_empty() && bare(t) == wanted).map(|(id, _)| *id)
+}
 
 /// The unclaimed messages, in the order their texts appear, that one echo joins with newlines (Claude Code merges the commands it queued while busy, in its own order).
 pub fn merged_run(candidates: &[(i64, String)], text: &str) -> Option<Vec<i64>> {
@@ -243,7 +251,7 @@ pub async fn confirm_echoed(state: &AppState, thread_id: i64, ids: &[i64], joine
 
 #[cfg(test)]
 mod merged_run_tests {
-    use super::merged_run;
+    use super::{merged_run, respaced};
 
     fn c(items: &[(i64, &str)]) -> Vec<(i64, String)> {
         items.iter().map(|(i, t)| (*i, t.to_string())).collect()
@@ -263,6 +271,15 @@ mod merged_run_tests {
         assert_eq!(merged_run(&list, "c\n\n\na\nb"), Some(vec![3, 1, 2]));
         let paragraphs = c(&[(1, "one\n\ntwo"), (2, "three")]);
         assert_eq!(merged_run(&paragraphs, "three\n\n\none\n\ntwo"), Some(vec![2, 1]));
+    }
+
+    #[test]
+    fn blank_lines_put_inside_a_message_do_not_hide_it() {
+        let list = c(&[(1, "other"), (2, "review when you work"), (3, "review when you work")]);
+        assert_eq!(respaced(&list, "review when\n\n\n you work"), Some(2));
+        assert_eq!(respaced(&list, "review when you wo\n\n\nrk"), Some(2));
+        assert_eq!(respaced(&list, "review when you"), None);
+        assert_eq!(respaced(&c(&[(1, "")]), " "), None);
     }
 
     #[test]

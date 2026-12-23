@@ -54,6 +54,9 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
             if back.text != current.text {
                 changes.push(format!("set item {id} text back"));
             }
+            if (back.not_before, back.after_item) != (current.not_before, current.after_item) {
+                changes.push(format!("set item {id} wait back"));
+            }
             if back.topic_id != current.topic_id {
                 let name = match back.topic_id {
                     Some(t) => tq::get_topic(&state.pool, t).await?.map(|t| t.name).ok_or(ServiceError::NotFound)?,

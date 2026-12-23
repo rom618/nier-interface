@@ -1,10 +1,12 @@
 use crate::AppState;
-use crate::db::items::{NewItem, Owner};
+use crate::db::items::{self as items_q, NewItem, Owner};
+use crate::db::now_ms;
 use crate::db::topics as topics_q;
 use crate::db::workers::WorkerRow;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::conversation::{self, Append};
+use crate::services::item_wait::{self, WaitIn};
 use crate::services::{items, pending};
 use crate::services::stream::StreamMsg;
 use serde_json::{Value, json};
@@ -43,8 +45,14 @@ pub fn validate(verb: &Verb, text: &str, data: Option<&Value>) -> Result<(), Str
     if verb.name == "task-update" && item_id_of(data).is_none() {
         return Err("data.id must be a task number".into());
     }
-    if verb.name == "item-done" && item_id_of(data).is_none() {
+    if matches!(verb.name, "item-done" | "todo-wait") && item_id_of(data).is_none() {
         return Err("data.id must be an item id".into());
+    }
+    if verb.name == "todo-for-me" {
+        WaitIn::from_data(data)?;
+    }
+    if verb.name == "todo-wait" && WaitIn::from_data(data)?.is_empty() {
+        return Err("give data.not_before or data.after_item (null clears)".into());
     }
     if verb.name == "run-script" && data.and_then(|d| d.get("cmd")).and_then(Value::as_str).is_some_and(|c| !c.starts_with('/')) {
         return Err("data.cmd must be an absolute path".into());
@@ -85,6 +93,67 @@ async fn kind_target_of(state: &AppState, worker: &WorkerRow, verb: &str, data: 
     Ok(Some((target.id, target.name)))
 }
 
+async fn item_verb(state: &AppState, worker: &WorkerRow, verb: &str, text: &str, data: Option<&Value>, mut body: Value) -> ServiceResult<Value> {
+    let id = item_id_of(data).ok_or_else(|| ServiceError::BadRequest("data.id must be an item id".into()))?;
+    let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
+    let mut out = json!({"shown": true, "item_id": id});
+    if verb == "todo-wait" {
+        let input = WaitIn::from_data(data).map_err(ServiceError::BadRequest)?;
+        out["wait"] = json!(rewait(state, thread.topic_id, id, &input).await?);
+    } else {
+        crate::services::item_actions::close_by_agent(state, thread.topic_id, id, text).await?;
+    }
+    body["item_id"] = json!(id);
+    announce(state, worker.thread_id, verb, text, body).await?;
+    Ok(out)
+}
+
+async fn announce(state: &AppState, thread_id: i64, verb: &str, text: &str, body: Value) -> ServiceResult<()> {
+    conversation::append(state, Append { thread_id, kind: "button", role: "assistant", body, internal: false, source_uuid: None, ts: None }).await?;
+    state.bus.send(StreamMsg::Button { thread_id, verb: verb.to_string(), text: text.to_string() });
+    Ok(())
+}
+
+async fn rewait(state: &AppState, topic_id: i64, id: i64, input: &WaitIn) -> ServiceResult<Option<String>> {
+    let row = items_q::get(&state.pool, id).await?.filter(|r| r.topic_id == Some(topic_id));
+    let row = row.ok_or_else(|| ServiceError::BadRequest("no such item in this topic".into()))?;
+    let row = item_wait::set(state, &row, input).await?;
+    items::publish(state, row.clone()).await?;
+    item_wait::describe(state, &row, now_ms()).await
+}
+
+struct Made {
+    id: i64,
+    existing: bool,
+    wait: Option<String>,
+}
+
+async fn make_item(state: &AppState, n: NewItem, verb: &str, data: Option<&Value>) -> ServiceResult<Made> {
+    let input = if verb == "todo-for-me" { WaitIn::from_data(data).map_err(ServiceError::BadRequest)? } else { WaitIn::default() };
+    let input = WaitIn { not_before: input.not_before.filter(Option::is_some), after_item: input.after_item.filter(Option::is_some) };
+    let existing = items::find_open_same(state, &n, verb).await?;
+    let wait = if input.is_empty() { None } else { Some(item_wait::check(state, existing.as_ref(), n.topic_id, &input).await?) };
+    let made = existing.is_some();
+    let id = match existing {
+        Some(row) => row.id,
+        None => items::create(state, n).await?.id,
+    };
+    let row = match wait {
+        Some(wait) => {
+            let row = item_wait::write(state, id, wait).await?;
+            items::publish(state, row.clone()).await?;
+            Some(row)
+        }
+        None if verb == "todo-for-me" => items_q::get(&state.pool, id).await?,
+        None => None,
+    };
+    let wait = match row {
+        Some(row) => item_wait::describe(state, &row, now_ms()).await?,
+        None => None,
+    };
+    Ok(Made { id, existing: made, wait })
+}
+
 pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str, data: Option<Value>) -> ServiceResult<Value> {
     let Some(known) = lookup(verb) else {
         let names: Vec<&str> = REGISTRY.iter().map(|v| v.name).collect();
@@ -101,14 +170,8 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
     let allow_other = data.as_ref().and_then(|d| d.get("allow_other")).and_then(Value::as_bool).unwrap_or(true);
     let blocking = known.blocking || (verb == "run-script" && data.as_ref().and_then(|d| d.get("blocking")).and_then(Value::as_bool) == Some(true));
     let mut body = json!({"verb": verb, "text": text, "data": data, "blocking": blocking, "choices": choices, "allow_other": allow_other});
-    if verb == "item-done" {
-        let id = item_id_of(data.as_ref()).ok_or_else(|| ServiceError::BadRequest("data.id must be an item id".into()))?;
-        let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
-        crate::services::item_actions::close_by_agent(state, thread.topic_id, id, text).await?;
-        body["item_id"] = json!(id);
-        conversation::append(state, Append { thread_id: worker.thread_id, kind: "button", role: "assistant", body, internal: false, source_uuid: None, ts: None }).await?;
-        state.bus.send(StreamMsg::Button { thread_id: worker.thread_id, verb: verb.to_string(), text: text.to_string() });
-        return Ok(json!({"shown": true, "item_id": id}));
+    if matches!(verb, "item-done" | "todo-wait") {
+        return item_verb(state, worker, verb, text, data.as_ref(), body).await;
     }
     if verb == "propose-sort" {
         let r = crate::services::sort::record_proposal(state, worker.thread_id, text, data.as_ref()).await?;
@@ -154,6 +217,7 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
     }
     let kind_target = kind_target_of(state, worker, verb, data.as_ref()).await?;
     let mut item_id = None;
+    let mut wait = None;
     if let Some(kind) = known.item {
         let thread = topics_q::get_thread(&state.pool, worker.thread_id).await?.ok_or(ServiceError::NotFound)?;
         let offered: Vec<pending::Choice> = if let Some((id, _, name)) = &route_target {
@@ -184,18 +248,26 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
             owner: if verb == "todo-for-me" { Owner::Agent } else { Owner::Person },
             ..Default::default()
         };
-        if let Some(existing) = items::find_open_same(state, &n, verb).await? {
-            return Ok(json!({"shown": true, "item_id": existing.id, "existing": true}));
+        let made = make_item(state, n, verb, data.as_ref()).await?;
+        wait = made.wait;
+        if made.existing {
+            return Ok(answer(verb, json!({"shown": true, "item_id": made.id, "existing": true}), wait));
         }
-        item_id = Some(items::create(state, n).await?.id);
+        item_id = Some(made.id);
         body["item_id"] = json!(item_id);
     }
-    conversation::append(state, Append { thread_id: worker.thread_id, kind: "button", role: "assistant", body, internal: false, source_uuid: None, ts: None }).await?;
-    state.bus.send(StreamMsg::Button { thread_id: worker.thread_id, verb: verb.to_string(), text: text.to_string() });
+    announce(state, worker.thread_id, verb, text, body).await?;
     if verb == "done" {
         crate::services::sort::on_done(state, worker.thread_id).await?;
     }
-    Ok(json!({"shown": true, "item_id": item_id}))
+    Ok(answer(verb, json!({"shown": true, "item_id": item_id}), wait))
+}
+
+fn answer(verb: &str, mut out: Value, wait: Option<String>) -> Value {
+    if verb == "todo-for-me" {
+        out["wait"] = json!(wait);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -234,10 +306,10 @@ mod tests {
 
     #[test]
     fn registry_covers_the_plan_list() {
-        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-move", "propose-route", "propose-sort", "propose-session-sort", "item-done", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "todo-for-me", "review", "status", "blocked", "delivered", "decided", "costly", "problem", "task-add", "task-update"] {
+        for v in ["propose-topic", "propose-split", "propose-thread", "propose-merge", "propose-kind", "propose-move", "propose-route", "propose-sort", "propose-session-sort", "item-done", "done", "paused", "question", "approve", "run-script", "check-this", "todo-for-you", "todo-for-me", "todo-wait", "review", "status", "blocked", "delivered", "decided", "costly", "problem", "task-add", "task-update"] {
             assert!(lookup(v).is_some(), "{v}");
         }
-        assert_eq!(REGISTRY.len(), 27);
+        assert_eq!(REGISTRY.len(), 28);
     }
 
     #[test]
@@ -260,6 +332,17 @@ mod tests {
         assert!(validate(v, " ", Some(&json!({"id": 4}))).is_err());
         assert_eq!(item_id_of(Some(&json!({"id": " 12 "}))), Some(12));
         assert_eq!(item_id_of(Some(&json!({"id": 1.5}))), None);
+    }
+
+    #[test]
+    fn todo_wait_needs_an_id_and_a_key_and_a_wait_is_typed() {
+        let wait = lookup("todo-wait").unwrap();
+        assert!(validate(wait, "later", Some(&json!({"id": 3}))).is_err());
+        assert!(validate(wait, "later", Some(&json!({"after_item": 2}))).is_err());
+        assert!(validate(wait, "later", Some(&json!({"id": 3, "after_item": null}))).is_ok());
+        let mine = lookup("todo-for-me").unwrap();
+        assert!(validate(mine, "x", None).is_ok());
+        assert!(validate(mine, "x", Some(&json!({"after_item": "soon"}))).is_err());
     }
 
     #[test]
