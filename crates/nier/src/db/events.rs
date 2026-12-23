@@ -45,38 +45,10 @@ macro_rules! event_select {
 }
 
 pub async fn append(pool: &Pool, e: &NewEvent<'_>) -> Result<Option<EventRow>, DbError> {
-    let mut tx = super::begin_write(pool).await?;
-    let result = sqlx::query(
-        "INSERT OR IGNORE INTO events (thread_id, seq, ts, kind, role, body_json, internal, source_uuid)
-         SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5, ?6, ?7 FROM events WHERE thread_id = ?1",
-    )
-    .bind(e.thread_id)
-    .bind(e.ts)
-    .bind(e.kind)
-    .bind(e.role)
-    .bind(e.body_json)
-    .bind(e.internal)
-    .bind(e.source_uuid)
-    .execute(&mut *tx)
-    .await?;
-    if result.rows_affected() == 0 {
-        tx.rollback().await?;
-        return Ok(None);
-    }
-    let id = result.last_insert_rowid();
-    if let Some(text) = e.fts_text {
-        sqlx::query("INSERT INTO events_fts (rowid, text, thread_id, topic_id) VALUES (?, ?, ?, ?)")
-            .bind(id)
-            .bind(text)
-            .bind(e.thread_id)
-            .bind(e.topic_id)
-            .execute(&mut *tx)
-            .await?;
-    }
-    sqlx::query("UPDATE topics SET updated = ? WHERE id = ?").bind(e.ts).bind(e.topic_id).execute(&mut *tx).await?;
-    let row = sqlx::query_as(event_select!("WHERE id = ?")).bind(id).fetch_optional(&mut *tx).await?;
-    tx.commit().await?;
-    Ok(row)
+    Ok(match super::client_ids::append_ids(pool, e, &[]).await? {
+        super::client_ids::Appended::Stored(row) => Some(row),
+        _ => None,
+    })
 }
 
 pub struct NewImported<'a> {
@@ -446,16 +418,19 @@ pub async fn withdraw(pool: &Pool, thread_id: i64, id: i64) -> Result<(), DbErro
     tx.commit().await
 }
 
+pub const FAIL_HELD_QUEUED_SQL: &str = "UPDATE events SET internal = 1, body_json = json_set(body_json, '$.delivery', 'failed', '$.error', ?) WHERE kind = 'user_text' AND rewound_at IS NULL AND json_extract(body_json, '$.delivery') = 'queued' AND json_extract(body_json, '$.from_held') = 1 RETURNING id";
+pub const FAIL_QUEUED_SQL: &str = "UPDATE events SET body_json = json_set(body_json, '$.delivery', 'failed', '$.error', ?) WHERE kind = 'user_text' AND rewound_at IS NULL AND json_extract(body_json, '$.delivery') = 'queued' RETURNING thread_id, id";
+
 pub async fn fail_stale_queued(pool: &Pool, error: &str, held_error: &str) -> Result<Vec<(i64, i64)>, DbError> {
     let mut tx = super::begin_write(pool).await?;
-    let superseded: Vec<i64> = sqlx::query_scalar("UPDATE events SET internal = 1, body_json = json_set(body_json, '$.delivery', 'failed', '$.error', ?) WHERE kind = 'user_text' AND rewound_at IS NULL AND json_extract(body_json, '$.delivery') = 'queued' AND json_extract(body_json, '$.from_held') = 1 RETURNING id")
+    let superseded: Vec<i64> = sqlx::query_scalar(FAIL_HELD_QUEUED_SQL)
         .bind(held_error)
         .fetch_all(&mut *tx)
         .await?;
     for id in superseded {
         sqlx::query("DELETE FROM events_fts WHERE rowid = ?").bind(id).execute(&mut *tx).await?;
     }
-    let rows = sqlx::query_as("UPDATE events SET body_json = json_set(body_json, '$.delivery', 'failed', '$.error', ?) WHERE kind = 'user_text' AND rewound_at IS NULL AND json_extract(body_json, '$.delivery') = 'queued' RETURNING thread_id, id")
+    let rows = sqlx::query_as(FAIL_QUEUED_SQL)
         .bind(error)
         .fetch_all(&mut *tx)
         .await?;

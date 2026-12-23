@@ -59,11 +59,36 @@ pub async fn remove_old_handoffs(state: &AppState) -> crate::error::ServiceResul
     Ok(total)
 }
 
+const PERIOD: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+pub fn first_delay(snapshot_age: Option<std::time::Duration>) -> std::time::Duration {
+    snapshot_age.map_or(std::time::Duration::ZERO, |age| PERIOD.saturating_sub(age))
+}
+
+fn snapshot_age(db: &std::path::Path) -> Option<std::time::Duration> {
+    let modified = std::fs::metadata(crate::services::snapshot::path_for(db)).ok()?.modified().ok()?;
+    std::time::SystemTime::now().duration_since(modified).ok()
+}
+
 pub fn spawn_daily(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        tokio::time::sleep(first_delay(snapshot_age(&state.config.db_path))).await;
         loop {
             daily(&state).await;
-            tokio::time::sleep(std::time::Duration::from_secs(24 * 3600)).await;
+            tokio::time::sleep(PERIOD).await;
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn the_first_upkeep_waits_for_the_snapshot_to_be_a_day_old() {
+        assert_eq!(first_delay(None), Duration::ZERO);
+        assert_eq!(first_delay(Some(Duration::from_secs(3600))), Duration::from_secs(23 * 3600));
+        assert_eq!(first_delay(Some(Duration::from_secs(30 * 3600))), Duration::ZERO);
+    }
 }

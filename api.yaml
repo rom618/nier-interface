@@ -2313,6 +2313,7 @@ paths:
         required: true
       responses:
         '200':
+          description: with client_id, a second call with the same id for this thread returns the event already stored instead of sending twice
           content:
             application/json:
               schema:
@@ -2959,6 +2960,36 @@ paths:
         '404': {}
         '409':
           description: no display
+  /api/topics/{id}/folder/preview:
+    post:
+      tags:
+      - http::topic_files
+      operationId: preview
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewIn'
+        required: true
+      responses:
+        '200':
+          description: 'url is /preview/<token>: valid 60 s and for one load; allowed to a read-only person (it reads)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewOut'
+        '400':
+          description: path outside the topic or hidden
+        '404': {}
+        '413':
+          description: over raw_max_bytes
   /api/topics/{id}/folder/raw:
     get:
       tags:
@@ -3355,6 +3386,22 @@ paths:
           description: bad code
         '403':
           description: user not allowed
+  /preview/{token}:
+    get:
+      tags:
+      - http::topic_files
+      operationId: preview_page
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 'the file bytes once, content type by extension, Content-Security-Policy sandbox allow-scripts, no auth: the token is the credential'
+        '404':
+          description: unknown, used or expired token
 components:
   schemas:
     AcceptAllAgentIn:
@@ -5133,6 +5180,10 @@ components:
       required:
       - text
       properties:
+        client_id:
+          type:
+          - string
+          - 'null'
         now:
           type:
           - boolean
@@ -5671,6 +5722,20 @@ components:
         warm_eur:
           type: number
           format: double
+    PreviewIn:
+      type: object
+      required:
+      - path
+      properties:
+        path:
+          type: string
+    PreviewOut:
+      type: object
+      required:
+      - url
+      properties:
+        url:
+          type: string
     ProposalRow:
       type: object
       required:

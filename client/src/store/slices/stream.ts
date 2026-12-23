@@ -37,6 +37,7 @@ import {
 } from "./nav";
 import { applySlots, loadSlots } from "./slots";
 import { applyItem } from "./items";
+import { abandonSend } from "../unsent";
 import { givesTextBack } from "../../logic/events";
 import { drafts, returnedDraft } from "../../logic/drafts";
 import { currentThread } from "../selectors";
@@ -47,6 +48,7 @@ export function editFailed(thread: number, eventId: number, opts?: { auto?: bool
   const list = getState().events[thread] ?? [];
   const ev = list.find((e) => e.id === eventId);
   if (!ev || ev.kind !== "user_text" || ev.from_app) return;
+  abandonSend(eventId);
   const text = ev.body.text;
   const shell = !!ev.body.shell;
   set((s) => ({ events: { ...s.events, [thread]: (s.events[thread] ?? []).filter((e) => e.id !== eventId) }, shell }));
@@ -183,12 +185,12 @@ export async function init() {
   rt.meTimer = setInterval(() => void pollMe(), 60000);
   void loadLaposte();
   rt.laposteTimer = setInterval(() => void loadLaposte(), 60000);
+  rt.enginesLoad = loadEngines();
   try {
     const topics = await api.listTopics();
     set({ topics });
     const items = await loadItems();
     set({ items });
-    await loadEngines();
     await loadWorkers();
     await loadSlots();
     api.getStats().then((stats) => set({ stats })).catch(() => undefined);
@@ -203,7 +205,10 @@ export async function init() {
     const was = getState().live;
     set({ live });
     if (live && (!was || !rt.streamSeen)) void refresh();
-    if (live) rt.streamSeen = true;
+    if (live) {
+      rt.streamSeen = true;
+      rt.onLive?.();
+    }
   });
 }
 

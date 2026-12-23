@@ -292,17 +292,17 @@ test.describe("composer", () => {
     await expect(page.locator("#act [data-act=interrupt]")).toHaveCount(0);
   });
 
-  test("UC-send-2: a send the network refused says Not sent and Retry sends it again", async ({ page }) => {
+  test("UC-send-2: a send the server refused with a 503 says not sent yet and Retry sends it again at once", async ({ page }) => {
     await start(page);
     await openTopic(page, "camera");
     let refuse = true;
     await page.route("**/api/threads/*/messages", async (route) => {
-      if (route.request().method() === "POST" && refuse) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "server down" }) });
+      if (route.request().method() === "POST" && refuse) return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "server down" }) });
       return route.continue();
     });
     await sendMessage(page, "offline one");
     const stamp = page.locator(".msg.user .stamp.failed").last();
-    await expect(stamp).toContainText("not sent: server down");
+    await expect(stamp).toContainText("not sent yet, retrying");
     refuse = false;
     await stamp.getByRole("button", { name: "Retry" }).click();
     await expect(page.locator(".stamp.failed")).toHaveCount(0);
@@ -730,5 +730,31 @@ test.describe("composer", () => {
     await page.locator('#act [data-act="interrupt"]').click();
     await expect(page.locator("#held [data-held]")).toHaveCount(0);
     await expect(page.locator(".msg.user .bubble").last()).toHaveText("after you finish");
+  });
+
+  test("UC-nier-9: a message sent while the server is down stays, shows as not sent yet, and arrives once when it is back", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    await post(page, "/dev/fail-post", { on: true, status: 502 });
+    await sendMessage(page, "sent during the restart");
+    const stamp = page.locator(".msg.user .stamp.failed").last();
+    await expect(stamp).toContainText("not sent yet, retrying");
+    await expect.poll(() => page.evaluate(() => Object.values(localStorage).some((v) => v.includes("sent during the restart")))).toBe(true);
+    await post(page, "/dev/fail-post", { on: false });
+    await expect(stamp).toHaveCount(0, { timeout: 15000 });
+    await expect(page.locator(".msg.user .bubble", { hasText: "sent during the restart" })).toHaveCount(1);
+    await page.waitForTimeout(2500);
+    await expect(page.locator(".msg.user .bubble", { hasText: "sent during the restart" })).toHaveCount(1);
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("nier.pending.9"))).toBeNull();
+  });
+
+  test("UC-nier-9: a refused message (4xx) comes back in the box with the server's error", async ({ page }) => {
+    await start(page);
+    await openTopic(page, "camera");
+    await post(page, "/dev/fail-post", { on: true, status: 409 });
+    await sendMessage(page, "refused text");
+    await expect(page.locator("#toastT")).toContainText("the server could not store the message");
+    await expect(page.locator("#msgbox")).toHaveValue("refused text");
+    await expect(page.locator(".msg.user .bubble", { hasText: "refused text" })).toHaveCount(0);
   });
 });

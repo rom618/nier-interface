@@ -604,6 +604,7 @@ export interface MergeIn {
 }
 
 export interface MessageIn {
+  client_id?: string | null;
   now?: boolean | null;
   text: string;
 }
@@ -802,6 +803,14 @@ export interface PoolTopicRow {
   models?: (PoolModelCost[]) | null;
   name: string;
   warm_eur: number;
+}
+
+export interface PreviewIn {
+  path: string;
+}
+
+export interface PreviewOut {
+  url: string;
 }
 
 export interface ProposalRow {

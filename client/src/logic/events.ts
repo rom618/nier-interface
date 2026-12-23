@@ -5,6 +5,8 @@ export const INTERRUPTED_BEFORE_READ = "not sent: interrupted before the agent r
 
 export const givesTextBack = (error: string | null | undefined): boolean => error === INTERRUPTED_START || error === INTERRUPTED_BEFORE_READ;
 
+export const UNSENT_RETRYING = "not sent yet, retrying";
+
 export function failedStamp(error: string | null | undefined): string {
   return error?.startsWith("not delivered") || error?.startsWith("not sent") ? error : `not sent: ${error || "unknown error"}`;
 }

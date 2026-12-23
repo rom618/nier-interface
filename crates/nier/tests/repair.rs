@@ -191,7 +191,7 @@ async fn nothing_is_resent_or_marked_red_while_catching_up_and_a_late_echo_is_cl
 async fn a_replayed_turn_end_flushes_nothing_and_one_flush_follows_the_catch_up_when_idle() {
     let r = rig().await;
     r.env.idle(r.thread).await;
-    nier::services::held::hold(&r.env.state, r.thread, "held text").await.unwrap();
+    nier::services::held::hold(&r.env.state, r.thread, "held text", None).await.unwrap();
     let flushed = || r.env.engine.sent(&r.name).iter().filter(|t| t.contains("held text")).count();
     r.env.engine.push(&r.name, EngineEventKind::CatchUp { restore_until: 0, until: 100 });
     catching_up(&r).await;

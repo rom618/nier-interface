@@ -9,6 +9,8 @@ describe("read-only guard", () => {
     expect(blocksWrite(true, "GET")).toBe(false);
     expect(blocksWrite(true, "head")).toBe(false);
     for (const m of ["POST", "PUT", "PATCH", "DELETE", "post"]) expect(blocksWrite(true, m)).toBe(true);
+    expect(blocksWrite(true, "POST", "/api/topics/3/folder/preview")).toBe(false);
+    expect(blocksWrite(true, "POST", "/api/topics/3/folder/open")).toBe(true);
   });
 });
 

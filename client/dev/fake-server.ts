@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
@@ -122,7 +123,8 @@ const undoers = new Map<number, () => void>();
 let db: Db = seed();
 const diskState = { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" };
 const ENGINE_NAMES = ["claude-code", "pi", "codex", "agy"];
-const hooks = { delay: 0, failDelivery: false, holdDelivery: false, holdRead: false, holdReply: false, hold: false, failPost: false };
+const hooks = { delay: 0, failDelivery: false, holdDelivery: false, holdRead: false, holdReply: false, hold: false, failPost: 0 };
+const clientEvents = new Map<string, number>();
 const laposte = { state: "off", detail: null as string | null, sent: [] as { topic: number; to: string; type: string; body: string }[], replies: [] as { mid: string; text: string }[], refused: [] as { mid: string; reason: string }[] };
 const update = { enabled: false, current: "fake", latest: null as string | null, available: false, state: null as null | { state: string; build: string; step: string; error?: string; at: number } };
 const me = { read_only: false, mirror: false, as_of: null as number | null, host_label: null as string | null };
@@ -420,7 +422,7 @@ function seed(): Db {
   const file = (dir: string, name: string, ageMin: number, data: Buffer | string): FFile => ({ dir, name, mtime: now - ageMin * 60000, data: Buffer.from(data) });
   const files: Record<number, FFile[]> = {
     1: [
-      file("out", "report.html", 90, "<h1>Backup report</h1><p>Last night's run succeeded.</p><script>document.body.insertAdjacentHTML('beforeend','<p id=drawn>Drawn by its script</p>')</script>"),
+      file("out", "report.html", 90, "<h1>Backup report</h1><nav><a id=jump href=\"#far\">Jump</a> <a id=ext href=\"https://example.com/\">Example</a></nav><p>Last night's run succeeded.</p><div style=\"height:3000px\"></div><section id=far>Far section</section><script>document.body.insertAdjacentHTML('beforeend','<p id=drawn>Drawn by its script</p>')</script>"),
       file("out", "notes.md", 30, "# Findings\n\n- timer fires at 02:00\n- lock held by `apt`"),
       file("out", "chart.png", 400, png),
       file("out", "data.bin", 2000, "\u0000\u0001"),
@@ -595,6 +597,8 @@ function mime(name: string): string {
   const e = extname(name).toLowerCase();
   return { ".html": "text/html", ".md": "text/markdown", ".png": "image/png", ".txt": "text/plain" }[e] ?? "application/octet-stream";
 }
+
+const previews = new Map<string, { name: string; data: Buffer; expires: number }>();
 
 async function rawBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -1090,7 +1094,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       hooks.holdDelivery = false;
       hooks.holdRead = false;
       hooks.holdReply = false;
-      hooks.failPost = false;
+      hooks.failPost = 0;
+      clientEvents.clear();
       hooks.hold = false;
       Object.assign(diskState, { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" });
       Object.assign(laposte, { state: "off", detail: null, sent: [], replies: [], refused: [] });
@@ -1225,7 +1230,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/fail-post") {
-      hooks.failPost = b.on !== false;
+      hooks.failPost = b.on === false ? 0 : Number(b.status ?? 500);
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/hold-delivery") {
@@ -1339,6 +1344,15 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/dev/state") return json(res, 200, { items: db.items, topics: db.topics, events: db.events, workers: db.workers, answers: db.answers });
     return json(res, 404, { error: "unknown dev route" });
+  }
+
+  const shown = /^\/preview\/([0-9a-f]+)$/.exec(path);
+  if (shown && m === "GET") {
+    const f = previews.get(shown[1]);
+    previews.delete(shown[1]);
+    if (!f || f.expires < Date.now()) return json(res, 404, { error: "not found" });
+    res.writeHead(200, { "Content-Type": mime(f.name), "Content-Security-Policy": "sandbox allow-scripts", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" });
+    return void res.end(f.data);
   }
 
   if (!path.startsWith("/api/")) return serveStatic(req, res);
@@ -1467,7 +1481,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const slash = slashName(text);
     if (slash && FAKE_NIER_COMMANDS.some((c) => c[0] === slash)) return json(res, 400, { error: `/${slash} is a Nier command` });
     if (slash && FAKE_BLOCKED.includes(slash)) return json(res, 400, { error: `/${slash} is not available in Nier: it opens a Claude Code dialog Nier cannot show` });
-    if (hooks.failPost) return json(res, 500, { error: "the server could not store the message" });
+    if (hooks.failPost) return json(res, hooks.failPost, { error: "the server could not store the message" });
+    const seen = typeof b.client_id === "string" ? clientEvents.get(`${id}/${b.client_id}`) : undefined;
+    if (seen !== undefined) return json(res, 200, { event_id: seen });
     const forms = db.items.filter((i) => !i.closed && isPending(i) && i.thread_id === id);
     for (const form of forms) closeItem(form, "overtaken by your message");
     const overtaken = forms.length ? { overtaken: forms.map((i) => i.id) } : {};
@@ -1481,6 +1497,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (hooks.delay > 0) await new Promise((ok) => setTimeout(ok, hooks.delay));
     const ev = addEvent(id, "user_text", { text, queued, delivery: "queued" }, "user");
+    if (typeof b.client_id === "string") clientEvents.set(`${id}/${b.client_id}`, ev.id);
     if (hooks.failDelivery) {
       failing.add(ev.id);
       later(150, () => setDelivery(id, ev, "failed", "the worker did not start"));
@@ -2022,6 +2039,16 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!f) return json(res, 404, { error: "no such file" });
     res.writeHead(200, { "Content-Type": mime(f.name), "Content-Length": f.data.length });
     return void res.end(f.data);
+  }
+  if ((r = /^\/api\/topics\/(\d+)\/folder\/preview$/.exec(path)) && m === "POST") {
+    const id = Number(r[1]);
+    const rel = String((await body(req)).path ?? "");
+    if (rel.includes("..") || rel.startsWith("/")) return json(res, 400, { error: "path outside the topic" });
+    const f = (db.files[id] ?? []).find((x) => `${x.dir}/${x.name}` === rel);
+    if (!f) return json(res, 404, { error: "no such file" });
+    const token = randomBytes(32).toString("hex");
+    previews.set(token, { name: f.name, data: f.data, expires: Date.now() + 60000 });
+    return json(res, 200, { url: `/preview/${token}` });
   }
   if ((r = /^\/api\/topics\/(\d+)\/folder\/in\/([^/]+)$/.exec(path)) && m === "PUT") {
     const id = Number(r[1]);
