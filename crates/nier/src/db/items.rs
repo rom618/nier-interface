@@ -302,6 +302,14 @@ pub async fn find_open_text(pool: &Pool, topic_id: i64, kind: &str, text: &str) 
     sqlx::query_as(item_select!("WHERE topic_id = ? AND kind = ? AND text = ? AND laposte_mid IS NULL AND state IN ('open', 'selected') ORDER BY id LIMIT 1")).bind(topic_id).bind(kind).bind(text).fetch_optional(pool).await
 }
 
+pub async fn latest_named(pool: &Pool, topic_id: i64, kind: &str, name: &str) -> Result<Option<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE topic_id = ? AND kind = ? AND name = ? ORDER BY id DESC LIMIT 1")).bind(topic_id).bind(kind).bind(name).fetch_optional(pool).await
+}
+
+pub async fn open_named_prefix(pool: &Pool, prefix: &str) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE substr(name, 1, length(?1)) = ?1 AND state IN ('open', 'selected') ORDER BY id")).bind(prefix).fetch_all(pool).await
+}
+
 pub async fn open_of_kind(pool: &Pool, topic_id: i64, kind: &str) -> Result<Vec<ItemRow>, DbError> {
     sqlx::query_as(item_select!("WHERE topic_id = ? AND kind = ? AND pending_id IS NULL AND laposte_mid IS NULL AND state IN ('open', 'selected') ORDER BY id")).bind(topic_id).bind(kind).fetch_all(pool).await
 }

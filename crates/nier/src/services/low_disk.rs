@@ -1,7 +1,9 @@
 use crate::AppState;
-use crate::db::topics as topics_q;
+use crate::db::items::{self as items_q, By, NewItem, Owner};
+use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::disk;
+use crate::services::{items, topics};
 use crate::services::ports::WorkerControl;
 use crate::services::proc_use::Holder;
 use crate::services::scratch_sweep::{self, Kind, SweepEntry, SweepSkip};
@@ -19,6 +21,8 @@ pub const LIVE_RECENT: Duration = Duration::from_secs(6 * 3600);
 pub const SIZE_CHECK_EVERY: Duration = Duration::from_secs(3600);
 pub const LOW_PASS_GAP: Duration = Duration::from_secs(600);
 pub const URGENT_PASS_GAP: Duration = Duration::from_secs(60);
+const WARNING: &str = "disk-full:";
+const GIB: f64 = (1u64 << 30) as f64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -190,6 +194,7 @@ struct Pass<'a> {
     now: SystemTime,
     memory: &'a mut Memory,
     report: LowDiskReport,
+    blocked: Vec<(Candidate, Holder)>,
 }
 
 impl Pass<'_> {
@@ -230,7 +235,8 @@ impl Pass<'_> {
         }
     }
 
-    fn warn_held(&self, c: &Candidate, h: &Holder) {
+    fn warn_held(&mut self, c: &Candidate, h: &Holder) {
+        self.blocked.push((c.clone(), h.clone()));
         let path = c.path.to_string_lossy();
         tracing::warn!(target: "applog", component = "low_disk", topic = c.topic_id, path = %path, pid = h.pid, comm = %h.comm, how = h.how.label(), "build folder in use, not removed");
     }
@@ -345,9 +351,47 @@ impl Pass<'_> {
     }
 }
 
+async fn close_warnings(state: &AppState) -> ServiceResult<()> {
+    for row in items_q::open_named_prefix(&state.pool, WARNING).await? {
+        items_q::close(&state.pool, row.id, "disk space is back", false, By::Nier, now_ms()).await?;
+        if let Some(row) = items_q::get(&state.pool, row.id).await? {
+            items::publish(state, row).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn warn_person(state: &AppState, pass: &mut Pass<'_>) -> ServiceResult<()> {
+    for (c, h) in std::mem::take(&mut pass.blocked) {
+        let topic_id = match topics_q::get_topic(&state.pool, c.topic_id).await? {
+            Some(t) => t.id,
+            None => topics::general(state).await?.id,
+        };
+        let name = format!("{WARNING}{}", c.path.display());
+        if items_q::latest_named(&state.pool, topic_id, "later", &name).await?.is_some_and(|r| r.state == "open" || r.state == "selected") {
+            continue;
+        }
+        let size = pass.size(&c).await?;
+        let text = format!(
+            "Disk almost full ({:.1} GB left): Nier did not delete {} ({:.1} GB) because {} (pid {}) is using it. Stop that build or delete the folder.",
+            pass.report.free_before.saturating_add(pass.report.freed) as f64 / GIB,
+            c.path.strip_prefix(&pass.scratch).unwrap_or(&c.path).display(),
+            size as f64 / GIB,
+            h.comm,
+            h.pid
+        );
+        let n = NewItem { kind: "later".into(), short: items::short_of(&text), text, topic_id: Some(topic_id), name: Some(name), owner: Owner::Person, ..Default::default() };
+        items::create(state, n).await?;
+    }
+    Ok(())
+}
+
 pub async fn pass_with(state: &AppState, mode: Mode, limits: &Limits, dry_run: bool, memory: &mut Memory, live: &BTreeSet<i64>, proc_root: &Path) -> ServiceResult<LowDiskReport> {
     let _lock = scratch_sweep::SWEEP_LOCK.lock().await;
     let free_before = free_of(state).await?;
+    if !dry_run && free_before >= limits.urgent {
+        close_warnings(state).await?;
+    }
     let now = SystemTime::now();
     let scratch = state.config.scratch_dir.clone();
     let (at, root, busy, bounds) = (scratch.clone(), proc_root.to_path_buf(), live.clone(), *limits);
@@ -355,7 +399,7 @@ pub async fn pass_with(state: &AppState, mode: Mode, limits: &Limits, dry_run: b
     let present: HashSet<&PathBuf> = found.cands.iter().map(|c| &c.path).collect();
     memory.sizes.retain(|path, _| present.contains(path));
     let report = LowDiskReport { mode, dry_run, free_before, freed: 0, removed: 0, not_needed: 0, kept_process: 0, kept_live: 0, kept_recent: 0, errors: 0, entries: Vec::new(), skipped: Vec::new() };
-    let mut pass = Pass { proc_root, scratch, now, memory, report };
+    let mut pass = Pass { proc_root, scratch, now, memory, report, blocked: Vec::new() };
     for (topic_id, path) in &found.unreadable {
         pass.skip(*topic_id, path, "cannot read");
     }
@@ -363,6 +407,9 @@ pub async fn pass_with(state: &AppState, mode: Mode, limits: &Limits, dry_run: b
         pass.fit_topics(&found.cands, limits).await?;
     } else {
         pass.free_space(&found.cands, limits).await?;
+    }
+    if !dry_run {
+        warn_person(state, &mut pass).await?;
     }
     let r = pass.report;
     if mode != Mode::Size || r.removed + r.not_needed + r.skipped.len() > 0 {

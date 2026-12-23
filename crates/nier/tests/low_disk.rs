@@ -168,3 +168,33 @@ async fn a_dry_run_lists_in_the_same_order_and_removes_nothing() {
     assert!(r.entries.iter().all(|e| e.status == scratch_sweep::STATUS_PLANNED));
     assert!(young.exists() && old.exists());
 }
+
+async fn warnings(env: &common::Env) -> Vec<nier::db::items::ItemRow> {
+    nier::db::items::list(&env.state.pool, None, None, true).await.unwrap().into_iter().filter(|r| r.name.as_deref().is_some_and(|n| n.starts_with("disk-full:"))).collect()
+}
+
+#[tokio::test]
+async fn an_urgent_pass_warns_once_about_a_used_folder_and_closes_the_warning_when_space_is_back() {
+    let env = common::env().await;
+    env.new_thread("builds").await;
+    let topic = nier::db::topics::get_topic_by_name(&env.state.pool, "builds").await.unwrap().unwrap().id;
+    let held = target(&env, topic, "held", 9 * DAY);
+    let running = sleep_in(&held);
+    let bounds = Limits { urgent: 1 << 30, ..limits(u64::MAX) };
+    run(&env, Mode::Urgent, &bounds, true, &[]).await;
+    assert!(warnings(&env).await.is_empty(), "a dry run writes nothing");
+    run(&env, Mode::Urgent, &bounds, false, &[]).await;
+    run(&env, Mode::Urgent, &bounds, false, &[]).await;
+    let made = warnings(&env).await;
+    assert_eq!(made.len(), 1, "{made:?}");
+    let item = &made[0];
+    assert_eq!((item.kind.as_str(), item.owner.as_str(), item.state.as_str(), item.topic_id), ("later", "person", "open", Some(topic)));
+    assert_eq!(item.name.as_deref(), Some(format!("disk-full:{}", held.display()).as_str()));
+    assert!(item.text.contains(&format!("because sleep (pid {}) is using it", running.0.id())) && item.text.contains(&format!("{topic}/work/held")), "{}", item.text);
+    env.disk.set_path(&env.state.config.scratch_dir, 1, 1 << 30);
+    let mut memory = Memory::new(Instant::now());
+    low_disk::pass_with(&env.state, Mode::Size, &bounds, false, &mut memory, &BTreeSet::new(), Path::new("/proc")).await.unwrap();
+    let closed = warnings(&env).await;
+    assert_eq!((closed[0].state.as_str(), closed[0].closed_line.as_deref()), ("closed", Some("disk space is back")));
+    assert!(held.exists());
+}
