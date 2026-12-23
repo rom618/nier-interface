@@ -165,22 +165,16 @@ pub async fn topic_by_folder_prefix(pool: &Pool, path: &str) -> Result<Option<To
     }
 }
 
+pub const LAST_LINE_SQL: &str = "SELECT json_extract(body_json, '$.text') FROM events WHERE id = (SELECT MAX((SELECT MAX(e.id) FROM events e WHERE e.thread_id = t.id AND e.transcript_id IS NULL AND e.internal = 0 AND e.rewound_at IS NULL AND e.kind IN ('user_text', 'assistant_text', 'button'))) FROM threads t WHERE t.topic_id = ?)";
+pub const THREAD_ACTIVITY_SQL: &str = "SELECT id, ts FROM (SELECT t.id AS id, (SELECT MAX(e.ts) FROM events e WHERE e.thread_id = t.id AND e.internal = 0 AND e.kind IN ('user_text', 'assistant_text', 'button')) AS ts FROM threads t WHERE t.topic_id = ?) WHERE ts IS NOT NULL ORDER BY id";
+pub const LAST_VISIBLE_SQL: &str = "SELECT MAX((SELECT MAX(e.ts) FROM events e WHERE e.thread_id = t.id AND e.internal = 0 AND e.kind IN ('user_text', 'assistant_text', 'button'))) FROM threads t WHERE t.topic_id = ?";
+
 pub async fn last_visible_activity(pool: &Pool, topic_id: i64) -> Result<Option<i64>, DbError> {
-    sqlx::query_scalar(
-        "SELECT MAX(e.ts) FROM events e JOIN threads t ON t.id = e.thread_id WHERE t.topic_id = ? AND e.internal = 0 AND e.kind IN ('user_text', 'assistant_text', 'button')",
-    )
-    .bind(topic_id)
-    .fetch_one(pool)
-    .await
+    sqlx::query_scalar(LAST_VISIBLE_SQL).bind(topic_id).fetch_one(pool).await
 }
 
 pub async fn thread_activity(pool: &Pool, topic_id: i64) -> Result<Vec<(i64, i64)>, DbError> {
-    sqlx::query_as(
-        "SELECT e.thread_id, MAX(e.ts) FROM events e JOIN threads t ON t.id = e.thread_id WHERE t.topic_id = ? AND e.internal = 0 AND e.kind IN ('user_text', 'assistant_text', 'button') GROUP BY e.thread_id",
-    )
-    .bind(topic_id)
-    .fetch_all(pool)
-    .await
+    sqlx::query_as(THREAD_ACTIVITY_SQL).bind(topic_id).fetch_all(pool).await
 }
 
 pub async fn item_counts(pool: &Pool, topic_id: i64, stale_before: i64, last_activity: Option<i64>) -> Result<ItemCounts, DbError> {
@@ -274,15 +268,7 @@ pub async fn count_threads_not_done(pool: &Pool, topic_id: i64) -> Result<i64, D
 }
 
 pub async fn last_line(pool: &Pool, topic_id: i64) -> Result<Option<String>, DbError> {
-    sqlx::query_scalar(
-        "SELECT json_extract(e.body_json, '$.text') FROM events e JOIN threads t ON t.id = e.thread_id
-         WHERE t.topic_id = ? AND e.transcript_id IS NULL AND e.internal = 0 AND e.rewound_at IS NULL AND e.kind IN ('user_text', 'assistant_text', 'button')
-         ORDER BY e.id DESC LIMIT 1",
-    )
-    .bind(topic_id)
-    .fetch_optional(pool)
-    .await
-    .map(|o| o.flatten())
+    sqlx::query_scalar(LAST_LINE_SQL).bind(topic_id).fetch_optional(pool).await.map(|o| o.flatten())
 }
 
 pub async fn set_perm_mode(pool: &Pool, id: i64, mode: &str, now: i64) -> Result<(), DbError> {
