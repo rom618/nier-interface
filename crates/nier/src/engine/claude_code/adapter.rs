@@ -1,7 +1,7 @@
 use crate::engine::common::jsonrpc::FOLLOWED;
 use crate::engine::common::rt::{Feed, Workers};
 use crate::util::sync::lock;
-use super::pane::{activity_above_box, input_box_shown, input_box_text};
+use super::pane::{input_box_shown, read_input_box};
 use super::tmux::{self, TmuxRunner};
 use super::tail::{TailStart, resume_point};
 use super::transcript::project_dir;
@@ -16,7 +16,6 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 pub const CTRL_B_PRESSES: usize = 1;
-const DIALOG_HISTORY_LINES: u32 = 1000;
 pub const CAPABILITIES: &[&str] = &["resume", "fork", "compact", "background", "tasks", "forms", "statusline", "permission_hold", "permission_modes", "warming", "models", "effort", "session_id", "tool_search", "steer"];
 
 /// The window Claude Code gives a model (docs, model-config "Extended context"): 1M natively from Opus 4.7, Sonnet 5 and Haiku 5.5, for Fable and any id it does not recognise, 1M with `[1m]`; 200K for older models or with CLAUDE_CODE_DISABLE_1M_CONTEXT=1.
@@ -541,23 +540,14 @@ impl Engine for ClaudeCodeEngine {
             return InputBox::Hidden;
         }
         match self.tmux(tmux::capture(&handle.name), None).await {
-            Ok(out) if out.success && super::ask::dialog_shown(&out.stdout) => InputBox::Dialog,
-            Ok(out) if out.success => match input_box_text(&out.stdout) {
-                Some(text) if text.is_empty() && activity_above_box(&out.stdout) => InputBox::Busy,
-                Some(text) => InputBox::Text(text),
-                None => InputBox::Hidden,
-            },
+            Ok(out) if out.success => read_input_box(&out.stdout),
             _ => InputBox::Hidden,
         }
     }
 
     async fn dialog_text(&self, handle: &WorkerHandle) -> EngineResult<Option<String>> {
         self.rt(handle)?;
-        let out = self.tmux(tmux::capture_history(&handle.name, DIALOG_HISTORY_LINES), None).await?;
-        if !out.success {
-            return Err(EngineError::Failed("tmux: capture-pane failed".into()));
-        }
-        Ok(super::ask::dialog_shown(&out.stdout).then(|| super::ask::text_above_dialog(&out.stdout).unwrap_or_default()))
+        super::dialog_text::read(self.tmux.as_ref(), &handle.name).await
     }
 
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {

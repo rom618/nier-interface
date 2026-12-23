@@ -337,3 +337,42 @@ async fn a_question_with_no_text_above_it_has_no_preface() {
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(question_item(&env, id).await["preface"].is_null());
 }
+
+async fn reasked_after_a_restart(env: &common::Env, preface: Option<&str>) -> (tokio::net::UnixStream, i64) {
+    let (thread, worker, token) = warm(env, "job").await;
+    let mut form = pending::ask_form(&json!({"tool_name": "AskUserQuestion", "tool_input": form_input(), "session_id": "s"})).unwrap();
+    if let Some(text) = preface {
+        form["preface"] = json!(text);
+    }
+    let id = left_open(env, thread, worker, "question", &form).await;
+    let name = format!("nier-{worker}");
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    env.engine.set_dialog_text(&name, "Read after the restart.");
+    let fresh = restarted(env);
+    workers::rebuild(&fresh).await.unwrap();
+    let socket = env.dir.path().join("restarted.sock");
+    let (served, path) = (fresh.clone(), socket.clone());
+    tokio::spawn(async move { nier::internal::serve_at(served, &path).await.unwrap() });
+    common::wait_for("the socket", async || socket.exists()).await;
+    let (stream, asked) = ask_through_hook(env, &socket, &token).await;
+    assert_eq!(asked, id);
+    common::wait_for("the hook to hold the same form", async || fresh.pending_waiters.holds(id)).await;
+    (stream, id)
+}
+
+#[tokio::test]
+async fn a_form_asked_again_after_a_restart_gets_the_preface_it_never_had() {
+    let env = common::env().await;
+    let (_stream, id) = reasked_after_a_restart(&env, None).await;
+    common::wait_for("the preface", async || question_item(&env, id).await["preface"] == "Read after the restart.").await;
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM pending").fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(rows, 1);
+}
+
+#[tokio::test]
+async fn a_form_asked_again_after_a_restart_keeps_the_preface_it_has() {
+    let env = common::env().await;
+    let (_stream, id) = reasked_after_a_restart(&env, Some("Read before.")).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(question_item(&env, id).await["preface"], "Read before.");
+}

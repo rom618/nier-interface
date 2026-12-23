@@ -42,6 +42,7 @@ pub mod laposte;
 pub mod migrate;
 pub mod model;
 pub mod pending;
+pub mod pending_preface;
 pub mod plan_dialog;
 pub mod previews;
 pub mod pending_kept;

@@ -1,6 +1,19 @@
+use crate::engine::InputBox;
+
 pub fn input_box_shown(pane: &str) -> bool {
     let lines: Vec<&str> = pane.lines().collect();
     box_top(&lines).is_some()
+}
+
+pub fn read_input_box(pane: &str) -> InputBox {
+    if super::ask::dialog_shown(pane) {
+        return InputBox::Dialog;
+    }
+    match input_box_text(pane) {
+        Some(text) if text.is_empty() && activity_above_box(pane) => InputBox::Busy,
+        Some(text) => InputBox::Text(text),
+        None => InputBox::Hidden,
+    }
 }
 
 const ACTIVITY_LINES: usize = 4;
