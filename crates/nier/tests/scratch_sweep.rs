@@ -84,6 +84,7 @@ fn age_tree(dir: &Path, hours: u64) {
 }
 
 fn age_all(wt: &Path, hours: u64) {
+    age_tree(wt, hours);
     let link = std::fs::read_to_string(wt.join(".git")).unwrap();
     let gitdir = PathBuf::from(link.strip_prefix("gitdir:").unwrap().trim());
     for p in [wt.to_path_buf(), wt.join(".git"), gitdir.join("HEAD"), gitdir.join("logs/HEAD"), gitdir.join("index")] {
@@ -731,4 +732,37 @@ async fn the_question_says_how_much_would_be_lost() {
     let text = questions(&fx).await.pop().unwrap().text;
     assert!(text.contains("Removing it would lose 0 uncommitted files and 2 commits on no branch ("), "{text}");
     assert!(text.contains("try the cache") && text.contains("half a parser") && text.ends_with("git would delete them after a while."), "{text}");
+}
+
+#[tokio::test]
+async fn a_change_deep_in_the_files_or_in_the_history_counts_as_the_last_change() {
+    let fx = fixture().await;
+    let deep = |wt: &Path| {
+        std::fs::create_dir_all(wt.join("src/deep")).unwrap();
+        std::fs::write(wt.join("src/deep/x.rs"), "x\n").unwrap();
+        git(wt, &["add", "src/deep/x.rs"]);
+        git(wt, &["commit", "-q", "-m", "deep"]);
+    };
+    let tracked = worktree(&fx, "tracked", false);
+    deep(&tracked);
+    ancient(&tracked);
+    age(&tracked.join("src/deep/x.rs"), 10 * 24);
+    let merged = worktree(&fx, "merged", false);
+    old(&merged);
+    age(&merged.join("a.txt"), 2);
+    let untracked = worktree(&fx, "untracked", true);
+    std::fs::create_dir_all(untracked.join("notes/deep")).unwrap();
+    std::fs::write(untracked.join("notes/deep/n.md"), "n\n").unwrap();
+    ancient(&untracked);
+    age(&untracked.join("notes/deep/n.md"), 2);
+    let moved = worktree(&fx, "moved", false);
+    let out = Command::new("git").arg("-C").arg(&moved).args(["-c", "user.name=t", "-c", "user.email=t@example.com", "checkout", "-q", "-b", "moved-now"]).output().unwrap();
+    assert!(out.status.success());
+    ancient(&moved);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!(
+        (reason_of(&r, &tracked), reason_of(&r, &merged), reason_of(&r, &untracked), reason_of(&r, &moved), r.asked, r.worktrees),
+        ("commits not merged into main".to_string(), "changed within 24 h".to_string(), "changed within 24 h".to_string(), "changed within 24 h".to_string(), 0, 0),
+        "{r:?}"
+    );
 }

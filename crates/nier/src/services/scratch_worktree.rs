@@ -90,13 +90,32 @@ async fn is_dirty(wt: &Path) -> Result<bool, String> {
     Ok(!git_out(wt, &["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"]).await?.is_empty())
 }
 
+fn newest_listed(wt: &Path, listed: &[u8]) -> Option<SystemTime> {
+    let files = listed.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| wt.join(OsStr::from_bytes(f)));
+    files.filter_map(|file| file.ancestors().find_map(|p| newest_mtime(p, 0))).max()
+}
+
+async fn last_change(wt: &Path) -> Result<SystemTime, String> {
+    let at = |seconds: &str| seconds.parse().map(|s| UNIX_EPOCH + Duration::from_secs(s)).map_err(|_| "cannot read a date of the history".to_string());
+    let committed = at(&git_out(wt, &["log", "-1", "--format=%ct", "HEAD"]).await?)?;
+    let moved = git_out(wt, &["log", "-g", "-1", "--format=%gd", "--date=unix", "HEAD"]).await?;
+    let moved = match moved.split_once("@{") {
+        Some((_, rest)) => Some(at(rest.trim_end_matches('}'))?),
+        None => None,
+    };
+    let listed = git_bytes(wt, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).await?;
+    let owned = wt.to_path_buf();
+    let written = tokio::task::spawn_blocking(move || newest_listed(&owned, &listed)).await.map_err(|e| e.to_string())?;
+    Ok([moved, written].into_iter().flatten().fold(committed, SystemTime::max))
+}
+
 pub(crate) async fn judge_worktree(wt: &Path, now: SystemTime) -> Result<Verdict, String> {
     let touched = worktree_mtime(wt);
     if !touched.is_some_and(|t| is_idle(t, now, WORKTREE_IDLE)) {
         return Ok(Verdict::Keep("changed within 24 h"));
     }
-    let committed = git_out(wt, &["log", "-1", "--format=%ct", "HEAD"]).await?.parse().map_err(|_| "cannot read the last commit date".to_string())?;
-    let Some(activity) = touched.max(Some(UNIX_EPOCH + Duration::from_secs(committed))) else { return Err("cannot date the worktree".into()) };
+    let changed = last_change(wt).await?;
+    let activity = touched.map_or(changed, |t| t.max(changed));
     if !is_idle(activity, now, WORKTREE_IDLE) {
         return Ok(Verdict::Keep("changed within 24 h"));
     }
