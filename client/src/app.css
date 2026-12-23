@@ -390,7 +390,7 @@ details.task p{margin:0 0 var(--space-1)}
 .tick i{width:18px;height:18px;border-radius:50%;border:1.8px solid var(--text-muted);display:block}
 .tick:hover i{border-color:var(--accent);background:var(--accent-soft)}
 .ri .cmd{margin:var(--space-1) 0 var(--space-1) 28px;padding:var(--space-2) var(--space-3);background:var(--surface-2)}
-.out{margin:var(--space-1) 0 var(--space-1) 28px;padding:var(--space-2) var(--space-3);background:var(--surface-2);border-radius:var(--radius-s);font-size:var(--text-s);line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-height:calc(4 * 1.45em + 16px);overflow:hidden;color:var(--text-muted)}
+.out{margin:var(--space-1) 0 var(--space-1) 28px;padding:var(--space-2) var(--space-3);background:var(--surface-2);border-radius:var(--radius-s);font-size:var(--text-s);line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-height:calc(4 * 1.45em + 16px);overflow:hidden;overflow-clip-margin:content-box;display:flex;flex-direction:column;justify-content:flex-end;color:var(--text-muted)}
 .bad{color:var(--danger-text)}
 .ri.closed{color:var(--text-muted)}
 .ri.closed .logd{font-size:var(--text-s)}
@@ -622,8 +622,8 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .mgR{right:var(--space-5)}
 .mgh{font-size:var(--text-s);color:var(--text-muted);padding:0 var(--space-3)}
 @media (min-width:1601px){
-  #v-chat[data-rail="closed"] .mgR:not(:empty){display:block}
-  #v-chat[data-rail="closed"] #laterWrap{display:none}
+  :root:not([data-wide-chat]) #v-chat[data-rail="closed"][data-ag="closed"] .mgR:not(:empty){display:block}
+  :root:not([data-wide-chat]) #v-chat[data-rail="closed"][data-ag="closed"] #laterWrap{display:none}
 }
 .prnav2{display:flex;gap:var(--space-1);flex:none;align-items:center}
 .prnav2 .prw{margin-right:var(--space-2)}

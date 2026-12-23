@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { post, start } from "./helpers";
+import { openTopic, post, start } from "./helpers";
 
 const rows = (page: import("@playwright/test").Page) => page.locator("#swres .swopen[data-open]");
 
@@ -158,3 +158,52 @@ test.describe("topic list as the macro TODO list", () => {
     await expect(page.locator("#crumb")).toContainText("iPhone backup");
   });
 });
+
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`later list geometry, ${scheme}`, () => {
+    test.use({ colorScheme: scheme });
+
+    for (const width of [1601, 1700, 2560]) {
+      test(`UC-todo-margin-1: the margin list never overlaps the conversation at ${width}px`, async ({ page }, info) => {
+        test.skip(info.project.name !== "desktop", "the margin list is a wide desktop surface");
+        await page.setViewportSize({ width, height: 900 });
+        await start(page);
+        await expect(page.locator("#thread .inner")).toBeVisible();
+        await expect(page.locator("#v-chat")).toHaveAttribute("data-ag", "open");
+        for (const wide of [false, true]) {
+          const widened = await page.evaluate(() => document.documentElement.hasAttribute("data-wide-chat"));
+          if (widened !== wide) await page.locator(".chatedge.left").click();
+          await expect(page.locator("#mgR")).toBeHidden();
+          await expect(page.locator("#laterChip")).toBeVisible();
+        }
+      });
+    }
+
+    test("UC-todo-log-1: a ran script shows four whole log lines and does not touch the next heading", async ({ page }, info) => {
+      test.skip(info.project.name !== "desktop", "geometry checked on the desktop rail");
+      await page.setViewportSize({ width: 1700, height: 900 });
+      await start(page);
+      const lines = Array.from({ length: 30 }, (_, n) => `line ${n + 1}: /home/dev/.cache/nier/topics/69/work/vertige-app/.claude/worktrees/some-long-name/file-${n + 1}.txt`);
+      await post(page, "/dev/run-lines", { id: 20, lines });
+      await openTopic(page, "camera");
+      await page.locator("#todoBtn").click();
+      const row = page.locator('#rb .ri[data-id="20"]');
+      await row.locator(".rr").click();
+      await row.getByRole("button", { name: "Run", exact: true }).click();
+      const o = row.locator("pre.out");
+      await expect(o).toContainText("line 5:");
+      const r = await o.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const lh = parseFloat(cs.lineHeight);
+        const span = el.firstElementChild!.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        const pb = parseFloat(cs.paddingBottom);
+        const next = el.closest(".ri")!.nextElementSibling;
+        return { lines: (el.clientHeight - parseFloat(cs.paddingTop) - pb) / lh, gap: Math.abs(span.bottom - (box.bottom - pb)), bottom: box.bottom, next: next ? next.getBoundingClientRect().top : null };
+      });
+      expect(r.lines).toBeCloseTo(4, 1);
+      expect(r.gap).toBeLessThan(1);
+      if (r.next !== null) expect(r.bottom).toBeLessThanOrEqual(r.next);
+    });
+  });
+}
