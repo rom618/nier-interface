@@ -65,6 +65,8 @@ pub enum EngineError {
     NoWorker(String),
     #[error("worker produced no transcript (trust dialog or crash)")]
     StartBlocked,
+    #[error("the worker's Claude Code showed no input box within {0} s")]
+    NotReady(u64),
     #[error("handoff file was not written")]
     HandoffMissing,
 }

@@ -12,7 +12,7 @@ Tokens live in `src/tokens.css` (light, dark via `prefers-color-scheme` or `data
 Components (`src/components/`): `Primitives` (Btn, LinkBtn, IconBtn, Chip, Chev, Ind, MenuWrap,
 Modal), `Icon`, `Header`, `SlotBar`, `UsageMeter` (dot on the serving account, frame while its cache is warm, arrow on a different next account), `ChatScreen`, `ChatHead`, `Messages` (blocks and
 live activity), `Composer` (slash, @ files, shell mode, recall), `Prompt` (the card for questions, permissions and plans: tabs, options of at least 44 px with a number badge, click and tap first, the free text field always visible under the options of a question, a key hint line on desktop; with `PromptOptions`, `PromptField`, `PromptTabs`),
-`ItemRow` (rail and later rows), `Rail`, `LaterList`, `AgentColumn` (list and transcript view),
+`ItemRow` (rail and later rows; an agent to-do that waits carries a tag, `.tag act` once due), `Rail`, `LaterList`, `AgentColumn` (list and transcript view),
 `Switcher` (counts, needs-you filter, engine step of a new topic), `EnginePick` (radio row of engine chips with the Auto tag, used by the switcher and the thread menu), `Triage`, `Help`, `SmallModals` (history, rewind), `TaskList` (the thread's task list with progress bars, top of the left column), `MetaChip` (muted `model effort %` in the composer meta line, percentage in `--attn` from 80) and `MetaMenu` (model radio, effort segment, context bar, Compact and Clear; bottom sheet on the phone),
 `Stats` (with `AgentWrites`), `Sort` (proposals, applied), `Undo` (dry-run then confirm),
 `FilesPanel` (side column tab), `TopicInfo`, `History` (earlier sessions), `Blocks` (message

@@ -79,6 +79,17 @@ pub struct ItemView {
     /// `auto` for an item Nier made from a question or to-do left in a reply (the reply's event is `event_id`, the sentence is `body`); null otherwise.
     pub origin: Option<String>,
     pub event_id: Option<i64>,
+    /// What an agent's own to-do waits for; null without a wait and for every other item.
+    pub wait: Option<WaitView>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct WaitView {
+    pub not_before: Option<i64>,
+    pub after_item: Option<i64>,
+    pub due: bool,
+    /// `due`, `from 2027-01-05 09:00`, `after #12` or both.
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]

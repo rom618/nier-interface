@@ -5,6 +5,7 @@ pub mod bundle;
 pub mod ccflare;
 pub mod events;
 pub mod held;
+pub mod item_wake;
 pub mod items;
 pub mod laposte;
 pub mod migrate;
@@ -135,6 +136,7 @@ fn mirror_scrub() -> Vec<String> {
         format!("DELETE FROM workers WHERE thread_id IN ({t})"),
         format!("DELETE FROM laposte_messages WHERE send_topic_id IN ({p}) OR card_id IN (SELECT id FROM items WHERE topic_id IN ({p}) OR thread_id IN ({t})) OR topic_item_id IN (SELECT id FROM items WHERE topic_id IN ({p}) OR thread_id IN ({t}))"),
         format!("DELETE FROM laposte_convs WHERE topic_id IN ({p}) OR thread_id IN ({t})"),
+        format!("DELETE FROM item_wakes WHERE topic_id IN ({p}) OR thread_id IN ({t})"),
         format!("DELETE FROM items WHERE topic_id IN ({p}) OR thread_id IN ({t}) OR target_topic_id IN ({p})"),
         format!("DELETE FROM transcripts WHERE parent_id IN (SELECT id FROM transcripts WHERE topic_id IN ({p}) OR thread_id IN ({t}))"),
         format!("DELETE FROM transcripts WHERE topic_id IN ({p}) OR thread_id IN ({t})"),

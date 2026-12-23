@@ -11,7 +11,7 @@ use std::path::Path;
 use utoipa::ToSchema;
 use crate::services::ports::WorkerControl;
 
-pub use crate::services::model::item::{Selected, SourceRef, RunView, ClosedView, ItemResult, ItemView, ToolView};
+pub use crate::services::model::item::{Selected, SourceRef, RunView, ClosedView, ItemResult, ItemView, ToolView, WaitView};
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 pub struct ItemAnswer {
@@ -136,7 +136,9 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
     if laposte.is_some() {
         body = None;
     }
+    let wait = crate::services::item_wait::view(state, &r, now_ms()).await?;
     Ok(ItemView {
+        wait,
         id: r.id,
         kind: r.kind.clone(),
         text: r.text,
@@ -247,15 +249,20 @@ pub struct TodoItemView {
     pub short: String,
     pub text: String,
     pub owner: String,
+    pub wait: Option<String>,
 }
 
 pub async fn open_todo(state: &AppState, topic_id: i64) -> ServiceResult<Vec<TodoItemView>> {
-    Ok(q::list(&state.pool, Some(topic_id), None, false)
-        .await?
-        .into_iter()
-        .filter(|r| r.state == "open" && (r.kind == "later" || r.kind == "check") && r.laposte_mid.is_none())
-        .map(|r| TodoItemView { id: r.id, kind: r.kind, short: r.short, text: r.text, owner: r.owner })
-        .collect())
+    let now = now_ms();
+    let mut out = Vec::new();
+    for r in q::list(&state.pool, Some(topic_id), None, false).await? {
+        if r.state == "open" && (r.kind == "later" || r.kind == "check") && r.laposte_mid.is_none() {
+            let wait = crate::services::item_wait::describe(state, &r, now).await?;
+            out.push(TodoItemView { id: r.id, kind: r.kind, short: r.short, text: r.text, owner: r.owner, wait });
+        }
+    }
+    out.sort_by_key(|i| i.wait.as_deref() != Some("due"));
+    Ok(out)
 }
 
 pub async fn outbox(state: &AppState, topic_id: i64) -> ServiceResult<Vec<ItemView>> {

@@ -21,6 +21,7 @@ pub const REGISTRY: &[Verb] = &[
     Verb { name: "propose-sort", blocking: false, item: None, required: &["folder", "action"], choices: &[] },
     Verb { name: "propose-session-sort", blocking: false, item: None, required: &["group", "action"], choices: &[] },
     Verb { name: "item-done", blocking: false, item: None, required: &["id"], choices: &[] },
+    Verb { name: "todo-wait", blocking: false, item: None, required: &["id"], choices: &[] },
     Verb { name: "done", blocking: false, item: None, required: NONE, choices: &[] },
     Verb { name: "paused", blocking: false, item: None, required: NONE, choices: &[] },
     Verb { name: "question", blocking: true, item: None, required: NONE, choices: &[] },

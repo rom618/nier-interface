@@ -207,12 +207,6 @@ pub fn claude_command(cfg: &AdapterConfig, spec: &WorkerSpec, settings: &Path, m
         command.push("--session-id".into());
         command.push(id.to_string());
     }
-    if spec.ephemeral
-        && let Some(prompt) = &spec.bootstrap
-    {
-        command.push("--".into());
-        command.push(prompt.clone());
-    }
     command
 }
 
@@ -321,15 +315,36 @@ impl ClaudeCodeEngine {
             }
             return Err(EngineError::StartBlocked);
         }
-        if !spec.ephemeral {
-            let waited = std::time::Instant::now();
-            while !self.input_ready(&spec.name).await? {
-                if waited.elapsed() >= self.cfg.ready_wait {
+        let waited = std::time::Instant::now();
+        loop {
+            match self.input_ready(&spec.name).await {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(e) => {
                     let _ = self.kill(&spec.name).await;
-                    return Err(EngineError::StartBlocked);
+                    if spec.ephemeral {
+                        discard_session(&path);
+                    }
+                    return Err(e);
                 }
-                tokio::time::sleep(self.cfg.poll).await;
             }
+            if waited.elapsed() >= self.cfg.ready_wait {
+                let _ = self.kill(&spec.name).await;
+                if spec.ephemeral {
+                    discard_session(&path);
+                    return Err(EngineError::NotReady(self.cfg.ready_wait.as_secs()));
+                }
+                return Err(EngineError::StartBlocked);
+            }
+            tokio::time::sleep(self.cfg.poll).await;
+        }
+        if spec.ephemeral
+            && let Some(text) = &spec.bootstrap
+            && let Err(e) = self.enter_text(&spec.name, text).await
+        {
+            let _ = self.kill(&spec.name).await;
+            discard_session(&path);
+            return Err(e);
         }
         let discard = spec.ephemeral.then(|| path.clone());
         let rt = WorkerRt::new(session, discard, Some(spec.settings_dir.join(FOLLOWED)));
@@ -726,7 +741,7 @@ mod tests {
     }
 
     #[test]
-    fn a_throwaway_fork_has_no_tools_no_mcp_and_asks_its_question_at_start() {
+    fn a_throwaway_fork_has_no_tools_no_mcp_and_takes_its_question_after_start() {
         let mut s = spec(vec![]);
         s.ephemeral = true;
         s.bootstrap = Some("-what is my cat's name?".into());
@@ -734,7 +749,7 @@ mod tests {
         let cmd = claude_command(&cfg(), &s, Path::new("/w/s.json"), Path::new("/w/m.json"), Some("new-id"), None);
         assert_eq!(
             cmd,
-            ["claude", "--settings", "/w/s.json", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--model", "m", "--permission-mode", "auto", "--resume", "old", "--fork-session", "--session-id", "new-id", "--", "-what is my cat's name?"]
+            ["claude", "--settings", "/w/s.json", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--model", "m", "--permission-mode", "auto", "--resume", "old", "--fork-session", "--session-id", "new-id"]
         );
         assert!(!cmd.iter().any(|a| a == "-p" || a == "--print"));
         assert_eq!(ephemeral_settings_json(&[]), r#"{"disableAllHooks":true}"#);
@@ -742,7 +757,7 @@ mod tests {
         let fresh = claude_command(&cfg(), &s, Path::new("/w/s.json"), Path::new("/w/m.json"), Some("new-id"), None);
         assert_eq!(
             fresh,
-            ["claude", "--settings", "/w/s.json", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--model", "m", "--permission-mode", "auto", "--session-id", "new-id", "--", "-what is my cat's name?"]
+            ["claude", "--settings", "/w/s.json", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--model", "m", "--permission-mode", "auto", "--session-id", "new-id"]
         );
     }
 

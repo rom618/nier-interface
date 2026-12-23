@@ -219,6 +219,55 @@ async fn new_topic_name(tx: &mut q::Tx, name: &str) -> ServiceResult<String> {
     }
 }
 
+async fn import_items(tx: &mut q::Tx, root: &Path, map: &PathMap, ids: &Ids, report: &mut ImportReport) -> ServiceResult<()> {
+    let mut items: HashMap<i64, i64> = HashMap::new();
+    let mut waits: Vec<(i64, i64)> = Vec::new();
+    for mut row in read_rows(&db_file(root, "items"))? {
+        let old = get_i64(&row, "id").unwrap_or(0);
+        row.remove("id");
+        if let Some(after) = get_i64(&row, "after_item") {
+            waits.push((old, after));
+        }
+        set_opt(&mut row, "after_item", None);
+        set_opt(&mut row, "woken_at", None);
+        remap(&mut row, "topic_id", &map.topics);
+        remap(&mut row, "thread_id", &ids.threads);
+        remap(&mut row, "target_topic_id", &map.topics);
+        remap(&mut row, "event_id", &ids.events);
+        let old_pending = get_i64(&row, "pending_id");
+        let new_pending = mp(&ids.pending, old_pending);
+        set_opt(&mut row, "pending_id", new_pending);
+        if old_pending.is_some() && new_pending.is_none() && matches!(get_str(&row, "state"), Some("open" | "selected")) {
+            row.insert("state".into(), Value::String("dismissed".into()));
+            row.insert("closed_line".into(), Value::String("not carried over: its prompt was still open on the source".into()));
+            row.insert("closed_by".into(), Value::String("nier".into()));
+        }
+        row.insert("laposte_mid".into(), Value::Null);
+        for col in ["log_path", "source_file"] {
+            if let Some(p) = get_str(&row, col).map(str::to_string) {
+                row.insert(col.into(), Value::String(map.rewrite(&p)));
+            }
+        }
+        if let (Some(file), Some(text), Some("open" | "selected")) = (get_str(&row, "source_file").map(str::to_string), get_str(&row, "source_text").map(str::to_string), get_str(&row, "state")) {
+            if q::open_item_source_taken(tx, &file, &text).await? {
+                for col in ["source_file", "source_line", "source_text"] {
+                    row.insert(col.into(), Value::Null);
+                }
+                report.lines.push(format!("WARN item \"{}\" is also open on this machine from the same todo line; its todo link was dropped", get_str(&row, "short").unwrap_or("")));
+            }
+        }
+        let new = q::insert_row(tx, "items", &row).await?;
+        items.insert(old, new);
+        bump(&mut report.counts, "items");
+    }
+    for (old, after) in waits {
+        if let (Some(&new), Some(&target)) = (items.get(&old), items.get(&after)) {
+            q::set_column(tx, "items", "after_item", new, Some(target)).await?;
+        }
+    }
+    Ok(())
+}
+
 async fn import_rows(tx: &mut q::Tx, root: &Path, map: &mut PathMap, report: &mut ImportReport) -> ServiceResult<Vec<TranscriptFile>> {
     let mut ids = Ids::default();
     let mut moved: Vec<(i64, i64)> = Vec::new();
@@ -337,37 +386,7 @@ async fn import_rows(tx: &mut q::Tx, root: &Path, map: &mut PathMap, report: &mu
         bump(&mut report.counts, "pending");
     }
 
-    for mut row in read_rows(&db_file(root, "items"))? {
-        row.remove("id");
-        remap(&mut row, "topic_id", &map.topics);
-        remap(&mut row, "thread_id", &ids.threads);
-        remap(&mut row, "target_topic_id", &map.topics);
-        remap(&mut row, "event_id", &ids.events);
-        let old_pending = get_i64(&row, "pending_id");
-        let new_pending = mp(&ids.pending, old_pending);
-        set_opt(&mut row, "pending_id", new_pending);
-        if old_pending.is_some() && new_pending.is_none() && matches!(get_str(&row, "state"), Some("open" | "selected")) {
-            row.insert("state".into(), Value::String("dismissed".into()));
-            row.insert("closed_line".into(), Value::String("not carried over: its prompt was still open on the source".into()));
-            row.insert("closed_by".into(), Value::String("nier".into()));
-        }
-        row.insert("laposte_mid".into(), Value::Null);
-        for col in ["log_path", "source_file"] {
-            if let Some(p) = get_str(&row, col).map(str::to_string) {
-                row.insert(col.into(), Value::String(map.rewrite(&p)));
-            }
-        }
-        if let (Some(file), Some(text), Some("open" | "selected")) = (get_str(&row, "source_file").map(str::to_string), get_str(&row, "source_text").map(str::to_string), get_str(&row, "state")) {
-            if q::open_item_source_taken(tx, &file, &text).await? {
-                for col in ["source_file", "source_line", "source_text"] {
-                    row.insert(col.into(), Value::Null);
-                }
-                report.lines.push(format!("WARN item \"{}\" is also open on this machine from the same todo line; its todo link was dropped", get_str(&row, "short").unwrap_or("")));
-            }
-        }
-        q::insert_row(tx, "items", &row).await?;
-        bump(&mut report.counts, "items");
-    }
+    import_items(tx, root, map, &ids, report).await?;
 
     for mut row in read_rows(&db_file(root, "topic_folders"))? {
         row.remove("id");

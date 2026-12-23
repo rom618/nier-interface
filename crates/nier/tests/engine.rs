@@ -323,12 +323,16 @@ async fn a_throwaway_without_a_session_to_fork_starts_a_new_one_and_discards_it(
     let engine = ClaudeCodeEngine::new(tmux.clone(), cfg.clone());
     let mut sp = spec(dir.path(), Some("route this"));
     sp.ephemeral = true;
+    let err = engine.start(sp.clone()).await.unwrap_err();
+    assert!(matches!(err, nier::engine::EngineError::NotReady(_)), "no input box, no question pasted: {err}");
+    assert!(!tmux.calls().iter().any(|c| c.args[0] == "paste-buffer") && tmux.sessions().is_empty());
+    tmux.set_pane("────────\n❯ \n────────\n");
     let handle = engine.start(sp.clone()).await.unwrap();
     let session = engine.session_id(&handle).await.unwrap();
-    let new = tmux.calls().into_iter().find(|c| c.args[0] == "new-session").unwrap();
+    let new = tmux.calls().into_iter().rev().find(|c| c.args[0] == "new-session").unwrap();
     let command = new.args.last().unwrap();
     assert!(command.contains(&format!("--session-id {session}")) && command.contains("--tools ''") && !command.contains("--resume"), "{command}");
-    assert!(!tmux.calls().iter().any(|c| c.args[0] == "paste-buffer"), "the question is on the command line");
+    assert!(!command.contains("route this") && tmux.calls().iter().any(|c| c.args[0] == "paste-buffer"), "the question is pasted once the input box shows");
     let project = nier::engine::claude_code::transcript::project_dir(&cfg.projects_dir, &sp.cwd);
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join(format!("{session}.jsonl")), "{}\n").unwrap();

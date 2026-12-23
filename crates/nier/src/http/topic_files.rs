@@ -1,5 +1,6 @@
 use crate::AppState;
 use crate::error::ServiceResult;
+use crate::services::previews;
 use crate::services::topic_files::{self, FileEntry, Saved};
 use crate::services::topics::{self, InfoPatch, TopicView};
 use axum::Json;
@@ -7,7 +8,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::{IntoParams, ToSchema};
 
@@ -46,6 +47,38 @@ pub async fn raw(State(state): State<AppState>, Path(id): Path<i64>, Query(q): Q
             (header::CONTENT_DISPOSITION, "inline"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             (header::CONTENT_SECURITY_POLICY, "sandbox allow-scripts"),
+        ],
+        file.bytes,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct PreviewIn {
+    pub path: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PreviewOut {
+    pub url: String,
+}
+
+#[utoipa::path(post, path = "/api/topics/{id}/folder/preview", params(("id" = i64, Path)), request_body = PreviewIn, responses((status = 200, body = PreviewOut, description = "url is /preview/<token>: valid 60 s and for one load; allowed to a read-only person (it reads)"), (status = 400, description = "path outside the topic or hidden"), (status = 404), (status = 413, description = "over raw_max_bytes")))]
+pub async fn preview(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<PreviewIn>) -> ServiceResult<Json<PreviewOut>> {
+    Ok(Json(PreviewOut { url: previews::mint(&state, id, &body.path).await? }))
+}
+
+#[utoipa::path(get, path = "/preview/{token}", params(("token" = String, Path)), responses((status = 200, description = "the file bytes once, content type by extension, Content-Security-Policy sandbox allow-scripts, no auth: the token is the credential"), (status = 404, description = "unknown, used or expired token")))]
+pub async fn preview_page(State(state): State<AppState>, Path(token): Path<String>) -> ServiceResult<Response> {
+    let file = state.previews.take(&token, std::time::Instant::now()).ok_or(crate::error::ServiceError::NotFound)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, file.content_type),
+            (header::CONTENT_DISPOSITION, "inline"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_SECURITY_POLICY, "sandbox allow-scripts"),
+            (header::REFERRER_POLICY, "no-referrer"),
+            (header::CACHE_CONTROL, "no-store"),
         ],
         file.bytes,
     )

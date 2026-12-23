@@ -12,7 +12,7 @@ type Lists = Partial<Record<FolderDir, FileEntry[]>>;
 
 interface Preview {
   entry: FileEntry;
-  html?: string;
+  frame?: string;
   md?: string;
   text?: string;
   url?: string;
@@ -49,7 +49,7 @@ function PreviewModal({ topic, preview, onClose }: { topic: number; preview: Pre
         </div>
         <div className="fpb" id="filePreview">
           {preview.error && <p className="note">{preview.error}</p>}
-          {preview.html !== undefined && <iframe title={entry.path} sandbox="allow-scripts" srcDoc={preview.html} />}
+          {preview.frame && <iframe title={entry.path} sandbox="allow-scripts" src={preview.frame} />}
           {preview.md !== undefined && <Md source={preview.md} />}
           {preview.text !== undefined && <pre className="fpt">{preview.text}</pre>}
           {preview.url && <img src={preview.url} alt={baseName(entry.path)} />}
@@ -157,11 +157,15 @@ export function FilesPanel({ topic }: { topic: number }) {
     const kind = previewKind(e.path);
     setPreview({ entry: e });
     try {
+      if (kind === "html") {
+        setPreview({ entry: e, frame: await api.previewUrl(topic, e.path) });
+        return;
+      }
       const blob = await api.fetchRaw(topic, e.path);
       if (kind === "image") setPreview({ entry: e, url: URL.createObjectURL(new Blob([blob], { type: imageType(e.path) })) });
       else {
         const text = await blob.text();
-        setPreview({ entry: e, ...(kind === "html" ? { html: text } : kind === "md" ? { md: text } : { text }) });
+        setPreview({ entry: e, ...(kind === "md" ? { md: text } : { text }) });
       }
     } catch (err) {
       setPreview({ entry: e, error: err instanceof api.ApiError && err.status === 413 ? "Too large to preview. Open it on desktop." : msg(err) });

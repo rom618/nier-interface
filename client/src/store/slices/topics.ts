@@ -6,6 +6,7 @@ import {
   type InfoPatch,
   type Thread,
 } from "../../api/types";
+import { initialEngine, pickable } from "../../logic/engines";
 import { type ThreadAccounts, type ThreadRoutes } from "../../logic/accounts";
 import { defaultThread, findThread, nextWait, waitTargets } from "../../logic/threads";
 import * as api from "../../api/client";
@@ -257,6 +258,11 @@ export function createTopicNamed(name: string, engine: string, slot: number | nu
       afterCreation();
     },
   );
+}
+
+export async function startEngine(preferred: string | undefined): Promise<string> {
+  await rt.enginesLoad;
+  return initialEngine(pickable(getState().engines), preferred);
 }
 
 export function createThreadNamed(title: string, engine: string) {
