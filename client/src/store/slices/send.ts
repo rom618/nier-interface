@@ -165,6 +165,7 @@ export function resumeUnsent() {
       rt.shown.set(u.clientId, id);
       if (claim) rt.inFlight.set(id, { thread, text: u.text, shell: u.shell, now: u.now, clientId: u.clientId, remember: true });
       void loadThread(thread).then(() => {
+        if (rt.shown.get(u.clientId) !== id) return;
         const list = getState().events[thread] ?? [];
         if (!list.some((e) => e.id === id)) {
           const seq = (list.length ? list[list.length - 1].seq : 0) + 1;

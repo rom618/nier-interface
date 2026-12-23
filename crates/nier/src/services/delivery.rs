@@ -181,10 +181,10 @@ async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: 
 }
 
 pub async fn flush(state: &AppState, thread_id: i64) {
-    if state.turn_active(thread_id) || state.dialog_shown(thread_id).await {
-        return;
-    }
     loop {
+        if state.turn_active(thread_id) || state.dialog_shown(thread_id).await {
+            return;
+        }
         let rows = match crate::db::held::list(&state.pool, thread_id).await {
             Ok(rows) => state.lanes.take_held(rows),
             Err(e) => {
