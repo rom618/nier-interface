@@ -15,7 +15,8 @@ const WALK_CAP: usize = 1_000_000;
 const SCAN_DEPTH: u8 = 3;
 const RUSTC_INFO: &str = ".rustc_info.json";
 const CACHEDIR_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
-const PROC: &str = "/proc";
+pub(crate) const PROC: &str = "/proc";
+pub(crate) static SWEEP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const IN_USE: &str = "in use:";
 const MAIN_REFS: [&str; 3] = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/heads/main"];
 
@@ -67,7 +68,7 @@ pub fn is_idle(newest: SystemTime, now: SystemTime, min: Duration) -> bool {
     now.duration_since(newest).is_ok_and(|age| age >= min)
 }
 
-fn newest_mtime(path: &Path, depth: u8) -> Option<SystemTime> {
+pub(crate) fn newest_mtime(path: &Path, depth: u8) -> Option<SystemTime> {
     let meta = path.symlink_metadata().ok()?;
     let mut newest = meta.modified().ok()?;
     if depth > 0 && meta.is_dir() {
@@ -80,7 +81,7 @@ fn newest_mtime(path: &Path, depth: u8) -> Option<SystemTime> {
     Some(newest)
 }
 
-fn tree_bytes(root: &Path) -> i64 {
+pub(crate) fn tree_bytes(root: &Path) -> i64 {
     use std::os::unix::fs::MetadataExt;
     let mut stack = vec![root.to_path_buf()];
     let mut linked: HashSet<(u64, u64)> = HashSet::new();
@@ -275,12 +276,12 @@ async fn remove_worktree(main: &Path, wt: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn holders_of(scratch: &Path, paths: &[PathBuf]) -> std::io::Result<HashMap<PathBuf, Holder>> {
+pub(crate) fn holders_of(proc_root: &Path, scratch: &Path, paths: &[PathBuf]) -> std::io::Result<HashMap<PathBuf, Holder>> {
     let scratch = scratch.canonicalize()?;
     let real: Vec<(&PathBuf, PathBuf)> = paths.iter().filter_map(|p| Some((p, p.canonicalize().ok()?))).collect();
     let canonical: Vec<PathBuf> = real.iter().map(|(_, c)| c.clone()).collect();
     let scope = if canonical.iter().all(|c| c.starts_with(&scratch)) { scratch.as_path() } else { Path::new("/") };
-    let held = proc_use::holders(Path::new(PROC), scope, &canonical)?;
+    let held = proc_use::holders(proc_root, scope, &canonical)?;
     Ok(real.into_iter().filter_map(|(p, c)| Some((p.clone(), held.get(&c)?.clone()))).collect())
 }
 
@@ -289,6 +290,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 }
 
 struct Sweep {
+    scratch: PathBuf,
     dry_run: bool,
     now: SystemTime,
     held: HashMap<PathBuf, Holder>,
@@ -314,6 +316,19 @@ impl Sweep {
         self.report.bytes += bytes;
         let status = if removed { STATUS_REMOVED } else { STATUS_PLANNED };
         self.report.entries.push(SweepEntry { topic_id, kind: kind.into(), path: dir.to_string_lossy().into_owned(), bytes, status: status.into() });
+    }
+
+    async fn taken_since_the_survey(&mut self, topic_id: i64, dir: &Path, used: Option<SystemTime>) -> bool {
+        let (scratch, path) = (self.scratch.clone(), dir.to_path_buf());
+        let now = blocking(move || holders_of(Path::new(PROC), &scratch, std::slice::from_ref(&path)).map(|mut h| (h.remove(&path), newest_mtime(&path, 2)))).await;
+        match now {
+            Ok(Ok((Some(h), _))) => self.skip(topic_id, dir, &h.reason()),
+            Ok(Ok((None, at))) if used.is_some() && at != used => self.skip(topic_id, dir, "used while this sweep ran"),
+            Ok(Ok(_)) => return false,
+            Ok(Err(e)) => self.fail(topic_id, dir, &format!("cannot tell what is in use: {e}")),
+            Err(e) => self.fail(topic_id, dir, &e),
+        }
+        true
     }
 
     async fn topic(&mut self, topic_id: i64, found: &[Found]) {
@@ -347,6 +362,9 @@ impl Sweep {
         let owned = dir.to_path_buf();
         let Ok(bytes) = blocking(move || tree_bytes(&owned)).await else { return self.fail(topic_id, dir, "size walk failed") };
         if !self.dry_run {
+            if self.taken_since_the_survey(topic_id, dir, newest).await {
+                return;
+            }
             let owned = dir.to_path_buf();
             match blocking(move || std::fs::remove_dir_all(owned)).await {
                 Ok(Ok(())) => {}
@@ -379,6 +397,9 @@ impl Sweep {
             return false;
         };
         if !self.dry_run {
+            if self.taken_since_the_survey(topic_id, dir, None).await {
+                return false;
+            }
             if let Err(e) = remove_worktree(&main, dir).await {
                 self.fail(topic_id, dir, &e);
                 return false;
@@ -389,7 +410,7 @@ impl Sweep {
     }
 }
 
-fn topic_dirs(scratch: &Path) -> Vec<(i64, PathBuf)> {
+pub(crate) fn topic_dirs(scratch: &Path) -> Vec<(i64, PathBuf)> {
     let mut out: Vec<(i64, PathBuf)> = subdirs(scratch).into_iter().filter_map(|p| Some((p.file_name()?.to_str()?.parse().ok()?, p))).collect();
     out.sort();
     out
@@ -400,18 +421,20 @@ type Survey = (Vec<(i64, Vec<Found>)>, HashMap<PathBuf, Holder>);
 fn survey(scratch: &Path) -> std::io::Result<Survey> {
     let topics: Vec<(i64, Vec<Found>)> = topic_dirs(scratch).into_iter().map(|(id, dir)| (id, find(&dir.join(topic_files::WORK)))).collect();
     let paths: Vec<PathBuf> = topics.iter().flat_map(|(_, found)| found.iter().map(|f| f.path.clone())).collect();
-    let held = if paths.is_empty() { HashMap::new() } else { holders_of(scratch, &paths)? };
+    let held = if paths.is_empty() { HashMap::new() } else { holders_of(Path::new(PROC), scratch, &paths)? };
     Ok((topics, held))
 }
 
 pub async fn run(state: &AppState, dry_run: bool) -> ServiceResult<SweepReport> {
+    let _lock = SWEEP_LOCK.lock().await;
     let report = SweepReport { dry_run, worktrees: 0, targets: 0, bytes: 0, errors: 0, entries: Vec::new(), skipped: Vec::new() };
     let scratch = state.config.scratch_dir.clone();
-    let (topics, held) = blocking(move || survey(&scratch))
+    let at = scratch.clone();
+    let (topics, held) = blocking(move || survey(&at))
         .await
         .map_err(ServiceError::Internal)?
         .map_err(|e| ServiceError::Internal(format!("cannot tell what is in use: {e}")))?;
-    let mut sweep = Sweep { dry_run, now: SystemTime::now(), held, report };
+    let mut sweep = Sweep { scratch, dry_run, now: SystemTime::now(), held, report };
     for (id, found) in &topics {
         sweep.topic(*id, found).await;
     }

@@ -1,0 +1,170 @@
+mod common;
+use nier::services::low_disk::{self, Limits, LowDiskReport, Memory, Mode};
+use nier::services::scratch_sweep;
+use std::collections::BTreeSet;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::time::{Duration, Instant, SystemTime};
+
+const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# cargo cache dir\n";
+const HOUR: u64 = 3600;
+const DAY: u64 = 24 * HOUR;
+
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn sleep_in(dir: &Path) -> Running {
+    Running(Command::new("sleep").arg("60").current_dir(dir).spawn().unwrap())
+}
+
+fn age(path: &Path, secs: u64) {
+    let t = SystemTime::now() - Duration::from_secs(secs);
+    std::fs::File::open(path).unwrap().set_modified(t).unwrap();
+}
+
+fn target(env: &common::Env, topic: i64, name: &str, secs: u64) -> PathBuf {
+    let t = env.state.config.scratch_dir.join(format!("{topic}/work/{name}"));
+    std::fs::create_dir_all(t.join("debug")).unwrap();
+    std::fs::write(t.join("CACHEDIR.TAG"), TAG).unwrap();
+    std::fs::write(t.join("debug/big.bin"), vec![1u8; 4096]).unwrap();
+    for p in [t.join("debug/big.bin"), t.join("debug"), t.join("CACHEDIR.TAG"), t.clone()] {
+        age(&p, secs);
+    }
+    t
+}
+
+fn size(t: &Path) -> u64 {
+    [t.join("CACHEDIR.TAG"), t.join("debug/big.bin")].iter().map(|p| p.metadata().unwrap().blocks() * 512).sum()
+}
+
+fn limits(stop: u64) -> Limits {
+    Limits { start: 1 << 40, stop, urgent: 0, topic_max: u64::MAX, min_idle: Duration::from_secs(HOUR), live_recent: Duration::from_secs(6 * HOUR) }
+}
+
+async fn run(env: &common::Env, mode: Mode, limits: &Limits, dry_run: bool, live: &[i64]) -> LowDiskReport {
+    env.disk.set_path(&env.state.config.scratch_dir, 1, 0);
+    let live: BTreeSet<i64> = live.iter().copied().collect();
+    let mut memory = Memory::new(Instant::now());
+    low_disk::pass_with(&env.state, mode, limits, dry_run, &mut memory, &live, Path::new("/proc")).await.unwrap()
+}
+
+fn removed(r: &LowDiskReport) -> Vec<String> {
+    r.entries.iter().map(|e| e.path.rsplit('/').next().unwrap().to_string()).collect()
+}
+
+fn reason(r: &LowDiskReport, dir: &Path) -> String {
+    r.skipped.iter().find(|s| s.path == dir.to_string_lossy()).map(|s| s.reason.clone()).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn low_mode_removes_the_oldest_folders_until_the_stop_level() {
+    let env = common::env().await;
+    let made: Vec<PathBuf> = [("d1", 1), ("d2", 2), ("d3", 3), ("d4", 4)].iter().map(|(n, d)| target(&env, 5, n, d * DAY)).collect();
+    let r = run(&env, Mode::Low, &limits(2 * size(&made[0])), false, &[]).await;
+    assert_eq!((removed(&r), r.not_needed, r.errors), (vec!["d4".to_string(), "d3".to_string()], 2, 0), "{r:?}");
+    assert!(made[0].exists() && made[1].exists() && !made[2].exists() && !made[3].exists());
+    assert_eq!(r.freed, 4 * size(&made[0]) / 2);
+    assert!(r.entries.iter().all(|e| e.status == scratch_sweep::STATUS_REMOVED));
+}
+
+#[tokio::test]
+async fn low_mode_does_nothing_above_the_start_level() {
+    let env = common::env().await;
+    let old = target(&env, 5, "old", 30 * DAY);
+    let bounds = Limits { start: 0, ..limits(u64::MAX) };
+    let r = run(&env, Mode::Low, &bounds, false, &[]).await;
+    assert_eq!((r.removed, r.not_needed), (0, 1), "{r:?}");
+    assert!(old.exists());
+}
+
+#[tokio::test]
+async fn a_folder_a_process_uses_is_kept_and_the_next_oldest_goes() {
+    let env = common::env().await;
+    let held = target(&env, 5, "held", 9 * DAY);
+    let next = target(&env, 5, "next", 5 * DAY);
+    let newest = target(&env, 5, "newest", 2 * DAY);
+    let running = sleep_in(&held);
+    let r = run(&env, Mode::Low, &limits(size(&next)), false, &[]).await;
+    assert_eq!((removed(&r), r.kept_process), (vec!["next".to_string()], 1), "{r:?}");
+    assert_eq!(reason(&r, &held), format!("in use: sleep pid {} (cwd)", running.0.id()));
+    assert!(held.exists() && !next.exists() && newest.exists());
+}
+
+#[tokio::test]
+async fn a_folder_used_in_the_last_hour_is_kept() {
+    let env = common::env().await;
+    let recent = target(&env, 5, "recent", 20 * 60);
+    let r = run(&env, Mode::Low, &limits(u64::MAX), false, &[]).await;
+    assert_eq!((r.removed, r.kept_recent), (0, 1), "{r:?}");
+    assert_eq!(reason(&r, &recent), "used 20 min ago");
+    assert!(recent.exists());
+}
+
+#[tokio::test]
+async fn a_topic_with_a_working_agent_keeps_folders_used_in_the_last_six_hours() {
+    let env = common::env().await;
+    let three = target(&env, 5, "three", 3 * HOUR);
+    let eight = target(&env, 5, "eight", 8 * HOUR);
+    let r = run(&env, Mode::Low, &limits(u64::MAX), false, &[5]).await;
+    assert_eq!((removed(&r), r.kept_live), (vec!["eight".to_string()], 1), "{r:?}");
+    assert_eq!(reason(&r, &three), "in use: agent working in this topic, used 3 h ago");
+    assert!(three.exists() && !eight.exists());
+}
+
+#[tokio::test]
+async fn urgent_mode_takes_recent_folders_only_until_urgency_ends_and_never_a_used_one() {
+    let env = common::env().await;
+    let held = target(&env, 5, "held", 50 * 60);
+    let older = target(&env, 5, "older", 30 * 60);
+    let newer = target(&env, 5, "newer", 10 * 60);
+    let running = sleep_in(&held);
+    let bounds = Limits { urgent: size(&older), ..limits(u64::MAX) };
+    let r = run(&env, Mode::Urgent, &bounds, false, &[5]).await;
+    assert_eq!((removed(&r), r.not_needed, r.kept_process), (vec!["older".to_string()], 1, 1), "{r:?}");
+    assert_eq!(reason(&r, &held), format!("in use: sleep pid {} (cwd)", running.0.id()));
+    assert!(held.exists() && !older.exists() && newer.exists());
+}
+
+#[tokio::test]
+async fn size_mode_trims_only_the_topic_over_its_limit_oldest_first() {
+    let env = common::env().await;
+    let a = target(&env, 5, "a", 4 * DAY);
+    let b = target(&env, 5, "b", 3 * DAY);
+    let c = target(&env, 5, "c", 2 * DAY);
+    let other = target(&env, 6, "other", 9 * DAY);
+    let bounds = Limits { topic_max: size(&a) * 5 / 4, ..limits(u64::MAX) };
+    let r = run(&env, Mode::Size, &bounds, false, &[]).await;
+    assert_eq!((removed(&r), r.not_needed), (vec!["a".to_string(), "b".to_string()], 1), "{r:?}");
+    assert!(!a.exists() && !b.exists() && c.exists() && other.exists());
+}
+
+#[tokio::test]
+async fn size_mode_counts_a_used_folder_but_does_not_remove_it() {
+    let env = common::env().await;
+    let held = target(&env, 5, "held", 4 * DAY);
+    let d = target(&env, 5, "d", 3 * DAY);
+    let e = target(&env, 5, "e", 2 * DAY);
+    let _running = sleep_in(&held);
+    let bounds = Limits { topic_max: size(&d) * 9 / 4, ..limits(u64::MAX) };
+    let r = run(&env, Mode::Size, &bounds, false, &[]).await;
+    assert_eq!((removed(&r), r.kept_process), (vec!["d".to_string()], 1), "{r:?}");
+    assert!(held.exists() && !d.exists() && e.exists());
+}
+
+#[tokio::test]
+async fn a_dry_run_lists_in_the_same_order_and_removes_nothing() {
+    let env = common::env().await;
+    let young = target(&env, 5, "young", 2 * DAY);
+    let old = target(&env, 6, "old", 8 * DAY);
+    let r = run(&env, Mode::Low, &limits(u64::MAX), true, &[]).await;
+    assert_eq!(removed(&r), vec!["old".to_string(), "young".to_string()], "{r:?}");
+    assert!(r.entries.iter().all(|e| e.status == scratch_sweep::STATUS_PLANNED));
+    assert!(young.exists() && old.exists());
+}

@@ -90,6 +90,10 @@ impl Watch {
         self.status.lock().unwrap().clone()
     }
 
+    pub fn free_of(&self, path: &Path) -> std::io::Result<u64> {
+        Ok(self.probe.free_bytes(path)?.1)
+    }
+
     pub fn is_full(&self) -> bool {
         self.status.lock().unwrap().full
     }

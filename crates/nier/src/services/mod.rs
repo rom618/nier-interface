@@ -39,6 +39,7 @@ pub mod item_actions;
 pub mod item_alarm;
 pub mod items;
 pub mod laposte;
+pub mod low_disk;
 pub mod migrate;
 pub mod model;
 pub mod pending;

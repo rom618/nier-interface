@@ -44,6 +44,7 @@ const RANKS: &[(&str, u8)] = &[
     ("main", 9),
     ("me", 6),
     ("model", 2),
+    ("low_disk", 7),
     ("message", 3),
     ("migrate", 6),
     ("mirror", 6),

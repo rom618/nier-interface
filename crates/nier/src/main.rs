@@ -166,6 +166,9 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
     nier::services::topics::ensure_chat(&state).await?;
     nier::services::workers::spawn_sweeper(state.clone());
     nier::services::disk::spawn_disk_watch(state.clone());
+    if nier::services::scratch_sweep::enabled() {
+        nier::services::low_disk::spawn(state.clone());
+    }
     nier::services::warming::spawn_warmer(state.clone());
     nier::services::item_alarm::spawn(state.clone());
     if state.config.sort_weekly {
