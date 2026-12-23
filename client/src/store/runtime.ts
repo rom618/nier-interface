@@ -11,6 +11,7 @@ export const rt = {
   stream: null as { close(): void } | null,
   streamSeen: false,
   refreshing: null as Promise<void> | null,
+  enginesLoad: Promise.resolve() as Promise<void>,
   refreshBuf: null as StreamMessage[] | null,
   usageTimer: undefined as ReturnType<typeof setInterval> | undefined,
   meTimer: undefined as ReturnType<typeof setInterval> | undefined,

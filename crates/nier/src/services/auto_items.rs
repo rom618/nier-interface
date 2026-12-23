@@ -7,6 +7,7 @@ use crate::services::items::{self, normalized_text};
 use crate::services::pending::Choice;
 use crate::services::topics::TopicKind;
 use serde::Deserialize;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub const MODEL: &str = "haiku";
@@ -85,7 +86,7 @@ const REQUEST_MARKERS: [&str; 27] = [
 ];
 
 fn has_marker(text: &str) -> bool {
-    let text = text.to_lowercase();
+    let text = text.to_lowercase().replace("sans ton accord", "").replace("avant ton accord", "");
     REQUEST_MARKERS.iter().any(|m| text.contains(m))
 }
 
@@ -138,6 +139,23 @@ fn folded(text: &str) -> String {
 
 const TEMPLATE: &str = include_str!("../../prompts/auto_items.txt");
 
+fn example_questions() -> &'static [String] {
+    static EXAMPLES: OnceLock<Vec<String>> = OnceLock::new();
+    EXAMPLES.get_or_init(|| {
+        let mut found = Vec::new();
+        let mut rest = TEMPLATE;
+        while let Some(open) = rest.find('"') {
+            let Some(len) = rest[open + 1..].find('"') else { break };
+            let span = &rest[open + 1..open + 1 + len];
+            if span.ends_with('?') {
+                found.push(normalized_text(span));
+            }
+            rest = &rest[open + len + 2..];
+        }
+        found
+    })
+}
+
 pub fn prompt(reply: &str, open: &[(i64, String, String)], topic: &str) -> String {
     let reply: String = reply.trim().chars().take(REPLY_CHARS).collect();
     let mut list = String::new();
@@ -188,6 +206,10 @@ pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>,
             tracing::debug!(thread_id, kind = %raw.kind, quote = %quote, "item dropped: its quote asks nothing of the person");
             continue;
         }
+        if example_questions().contains(&normalized_text(&text)) && !reply.contains(&normalized_text(&text)) {
+            tracing::debug!(thread_id, kind = %raw.kind, "item dropped: its text is an example from the prompt");
+            continue;
+        }
         if !answer_fits(raw.answer.as_deref(), choices.len()) {
             tracing::warn!(thread_id, kind = %raw.kind, answer = ?raw.answer, choices = choices.len(), "question kept as open: its answer type and its choices do not fit");
             choices.clear();
@@ -221,8 +243,22 @@ fn after_turn(state: &AppState, thread_id: i64, reply: TurnReply) {
     let Some(event_id) = reply.event_id else { return };
     let state = state.clone();
     tokio::spawn(async move {
-        if let Err(e) = run(&state, thread_id, &reply.text, event_id, reply.started).await {
-            tracing::warn!(thread_id, error = %e, "items from the reply not made");
+        let Err(e) = run(&state, thread_id, &reply.text, event_id, reply.started).await else { return };
+        tracing::warn!(thread_id, error = %e, "items from the reply not made");
+        if !matches!(e, crate::error::ServiceError::Timeout(_)) {
+            return;
+        }
+        let delay = Duration::from_millis(state.config.auto_items_retry_ms);
+        tracing::info!(thread_id, retry_in_ms = delay.as_millis() as u64, "classifying the reply again after a timeout");
+        tokio::time::sleep(delay).await;
+        match items_q::assistant_text_after(&state.pool, thread_id, event_id).await {
+            Ok(false) => {}
+            Ok(true) => return tracing::info!(thread_id, "no retry: a newer reply exists"),
+            Err(e) => return tracing::warn!(thread_id, error = %e, "no retry: the newer replies could not be read"),
+        }
+        match run(&state, thread_id, &reply.text, event_id, reply.started).await {
+            Ok(made) => tracing::info!(thread_id, made = made.len(), "the retry classified the reply"),
+            Err(e) => tracing::warn!(thread_id, error = %e, "items from the reply not made after the retry"),
         }
     });
 }
@@ -239,7 +275,7 @@ pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64, t
     let open = items_q::open_of_topic_for_person(&state.pool, topic.id).await?;
     let listed: Vec<(i64, String, String)> = open.iter().map(|r| (r.id, r.kind.clone(), r.text.clone())).collect();
     let started = Instant::now();
-    let answer = crate::services::side::throwaway(state, format!("{PREFIX}{thread_id}-{}", now_ms()), MODEL, crate::services::laposte::worker_env(), &prompt(reply, &listed, &topic.name), WAIT).await?;
+    let answer = crate::services::side::throwaway(state, format!("{PREFIX}{thread_id}-{}", now_ms()), MODEL, crate::services::laposte::worker_env(), &crate::engine::from_app(&prompt(reply, &listed, &topic.name)), WAIT).await?;
     let found = validate(thread_id, &answer, reply).map_err(|e| crate::error::ServiceError::Internal(format!("the classifier's answer was not usable: {e}")))?;
     tracing::info!(thread_id, ms = started.elapsed().as_millis() as u64, found = found.len(), "reply classified for items");
     if found.is_empty() || events_q::last_text_kind(&state.pool, thread_id).await?.as_deref() == Some("user_text") {
@@ -364,6 +400,31 @@ mod tests {
         ] {
             assert!(p.contains(rule), "{rule}\n{p}");
         }
+    }
+
+    #[test]
+    fn a_question_copied_from_the_prompts_examples_is_dropped_unless_the_reply_has_it() {
+        let ex = "Je fusionne <A> puis <B> ?";
+        let run = |reply: &str| {
+            let answer = json!({"items": [{"kind": "question", "text": ex, "quote": "Je lance la fusion ?", "answer": "yes_no", "choices": ["Oui", "Non"]}]}).to_string();
+            validate(1, &answer, reply).unwrap().len()
+        };
+        assert_eq!(run("Je lance la fusion ?"), 0);
+        assert_eq!(run(&format!("{ex} Je lance la fusion ?")), 1);
+    }
+
+    #[test]
+    fn a_sentence_saying_the_assistant_did_not_act_without_the_accord_is_no_request() {
+        let text = "MySQL garde ces journaux 30 jours.";
+        let quote = "**À décider :** MySQL garde ces journaux 30 jours, et ils se rempliront de nouveau. Je propose de passer à 3 jours dans la configuration de la pile vertige. Je n'ai pas touché ce réglage sans ton accord.";
+        let answer = json!({"items": [{"kind": "question", "text": "Pour le tableau de bord, je le dépose dans le gestionnaire de tickets ou on laisse ?", "quote": quote, "answer": "yes_no", "choices": ["Oui", "Non"]}]}).to_string();
+        assert!(validate(1, &answer, quote).unwrap().is_empty());
+        let answer = json!({"items": [{"kind": "question", "text": text, "quote": quote, "answer": "yes_no", "choices": ["Oui", "Non"]}]}).to_string();
+        assert!(validate(1, &answer, quote).unwrap().is_empty());
+        assert!(!has_marker("Je n'ai pas touché ce réglage sans ton accord."));
+        assert!(!has_marker("Rien avant ton accord."));
+        assert!(has_marker("Je le fais si tu es d'accord ?"));
+        assert!(has_marker("Je te demande ton accord pour lancer l'installateur."));
     }
 
     #[test]

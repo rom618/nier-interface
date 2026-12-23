@@ -249,6 +249,7 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
   const rawArg = rest.join(" ").trim();
   const arg = rawArg.toLowerCase();
   const route = routeFor(cmd, getState().commands[thread] ?? []);
+  await rt.enginesLoad;
   const f = findThread(getState().topics, thread);
   if (f && !commandAllowed(cmd, capsOf(getState().engines, f.thread.engine))) {
     localEvent(thread, "system", { text: `/${cmd} is not available with ${f.thread.engine}` }, "system");

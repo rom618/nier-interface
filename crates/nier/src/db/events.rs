@@ -424,16 +424,19 @@ pub async fn withdraw(pool: &Pool, thread_id: i64, id: i64) -> Result<(), DbErro
     tx.commit().await
 }
 
+pub const FAIL_HELD_QUEUED_SQL: &str = "UPDATE events SET internal = 1, body_json = json_set(body_json, '$.delivery', 'failed', '$.error', ?) WHERE kind = 'user_text' AND rewound_at IS NULL AND json_extract(body_json, '$.delivery') = 'queued' AND json_extract(body_json, '$.from_held') = 1 RETURNING id";
+pub const FAIL_QUEUED_SQL: &str = "UPDATE events SET body_json = json_set(body_json, '$.delivery', 'failed', '$.error', ?) WHERE kind = 'user_text' AND rewound_at IS NULL AND json_extract(body_json, '$.delivery') = 'queued' RETURNING thread_id, id";
+
 pub async fn fail_stale_queued(pool: &Pool, error: &str, held_error: &str) -> Result<Vec<(i64, i64)>, DbError> {
     let mut tx = super::begin_write(pool).await?;
-    let superseded: Vec<i64> = sqlx::query_scalar("UPDATE events SET internal = 1, body_json = json_set(body_json, '$.delivery', 'failed', '$.error', ?) WHERE kind = 'user_text' AND rewound_at IS NULL AND json_extract(body_json, '$.delivery') = 'queued' AND json_extract(body_json, '$.from_held') = 1 RETURNING id")
+    let superseded: Vec<i64> = sqlx::query_scalar(FAIL_HELD_QUEUED_SQL)
         .bind(held_error)
         .fetch_all(&mut *tx)
         .await?;
     for id in superseded {
         sqlx::query("DELETE FROM events_fts WHERE rowid = ?").bind(id).execute(&mut *tx).await?;
     }
-    let rows = sqlx::query_as("UPDATE events SET body_json = json_set(body_json, '$.delivery', 'failed', '$.error', ?) WHERE kind = 'user_text' AND rewound_at IS NULL AND json_extract(body_json, '$.delivery') = 'queued' RETURNING thread_id, id")
+    let rows = sqlx::query_as(FAIL_QUEUED_SQL)
         .bind(error)
         .fetch_all(&mut *tx)
         .await?;
