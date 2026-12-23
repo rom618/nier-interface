@@ -336,6 +336,7 @@ impl<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64>>>> Pass<'_, L>
             let path = c.path.to_string_lossy();
             let tier = if tier == Tier::Free { "free" } else { "soft" };
             tracing::info!(target: "applog", component = "low_disk", topic = c.topic_id, path = %path, tier, idle_h = self.idle(c).as_secs() / 3600, bytes, "build folder removed");
+            tracing::info!(kind = scratch_sweep::KIND_TARGET, topic = c.topic_id, path = %path, bytes, "removed");
         }
         self.report.removed += 1;
         self.report.freed += bytes;

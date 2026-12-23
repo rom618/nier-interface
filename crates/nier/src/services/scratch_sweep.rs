@@ -21,7 +21,7 @@ pub const ASK_OPEN_MAX: usize = 10;
 const QUESTION: &str = "worktree:";
 const VERB: &str = "scratch-worktree";
 const CHANGED_SINCE: &str = "not removed: the worktree changed since the question";
-const NAMED_COMMITS: usize = 10;
+const NAMED_MAX: usize = 10;
 pub(crate) static SWEEP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const IN_USE: &str = "in use:";
 
@@ -109,9 +109,7 @@ impl Sweep {
         }
         self.report.bytes += bytes;
         if removed {
-            let path = dir.to_string_lossy();
-            let what = if kind == KIND_WORKTREE { "worktree removed" } else { "build folder removed" };
-            tracing::info!(target: "applog", component = "scratch_sweep", topic = topic_id, path = %path, bytes, "{what}");
+            log_removal(topic_id, kind, dir, bytes);
         }
         let status = if removed { STATUS_REMOVED } else { STATUS_PLANNED };
         self.report.entries.push(SweepEntry { topic_id, kind: kind.into(), path: dir.to_string_lossy().into_owned(), bytes, status: status.into() });
@@ -268,22 +266,46 @@ fn counted(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
-fn what_is_lost(loss: &Loss, unpushed: usize) -> String {
-    let files = counted(loss.uncommitted, "uncommitted file");
-    if !loss.loose.is_empty() {
-        let mut named: Vec<String> = loss.loose.iter().take(NAMED_COMMITS).cloned().collect();
-        if loss.loose.len() > NAMED_COMMITS {
-            named.push(format!("and {} more", loss.loose.len() - NAMED_COMMITS));
-        }
-        let them = if loss.loose.len() == 1 { "it" } else { "them" };
-        return format!("Removing it would lose {files} and {} on no branch ({}); git would delete {them} after a while.", counted(loss.loose.len(), "commit"), named.join("; "));
+fn log_removal(topic_id: i64, kind: &str, dir: &Path, bytes: i64) {
+    let path = dir.to_string_lossy();
+    let what = if kind == KIND_WORKTREE { "worktree removed" } else { "build folder removed" };
+    tracing::info!(target: "applog", component = "scratch_sweep", topic = topic_id, path = %path, bytes, "{what}");
+    tracing::info!(kind, topic = topic_id, path = %path, bytes, "removed");
+}
+
+fn named(all: &[String], separator: &str) -> String {
+    let mut named: Vec<String> = all.iter().take(NAMED_MAX).cloned().collect();
+    if all.len() > NAMED_MAX {
+        named.push(format!("and {} more", all.len() - NAMED_MAX));
     }
+    named.join(separator)
+}
+
+fn what_is_lost(loss: &Loss, unpushed: usize) -> String {
+    let mut lost = vec![counted(loss.uncommitted, "uncommitted file")];
+    if !loss.ignored.is_empty() {
+        lost.push(format!("the ignored {}", named(&loss.ignored, ", ")));
+    }
+    lost.extend(loss.operations.iter().map(|operation| format!("an unfinished {operation}")));
+    if !loss.hidden.is_empty() {
+        lost.push(format!("the changes git hides in {}", named(&loss.hidden, ", ")));
+    }
+    if !loss.commits.is_empty() {
+        lost.push(format!("{} on no branch ({})", counted(loss.commits.len(), "commit"), named(&loss.commits, "; ")));
+    }
+    let last = lost.pop().unwrap_or_default();
+    let lost = if lost.is_empty() { last } else { format!("{} and {last}", lost.join(", ")) };
     let kept = match (loss.branch == "HEAD", unpushed) {
         (true, _) => "Its commits stay in the repository.".to_string(),
         (false, 0) => "The branch stays in the repository.".to_string(),
         (false, n) => format!("The branch stays in the repository with its {}.", counted(n, "unpushed commit")),
     };
-    format!("Removing it would lose {files}. {kept}")
+    if loss.commits.is_empty() {
+        return format!("Removing it would lose {lost}. {kept}");
+    }
+    let them = if loss.commits.len() == 1 { "it" } else { "them" };
+    let after = if loss.branch == "HEAD" { String::new() } else { format!(" {kept}") };
+    format!("Removing it would lose {lost}; git would delete {them} after a while.{after}")
 }
 
 async fn count_commits(wt: &Path, args: &[&str]) -> Result<usize, String> {
@@ -448,9 +470,16 @@ async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static
     if stores_submodules(&q.path).await.map_err(internal)? {
         return Err(ServiceError::Conflict("this worktree holds a submodule stored in its git folder; move or remove it first".into()));
     }
+    let (scratch, path) = (state.config.scratch_dir.clone(), q.path.clone());
+    let (topic_id, bytes) = blocking(move || (topic_of(&scratch, &path), tree_bytes(&path))).await.map_err(internal)?;
     remove_answered(&main, &q.path).await.map_err(internal)?;
+    log_removal(topic_id.ok_or_else(|| internal("not in a topic folder".into()))?, KIND_WORKTREE, &q.path, bytes);
     let summary = if q.branch == "HEAD" { format!("removed; it was at commit {}", q.head) } else { format!("removed; branch {} kept", q.branch) };
     Ok(("remove", Some(summary)))
+}
+
+fn topic_of(scratch: &Path, path: &Path) -> Option<i64> {
+    topic_dirs(scratch).into_iter().find_map(|(id, dir)| path.starts_with(dir.canonicalize().ok()?).then_some(id))
 }
 
 fn inner_worktree(wt: &Path) -> Option<PathBuf> {

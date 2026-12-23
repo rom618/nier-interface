@@ -1,4 +1,4 @@
-use crate::services::scratch_scan::{holds_repository, newest_mtime};
+use crate::services::scratch_scan::{WALK_CAP, holds_repository, is_target, newest_mtime};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::io::ErrorKind;
@@ -10,6 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const WORKTREE_IDLE: Duration = Duration::from_secs(24 * 3600);
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const REBUILDABLE: [&str; 7] = ["node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".turbo", ".phpunit.result.cache"];
+const OPERATIONS: [(&str, &str); 6] = [("rebase-merge", "rebase"), ("rebase-apply", "rebase"), ("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"), ("BISECT_LOG", "bisect")];
 const MAIN_REFS: [&str; 3] = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/heads/main"];
 
 pub fn is_idle(newest: SystemTime, now: SystemTime, min: Duration) -> bool {
@@ -144,7 +146,7 @@ pub(crate) async fn judge_worktree(wt: &Path, now: SystemTime) -> Result<Verdict
     let Some(reference) = main_ref(&main).await? else { return Ok(Verdict::Keep(if dirty { "uncommitted changes" } else { "no main branch to compare with" })) };
     match git(wt, &["merge-base", "--is-ancestor", "HEAD", reference]).await?.0 {
         Some(0) if !dirty && stores_submodules(wt).await? => Ok(Verdict::Keep("holds a submodule stored in its git folder")),
-        Some(0) if !dirty => Ok(Verdict::Remove(main)),
+        Some(0) if !dirty => Ok(only_here(wt).await?.kept_for().map_or(Verdict::Remove(main), Verdict::Keep)),
         Some(0 | 1) => Ok(Verdict::Unmerged(Unmerged { main, reference, dirty, activity })),
         _ => Err("merge check failed".into()),
     }
@@ -226,22 +228,98 @@ pub(crate) async fn stores_submodules(wt: &Path) -> Result<bool, String> {
     Ok(std::fs::read_dir(store).map_or_else(|e| e.kind() != ErrorKind::NotFound, |mut entries| entries.next().is_some()))
 }
 
+fn rebuildable(wt: &Path, listed: &Path) -> bool {
+    let full = wt.join(listed);
+    let compiled = listed.extension().is_some_and(|e| e == "pyc") && !full.symlink_metadata().is_ok_and(|m| m.is_dir());
+    compiled || listed.iter().any(|part| REBUILDABLE.iter().any(|name| part == *name)) || full.ancestors().take_while(|a| *a != wt).any(is_target)
+}
+
+/// What a worktree and its git folder hold that goes with them.
+struct OnlyHere {
+    changed: Vec<([u8; 2], PathBuf)>,
+    ignored: Vec<PathBuf>,
+    commits: Vec<String>,
+    operations: Vec<&'static str>,
+    hidden: Vec<PathBuf>,
+}
+
+impl OnlyHere {
+    fn kept_for(&self) -> Option<&'static str> {
+        let reasons = [
+            (!self.ignored.is_empty(), "ignored files"),
+            (!self.commits.is_empty(), "commits only this worktree remembers"),
+            (!self.operations.is_empty(), "an unfinished git operation"),
+            (!self.hidden.is_empty(), "changes git hides"),
+        ];
+        reasons.into_iter().find_map(|(found, reason)| found.then_some(reason))
+    }
+}
+
+async fn only_here(wt: &Path) -> Result<OnlyHere, String> {
+    let status = git_bytes(wt, &["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching"]).await?;
+    let (ignored, changed): (Vec<_>, Vec<_>) = status_entries(&status).into_iter().partition(|(code, _)| code == b"!!");
+    let owned = wt.to_path_buf();
+    let ignored = tokio::task::spawn_blocking(move || ignored.into_iter().map(|(_, p)| p).filter(|p| !rebuildable(&owned, p)).collect());
+    let ignored = ignored.await.map_err(|e| e.to_string())?;
+    let reflog = git_out(wt, &["log", "-g", "--format=%H", "HEAD"]).await?;
+    let mut tips: Vec<&str> = reflog.lines().chain(["HEAD"]).collect();
+    tips.sort_unstable();
+    tips.dedup();
+    let commits = git_out(wt, &[&["log", "--format=%h %s"][..], &tips, &["--not", "--branches", "--remotes", "--tags"]].concat()).await?;
+    let gitdir = git_dir(wt).await?;
+    let mut operations = Vec::new();
+    for (file, operation) in OPERATIONS {
+        if gitdir.join(file).try_exists().map_err(|e| e.to_string())? && !operations.contains(&operation) {
+            operations.push(operation);
+        }
+    }
+    let flagged = git_bytes(wt, &["ls-files", "-v", "-z"]).await?;
+    let hidden = flagged.split(|b| *b == 0).filter(|f| f.len() > 2 && (f[0] == b'S' || f[0].is_ascii_lowercase()));
+    let hidden = hidden.map(|f| PathBuf::from(OsStr::from_bytes(&f[2..]))).collect();
+    Ok(OnlyHere { changed, ignored, commits: commits.lines().map(str::to_string).collect(), operations, hidden })
+}
+
 pub(crate) struct Loss {
     pub head: String,
     pub branch: String,
     pub uncommitted: usize,
-    pub loose: Vec<String>,
+    pub ignored: Vec<String>,
+    pub commits: Vec<String>,
+    pub operations: Vec<&'static str>,
+    pub hidden: Vec<String>,
     pub fingerprint: String,
 }
 
-fn hash_of(head: &str, branch: &str, loose: &str, status: &[u8], files: &[PathBuf]) -> String {
+/// Every file under the ignored entries; an error when there are too many to tell whether one changed.
+fn files_below(entries: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    let mut stack = entries;
+    let mut files = Vec::new();
+    while let Some(at) = stack.pop() {
+        if !at.symlink_metadata().map_err(|e| e.to_string())?.is_dir() {
+            files.push(at);
+            continue;
+        }
+        for entry in std::fs::read_dir(&at).map_err(|e| e.to_string())? {
+            stack.push(entry.map_err(|e| e.to_string())?.path());
+            if stack.len() + files.len() >= WALK_CAP {
+                return Err("too many ignored files to check".into());
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn hash_of(parts: &[String], files: &[PathBuf]) -> String {
     let mut hash = Sha256::new();
-    for part in [head.as_bytes(), branch.as_bytes(), loose.as_bytes(), status] {
+    for part in parts {
         hash.update(part);
         hash.update([0]);
     }
     for file in files {
         let stat = file.symlink_metadata().map(|m| format!("{} {} {}", m.len(), m.mtime(), m.mtime_nsec())).unwrap_or_else(|_| "gone".into());
+        hash.update(file.as_os_str().as_bytes());
+        hash.update([0]);
         hash.update(stat);
         hash.update([0]);
     }
@@ -252,14 +330,20 @@ fn hash_of(head: &str, branch: &str, loose: &str, status: &[u8], files: &[PathBu
 pub(crate) async fn loss_of(wt: &Path) -> Result<Loss, String> {
     let head = git_out(wt, &["rev-parse", "HEAD"]).await?;
     let branch = git_out(wt, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
-    let loose = git_out(wt, &["log", "--format=%h %s", "HEAD", "--not", "--branches", "--remotes", "--tags"]).await?;
-    let status = git_bytes(wt, &["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all"]).await?;
-    let files: Vec<PathBuf> = status_entries(&status).into_iter().map(|(_, p)| wt.join(p)).collect();
-    let uncommitted = files.len();
-    let lost = loose.lines().map(str::to_string).collect();
-    let (h, b) = (head.clone(), branch.clone());
-    let fingerprint = tokio::task::spawn_blocking(move || hash_of(&h, &b, &loose, &status, &files)).await.map_err(|e| e.to_string())?;
-    Ok(Loss { head, branch, uncommitted, loose: lost, fingerprint })
+    let OnlyHere { changed, ignored, commits, operations, hidden } = only_here(wt).await?;
+    let uncommitted = changed.len();
+    let mut parts = vec![head.clone(), branch.clone(), commits.join("\n"), operations.join(" ")];
+    parts.extend(changed.iter().map(|(code, p)| format!("{} {}", String::from_utf8_lossy(code), p.display())));
+    let lossy = |paths: &[PathBuf]| paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>();
+    let (named_ignored, named_hidden) = (lossy(&ignored), lossy(&hidden));
+    let owned = wt.to_path_buf();
+    let hashed = tokio::task::spawn_blocking(move || {
+        let mut files: Vec<PathBuf> = changed.iter().map(|(_, p)| p).chain(&hidden).map(|p| owned.join(p)).collect();
+        files.extend(files_below(ignored.iter().map(|p| owned.join(p)).collect())?);
+        Ok::<_, String>(hash_of(&parts, &files))
+    });
+    let fingerprint = hashed.await.map_err(|e| e.to_string())??;
+    Ok(Loss { head, branch, uncommitted, ignored: named_ignored, commits, operations, hidden: named_hidden, fingerprint })
 }
 
 #[cfg(test)]
@@ -272,6 +356,31 @@ mod tests {
         assert!(is_idle(now - Duration::from_secs(25 * 3600), now, WORKTREE_IDLE));
         assert!(!is_idle(now - Duration::from_secs(23 * 3600), now, WORKTREE_IDLE));
         assert!(!is_idle(now + Duration::from_secs(60), now, WORKTREE_IDLE));
+    }
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?} {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[tokio::test]
+    async fn a_reason_to_keep_that_appeared_since_the_verdict_stops_the_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let (main, wt) = (dir.path().join("main"), dir.path().join("wt"));
+        std::fs::create_dir_all(&main).unwrap();
+        run_git(&main, &["init", "-q", "-b", "main"]);
+        std::fs::write(main.join(".gitignore"), ".env\n").unwrap();
+        run_git(&main, &["add", ".gitignore"]);
+        run_git(&main, &["commit", "-q", "-m", "init"]);
+        run_git(&main, &["worktree", "add", "-q", "-b", "done", wt.to_str().unwrap()]);
+        let later = SystemTime::now() + 2 * WORKTREE_IDLE;
+        assert!(matches!(judge_worktree(&wt, later).await, Ok(Verdict::Remove(_))));
+        std::fs::write(wt.join(".env"), "KEY=1\n").unwrap();
+        assert_eq!(remove_merged(&wt, &[], later).await, Ok(Some("ignored files".into())));
+        assert!(wt.join(".env").exists());
+        std::fs::remove_file(wt.join(".env")).unwrap();
+        assert_eq!(remove_merged(&wt, &[], later).await, Ok(None));
+        assert!(!wt.exists());
     }
 
     #[test]

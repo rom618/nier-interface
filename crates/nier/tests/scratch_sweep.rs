@@ -838,6 +838,52 @@ async fn asked_now(fx: &Fx) -> i64 {
 }
 
 #[tokio::test]
+async fn a_merged_worktree_with_ignored_files_stays_unless_they_can_be_rebuilt() {
+    let fx = fixture().await;
+    ignore(&fx, ".env\ndist/\nnode_modules/\ntarget/\n*.pyc\n.turbo/\n");
+    let secret = worktree(&fx, "secret", false);
+    put(&secret.join(".env"), "KEY=1\n");
+    let built = worktree(&fx, "built", false);
+    put(&built.join("dist/app.js"), "x\n");
+    let rebuildable = worktree(&fx, "rebuildable", false);
+    put(&rebuildable.join("web/node_modules/x/index.js"), "x\n");
+    put(&rebuildable.join("pkg/__pycache__/a.pyc"), "x\n");
+    put(&rebuildable.join(".turbo/log"), "x\n");
+    put(&rebuildable.join("target/CACHEDIR.TAG"), TAG);
+    put(&rebuildable.join("target/debug/x"), "x\n");
+    for w in [&secret, &built, &rebuildable] {
+        old(w);
+    }
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert!(secret.join(".env").exists() && built.join("dist/app.js").exists() && !rebuildable.exists(), "{r:?}");
+    assert_eq!((reason_of(&r, &secret), reason_of(&r, &built)), ("ignored files".to_string(), "ignored files".to_string()), "{r:?}");
+}
+
+#[tokio::test]
+async fn the_question_names_the_ignored_files_and_remove_refuses_once_one_changed() {
+    let fx = fixture().await;
+    ignore(&fx, ".env\ndata/\n*.log\n");
+    let wt = worktree(&fx, "ignored", true);
+    put(&wt.join(".env"), "KEY=1\n");
+    put(&wt.join("data/deep/db.sqlite"), "rows\n");
+    ancient(&wt);
+    let id = asked_now(&fx).await;
+    let text = row(&fx, id).await.text;
+    put(&wt.join("data/deep/db.sqlite"), "many more rows\n");
+    let (status, body) = answer(&fx, id, "remove").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(wt.join("data/deep/db.sqlite").exists(), "removed: {text}");
+    assert_eq!(row(&fx, id).await.closed_line.as_deref(), Some(CHANGED));
+    assert!(text.contains(".env") && text.contains("data/") && text.contains("ignored"), "{text}");
+    for n in 0..12 {
+        put(&wt.join(format!("run{n:02}.log")), "x\n");
+    }
+    ancient(&wt);
+    let text = row(&fx, asked_now(&fx).await).await.text;
+    assert!(text.contains("and 4 more"), "{text}");
+}
+
+#[tokio::test]
 async fn a_repository_git_status_does_not_show_keeps_the_worktree() {
     let fx = fixture().await;
     put(&fx.main.join("docs/readme.md"), "doc\n");
@@ -856,54 +902,6 @@ async fn a_repository_git_status_does_not_show_keeps_the_worktree() {
     old(&inner);
     let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
     assert!(bare.exists() && inner.join("docs/.git").exists(), "{r:?}");
-}
-
-#[tokio::test]
-async fn a_build_folder_holding_a_repository_or_only_looking_like_a_profile_is_kept() {
-    let fx = fixture().await;
-    let cloned = target(&fx, "target-clone", 5);
-    clone_with_work(&fx, &cloned.join("debug/vendor/clone"));
-    let bare = target(&fx, "target-bare", 5);
-    std::fs::create_dir_all(bare.join("tmp/mirror.git")).unwrap();
-    git(&bare.join("tmp/mirror.git"), &["init", "-q", "--bare"]);
-    let shared = fx.work.join("shared");
-    cargo_marks(&shared);
-    put(&shared.join("project/build/out.py"), "x\n");
-    put(&shared.join("project/main.py"), "mine\n");
-    let all = [&cloned, &bare, &shared];
-    for d in all {
-        age_tree(d, 100);
-    }
-    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
-    let all: Vec<&Path> = all.iter().map(|p| p.as_path()).collect();
-    assert_eq!(survivors(&all), all, "{r:?}");
-}
-
-#[tokio::test]
-async fn removing_a_build_folder_does_not_change_when_its_worktree_last_changed() {
-    let fx = fixture().await;
-    ignore(&fx, "target/\n");
-    let wt = worktree(&fx, "idea", true);
-    let build = target(&fx, "idea/target", 30);
-    ancient(&wt);
-    let first = scratch_sweep::run_with(&fx.env.state, false, 0).await.unwrap();
-    assert!(!build.exists(), "{first:?}");
-    let r = scratch_sweep::run_with(&fx.env.state, false, 1).await.unwrap();
-    assert_eq!((r.asked, reason_of(&r, &wt)), (1, String::new()), "{r:?}");
-}
-
-#[tokio::test]
-async fn only_the_leftovers_nier_writes_at_the_top_of_a_work_folder_go() {
-    let fx = fixture().await;
-    let ours = fx.work.join(".nier-removing-1700000000000-0");
-    let theirs = fx.work.join("data.nier-removing-2024");
-    let nested = fx.work.join("repo/.nier-removing-1700000000000-0");
-    let near = fx.work.join(".nier-removing-soon");
-    for d in [&ours, &theirs, &nested, &near] {
-        put(&d.join("debug/big.bin"), "x\n");
-    }
-    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
-    assert!(theirs.exists() && nested.exists() && near.exists() && !ours.exists(), "{r:?}");
 }
 
 fn with_submodule(fx: &Fx) {
@@ -968,6 +966,76 @@ async fn a_deinitialised_submodule_store_is_not_forced_out() {
     assert_eq!(status, 409, "{body}");
 }
 
+fn tried_and_left(wt: &Path, branch: &str, subject: &str) {
+    git(wt, &["checkout", "-q", "--detach"]);
+    git(wt, &["commit", "-q", "--allow-empty", "-m", subject]);
+    git(wt, &["checkout", "-q", branch]);
+}
+
+#[tokio::test]
+async fn work_only_the_git_folder_remembers_keeps_a_merged_worktree() {
+    let fx = fixture().await;
+    let forgotten = worktree(&fx, "forgotten", false);
+    tried_and_left(&forgotten, "forgotten", "only in the reflog");
+    let merging = worktree(&fx, "merging", false);
+    put(&gitdir_of(&merging).join("MERGE_HEAD"), &git_text(&merging, &["rev-parse", "HEAD"]));
+    let rebasing = worktree(&fx, "rebasing", false);
+    std::fs::create_dir_all(gitdir_of(&rebasing).join("rebase-merge")).unwrap();
+    let assumed = worktree(&fx, "assumed", false);
+    git(&assumed, &["update-index", "--assume-unchanged", "a.txt"]);
+    put(&assumed.join("a.txt"), "local\n");
+    let skipped = worktree(&fx, "skipped", false);
+    git(&skipped, &["update-index", "--skip-worktree", "a.txt"]);
+    put(&skipped.join("a.txt"), "local\n");
+    let all = [&forgotten, &merging, &rebasing, &assumed, &skipped];
+    for w in all {
+        old(w);
+    }
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    let all: Vec<&Path> = all.iter().map(|p| p.as_path()).collect();
+    assert_eq!(survivors(&all), all, "{r:?}");
+}
+
+#[tokio::test]
+async fn the_question_names_what_only_the_git_folder_remembers() {
+    let fx = fixture().await;
+    let wt = worktree(&fx, "idea", true);
+    tried_and_left(&wt, "idea", "tried and left");
+    git(&wt, &["update-index", "--assume-unchanged", "a.txt"]);
+    put(&wt.join("a.txt"), "local\n");
+    std::fs::create_dir_all(gitdir_of(&wt).join("rebase-merge")).unwrap();
+    ancient(&wt);
+    let id = asked_now(&fx).await;
+    let text = row(&fx, id).await.text;
+    put(&wt.join("a.txt"), "local, and more\n");
+    let (status, body) = answer(&fx, id, "remove").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(wt.exists(), "removed: {text}");
+    assert_eq!(row(&fx, id).await.closed_line.as_deref(), Some(CHANGED));
+    assert!(text.contains("tried and left") && text.contains("a.txt") && text.contains("unfinished rebase"), "{text}");
+}
+
+#[tokio::test]
+async fn a_build_folder_holding_a_repository_or_only_looking_like_a_profile_is_kept() {
+    let fx = fixture().await;
+    let cloned = target(&fx, "target-clone", 5);
+    clone_with_work(&fx, &cloned.join("debug/vendor/clone"));
+    let bare = target(&fx, "target-bare", 5);
+    std::fs::create_dir_all(bare.join("tmp/mirror.git")).unwrap();
+    git(&bare.join("tmp/mirror.git"), &["init", "-q", "--bare"]);
+    let shared = fx.work.join("shared");
+    cargo_marks(&shared);
+    put(&shared.join("project/build/out.py"), "x\n");
+    put(&shared.join("project/main.py"), "mine\n");
+    let all = [&cloned, &bare, &shared];
+    for d in all {
+        age_tree(d, 100);
+    }
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    let all: Vec<&Path> = all.iter().map(|p| p.as_path()).collect();
+    assert_eq!(survivors(&all), all, "{r:?}");
+}
+
 #[tokio::test]
 async fn removing_a_worktree_leaves_what_git_knows_about_the_others() {
     let fx = fixture().await;
@@ -993,6 +1061,33 @@ async fn a_checkout_that_is_not_a_linked_worktree_is_not_asked_about() {
     ancient(&wt);
     let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
     assert_eq!((r.asked, questions(&fx).await.len()), (0, 0), "{r:?}");
+}
+
+#[tokio::test]
+async fn removing_a_build_folder_does_not_change_when_its_worktree_last_changed() {
+    let fx = fixture().await;
+    ignore(&fx, "target/\n");
+    let wt = worktree(&fx, "idea", true);
+    let build = target(&fx, "idea/target", 30);
+    ancient(&wt);
+    let first = scratch_sweep::run_with(&fx.env.state, false, 0).await.unwrap();
+    assert!(!build.exists(), "{first:?}");
+    let r = scratch_sweep::run_with(&fx.env.state, false, 1).await.unwrap();
+    assert_eq!((r.asked, reason_of(&r, &wt)), (1, String::new()), "{r:?}");
+}
+
+#[tokio::test]
+async fn only_the_leftovers_nier_writes_at_the_top_of_a_work_folder_go() {
+    let fx = fixture().await;
+    let ours = fx.work.join(".nier-removing-1700000000000-0");
+    let theirs = fx.work.join("data.nier-removing-2024");
+    let nested = fx.work.join("repo/.nier-removing-1700000000000-0");
+    let near = fx.work.join(".nier-removing-soon");
+    for d in [&ours, &theirs, &nested, &near] {
+        put(&d.join("debug/big.bin"), "x\n");
+    }
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert!(theirs.exists() && nested.exists() && near.exists() && !ours.exists(), "{r:?}");
 }
 
 #[tokio::test]
@@ -1032,4 +1127,48 @@ async fn answering_remove_waits_for_a_running_pass() {
     passed.unwrap();
     assert_eq!(answered.0, 200, "{answered:?}");
     assert!(!wt.exists());
+}
+
+#[derive(Clone, Default)]
+struct Journal(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Journal {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn every_removal_can_be_read_in_the_journal_with_its_full_path() {
+    use nier::services::low_disk::{self, Limits, Memory, Mode};
+    let fx = fixture().await;
+    let (asked, id) = asked_about(&fx, "idea").await;
+    let merged = worktree(&fx, "done", false);
+    old(&merged);
+    let stale = target(&fx, "target-old", 5);
+    let journal = Journal::default();
+    let writer = journal.clone();
+    let second = tracing::Dispatch::new(tracing_subscriber::registry());
+    let console = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::new("nier=info")).with_ansi(false).with_writer(move || writer.clone()).finish();
+    let guard = tracing::subscriber::set_default(console);
+    scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    let young = target(&fx, "target-young", 2);
+    fx.env.disk.set_path(&fx.env.state.config.scratch_dir, 1, 0);
+    let bounds = Limits { start: 1 << 40, stop: u64::MAX, urgent: 0, ..Limits::PROD };
+    low_disk::pass_with(&fx.env.state, Mode::Low, &bounds, false, &mut Memory::new(std::time::Instant::now()), || std::future::ready(Ok(Default::default())), Path::new("/proc")).await.unwrap();
+    assert_eq!(answer(&fx, id, "remove").await.0, 200);
+    drop((guard, second));
+    let text = String::from_utf8_lossy(&journal.0.lock().unwrap()).into_owned();
+    for (dir, kind) in [(&merged, "worktree"), (&stale, "target"), (&young, "target"), (&asked, "worktree")] {
+        assert!(!dir.exists(), "{}", dir.display());
+        let path = format!("path={}", dir.display());
+        let line = text.lines().find(|l| l.split_whitespace().any(|w| w == path));
+        let line = line.unwrap_or_else(|| panic!("no line for {path} in:\n{text}"));
+        assert!(line.contains(&format!("kind=\"{kind}\"")) && line.contains("bytes=") && line.contains("topic=5"), "{line}");
+    }
 }
