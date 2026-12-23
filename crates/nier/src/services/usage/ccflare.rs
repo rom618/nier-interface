@@ -16,7 +16,7 @@ pub const GUARD_FAMILY: &str = "claude";
 const IDS_PER_CALL: usize = 100;
 pub const ME_TTL_MS: i64 = 45_000;
 pub const REFRESH_MS: i64 = 60_000;
-const SETTLE_MS: i64 = 5 * 60_000;
+const PAST_DAY_REFRESH_MS: i64 = 3_600_000;
 pub const PARALLEL_CALLS: usize = 4;
 
 pub struct Ccflare {
@@ -66,7 +66,7 @@ impl Ccflare {
             let mut missing = Vec::new();
             for id in ids {
                 match cached.get(&(id.clone(), ts)) {
-                    Some(r) if r.fetched_at >= end + SETTLE_MS || now_ms - r.fetched_at < REFRESH_MS => {
+                    Some(r) if now_ms - r.fetched_at < if end <= now_ms { PAST_DAY_REFRESH_MS } else { REFRESH_MS } => {
                         out.insert((id.clone(), ts), Conversation { account_pct: r.account_pct, eur: r.eur, models: split_models(&r.models) });
                     }
                     _ => missing.push(id.clone()),
