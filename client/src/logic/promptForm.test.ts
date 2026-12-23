@@ -12,6 +12,7 @@ import {
   loneFree,
   moveCursor,
   payloadFor,
+  prefaceOf,
   readyAnswers,
   select,
   setFree,
@@ -143,5 +144,15 @@ describe("a question with no options", () => {
     const [part] = expandForms([form]);
     expect(choicesOf(part).map((c) => c.label)).toEqual(["Answer"]);
     expect(isAnswered(part, setFree(initialForm(), part.id, "because"))).toBe(true);
+  });
+});
+
+describe("the text above a question", () => {
+  it("is the preface of a question and of each question of a form", () => {
+    const asked: Item = { ...q, preface: "Two proposals.\n\n- first\n- second", questions: [{ question: "A?", header: "A", options: [] }, { question: "B?", header: "B", options: [] }] };
+    expect(prefaceOf(q)).toBeNull();
+    expect(prefaceOf({ ...q, preface: "  " })).toBeNull();
+    expect(expandForms([asked]).map(prefaceOf)).toEqual([asked.preface, asked.preface]);
+    expect(prefaceOf({ ...perm, preface: "text" })).toBeNull();
   });
 });

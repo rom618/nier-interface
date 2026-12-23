@@ -182,6 +182,23 @@ export interface Attachment {
   name: string;
 }
 
+export interface BootHealthOut {
+  api: number;
+  build: string;
+  done?: number | null;
+  error: string;
+  io?: number | null;
+  ok: boolean;
+  pending?: number[];
+  phase: HealthPhase;
+  pid: number;
+  since: number;
+  step: BootStep;
+  total?: number | null;
+}
+
+export type BootStep = "open" | "backup" | "migrate" | "startup";
+
 export interface BtwIn {
   question: string;
 }
@@ -417,8 +434,12 @@ export interface HealthOut {
   disk_full: boolean;
   mirror?: boolean | null;
   ok: boolean;
+  phase: HealthPhase;
+  pid: number;
   workers: number;
 }
+
+export type HealthPhase = "migrating" | "ready";
 
 export interface HeldRow {
   created: number;
@@ -529,6 +550,7 @@ export interface ItemView {
   owner: string;
   plain?: string | null;
   plan?: string | null;
+  preface?: string | null;
   questions?: unknown;
   result?: ItemResult | null;
   run?: RunView | null;

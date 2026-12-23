@@ -30,6 +30,7 @@ const STATE_KEYS = [
   "asOf",
   "assignSlot",
   "bg",
+  "boot",
   "buttonNote",
   "closedFocus",
   "commands",

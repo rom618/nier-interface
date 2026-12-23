@@ -11,6 +11,7 @@ import {
   type WorkerMeta,
   type DiskView,
   type StreamMessage,
+  type BootHealthOut,
 } from "../../api/types";
 import { accountsFromRows, routesFromRows } from "../../logic/accounts";
 import { defaultThread, findThread, workerTurnUpdate } from "../../logic/threads";
@@ -20,7 +21,7 @@ import { openStream } from "../../api/stream";
 import { enginesMap } from "../../logic/engines";
 import { listedTopics } from "../../logic/topics";
 import { keepPending } from "../../logic/pending";
-import { type Me, meChanged } from "../../logic/readonly";
+import { type Me, NOT_READ_ONLY, meChanged } from "../../logic/readonly";
 import { rt } from "../runtime";
 import { checkUpdate } from "../update";
 import { getState, loadLocal, pruneLocal, saveLocal, set } from "../store";
@@ -72,6 +73,7 @@ export function editFailed(thread: number, eventId: number, opts?: { auto?: bool
 export interface StreamSlice {
   loaded: boolean;
   live: boolean;
+  boot: BootHealthOut | null;
   loadError: string | null;
   usage: UsageView;
   workers: Record<number, WorkerState>;
@@ -94,6 +96,7 @@ export function streamInitial(): StreamSlice {
   return {
     loaded: false,
     live: true,
+    boot: null,
     loadError: null,
     usage: { model: "none" },
     workers: {},
@@ -119,15 +122,39 @@ function applyMe(me: Me) {
   set({ readOnly: me.read_only, mirror: me.mirror, asOf: me.as_of, hostLabel: me.host_label });
 }
 
+function showLive(live: boolean, boot?: BootHealthOut) {
+  set({ live, boot: live ? null : (boot ?? null) });
+}
+
+function serverReady() {
+  return new Promise<void>((resolve) => {
+    rt.stream?.close();
+    rt.stream = openStream(handleStream, (live, boot) => {
+      showLive(live, boot);
+      if (!live) return;
+      rt.stream?.close();
+      resolve();
+    });
+  });
+}
+
 async function loadMe() {
-  applyMe(await api.getMe());
+  try {
+    applyMe(await api.getMe());
+  } catch {
+    const health = await api.health().catch(() => null);
+    if (!health || !("step" in health)) return applyMe(NOT_READ_ONLY);
+    showLive(false, health);
+    await serverReady();
+    await loadMe();
+  }
 }
 
 async function pollMe() {
   const s = getState();
   if (!s.mirror) return;
   const before: Me = { read_only: s.readOnly, mirror: s.mirror, as_of: s.asOf, host_label: s.hostLabel };
-  const me = await api.getMe();
+  const me = await api.getMe().catch(() => NOT_READ_ONLY);
   applyMe(me);
   if (meChanged(before, me)) await refresh();
 }
@@ -201,9 +228,9 @@ export async function init() {
     set({ loaded: true, loadError: fail(e) });
   }
   rt.stream?.close();
-  rt.stream = openStream(handleStream, (live) => {
+  rt.stream = openStream(handleStream, (live, boot) => {
     const was = getState().live;
-    set({ live });
+    showLive(live, boot);
     if (live && (!was || !rt.streamSeen)) void refresh();
     if (live) {
       rt.streamSeen = true;

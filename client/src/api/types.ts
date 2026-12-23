@@ -4,6 +4,9 @@ export type Ms = number;
 type With<T, N> = Omit<T, keyof N> & N;
 
 export type HealthOut = G.HealthOut;
+export type BootHealthOut = G.BootHealthOut;
+export type BootStep = G.BootStep;
+export type HealthPhase = G.HealthPhase;
 export type UpdatePhase = G.Phase;
 export type UpdateState = G.UpdateState;
 export interface UpdateStatus { enabled: boolean; current: string; latest?: string | null; available: boolean; state?: UpdateState | null; claude_version?: string | null; checked_with: string; claude_newer: boolean; }

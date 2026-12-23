@@ -100,6 +100,13 @@ pub async fn dialog_shown(state: &AppState, thread_id: i64) -> bool {
     }
 }
 
+pub async fn dialog_text(state: &AppState, thread_id: i64) -> ServiceResult<Option<String>> {
+    match state.workers.get(thread_id) {
+        Some(running) => state.engine.dialog_text(&running.handle).await.map_err(|e| ServiceError::Internal(e.to_string())),
+        None => Ok(None),
+    }
+}
+
 pub async fn dismiss_dialog(state: &AppState, thread_id: i64) -> ServiceResult<()> {
     let Some(running) = state.workers.get(thread_id) else {
         return Ok(());

@@ -1,0 +1,5 @@
+The page is a single screen titled "Notifications", split into two groups, with changes saved as soon as you make them. The first group decides how you are reached: (1) Email notifications, on or off, on by default; (2) Push notifications, on or off per registered device, off until you allow them; and (3) Notification sound, a choice of None, Soft or Classic with a preview button.
+
+The second group decides what reaches you and when: (4) Activity types, checkboxes for mentions, comments, assignments and status changes, with only mentions and assignments ticked by default; (5) Email frequency, a choice of Immediately, Hourly digest or Daily digest at 9:00; and (6) Quiet hours, a start and end time in your own time zone, set to 20:00–08:00 by default, during which push and sound are held back.
+
+The last setting, (7) Pause everything, sits at the top of the page because it is the one people need quickly: 1 hour, until tomorrow, or until a chosen date, with a banner showing when notifications resume. Security alerts, such as a new sign-in or a password change, are always sent by email whatever the settings, and one line on the page says so.

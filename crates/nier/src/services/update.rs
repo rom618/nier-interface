@@ -1,3 +1,7 @@
+mod watch;
+
+pub use watch::{Answer, Verdict, Watch};
+
 use crate::config::Config;
 use crate::error::{ServiceError, ServiceResult};
 use serde::{Deserialize, Serialize};
@@ -5,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use utoipa::ToSchema;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
 pub const KEEP_RELEASES: usize = 3;
@@ -13,6 +17,8 @@ pub const STATE_FILE: &str = "update-state.json";
 pub const TARBALL: &str = "nier-linux-x86_64.tar.gz";
 pub const STALE_RETRIES: u32 = 3;
 pub const STALE_RETRY_SECS: u64 = 20;
+pub const STALL_SECS: u64 = 600;
+pub const STATE_REFRESH_SECS: u64 = 60;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Latest {
@@ -57,6 +63,9 @@ pub struct Options {
     pub health_every: Duration,
     pub drain_wait: Duration,
     pub retry_delay: Duration,
+    pub stall: Duration,
+    pub state_refresh: Duration,
+    pub db_path: PathBuf,
 }
 
 impl Options {
@@ -73,6 +82,9 @@ impl Options {
             health_every: Duration::from_secs(1),
             drain_wait: Duration::from_secs(120),
             retry_delay: Duration::from_secs(STALE_RETRY_SECS),
+            stall: Duration::from_secs(STALL_SECS),
+            state_refresh: Duration::from_secs(STATE_REFRESH_SECS),
+            db_path: config.db_path.clone(),
         })
     }
 }
@@ -188,31 +200,44 @@ fn install_client(dir: &Path, release: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn restart(systemctl: &str) -> anyhow::Result<()> {
-    let status = tokio::process::Command::new(systemctl).args(["--user", "daemon-reload"]).status().await?;
+async fn systemctl(bin: &str, args: &[&str]) -> anyhow::Result<()> {
+    let status = tokio::process::Command::new(bin).arg("--user").args(args).status().await?;
     if !status.success() {
-        anyhow::bail!("systemctl daemon-reload failed: {status}");
-    }
-    let status = tokio::process::Command::new(systemctl).args(["--user", "restart", "nier"]).status().await?;
-    if !status.success() {
-        anyhow::bail!("systemctl restart nier failed: {status}");
+        anyhow::bail!("systemctl {} failed: {status}", args.join(" "));
     }
     Ok(())
 }
 
-async fn healthy_on(o: &Options, build: &str) -> bool {
-    let Ok(client) = http(Duration::from_secs(5)) else { return false };
-    let deadline = tokio::time::Instant::now() + o.health_wait;
+async fn restart(bin: &str) -> anyhow::Result<()> {
+    systemctl(bin, &["daemon-reload"]).await?;
+    systemctl(bin, &["restart", "nier"]).await
+}
+
+async fn wait_new(o: &Options, build: &str, log: &dyn Fn(&str)) -> anyhow::Result<Verdict> {
+    let client = http(Duration::from_secs(5))?;
+    let mut watch = Watch::new(Instant::now(), build);
+    let mut shown: Option<&'static str> = None;
+    let mut written = Instant::now();
     loop {
-        if let Ok(res) = client.get(&o.health_url).send().await {
-            if let Ok(v) = res.json::<serde_json::Value>().await {
-                if v["ok"] == true && v["build"] == build {
-                    return true;
+        let answer = match client.get(&o.health_url).send().await {
+            Ok(res) => res.json::<serde_json::Value>().await.ok().and_then(|v| Answer::from_json(&v, build)),
+            Err(_) => None,
+        };
+        let now = Instant::now();
+        if let Some(a) = &answer {
+            let changed = shown != Some(a.label());
+            if changed || now - written >= o.state_refresh {
+                if changed {
+                    log(&a.line());
                 }
+                write_state(&o.dir, Phase::Running, build, &format!("health:{}", a.label()), None);
+                shown = Some(a.label());
+                written = now;
             }
         }
-        if tokio::time::Instant::now() >= deadline {
-            return false;
+        let verdict = watch.see(now, answer, o);
+        if verdict != Verdict::Wait {
+            return Ok(verdict);
         }
         tokio::time::sleep(o.health_every).await;
     }
@@ -292,6 +317,57 @@ fn fail_state(o: &Options, build: &str, step: &str, e: anyhow::Error) -> anyhow:
     anyhow::anyhow!(msg)
 }
 
+async fn recover(o: &Options, build: &str, old: Option<&Path>, step: &str, msg: String, log: &dyn Fn(&str)) -> anyhow::Error {
+    let Some(old) = old else {
+        write_state(&o.dir, Phase::Failed, build, step, Some(msg.clone()));
+        return anyhow::anyhow!(msg);
+    };
+    if matches!(step, "restart" | "health") {
+        return guarded_rollback(o, build, old, step, msg, log).await;
+    }
+    log(&format!("{msg}; rolling back"));
+    let _ = switch_current(&o.dir, old);
+    drained(o, log).await;
+    let _ = restart(&o.systemctl).await;
+    write_state(&o.dir, Phase::RolledBack, build, step, Some(msg.clone()));
+    anyhow::anyhow!(msg)
+}
+
+async fn guarded_rollback(o: &Options, build: &str, old: &Path, step: &str, msg: String, log: &dyn Fn(&str)) -> anyhow::Error {
+    log(&format!("{msg}; rolling back"));
+    drained(o, log).await;
+    if let Err(e) = systemctl(&o.systemctl, &["stop", "nier"]).await {
+        return fail_state(o, build, "rollback", e);
+    }
+    let keep = match crate::db::unknown_applied(&o.db_path).await {
+        Ok(versions) if versions.is_empty() && old.file_name().is_some_and(|n| n == o.current_build.as_str()) => None,
+        Ok(versions) if versions.is_empty() => Some(format!("{msg}; the previous release {} is not build {}: kept {build}", old.display(), o.current_build)),
+        Ok(versions) => Some(format!("{msg}; the database already has version(s) {versions:?}, which build {} does not know: kept {build}", o.current_build)),
+        Err(e) => Some(format!("{msg}; the database could not be read ({e}): kept {build}")),
+    };
+    let Some(reason) = keep else {
+        if let Err(e) = switch_current(&o.dir, old) {
+            return fail_state(o, build, "rollback", e);
+        }
+        if let Err(e) = restart_stopped(&o.systemctl).await {
+            return fail_state(o, build, "rollback", e);
+        }
+        write_state(&o.dir, Phase::RolledBack, build, step, Some(msg.clone()));
+        return anyhow::anyhow!(msg);
+    };
+    log(&reason);
+    if let Err(e) = restart_stopped(&o.systemctl).await {
+        return fail_state(o, build, "rollback", e);
+    }
+    write_state(&o.dir, Phase::Failed, build, "kept", Some(reason.clone()));
+    anyhow::anyhow!(reason)
+}
+
+async fn restart_stopped(bin: &str) -> anyhow::Result<()> {
+    systemctl(bin, &["daemon-reload"]).await?;
+    systemctl(bin, &["start", "nier"]).await
+}
+
 pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
     let latest = fetch_latest(&o.url).await?;
     if !is_newer(&o.current_build, o.current_time, &latest) {
@@ -326,23 +402,22 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
         restart(&o.systemctl).await.map_err(|e| ("restart", e))?;
         log("waiting for health");
         write_state(&o.dir, Phase::Running, &build, "health", None);
-        if !healthy_on(o, &build).await {
-            return Err(("health", anyhow::anyhow!("the service did not report build {build} within {}s", o.health_wait.as_secs())));
-        }
-        Ok(())
+        wait_new(o, &build, log).await.map_err(|e| ("health", e))
     };
-    if let Err((step, e)) = go.await {
-        let msg = format!("{step}: {e}");
-        let Some(old) = old_target else {
-            write_state(&o.dir, Phase::Failed, &build, step, Some(msg.clone()));
+    let verdict = match go.await {
+        Ok(v) => v,
+        Err((step, e)) => return Err(recover(o, &build, old_target.as_deref(), step, format!("{step}: {e}"), log).await),
+    };
+    match verdict {
+        Verdict::Wait => anyhow::bail!("the health check ended without a verdict"),
+        Verdict::Healthy => {}
+        Verdict::Keep(r) => {
+            let msg = format!("{r}; the database update had started, so the old build may no longer start on it: {build} keeps running");
+            write_state(&o.dir, Phase::Failed, &build, "kept", Some(msg.clone()));
+            log(&msg);
             anyhow::bail!(msg);
-        };
-        log(&format!("{msg}; rolling back"));
-        let _ = switch_current(&o.dir, &old);
-        drained(o, log).await;
-        let _ = restart(&o.systemctl).await;
-        write_state(&o.dir, Phase::RolledBack, &build, step, Some(msg.clone()));
-        anyhow::bail!(msg);
+        }
+        Verdict::Rollback(r) => return Err(recover(o, &build, old_target.as_deref(), "health", format!("health: {r}"), log).await),
     }
     let mut protect = vec![release];
     if let Some(old) = &old_target {

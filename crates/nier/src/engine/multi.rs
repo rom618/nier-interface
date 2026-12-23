@@ -84,6 +84,10 @@ impl Engine for MultiEngine {
         self.route(&handle.name).input_box(handle).await
     }
 
+    async fn dialog_text(&self, handle: &WorkerHandle) -> EngineResult<Option<String>> {
+        self.route(&handle.name).dialog_text(handle).await
+    }
+
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {
         self.route(&handle.name).stop(handle).await
     }

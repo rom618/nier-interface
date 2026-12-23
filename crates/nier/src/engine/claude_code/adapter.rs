@@ -1,7 +1,7 @@
 use crate::engine::common::jsonrpc::FOLLOWED;
 use crate::engine::common::rt::{Feed, Workers};
 use crate::util::sync::lock;
-use super::pane::{activity_above_box, input_box_shown, input_box_text};
+use super::pane::{input_box_shown, read_input_box};
 use super::tmux::{self, TmuxRunner};
 use super::tail::{TailStart, resume_point};
 use super::transcript::project_dir;
@@ -273,6 +273,7 @@ impl ClaudeCodeEngine {
         let mut env = spec.env.clone();
         env.push(("CACHE_KEEPALIVE_DISABLE".into(), "1".into()));
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
+        env.push(("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN".into(), "1".into()));
         env.push(("CLAUDE_CODE_ENABLE_TASKS".into(), "1".into()));
         env.push(("CLAUDE_CODE_ENABLE_TODO_TOOLS".into(), "1".into()));
         env.push(("CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS".into(), "120000".into()));
@@ -539,14 +540,14 @@ impl Engine for ClaudeCodeEngine {
             return InputBox::Hidden;
         }
         match self.tmux(tmux::capture(&handle.name), None).await {
-            Ok(out) if out.success && super::ask::dialog_shown(&out.stdout) => InputBox::Dialog,
-            Ok(out) if out.success => match input_box_text(&out.stdout) {
-                Some(text) if text.is_empty() && activity_above_box(&out.stdout) => InputBox::Busy,
-                Some(text) => InputBox::Text(text),
-                None => InputBox::Hidden,
-            },
+            Ok(out) if out.success => read_input_box(&out.stdout),
             _ => InputBox::Hidden,
         }
+    }
+
+    async fn dialog_text(&self, handle: &WorkerHandle) -> EngineResult<Option<String>> {
+        self.rt(handle)?;
+        super::dialog_text::read(self.tmux.as_ref(), &handle.name).await
     }
 
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()> {
@@ -645,6 +646,13 @@ mod tests {
 
     fn cfg() -> AdapterConfig {
         AdapterConfig::new("claude".into(), "/p".into(), "/w".into(), "/n".into(), "/s".into())
+    }
+
+    #[test]
+    fn workers_start_with_the_classic_renderer_so_the_pane_keeps_its_scrollback() {
+        let engine = ClaudeCodeEngine::new(Arc::new(tmux::FakeTmux::default()), cfg());
+        let env = engine.worker_env(&spec(vec![]));
+        assert!(env.contains(&("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN".to_string(), "1".to_string())));
     }
 
     #[test]

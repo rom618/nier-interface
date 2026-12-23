@@ -85,10 +85,9 @@ async fn import_cmd() -> anyhow::Result<()> {
     std::process::exit(nier::cli::bundle::run_import(&Config::from_env(), opts).await);
 }
 
-async fn build_state() -> anyhow::Result<AppState> {
+async fn build_state(config: Arc<Config>, boot: &nier::services::boot_status::BootStatus) -> anyhow::Result<AppState> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let config = Arc::new(Config::from_env());
-    let pool = db::connect(&config.db_path).await?;
+    let pool = db::connect_reporting(&config.db_path, &|s| boot.report(s)).await?;
     let worker_exe = nier::services::stable_exe::for_workers(&std::env::current_exe()?, &config.scratch_dir.parent().unwrap_or(std::path::Path::new(".")).join("bin"));
     let mut adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), config.workers_dir.clone(), worker_exe.clone(), config.socket_path.clone());
     let secrets = [config.client_token_path.clone(), nier::cli::agent_key::default_key_file(), config.gate_secret_file.clone()];
@@ -148,48 +147,49 @@ async fn serve_mirror() -> anyhow::Result<()> {
 }
 
 async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()> {
-    if Config::from_env().mirror {
+    let config = Arc::new(Config::from_env());
+    if config.mirror {
         return serve_mirror().await;
     }
-    let state = build_state().await?;
-    let listener = tokio::net::TcpListener::bind(&state.config.http_addr).await.map_err(|e| anyhow::anyhow!("{}: {e} (is another nier serve running?)", state.config.http_addr))?;
-    if let Some(feed) = feed {
-        nier::services::applog::spawn_writer(state.pool.clone(), feed);
-        nier::services::applog::spawn_shipper(state.clone());
-    }
-    nier::services::delivery::fail_left_queued(&state).await?;
-    nier::services::tasks::backfill(&state).await?;
-    nier::services::workers::rebuild(&state).await?;
-    nier::services::scripts::resume(&state).await?;
-    let st = state.clone();
-    tokio::spawn(async move { nier::services::migrate::trust::at_start(&st, &nier::services::migrate::preflight::ProcFs, std::time::Duration::from_secs(5)).await });
-    nier::services::pending_kept::spawn_restart_expiry(state.clone());
-    nier::services::topics::ensure_chat(&state).await?;
-    nier::services::workers::spawn_sweeper(state.clone());
-    nier::services::disk::spawn_disk_watch(state.clone());
-    nier::services::warming::spawn_warmer(state.clone());
-    nier::services::item_alarm::spawn(state.clone());
-    if state.config.sort_weekly {
-        nier::services::sort::spawn_weekly(state.clone());
-    }
-    nier::services::subagents::spawn_watcher(state.clone());
-    nier::services::transcripts::spawn_scanner(state.clone());
-    nier::services::upkeep::spawn_daily(state.clone());
-    nier::services::auth::spawn_reconciler(state.clone());
-    nier::services::laposte::spawn(&state);
-    tracing::info!(addr = %state.config.http_addr, "nier listening");
-    let internal = state.clone();
-    tokio::spawn(async move {
-        if let Err(e) = nier::internal::serve(internal).await {
-            tracing::error!(error = %e, "internal socket stopped");
+    let listener = tokio::net::TcpListener::bind(&config.http_addr).await.map_err(|e| anyhow::anyhow!("{}: {e} (is another nier serve running?)", config.http_addr))?;
+    let boot = Arc::new(nier::services::boot_status::BootStatus::default());
+    let started = boot.clone();
+    nier::http::boot::serve(listener, config.extra_http_addr.clone(), boot, async move {
+        let state = build_state(config, &started).await?;
+        if let Some(feed) = feed {
+            nier::services::applog::spawn_writer(state.pool.clone(), feed);
+            nier::services::applog::spawn_shipper(state.clone());
         }
-    });
-    let router = nier::router(state.clone());
-    if let Some(addr) = state.config.extra_http_addr.clone() {
-        nier::http::extra_listener::spawn(addr, nier::extra_router(state.clone()));
-    }
-    axum::serve(listener, router.into_make_service_with_connect_info::<nier::services::peer::Peer>()).await?;
-    Ok(())
+        started.startup();
+        nier::services::delivery::fail_left_queued(&state).await?;
+        nier::services::tasks::backfill(&state).await?;
+        nier::services::workers::rebuild(&state).await?;
+        nier::services::scripts::resume(&state).await?;
+        let st = state.clone();
+        tokio::spawn(async move { nier::services::migrate::trust::at_start(&st, &nier::services::migrate::preflight::ProcFs, std::time::Duration::from_secs(5)).await });
+        nier::services::pending_kept::spawn_restart_expiry(state.clone());
+        nier::services::topics::ensure_chat(&state).await?;
+        nier::services::workers::spawn_sweeper(state.clone());
+        nier::services::disk::spawn_disk_watch(state.clone());
+        nier::services::warming::spawn_warmer(state.clone());
+        nier::services::item_alarm::spawn(state.clone());
+        if state.config.sort_weekly {
+            nier::services::sort::spawn_weekly(state.clone());
+        }
+        nier::services::subagents::spawn_watcher(state.clone());
+        nier::services::transcripts::spawn_scanner(state.clone());
+        nier::services::upkeep::spawn_daily(state.clone());
+        nier::services::auth::spawn_reconciler(state.clone());
+        nier::services::laposte::spawn(&state);
+        let internal = state.clone();
+        tokio::spawn(async move {
+            if let Err(e) = nier::internal::serve(internal).await {
+                tracing::error!(error = %e, "internal socket stopped");
+            }
+        });
+        Ok(nier::http::boot::Ready { main: nier::router(state.clone()), extra: nier::extra_router(state) })
+    })
+    .await
 }
 
 async fn laposte_relay() -> anyhow::Result<()> {
@@ -297,7 +297,7 @@ async fn migrate(mut feed: Option<nier::services::applog::Feed>) -> anyhow::Resu
             std::process::exit(2);
         }
     };
-    let state = build_state().await?;
+    let state = build_state(Arc::new(Config::from_env()), &nier::services::boot_status::BootStatus::default()).await?;
     let code = nier::cli::migrate::run(&state, cmd).await?;
     if let Some(feed) = feed.as_mut() {
         nier::services::applog::drain(&state.pool, feed).await;

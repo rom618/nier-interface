@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::services::boot_status::HealthPhase;
 use crate::services::health;
 use axum::Json;
 use axum::extract::State;
@@ -9,6 +10,8 @@ use utoipa::ToSchema;
 #[derive(Serialize, ToSchema)]
 pub struct HealthOut {
     pub ok: bool,
+    pub phase: HealthPhase,
+    pub pid: u32,
     pub workers: usize,
     pub db: bool,
     pub disk_full: bool,
@@ -28,6 +31,8 @@ pub async fn get(State(state): State<AppState>) -> (StatusCode, Json<HealthOut>)
     let status = if h.ok || h.mirror { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
     let out = HealthOut {
         ok: h.ok,
+        phase: HealthPhase::Ready,
+        pid: std::process::id(),
         workers: h.workers,
         db: h.db,
         disk_full: h.disk_full,
