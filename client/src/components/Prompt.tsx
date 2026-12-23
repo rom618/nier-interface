@@ -10,7 +10,6 @@ import { blockerList, blockersOf } from "../store/selectors";
 import { getState, set, useStore } from "../store/store";
 import { Btn, useNow } from "./Primitives";
 import { DiffView } from "./DiffView";
-import { Md } from "./Md";
 import { PlanPage } from "./PlanPage";
 import { ScriptText } from "./ScriptText";
 import { FormField } from "./PromptField";
@@ -168,7 +167,7 @@ export function Prompt() {
             <>
               {preface !== null && (
                 <div className="prpref" data-testid="preface">
-                  <Md source={preface} />
+                  {preface}
                 </div>
               )}
               <p className={`prq${item.kind === "permission" && item.plain ? " plain" : ""}`}>{item.kind === "permission" && item.plain ? item.plain : item.text}</p>
