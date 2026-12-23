@@ -1,4 +1,8 @@
 use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -6,6 +10,7 @@ pub enum How {
     OpenFile,
     Cwd,
     Exe,
+    Map,
     Arg,
     Env,
 }
@@ -16,6 +21,7 @@ impl How {
             How::OpenFile => "open file",
             How::Cwd => "cwd",
             How::Exe => "program",
+            How::Map => "mapped file",
             How::Arg => "arguments",
             How::Env => "CARGO_TARGET_DIR",
         }
@@ -42,13 +48,20 @@ fn is_cargo_family(comm: &str) -> bool {
     comm == "cargo" || comm.starts_with("cargo-") || CARGO_COMMS.contains(&comm)
 }
 
-fn link_of(path: &Path) -> Option<PathBuf> {
-    let link = std::fs::read_link(path).ok()?;
-    let text = link.to_string_lossy();
-    Some(match text.strip_suffix(DELETED) {
-        Some(stripped) => PathBuf::from(stripped),
-        None => link,
-    })
+fn undeleted(path: &[u8]) -> PathBuf {
+    PathBuf::from(OsStr::from_bytes(path.strip_suffix(DELETED.as_bytes()).unwrap_or(path)))
+}
+
+fn link_of(path: &Path) -> std::io::Result<PathBuf> {
+    Ok(undeleted(std::fs::read_link(path)?.as_os_str().as_bytes()))
+}
+
+fn mapped(maps: &[u8]) -> impl Iterator<Item = PathBuf> {
+    maps.split(|b| *b == b'\n').filter_map(|line| Some(undeleted(&line[line.iter().position(|b| *b == b'/')?..])))
+}
+
+fn denied<T>(result: &std::io::Result<T>) -> bool {
+    result.as_ref().is_err_and(|e| e.kind() == ErrorKind::PermissionDenied)
 }
 
 fn arg_names(arg: &str, path: &str) -> bool {
@@ -89,21 +102,28 @@ impl Scan<'_> {
     }
 }
 
-fn scan_process(dir: &Path, comm: &str, scope: &Path, paths: &[PathBuf]) -> HashMap<usize, How> {
+fn scan_process(dir: &Path, comm: &str, scope: &Path, paths: &[PathBuf]) -> (HashMap<usize, How>, bool) {
     let mut scan = Scan { scope, paths, hits: HashMap::new() };
-    if let Ok(fds) = std::fs::read_dir(dir.join("fd")) {
+    let fds = std::fs::read_dir(dir.join("fd"));
+    let cwd = link_of(&dir.join("cwd"));
+    let maps = std::fs::read(dir.join("maps"));
+    let blind = denied(&fds) || denied(&cwd) || denied(&maps);
+    if let Ok(fds) = fds {
         for fd in fds.flatten() {
-            if let Some(link) = link_of(&fd.path()).filter(|l| l.is_absolute()) {
+            if let Some(link) = link_of(&fd.path()).ok().filter(|l| l.is_absolute()) {
                 scan.link(&link, How::OpenFile);
             }
         }
     }
-    let cwd = link_of(&dir.join("cwd"));
+    let cwd = cwd.ok();
     if let Some(c) = &cwd {
         scan.link(c, How::Cwd);
     }
-    if let Some(e) = link_of(&dir.join("exe")) {
+    if let Ok(e) = link_of(&dir.join("exe")) {
         scan.link(&e, How::Exe);
+    }
+    for file in mapped(&maps.unwrap_or_default()) {
+        scan.link(&file, How::Map);
     }
     if is_cargo_family(comm) {
         let args = nul_fields(&dir.join("cmdline"));
@@ -125,19 +145,36 @@ fn scan_process(dir: &Path, comm: &str, scope: &Path, paths: &[PathBuf]) -> Hash
             }
         }
     }
-    scan.hits
+    (scan.hits, blind)
 }
 
-pub fn holders(proc_root: &Path, scope: &Path, paths: &[PathBuf]) -> std::io::Result<HashMap<PathBuf, Holder>> {
-    let mut out: HashMap<PathBuf, Holder> = HashMap::new();
+#[derive(Debug, Default)]
+pub struct Holders {
+    pub held: HashMap<PathBuf, Holder>,
+    /// Processes of this user whose files could not be read: they count as using nothing.
+    pub unreadable: usize,
+}
+
+pub fn holders(proc_root: &Path, scope: &Path, paths: &[PathBuf]) -> std::io::Result<Holders> {
+    let mut out = Holders::default();
+    let me = std::fs::metadata("/proc/self")?.uid();
     let rd = std::fs::read_dir(proc_root)?;
     let mut pids: Vec<(u32, PathBuf)> = rd.flatten().filter_map(|e| Some((e.file_name().to_str()?.parse().ok()?, e.path()))).collect();
     pids.sort();
     for (pid, dir) in pids {
-        let Ok(comm) = std::fs::read_to_string(dir.join("comm")) else { continue };
+        let mine = || std::fs::metadata(&dir).is_ok_and(|m| m.uid() == me);
+        let comm = std::fs::read_to_string(dir.join("comm"));
+        if denied(&comm) && mine() {
+            out.unreadable += 1;
+        }
+        let Ok(comm) = comm else { continue };
         let comm = comm.trim().to_string();
-        for (i, how) in scan_process(&dir, &comm, scope, paths) {
-            out.entry(paths[i].clone()).or_insert_with(|| Holder { pid, comm: comm.clone(), how });
+        let (hits, blind) = scan_process(&dir, &comm, scope, paths);
+        if blind && mine() {
+            out.unreadable += 1;
+        }
+        for (i, how) in hits {
+            out.held.entry(paths[i].clone()).or_insert_with(|| Holder { pid, comm: comm.clone(), how });
         }
     }
     Ok(out)
@@ -176,7 +213,7 @@ mod tests {
     }
 
     fn found(f: &Fake) -> HashMap<PathBuf, Holder> {
-        holders(&f.proc_root, &f.scope, std::slice::from_ref(&f.target)).unwrap()
+        holders(&f.proc_root, &f.scope, std::slice::from_ref(&f.target)).unwrap().held
     }
 
     fn nul(parts: &[String]) -> Vec<u8> {
@@ -223,7 +260,7 @@ mod tests {
         symlink(&f.scope, rel.join("cwd")).unwrap();
         std::fs::create_dir_all(f.scope.join("target")).unwrap();
         let paths = [f.scope.join("target")];
-        assert_eq!(holders(&f.proc_root, &f.scope, &paths).unwrap().get(&paths[0]).map(|h| h.how), Some(How::Env));
+        assert_eq!(holders(&f.proc_root, &f.scope, &paths).unwrap().held.get(&paths[0]).map(|h| h.how), Some(How::Env));
         std::fs::remove_dir_all(&rel).unwrap();
         let bash = process(&f, 24, "bash");
         std::fs::write(bash.join("environ"), nul(&[format!("CARGO_TARGET_DIR={t}")])).unwrap();
@@ -275,8 +312,22 @@ mod tests {
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o0)).unwrap();
         let ok = process(&f, 52, "sleep");
         symlink(&f.target, ok.join("cwd")).unwrap();
-        let got = found(&f);
+        let half = process(&f, 53, "half");
+        std::fs::set_permissions(half.join("fd"), std::fs::Permissions::from_mode(0o0)).unwrap();
+        let got = holders(&f.proc_root, &f.scope, std::slice::from_ref(&f.target)).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(got.get(&f.target).map(|h| h.pid), Some(52));
+        std::fs::set_permissions(half.join("fd"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!((got.held.get(&f.target).map(|h| h.pid), got.unreadable), (Some(52), 2));
+    }
+
+    #[test]
+    fn a_file_mapped_from_the_target_is_found_even_once_deleted() {
+        let f = fake();
+        let t = f.target.display();
+        let p = process(&f, 60, "python3");
+        std::fs::write(p.join("maps"), format!("7f00-7f01 r-xp 00000000 fd:00 12 /usr/lib/libc.so.6\n7f02-7f03 rw-p 00000000 00:00 0 [heap]\n7f04-7f05 r-xp 00000000 fd:00 13                    {t}/debug/deps/lib x.so (deleted)\n")).unwrap();
+        assert_eq!(only(&f), Holder { pid: 60, comm: "python3".into(), how: How::Map });
+        std::fs::write(p.join("maps"), format!("7f00-7f01 r-xp 00000000 fd:00 12 {t}-other/lib.so\n")).unwrap();
+        assert!(found(&f).is_empty());
     }
 }

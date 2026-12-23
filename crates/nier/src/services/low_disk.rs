@@ -5,7 +5,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::disk;
 use crate::services::{items, topics};
 use crate::services::ports::WorkerControl;
-use crate::services::proc_use::Holder;
+use crate::services::proc_use::{Holder, Holders};
 use crate::services::scratch_scan::{Kind, PROC, find, holders_of, newest_mtime, topic_dirs, tree_bytes};
 use crate::services::scratch_sweep::{self, SweepEntry, SweepSkip};
 use serde::Serialize;
@@ -160,6 +160,7 @@ fn hold_of(holder: Option<&Holder>, live: bool, idle: Duration, limits: &Limits)
 struct Survey {
     cands: Vec<Candidate>,
     unreadable: Vec<(i64, PathBuf)>,
+    blind: usize,
 }
 
 fn survey(scratch: &Path, proc_root: &Path, live: &BTreeSet<i64>, now: SystemTime, limits: &Limits) -> std::io::Result<Survey> {
@@ -177,7 +178,7 @@ fn survey(scratch: &Path, proc_root: &Path, live: &BTreeSet<i64>, now: SystemTim
         }
     }
     let paths: Vec<PathBuf> = seen.iter().map(|(_, p, _)| p.clone()).collect();
-    let held = if paths.is_empty() { HashMap::new() } else { holders_of(proc_root, scratch, &paths)? };
+    let Holders { held, unreadable: blind } = if paths.is_empty() { Holders::default() } else { holders_of(proc_root, scratch, &paths)? };
     let cands = seen
         .into_iter()
         .map(|(topic_id, path, last_use)| {
@@ -186,7 +187,7 @@ fn survey(scratch: &Path, proc_root: &Path, live: &BTreeSet<i64>, now: SystemTim
             Candidate { topic_id, path, last_use, hold }
         })
         .collect();
-    Ok(Survey { cands, unreadable })
+    Ok(Survey { cands, unreadable, blind })
 }
 
 struct Pass<'a> {
@@ -258,7 +259,7 @@ impl Pass<'_> {
 
     async fn taken_since_the_survey(&mut self, c: &Candidate) -> ServiceResult<bool> {
         let (proc_root, scratch, path) = (self.proc_root.to_path_buf(), self.scratch.clone(), c.path.clone());
-        let holder = blocking(move || holders_of(&proc_root, &scratch, std::slice::from_ref(&path)).map(|mut h| h.remove(&path))).await?.map_err(in_use_error)?;
+        let holder = blocking(move || holders_of(&proc_root, &scratch, std::slice::from_ref(&path)).map(|mut h| h.held.remove(&path))).await?.map_err(in_use_error)?;
         if let Some(h) = holder {
             self.report.kept_process += 1;
             self.skip(c.topic_id, &c.path, &h.reason());
@@ -426,6 +427,7 @@ pub async fn pass_with(state: &AppState, mode: Mode, limits: &Limits, dry_run: b
             kept_live = r.kept_live,
             kept_recent = r.kept_recent,
             errors = r.errors,
+            unreadable_processes = found.blind,
             "low-disk pass done"
         );
     }

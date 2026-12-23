@@ -314,6 +314,7 @@ async fn an_idle_target_a_process_uses_is_kept() {
     assert_eq!(reason(&by_env), format!("in use: cargo pid {} (CARGO_TARGET_DIR)", c.0.id()));
     let done = feed.drain().into_iter().find(|l| l.msg == "scratch sweep done").expect("the report line");
     assert_eq!(done.fields.get("kept_in_use"), Some(&json!(3)), "{done:?}");
+    assert!(done.fields.get("unreadable_processes").is_some_and(|v| v.is_u64()), "{done:?}");
 }
 
 #[tokio::test]

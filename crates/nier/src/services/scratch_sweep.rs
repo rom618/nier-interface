@@ -2,7 +2,7 @@ use crate::AppState;
 use crate::db::items::{self as items_q, ItemRow, NewItem, Owner};
 use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
-use crate::services::proc_use::Holder;
+use crate::services::proc_use::{Holder, Holders};
 use crate::services::items::{self, ItemAnswer, ItemResult, ItemView};
 use crate::services::scratch_scan::{Found, Kind, PROC, checkout, find, holders_of, newest_mtime, topic_dirs, tree_bytes};
 use crate::services::scratch_worktree::{Loss, Unmerged, Verdict, git_out, holds_other_work, is_idle, judge_worktree, loss_of, main_repo, remove_worktree};
@@ -113,7 +113,7 @@ impl Sweep {
 
     async fn taken_since_the_survey(&mut self, topic_id: i64, dir: &Path, used: Option<SystemTime>) -> bool {
         let (scratch, path) = (self.scratch.clone(), dir.to_path_buf());
-        let now = blocking(move || holders_of(Path::new(PROC), &scratch, std::slice::from_ref(&path)).map(|mut h| (h.remove(&path), newest_mtime(&path, 2)))).await;
+        let now = blocking(move || holders_of(Path::new(PROC), &scratch, std::slice::from_ref(&path)).map(|mut h| (h.held.remove(&path), newest_mtime(&path, 2)))).await;
         match now {
             Ok(Ok((Some(h), _))) => self.skip(topic_id, dir, &h.reason()),
             Ok(Ok((None, at))) if used.is_some() && at != used => self.skip(topic_id, dir, "used while this sweep ran"),
@@ -335,12 +335,12 @@ async fn ask(state: &AppState, sweep: &mut Sweep, old: &Old, open: &mut usize, o
     Ok(Ok(()))
 }
 
-type Survey = (Vec<(i64, Vec<Found>)>, HashMap<PathBuf, Holder>);
+type Survey = (Vec<(i64, Vec<Found>)>, Holders);
 
 fn survey(scratch: &Path) -> std::io::Result<Survey> {
     let topics: Vec<(i64, Vec<Found>)> = topic_dirs(scratch).into_iter().map(|(id, dir)| (id, find(&dir.join(topic_files::WORK)))).collect();
     let paths: Vec<PathBuf> = topics.iter().flat_map(|(_, found)| found.iter().map(|f| f.path.clone())).collect();
-    let held = if paths.is_empty() { HashMap::new() } else { holders_of(Path::new(PROC), scratch, &paths)? };
+    let held = if paths.is_empty() { Holders::default() } else { holders_of(Path::new(PROC), scratch, &paths)? };
     Ok((topics, held))
 }
 
@@ -353,7 +353,7 @@ pub async fn run_with(state: &AppState, dry_run: bool, ask_open_max: usize) -> S
     let report = SweepReport { dry_run, worktrees: 0, targets: 0, asked: 0, bytes: 0, errors: 0, entries: Vec::new(), skipped: Vec::new() };
     let scratch = state.config.scratch_dir.clone();
     let at = scratch.clone();
-    let (topics, held) = blocking(move || survey(&at))
+    let (topics, Holders { held, unreadable }) = blocking(move || survey(&at))
         .await
         .map_err(ServiceError::Internal)?
         .map_err(|e| ServiceError::Internal(format!("cannot tell what is in use: {e}")))?;
@@ -371,7 +371,7 @@ pub async fn run_with(state: &AppState, dry_run: bool, ask_open_max: usize) -> S
     }
     let r = &sweep.report;
     let kept_in_use = r.skipped.iter().filter(|s| s.reason.starts_with(IN_USE)).count();
-    tracing::info!(target: "applog", component = "scratch_sweep", dry_run, worktrees = r.worktrees, targets = r.targets, asked = r.asked, bytes = r.bytes, errors = r.errors, skipped = r.skipped.len(), kept_in_use, "scratch sweep done");
+    tracing::info!(target: "applog", component = "scratch_sweep", dry_run, worktrees = r.worktrees, targets = r.targets, asked = r.asked, bytes = r.bytes, errors = r.errors, skipped = r.skipped.len(), kept_in_use, unreadable_processes = unreadable, "scratch sweep done");
     Ok(sweep.report)
 }
 
@@ -404,7 +404,7 @@ async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static
         return Ok(("already gone", None));
     }
     let (scratch, path) = (state.config.scratch_dir.clone(), q.path.clone());
-    let holder = blocking(move || holders_of(Path::new(PROC), &scratch, std::slice::from_ref(&path)).map(|mut h| h.remove(&path)))
+    let holder = blocking(move || holders_of(Path::new(PROC), &scratch, std::slice::from_ref(&path)).map(|mut h| h.held.remove(&path)))
         .await
         .map_err(internal)?
         .map_err(|e| internal(format!("cannot tell what is in use: {e}")))?;

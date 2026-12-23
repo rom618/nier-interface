@@ -1,5 +1,5 @@
-use crate::services::proc_use::{self, Holder};
-use std::collections::{HashMap, HashSet};
+use crate::services::proc_use::{self, Holders};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -222,13 +222,14 @@ fn subdirs(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-pub(crate) fn holders_of(proc_root: &Path, scratch: &Path, paths: &[PathBuf]) -> std::io::Result<HashMap<PathBuf, Holder>> {
+pub(crate) fn holders_of(proc_root: &Path, scratch: &Path, paths: &[PathBuf]) -> std::io::Result<Holders> {
     let scratch = scratch.canonicalize()?;
     let real: Vec<(&PathBuf, PathBuf)> = paths.iter().filter_map(|p| Some((p, p.canonicalize().ok()?))).collect();
     let canonical: Vec<PathBuf> = real.iter().map(|(_, c)| c.clone()).collect();
     let scope = if canonical.iter().all(|c| c.starts_with(&scratch)) { scratch.as_path() } else { Path::new("/") };
-    let held = proc_use::holders(proc_root, scope, &canonical)?;
-    Ok(real.into_iter().filter_map(|(p, c)| Some((p.clone(), held.get(&c)?.clone()))).collect())
+    let found = proc_use::holders(proc_root, scope, &canonical)?;
+    let held = real.into_iter().filter_map(|(p, c)| Some((p.clone(), found.held.get(&c)?.clone()))).collect();
+    Ok(Holders { held, unreadable: found.unreadable })
 }
 
 pub(crate) fn topic_dirs(scratch: &Path) -> Vec<(i64, PathBuf)> {
