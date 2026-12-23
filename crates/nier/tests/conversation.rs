@@ -108,6 +108,19 @@ async fn a_merged_echo_in_the_agents_order_claims_every_part_whatever_the_send_o
 }
 
 #[tokio::test]
+async fn a_joined_echo_of_form_answers_a_message_and_script_results_claims_all_three() {
+    let env = common::env().await;
+    let t = thread(&env, "a").await;
+    let answers = conversation::append(&env.state, text(t, "results", "My answers in Nier:\n- Item #885: Oui", false, None)).await.unwrap().unwrap().id;
+    let typed = conversation::append(&env.state, text(t, "user_text", "tu vas le deposer ou", false, None)).await.unwrap().unwrap().id;
+    let scripts = conversation::append(&env.state, text(t, "results", "Scripts the user ran from Nier:\n- Ménage: ran", false, None)).await.unwrap().unwrap().id;
+    let echo = "My answers in Nier:\n- Item #885: Oui\ntu vas le deposer ou\n\nScripts the user ran from Nier:\n- Ménage: ran";
+    assert_eq!(conversation::claim_echo(&env.state, t, echo, "u1").await.unwrap(), Some(answers));
+    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE id IN (?, ?, ?) AND source_uuid IS NULL").bind(answers).bind(typed).bind(scripts).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(open, 0);
+}
+
+#[tokio::test]
 async fn stream_delivers_visible_events_only() {
     let env = common::env().await;
     let t = thread(&env, "a").await;
