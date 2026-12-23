@@ -111,6 +111,7 @@ test.describe("a script that failed", () => {
     await post(page, "/dev/run-lines", { id, lines: ["checking", "done"] });
     await closed.getByRole("button", { name: "Run again" }).click();
     await expect(closed.getByRole("button", { name: "Run again" })).toHaveCount(0);
+    await expect(closed.locator(".okc")).toBeVisible();
   });
 
   test("UC-script-3: the red row wraps a long log line, and Remove takes it off the screen", async ({ page, isMobile }) => {
