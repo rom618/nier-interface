@@ -6,7 +6,8 @@ use crate::services::disk;
 use crate::services::{items, topics};
 use crate::services::ports::WorkerControl;
 use crate::services::proc_use::Holder;
-use crate::services::scratch_sweep::{self, Kind, SweepEntry, SweepSkip};
+use crate::services::scratch_scan::{Kind, PROC, find, holders_of, newest_mtime, topic_dirs, tree_bytes};
+use crate::services::scratch_sweep::{self, SweepEntry, SweepSkip};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -164,19 +165,19 @@ struct Survey {
 fn survey(scratch: &Path, proc_root: &Path, live: &BTreeSet<i64>, now: SystemTime, limits: &Limits) -> std::io::Result<Survey> {
     let mut seen = Vec::new();
     let mut unreadable = Vec::new();
-    for (topic_id, dir) in scratch_sweep::topic_dirs(scratch) {
-        for found in scratch_sweep::find(&dir.join(crate::services::topic_files::WORK)) {
+    for (topic_id, dir) in topic_dirs(scratch) {
+        for found in find(&dir.join(crate::services::topic_files::WORK)) {
             if found.kind != Kind::Target {
                 continue;
             }
-            match scratch_sweep::newest_mtime(&found.path, 2) {
+            match newest_mtime(&found.path, 2) {
                 Some(last_use) => seen.push((topic_id, found.path, last_use)),
                 None => unreadable.push((topic_id, found.path)),
             }
         }
     }
     let paths: Vec<PathBuf> = seen.iter().map(|(_, p, _)| p.clone()).collect();
-    let held = if paths.is_empty() { HashMap::new() } else { scratch_sweep::holders_of(proc_root, scratch, &paths)? };
+    let held = if paths.is_empty() { HashMap::new() } else { holders_of(proc_root, scratch, &paths)? };
     let cands = seen
         .into_iter()
         .map(|(topic_id, path, last_use)| {
@@ -247,7 +248,7 @@ impl Pass<'_> {
             Some(bytes) => bytes,
             None => {
                 let owned = c.path.clone();
-                let bytes = blocking(move || scratch_sweep::tree_bytes(&owned)).await?;
+                let bytes = blocking(move || tree_bytes(&owned)).await?;
                 self.memory.sizes.insert(c.path.clone(), (c.last_use, bytes));
                 bytes
             }
@@ -257,7 +258,7 @@ impl Pass<'_> {
 
     async fn taken_since_the_survey(&mut self, c: &Candidate) -> ServiceResult<bool> {
         let (proc_root, scratch, path) = (self.proc_root.to_path_buf(), self.scratch.clone(), c.path.clone());
-        let holder = blocking(move || scratch_sweep::holders_of(&proc_root, &scratch, std::slice::from_ref(&path)).map(|mut h| h.remove(&path))).await?.map_err(in_use_error)?;
+        let holder = blocking(move || holders_of(&proc_root, &scratch, std::slice::from_ref(&path)).map(|mut h| h.remove(&path))).await?.map_err(in_use_error)?;
         if let Some(h) = holder {
             self.report.kept_process += 1;
             self.skip(c.topic_id, &c.path, &h.reason());
@@ -266,7 +267,7 @@ impl Pass<'_> {
             }
             return Ok(true);
         }
-        if self.report.mode != Mode::Urgent && scratch_sweep::newest_mtime(&c.path, 2) != Some(c.last_use) {
+        if self.report.mode != Mode::Urgent && newest_mtime(&c.path, 2) != Some(c.last_use) {
             self.report.kept_recent += 1;
             self.skip(c.topic_id, &c.path, "used while this pass ran");
             return Ok(true);
@@ -433,7 +434,7 @@ pub async fn pass_with(state: &AppState, mode: Mode, limits: &Limits, dry_run: b
 
 pub async fn pass(state: &AppState, mode: Mode, limits: &Limits, dry_run: bool, memory: &mut Memory) -> ServiceResult<LowDiskReport> {
     let live = live_topics(state).await?;
-    pass_with(state, mode, limits, dry_run, memory, &live, Path::new(scratch_sweep::PROC)).await
+    pass_with(state, mode, limits, dry_run, memory, &live, Path::new(PROC)).await
 }
 
 async fn tick(state: &AppState, memory: &mut Memory) -> ServiceResult<()> {
