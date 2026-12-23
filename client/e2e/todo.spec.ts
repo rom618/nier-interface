@@ -86,6 +86,8 @@ test.describe("topic list as the macro TODO list", () => {
     await expect(page.locator("#laterChip")).toHaveText(/^later \d+$/);
     expect(await page.locator("#mgR .mgh").allTextContents()).toEqual(["Later", "Checks"]);
     expect(await page.locator("#rb .rg").allTextContents()).toEqual(["Blocked on you", "Later"]);
+    const painted = await page.locator("#rb .rg").evaluateAll((els) => els.map((e) => getComputedStyle(e)).map((c) => [c.backgroundColor, c.backdropFilter, c.position]));
+    expect(painted).toEqual([["rgba(0, 0, 0, 0)", "none", "static"], ["rgba(0, 0, 0, 0)", "none", "static"]]);
   });
 
   test("UC-todo-9: an agent's own to-do stays out of Later and the counts, and shows with the topic's tasks", async ({ page, isMobile }) => {

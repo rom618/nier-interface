@@ -610,7 +610,7 @@ details.ledger[open] summary::after{transform:rotate(-135deg)}
 .obl{margin:2px 0 0;padding-left:16px;font-size:var(--text-s)}
 .thd{display:flex;align-items:center;gap:var(--space-2);justify-content:space-between;padding:0 var(--space-2)}
 .thd .th{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:var(--space-1) 0}
-.rg{position:sticky;top:0;background:transparent;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);z-index:2;padding:var(--space-1) 0}
+.rg{padding:var(--space-1) 0}
 .amb{color:var(--attn);font-weight:600}
 .amb:empty{display:none}
 #todoL{color:var(--text-muted)}
@@ -991,7 +991,6 @@ textarea.pfin{display:block;resize:none;font-family:inherit;line-height:1.4;padd
 :root[data-glass] .app{background:color-mix(in srgb,var(--bg) var(--glass-bg),transparent)}
 :root[data-glass] .convo,:root[data-glass] .rpanel{background:color-mix(in srgb,var(--surface) var(--glass-surface),transparent)}
 @media (min-width:768px){:root[data-glass] .agcol,:root[data-glass] #v-chat[data-rail="open"] .rail{background:color-mix(in srgb,var(--surface) var(--glass-surface),transparent)}}
-:root[data-glass] .rg{background:transparent;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .imgstrip{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-2)}
 .msg.user .imgstrip{justify-content:flex-end}
 .thumb{border:1px solid var(--border);background:var(--surface-2);padding:0;border-radius:var(--radius-s);overflow:hidden;cursor:zoom-in;width:160px;height:110px;display:grid;place-items:center}
