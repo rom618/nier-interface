@@ -1,12 +1,15 @@
+mod follow;
+
 use super::transcript::{Parser, parse_timestamp_ms, project_dir};
 use crate::util::text::clip_chars;
 use crate::engine::EngineEventKind;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use utoipa::ToSchema;
 
-#[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, ToSchema, PartialEq)]
 pub struct SubAgentInfo {
     pub agent_id: String,
     #[serde(rename = "type")]
@@ -136,82 +139,91 @@ pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
 
 type Ended = std::collections::HashMap<String, i64>;
 
-fn read_agent(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, Ended)> {
-    let text = std::fs::read_to_string(jsonl).ok()?;
-    let meta: Value = std::fs::read_to_string(jsonl.with_extension("meta.json")).ok().and_then(|m| serde_json::from_str(&m).ok()).unwrap_or(Value::Null);
-    let mut parser = Parser::new();
-    let mut info = SubAgentInfo {
-        agent_id: agent_id.to_string(),
-        kind: meta.get("agentType").and_then(Value::as_str).unwrap_or("agent").to_string(),
-        desc: meta.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
-        prompt: String::new(),
-        model: meta.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
-        effort: meta.get("effort").and_then(Value::as_str).unwrap_or("").to_string(),
-        parent: meta.get("parentAgentId").and_then(Value::as_str).map(str::to_string),
-        depth: meta.get("spawnDepth").and_then(Value::as_i64).unwrap_or(0),
-        state: "running".into(),
-        started: 0,
-        ended: None,
-        active_ms: 0,
-        active_until: None,
-        last_active: 0,
-        turns: 0,
-        tokens: 0,
-        input_tokens: 0,
-        output_tokens: 0,
-        cache_read_tokens: 0,
-        cache_write_tokens: 0,
-        background: meta.get("requestNonInteractive").and_then(Value::as_bool).unwrap_or(false),
-        now: String::new(),
-    };
-    let mut last_ts = 0;
-    let mut clock = TurnClock::default();
-    for line in text.lines() {
+#[derive(Default)]
+struct Transcript {
+    parser: Parser,
+    clock: TurnClock,
+    told: Notices,
+    info: SubAgentInfo,
+    last_ts: i64,
+}
+
+impl follow::Feed for Transcript {
+    fn feed(&mut self, line: &str) {
+        self.told.feed(line);
         if let Ok(v) = serde_json::from_str::<Value>(line) {
             if v["type"] == "attachment" {
-                continue;
+                return;
             }
-            clock.read(&v);
+            self.clock.read(&v);
         }
-        for e in parser.parse_line(line) {
+        for e in self.parser.parse_line(line) {
             if let Some(ts) = e.ts {
-                if info.started == 0 {
-                    info.started = ts;
+                if self.info.started == 0 {
+                    self.info.started = ts;
                 }
-                last_ts = ts;
+                self.last_ts = ts;
             }
-            match e.kind {
-                EngineEventKind::UserText { text } if info.prompt.is_empty() => info.prompt = clip_chars(&text, 2000),
-                EngineEventKind::AssistantText { text, .. } => {
-                    info.now = clip_chars(text.lines().next().unwrap_or(""), 120);
-                    info.last_active = last_ts;
-                }
-                EngineEventKind::ToolCall { name, input, .. } => {
-                    info.now = format!("{name} {}", clip_chars(&tool_arg(&input), 80));
-                    info.last_active = last_ts;
-                }
-                EngineEventKind::Usage { model, input, cache_write, cache_read, output, .. } => {
-                    info.tokens = input + cache_write + cache_read;
-                    info.input_tokens += input;
-                    info.output_tokens += output;
-                    info.cache_read_tokens += cache_read;
-                    info.cache_write_tokens += cache_write;
-                    if info.model.is_empty() {
-                        info.model = model;
-                    }
-                }
-                _ => {}
-            }
+            self.take(e.kind);
         }
     }
-    info.active_ms = clock.active_ms;
-    info.active_until = clock.last.filter(|_| !clock.closed);
-    info.turns = clock.turns;
-    if meta.get("finished").and_then(Value::as_bool).unwrap_or(false) {
-        info.state = "done".into();
-        info.ended = Some(last_ts);
+}
+
+impl Transcript {
+    fn take(&mut self, event: EngineEventKind) {
+        let info = &mut self.info;
+        match event {
+            EngineEventKind::UserText { text } if info.prompt.is_empty() => info.prompt = clip_chars(&text, 2000),
+            EngineEventKind::AssistantText { text, .. } => {
+                info.now = clip_chars(text.lines().next().unwrap_or(""), 120);
+                info.last_active = self.last_ts;
+            }
+            EngineEventKind::ToolCall { name, input, .. } => {
+                info.now = format!("{name} {}", clip_chars(&tool_arg(&input), 80));
+                info.last_active = self.last_ts;
+            }
+            EngineEventKind::Usage { model, input, cache_write, cache_read, output, .. } => {
+                info.tokens = input + cache_write + cache_read;
+                info.input_tokens += input;
+                info.output_tokens += output;
+                info.cache_read_tokens += cache_read;
+                info.cache_write_tokens += cache_write;
+                if info.model.is_empty() {
+                    info.model = model;
+                }
+            }
+            _ => {}
+        }
     }
-    Some((info, notifications(&text)))
+
+    fn so_far(&self) -> SubAgentInfo {
+        let active_until = self.clock.last.filter(|_| !self.clock.closed);
+        SubAgentInfo { active_ms: self.clock.active_ms, active_until, turns: self.clock.turns, ..self.info.clone() }
+    }
+}
+
+static AGENTS: follow::Cache<Transcript> = LazyLock::new(Default::default);
+static SESSIONS: follow::Cache<Notices> = LazyLock::new(Default::default);
+
+fn read_agent(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, Ended)> {
+    let (read, last_ts, told) = follow::read(&AGENTS, jsonl, |t| (t.so_far(), t.last_ts, t.told.ended.clone()))?;
+    let meta: Value = std::fs::read_to_string(jsonl.with_extension("meta.json")).ok().and_then(|m| serde_json::from_str(&m).ok()).unwrap_or(Value::Null);
+    let text = |key: &str| meta.get(key).and_then(Value::as_str);
+    let finished = meta.get("finished").and_then(Value::as_bool).unwrap_or(false);
+    let info = SubAgentInfo {
+        agent_id: agent_id.to_string(),
+        kind: text("agentType").unwrap_or("agent").to_string(),
+        desc: text("description").unwrap_or("").to_string(),
+        model: text("model").filter(|m| !m.is_empty()).map(str::to_string).unwrap_or_else(|| read.model.clone()),
+        effort: text("effort").unwrap_or("").to_string(),
+        parent: text("parentAgentId").map(str::to_string),
+        depth: meta.get("spawnDepth").and_then(Value::as_i64).unwrap_or(0),
+        state: if finished { "done" } else { "running" }.into(),
+        ended: finished.then_some(last_ts),
+        background: meta.get("requestNonInteractive").and_then(Value::as_bool).unwrap_or(false),
+        ..read
+    };
+    Some((info, told))
 }
 
 fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
@@ -221,44 +233,50 @@ fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     Some(text[start..end].trim())
 }
 
-fn notifications(text: &str) -> Ended {
-    let mut out = Ended::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut pending: Vec<String> = Vec::new();
-    let record = |out: &mut std::collections::HashMap<String, i64>, line: &str, ts: i64| {
-        if let (Some(id), Some(status)) = (tag(line, "task-id"), tag(line, "status")) {
-            if status != "running" {
-                let e = out.entry(id.to_string()).or_insert(ts);
-                *e = (*e).max(ts);
-            }
+#[derive(Default)]
+struct Notices {
+    ended: Ended,
+    seen: std::collections::HashSet<String>,
+    held: Vec<String>,
+}
+
+impl Notices {
+    fn record(&mut self, line: &str, ts: i64) {
+        if let (Some(id), Some(status)) = (tag(line, "task-id"), tag(line, "status"))
+            && status != "running"
+        {
+            let at = self.ended.entry(id.to_string()).or_insert(ts);
+            *at = (*at).max(ts);
         }
-    };
-    for line in text.lines() {
+    }
+}
+
+impl follow::Feed for Notices {
+    fn feed(&mut self, line: &str) {
         let notification = line.contains("<task-notification>");
-        if !notification && pending.is_empty() {
-            continue;
+        if !notification && self.held.is_empty() {
+            return;
         }
-        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
         let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_timestamp_ms);
         if let Some(ts) = ts {
-            for held in pending.drain(..) {
-                record(&mut out, &held, ts);
+            for held in std::mem::take(&mut self.held) {
+                self.record(&held, ts);
             }
         }
         if !notification {
-            continue;
+            return;
         }
         match ts {
-            Some(ts) => record(&mut out, line, ts),
+            Some(ts) => self.record(line, ts),
             None if v.get("type").and_then(Value::as_str) == Some("api-request-blob") => {
-                if v.get("hash").and_then(Value::as_str).is_some_and(|h| seen.insert(h.to_string())) {
-                    pending.push(line.to_string());
+                if v.get("hash").and_then(Value::as_str).is_some_and(|h| self.seen.insert(h.to_string())) {
+                    self.held.push(line.to_string());
                 }
             }
             None => {}
         }
     }
-    out
 }
 
 pub fn list(projects_dir: &Path, cwd: &Path, session: &str) -> Vec<SubAgentInfo> {
@@ -269,7 +287,7 @@ pub fn list_in(dir: &Path) -> Vec<SubAgentInfo> {
     let (mut found, told): (Vec<SubAgentInfo>, Vec<Ended>) = agent_files(dir).into_iter().filter_map(|(id, p)| read_agent(&id, &p)).unzip();
     let told: std::collections::HashMap<String, Ended> = found.iter().map(|i| i.agent_id.clone()).zip(told).collect();
     let main = if found.iter().any(|i| i.state == "running") {
-        dir.parent().and_then(|s| std::fs::read_to_string(s.with_extension("jsonl")).ok()).map(|t| notifications(&t)).unwrap_or_default()
+        dir.parent().and_then(|s| follow::read(&SESSIONS, &s.with_extension("jsonl"), |n| n.ended.clone())).unwrap_or_default()
     } else {
         Ended::new()
     };
