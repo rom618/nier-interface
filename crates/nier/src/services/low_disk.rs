@@ -7,7 +7,7 @@ use crate::services::{items, topics};
 use crate::services::ports::WorkerControl;
 use crate::services::proc_use::{Holder, Holders};
 use crate::services::scratch_remove::{Removal, holder_of_any, remove_build};
-use crate::services::scratch_scan::{Kind, PROC, find, holders_of, newest_mtime, topic_dirs, tree_bytes};
+use crate::services::scratch_scan::{Kind, PROC, find, holders_of, last_used, topic_dirs, tree_bytes};
 use crate::services::scratch_sweep::{self, SweepEntry, SweepSkip};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -175,7 +175,7 @@ fn survey(scratch: &Path, proc_root: &Path, live: &BTreeSet<i64>, now: SystemTim
             if !matches!(found.kind, Kind::Target | Kind::Leftover) {
                 continue;
             }
-            match newest_mtime(&found.path, 2) {
+            match last_used(&found.path) {
                 Some(last_use) if found.kind == Kind::Target => seen.push((topic_id, found.path, last_use)),
                 Some(last_use) => aside.push((topic_id, found.path, last_use)),
                 None => unreadable.push((topic_id, found.path)),
@@ -290,7 +290,7 @@ impl<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64>>>> Pass<'_, L>
             self.held_now(c, &h);
             return Ok(true);
         }
-        if self.report.mode != Mode::Urgent && newest_mtime(&c.path, 2) != Some(c.last_use) {
+        if self.report.mode != Mode::Urgent && last_used(&c.path) != Some(c.last_use) {
             self.used_now(c);
             return Ok(true);
         }
@@ -353,7 +353,7 @@ impl<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64>>>> Pass<'_, L>
     async fn held_since_the_survey(&self, c: &Candidate, limits: &Limits) -> ServiceResult<Option<Candidate>> {
         let live = (self.live)().await?.contains(&c.topic_id);
         let path = c.path.clone();
-        let last_use = blocking(move || newest_mtime(&path, 2)).await?.unwrap_or(c.last_use);
+        let last_use = blocking(move || last_used(&path)).await?.unwrap_or(c.last_use);
         let hold = hold_of(None, live, SystemTime::now().duration_since(last_use).unwrap_or_default(), limits);
         Ok((hold != Hold::Free).then(|| Candidate { last_use, hold, ..c.clone() }))
     }

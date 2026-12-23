@@ -1,6 +1,6 @@
 use crate::db::now_ms;
 use crate::services::proc_use::{self, Holder};
-use crate::services::scratch_scan::{LEFTOVER, newest_mtime, unlinked_below};
+use crate::services::scratch_scan::{LEFTOVER, last_used, unlinked_below};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -29,7 +29,7 @@ pub(crate) fn remove_build(scratch: &Path, dir: &Path, used: Option<SystemTime>,
     std::fs::rename(&dir, &aside)?;
     let kept = match who(&[dir.clone(), aside.clone()]) {
         Ok(Some(h)) => Ok(Removal::Held(h)),
-        Ok(None) if used.is_some() && newest_mtime(&aside, 2) != used => Ok(Removal::Used),
+        Ok(None) if used.is_some() && last_used(&aside) != used => Ok(Removal::Used),
         Ok(None) => return std::fs::remove_dir_all(&aside).map(|()| Removal::Removed),
         Err(e) => Err(e),
     };
@@ -62,7 +62,7 @@ mod tests {
         assert!(remove_build(&scratch, &dir, None, |_| Err(io::Error::other("no /proc"))).is_err());
         assert_eq!(remove_build(&scratch, &dir, Some(SystemTime::UNIX_EPOCH), |_| Ok(None)).unwrap(), Removal::Used);
         assert_eq!((names(&scratch), dir.join("debug/x").exists()), (vec!["target".to_string()], true));
-        assert_eq!(remove_build(&scratch, &dir, newest_mtime(&dir, 2), |_| Ok(None)).unwrap(), Removal::Removed);
+        assert_eq!(remove_build(&scratch, &dir, last_used(&dir), |_| Ok(None)).unwrap(), Removal::Removed);
         assert!(names(&scratch).is_empty());
     }
 

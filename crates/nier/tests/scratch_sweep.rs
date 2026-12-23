@@ -782,3 +782,18 @@ async fn a_leftover_of_an_interrupted_removal_goes_at_the_next_pass() {
     let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
     assert!(!left.exists() && held.exists() && not_ours.exists(), "{r:?}");
 }
+
+#[tokio::test]
+async fn a_cross_compiled_build_counts_as_the_last_use() {
+    let fx = fixture().await;
+    let by_deps = target(&fx, "target-deps", 5);
+    let by_fingerprint = target(&fx, "target-fingerprint", 5);
+    for (t, leaf) in [(&by_deps, "deps"), (&by_fingerprint, ".fingerprint")] {
+        let dir = t.join("x86_64-unknown-linux-gnu/debug").join(leaf);
+        std::fs::create_dir_all(&dir).unwrap();
+        age_tree(t, 5 * 24);
+        age(&dir, 1);
+    }
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert!(by_deps.exists() && by_fingerprint.exists(), "{r:?}");
+}

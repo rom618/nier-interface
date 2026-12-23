@@ -5,7 +5,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::proc_use::{Holder, Holders};
 use crate::services::items::{self, ItemAnswer, ItemResult, ItemView};
 use crate::services::scratch_remove::{Removal, holder_of_any, remove_build};
-use crate::services::scratch_scan::{Found, Kind, PROC, checkout, find, holders_of, newest_mtime, topic_dirs, tree_bytes};
+use crate::services::scratch_scan::{Found, Kind, PROC, checkout, find, holders_of, last_used, topic_dirs, tree_bytes};
 use crate::services::scratch_worktree::{Loss, Unmerged, Verdict, git_out, holds_other_work, is_idle, judge_worktree, loss_of, main_repo, remove_worktree};
 use crate::services::{topic_files, topics};
 use serde::Serialize;
@@ -114,7 +114,7 @@ impl Sweep {
 
     async fn taken_since_the_survey(&mut self, topic_id: i64, dir: &Path, used: Option<SystemTime>) -> bool {
         let (scratch, path) = (self.scratch.clone(), dir.to_path_buf());
-        let now = blocking(move || holders_of(Path::new(PROC), &scratch, std::slice::from_ref(&path)).map(|mut h| (h.held.remove(&path), newest_mtime(&path, 2)))).await;
+        let now = blocking(move || holders_of(Path::new(PROC), &scratch, std::slice::from_ref(&path)).map(|mut h| (h.held.remove(&path), last_used(&path)))).await;
         match now {
             Ok(Ok((Some(h), _))) => self.skip(topic_id, dir, &h.reason()),
             Ok(Ok((None, at))) if used.is_some() && at != used => self.skip(topic_id, dir, "used while this sweep ran"),
@@ -150,7 +150,7 @@ impl Sweep {
     }
 
     async fn target(&mut self, topic_id: i64, dir: &Path, leftover: bool) {
-        let newest = newest_mtime(dir, 2);
+        let newest = last_used(dir);
         if !leftover && !newest.is_some_and(|t| is_idle(t, self.now, TARGET_IDLE)) {
             return self.skip(topic_id, dir, "build folder used within 3 days");
         }

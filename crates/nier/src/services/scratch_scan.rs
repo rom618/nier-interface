@@ -35,6 +35,13 @@ pub(crate) fn newest_mtime(path: &Path, depth: u8) -> Option<SystemTime> {
     Some(newest)
 }
 
+/// When a build folder was last written: `cargo --target X` writes one level deeper than the rest.
+pub(crate) fn last_used(target: &Path) -> Option<SystemTime> {
+    let profiles = subdirs(target).into_iter().flat_map(|triple| subdirs(&triple));
+    let written = profiles.flat_map(|p| [p.join("deps"), p.join(".fingerprint")]).filter_map(|p| newest_mtime(&p, 0));
+    newest_mtime(target, 2).map(|at| written.fold(at, SystemTime::max))
+}
+
 pub(crate) fn tree_bytes(root: &Path) -> i64 {
     use std::os::unix::fs::MetadataExt;
     let mut stack = vec![root.to_path_buf()];
