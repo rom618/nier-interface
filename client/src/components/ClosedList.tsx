@@ -6,6 +6,7 @@ import { ageStr, minutesSince } from "../logic/format";
 import { setModal } from "../store/actions";
 import { useStore } from "../store/store";
 import { Empty, LinkBtn, Modal, useNow } from "./Primitives";
+import { RunAgain } from "./RunAgain";
 
 export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: () => void; focus?: number }) {
   const [rows, setRows] = useState<ClosedItem[] | null>(null);
@@ -15,6 +16,8 @@ export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: (
   const now = useNow(30000);
   const list = useRef<HTMLUListElement>(null);
   const newId = useStore((s) => s.newItemId);
+  const running = useStore((s) => s.items.flatMap((i) => (i.run?.state === "running" ? [i.id] : [])).join());
+  const wasRunning = useRef(running);
   useEffect(() => {
     let live = true;
     setRows(null);
@@ -27,6 +30,18 @@ export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: (
       live = false;
     };
   }, [topic]);
+  useEffect(() => {
+    if (wasRunning.current === running) return;
+    wasRunning.current = running;
+    let live = true;
+    api.closedItems(topic).then(
+      (r) => live && setRows(r),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [running, topic]);
   useEffect(() => {
     if (focus !== undefined && rows) list.current?.querySelector(`[data-id="${focus}"]`)?.scrollIntoView({ block: "center" });
   }, [focus, rows]);
@@ -63,6 +78,11 @@ export function ClosedList({ topic, onBack, focus }: { topic?: number; onBack: (
                 {r.line} &middot; {closerLabel(r.by)}
                 {global && nameOf(r.topic_id) ? ` · ${nameOf(r.topic_id)}` : ""}
               </div>
+              {r.can_run_again && (
+                <div className="acts clra">
+                  <RunAgain id={r.id} sudo={r.sudo} />
+                </div>
+              )}
             </li>
           ))}
         </ul>

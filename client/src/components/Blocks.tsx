@@ -1,5 +1,6 @@
-import { memo, useEffect, useMemo, useState } from "react";
-import { type Block, type ToolLine, answersSummary, appTooltip, failedStamp, resultsSummary } from "../logic/events";
+import { Fragment, memo, useEffect, useMemo, useState } from "react";
+import { type Block, type ToolLine, answersSummary, appTooltip, failedStamp, lastBlockOfItem, resultsSummary } from "../logic/events";
+import { RunAgain } from "./RunAgain";
 import { editFailed, openThread, resumeFullContext, retrySend } from "../store/actions";
 import { useCaps } from "../store/selectors";
 import { canResume, lastSwapKey, resumeLabel, swapLine } from "../logic/engines";
@@ -96,8 +97,9 @@ function ToolsBlock({ tools, detail }: { tools: ToolLine[]; detail: boolean }) {
   );
 }
 
-function FlowBlock({ block }: { block: Extract<Block, { type: "flow" }> }) {
+function FlowBlock({ block, again }: { block: Extract<Block, { type: "flow" }>; again: boolean }) {
   const detail = useStore((s) => s.detail);
+  const sudo = useStore((s) => s.items.find((i) => i.id === block.itemId)?.sudo ?? false);
   const st = block.state;
   if (block.fail) {
     return (
@@ -106,6 +108,7 @@ function FlowBlock({ block }: { block: Extract<Block, { type: "flow" }> }) {
           <span className="bad">{"\u2715"}</span> {block.line} <span className="fst">{st}</span>
         </div>
         <pre className="out bad">{block.log.slice(-3).join("\n")}</pre>
+        {again && <RunAgain id={block.itemId} sudo={sudo} />}
       </div>
     );
   }
@@ -174,6 +177,7 @@ export const Blocks = memo(function Blocks({
     if ((b.type === "user" && !b.shell) || b.type === "app") if (b.id > 0 && b.delivery !== "failed") after = b.id;
   }
   const menus = threadId !== undefined;
+  const lastOfItem = lastBlockOfItem(blocks);
   const lastSwap = lastSwapKey(blocks);
   const threadEngine = useStore((s) => (s.current === null ? undefined : findThread(s.topics, s.current)?.thread.engine));
   const splitAt = (event: number | null) => (event !== null && topic !== null && threadId !== undefined ? { topic, thread: threadId, event } : null);
@@ -329,16 +333,28 @@ export const Blocks = memo(function Blocks({
             );
           case "results":
             return (
-              <details className="sent" key={b.key} open={detail || undefined}>
-                <summary>
-                  <span className="lead">{resultsSummary(b.lines.length)}</span>
-                </summary>
-                <ul>
-                  {b.lines.map((l, i) => (
-                    <li key={i}>{l}</li>
+              <Fragment key={b.key}>
+                <details className="sent" open={detail || undefined}>
+                  <summary>
+                    <span className="lead">{resultsSummary(b.items.length)}</span>
+                  </summary>
+                  <ul>
+                    {b.items.map((i) => (
+                      <li key={i.id}>{i.line}</li>
+                    ))}
+                  </ul>
+                </details>
+                {b.items
+                  .filter((i) => i.script_failed && lastOfItem.get(i.id) === b.key)
+                  .map((i) => (
+                    <div className="fl" data-fid={i.id} key={i.id}>
+                      <div className="fh bad">
+                        <span className="bad">{"\u2715"}</span> {i.line}
+                      </div>
+                      <RunAgain id={i.id} sudo={!!i.sudo} />
+                    </div>
                   ))}
-                </ul>
-              </details>
+              </Fragment>
             );
           case "system":
             return (
@@ -354,7 +370,7 @@ export const Blocks = memo(function Blocks({
               </div>
             );
           case "flow":
-            return <FlowBlock key={b.key} block={b} />;
+            return <FlowBlock key={b.key} block={b} again={lastOfItem.get(b.itemId) === b.key} />;
         }
       })}
     </>

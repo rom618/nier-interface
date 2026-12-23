@@ -1,5 +1,6 @@
 pub mod adapter;
 pub mod ask;
+mod dialog_text;
 pub mod pane;
 pub mod plan;
 pub mod subagents;

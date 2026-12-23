@@ -5,7 +5,7 @@ use crate::db::held::HeldRow;
 use crate::db::items::ItemRow;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugContext, BugKind};
-use crate::services::conversation::{Append, EventView};
+use crate::services::conversation::{Append, Appended, EventView};
 pub use crate::services::conversation::{WHY_DIALOG_OPEN, WHY_HELD_RESENT, WHY_INTERRUPTED_START, WHY_RESTARTED, confirm_echoed, publish};
 use crate::services::ports::WorkerControl;
 use serde_json::{Value, json};
@@ -181,23 +181,54 @@ async fn deliver_message(state: &AppState, thread_id: i64, event_id: i64, text: 
 }
 
 pub async fn flush(state: &AppState, thread_id: i64) {
-    if state.turn_active(thread_id) || state.dialog_shown(thread_id).await {
-        return;
-    }
-    let rows = match crate::db::held::list(&state.pool, thread_id).await {
-        Ok(rows) => state.lanes.take_held(rows),
-        Err(e) => {
-            bugs::report(state, BugKind::DbWriteFailed, None, &format!("held messages not read: {e}")).await;
+    loop {
+        if state.turn_active(thread_id) || state.dialog_shown(thread_id).await {
             return;
         }
-    };
-    if rows.is_empty() {
-        return;
+        let rows = match crate::db::held::list(&state.pool, thread_id).await {
+            Ok(rows) => state.lanes.take_held(rows),
+            Err(e) => {
+                bugs::report(state, BugKind::DbWriteFailed, None, &format!("held messages not read: {e}")).await;
+                return;
+            }
+        };
+        if rows.is_empty() {
+            return;
+        }
+        let rows = match crate::services::held::without_sent(state, thread_id, rows.clone()).await {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!(error = %e, thread_id, "held messages not checked against what was sent");
+                state.lanes.untake_held(&rows);
+                return;
+            }
+        };
+        crate::services::held::publish(state, thread_id).await;
+        if rows.is_empty() || !flush_taken(state, thread_id, rows).await {
+            return;
+        }
     }
-    crate::services::held::publish(state, thread_id).await;
+}
+
+pub async fn flush_taken(state: &AppState, thread_id: i64, rows: Vec<HeldRow>) -> bool {
     let text = rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n");
     state.lanes.flushing.fetch_add(1, Ordering::SeqCst);
-    match state.accept_message(thread_id, &text, crate::services::message::Origin::Person, None, true).await {
+    let ids: Vec<String> = rows.iter().filter_map(|r| r.client_id.clone()).collect();
+    let mut again = false;
+    match state.accept_message(thread_id, &text, crate::services::message::Origin::Person, None, true, &ids).await {
+        Ok(accepted) if accepted.duplicate => {
+            match crate::services::held::without_sent(state, thread_id, rows.clone()).await {
+                Ok(rest) if rest.len() < rows.len() => {
+                    state.lanes.untake_held(&rest);
+                    again = !rest.is_empty();
+                }
+                Ok(_) => state.lanes.untake_held(&rows),
+                Err(e) => {
+                    tracing::warn!(error = %e, thread_id, "held messages not checked against what was sent");
+                    state.lanes.untake_held(&rows);
+                }
+            }
+        }
         Ok(accepted) => {
             deliver_message(state, thread_id, accepted.event.id, &accepted.sent_text, accepted.outbox).await;
             crate::services::held::clear_held(state, thread_id, &rows).await;
@@ -209,17 +240,32 @@ pub async fn flush(state: &AppState, thread_id: i64) {
     }
     state.lanes.flushing.fetch_sub(1, Ordering::SeqCst);
     crate::services::held::publish(state, thread_id).await;
+    again
 }
 
 pub async fn append_message(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool) -> ServiceResult<EventView> {
-    append_with(state, thread_id, text, sent_text, carries_outbox, false).await
+    match append_message_ids(state, thread_id, text, sent_text, carries_outbox, &[]).await? {
+        Appended::Stored(e) | Appended::Duplicate(e) => Ok(e),
+        Appended::Ignored => Err(ServiceError::Internal("message event was not stored".into())),
+    }
+}
+
+pub async fn append_message_ids(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool, client_ids: &[String]) -> ServiceResult<Appended> {
+    append_with(state, thread_id, text, sent_text, carries_outbox, false, client_ids).await
 }
 
 pub async fn append_flush(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool) -> ServiceResult<EventView> {
-    append_with(state, thread_id, text, sent_text, carries_outbox, true).await
+    match append_flush_ids(state, thread_id, text, sent_text, carries_outbox, &[]).await? {
+        Appended::Stored(e) | Appended::Duplicate(e) => Ok(e),
+        Appended::Ignored => Err(ServiceError::Internal("message event was not stored".into())),
+    }
 }
 
-async fn append_with(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool, from_held: bool) -> ServiceResult<EventView> {
+pub async fn append_flush_ids(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool, client_ids: &[String]) -> ServiceResult<Appended> {
+    append_with(state, thread_id, text, sent_text, carries_outbox, true, client_ids).await
+}
+
+async fn append_with(state: &AppState, thread_id: i64, text: &str, sent_text: Option<&str>, carries_outbox: bool, from_held: bool, client_ids: &[String]) -> ServiceResult<Appended> {
     let mut body = json!({"text": text, "delivery": "queued"});
     if from_held {
         body["from_held"] = Value::Bool(true);
@@ -230,14 +276,13 @@ async fn append_with(state: &AppState, thread_id: i64, text: &str, sent_text: Op
     if carries_outbox {
         body["outbox"] = Value::Bool(true);
     }
-    store_message(state, Append { thread_id, kind: "user_text", role: "user", body, internal: false, source_uuid: None, ts: None }).await
+    store_message(state, Append { thread_id, kind: "user_text", role: "user", body, internal: false, source_uuid: None, ts: None }, client_ids).await
 }
 
-async fn store_message(state: &AppState, a: Append) -> ServiceResult<EventView> {
-    let event = crate::services::conversation::append(state, a).await;
-    match event {
-        Ok(Some(e)) => Ok(e),
-        Ok(None) => Err(ServiceError::Internal("message event was not stored".into())),
+async fn store_message(state: &AppState, a: Append, client_ids: &[String]) -> ServiceResult<Appended> {
+    match crate::services::conversation::append_ids(state, a, client_ids).await {
+        Ok(Appended::Ignored) => Err(ServiceError::Internal("message event was not stored".into())),
+        Ok(stored) => Ok(stored),
         Err(e) => {
             bugs::report(state, BugKind::DbWriteFailed, None, &format!("message write failed: {e}")).await;
             Err(e)

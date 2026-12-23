@@ -64,6 +64,16 @@ pub struct ItemSnap {
     pub after_item: Option<i64>,
 }
 
+impl ItemRow {
+    pub fn ran(&self) -> bool {
+        self.run_state.as_deref().is_some_and(|s| s != "cancelled")
+    }
+
+    pub fn failed_script(&self) -> bool {
+        self.kind == "script" && self.run_state.as_deref() == Some("failed")
+    }
+}
+
 impl ItemSnap {
     pub fn of(r: &ItemRow) -> Self {
         ItemSnap {
@@ -304,6 +314,56 @@ pub async fn set_owner(pool: &Pool, id: i64, from_state: &str, owner: &str, now:
     let r =
         sqlx::query("UPDATE items SET owner = ?, updated = ? WHERE id = ? AND state = ?").bind(owner).bind(now).bind(id).bind(from_state).execute(pool).await?;
     Ok(r.rows_affected() == 1)
+}
+
+pub async fn running_scripts(pool: &Pool) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!("WHERE kind = 'script' AND run_state = 'running' ORDER BY id")).fetch_all(pool).await
+}
+
+pub async fn start_run(pool: &Pool, id: i64, log_path: &str, now: i64) -> Result<bool, DbError> {
+    let r = sqlx::query("UPDATE items SET run_state = 'running', exit_code = NULL, log_path = ?, updated = ? WHERE id = ? AND kind = 'script' AND state = 'open' AND run_state IS NOT 'running'").bind(log_path).bind(now).bind(id).execute(pool).await?;
+    Ok(r.rows_affected() == 1)
+}
+
+pub async fn restart_run(pool: &Pool, id: i64, log_path: &str, now: i64) -> Result<bool, DbError> {
+    let r = sqlx::query(
+        "UPDATE items SET state = 'open', run_state = 'running', choice = NULL, note = NULL, exit_code = NULL, closed_line = NULL, closed_by = NULL, closed_fail = 0, log_path = ?, updated = ? \
+         WHERE id = ? AND kind = 'script' AND state = 'closed' AND run_state = 'failed'",
+    )
+    .bind(log_path)
+    .bind(now)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+pub async fn cancel_run(pool: &Pool, id: i64, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET run_state = 'cancelled', exit_code = NULL, updated = ? WHERE id = ? AND run_state = 'running'").bind(now).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FailedRun {
+    pub choice: Option<String>,
+    pub note: Option<String>,
+    pub exit_code: Option<i64>,
+    pub closed_line: Option<String>,
+    pub closed_by: Option<String>,
+}
+
+pub async fn restore_failed_run(pool: &Pool, id: i64, was: &FailedRun, now: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE items SET state = 'closed', run_state = 'failed', choice = ?, note = ?, exit_code = ?, closed_line = ?, closed_fail = 1, closed_by = ?, updated = ? WHERE id = ? AND run_state = 'running'")
+        .bind(&was.choice)
+        .bind(&was.note)
+        .bind(was.exit_code)
+        .bind(&was.closed_line)
+        .bind(&was.closed_by)
+        .bind(now)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 pub async fn set_run(pool: &Pool, id: i64, state: &str, exit_code: Option<i64>, log_path: Option<&str>, now: i64) -> Result<(), DbError> {

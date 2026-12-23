@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Item, Topic } from "../api/types";
 
-const { sendMessage, answerItem, markRead, listEvents } = vi.hoisted(() => ({ sendMessage: vi.fn(), answerItem: vi.fn(), markRead: vi.fn(), listEvents: vi.fn() }));
+const { sendMessage, answerItem, markRead, listEvents } = vi.hoisted(() => {
+  vi.stubGlobal("window", new EventTarget());
+  return { sendMessage: vi.fn(), answerItem: vi.fn(), markRead: vi.fn(), listEvents: vi.fn() };
+});
 vi.mock("../api/client", async (orig) => ({ ...(await orig<object>()), sendMessage, answerItem, markRead, listEvents }));
 
 const store = await import("./store");
 const actions = await import("./actions");
 const selectors = await import("./selectors");
+const apiClient = await import("../api/client");
 
 const item = (id: number, over: Partial<Item> = {}): Item => ({
   id,
@@ -47,7 +51,7 @@ describe("UC-takeover-3: sending closes the forms of the thread at once", () => 
   });
 
   it("brings them back, with a toast, when the send fails", async () => {
-    sendMessage.mockRejectedValue(new Error("boom"));
+    sendMessage.mockRejectedValue(new apiClient.ApiError(400, "boom"));
     actions.sendComposer("use green", false);
     await flush();
     expect(blockers()).toEqual([1, 2, 4]);

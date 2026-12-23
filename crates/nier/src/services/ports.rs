@@ -57,11 +57,13 @@ pub struct Accepted {
     pub event: EventView,
     pub sent_text: String,
     pub outbox: Option<Vec<crate::db::items::ItemRow>>,
+    pub duplicate: bool,
 }
 
 #[allow(async_fn_in_trait)]
 pub trait WorkerControl {
     async fn send_message(&self, thread_id: i64, text: &str) -> ServiceResult<EventView>;
+    async fn send_message_ids(&self, thread_id: i64, text: &str, client_ids: &[String]) -> ServiceResult<(EventView, bool)>;
     async fn send_with_context(&self, thread_id: i64, text: &str, context: &str) -> ServiceResult<EventView>;
     async fn send_from_app(&self, thread_id: i64, text: &str) -> ServiceResult<EventView>;
     async fn send_raw(&self, thread_id: i64, text: &str, event: Append) -> ServiceResult<EventView>;
@@ -73,6 +75,7 @@ pub trait WorkerControl {
     async fn busy(&self, thread_id: i64) -> bool;
     async fn has_open_tool_call(&self, thread_id: i64) -> bool;
     async fn dialog_shown(&self, thread_id: i64) -> bool;
+    async fn dialog_text(&self, thread_id: i64) -> ServiceResult<Option<String>>;
     async fn dismiss_dialog(&self, thread_id: i64) -> ServiceResult<()>;
     async fn compact(&self, thread_id: i64, focus: Option<&str>) -> ServiceResult<()>;
     async fn clear_context(&self, thread_id: i64) -> ServiceResult<()>;
@@ -80,7 +83,7 @@ pub trait WorkerControl {
     async fn settle_interrupt(&self, thread_id: i64, worker_id: i64, seen: i64);
     fn clear_hold(&self, thread_id: i64);
     async fn deliver_text(&self, thread_id: i64, text: &str) -> ServiceResult<()>;
-    async fn accept_message(&self, thread_id: i64, text: &str, origin: Origin, context: Option<&str>, from_held: bool) -> ServiceResult<Accepted>;
+    async fn accept_message(&self, thread_id: i64, text: &str, origin: Origin, context: Option<&str>, from_held: bool, client_ids: &[String]) -> ServiceResult<Accepted>;
     async fn flush_held(&self, thread_id: i64);
     fn background_for_message(&self, thread_id: i64);
     fn turn_active(&self, thread_id: i64) -> bool;

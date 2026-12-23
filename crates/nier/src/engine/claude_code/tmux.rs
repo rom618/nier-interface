@@ -154,6 +154,10 @@ pub fn capture(name: &str) -> Vec<String> {
     vec!["capture-pane".into(), "-p".into(), "-t".into(), exact(name)]
 }
 
+pub fn capture_history(name: &str, lines: u32) -> Vec<String> {
+    vec!["capture-pane".into(), "-p".into(), "-S".into(), format!("-{lines}"), "-t".into(), exact(name)]
+}
+
 pub fn has_session(name: &str) -> Vec<String> {
     vec!["has-session".into(), "-t".into(), exact(name)]
 }
@@ -174,6 +178,11 @@ mod tests {
     fn every_real_call_goes_to_the_private_nier_server() {
         assert_eq!(server_args(list_sessions()), ["-L", "nier", "list-sessions", "-F", "#{session_name}"]);
         assert_eq!(server_args(kill_session("nier-1"))[..3], ["-L", "nier", "kill-session"]);
+    }
+
+    #[test]
+    fn a_capture_with_history_reaches_back_into_the_scrollback() {
+        assert_eq!(capture_history("nier-1", 500), ["capture-pane", "-p", "-S", "-500", "-t", "=nier-1:"]);
     }
 
     #[test]

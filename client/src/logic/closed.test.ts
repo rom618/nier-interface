@@ -4,6 +4,8 @@ import { agentTodos, closedMatches, closerLabel, forPerson } from "./closed";
 
 const closed = (o: Partial<ClosedItem>): ClosedItem => ({
   id: 1,
+  can_run_again: false,
+  sudo: false,
   kind: "proposal",
   short: "set radis kind",
   text: "Set the kind of radis to area",

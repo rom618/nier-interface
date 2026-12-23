@@ -299,3 +299,80 @@ async fn a_dialog_that_will_not_close_keeps_its_form_and_holds_the_message_with_
     assert!(text.contains(&format!("Question #{id} was a form:")) && text.ends_with("actually red"), "{text}");
     assert_eq!(env.engine.sent(&name).len(), 2);
 }
+
+async fn question_item(env: &common::Env, pending_id: i64) -> Value {
+    let item_id = item_of(env, pending_id).await.id;
+    let (_, list) = env.call("GET", "/api/items", None).await;
+    list.as_array().unwrap().iter().find(|i| i["id"] == item_id).unwrap().clone()
+}
+
+#[tokio::test]
+async fn the_text_drawn_above_a_question_is_shown_with_its_form_and_ends_with_it() {
+    let env = common::env().await;
+    let (_, worker, token) = warm(&env, "job").await;
+    let name = format!("nier-{worker}");
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    env.engine.set_dialog_text(&name, "Two proposals.\n\n- first\n- second");
+    let socket = serve(&env).await;
+    let (_stream, id) = ask_through_hook(&env, &socket, &token).await;
+    let mut shown = Value::Null;
+    common::wait_for("the preface", async || {
+        shown = question_item(&env, id).await["preface"].clone();
+        !shown.is_null()
+    })
+    .await;
+    assert_eq!(shown, "Two proposals.\n\n- first\n- second");
+    let row = pq::get(&env.state.pool, id).await.unwrap().unwrap();
+    assert!(row.payload_json.contains("Two proposals."));
+}
+
+#[tokio::test]
+async fn a_question_with_no_text_above_it_has_no_preface() {
+    let env = common::env().await;
+    let (_, worker, token) = warm(&env, "job").await;
+    let name = format!("nier-{worker}");
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    let socket = serve(&env).await;
+    let (_stream, id) = ask_through_hook(&env, &socket, &token).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(question_item(&env, id).await["preface"].is_null());
+}
+
+async fn reasked_after_a_restart(env: &common::Env, preface: Option<&str>) -> (tokio::net::UnixStream, i64) {
+    let (thread, worker, token) = warm(env, "job").await;
+    let mut form = pending::ask_form(&json!({"tool_name": "AskUserQuestion", "tool_input": form_input(), "session_id": "s"})).unwrap();
+    if let Some(text) = preface {
+        form["preface"] = json!(text);
+    }
+    let id = left_open(env, thread, worker, "question", &form).await;
+    let name = format!("nier-{worker}");
+    env.engine.set_input_box(&name, InputBox::Dialog);
+    env.engine.set_dialog_text(&name, "Read after the restart.");
+    let fresh = restarted(env);
+    workers::rebuild(&fresh).await.unwrap();
+    let socket = env.dir.path().join("restarted.sock");
+    let (served, path) = (fresh.clone(), socket.clone());
+    tokio::spawn(async move { nier::internal::serve_at(served, &path).await.unwrap() });
+    common::wait_for("the socket", async || socket.exists()).await;
+    let (stream, asked) = ask_through_hook(env, &socket, &token).await;
+    assert_eq!(asked, id);
+    common::wait_for("the hook to hold the same form", async || fresh.pending_waiters.holds(id)).await;
+    (stream, id)
+}
+
+#[tokio::test]
+async fn a_form_asked_again_after_a_restart_gets_the_preface_it_never_had() {
+    let env = common::env().await;
+    let (_stream, id) = reasked_after_a_restart(&env, None).await;
+    common::wait_for("the preface", async || question_item(&env, id).await["preface"] == "Read after the restart.").await;
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM pending").fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(rows, 1);
+}
+
+#[tokio::test]
+async fn a_form_asked_again_after_a_restart_keeps_the_preface_it_has() {
+    let env = common::env().await;
+    let (_stream, id) = reasked_after_a_restart(&env, Some("Read before.")).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(question_item(&env, id).await["preface"], "Read before.");
+}
