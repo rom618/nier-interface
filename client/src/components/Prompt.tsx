@@ -203,7 +203,7 @@ export function Prompt() {
             )
           ) : (
             <>
-              {item.form?.multi && <div className="prhint">Select all that apply</div>}
+              {!loneFree(item) && <div className="prhint">{item.form?.multi ? "Several answers" : "One answer"}</div>}
               <div className={`optwrap${preview !== undefined ? " withpv" : ""}`}>
                 {!loneFree(item) && <OptionList item={item} form={form} />}
                 {preview !== undefined && <pre className="optpv">{preview || " "}</pre>}
