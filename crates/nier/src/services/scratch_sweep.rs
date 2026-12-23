@@ -1,16 +1,24 @@
 use crate::AppState;
+use crate::db::items::{self as items_q, ItemRow, NewItem, Owner};
+use crate::db::topics as topics_q;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::proc_use::Holder;
 use crate::services::scratch_scan::{Found, Kind, PROC, find, holders_of, newest_mtime, topic_dirs, tree_bytes};
-use crate::services::topic_files;
+use crate::services::{items, topic_files, topics};
 use serde::Serialize;
+use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use utoipa::ToSchema;
 
 const WORKTREE_IDLE: Duration = Duration::from_secs(24 * 3600);
 const TARGET_IDLE: Duration = Duration::from_secs(3 * 24 * 3600);
+const ASK_AFTER: Duration = Duration::from_secs(21 * 24 * 3600);
+pub const ASK_OPEN_MAX: usize = 10;
+const QUESTION: &str = "worktree:";
+const VERB: &str = "scratch-worktree";
+const CHANGED_SINCE: &str = "not removed: the worktree changed since the question";
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) static SWEEP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const IN_USE: &str = "in use:";
@@ -20,6 +28,7 @@ pub const KIND_WORKTREE: &str = "worktree";
 pub const KIND_TARGET: &str = "target";
 pub const STATUS_PLANNED: &str = "planned";
 pub const STATUS_REMOVED: &str = "removed";
+pub const STATUS_ASKED: &str = "asked";
 
 #[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
 pub struct SweepEntry {
@@ -42,6 +51,7 @@ pub struct SweepReport {
     pub dry_run: bool,
     pub worktrees: usize,
     pub targets: usize,
+    pub asked: usize,
     pub bytes: i64,
     pub errors: usize,
     pub entries: Vec<SweepEntry>,
@@ -70,6 +80,20 @@ async fn git(dir: &Path, args: &[&str]) -> Result<(Option<i32>, String), String>
 enum Verdict {
     Remove(PathBuf),
     Keep(&'static str),
+    Unmerged(Unmerged),
+}
+
+struct Unmerged {
+    main: PathBuf,
+    reference: &'static str,
+    dirty: bool,
+    activity: SystemTime,
+}
+
+struct Old {
+    topic_id: i64,
+    path: PathBuf,
+    state: Unmerged,
 }
 
 async fn main_ref(main: &Path) -> Result<Option<&'static str>, String> {
@@ -94,23 +118,43 @@ async fn main_repo(wt: &Path) -> Result<PathBuf, String> {
     Ok(common)
 }
 
+async fn git_out(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let (code, out) = git(dir, args).await?;
+    if code != Some(0) {
+        return Err(format!("git {} failed", args.join(" ")));
+    }
+    Ok(out)
+}
+
+fn worktree_mtime(wt: &Path) -> Option<SystemTime> {
+    let dot_git = wt.join(".git");
+    let mut paths = vec![wt.to_path_buf(), dot_git.clone()];
+    if let Some(gitdir) = std::fs::read_to_string(&dot_git).ok().and_then(|t| Some(wt.join(t.strip_prefix("gitdir:")?.trim()))) {
+        paths.extend(["HEAD", "logs/HEAD", "index"].map(|f| gitdir.join(f)));
+    }
+    paths.iter().filter_map(|p| newest_mtime(p, 0)).max()
+}
+
+async fn is_dirty(wt: &Path) -> Result<bool, String> {
+    Ok(!git_out(wt, &["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"]).await?.is_empty())
+}
+
 async fn judge_worktree(wt: &Path, now: SystemTime) -> Result<Verdict, String> {
-    let newest = newest_mtime(wt, 0).into_iter().chain(newest_mtime(&wt.join(".git"), 0)).max();
-    if !newest.is_some_and(|t| is_idle(t, now, WORKTREE_IDLE)) {
+    let touched = worktree_mtime(wt);
+    if !touched.is_some_and(|t| is_idle(t, now, WORKTREE_IDLE)) {
         return Ok(Verdict::Keep("changed within 24 h"));
     }
-    let (code, status) = git(wt, &["status", "--porcelain", "--untracked-files=normal"]).await?;
-    if code != Some(0) {
-        return Err("git status failed".into());
+    let committed = git_out(wt, &["log", "-1", "--format=%ct", "HEAD"]).await?.parse().map_err(|_| "cannot read the last commit date".to_string())?;
+    let Some(activity) = touched.max(Some(UNIX_EPOCH + Duration::from_secs(committed))) else { return Err("cannot date the worktree".into()) };
+    if !is_idle(activity, now, WORKTREE_IDLE) {
+        return Ok(Verdict::Keep("changed within 24 h"));
     }
-    if !status.is_empty() {
-        return Ok(Verdict::Keep("uncommitted changes"));
-    }
+    let dirty = is_dirty(wt).await?;
     let main = main_repo(wt).await?;
-    let Some(reference) = main_ref(&main).await? else { return Ok(Verdict::Keep("no main branch to compare with")) };
+    let Some(reference) = main_ref(&main).await? else { return Ok(Verdict::Keep(if dirty { "uncommitted changes" } else { "no main branch to compare with" })) };
     match git(wt, &["merge-base", "--is-ancestor", "HEAD", reference]).await?.0 {
-        Some(0) => Ok(Verdict::Remove(main)),
-        Some(1) => Ok(Verdict::Keep("commits not merged into main")),
+        Some(0) if !dirty => Ok(Verdict::Remove(main)),
+        Some(0 | 1) => Ok(Verdict::Unmerged(Unmerged { main, reference, dirty, activity })),
         _ => Err("merge check failed".into()),
     }
 }
@@ -134,6 +178,7 @@ struct Sweep {
     dry_run: bool,
     now: SystemTime,
     held: HashMap<PathBuf, Holder>,
+    old: Vec<Old>,
     report: SweepReport,
 }
 
@@ -145,6 +190,11 @@ impl Sweep {
     fn fail(&mut self, topic_id: i64, dir: &Path, e: &str) {
         self.report.errors += 1;
         self.skip(topic_id, dir, &format!("failed: {e}"));
+    }
+
+    fn asked(&mut self, topic_id: i64, dir: &Path) {
+        self.report.asked += 1;
+        self.report.entries.push(SweepEntry { topic_id, kind: KIND_WORKTREE.into(), path: dir.to_string_lossy().into_owned(), bytes: 0, status: STATUS_ASKED.into() });
     }
 
     fn took(&mut self, topic_id: i64, kind: &str, dir: &Path, bytes: i64, removed: bool) {
@@ -177,6 +227,10 @@ impl Sweep {
         let mut gone: Vec<&Path> = Vec::new();
         for wt in worktrees {
             if gone.iter().any(|g| wt.path.starts_with(g)) {
+                continue;
+            }
+            if found.iter().any(|o| o.kind == Kind::Worktree && o.path != wt.path && o.path.starts_with(&wt.path) && !gone.contains(&o.path.as_path())) {
+                self.skip(topic_id, &wt.path, "holds another worktree");
                 continue;
             }
             if self.worktree(topic_id, &wt.path).await {
@@ -226,6 +280,14 @@ impl Sweep {
                 self.skip(topic_id, dir, reason);
                 return false;
             }
+            Ok(Verdict::Unmerged(state)) => {
+                if is_idle(state.activity, self.now, ASK_AFTER) {
+                    self.old.push(Old { topic_id, path: dir.to_path_buf(), state });
+                } else {
+                    self.skip(topic_id, dir, if state.dirty { "uncommitted changes" } else { "commits not merged into main" });
+                }
+                return false;
+            }
             Err(e) => {
                 self.fail(topic_id, dir, &e);
                 return false;
@@ -250,6 +312,91 @@ impl Sweep {
     }
 }
 
+fn asked_before(row: &ItemRow) -> Option<String> {
+    if row.state == "open" || row.state == "selected" {
+        Some(format!("waiting for your answer (item #{})", row.id))
+    } else if row.closed_line.as_deref() == Some(CHANGED_SINCE) {
+        None
+    } else if row.choice.as_deref() == Some("keep") {
+        Some(format!("kept by you (item #{})", row.id))
+    } else {
+        Some(format!("already asked (item #{})", row.id))
+    }
+}
+
+async fn ask(state: &AppState, sweep: &mut Sweep, old: &Old, open: &mut usize, open_max: usize) -> ServiceResult<Result<(), String>> {
+    let wt = old.path.as_path();
+    let facts = async {
+        let head = git_out(wt, &["rev-parse", "HEAD"]).await?;
+        let branch = git_out(wt, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
+        let ahead: u64 = git_out(wt, &["rev-list", "--count", &format!("{}..HEAD", old.state.reference)]).await?.parse().map_err(|_| "cannot count the commits".to_string())?;
+        let on_a_ref = branch != "HEAD" || !git_out(wt, &["for-each-ref", "--count=1", "--contains", "HEAD", "refs/heads", "refs/remotes"]).await?.is_empty();
+        let canonical = wt.canonicalize().map_err(|e| e.to_string())?;
+        Ok::<_, String>((head, branch, ahead, on_a_ref, canonical))
+    };
+    let (head, branch, ahead, on_a_ref, canonical) = match facts.await {
+        Ok(f) => f,
+        Err(e) => return Ok(Err(e)),
+    };
+    let name = format!("{QUESTION}{}@{head}", canonical.display());
+    let existing = topics_q::get_topic(&state.pool, old.topic_id).await?;
+    let lookup = match &existing {
+        Some(t) => Some(t.id),
+        None => topics_q::general_topic(&state.pool).await?.map(|t| t.id),
+    };
+    if let Some(topic_id) = lookup
+        && let Some(reason) = items_q::latest_named(&state.pool, topic_id, "decision", &name).await?.as_ref().and_then(asked_before)
+    {
+        sweep.skip(old.topic_id, wt, &reason);
+        return Ok(Ok(()));
+    }
+    if *open >= open_max {
+        sweep.skip(old.topic_id, wt, &format!("not asked yet: {open} questions already open"));
+        return Ok(Ok(()));
+    }
+    *open += 1;
+    if sweep.dry_run {
+        sweep.skip(old.topic_id, wt, "would ask you");
+        return Ok(Ok(()));
+    }
+    let topic_id = match existing {
+        Some(t) => t.id,
+        None => topics::general(state).await?.id,
+    };
+    let work = sweep.scratch.join(old.topic_id.to_string()).join(topic_files::WORK);
+    let date = time::OffsetDateTime::from(old.state.activity).date();
+    let commits = if ahead == 1 { "commit" } else { "commits" };
+    let mut text = format!(
+        "Old worktree not merged: {} ({}, {ahead} {commits} not in main, last change {date}). Remove it? {}",
+        wt.strip_prefix(&work).unwrap_or(wt).display(),
+        if branch == "HEAD" { "no branch".to_string() } else { format!("branch {branch}") },
+        match (on_a_ref, branch == "HEAD") {
+            (false, _) => "Its commits are on no branch: git would delete them after a while.",
+            (true, true) => "Its commits stay in the repository.",
+            (true, false) => "The branch and its commits stay in the repository.",
+        }
+    );
+    if old.state.dirty {
+        text.push_str(" Its uncommitted changes would be lost.");
+    }
+    let body = json!({"verb": VERB, "path": canonical, "repo": old.state.main, "head": head, "branch": branch, "dirty": old.state.dirty});
+    let choices = json!([{"id": "remove", "label": "Remove"}, {"id": "keep", "label": "Keep"}]);
+    let n = NewItem {
+        kind: "decision".into(),
+        short: items::short_of(&text),
+        text,
+        topic_id: Some(topic_id),
+        name: Some(name),
+        body: Some(body.to_string()),
+        choices_json: Some(choices.to_string()),
+        owner: Owner::Person,
+        ..Default::default()
+    };
+    items::create(state, n).await?;
+    sweep.asked(old.topic_id, wt);
+    Ok(Ok(()))
+}
+
 type Survey = (Vec<(i64, Vec<Found>)>, HashMap<PathBuf, Holder>);
 
 fn survey(scratch: &Path) -> std::io::Result<Survey> {
@@ -260,21 +407,33 @@ fn survey(scratch: &Path) -> std::io::Result<Survey> {
 }
 
 pub async fn run(state: &AppState, dry_run: bool) -> ServiceResult<SweepReport> {
+    run_with(state, dry_run, ASK_OPEN_MAX).await
+}
+
+pub async fn run_with(state: &AppState, dry_run: bool, ask_open_max: usize) -> ServiceResult<SweepReport> {
     let _lock = SWEEP_LOCK.lock().await;
-    let report = SweepReport { dry_run, worktrees: 0, targets: 0, bytes: 0, errors: 0, entries: Vec::new(), skipped: Vec::new() };
+    let report = SweepReport { dry_run, worktrees: 0, targets: 0, asked: 0, bytes: 0, errors: 0, entries: Vec::new(), skipped: Vec::new() };
     let scratch = state.config.scratch_dir.clone();
     let at = scratch.clone();
     let (topics, held) = blocking(move || survey(&at))
         .await
         .map_err(ServiceError::Internal)?
         .map_err(|e| ServiceError::Internal(format!("cannot tell what is in use: {e}")))?;
-    let mut sweep = Sweep { scratch, dry_run, now: SystemTime::now(), held, report };
+    let mut sweep = Sweep { scratch, dry_run, now: SystemTime::now(), held, old: Vec::new(), report };
     for (id, found) in &topics {
         sweep.topic(*id, found).await;
     }
+    let mut old = std::mem::take(&mut sweep.old);
+    old.sort_by(|a, b| a.state.activity.cmp(&b.state.activity).then_with(|| a.path.cmp(&b.path)));
+    let mut open = items_q::open_named_prefix(&state.pool, QUESTION).await?.len();
+    for o in &old {
+        if let Err(e) = ask(state, &mut sweep, o, &mut open, ask_open_max).await? {
+            sweep.fail(o.topic_id, &o.path, &e);
+        }
+    }
     let r = &sweep.report;
     let kept_in_use = r.skipped.iter().filter(|s| s.reason.starts_with(IN_USE)).count();
-    tracing::info!(target: "applog", component = "scratch_sweep", dry_run, worktrees = r.worktrees, targets = r.targets, bytes = r.bytes, errors = r.errors, skipped = r.skipped.len(), kept_in_use, "scratch sweep done");
+    tracing::info!(target: "applog", component = "scratch_sweep", dry_run, worktrees = r.worktrees, targets = r.targets, asked = r.asked, bytes = r.bytes, errors = r.errors, skipped = r.skipped.len(), kept_in_use, "scratch sweep done");
     Ok(sweep.report)
 }
 

@@ -7,8 +7,14 @@ use std::time::{Duration, SystemTime};
 
 const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# cargo cache dir\n";
 
+const LONG_AGO: u64 = 40 * 24;
+
 fn git(dir: &Path, args: &[&str]) {
+    let then = SystemTime::now() - Duration::from_secs(LONG_AGO * 3600);
+    let date = format!("@{} +0000", then.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs());
     let out = Command::new("git")
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
         .arg("-C")
         .arg(dir)
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false"])
@@ -65,9 +71,31 @@ fn worktree_at(fx: &Fx, rel: &str, branch: &str, commit: bool) -> PathBuf {
     wt
 }
 
+fn age_all(wt: &Path, hours: u64) {
+    let link = std::fs::read_to_string(wt.join(".git")).unwrap();
+    let gitdir = PathBuf::from(link.strip_prefix("gitdir:").unwrap().trim());
+    for p in [wt.to_path_buf(), wt.join(".git"), gitdir.join("HEAD"), gitdir.join("logs/HEAD"), gitdir.join("index")] {
+        age(&p, hours);
+    }
+}
+
 fn old(wt: &Path) {
-    age(wt, 30);
-    age(&wt.join(".git"), 30);
+    age_all(wt, 30);
+}
+
+fn ancient(wt: &Path) {
+    age_all(wt, 30 * 24);
+}
+
+async fn questions(fx: &Fx) -> Vec<nier::db::items::ItemRow> {
+    let mut all = nier::db::items::list(&fx.env.state.pool, None, None, true).await.unwrap();
+    all.retain(|r| r.name.as_deref().is_some_and(|n| n.starts_with("worktree:")));
+    all.sort_by_key(|r| r.id);
+    all
+}
+
+fn reason_of(r: &scratch_sweep::SweepReport, dir: &Path) -> String {
+    r.skipped.iter().find(|s| s.path == dir.to_string_lossy()).map(|s| s.reason.clone()).unwrap_or_default()
 }
 
 fn target(fx: &Fx, name: &str, days: u64) -> PathBuf {
@@ -278,4 +306,114 @@ async fn a_merged_old_worktree_a_process_works_in_is_kept() {
     assert_eq!((r.worktrees, r.errors), (0, 0), "{r:?}");
     assert!(wt.exists());
     assert_eq!(r.skipped[0].reason, format!("in use: sleep pid {} (cwd)", running.0.id()));
+}
+
+#[tokio::test]
+async fn an_old_unmerged_worktree_becomes_one_question() {
+    let fx = fixture().await;
+    let wt = worktree(&fx, "idea", true);
+    ancient(&wt);
+    let dry = scratch_sweep::run(&fx.env.state, true).await.unwrap();
+    assert_eq!((dry.asked, reason_of(&dry, &wt)), (0, "would ask you".to_string()), "{dry:?}");
+    assert!(questions(&fx).await.is_empty());
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.asked, r.worktrees, r.errors), (1, 0, 0), "{r:?}");
+    assert_eq!(r.entries[0].status, scratch_sweep::STATUS_ASKED);
+    let made = questions(&fx).await;
+    let q = &made[0];
+    assert_eq!((made.len(), q.kind.as_str(), q.owner.as_str(), q.state.as_str(), q.blocking), (1, "decision", "person", "open", false));
+    assert_eq!(serde_json::from_str::<serde_json::Value>(q.choices_json.as_deref().unwrap()).unwrap(), json!([{"id": "remove", "label": "Remove"}, {"id": "keep", "label": "Keep"}]));
+    let body: serde_json::Value = serde_json::from_str(q.body.as_deref().unwrap()).unwrap();
+    assert_eq!((body["verb"].clone(), body["branch"].clone()), (json!("scratch-worktree"), json!("idea")));
+    assert!(q.text.starts_with("Old worktree not merged: idea (branch idea, 1 commit not in main, last change "), "{}", q.text);
+    assert!(q.text.ends_with("The branch and its commits stay in the repository."), "{}", q.text);
+    let again = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((again.asked, reason_of(&again, &wt)), (0, format!("waiting for your answer (item #{})", q.id)));
+    assert_eq!(questions(&fx).await.len(), 1);
+    assert!(wt.exists());
+}
+
+#[tokio::test]
+async fn a_worktree_changed_ten_days_ago_is_not_asked_about() {
+    let fx = fixture().await;
+    let wt = worktree(&fx, "young", true);
+    age_all(&wt, 10 * 24);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.asked, reason_of(&r, &wt)), (0, "commits not merged into main".to_string()), "{r:?}");
+    assert!(questions(&fx).await.is_empty());
+}
+
+#[tokio::test]
+async fn the_question_warns_about_uncommitted_changes_and_about_commits_on_no_branch() {
+    let fx = fixture().await;
+    let dirty = worktree(&fx, "dirty", false);
+    std::fs::write(dirty.join("notes.md"), "n\n").unwrap();
+    ancient(&dirty);
+    let detached = worktree(&fx, "loose", false);
+    git(&detached, &["checkout", "-q", "--detach"]);
+    std::fs::write(detached.join("c.txt"), "c\n").unwrap();
+    git(&detached, &["add", "c.txt"]);
+    git(&detached, &["commit", "-q", "-m", "loose"]);
+    ancient(&detached);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.asked, r.errors), (2, 0), "{r:?}");
+    let texts: Vec<String> = questions(&fx).await.into_iter().map(|q| q.text).collect();
+    assert!(texts.iter().any(|t| t.contains("dirty") && t.ends_with("Its uncommitted changes would be lost.")), "{texts:?}");
+    assert!(texts.iter().any(|t| t.contains("(no branch, 1 commit not in main") && t.contains("on no branch: git would delete them")), "{texts:?}");
+}
+
+#[tokio::test]
+async fn a_kept_worktree_is_asked_again_only_after_a_new_commit() {
+    let fx = fixture().await;
+    let wt = worktree(&fx, "idea", true);
+    ancient(&wt);
+    scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    let id = questions(&fx).await[0].id;
+    assert!(nier::db::items::select(&fx.env.state.pool, id, Some("keep"), None, 1).await.unwrap());
+    assert!(nier::db::items::close_from(&fx.env.state.pool, id, "selected", "kept", nier::db::items::By::Person, 2).await.unwrap());
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.asked, reason_of(&r, &wt)), (0, format!("kept by you (item #{id})")), "{r:?}");
+    std::fs::write(wt.join("d.txt"), "d\n").unwrap();
+    git(&wt, &["add", "d.txt"]);
+    git(&wt, &["commit", "-q", "-m", "more"]);
+    ancient(&wt);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!(r.asked, 1, "{r:?}");
+    assert_eq!(questions(&fx).await.len(), 2);
+}
+
+#[tokio::test]
+async fn the_oldest_worktrees_are_asked_first_and_the_rest_wait() {
+    let fx = fixture().await;
+    let younger = worktree(&fx, "a-younger", true);
+    let older = worktree(&fx, "b-older", true);
+    age_all(&younger, 25 * 24);
+    age_all(&older, 35 * 24);
+    let r = scratch_sweep::run_with(&fx.env.state, false, 1).await.unwrap();
+    assert_eq!((r.asked, reason_of(&r, &younger)), (1, "not asked yet: 1 questions already open".to_string()), "{r:?}");
+    assert_eq!(r.entries[0].path, older.to_string_lossy());
+}
+
+#[tokio::test]
+async fn a_fresh_commit_counts_even_when_the_folder_looks_old() {
+    let fx = fixture().await;
+    let wt = worktree(&fx, "busy", false);
+    let out = Command::new("git").arg("-C").arg(&wt).args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "now"]).output().unwrap();
+    assert!(out.status.success());
+    ancient(&wt);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.asked, r.worktrees, reason_of(&r, &wt)), (0, 0, "changed within 24 h".to_string()), "{r:?}");
+}
+
+#[tokio::test]
+async fn a_merged_worktree_that_holds_a_kept_one_stays() {
+    let fx = fixture().await;
+    let outer = worktree(&fx, "outer", false);
+    std::fs::write(fx.main.join(".git/info/exclude"), ".claude/\n").unwrap();
+    let inner = worktree_at(&fx, "outer/.claude/worktrees/inner", "inner", true);
+    old(&outer);
+    old(&inner);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.worktrees, reason_of(&r, &outer)), (0, "holds another worktree".to_string()), "{r:?}");
+    assert!(outer.exists() && inner.exists());
 }
