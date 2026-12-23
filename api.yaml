@@ -2959,6 +2959,36 @@ paths:
         '404': {}
         '409':
           description: no display
+  /api/topics/{id}/folder/preview:
+    post:
+      tags:
+      - http::topic_files
+      operationId: preview
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewIn'
+        required: true
+      responses:
+        '200':
+          description: 'url is /preview/<token>: valid 60 s and for one load; allowed to a read-only person (it reads)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewOut'
+        '400':
+          description: path outside the topic or hidden
+        '404': {}
+        '413':
+          description: over raw_max_bytes
   /api/topics/{id}/folder/raw:
     get:
       tags:
@@ -3355,6 +3385,22 @@ paths:
           description: bad code
         '403':
           description: user not allowed
+  /preview/{token}:
+    get:
+      tags:
+      - http::topic_files
+      operationId: preview_page
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 'the file bytes once, content type by extension, Content-Security-Policy sandbox allow-scripts, no auth: the token is the credential'
+        '404':
+          description: unknown, used or expired token
 components:
   schemas:
     AcceptAllAgentIn:
@@ -3537,7 +3583,13 @@ components:
       - blocking
       - created
       - owner
+      - due
       properties:
+        after_item:
+          type:
+          - integer
+          - 'null'
+          format: int64
         blocking:
           type: boolean
         closed_line:
@@ -3547,11 +3599,18 @@ components:
         created:
           type: integer
           format: int64
+        due:
+          type: boolean
         id:
           type: integer
           format: int64
         kind:
           type: string
+        not_before:
+          type:
+          - integer
+          - 'null'
+          format: int64
         owner:
           type: string
         short:
@@ -4185,10 +4244,21 @@ components:
       - text
       - owner
       properties:
+        after_item:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: 'owner `agent` only: the to-do is due once this item is over.'
         dry_run:
           type: boolean
         kind:
           type: string
+        not_before:
+          type:
+          - string
+          - 'null'
+          description: 'owner `agent` only: the to-do is not due before this date.'
         owner:
           $ref: '#/components/schemas/Owner'
           description: '`person`: the user must do or check it (their Later list); `agent`: a to-do for the topic''s sessions, shown with its tasks.'
@@ -4932,6 +5002,11 @@ components:
         topic_id:
           type: integer
           format: int64
+        wait:
+          oneOf:
+          - $ref: '#/components/schemas/WaitView'
+            description: What an agent's own to-do waits for; null without a wait and for every other item.
+          - type: 'null'
         what:
           type:
           - string
@@ -5630,6 +5705,20 @@ components:
         warm_eur:
           type: number
           format: double
+    PreviewIn:
+      type: object
+      required:
+      - path
+      properties:
+        path:
+          type: string
+    PreviewOut:
+      type: object
+      required:
+      - url
+      properties:
+        url:
+          type: string
     ProposalRow:
       type: object
       required:
@@ -7202,8 +7291,19 @@ components:
     UpdateItemIn:
       type: object
       properties:
+        after_item:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: absent keeps, null clears.
         dry_run:
           type: boolean
+        not_before:
+          type:
+          - string
+          - 'null'
+          description: absent keeps, null clears.
         text:
           type:
           - string
@@ -7297,6 +7397,27 @@ components:
             type: string
             enum:
             - pool
+    WaitView:
+      type: object
+      required:
+      - due
+      - text
+      properties:
+        after_item:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        due:
+          type: boolean
+        not_before:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        text:
+          type: string
+          description: '`due`, `from 2027-01-05 09:00`, `after #12` or both.'
     WarmupRow:
       type: object
       required:

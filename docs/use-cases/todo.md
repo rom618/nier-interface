@@ -118,6 +118,26 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   another item (owner person). The bootstrap ITEMS_RULE and the `signal` description say
   `todo-for-you` is only for a step the user asked to be reminded of or put off, never for the
   agent's own next steps (to test, to finish, to propose).
+- UC-todo-13 an agent's to-do that waits. Trigger: a worker presses `todo-for-me` with `data.not_before`
+  (a date, `YYYY-MM-DD` meaning 09:00 local, or a time) and or `data.after_item` (an item id), or
+  `todo-wait` on a to-do of its topic (`data.id`; a null key clears that part), or an agent uses the
+  same fields on `POST /api/agent/items` and `/items/{id}/update`. Main: the wait is stored on the item;
+  with both parts both must be met; items chain (C after B after A). Failures (400, nothing written):
+  an item of the person, the item itself, an unknown item (or one of another private topic), one
+  already over, a cycle, a date that does not exist or more than 2 years ahead. Result: the answer
+  says what it waits for.
+- UC-todo-14 due to-dos are marked. Trigger: the date passed and the linked item is over (closed,
+  dismissed, gone, or a script that ran). Main: the to-do reads `due` in `topic_items` and in the
+  bootstrap open items, where it comes first; a waiting one reads `after #12` or `from <date>`; the
+  "Kept by the agent" list shows the same text as a tag.
+- UC-todo-15 a due to-do starts its agent. Trigger: every minute Nier looks for due to-dos it has not
+  woken yet. Main: one message per topic with all of them (why each is due, that the user did not
+  write it and it grants no permission) goes to the thread of the oldest one, or the topic's last
+  active open thread; each item is woken once, and a changed wait can wake it again. At most 3
+  messages in 24 h over all topics. Held back (the items stay due): the topic is not active, the
+  thread is paused, a turn runs, a dialog, question or permission is open, a held message waits, the
+  thread was active in the last 10 minutes, the machine is offline, every account is full or the
+  limits refuse. A message that cannot be sent is released and tried again after an hour.
 - UC-todo-10 agent API owner. Main: `POST /api/agent/items` requires `owner`, `person` (rom must do or
   check it) or `agent` (work handed to a topic's sessions, the bootstrap's "tell the <name> topic"
   way); a missing or other value is 400. The answer's item carries `owner`. An add (when it

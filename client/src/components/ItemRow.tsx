@@ -91,6 +91,7 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
                 {target.name} {"\u2192"} {target.kind}
               </span>
             )}
+            {item.wait && <span className={item.wait.due ? "tag act" : "tag"} data-wait>{item.wait.text}</span>}
             {item.topic_closed && <span className="tag">topic closed</span>}
             {open && item.source && (
               <span className="tag from" title={`${item.source.file}:${item.source.line}`}>

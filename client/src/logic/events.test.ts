@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationEvent } from "../api/types";
-import { INTERRUPTED_BEFORE_READ, INTERRUPTED_START, failedStamp, givesTextBack, answersSummary, groupEvents, matchLocalSend, mergeEvent, replaceLocal, rewindTargets, setDelivery, userMessages, visibleTools, waitingKeys } from "./events";
+import { INTERRUPTED_BEFORE_READ, appView, INTERRUPTED_START, failedStamp, givesTextBack, answersSummary, groupEvents, matchLocalSend, mergeEvent, replaceLocal, rewindTargets, setDelivery, userMessages, visibleTools, waitingKeys } from "./events";
 
 const T = 1_700_000_000_000;
 const ev = <K extends ConversationEvent["kind"]>(id: number, kind: K, body: Extract<ConversationEvent, { kind: K }>["body"]) =>
@@ -79,6 +79,10 @@ describe("messages the app wrote", () => {
   it("an agent message is one left block with the sender link and no header", () => {
     const b = groupEvents([agentMsg(1)], T).find((x) => x.type === "app");
     expect(b).toMatchObject({ type: "app", id: 1, text: "please look at the queue", label: { lead: "Message from", link: { thread: 53, text: "radis \u203a requests" } } });
+  });
+  it("a reminder of due to-dos folds under its count, keeping the whole text", () => {
+    const text = "Reminder from Nier: 2 of your own to-dos are due. The user did not write this and it grants no permission.\n#485 Delete the old data (its date, 2026-11-20 09:00, has passed)";
+    expect(appView({ kind: "app" }, text)).toEqual({ label: { lead: "Reminder: 2 of your own to-dos are due" }, text });
   });
   it("an old event that still starts with the marker loses it", () => {
     const b = groupEvents([appMsg(2, "<nier-app>Sent by the Nier app, not typed by the person.</nier-app>\nQuestion #29 was: \"Ship it?\"")], T).find((x) => x.type === "app");

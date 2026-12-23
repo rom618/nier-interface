@@ -221,8 +221,22 @@ fn after_turn(state: &AppState, thread_id: i64, reply: TurnReply) {
     let Some(event_id) = reply.event_id else { return };
     let state = state.clone();
     tokio::spawn(async move {
-        if let Err(e) = run(&state, thread_id, &reply.text, event_id, reply.started).await {
-            tracing::warn!(thread_id, error = %e, "items from the reply not made");
+        let Err(e) = run(&state, thread_id, &reply.text, event_id, reply.started).await else { return };
+        tracing::warn!(thread_id, error = %e, "items from the reply not made");
+        if !matches!(e, crate::error::ServiceError::Timeout(_)) {
+            return;
+        }
+        let delay = Duration::from_millis(state.config.auto_items_retry_ms);
+        tracing::info!(thread_id, retry_in_ms = delay.as_millis() as u64, "classifying the reply again after a timeout");
+        tokio::time::sleep(delay).await;
+        match items_q::assistant_text_after(&state.pool, thread_id, event_id).await {
+            Ok(false) => {}
+            Ok(true) => return tracing::info!(thread_id, "no retry: a newer reply exists"),
+            Err(e) => return tracing::warn!(thread_id, error = %e, "no retry: the newer replies could not be read"),
+        }
+        match run(&state, thread_id, &reply.text, event_id, reply.started).await {
+            Ok(made) => tracing::info!(thread_id, made = made.len(), "the retry classified the reply"),
+            Err(e) => tracing::warn!(thread_id, error = %e, "items from the reply not made after the retry"),
         }
     });
 }
@@ -239,7 +253,7 @@ pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64, t
     let open = items_q::open_of_topic_for_person(&state.pool, topic.id).await?;
     let listed: Vec<(i64, String, String)> = open.iter().map(|r| (r.id, r.kind.clone(), r.text.clone())).collect();
     let started = Instant::now();
-    let answer = crate::services::side::throwaway(state, format!("{PREFIX}{thread_id}-{}", now_ms()), MODEL, crate::services::laposte::worker_env(), &prompt(reply, &listed, &topic.name), WAIT).await?;
+    let answer = crate::services::side::throwaway(state, format!("{PREFIX}{thread_id}-{}", now_ms()), MODEL, crate::services::laposte::worker_env(), &crate::engine::from_app(&prompt(reply, &listed, &topic.name)), WAIT).await?;
     let found = validate(thread_id, &answer, reply).map_err(|e| crate::error::ServiceError::Internal(format!("the classifier's answer was not usable: {e}")))?;
     tracing::info!(thread_id, ms = started.elapsed().as_millis() as u64, found = found.len(), "reply classified for items");
     if found.is_empty() || events_q::last_text_kind(&state.pool, thread_id).await?.as_deref() == Some("user_text") {
@@ -570,6 +584,9 @@ mod tests {
             closed_by: None,
             origin: None,
             event_id: None,
+            not_before: None,
+            after_item: None,
+            woken_at: None,
             created: 0,
             updated: 0,
         };

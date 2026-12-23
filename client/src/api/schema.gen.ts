@@ -64,11 +64,14 @@ export interface Advice {
 }
 
 export interface AgentItem {
+  after_item?: number | null;
   blocking: boolean;
   closed_line?: string | null;
   created: number;
+  due: boolean;
   id: number;
   kind: string;
+  not_before?: number | null;
   owner: string;
   short: string;
   state: string;
@@ -279,8 +282,10 @@ export interface CreateIn {
 }
 
 export interface CreateItemIn {
+  after_item?: number | null;
   dry_run?: boolean;
   kind: string;
+  not_before?: string | null;
   owner: Owner;
   text: string;
   topic: string;
@@ -536,6 +541,7 @@ export interface ItemView {
   tool?: ToolView | null;
   topic_closed: boolean;
   topic_id: number;
+  wait?: WaitView | null;
   what?: string | null;
 }
 
@@ -793,6 +799,14 @@ export interface PoolTopicRow {
   models?: (PoolModelCost[]) | null;
   name: string;
   warm_eur: number;
+}
+
+export interface PreviewIn {
+  path: string;
+}
+
+export interface PreviewOut {
+  url: string;
 }
 
 export interface ProposalRow {
@@ -1249,7 +1263,9 @@ export interface UndoOut {
 }
 
 export interface UpdateItemIn {
+  after_item?: number | null;
   dry_run?: boolean;
+  not_before?: string | null;
   text?: string | null;
   topic?: string | null;
 }
@@ -1274,6 +1290,13 @@ export interface UsageRow {
 }
 
 export type UsageView = { model: "none" } | { accounts: UsageAccount[]; model: "accounts" } | { families: PoolFamily[]; model: "pool" };
+
+export interface WaitView {
+  after_item?: number | null;
+  due: boolean;
+  not_before?: number | null;
+  text: string;
+}
 
 export interface WarmupRow {
   cache_read: number;
