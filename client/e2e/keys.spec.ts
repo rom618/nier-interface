@@ -31,7 +31,7 @@ test.describe("keyboard", () => {
     await expect(page.locator("#msgbox")).toHaveValue("start go 3 c t g?");
     await expect(page.locator("#msgbox")).toBeFocused();
     await expect(page.locator("#crumb .area").first()).toHaveText("camera");
-    await expect(page.locator("#tri")).toHaveCount(0);
+    await expect(page.locator("#walk")).toHaveCount(0);
     await expect(page.locator("#sw")).toHaveCount(0);
   });
 
@@ -274,26 +274,6 @@ test.describe("keyboard", () => {
     await expect(page.locator("#help")).toHaveCount(0);
     await expect(page.locator("#prompt .pfin.cur")).toBeVisible();
     await expect(page.locator("#prompt textarea.pfin")).toHaveValue("?");
-  });
-
-  test("Go through blocking walks other topics' blocking items, one at a time, then review and send", async ({ page }) => {
-    await start(page);
-    await page.locator("#todoBtn").click();
-    await page.locator('[data-act="triage"].goall').click();
-    await expect(page.locator("#tri")).toContainText("1 of 3");
-    await expect(page.locator("#tri")).toContainText("jetson");
-    await page.keyboard.press("s");
-    await expect(page.locator("#tri")).toContainText("2 of 3");
-    await page.keyboard.press("Enter");
-    await expect(page.locator("#tri")).toContainText("3 of 3");
-    await page.keyboard.press("s");
-    await expect(page.locator("#tri .trh")).toHaveText("Review");
-    await page.keyboard.press("Control+Enter");
-    await expect(page.locator("#tri")).toHaveCount(0);
-    await expect(page.locator(".fl", { hasText: "allow: restart ciel-gate" })).toHaveCount(0);
-    await expect
-      .poll(async () => ((await (await page.request.get("/api/items")).json()) as { id: number }[]).some((i) => i.id === 19))
-      .toBe(false);
   });
 
   test("Esc interrupts a working agent and Ctrl O shows details", async ({ page }) => {

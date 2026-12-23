@@ -50,6 +50,7 @@ export function openStream(
   const run = async () => {
     while (!closed) {
       abort = new AbortController();
+      boot = undefined;
       try {
         const res = await rawFetch("/api/stream", {
           headers: { Accept: "text/event-stream" },
@@ -60,7 +61,6 @@ export function openStream(
           if (out.phase === "migrating") boot = out;
         }
         if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
-        boot = undefined;
         onState(true);
         delay = 500;
         const reader = res.body.getReader();

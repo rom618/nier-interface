@@ -139,7 +139,7 @@ pub async fn dismiss(state: &AppState, id: i64) -> ServiceResult<ItemView> {
 }
 
 pub(crate) async fn dismiss_script(state: &AppState, item: ItemRow, note: String) -> ServiceResult<ItemView> {
-    if item.run_state.is_some() {
+    if item.ran() {
         return Err(ServiceError::Conflict("the script ran or is running".into()));
     }
     if !q::select(&state.pool, item.id, Some("not run"), Some(&note), now_ms()).await? {
@@ -167,7 +167,7 @@ pub async fn close_by_agent(state: &AppState, topic_id: i64, item_id: i64, text:
     if script && item.run_state.as_deref() == Some("running") {
         return Err(ServiceError::Conflict("the script is running".into()));
     }
-    if script && item.run_state.is_some() {
+    if script && item.ran() {
         return Err(ServiceError::BadRequest("a script that ran is closed by the user, not the agent".into()));
     }
     if item.kind != "later" && item.kind != "check" && !script && !(question && item.thread_id.is_some()) {

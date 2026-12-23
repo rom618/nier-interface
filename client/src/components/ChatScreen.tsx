@@ -10,6 +10,7 @@ import { FindBar } from "./FindBar";
 import { MarginLater } from "./LaterList";
 import { Messages } from "./Messages";
 import { Rail } from "./Rail";
+import { WalkBar } from "./WalkBar";
 
 export function ChatScreen() {
   const cur = useCurrent();
@@ -31,6 +32,7 @@ export function ChatScreen() {
       <AgentColumn />
       <section className={`convo${agSel ? " viewing" : ""}`} aria-label="Conversation">
         <ChatHead />
+        <WalkBar />
         {agSel && <AgentView />}
         {cur && events ? (
           <Messages thread={cur.thread.id} events={events} activity={activity} />

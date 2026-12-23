@@ -21,7 +21,16 @@ pub(super) async fn swap_folder(state: &AppState, running: &Running) -> Result<O
     Ok(topics_q::get_topic(&state.pool, thread.topic_id).await?.map(|t| std::path::PathBuf::from(t.folder)))
 }
 
+/// The swap of a conversation nobody waits for: when the model never answers the summary request (no network, a dropped connection), the worker is kept and a later sweep tries again.
+pub(super) async fn swap_idle(state: &AppState, running: &Arc<Running>) -> Result<Summary, SwapError> {
+    swap_with(state, running, None, true).await
+}
+
 pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&str>) -> Result<Summary, SwapError> {
+    swap_with(state, running, engine, false).await
+}
+
+async fn swap_with(state: &AppState, running: &Arc<Running>, engine: Option<&str>, keep_unanswered: bool) -> Result<Summary, SwapError> {
     if background_agents_run(state, running).await {
         return Err(SwapError::Busy("background agents are still running; try again when they finish"));
     }
@@ -41,19 +50,14 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
         return Err(e.into());
     }
     broadcast_state(state, running.thread_id, "stopping");
-    let written = match folder {
-        Some(folder) => {
-            let path = bootstrap::thread_handoff_dir(&folder, running.thread_id).join(format!("handoff-{}.md", now_ms()));
-            let seen = running.read(|s| s.lines_seen);
-            tokio::select! {
-                written = state.engine.request_handoff(&running.handle, &path) => written.map_err(|e| e.to_string()),
-                why = turn_ended(running, seen, state.config.handoff_grace_ms) => Err(why),
-            }
-        }
-        None => Err("its topic folder was not found".to_string()),
-    };
-    let summary = match written {
+    let answered = running.read(|s| s.last_usage);
+    let summary = match ask_summary(state, running, folder).await {
         Ok(()) => Summary::Written,
+        Err(why) if keep_unanswered && running.read(|s| s.working && s.last_usage == answered) => {
+            tracing::warn!(target: "applog", component = "workers", thread = running.thread_id, worker = running.worker_id, reason = "no_answer", error = why, "idle swap put off");
+            keep_warm(state, running).await;
+            return Err(SwapError::Busy("the model did not answer; the conversation is kept and tried again later"));
+        }
         Err(why) => {
             bugs::report_with(state, BugKind::BootstrapNoHandoff, None, &format!("swap of thread {} went on without a handoff file ({why})", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
             Summary::Missing
@@ -63,15 +67,23 @@ pub async fn swap_to(state: &AppState, running: &Arc<Running>, engine: Option<&s
         && let Err(e) = topics_q::set_thread_engine(&state.pool, running.thread_id, engine, now_ms()).await
     {
         bugs::report_with(state, BugKind::DbWriteFailed, None, &format!("engine write failed during swap of thread {}: {e}", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
-        abort_swap(state, running);
-        restore_warm(state, running).await;
-        broadcast_state(state, running.thread_id, "warm");
+        keep_warm(state, running).await;
         return Err(e.into());
     }
     let _ = state.engine.stop(&running.handle).await;
     mark_dead(state, running, "cold").await;
     tracing::info!(target: "applog", component = "workers", thread = running.thread_id, worker = running.worker_id, reason = if engine.is_some() { "engine_change" } else { "swap" }, "worker stop");
     Ok(summary)
+}
+
+async fn ask_summary(state: &AppState, running: &Running, folder: Option<std::path::PathBuf>) -> Result<(), String> {
+    let folder = folder.ok_or("its topic folder was not found")?;
+    let path = bootstrap::thread_handoff_dir(&folder, running.thread_id).join(format!("handoff-{}.md", now_ms()));
+    let seen = running.read(|s| s.lines_seen);
+    tokio::select! {
+        written = state.engine.request_handoff(&running.handle, &path) => written.map_err(|e| e.to_string()),
+        why = turn_ended(running, seen, state.config.handoff_grace_ms) => Err(why),
+    }
 }
 
 async fn turn_ended(running: &Running, seen: u64, grace_ms: u64) -> String {
@@ -87,10 +99,12 @@ fn abort_swap(state: &AppState, running: &Running) {
     state.workers.notify_changed();
 }
 
-async fn restore_warm(state: &AppState, running: &Running) {
+async fn keep_warm(state: &AppState, running: &Running) {
+    abort_swap(state, running);
     if let Err(e) = projection::project(&state.pool, running.worker_id, DbState::Warm).await {
         bugs::report_with(state, BugKind::DbWriteFailed, None, &format!("warm state write failed after an aborted swap of thread {}: {e}", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
     }
+    broadcast_state(state, running.thread_id, "warm");
 }
 
 pub const SWAP_TEXT: &str = "Restarted from a summary";

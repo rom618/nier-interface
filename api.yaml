@@ -2313,6 +2313,7 @@ paths:
         required: true
       responses:
         '200':
+          description: with client_id, a second call with the same id for this thread returns the event already stored instead of sending twice
           content:
             application/json:
               schema:
@@ -4170,6 +4171,8 @@ components:
       - state
       - line
       - fail
+      - can_run_again
+      - sudo
       - owner
       - at
       properties:
@@ -4182,6 +4185,9 @@ components:
           - string
           - 'null'
           description: '`person`, `agent` or `nier`; null when no closer was recorded.'
+        can_run_again:
+          type: boolean
+          description: A script whose last run failed, which can be run again.
         fail:
           type: boolean
         id:
@@ -4199,6 +4205,9 @@ components:
         state:
           type: string
           description: '`closed` or `dismissed`.'
+        sudo:
+          type: boolean
+          description: Running it again asks for the password first.
         text:
           type: string
         topic_id:
@@ -5046,6 +5055,10 @@ components:
           oneOf:
           - $ref: '#/components/schemas/RunView'
           - type: 'null'
+        run_note:
+          type:
+          - string
+          - 'null'
         selected:
           oneOf:
           - $ref: '#/components/schemas/Selected'
@@ -5243,6 +5256,10 @@ components:
       required:
       - text
       properties:
+        client_id:
+          type:
+          - string
+          - 'null'
         now:
           type:
           - boolean

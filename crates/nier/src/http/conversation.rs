@@ -39,6 +39,8 @@ pub struct MessageIn {
     pub text: String,
     #[serde(default)]
     pub now: Option<bool>,
+    #[serde(default)]
+    pub client_id: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -66,9 +68,9 @@ pub struct MessageOut {
     pub overtaken: Vec<i64>,
 }
 
-#[utoipa::path(post, path = "/api/threads/{id}/messages", params(("id" = i64, Path)), request_body = MessageIn, responses((status = 200, body = MessageOut), (status = 400, description = "empty, over 100000 bytes, or a Nier or blocked slash command"), (status = 404), (status = 409, description = "thread done or paused")))]
+#[utoipa::path(post, path = "/api/threads/{id}/messages", params(("id" = i64, Path)), request_body = MessageIn, responses((status = 200, body = MessageOut, description = "with client_id, a second call with the same id for this thread returns the event already stored instead of sending twice"), (status = 400, description = "empty, over 100000 bytes, or a Nier or blocked slash command"), (status = 404), (status = 409, description = "thread done or paused")))]
 pub async fn post_message(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<MessageIn>) -> ServiceResult<Json<MessageOut>> {
-    Ok(Json(match crate::services::workers::post_message(&state, id, &body.text, body.now.unwrap_or(false)).await? {
+    Ok(Json(match crate::services::workers::post_message(&state, id, &body.text, body.now.unwrap_or(false), body.client_id.as_deref()).await? {
         crate::services::workers::Posted::Sent(e, overtaken) => MessageOut { event_id: Some(e.id), held_id: None, overtaken },
         crate::services::workers::Posted::Held(h) => MessageOut { event_id: None, held_id: Some(h), overtaken: Vec::new() },
     }))

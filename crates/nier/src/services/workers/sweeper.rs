@@ -67,7 +67,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
         if !idle || crate::services::warming::no_service(state, &running.engine, now) {
             continue;
         }
-        match swap(state, &running).await {
+        match swap::swap_idle(state, &running).await {
             Ok(summary) => {
                 report.swapped += 1;
                 mark_swap(state, &running, summary).await;

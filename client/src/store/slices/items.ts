@@ -59,7 +59,7 @@ export function applyItem(item: Item) {
   set({ items });
   if (!known && holdsOnArrival(item, s.typedAt[item.thread_id], Date.now())) set((st) => ({ formHold: { ...st.formHold, [item.id]: item.thread_id } }));
   if (item.closed) addLocalFlow(item);
-  if (!known && !item.closed && !isCurrent && forPerson(item)) announceNew(item);
+  if (!known && !item.closed && !item.run && !isCurrent && forPerson(item)) announceNew(item);
   if (item.closed && !item.closed.fail) {
     setTimeout(() => set((st) => ({ items: st.items.filter((i) => i.id !== item.id || !i.closed) })), 10000);
   }
@@ -141,6 +141,18 @@ export async function runScript(item: Item) {
     const note = status === 409 && item.sudo ? "needs the system password dialog, not available yet" : fail(e);
     set((s) => ({ itemNote: { ...s.itemNote, [item.id]: note } }));
   }
+}
+
+export async function runAgain(id: number) {
+  try {
+    applyItem(await api.runItem(id));
+  } catch (e) {
+    toast(`Not run again: ${fail(e)}`);
+  }
+}
+
+export function removeRow(id: number) {
+  set((s) => ({ items: s.items.filter((i) => i.id !== id) }));
 }
 
 export function dismissItem(id: number) {

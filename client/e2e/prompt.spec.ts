@@ -454,7 +454,7 @@ test.describe("ask forms", () => {
   test("UC-takeover-3: when the send fails the form comes back with a toast", async ({ page }) => {
     await start(page);
     await typeThenForm(page);
-    await post(page, "/dev/fail-post", { on: true });
+    await post(page, "/dev/fail-post", { on: true, status: 400 });
     await page.keyboard.press("Enter");
     await expect(page.locator("#toastT")).toContainText("the form is back");
     await expect(page.locator("#prompt .ptab", { hasText: "Database" })).toBeVisible();

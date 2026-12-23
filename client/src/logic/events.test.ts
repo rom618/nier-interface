@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationEvent } from "../api/types";
-import { INTERRUPTED_BEFORE_READ, appView, INTERRUPTED_START, failedStamp, givesTextBack, answersSummary, groupEvents, matchLocalSend, mergeEvent, replaceLocal, rewindTargets, setDelivery, userMessages, visibleTools, waitingKeys } from "./events";
+import { INTERRUPTED_BEFORE_READ, appView, INTERRUPTED_START, failedStamp, givesTextBack, answersSummary, groupEvents, lastBlockOfItem, matchLocalSend, mergeEvent, replaceLocal, rewindTargets, setDelivery, userMessages, visibleTools, waitingKeys } from "./events";
 
 const T = 1_700_000_000_000;
 const ev = <K extends ConversationEvent["kind"]>(id: number, kind: K, body: Extract<ConversationEvent, { kind: K }>["body"]) =>
@@ -200,5 +200,18 @@ describe("givesTextBack", () => {
     expect(givesTextBack(INTERRUPTED_BEFORE_READ)).toBe(true);
     expect(givesTextBack("disk full")).toBe(false);
     expect(givesTextBack(null)).toBe(false);
+  });
+});
+
+describe("lastBlockOfItem", () => {
+  const flow = (key: string, itemId: number) => ({ type: "flow" as const, key, itemId, line: "l", state: "sent" as const, fail: true, log: [] });
+  const results = (key: string, ...ids: number[]) => ({ type: "results" as const, key, items: ids.map((id) => ({ id, line: "l" })) });
+
+  it("keeps the newest block of each item, whichever kind", () => {
+    expect([...lastBlockOfItem([results("a", 1, 2), flow("b", 1), results("c", 2), flow("d", 3)])]).toEqual([
+      [1, "b"],
+      [2, "c"],
+      [3, "d"],
+    ]);
   });
 });

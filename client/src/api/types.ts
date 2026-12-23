@@ -82,7 +82,8 @@ export interface ShellOutputBody { stdout: string; stderr: string; cwd: string |
 export interface ChipBody { text: string; link?: string; }
 export interface SystemBody { text: string; }
 export interface MarkerBody { kind: string; text: string; session_id?: string | null; context_tokens?: number | null; engine?: string | null; }
-export interface ResultsBody { text: string; items: { id: number; line: string }[]; }
+export interface ResultsItem { id: number; line: string; script_failed?: boolean; sudo?: boolean; }
+export interface ResultsBody { text: string; items: ResultsItem[]; }
 export interface FlowBody { item_id: number; line: string; state: "sent" | "pending"; fail?: boolean; log?: string[]; }
 
 export interface EventBodies {

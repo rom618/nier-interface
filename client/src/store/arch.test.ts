@@ -19,7 +19,7 @@ const ORDER = [
   "prompt",
   "topics",
   "laposte",
-  "triage",
+  "walk",
 ];
 
 const STATE_KEYS = [
@@ -94,13 +94,13 @@ const STATE_KEYS = [
   "threadRoutes",
   "toast",
   "topics",
-  "triage",
   "turn",
   "typedAt",
   "updateBanner",
   "usage",
   "view",
   "viewScriptId",
+  "walk",
   "workers",
 ] as const;
 

@@ -20,7 +20,6 @@ import { Sort } from "./components/Sort";
 import { Stats } from "./components/Stats";
 import { Switcher } from "./components/Switcher";
 import { TopicInfo } from "./components/TopicInfo";
-import { Triage } from "./components/Triage";
 import { UsageStrip } from "./components/UsageMeter";
 import { useMobile } from "./components/Primitives";
 import { installKeyboard } from "./keyboard";
@@ -108,7 +107,6 @@ export function App() {
       {modal === "switcher" && <Switcher />}
       <Lightbox />
       {modal === "help" && <Help />}
-      {modal === "triage" && <Triage />}
       {modal === "history" && <HistorySearch />}
       {modal === "rewind" && <Rewind />}
       {modal === "info" && <TopicInfo />}

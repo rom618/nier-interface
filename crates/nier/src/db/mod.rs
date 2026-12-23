@@ -3,6 +3,7 @@ pub mod app_logs;
 pub mod bugs;
 pub mod bundle;
 pub mod ccflare;
+pub mod client_ids;
 pub mod events;
 pub mod held;
 pub mod item_wake;
@@ -11,6 +12,7 @@ pub mod laposte;
 pub mod migrate;
 pub mod pending;
 pub mod perm_rules;
+pub mod search_all;
 pub mod slots;
 pub mod sort;
 pub mod sessions;
@@ -171,6 +173,7 @@ fn mirror_scrub() -> Vec<String> {
         format!("DELETE FROM events WHERE thread_id IN ({t})"),
         format!("DELETE FROM pending WHERE thread_id IN ({t})"),
         format!("DELETE FROM held_messages WHERE thread_id IN ({t})"),
+        format!("DELETE FROM message_client_ids WHERE thread_id IN ({t})"),
         format!("DELETE FROM warmups WHERE thread_id IN ({t}) OR topic_id IN ({p})"),
         format!("DELETE FROM workers WHERE thread_id IN ({t})"),
         format!("DELETE FROM laposte_messages WHERE send_topic_id IN ({p}) OR card_id IN (SELECT id FROM items WHERE topic_id IN ({p}) OR thread_id IN ({t})) OR topic_item_id IN (SELECT id FROM items WHERE topic_id IN ({p}) OR thread_id IN ({t}))"),
