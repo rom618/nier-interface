@@ -48,6 +48,7 @@ pub mod pending_kept;
 pub mod pending_overtake;
 pub mod peer;
 pub mod perm_rules;
+pub mod proc_use;
 pub mod procs;
 pub mod ports;
 pub mod proposals;

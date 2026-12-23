@@ -1,0 +1,282 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum How {
+    OpenFile,
+    Cwd,
+    Exe,
+    Arg,
+    Env,
+}
+
+impl How {
+    pub fn label(self) -> &'static str {
+        match self {
+            How::OpenFile => "open file",
+            How::Cwd => "cwd",
+            How::Exe => "program",
+            How::Arg => "arguments",
+            How::Env => "CARGO_TARGET_DIR",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holder {
+    pub pid: u32,
+    pub comm: String,
+    pub how: How,
+}
+
+impl Holder {
+    pub fn reason(&self) -> String {
+        format!("in use: {} pid {} ({})", self.comm, self.pid, self.how.label())
+    }
+}
+
+const CARGO_COMMS: [&str; 4] = ["rustc", "rustdoc", "clippy-driver", "rust-analyzer"];
+const DELETED: &str = " (deleted)";
+
+fn is_cargo_family(comm: &str) -> bool {
+    comm == "cargo" || comm.starts_with("cargo-") || CARGO_COMMS.contains(&comm)
+}
+
+fn link_of(path: &Path) -> Option<PathBuf> {
+    let link = std::fs::read_link(path).ok()?;
+    let text = link.to_string_lossy();
+    Some(match text.strip_suffix(DELETED) {
+        Some(stripped) => PathBuf::from(stripped),
+        None => link,
+    })
+}
+
+fn arg_names(arg: &str, path: &str) -> bool {
+    arg.match_indices(path).any(|(i, _)| arg[i + path.len()..].chars().next().is_none_or(|c| c == '/'))
+}
+
+fn resolve(value: &str, cwd: Option<&Path>) -> Option<PathBuf> {
+    let p = Path::new(value);
+    let joined = if p.is_absolute() { p.to_path_buf() } else { cwd?.join(p) };
+    Some(std::fs::canonicalize(&joined).unwrap_or(joined))
+}
+
+fn nul_fields(path: &Path) -> Vec<String> {
+    let Ok(raw) = std::fs::read(path) else { return Vec::new() };
+    raw.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| String::from_utf8_lossy(f).into_owned()).collect()
+}
+
+struct Scan<'a> {
+    scope: &'a Path,
+    paths: &'a [PathBuf],
+    hits: HashMap<usize, How>,
+}
+
+impl Scan<'_> {
+    fn hit(&mut self, i: usize, how: How) {
+        let slot = self.hits.entry(i).or_insert(how);
+        *slot = (*slot).min(how);
+    }
+
+    fn link(&mut self, link: &Path, how: How) {
+        if !link.starts_with(self.scope) {
+            return;
+        }
+        let matched: Vec<usize> = self.paths.iter().enumerate().filter(|(_, p)| link.starts_with(p)).map(|(i, _)| i).collect();
+        for i in matched {
+            self.hit(i, how);
+        }
+    }
+}
+
+fn scan_process(dir: &Path, comm: &str, scope: &Path, paths: &[PathBuf]) -> HashMap<usize, How> {
+    let mut scan = Scan { scope, paths, hits: HashMap::new() };
+    if let Ok(fds) = std::fs::read_dir(dir.join("fd")) {
+        for fd in fds.flatten() {
+            if let Some(link) = link_of(&fd.path()).filter(|l| l.is_absolute()) {
+                scan.link(&link, How::OpenFile);
+            }
+        }
+    }
+    let cwd = link_of(&dir.join("cwd"));
+    if let Some(c) = &cwd {
+        scan.link(c, How::Cwd);
+    }
+    if let Some(e) = link_of(&dir.join("exe")) {
+        scan.link(&e, How::Exe);
+    }
+    if is_cargo_family(comm) {
+        let args = nul_fields(&dir.join("cmdline"));
+        for (i, arg) in args.iter().enumerate() {
+            let given = if arg == "--target-dir" { args.get(i + 1).map(String::as_str) } else { arg.strip_prefix("--target-dir=") };
+            if let Some(t) = given.and_then(|v| resolve(v, cwd.as_deref())) {
+                scan.link(&t, How::Arg);
+            }
+            for (idx, p) in paths.iter().enumerate() {
+                if arg_names(arg, &p.to_string_lossy()) {
+                    scan.hit(idx, How::Arg);
+                }
+            }
+        }
+        for var in nul_fields(&dir.join("environ")) {
+            let value = var.strip_prefix("CARGO_TARGET_DIR=").or_else(|| var.strip_prefix("CARGO_BUILD_TARGET_DIR="));
+            if let Some(t) = value.and_then(|v| resolve(v, cwd.as_deref())) {
+                scan.link(&t, How::Env);
+            }
+        }
+    }
+    scan.hits
+}
+
+pub fn holders(proc_root: &Path, scope: &Path, paths: &[PathBuf]) -> std::io::Result<HashMap<PathBuf, Holder>> {
+    let mut out: HashMap<PathBuf, Holder> = HashMap::new();
+    let rd = std::fs::read_dir(proc_root)?;
+    let mut pids: Vec<(u32, PathBuf)> = rd.flatten().filter_map(|e| Some((e.file_name().to_str()?.parse().ok()?, e.path()))).collect();
+    pids.sort();
+    for (pid, dir) in pids {
+        let Ok(comm) = std::fs::read_to_string(dir.join("comm")) else { continue };
+        let comm = comm.trim().to_string();
+        for (i, how) in scan_process(&dir, &comm, scope, paths) {
+            out.entry(paths[i].clone()).or_insert_with(|| Holder { pid, comm: comm.clone(), how });
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    struct Fake {
+        _dir: tempfile::TempDir,
+        proc_root: PathBuf,
+        scope: PathBuf,
+        target: PathBuf,
+    }
+
+    fn fake() -> Fake {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let scope = root.join("scratch");
+        let target = scope.join("t");
+        std::fs::create_dir_all(target.join("debug/deps")).unwrap();
+        std::fs::create_dir_all(scope.join("t-other")).unwrap();
+        std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+        let proc_root = root.join("proc");
+        std::fs::create_dir_all(&proc_root).unwrap();
+        Fake { _dir: dir, proc_root, scope, target }
+    }
+
+    fn process(f: &Fake, pid: u32, comm: &str) -> PathBuf {
+        let p = f.proc_root.join(pid.to_string());
+        std::fs::create_dir_all(p.join("fd")).unwrap();
+        std::fs::write(p.join("comm"), format!("{comm}\n")).unwrap();
+        p
+    }
+
+    fn found(f: &Fake) -> HashMap<PathBuf, Holder> {
+        holders(&f.proc_root, &f.scope, std::slice::from_ref(&f.target)).unwrap()
+    }
+
+    fn nul(parts: &[String]) -> Vec<u8> {
+        parts.iter().flat_map(|p| p.bytes().chain(std::iter::once(0))).collect()
+    }
+
+    fn only(f: &Fake) -> Holder {
+        found(f).remove(&f.target).expect("a holder")
+    }
+
+    #[test]
+    fn a_cwd_an_open_file_and_a_deleted_program_under_the_target_are_found() {
+        let f = fake();
+        let p = process(&f, 10, "sleep");
+        symlink(f.target.join("debug"), p.join("cwd")).unwrap();
+        assert_eq!(only(&f), Holder { pid: 10, comm: "sleep".into(), how: How::Cwd });
+        symlink(f.target.join("debug/.cargo-lock"), p.join("fd/3")).unwrap();
+        assert_eq!(only(&f).how, How::OpenFile);
+        let q = process(&f, 5, "x-123");
+        symlink(format!("{}/debug/deps/x-123 (deleted)", f.target.display()), q.join("exe")).unwrap();
+        assert_eq!(only(&f), Holder { pid: 5, comm: "x-123".into(), how: How::Exe });
+    }
+
+    #[test]
+    fn cargo_arguments_and_environment_are_read_for_the_cargo_family_only() {
+        let f = fake();
+        let t = f.target.display().to_string();
+        let p = process(&f, 20, "cargo");
+        std::fs::write(p.join("cmdline"), nul(&["cargo".into(), "build".into(), format!("--target-dir={t}")])).unwrap();
+        assert_eq!(only(&f).how, How::Arg);
+        std::fs::write(p.join("cmdline"), nul(&["cargo".into(), "build".into(), "--target-dir".into(), t.clone()])).unwrap();
+        assert_eq!(only(&f).how, How::Arg);
+        std::fs::remove_dir_all(&p).unwrap();
+        let r = process(&f, 21, "rustc");
+        std::fs::write(r.join("cmdline"), nul(&["rustc".into(), "-L".into(), format!("dependency={t}/debug/deps")])).unwrap();
+        assert_eq!(only(&f).how, How::Arg);
+        std::fs::remove_dir_all(&r).unwrap();
+        let c = process(&f, 22, "cargo");
+        std::fs::write(c.join("environ"), nul(&["HOME=/x".into(), format!("CARGO_TARGET_DIR={t}")])).unwrap();
+        assert_eq!(only(&f).how, How::Env);
+        std::fs::remove_dir_all(&c).unwrap();
+        let rel = process(&f, 23, "cargo");
+        std::fs::write(rel.join("environ"), nul(&["CARGO_TARGET_DIR=target".into()])).unwrap();
+        symlink(&f.scope, rel.join("cwd")).unwrap();
+        std::fs::create_dir_all(f.scope.join("target")).unwrap();
+        let paths = [f.scope.join("target")];
+        assert_eq!(holders(&f.proc_root, &f.scope, &paths).unwrap().get(&paths[0]).map(|h| h.how), Some(How::Env));
+        std::fs::remove_dir_all(&rel).unwrap();
+        let bash = process(&f, 24, "bash");
+        std::fs::write(bash.join("environ"), nul(&[format!("CARGO_TARGET_DIR={t}")])).unwrap();
+        std::fs::write(bash.join("cmdline"), nul(&["bash".into(), format!("--target-dir={t}")])).unwrap();
+        assert!(found(&f).is_empty());
+    }
+
+    #[test]
+    fn a_target_dir_given_through_a_symlink_is_found() {
+        let f = fake();
+        let alias = f.scope.parent().unwrap().join("alias");
+        symlink(&f.target, &alias).unwrap();
+        let p = process(&f, 25, "cargo");
+        std::fs::write(p.join("environ"), nul(&[format!("CARGO_TARGET_DIR={}", alias.display())])).unwrap();
+        assert_eq!(only(&f).how, How::Env);
+    }
+
+    #[test]
+    fn a_proc_folder_that_cannot_be_listed_is_an_error() {
+        let f = fake();
+        assert!(holders(&f.proc_root.join("missing"), &f.scope, std::slice::from_ref(&f.target)).is_err());
+    }
+
+    #[test]
+    fn a_sibling_with_the_same_name_prefix_does_not_match() {
+        let f = fake();
+        let p = process(&f, 30, "sleep");
+        symlink(f.scope.join("t-other"), p.join("cwd")).unwrap();
+        let c = process(&f, 31, "cargo");
+        std::fs::write(c.join("cmdline"), nul(&["cargo".into(), format!("--target-dir={}-other", f.target.display())])).unwrap();
+        assert!(found(&f).is_empty());
+    }
+
+    #[test]
+    fn links_outside_the_scope_are_ignored() {
+        let f = fake();
+        let p = process(&f, 40, "sleep");
+        symlink(f.scope.parent().unwrap().join("elsewhere"), p.join("cwd")).unwrap();
+        symlink("socket:[123]", p.join("fd/4")).unwrap();
+        assert!(found(&f).is_empty());
+    }
+
+    #[test]
+    fn a_process_that_cannot_be_read_is_skipped_and_the_others_are_still_found() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = fake();
+        std::fs::create_dir_all(f.proc_root.join("50")).unwrap();
+        let locked = process(&f, 51, "locked");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0)).unwrap();
+        let ok = process(&f, 52, "sleep");
+        symlink(&f.target, ok.join("cwd")).unwrap();
+        let got = found(&f);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(got.get(&f.target).map(|h| h.pid), Some(52));
+    }
+}

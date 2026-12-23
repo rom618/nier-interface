@@ -57,6 +57,7 @@ const RANKS: &[(&str, u8)] = &[
     ("plan_dialog", 4),
     ("ports", 2),
     ("previews", 3),
+    ("proc_use", 2),
     ("procs", 2),
     ("proposals", 6),
     ("reader", 6),
