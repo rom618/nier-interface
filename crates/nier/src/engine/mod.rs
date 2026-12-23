@@ -200,6 +200,10 @@ pub trait Engine: Send + Sync {
     async fn input_box(&self, _handle: &WorkerHandle) -> InputBox {
         InputBox::Unreadable
     }
+    /// The assistant text drawn above an open question dialog: `None` when no dialog is on screen, `Some("")` when it has no text above it.
+    async fn dialog_text(&self, _handle: &WorkerHandle) -> EngineResult<Option<String>> {
+        Ok(None)
+    }
     async fn stop(&self, handle: &WorkerHandle) -> EngineResult<()>;
     async fn alive(&self, handle: &WorkerHandle) -> bool;
     async fn session_id(&self, handle: &WorkerHandle) -> Option<String>;

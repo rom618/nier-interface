@@ -54,6 +54,11 @@ pub async fn set_hook_lost(pool: &Pool, id: i64, lost: bool) -> Result<(), DbErr
     Ok(())
 }
 
+pub async fn set_preface(pool: &Pool, id: i64, text: &str) -> Result<bool, DbError> {
+    let r = sqlx::query("UPDATE pending SET payload_json = json_set(payload_json, '$.preface', ?) WHERE id = ? AND answered IS NULL").bind(text).bind(id).execute(pool).await?;
+    Ok(r.rows_affected() > 0)
+}
+
 pub async fn answer(pool: &Pool, id: i64, answer_json: &str, session: &str, now: i64) -> Result<bool, DbError> {
     let r = sqlx::query("UPDATE pending SET answered = ?, answer_json = ?, answered_by_session = ? WHERE id = ? AND answered IS NULL")
         .bind(now)

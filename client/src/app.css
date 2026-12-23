@@ -198,6 +198,7 @@ code{font-size:var(--text-s);background:var(--surface-2);padding:1px 6px;border-
 .prq.scr span{color:var(--text-muted)}
 .prname{font-family:var(--font-mono);font-size:var(--text-m);font-weight:600;color:var(--text);background:none;padding:0}
 .prq.plain{font-size:var(--text-m);font-weight:500}
+.prpref{max-height:30dvh;overflow:auto;flex-shrink:0;font-size:var(--text-m);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .pkind{margin:0;font-size:var(--text-s);text-transform:uppercase;letter-spacing:.04em;color:var(--attn);font-weight:600}
 .planbody{max-height:40dvh;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-s);padding:var(--space-1) var(--space-4);background:var(--bg);flex-shrink:0}
 .planbody>:first-child{margin-top:var(--space-3)}

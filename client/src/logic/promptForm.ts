@@ -268,6 +268,10 @@ export const refuseIndex = (item: Item): number => choicesOf(item).findIndex((c)
 
 export const isPlan = (item: Item): boolean => item.kind === "permission" && item.tool?.name === "ExitPlanMode";
 
+export function prefaceOf(item: Item): string | null {
+  return item.kind === "question" && item.preface?.trim() ? item.preface : null;
+}
+
 export function planOf(item: Item): string | null {
   if (!isPlan(item)) return null;
   const fromTool = item.tool?.input?.plan;

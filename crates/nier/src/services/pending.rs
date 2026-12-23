@@ -5,6 +5,7 @@ use crate::db::items::{self as items_q, By, NewItem};
 use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugContext, BugKind};
+use crate::services::pending_preface;
 use crate::services::stream::StreamMsg;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -257,7 +258,8 @@ pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i6
         None => ("permission", payload),
     };
     let stored_json = stored.to_string();
-    let again = q::list_open(&state.pool).await?.into_iter().find(|r| r.worker_id == Some(worker_id) && r.kind == kind && r.payload_json == stored_json && !state.pending_waiters.holds(r.id));
+    let again = q::list_open(&state.pool).await?.into_iter().find(|r| r.worker_id == Some(worker_id) && r.kind == kind && pending_preface::same_payload(&r.payload_json, &stored) && !state.pending_waiters.holds(r.id));
+    let unread = again.as_ref().is_none_or(|row| pending_preface::unread(&row.payload_json));
     let (id, fresh) = match again {
         Some(row) => {
             q::set_hook_lost(&state.pool, row.id, false).await?;
@@ -272,6 +274,9 @@ pub async fn hold_permission(state: &AppState, worker_thread: i64, worker_id: i6
         let tool = stored.get("tool_name").and_then(|t| t.as_str()).map(str::to_string);
         tracing::info!(target: "applog", component = "pending", thread = worker_thread, worker = worker_id, pending = id, kind, tool = tool.as_deref(), "pending asked");
         mirror_pending(state, worker_thread, id, kind, &stored).await?;
+    }
+    if kind == "question" && unread {
+        pending_preface::spawn(state, worker_thread, id);
     }
     let decision = rx.await;
     guard.armed = false;

@@ -1,4 +1,5 @@
 use crate::db;
+use crate::util::sync::lock;
 use crate::util::time::now_ms;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -47,7 +48,7 @@ pub struct BootView {
 
 impl BootStatus {
     pub fn report(&self, stage: db::Stage) {
-        let mut cur = self.0.lock().unwrap();
+        let mut cur = lock(&self.0);
         cur.since = now_ms();
         match stage {
             db::Stage::Open => cur.step = BootStep::Open,
@@ -64,13 +65,13 @@ impl BootStatus {
     }
 
     pub fn startup(&self) {
-        let mut cur = self.0.lock().unwrap();
+        let mut cur = lock(&self.0);
         cur.step = BootStep::Startup;
         cur.since = now_ms();
     }
 
     pub fn view(&self) -> BootView {
-        let cur = self.0.lock().unwrap();
+        let cur = lock(&self.0);
         let copy = cur.backup.as_ref().filter(|_| cur.step == BootStep::Backup);
         BootView {
             step: cur.step,

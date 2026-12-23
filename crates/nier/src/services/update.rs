@@ -409,7 +409,7 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
         Err((step, e)) => return Err(recover(o, &build, old_target.as_deref(), step, format!("{step}: {e}"), log).await),
     };
     match verdict {
-        Verdict::Wait => unreachable!("wait_new returns only a final verdict"),
+        Verdict::Wait => anyhow::bail!("the health check ended without a verdict"),
         Verdict::Healthy => {}
         Verdict::Keep(r) => {
             let msg = format!("{r}; the database update had started, so the old build may no longer start on it: {build} keeps running");
