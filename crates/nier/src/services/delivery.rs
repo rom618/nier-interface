@@ -6,7 +6,7 @@ use crate::db::items::ItemRow;
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugContext, BugKind};
 use crate::services::conversation::{Append, EventView};
-pub use crate::services::conversation::{WHY_DIALOG_OPEN, WHY_HELD_RESENT, WHY_INTERRUPTED_START, WHY_RESTARTED, confirm_restarted, publish};
+pub use crate::services::conversation::{WHY_DIALOG_OPEN, WHY_HELD_RESENT, WHY_INTERRUPTED_START, WHY_RESTARTED, confirm_echoed, publish};
 use crate::services::ports::WorkerControl;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};

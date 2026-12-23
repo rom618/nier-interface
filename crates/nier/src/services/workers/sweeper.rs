@@ -41,7 +41,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             bugs::report_with(state, BugKind::CompactNoBoundary, None, &format!("thread {} asked for /compact and no compact boundary came", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
         }
         let cutoff = now - state.config.undelivered_secs * 1000;
-        let tool_holds = running.read(|s| !s.open_tools.is_empty() || s.tools_idle_since >= cutoff || (s.working && !s.stuck_reported && s.turn_open_in_transcript()));
+        let tool_holds = running.read(|s| s.catching_up() || !s.open_tools.is_empty() || s.tools_idle_since >= cutoff || (s.working && !s.stuck_reported && s.turn_open_in_transcript()));
         if !disk_full && !tool_holds {
             let repairs = super::repair::repair_thread(state, &running, now, cutoff).await;
             report.repaired += repairs.repaired;

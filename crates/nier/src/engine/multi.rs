@@ -56,6 +56,14 @@ impl Engine for MultiEngine {
         self.route(name).attach(name, cwd, session_id).await
     }
 
+    async fn attach_from(&self, name: &str, cwd: &Path, session_id: Option<&str>, last_stored: Option<&str>) -> EngineResult<WorkerHandle> {
+        self.route(name).attach_from(name, cwd, session_id, last_stored).await
+    }
+
+    async fn followed(&self, handle: &WorkerHandle, offset: u64) {
+        self.route(&handle.name).followed(handle, offset).await
+    }
+
     async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()> {
         self.route(&handle.name).send(handle, text).await
     }

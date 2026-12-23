@@ -131,8 +131,13 @@ pub fn paste_buffer(buffer: &str, name: &str) -> Vec<String> {
     vec!["paste-buffer".into(), "-p".into(), "-d".into(), "-b".into(), buffer.into(), "-t".into(), exact(name)]
 }
 
+/// tmux reads an argument that ends in `;` as a command separator and drops it; `\;` comes back as `;`.
 pub fn type_literal(name: &str, text: &str) -> Vec<String> {
-    vec!["send-keys".into(), "-t".into(), exact(name), "-l".into(), "--".into(), text.into()]
+    let text = match text.strip_suffix(';') {
+        Some(head) => format!("{head}\\;"),
+        None => text.to_string(),
+    };
+    vec!["send-keys".into(), "-t".into(), exact(name), "-l".into(), "--".into(), text]
 }
 
 pub fn press(name: &str, key: &str) -> Vec<String> {
@@ -198,5 +203,15 @@ mod tests {
     #[test]
     fn typed_text_is_literal_even_when_it_starts_with_a_dash() {
         assert_eq!(type_literal("nier-1", "- item"), ["send-keys", "-t", "=nier-1:", "-l", "--", "- item"]);
+    }
+
+    #[test]
+    fn a_trailing_semicolon_is_escaped_so_tmux_keeps_it() {
+        let arg = |t: &str| type_literal("nier-1", t).pop().unwrap();
+        assert_eq!(arg("a;"), "a\\;");
+        assert_eq!(arg("a;;"), "a;\\;");
+        assert_eq!(arg("a\\;"), "a\\\\;");
+        assert_eq!(arg("a;b"), "a;b");
+        assert_eq!(arg(";"), "\\;");
     }
 }

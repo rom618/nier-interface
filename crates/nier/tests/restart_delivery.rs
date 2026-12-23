@@ -89,3 +89,56 @@ async fn a_message_failed_by_a_restart_becomes_delivered_when_its_echo_arrives()
     assert_eq!(nier::services::conversation::claim_echo(&env.state, thread, "never received", "u2").await.unwrap(), Some(other));
     assert_eq!(body_of(&env, other).await["delivery"], "failed");
 }
+
+#[tokio::test]
+async fn a_message_marked_not_delivered_becomes_delivered_when_its_echo_arrives_late() {
+    let env = common::env().await;
+    let thread = env.new_thread("job").await;
+    let red = delivery::append_message(&env.state, thread, "read late", None, false).await.unwrap().id;
+    let refused = delivery::append_message(&env.state, thread, "refused for real", None, false).await.unwrap().id;
+    nier::services::conversation::publish(&env.state, thread, red, "failed", Some(nier::services::conversation::WHY_NOT_DELIVERED)).await;
+    nier::services::conversation::publish(&env.state, thread, refused, "failed", Some("engine refused")).await;
+    let mut bus = env.state.bus.subscribe();
+
+    assert_eq!(nier::services::conversation::claim_echo(&env.state, thread, "read late", "u1").await.unwrap(), Some(red));
+    let body = body_of(&env, red).await;
+    assert_eq!(body["delivery"], "delivered");
+    assert!(body.get("error").is_none());
+    assert_eq!(body["read_by"], "echo");
+    let mut states = Vec::new();
+    while let Ok(m) = bus.try_recv() {
+        if let nier::services::stream::StreamMsg::Delivery { event_id, state, .. } = m {
+            states.push((event_id, state));
+        }
+    }
+    assert_eq!(states, vec![(red, "delivered".to_string()), (red, "read".to_string())]);
+
+    assert_eq!(nier::services::conversation::claim_echo(&env.state, thread, "refused for real", "u2").await.unwrap(), Some(refused));
+    assert_eq!(body_of(&env, refused).await["delivery"], "failed");
+}
+
+#[tokio::test]
+async fn an_echo_joining_a_failed_and_a_delivered_message_in_the_agents_order_claims_both_and_stores_nothing_new() {
+    let env = common::env().await;
+    let thread = env.new_thread("job").await;
+    let long = "Review your task list. For each task, check its real state now, then act.";
+    let queued = delivery::append_message(&env.state, thread, long, None, false).await.unwrap().id;
+    let newer = delivery::append_message(&env.state, thread, "tu peux fusionner 391, 13 et 14", None, false).await.unwrap().id;
+    nier::services::conversation::publish(&env.state, thread, queued, "failed", Some(nier::services::conversation::WHY_NOT_DELIVERED)).await;
+    nier::services::conversation::publish(&env.state, thread, newer, "failed", Some(nier::services::conversation::WHY_NOT_DELIVERED)).await;
+    let rows_before: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ?").bind(thread).fetch_one(&env.state.pool).await.unwrap();
+
+    let echo = format!("tu peux fusionner 391, 13 et 14\n\n\n{long}");
+    let claimed = nier::services::conversation::claim_echo(&env.state, thread, &echo, "u1").await.unwrap();
+    assert_eq!(claimed, Some(newer));
+    for id in [queued, newer] {
+        let body = body_of(&env, id).await;
+        assert_eq!(body["delivery"], "delivered", "{id}");
+        assert!(body.get("error").is_none());
+        assert_eq!(body["read_by"], "echo");
+    }
+    let uuids: Vec<Option<String>> = sqlx::query_scalar("SELECT source_uuid FROM events WHERE id IN (?, ?) ORDER BY id").bind(queued).bind(newer).fetch_all(&env.state.pool).await.unwrap();
+    assert_eq!(uuids, vec![Some("u1#2".to_string()), Some("u1".to_string())]);
+    let rows_after: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ?").bind(thread).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(rows_after, rows_before);
+}

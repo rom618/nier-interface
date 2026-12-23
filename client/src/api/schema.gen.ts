@@ -42,6 +42,7 @@ export interface ActivityTool {
 }
 
 export interface ActivityView {
+  catch_up?: CatchUpProgress | null;
   elapsed_ms: number;
   queued: number;
   running: boolean;
@@ -184,6 +185,11 @@ export interface BtwIn {
 
 export interface BtwOut {
   answer: string;
+}
+
+export interface CatchUpProgress {
+  done: number;
+  total: number;
 }
 
 export interface ChangeOut {

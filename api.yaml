@@ -3466,6 +3466,10 @@ components:
       - tools
       - queued
       properties:
+        catch_up:
+          oneOf:
+          - $ref: '#/components/schemas/CatchUpProgress'
+          - type: 'null'
         elapsed_ms:
           type: integer
           format: int64
@@ -3932,6 +3936,21 @@ components:
       properties:
         answer:
           type: string
+    CatchUpProgress:
+      type: object
+      description: Bytes of the transcript read since the worker was re-attached, out of the bytes it gained while Nier was away.
+      required:
+      - done
+      - total
+      properties:
+        done:
+          type: integer
+          format: int64
+          minimum: 0
+        total:
+          type: integer
+          format: int64
+          minimum: 0
     ChangeOut:
       type: object
       required:

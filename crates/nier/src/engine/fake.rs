@@ -32,6 +32,8 @@ pub struct FakeEngine {
     clear_ignored: std::sync::atomic::AtomicBool,
     escape_ignored: std::sync::atomic::AtomicBool,
     clear_delay_ms: AtomicU64,
+    saved_positions: Mutex<HashMap<String, Vec<u64>>>,
+    attach_fails: Mutex<HashSet<String>>,
 }
 
 impl FakeEngine {
@@ -62,6 +64,14 @@ impl FakeEngine {
         } else {
             set.remove(name);
         }
+    }
+
+    pub fn fail_attach(&self, name: &str) {
+        self.attach_fails.lock().unwrap().insert(name.to_string());
+    }
+
+    pub fn saved_positions(&self, name: &str) -> Vec<u64> {
+        self.saved_positions.lock().unwrap().get(name).cloned().unwrap_or_default()
     }
 
     pub fn context_reads(&self) -> u64 {
@@ -190,12 +200,19 @@ impl Engine for FakeEngine {
     }
 
     async fn attach(&self, name: &str, _cwd: &Path, _session_id: Option<&str>) -> EngineResult<WorkerHandle> {
+        if self.attach_fails.lock().unwrap().contains(name) {
+            return Err(EngineError::Failed(format!("transcript of {name}: unreadable")));
+        }
         let mut workers = self.workers.lock().unwrap();
         let w = workers.get_mut(name).filter(|w| w.alive).ok_or_else(|| EngineError::NoWorker(name.into()))?;
         let (tx, rx) = mpsc::channel(256);
         w.tx = tx;
         w.rx = Some(rx);
         Ok(WorkerHandle { name: name.into() })
+    }
+
+    async fn followed(&self, handle: &WorkerHandle, offset: u64) {
+        self.saved_positions.lock().unwrap().entry(handle.name.clone()).or_default().push(offset);
     }
 
     async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()> {

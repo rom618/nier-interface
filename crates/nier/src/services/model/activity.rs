@@ -12,6 +12,13 @@ pub struct ActivityTool {
     pub background: bool,
 }
 
+/// Bytes of the transcript read since the worker was re-attached, out of the bytes it gained while Nier was away.
+#[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
+pub struct CatchUpProgress {
+    pub done: u64,
+    pub total: u64,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, PartialEq)]
 pub struct ActivityView {
     pub thread_id: i64,
@@ -22,4 +29,5 @@ pub struct ActivityView {
     pub tokens: i64,
     pub tools: Vec<ActivityTool>,
     pub queued: i64,
+    pub catch_up: Option<CatchUpProgress>,
 }

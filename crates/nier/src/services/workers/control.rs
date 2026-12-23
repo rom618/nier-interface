@@ -16,7 +16,7 @@ pub fn can(state: &AppState, running: &Running, capability: &str) -> bool {
 }
 
 pub fn turn_active(running: &Running) -> bool {
-    running.read(|s| s.working || s.turn_open)
+    running.read(|s| s.working || s.turn_open || s.catching_up())
 }
 
 pub async fn interrupt(state: &AppState, thread_id: i64) -> ServiceResult<()> {
