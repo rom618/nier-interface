@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getSubAgentTranscript } from "../api/client";
 import type { SubAgent, SubAgentStep } from "../api/types";
+import { activeOf, agentTimeTitle, elapsedOf } from "../logic/agentTree";
 import { agentTokensTitle, fmtS, tok } from "../logic/format";
 import { useCurrentAgents } from "../store/selectors";
 import { set, useStore } from "../store/store";
@@ -19,10 +20,6 @@ export function useAgentsOpen(): boolean {
   return !mobile || agPhone;
 }
 
-export function elapsedOf(a: SubAgent, now: number): number {
-  return ((a.ended ?? now) - a.started) / 1000;
-}
-
 function ShellRow({ a, now }: { a: SubAgent; now: number }) {
   const running = a.state === "running";
   return (
@@ -38,23 +35,31 @@ function ShellRow({ a, now }: { a: SubAgent; now: number }) {
   );
 }
 
+function AgentMeta({ a, now }: { a: SubAgent; now: number }) {
+  return (
+    <>
+      {a.model} {"\u00b7"} active {fmtS(activeOf(a, now))}
+      {a.tokens ? (
+        <>
+          {" \u00b7 "}
+          <span className="agtok" title={agentTokensTitle(a)}>
+            {tok(a.tokens)}
+          </span>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 function AgentRow({ a, now }: { a: SubAgent; now: number }) {
   if (a.kind === "shell") return <ShellRow a={a} now={now} />;
   return (
-    <button className="agr" data-ag={a.id} onClick={() => set({ agSel: a.id, agPhone: false })}>
+    <button className="agr" data-ag={a.id} title={agentTimeTitle(a, now)} onClick={() => set({ agSel: a.id, agPhone: false })}>
       <Ind mark={a.state === "running" ? "working" : a.state === "failed" ? "fail" : "ok"} />
       <span className="agt">
         <span className="agn">{a.desc}</span>
         <span className="agm">
-          {a.model}, {fmtS(elapsedOf(a, now))}
-          {a.tokens ? (
-            <>
-              {", "}
-              <span className="agtok" title={agentTokensTitle(a)}>
-                {tok(a.tokens)}
-              </span>
-            </>
-          ) : null}
+          <AgentMeta a={a} now={now} />
         </span>
       </span>
     </button>
@@ -162,17 +167,9 @@ export function AgentView() {
   return (
     <div className="agview" id="agview">
       <div className="agvin">
-        <div className="agmeta">
+        <div className="agmeta" title={agentTimeTitle(a, now)}>
           <Ind mark={a.state === "running" ? "working" : a.state === "failed" ? "fail" : "ok"} />
-          {a.type}, {a.model}, {fmtS(elapsedOf(a, now))}
-          {a.tokens ? (
-            <>
-              {", "}
-              <span className="agtok" title={agentTokensTitle(a)}>
-                {tok(a.tokens)}
-              </span>
-            </>
-          ) : null}
+          {a.type} {"\u00b7"} <AgentMeta a={a} now={now} />
         </div>
         <details className="task">
           <summary>Task</summary>

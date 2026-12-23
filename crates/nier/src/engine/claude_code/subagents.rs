@@ -17,6 +17,10 @@ pub struct SubAgentInfo {
     pub state: String,
     pub started: i64,
     pub ended: Option<i64>,
+    pub active_ms: i64,
+    pub active_until: Option<i64>,
+    pub last_active: i64,
+    pub turns: i64,
     pub tokens: i64,
     pub input_tokens: i64,
     pub output_tokens: i64,
@@ -73,11 +77,57 @@ fn summary_of(content: &str) -> String {
     }
 }
 
-pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
-    describe_active(agent_id, jsonl).map(|(info, _)| info)
+#[derive(Default)]
+struct TurnClock {
+    pending: std::collections::HashSet<String>,
+    closed: bool,
+    last: Option<i64>,
+    active_ms: i64,
+    turns: i64,
 }
 
-fn describe_active(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, i64)> {
+impl TurnClock {
+    fn read(&mut self, line: &Value) {
+        let role = line["type"].as_str().unwrap_or("");
+        let Some(ts) = line["timestamp"].as_str().and_then(parse_timestamp_ms) else { return };
+        if role != "user" && role != "assistant" {
+            return;
+        }
+        let content = &line["message"]["content"];
+        let parts = content.as_array().map(Vec::as_slice).unwrap_or_default();
+        let injected = line["isMeta"] == true && line["origin"].is_null();
+        let prompt = role == "user" && !injected && !parts.iter().any(|p| p["type"] == "tool_result");
+        match self.last {
+            None => self.turns = 1,
+            Some(_) if self.closed && prompt => self.turns += 1,
+            Some(last) => self.active_ms += ts - last,
+        }
+        self.last = Some(ts);
+        for p in parts {
+            match p["type"].as_str() {
+                Some("tool_use") => {
+                    self.pending.extend(p["id"].as_str().map(str::to_string));
+                    self.closed = false;
+                }
+                Some("tool_result") => {
+                    p["tool_use_id"].as_str().map(|id| self.pending.remove(id));
+                    self.closed = false;
+                }
+                Some("text") if role == "assistant" => self.closed = self.pending.is_empty(),
+                _ => {}
+            }
+        }
+        let said = content.as_str().or_else(|| parts.iter().find_map(|p| p["text"].as_str())).unwrap_or("");
+        if role == "user" && said.starts_with("[Request interrupted by user") {
+            self.pending.clear();
+            self.closed = true;
+        } else if prompt {
+            self.closed = false;
+        }
+    }
+}
+
+pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
     let text = std::fs::read_to_string(jsonl).ok()?;
     let meta: Value = std::fs::read_to_string(jsonl.with_extension("meta.json")).ok().and_then(|m| serde_json::from_str(&m).ok()).unwrap_or(Value::Null);
     let mut parser = Parser::new();
@@ -90,6 +140,10 @@ fn describe_active(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, i64)> 
         state: "running".into(),
         started: 0,
         ended: None,
+        active_ms: 0,
+        active_until: None,
+        last_active: 0,
+        turns: 0,
         tokens: 0,
         input_tokens: 0,
         output_tokens: 0,
@@ -99,10 +153,13 @@ fn describe_active(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, i64)> 
         now: String::new(),
     };
     let mut last_ts = 0;
-    let mut last_active = 0;
+    let mut clock = TurnClock::default();
     for line in text.lines() {
-        if serde_json::from_str::<Value>(line).ok().and_then(|v| v.get("type").and_then(Value::as_str).map(|t| t == "attachment")).unwrap_or(false) {
-            continue;
+        if let Ok(v) = serde_json::from_str::<Value>(line) {
+            if v["type"] == "attachment" {
+                continue;
+            }
+            clock.read(&v);
         }
         for e in parser.parse_line(line) {
             if let Some(ts) = e.ts {
@@ -115,11 +172,11 @@ fn describe_active(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, i64)> 
                 EngineEventKind::UserText { text } if info.prompt.is_empty() => info.prompt = clip_chars(&text, 2000),
                 EngineEventKind::AssistantText { text, .. } => {
                     info.now = clip_chars(text.lines().next().unwrap_or(""), 120);
-                    last_active = last_ts;
+                    info.last_active = last_ts;
                 }
                 EngineEventKind::ToolCall { name, input, .. } => {
                     info.now = format!("{name} {}", clip_chars(&tool_arg(&input), 80));
-                    last_active = last_ts;
+                    info.last_active = last_ts;
                 }
                 EngineEventKind::Usage { model, input, cache_write, cache_read, output, .. } => {
                     info.tokens = input + cache_write + cache_read;
@@ -135,11 +192,14 @@ fn describe_active(agent_id: &str, jsonl: &Path) -> Option<(SubAgentInfo, i64)> 
             }
         }
     }
+    info.active_ms = clock.active_ms;
+    info.active_until = clock.last.filter(|_| !clock.closed);
+    info.turns = clock.turns;
     if meta.get("finished").and_then(Value::as_bool).unwrap_or(false) {
         info.state = "done".into();
         info.ended = Some(last_ts);
     }
-    Some((info, last_active))
+    Some(info)
 }
 
 fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
@@ -195,16 +255,16 @@ pub fn list(projects_dir: &Path, cwd: &Path, session: &str) -> Vec<SubAgentInfo>
 }
 
 pub fn list_in(dir: &Path) -> Vec<SubAgentInfo> {
-    let found: Vec<(SubAgentInfo, i64)> = agent_files(dir).into_iter().filter_map(|(id, p)| describe_active(&id, &p)).collect();
-    let ended = if found.iter().any(|(i, _)| i.state == "running") {
+    let found: Vec<SubAgentInfo> = agent_files(dir).into_iter().filter_map(|(id, p)| describe(&id, &p)).collect();
+    let ended = if found.iter().any(|i| i.state == "running") {
         dir.parent().map(|s| ended_by_notification(&s.with_extension("jsonl"))).unwrap_or_default()
     } else {
         Default::default()
     };
     found
         .into_iter()
-        .map(|(mut info, last_active)| {
-            if let Some(&at) = ended.get(&info.agent_id).filter(|&&at| info.state == "running" && at >= last_active) {
+        .map(|mut info| {
+            if let Some(&at) = ended.get(&info.agent_id).filter(|&&at| info.state == "running" && at >= info.last_active) {
                 info.state = "done".into();
                 info.ended = Some(at);
             }
@@ -299,6 +359,48 @@ mod tests {
         assert!(plain > 0);
         assert_eq!(info.started, plain);
         assert_eq!(info.prompt, "find the bug");
+    }
+
+    fn at(role: &str, ts: &str, content: serde_json::Value) -> serde_json::Value {
+        json!({"type": role, "timestamp": format!("2026-11-{ts}.000Z"), "message": {"content": content}})
+    }
+
+    fn write_lines(path: &Path, lines: &[serde_json::Value]) {
+        std::fs::write(path, lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    }
+
+    #[test]
+    fn active_time_skips_the_pause_between_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent-t.jsonl");
+        let call = json!([{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "sleep 540"}}]);
+        let result = json!([{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]);
+        let text = |t: &str| json!([{"type": "text", "text": t}]);
+        let mut resume = at("user", "30T20:10:00", json!("The coordinator sent a message while you were working:\nresume"));
+        resume["isMeta"] = json!(true);
+        resume["origin"] = json!({"kind": "coordinator"});
+        let mut hook = at("user", "30T20:11:00", json!("Stop hook feedback: clean up"));
+        hook["isMeta"] = json!(true);
+        let mut lines = vec![
+            at("user", "30T10:00:00", json!("go")),
+            at("assistant", "30T10:00:30", call.clone()),
+            at("user", "30T10:09:30", result),
+            at("assistant", "30T10:10:00", text("done")),
+            resume,
+            at("assistant", "30T20:11:00", text("done again")),
+            hook,
+            at("assistant", "30T20:11:30", call),
+        ];
+        write_lines(&path, &lines);
+        let info = describe("t", &path).unwrap();
+        assert_eq!((info.active_ms, info.turns), (690_000, 2));
+        assert_eq!(info.active_until, Some(info.started + 36_690_000));
+        lines.push(at("user", "30T20:12:00", json!([{"type": "text", "text": "[Request interrupted by user]"}])));
+        lines.push(at("user", "30T23:12:00", json!("carry on")));
+        lines.push(at("assistant", "30T23:12:10", text("over")));
+        write_lines(&path, &lines);
+        let after = describe("t", &path).unwrap();
+        assert_eq!((after.active_ms, after.turns, after.active_until), (730_000, 3, None));
     }
 
     #[test]

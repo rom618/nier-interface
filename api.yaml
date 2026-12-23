@@ -6802,6 +6802,9 @@ components:
       - model
       - state
       - started
+      - active_ms
+      - last_active
+      - turns
       - tokens
       - input_tokens
       - output_tokens
@@ -6810,6 +6813,14 @@ components:
       - background
       - now
       properties:
+        active_ms:
+          type: integer
+          format: int64
+        active_until:
+          type:
+          - integer
+          - 'null'
+          format: int64
         background:
           type: boolean
         cache_read_tokens:
@@ -6832,6 +6843,9 @@ components:
           format: int64
         kind:
           type: string
+        last_active:
+          type: integer
+          format: int64
         model:
           type: string
         now:
@@ -6850,6 +6864,9 @@ components:
           type: integer
           format: int64
         tokens:
+          type: integer
+          format: int64
+        turns:
           type: integer
           format: int64
         type:

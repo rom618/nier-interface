@@ -1100,6 +1100,8 @@ export interface Step {
 export type StreamMsg = { event: EventView; thread_id: number; type: "event" } | { state: string; thread_id: number; type: "worker" } | { kind: string; open: boolean; pending_id: number; thread_id: number; type: "pending" } | { text: string; thread_id: number; type: "button"; verb: string } | ItemView & ({ type: "item" }) | { agents: SubAgentView[]; thread_id: number; type: "subagents" } | ActivityView & ({ type: "activity" }) | { pinned: boolean[]; slots: (number | null)[]; type: "slots" } | { error?: string | null; event_id: number; state: string; thread_id: number; type: "delivery" } | { meta: WorkerMeta; thread_id: number; type: "worker_meta" } | { items: HeldRow[]; thread_id: number; type: "held" } | { tasks: TaskLine[]; thread_id: number; type: "tasks" } | { as_of: number; type: "snapshot" } | { type: "topics" } | { free_bytes: number; full: boolean; low: boolean; path: string; type: "disk" } | { api: number; build: string; disk: DiskView; type: "hello" };
 
 export interface SubAgentView {
+  active_ms: number;
+  active_until?: number | null;
   background: boolean;
   cache_read_tokens: number;
   cache_write_tokens: number;
@@ -1108,6 +1110,7 @@ export interface SubAgentView {
   id: string;
   input_tokens: number;
   kind: string;
+  last_active: number;
   model: string;
   now: string;
   output_tokens: number;
@@ -1116,6 +1119,7 @@ export interface SubAgentView {
   state: string;
   thread_id: number;
   tokens: number;
+  turns: number;
   type: string;
 }
 
