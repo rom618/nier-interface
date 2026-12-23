@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { post, sideView, start } from "./helpers";
+import { openTopic, post, sideView, start } from "./helpers";
 
 const themes = ["light", "dark"] as const;
 
@@ -104,6 +104,14 @@ for (const theme of themes) {
       await expect(page.locator('.hs[data-transcript="101"] .hbody .msg').first()).toBeVisible();
       await page.locator("#history").scrollIntoViewIfNeeded();
       await shot(page, "history");
+    });
+
+    test("app messages, folded and one open", async ({ page }) => {
+      await start(page);
+      await openTopic(page, "music");
+      await page.locator(".msg.fromapp", { hasText: "Message from" }).locator("summary").click({ position: { x: 6, y: 6 } });
+      await page.locator(".msg.fromapp").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await shot(page, "app-messages");
     });
 
     test("topic info", async ({ page }) => {

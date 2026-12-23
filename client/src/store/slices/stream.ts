@@ -47,7 +47,7 @@ const RETURNED_KEEP_MS = 7 * 24 * 3600 * 1000;
 export function editFailed(thread: number, eventId: number, opts?: { auto?: boolean }) {
   const list = getState().events[thread] ?? [];
   const ev = list.find((e) => e.id === eventId);
-  if (!ev || ev.kind !== "user_text") return;
+  if (!ev || ev.kind !== "user_text" || ev.from_app) return;
   abandonSend(eventId);
   const text = ev.body.text;
   const shell = !!ev.body.shell;

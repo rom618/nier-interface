@@ -348,6 +348,8 @@ export const proposeSort = () => request<{ id: number; state: string }>("POST", 
 
 export const archiveTopic = async (topic: number): Promise<Topic> => adaptTopic(await request<TopicView>("POST", `/api/topics/${topic}/archive`));
 
+export const setTopicKind = (topic: number, kind: "area" | "task") => request<unknown>("POST", `/api/topics/${topic}/kind`, { kind });
+
 export const unarchiveTopic = async (topic: number): Promise<Topic> => adaptTopic(await request<TopicView>("POST", `/api/topics/${topic}/unarchive`));
 
 export const listFolder = (topic: number, dir: FolderDir) => request<FileEntry[]>("GET", `/api/topics/${topic}/folder?dir=${dir}`);

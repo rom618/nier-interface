@@ -44,13 +44,72 @@ async fn stored_by_agent(state: &AppState, running: &Running, view: &conversatio
     }
 }
 
-pub(super) async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
+async fn followed(state: &AppState, running: &Running, offset: u64) {
+    let fx = running.apply(WorkerEvent::Followed { offset }, now_ms());
+    if fx.ack {
+        state.engine.followed(&running.handle, offset).await;
+    }
+    if fx.progress_due {
+        crate::services::activity::publish(state, running).await;
+    }
+}
+
+async fn begin_catch_up(state: &AppState, running: &Running, restore_until: u64, until: u64) {
+    running.apply(WorkerEvent::CatchUpBegan { restore_until, until }, now_ms());
+    let topic = topic_of(state, running.thread_id).await;
+    tracing::info!(target: "applog", component = "workers", topic, thread = running.thread_id, worker = running.worker_id, from = restore_until, to = until, bytes = until.saturating_sub(restore_until), "catch-up start");
+    crate::services::activity::publish(state, running).await;
+}
+
+async fn end_catch_up(state: &AppState, running: &Running) {
     let now = now_ms();
+    let Some(done) = running.apply(WorkerEvent::CaughtUp, now).caught_up else { return };
+    let topic = topic_of(state, running.thread_id).await;
+    tracing::info!(target: "applog", component = "workers", topic, thread = running.thread_id, worker = running.worker_id, ms = (now - done.started).max(0), events = done.events, "catch-up done");
+    if state.workers.is_current(running) {
+        broadcast_state(state, running.thread_id, running.read(label));
+    }
+    crate::services::subagents::publish(state, running.thread_id).await;
+    crate::services::activity::publish(state, running).await;
+    if running.read(|s| s.meta.is_none()) {
+        let meta = crate::services::live::meta_of(state, running).await;
+        state.bus.send(StreamMsg::WorkerMeta { thread_id: running.thread_id, meta });
+    }
+    if let Some(reply) = done.last_reply {
+        crate::services::ports::TurnHooks::after_turn(state, running.thread_id, reply);
+    }
+    if !running.read(|s| s.working) {
+        crate::services::delivery::enqueue(state, running.thread_id, crate::services::delivery::Job::Flush);
+    }
+}
+
+/// The state a replayed event builds, with no database write, no message on the bus and no hook.
+async fn restore_event(state: &AppState, running: &Running, event: &EngineEvent, now: i64) {
+    if let EngineEventKind::Unreadable { message } = &event.kind {
+        bugs::report(state, BugKind::TranscriptUnreadable, None, message).await;
+        return;
+    }
     let observed = running.apply(WorkerEvent::Engine { kind: &event.kind, ts: event.ts }, now);
-    let estimate = observed.estimate;
+    if is_turn_end(&event.kind) {
+        if matches!(event.kind, EngineEventKind::TurnEnd) && !observed.internal {
+            running.apply(WorkerEvent::ReplyTaken, now);
+        }
+        running.apply(WorkerEvent::TurnClosed, now);
+    }
+}
+
+fn is_turn_end(kind: &EngineEventKind) -> bool {
+    match kind {
+        EngineEventKind::TurnEnd => true,
+        EngineEventKind::UserText { text } => text.starts_with(INTERRUPT_NOTICE),
+        _ => false,
+    }
+}
+
+async fn to_append(state: &AppState, running: &Running, event: &EngineEvent, internal: bool, now: i64) -> Option<Append> {
     let thread_id = running.thread_id;
     let uuid = event.uuid.clone();
-    let appended = match &event.kind {
+    match &event.kind {
         EngineEventKind::Unknown { kind } => {
             bugs::report(state, BugKind::TranscriptUnknownType, Some(kind), &format!("transcript line type {kind} is not known")).await;
             None
@@ -59,37 +118,38 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
             bugs::report(state, BugKind::TranscriptUnreadable, None, message).await;
             None
         }
-        EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextUsed { .. } => None,
+        EngineEventKind::Skills { .. } | EngineEventKind::TurnEnd | EngineEventKind::ContextWindow { .. } | EngineEventKind::ContextUsed { .. } | EngineEventKind::CatchUp { .. } | EngineEventKind::Followed { .. } | EngineEventKind::CaughtUp => None,
         EngineEventKind::Notice { text } => Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: false, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::Compacted => Some(Append { thread_id, kind: "marker", role: "system", body: json!({"kind": "compact", "text": "Conversation compacted"}), internal: false, source_uuid: uuid, ts: event.ts }),
-        EngineEventKind::HarnessText { text } => Some(harness_append(state, thread_id, text, uuid.clone(), event.ts, observed.internal).await),
+        EngineEventKind::HarnessText { text } => Some(harness_append(state, thread_id, text, uuid.clone(), event.ts, internal).await),
         EngineEventKind::UserText { text } if text.starts_with(INTERRUPT_NOTICE) => {
-            Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: observed.internal, source_uuid: uuid, ts: event.ts })
+            Some(Append { thread_id, kind: "notice", role: "system", body: json!({"text": text}), internal: internal, source_uuid: uuid, ts: event.ts })
         }
         EngineEventKind::UserText { text } => {
-            let claimed = match (&uuid, observed.internal) {
+            let claimed = match (&uuid, internal) {
                 (Some(u), false) => conversation::claim_echo(state, thread_id, text, u).await,
                 _ => Ok(None),
             };
             match claimed {
                 Ok(Some(_)) => None,
-                Ok(None) => Some(Append { thread_id, kind: "user_text", role: "user", body: json!({"text": text}), internal: observed.internal, source_uuid: uuid, ts: event.ts }),
+                Ok(None) => Some(Append { thread_id, kind: "user_text", role: "user", body: json!({"text": text}), internal: internal, source_uuid: uuid, ts: event.ts }),
                 Err(e) => {
+                    running.apply(WorkerEvent::StoreFailed, now);
                     bugs::report_with(state, BugKind::DbWriteFailed, None, &format!("echo of a message of thread {thread_id} not matched, not shown twice: {e}"), BugContext::default().with("thread_id", thread_id)).await;
                     None
                 }
             }
         }
         EngineEventKind::AssistantText { text, message_id, .. } => {
-            Some(Append { thread_id, kind: "assistant_text", role: "assistant", body: json!({"text": text, "message_id": message_id}), internal: observed.internal, source_uuid: uuid, ts: event.ts })
+            Some(Append { thread_id, kind: "assistant_text", role: "assistant", body: json!({"text": text, "message_id": message_id}), internal: internal, source_uuid: uuid, ts: event.ts })
         }
-        EngineEventKind::ToolCall { id, name, input } => Some(Append { thread_id, kind: "tool_call", role: "assistant", body: json!({"id": id, "name": name, "input": input}), internal: observed.internal, source_uuid: uuid, ts: event.ts }),
+        EngineEventKind::ToolCall { id, name, input } => Some(Append { thread_id, kind: "tool_call", role: "assistant", body: json!({"id": id, "name": name, "input": input}), internal: internal, source_uuid: uuid, ts: event.ts }),
         EngineEventKind::ToolResult { tool_use_id, content, is_error } => Some(Append {
             thread_id,
             kind: "tool_result",
             role: "tool",
             body: json!({"tool_use_id": tool_use_id, "content": clip_bytes_cut(content, MAX_TOOL_RESULT_BYTES), "is_error": is_error}),
-            internal: observed.internal,
+            internal: internal,
             source_uuid: uuid,
             ts: event.ts,
         }),
@@ -98,7 +158,7 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
             kind: "shell_output",
             role: "tool",
             body: json!({"stdout": clip_bytes_cut(stdout, MAX_TOOL_RESULT_BYTES), "stderr": clip_bytes_cut(stderr, MAX_TOOL_RESULT_BYTES), "cwd": cwd}),
-            internal: observed.internal,
+            internal: internal,
             source_uuid: uuid,
             ts: event.ts,
         }),
@@ -111,12 +171,31 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
             source_uuid: uuid,
             ts: event.ts,
         }),
-    };
+    }
+}
+
+pub(super) async fn handle_event(state: &AppState, running: &Running, event: EngineEvent) {
+    let now = now_ms();
+    match &event.kind {
+        EngineEventKind::CatchUp { restore_until, until } => return begin_catch_up(state, running, *restore_until, *until).await,
+        EngineEventKind::Followed { offset } => return followed(state, running, *offset).await,
+        EngineEventKind::CaughtUp => return end_catch_up(state, running).await,
+        _ if running.read(|s| s.restoring()) => return restore_event(state, running, &event, now).await,
+        _ => {}
+    }
+    let catching_up = running.read(|s| s.catching_up());
+    let observed = running.apply(WorkerEvent::Engine { kind: &event.kind, ts: event.ts }, now);
+    let estimate = observed.estimate;
+    let thread_id = running.thread_id;
+    let appended = to_append(state, running, &event, observed.internal, now).await;
     if let Some(a) = appended {
         match conversation::append(state, a).await {
             Ok(Some(view)) if !observed.internal => stored_by_agent(state, running, &view, now).await,
             Ok(_) => {}
-            Err(e) => bugs::report(state, BugKind::DbWriteFailed, None, &format!("event write failed: {e}")).await,
+            Err(e) => {
+                running.apply(WorkerEvent::StoreFailed, now);
+                bugs::report(state, BugKind::DbWriteFailed, None, &format!("event write failed: {e}")).await
+            }
         }
     }
     let write_activity = running.apply(WorkerEvent::ActivityDue, now).activity_due;
@@ -124,6 +203,7 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
         tracing::error!(error = %e, "worker activity write failed");
     }
     if let Some(working) = observed.working_changed
+        && !catching_up
         && state.workers.is_current(running)
     {
         broadcast_state(state, thread_id, if working { "working" } else { "warm" });
@@ -134,28 +214,29 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
     if let Some(id) = &observed.task_result {
         crate::services::tasks::on_result(state, thread_id, running.read(|s| s.session_id.clone()), id).await;
     }
-    if observed.shells_changed {
+    if observed.shells_changed && !catching_up {
         crate::services::subagents::publish(state, thread_id).await;
     }
-    if !observed.internal {
+    if !observed.internal && !catching_up {
         crate::services::activity::publish(state, running).await;
     }
-    if estimate {
+    if estimate && !catching_up {
         let meta = crate::services::live::meta_of(state, running).await;
         state.bus.send(StreamMsg::WorkerMeta { thread_id, meta });
     }
     save_session(state, running).await;
-    let ended = match &event.kind {
-        EngineEventKind::TurnEnd => true,
-        EngineEventKind::UserText { text } => text.starts_with(INTERRUPT_NOTICE),
-        _ => false,
-    };
-    if ended {
+    if is_turn_end(&event.kind) {
         if matches!(event.kind, EngineEventKind::TurnEnd) && !observed.internal {
             let reply = running.apply(WorkerEvent::ReplyTaken, now).reply.unwrap_or_default();
-            crate::services::ports::TurnHooks::after_turn(state, thread_id, reply);
+            if !catching_up {
+                crate::services::ports::TurnHooks::after_turn(state, thread_id, reply);
+            }
         }
-        on_turn_end(state, running);
+        if catching_up {
+            running.apply(WorkerEvent::TurnClosed, now);
+        } else {
+            on_turn_end(state, running);
+        }
     }
 }
 

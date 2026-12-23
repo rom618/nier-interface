@@ -1,6 +1,6 @@
 use crate::AppState;
 use crate::error::ServiceResult;
-use crate::services::topic_change;
+use crate::services::topic_change::{self, Change, ChangeOut};
 use crate::services::topics::{self, ThreadRow, TopicKind, TopicView};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -60,4 +60,14 @@ pub async fn archive(State(state): State<AppState>, Path(id): Path<i64>) -> Serv
 #[utoipa::path(post, path = "/api/topics/{id}/unarchive", params(("id" = i64, Path)), responses((status = 200, body = TopicView), (status = 404)))]
 pub async fn unarchive(State(state): State<AppState>, Path(id): Path<i64>) -> ServiceResult<Json<TopicView>> {
     Ok(Json(topic_change::archive::set_topic_archived(&state, id, false).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct KindIn {
+    pub kind: TopicKind,
+}
+
+#[utoipa::path(post, path = "/api/topics/{id}/kind", params(("id" = i64, Path)), request_body = KindIn, responses((status = 200, body = ChangeOut, description = "applied at once and logged; undo through POST /api/sort/applied/{id}/undo"), (status = 400, description = "the general topic keeps its kind"), (status = 404)))]
+pub async fn set_kind(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<KindIn>) -> ServiceResult<Json<ChangeOut>> {
+    Ok(Json(topic_change::apply(&state, id, Change::Kind(body.kind.as_str().into()), "rom", None, false).await?))
 }

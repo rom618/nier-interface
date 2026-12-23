@@ -79,7 +79,9 @@ pub struct TurnState {
     pub tools: Vec<ToolAct>,
 }
 
-pub use crate::services::model::activity::{ActivityTool, ActivityView};
+pub use crate::services::model::activity::{ActivityTool, ActivityView, CatchUpProgress};
+
+pub const CATCHING_UP: &str = "Catching up";
 
 fn first_str<'a>(input: &'a Value, keys: &[&str]) -> &'a str {
     keys.iter().find_map(|k| input.get(*k).and_then(Value::as_str)).unwrap_or("")
@@ -169,9 +171,22 @@ impl TurnState {
 }
 
 pub async fn build(state: &AppState, running: &Running) -> ServiceResult<ActivityView> {
-    let (working, turn) = running.read(|s| (s.working, s.turn.clone()));
+    let (working, turn, catch_up) = running.read(|s| (s.working, s.turn.clone(), s.catch_up.clone()));
     let now = crate::db::now_ms();
     let queued = events_q::count_undelivered(&state.pool, running.thread_id, i64::MAX).await?;
+    if let Some(c) = catch_up {
+        return Ok(ActivityView {
+            thread_id: running.thread_id,
+            running: true,
+            verb: CATCHING_UP.into(),
+            started: c.started,
+            elapsed_ms: (now - c.started).max(0),
+            tokens: 0,
+            tools: Vec::new(),
+            queued,
+            catch_up: Some(CatchUpProgress { done: c.offset.saturating_sub(c.restore_until), total: c.until.saturating_sub(c.restore_until) }),
+        });
+    }
     Ok(ActivityView {
         thread_id: running.thread_id,
         running: working,
@@ -181,6 +196,7 @@ pub async fn build(state: &AppState, running: &Running) -> ServiceResult<Activit
         tokens: turn.tokens,
         tools: turn.tools.iter().map(|t| ActivityTool { id: t.id.clone(), name: t.name.clone(), arg: t.arg.clone(), res: t.res.clone(), out: t.out.clone(), running: t.running, background: t.background }).collect(),
         queued,
+        catch_up: None,
     })
 }
 

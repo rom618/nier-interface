@@ -10,7 +10,7 @@ import { type ThreadAccounts, type ThreadRoutes } from "../../logic/accounts";
 import { defaultThread, findThread, nextWait, waitTargets } from "../../logic/threads";
 import * as api from "../../api/client";
 import { drafts } from "../../logic/drafts";
-import { isChatTopic } from "../../logic/topics";
+import { isChatTopic, needsArea } from "../../logic/topics";
 import {
   dropPending,
   pendingThread,
@@ -270,8 +270,8 @@ export function createThreadNamed(title: string, engine: string) {
   void openThread(localThread);
   focusComposer();
   rt.creating++;
-  const job = api
-    .createTopic({ name: title.trim(), kind: "task", parent_topic: topicId, engine })
+  const job = (needsArea(cur.topic) ? api.setTopicKind(topicId, "area") : Promise.resolve())
+    .then(() => api.createTopic({ name: title.trim(), kind: "task", parent_topic: topicId, engine }))
     .then((made) => {
       const real = made.threads.find((t) => t.title === title.trim());
       if (!real) throw new Error("the server returned no thread");

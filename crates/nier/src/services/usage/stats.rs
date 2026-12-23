@@ -40,7 +40,7 @@ impl UsageSource for Aether {
     async fn limits(&self, now_ms: i64) -> Result<Limits, String> {
         let body = self.api.get("/api/statusline").await?;
         let doc = crate::services::warming::limits_from_statusline(&body, now_ms).ok_or("no pool limits in the answer")?;
-        Ok(Limits { refuse: (!crate::services::warming::guards_allow(&doc.to_string(), now_ms / 1000)).then(|| "a pool window of aether is at 90% or more".to_string()) })
+        Ok(Limits { refuse: (!crate::services::warming::guards_allow(&doc.to_string(), now_ms / 1000)).then(|| "a pool window of aether is at 90% or more".to_string()), exhausted: body.pointer("/pool/live").and_then(Value::as_i64) == Some(0) && f(&body, "/pool/total") > 0.0 })
     }
     fn limits_file_fallback(&self) -> bool {
         true
@@ -140,6 +140,7 @@ pub struct AccountCache {
     map: std::sync::Mutex<HashMap<String, (i64, Option<String>, Option<i64>)>>,
     routes: std::sync::Mutex<HashMap<String, (i64, RouteInfo)>>,
     pub limits: std::sync::Mutex<Option<(i64, Limits)>>,
+    pub offline_at: std::sync::atomic::AtomicI64,
 }
 
 impl AccountCache {

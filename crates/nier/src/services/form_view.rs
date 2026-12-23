@@ -79,7 +79,9 @@ mod tests {
 
     #[test]
     fn bash_uses_the_description() {
-        assert_eq!(permission_plain(&fixture("permission-bash")).as_deref(), Some("Create directory forms-dir"));
+        let recorded = fixture("permission-bash");
+        let description = recorded["tool_input"]["description"].as_str().unwrap();
+        assert_eq!(permission_plain(&recorded).as_deref(), Some(description));
         assert_eq!(permission_plain(&json!({"tool_name": "Bash", "tool_input": {"command": "ls"}})), None);
     }
 

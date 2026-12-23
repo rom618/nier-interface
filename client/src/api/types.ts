@@ -68,6 +68,7 @@ export type WorkerSnapshot = With<G.WorkerSnapshot, { state: WorkerState; meta?:
 export type NewTopicIn = G.CreateTopic;
 
 export type EventKind = "user_text" | "assistant_text" | "tool_call" | "tool_result" | "shell_output" | "chip" | "system" | "flow" | "results" | "marker";
+export type AppSender = G.AppSender;
 export type Delivery = "sending" | "queued" | "delivered" | "failed";
 
 export interface UserTextBody { text: string; shell?: boolean; queued?: boolean; sent_text?: string; delivery?: Delivery; error?: string; }
@@ -103,7 +104,7 @@ export type ConversationEvent = {
     kind: K;
     role: "user" | "assistant" | "system";
     body: EventBodies[K];
-  };
+  } & (K extends "user_text" ? { from_app?: AppSender } : unknown);
 }[EventKind];
 
 export type ModelChoice = G.ModelChoice;

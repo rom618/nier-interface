@@ -130,9 +130,10 @@ pub struct MoveThreadIn {
     pub dry_run: bool,
 }
 
-#[utoipa::path(post, path = "/api/agent/threads/{id}/move", tag = "agent", operation_id = "agent_threads_move", params(("id" = i64, Path)), request_body = MoveThreadIn, responses((status = 200, body = ChangeOut), (status = 404), (status = 409, description = "the thread works or waits for an answer, is the only thread of its topic, or is already there")))]
+#[utoipa::path(post, path = "/api/agent/threads/{id}/move", tag = "agent", operation_id = "agent_threads_move", params(("id" = i64, Path)), request_body = MoveThreadIn, responses((status = 200, body = ChangeOut), (status = 403, description = "a scratch thread, or a thread whose engine runs without command checks"), (status = 404), (status = 409, description = "the thread works or waits for an answer, is the only thread of its topic, or is already there")))]
 pub async fn move_thread(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<MoveThreadIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/threads/{id}/move", body.dry_run, async {
+        crate::services::agent_threads::check_move(&state, id).await?;
         let to = agent::resolve_topic(&state, &body.to).await?;
         let out: ChangeOut = crate::services::topic_change::thread_ops::move_thread(&state, id, to.id, &actor(&key), body.dry_run).await?;
         let summary = format!("move_thread {id}: {}", out.summary);
@@ -169,9 +170,10 @@ pub struct RenameThreadIn {
     pub dry_run: bool,
 }
 
-#[utoipa::path(post, path = "/api/agent/threads/{id}/rename", tag = "agent", operation_id = "agent_threads_rename", params(("id" = i64, Path)), request_body = RenameThreadIn, responses((status = 200, body = ChangeOut), (status = 400, description = "title empty, over 100 characters, or with a slash or newline"), (status = 404), (status = 409, description = "another thread of the topic has that title")))]
+#[utoipa::path(post, path = "/api/agent/threads/{id}/rename", tag = "agent", operation_id = "agent_threads_rename", params(("id" = i64, Path)), request_body = RenameThreadIn, responses((status = 200, body = ChangeOut), (status = 400, description = "title empty, over 100 characters, or with a slash or newline"), (status = 403, description = "the rename adds or removes the \" (scratch)\" suffix"), (status = 404), (status = 409, description = "another thread of the topic has that title")))]
 pub async fn rename_thread(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<RenameThreadIn>) -> Result<Json<Value>, AgentError> {
     write(&state, &key, "POST /api/agent/threads/{id}/rename", body.dry_run, async {
+        crate::services::agent_threads::check_rename(&state, id, &body.title).await?;
         let out: ChangeOut = crate::services::topic_change::thread_ops::rename_thread(&state, id, &body.title, &actor(&key), body.dry_run).await?;
         let summary = format!("rename_thread {id}: {}", out.summary);
         done(&out, summary, out.id)
@@ -187,6 +189,53 @@ pub async fn archive_thread(State(state): State<AppState>, WriteKey(key): WriteK
 #[utoipa::path(post, path = "/api/agent/threads/{id}/unarchive", tag = "agent", operation_id = "agent_threads_unarchive", params(("id" = i64, Path)), request_body = DryRunIn, responses((status = 200, body = ChangeOut), (status = 404)))]
 pub async fn unarchive_thread(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<DryRunIn>) -> Result<Json<Value>, AgentError> {
     thread_archive(&state, &key, "POST /api/agent/threads/{id}/unarchive", id, false, body.dry_run).await
+}
+
+#[utoipa::path(get, path = "/api/agent/threads/{id}/worker", tag = "agent", operation_id = "agent_threads_worker", params(("id" = i64, Path)), responses((status = 200, body = crate::services::model::worker::WorkerSnapshot, description = "the entry GET /api/workers gives for that thread; {\"state\": \"cold\"} when no worker runs"), (status = 403, description = "not a worker key, or a thread of another topic"), (status = 404)))]
+pub async fn thread_worker(State(state): State<AppState>, axum::Extension(key): axum::Extension<crate::services::agent_keys::AgentKey>, Path(id): Path<i64>) -> Result<Json<Value>, AgentError> {
+    let caller = crate::services::agent_keys::worker_thread(&state.pool, &key).await?;
+    Ok(Json(crate::services::agent_threads::thread_worker(&state, caller, id).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadCreateIn {
+    pub name: String,
+    pub engine: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/api/agent/threads", tag = "agent", operation_id = "agent_threads_create", request_body = ThreadCreateIn, responses((status = 200, body = crate::services::agent_threads::ThreadCreateOut, description = "a thread added to the caller's own topic; its engine is the one given or the topic's default"), (status = 400, description = "the name does not end with \" (scratch)\", is not a valid thread name, the engine is unknown, or the topic is not an area"), (status = 403, description = "not a worker key"), (status = 409, description = "a thread of the topic has that name; not undoable, archive the thread instead")))]
+pub async fn thread_create(State(state): State<AppState>, WriteKey(key): WriteKey, AgentJson(body): AgentJson<ThreadCreateIn>) -> Result<Json<Value>, AgentError> {
+    write(&state, &key, "POST /api/agent/threads", body.dry_run, async {
+        let caller = crate::services::agent_keys::worker_thread(&state.pool, &key).await?;
+        let out = crate::services::agent_threads::thread_create(&state, caller, &body.name, body.engine.as_deref(), body.dry_run).await?;
+        let summary = format!("thread {}: {}", out.name, out.plan.join(", "));
+        done(&out, summary, None)
+    })
+    .await
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadEngineIn {
+    pub engine: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/api/agent/threads/{id}/engine", tag = "agent", operation_id = "agent_threads_engine", params(("id" = i64, Path)), request_body = ThreadEngineIn, responses((status = 200, body = crate::services::agent_threads::ThreadEngineOut, description = "the same change as POST /api/threads/{id}/engine (swap rules, engine marker), then model and effort when given; applies is now, after_turn or next_start"), (status = 400, description = "unknown engine, model or effort outside the target engine's lists, or the caller's own thread"), (status = 403, description = "not a worker key, a thread of another topic, or an engine that runs without command checks (neither permission modes nor a configured guard) on a thread whose name does not end with \" (scratch)\""), (status = 404), (status = 409, description = "the thread is done, its agent is working, waits for an answer or runs a background command; or the engine takes no model or effort")))]
+pub async fn thread_engine(State(state): State<AppState>, WriteKey(key): WriteKey, Path(id): Path<i64>, AgentJson(body): AgentJson<ThreadEngineIn>) -> Result<Json<Value>, AgentError> {
+    write(&state, &key, "POST /api/agent/threads/{id}/engine", body.dry_run, async {
+        let caller = crate::services::agent_keys::worker_thread(&state.pool, &key).await?;
+        let out = crate::services::agent_threads::thread_engine(&state, caller, id, &body.engine, body.model.clone(), body.effort.clone(), body.dry_run).await?;
+        let summary = format!("engine of thread {id}: {}", if out.plan.is_empty() { "unchanged".into() } else { out.plan.join(", ") });
+        done(&out, summary, None)
+    })
+    .await
 }
 
 async fn thread_archive(state: &AppState, key: &crate::services::agent_keys::AgentKey, route: &str, id: i64, archived: bool, dry_run: bool) -> Result<Json<Value>, AgentError> {

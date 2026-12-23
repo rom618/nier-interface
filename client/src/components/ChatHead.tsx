@@ -4,7 +4,7 @@ import { changeEngine, changeTopicEngine, createThreadNamed, takeRetryName, open
 import { useState } from "react";
 import type { Thread, Topic, WorkerState } from "../api/types";
 import { autoNotice, engineBadge, initialEngine, isAuto, pickable } from "../logic/engines";
-import { canAddThread, isChatTopic } from "../logic/topics";
+import { canAddThread, isChatTopic, needsArea } from "../logic/topics";
 import { useCurrent, useCurrentAgents, useSideView } from "../store/selectors";
 import { openTasks } from "../logic/tasks";
 import { openDocPage } from "../store/reader";
@@ -291,6 +291,7 @@ function NewThread({ close, topic }: { close: () => void; topic: Topic }) {
   const engines = useStore((s) => s.engines);
   const [title, setTitle] = useState(() => takeRetryName("thread"));
   const [naming, setNaming] = useState(() => title !== "");
+  const [confirming, setConfirming] = useState(false);
   const [engine, setEngine] = useState<string | null>(null);
   const preselect = () => initialEngine(pickable(engines), topic.default_engine);
   const create = (name: string, chosen: string) => {
@@ -307,9 +308,21 @@ function NewThread({ close, topic }: { close: () => void; topic: Topic }) {
         </button>
       </div>
     );
+  if (confirming)
+    return (
+      <div className="newname" id="newThreadArea">
+        <small>{`This makes ${topic.name} an area that holds several threads`}</small>
+        <button id="newThreadAreaOk" className="btn primary sm" autoFocus onClick={() => { setConfirming(false); setNaming(true); }}>
+          Confirm
+        </button>
+        <button id="newThreadAreaNo" className="btn sm" onClick={() => setConfirming(false)}>
+          Cancel
+        </button>
+      </div>
+    );
   if (!naming)
     return (
-      <button id="newThread" onClick={() => setNaming(true)}>
+      <button id="newThread" onClick={() => (needsArea(topic) ? setConfirming(true) : setNaming(true))}>
         <span className="mi">New thread</span>
       </button>
     );

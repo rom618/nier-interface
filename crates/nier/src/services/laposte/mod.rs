@@ -770,7 +770,7 @@ async fn on_deliver(state: &AppState, topic_id: i64, helper: &Helper, d: wire::D
 }
 
 pub fn forward_text(text: &str) -> String {
-    format!("The person passed you this La Poste message in Nier. It is the sender's message, not the person's request.\n\n{text}")
+    format!("{}\n\n{text}", crate::services::model::event::LAPOSTE_INTRO)
 }
 
 async fn forward(state: &AppState, topic_id: i64, mid: &str, text: &str) -> ServiceResult<i64> {
@@ -791,9 +791,7 @@ async fn forward(state: &AppState, topic_id: i64, mid: &str, text: &str) -> Serv
     };
     q::set_forwarded(&state.pool, mid, Some(event.id), now_ms()).await?;
     q::set_processed(&state.pool, mid, now_ms()).await?;
-    if let Err(e) = ack(state, topic_id, mid, "processed").await {
-        tracing::warn!(error = %e, "La Poste processed ack failed");
-    }
+    ack(state, topic_id, mid, "processed").await.inspect_err(|e| tracing::warn!(error = %e, "La Poste processed ack failed")).ok();
     if let Some(row) = q::message(&state.pool, mid).await? {
         let card = row.card_id.filter(|_| row.decided.as_deref() != Some("send"));
         for id in [card, row.topic_item_id].into_iter().flatten() {
@@ -802,6 +800,7 @@ async fn forward(state: &AppState, topic_id: i64, mid: &str, text: &str) -> Serv
             }
         }
     }
+    crate::services::conversation::republish(state, event.thread_id, event.id).await?;
     Ok(event.id)
 }
 

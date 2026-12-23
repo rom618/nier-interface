@@ -598,6 +598,61 @@ routes:
     '401': no key, or a wrong key
     '404': topic, row or file not found
     '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: threads.create
+  method: POST
+  path: /api/agent/threads
+  does: 'add a scratch thread to your own topic, optionally on a given engine (default: the topic''s); the name must end with " (scratch)"; only area topics take threads; not undoable (archive the thread)'
+  when: 'you need a throwaway thread to run something on another engine: create it, switch or message it, then archive it'
+  params: {}
+  body:
+    dry_run: true runs every check and answers the plan (empty when nothing would change) without writing; default false
+    engine: engine
+    name: 'required: the new name'
+  destructive: false
+  answer:
+    dry_run: false
+    changed: true
+    thread_id: 103
+    topic_id: 12
+    name: agy live check (scratch)
+    engine: claude-code
+    plan:
+    - added the thread agy live check (scratch) to dotfiles
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '403': a read key on a write, or an item agents may not change (La Poste message, imported TODO line)
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
+- id: threads.engine
+  method: POST
+  path: /api/agent/threads/{id}/engine
+  does: 'switch a thread of your own topic to another engine, optionally with a model and effort of that engine; the same change as the engine menu: an idle worker is swapped now, else the next message starts on the new engine; a marker shows it in the conversation; never your own thread; only engines that check commands (permission modes, or a configured guard) on a normal thread, any engine on a thread whose name ends with " (scratch)"; not undoable (switch back with the same route)'
+  when: you need to run something on another engine (a live check on another engine) in a scratch thread of your topic
+  params:
+    id: row id
+  body:
+    dry_run: true runs every check and answers the plan (empty when nothing would change) without writing; default false
+    effort: effort
+    engine: 'required: engine'
+    model: model
+  destructive: false
+  answer:
+    dry_run: false
+    changed: true
+    thread_id: 102
+    engine: agy
+    model: null
+    effort: null
+    applies: next_start
+    auto: true
+    plan:
+    - engine Claude Code → Antigravity
+  errors:
+    '400': bad input
+    '401': no key, or a wrong key
+    '403': a read key on a write, or an item agents may not change (La Poste message, imported TODO line)
+    '404': topic, row or file not found
+    '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
 - id: threads.events
   method: GET
   path: /api/agent/threads/{id}/events
@@ -676,6 +731,7 @@ routes:
     hint: nothing changed yet; send dry_run false to apply
   errors:
     '401': no key, or a wrong key
+    '403': a read key on a write, or an item agents may not change (La Poste message, imported TODO line)
     '404': topic, row or file not found
     '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
 - id: threads.rename
@@ -702,6 +758,7 @@ routes:
   errors:
     '400': bad input
     '401': no key, or a wrong key
+    '403': a read key on a write, or an item agents may not change (La Poste message, imported TODO line)
     '404': topic, row or file not found
     '409': 'conflict: partial name with candidates, a later change stands, or the state does not allow it'
 - id: threads.unarchive
@@ -724,6 +781,35 @@ routes:
     plan:
     - bring the thread kitty-themes of dotfiles back to the thread list
     hint: nothing changed yet; send dry_run false to apply
+  errors:
+    '401': no key, or a wrong key
+    '404': topic, row or file not found
+- id: threads.worker
+  method: GET
+  path: /api/agent/threads/{id}/worker
+  does: 'the live state of the worker of a thread of your own topic, yourself included: the entry of the web app''s worker snapshot (state, turn, hold, bg, and meta with model, effort, context used, size and percent, cache); {"state": "cold"} when no worker runs'
+  when: you check a live run in another thread of your topic, such as the context gauge after an engine switch
+  params:
+    id: row id
+  body: null
+  destructive: false
+  answer:
+    state: idle
+    turn: false
+    hold: false
+    bg: 0
+    meta:
+      model_id: gemini-3-pro
+      model_name: gemini-3-pro
+      effort: high
+      ctx_used: 21000
+      ctx_size: 1000000
+      ctx_pct: 2.0
+      cache_warm: false
+      cache_expires_at: null
+      cache_until: null
+      warm_until: null
+      source: status
   errors:
     '401': no key, or a wrong key
     '404': topic, row or file not found
@@ -1024,6 +1110,42 @@ routes:
     '401': no key, or a wrong key
     '404': topic, row or file not found
     '409': 'a later change on the same topic stands: undo that one first'
+- id: usage.get
+  method: GET
+  path: /api/agent/usage
+  does: 'the header gauge of the person''s subscription pool: per family, today and week share, status; the same body as the web app''s GET /api/usage; read-only, no per-account data'
+  when: you need to know how much of the weekly pool is used before a costly run
+  params: {}
+  body: null
+  destructive: false
+  answer:
+    model: pool
+    families:
+    - name: claude
+      today_pct: 7.7
+      today_eur: 3.0
+      week_pct: 11.0
+      week_eur: 5.5
+      serving: 1
+      total: 2
+      status: green
+  errors:
+    '401': no key, or a wrong key
+- id: usage.stats
+  method: GET
+  path: /api/agent/stats
+  does: 'the Stats page: the pool priced by topic, family and day over the week; the same body as the web app''s GET /api/stats; read-only'
+  when: you need to know which topics spend the pool
+  params: {}
+  body: null
+  destructive: false
+  answer:
+    model: pool
+    pool:
+      week_start_ms: 1796169600000
+      topics: []
+  errors:
+    '401': no key, or a wrong key
 - id: writes.list
   method: GET
   path: /api/agent/writes

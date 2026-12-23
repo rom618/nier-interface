@@ -3,6 +3,7 @@ use axum::body::Body;
 use axum::http::Request;
 use futures_util::StreamExt;
 use nier::services::conversation::{self, Append};
+use nier::services::ports::WorkerControl;
 use serde_json::json;
 use tower::ServiceExt;
 
@@ -94,14 +95,29 @@ async fn merged_queued_echo_claims_every_message_of_the_run() {
 }
 
 #[tokio::test]
-async fn reversed_merged_echo_claims_nothing() {
+async fn a_merged_echo_in_the_agents_order_claims_every_part_whatever_the_send_order() {
     let env = common::env().await;
     let t = thread(&env, "a").await;
-    conversation::append(&env.state, text(t, "user_text", "a", false, None)).await.unwrap();
-    conversation::append(&env.state, text(t, "user_text", "b", false, None)).await.unwrap();
-    assert_eq!(conversation::claim_echo(&env.state, t, "b\na", "u1").await.unwrap(), None);
+    let a = conversation::append(&env.state, text(t, "user_text", "a", false, None)).await.unwrap().unwrap().id;
+    let b = conversation::append(&env.state, text(t, "user_text", "b", false, None)).await.unwrap().unwrap().id;
+    assert_eq!(conversation::claim_echo(&env.state, t, "b\na", "u1").await.unwrap(), Some(b));
     let open: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE thread_id = ? AND source_uuid IS NULL").bind(t).fetch_one(&env.state.pool).await.unwrap();
-    assert_eq!(open, 2);
+    assert_eq!(open, 0);
+    let uuids: Vec<String> = sqlx::query_scalar("SELECT source_uuid FROM events WHERE id IN (?, ?) ORDER BY id").bind(a).bind(b).fetch_all(&env.state.pool).await.unwrap();
+    assert_eq!(uuids, vec!["u1#2".to_string(), "u1".to_string()]);
+}
+
+#[tokio::test]
+async fn a_joined_echo_of_form_answers_a_message_and_script_results_claims_all_three() {
+    let env = common::env().await;
+    let t = thread(&env, "a").await;
+    let answers = conversation::append(&env.state, text(t, "results", "My answers in Nier:\n- Item #885: Oui", false, None)).await.unwrap().unwrap().id;
+    let typed = conversation::append(&env.state, text(t, "user_text", "tu vas le deposer ou", false, None)).await.unwrap().unwrap().id;
+    let scripts = conversation::append(&env.state, text(t, "results", "Scripts the user ran from Nier:\n- Ménage: ran", false, None)).await.unwrap().unwrap().id;
+    let echo = "My answers in Nier:\n- Item #885: Oui\ntu vas le deposer ou\n\nScripts the user ran from Nier:\n- Ménage: ran";
+    assert_eq!(conversation::claim_echo(&env.state, t, echo, "u1").await.unwrap(), Some(answers));
+    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE id IN (?, ?, ?) AND source_uuid IS NULL").bind(answers).bind(typed).bind(scripts).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(open, 0);
 }
 
 #[tokio::test]
@@ -245,4 +261,52 @@ async fn same_client_id_stores_one_event_and_answers_it_again() {
     let (_, page) = env.call("GET", &format!("/api/threads/{t}/events"), None).await;
     let users = page.as_array().unwrap().iter().filter(|e| e["kind"] == "user_text").count();
     assert_eq!(users, 2);
+
+async fn a_joined_echo_of_two_equal_texts_claims_the_oldest_one() {
+    let env = common::env().await;
+    let t = thread(&env, "a").await;
+    let first_ok = conversation::append(&env.state, text(t, "user_text", "ok", false, None)).await.unwrap().unwrap().id;
+    let go = conversation::append(&env.state, text(t, "user_text", "go", false, None)).await.unwrap().unwrap().id;
+    let held_ok = conversation::append(&env.state, text(t, "user_text", "ok", false, None)).await.unwrap().unwrap().id;
+    assert_eq!(conversation::claim_echo(&env.state, t, "ok\ngo", "u1").await.unwrap(), Some(first_ok));
+    let claimed: Vec<Option<String>> = sqlx::query_scalar("SELECT source_uuid FROM events WHERE id IN (?, ?, ?) ORDER BY id").bind(first_ok).bind(go).bind(held_ok).fetch_all(&env.state.pool).await.unwrap();
+    assert_eq!(claimed, vec![Some("u1".to_string()), Some("u1#2".to_string()), None]);
+}
+
+#[tokio::test]
+async fn events_say_who_wrote_them_when_the_app_did() {
+    let env = common::env().await;
+    let from = thread(&env, "radis").await;
+    let to = thread(&env, "beta").await;
+    env.state.send_message(to, "my own words").await.unwrap();
+    env.state.send_with_context(to, "Answer to question #4: Oui", "Question #4 was: \"Ship it?\"").await.unwrap();
+    env.state.send_from_app(to, "from a route card").await.unwrap();
+    let target = nier::services::topic_messages::Target { topic: Some("beta"), slot: None, thread: Some(to) };
+    nier::services::topic_messages::send(&env.state, from, target, "please look").await.unwrap();
+    let (_, page) = env.call("GET", &format!("/api/threads/{to}/events"), None).await;
+    let senders: Vec<serde_json::Value> = page.as_array().unwrap().iter().filter(|e| e["kind"] == "user_text").map(|e| e["from_app"].clone()).collect();
+    let topic_id: i64 = sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(from).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(senders, vec![json!(null), json!(null), json!({"kind": "app"}), json!({"kind": "agent", "topic_id": topic_id, "topic": "radis", "thread_id": from, "thread": "radis"})]);
+}
+
+#[tokio::test]
+async fn a_la_poste_forward_names_its_sender_from_the_original_message() {
+    let env = common::env().await;
+    let to = thread(&env, "beta").await;
+    let topic_id: i64 = sqlx::query_scalar("SELECT topic_id FROM threads WHERE id = ?").bind(to).fetch_one(&env.state.pool).await.unwrap();
+    let kept = env.state.send_from_app(to, &nier::services::laposte::forward_text("deploy is red")).await.unwrap();
+    let gone = env.state.send_from_app(to, &nier::services::laposte::forward_text("who am I")).await.unwrap();
+    let body = json!({"mid": "m1", "short": "s", "stage": "topic", "from": {"person": "Mathieu", "device": "laptop", "machine": "m", "mine": false}, "body": "deploy is red", "attachments": [], "transfer": false, "replies": []}).to_string();
+    sqlx::query("INSERT INTO items (kind, text, short, topic_id, body, created, updated) VALUES ('later', 'x', 'x', ?, ?, 1, 1)").bind(topic_id).bind(body).execute(&env.state.pool).await.unwrap();
+    sqlx::query("INSERT INTO laposte_messages (mid, topic_item_id, forwarded_event_id, created, updated) VALUES ('m1', (SELECT max(id) FROM items), ?, 1, 1)").bind(kept.id).execute(&env.state.pool).await.unwrap();
+    let (_, page) = env.call("GET", &format!("/api/threads/{to}/events"), None).await;
+    let from = |id: i64| page.as_array().unwrap().iter().find(|e| e["id"] == id).unwrap()["from_app"].clone();
+    assert_eq!(from(kept.id), json!({"kind": "laposte", "sender": "Mathieu"}));
+    let by_header = env.state.send_from_app(to, &nier::services::laposte::forward_text("again")).await.unwrap();
+    sqlx::query("INSERT INTO items (kind, text, short, topic_id, body, created, updated) VALUES ('later', 'x', 'x', ?, ?, 1, 1)").bind(topic_id).bind(json!({"header": "message de David (laptop de David) \u{b7} signature vérifiée"}).to_string()).execute(&env.state.pool).await.unwrap();
+    sqlx::query("INSERT INTO laposte_messages (mid, topic_item_id, forwarded_event_id, created, updated) VALUES ('m2', (SELECT max(id) FROM items), ?, 1, 1)").bind(by_header.id).execute(&env.state.pool).await.unwrap();
+    let (_, page) = env.call("GET", &format!("/api/threads/{to}/events"), None).await;
+    let from = |id: i64| page.as_array().unwrap().iter().find(|e| e["id"] == id).unwrap()["from_app"].clone();
+    assert_eq!(from(by_header.id), json!({"kind": "laposte", "sender": "David"}));
+    assert_eq!(from(gone.id), json!({"kind": "laposte", "sender": null}));
 }

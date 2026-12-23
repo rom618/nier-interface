@@ -71,7 +71,7 @@ export function Rewind() {
     setBusy(true);
     const out = await rewindTo(pick.target.id, false);
     setBusy(false);
-    if (out) fill(out.text || pick.target.text);
+    if (out) pick.target.app ? setModal(null) : fill(out.text || pick.target.text);
   };
   return (
     <Modal id="rw" onClose={() => setModal(null)}>
@@ -89,7 +89,7 @@ export function Rewind() {
               <Btn variant="primary" loading={busy} onClick={() => void restore()}>
                 Restore
               </Btn>
-              <Btn onClick={() => fill(pick.target.text)}>Copy to box</Btn>
+              {!pick.target.app && <Btn onClick={() => fill(pick.target.text)}>Copy to box</Btn>}
               <Btn onClick={() => setPick(null)}>Never mind</Btn>
             </div>
           </div>

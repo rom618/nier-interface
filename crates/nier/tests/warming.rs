@@ -158,6 +158,66 @@ async fn idle_swap_waits_for_the_warm_window_of_big_contexts() {
     let _ = t;
 }
 
+fn set_link(env: &common::Env, state: &str) {
+    let wifi = env.state.config.net_dir.join("wlan0");
+    std::fs::create_dir_all(wifi.join("device")).unwrap();
+    std::fs::write(wifi.join("operstate"), state).unwrap();
+}
+
+struct FullAether(std::sync::atomic::AtomicI64);
+
+#[async_trait::async_trait]
+impl nier::services::usage::JsonApi for FullAether {
+    async fn get(&self, _: &str) -> Result<serde_json::Value, String> {
+        Ok(json!({"pool": {"live": self.0.load(std::sync::atomic::Ordering::Relaxed), "total": 2, "fiveHour": {"usedPct": 100}, "sevenDay": {"usedPct": 40}}}))
+    }
+}
+
+#[tokio::test]
+async fn while_every_account_is_full_no_worker_is_swapped_or_called_stuck() {
+    let mut env = common::env_with(|c| c.stuck_secs = 0).await;
+    let api = std::sync::Arc::new(FullAether(0.into()));
+    env.state.usage = std::sync::Arc::new(nier::services::stats::Aether::new(api.clone()));
+    let (t, running) = warm_worker(&env, 120_000).await;
+    let now = nier::db::now_ms();
+    warming::refresh_limits(&env.state, now).await;
+    set_idle(&running, 125 * MIN, now);
+    assert_eq!(workers::sweep_once(&env.state, now).await.swapped, 0);
+    env.engine.set_silent(true);
+    env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "waits for the reset"}))).await;
+    env.settle(t).await;
+    assert_eq!(workers::sweep_once(&env.state, now + MIN).await.stuck, 0);
+    api.0.store(1, std::sync::atomic::Ordering::Relaxed);
+    warming::refresh_limits(&env.state, now + 3 * MIN).await;
+    assert_eq!(workers::sweep_once(&env.state, now + 4 * MIN).await.stuck, 1, "a real hang is still reported");
+}
+
+#[tokio::test]
+async fn an_idle_worker_keeps_its_session_while_the_machine_is_offline() {
+    let env = common::env().await;
+    let (_, running) = warm_worker(&env, 120_000).await;
+    let now = nier::db::now_ms();
+    set_idle(&running, 125 * MIN, now);
+    set_link(&env, "down");
+    assert_eq!(workers::sweep_once(&env.state, now).await.swapped, 0);
+    set_link(&env, "up");
+    assert_eq!(workers::sweep_once(&env.state, now).await.swapped, 1);
+}
+
+#[tokio::test]
+async fn limits_missing_while_offline_are_reported_only_when_they_stay_away_afterwards() {
+    let env = common::env().await;
+    let now = nier::db::now_ms();
+    let count = || env.sink.count_of(nier::services::bugs::BugKind::LimitsUnavailable);
+    set_link(&env, "down");
+    warming::refresh_limits(&env.state, now).await;
+    set_link(&env, "up");
+    warming::refresh_limits(&env.state, now + MIN).await;
+    assert_eq!(count(), 0);
+    warming::refresh_limits(&env.state, now + 17 * MIN).await;
+    assert_eq!(count(), 1);
+}
+
 struct PoolAether(std::sync::Mutex<f64>);
 
 #[async_trait::async_trait]

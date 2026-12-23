@@ -1,10 +1,13 @@
+use crate::engine::common::jsonrpc::FOLLOWED;
 use crate::engine::common::rt::{Feed, Workers};
 use crate::util::sync::lock;
 use super::pane::{activity_above_box, input_box_shown, input_box_text};
 use super::tmux::{self, TmuxRunner};
-use super::transcript::{Tailer, project_dir};
+use super::tail::{TailStart, resume_point};
+use super::transcript::project_dir;
 use crate::config::PermissionJudge;
-use crate::engine::{ContextRead, Engine, SessionRead, EngineError, EngineEvent, EngineEventKind, EngineResult, InputBox, Key, WorkerHandle, WorkerSpec, handoff_prompt};
+use crate::engine::profile::FALLBACK_PREFIX as NAME_PREFIX;
+use crate::engine::{ContextRead, Engine, SessionRead, EngineError, EngineEvent, EngineResult, InputBox, Key, WorkerHandle, WorkerSpec, handoff_prompt};
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -39,6 +42,7 @@ fn native_1m(id: &str) -> bool {
 pub struct AdapterConfig {
     pub claude_bin: String,
     pub projects_dir: PathBuf,
+    pub workers_dir: PathBuf,
     pub nier_exe: PathBuf,
     pub socket: PathBuf,
     pub poll: Duration,
@@ -58,10 +62,11 @@ pub struct AdapterConfig {
 }
 
 impl AdapterConfig {
-    pub fn new(claude_bin: String, projects_dir: PathBuf, nier_exe: PathBuf, socket: PathBuf) -> Self {
+    pub fn new(claude_bin: String, projects_dir: PathBuf, workers_dir: PathBuf, nier_exe: PathBuf, socket: PathBuf) -> Self {
         Self {
             claude_bin,
             projects_dir,
+            workers_dir,
             nier_exe,
             socket,
             poll: Duration::from_millis(250),
@@ -86,6 +91,14 @@ struct WorkerRt {
     session_id: Mutex<Option<String>>,
     feed: Feed,
     discard: Option<PathBuf>,
+    followed: Option<PathBuf>,
+    saved: Mutex<u64>,
+}
+
+impl WorkerRt {
+    fn new(session: String, discard: Option<PathBuf>, followed: Option<PathBuf>) -> Arc<Self> {
+        Arc::new(Self { session_id: Mutex::new(Some(session)), feed: Feed::default(), discard, followed, saved: Mutex::new(0) })
+    }
 }
 
 pub struct ClaudeCodeEngine {
@@ -318,9 +331,9 @@ impl ClaudeCodeEngine {
             }
         }
         let discard = spec.ephemeral.then(|| path.clone());
-        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session)), feed: Feed::default(), discard });
+        let rt = WorkerRt::new(session, discard, Some(spec.settings_dir.join(FOLLOWED)));
         self.workers.insert(&spec.name, rt.clone());
-        self.spawn_tail(&rt, path, offset);
+        self.spawn_tail(&rt, path, TailStart::At(offset));
         Ok(handle)
     }
 
@@ -361,38 +374,8 @@ impl ClaudeCodeEngine {
         Ok(())
     }
 
-    fn spawn_tail(&self, rt: &Arc<WorkerRt>, path: PathBuf, offset: u64) {
-        let (tx, rx) = mpsc::channel(1024);
-        rt.feed.set_rx(rx);
-        let poll = self.cfg.poll;
-        let task = tokio::spawn(async move {
-            let mut tailer = Tailer::starting_at(path, offset);
-            let mut failing = false;
-            loop {
-                match tailer.poll() {
-                    Ok(events) => {
-                        failing = false;
-                        for e in events {
-                            if tx.send(e).await.is_err() {
-                                return;
-                            }
-                        }
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => {
-                        if !failing {
-                            failing = true;
-                            let _ = tx.send(EngineEvent::new(None, EngineEventKind::Unreadable { message: e.to_string() })).await;
-                        }
-                    }
-                }
-                if tx.is_closed() {
-                    return;
-                }
-                tokio::time::sleep(poll).await;
-            }
-        });
-        rt.feed.set_task(task);
+    fn spawn_tail(&self, rt: &Arc<WorkerRt>, path: PathBuf, start: TailStart) {
+        super::tail::spawn(&rt.feed, path, start, self.cfg.poll);
     }
 }
 
@@ -431,10 +414,10 @@ impl Engine for ClaudeCodeEngine {
             }
             tokio::time::sleep(self.cfg.poll).await;
         }
-        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.clone())), feed: Feed::default(), discard: None });
+        let rt = WorkerRt::new(session.clone(), None, Some(spec.settings_dir.join(FOLLOWED)));
         self.workers.insert(&spec.name, rt.clone());
         let transcript = dir.join(format!("{session}.jsonl"));
-        self.spawn_tail(&rt, transcript.clone(), 0);
+        self.spawn_tail(&rt, transcript.clone(), TailStart::At(0));
         if let Some(text) = &spec.bootstrap {
             if let Err(e) = self.enter_text(&spec.name, text).await {
                 let _ = self.stop(&handle).await;
@@ -453,12 +436,37 @@ impl Engine for ClaudeCodeEngine {
     }
 
     async fn attach(&self, name: &str, cwd: &Path, session_id: Option<&str>) -> EngineResult<WorkerHandle> {
+        self.attach_from(name, cwd, session_id, None).await
+    }
+
+    async fn attach_from(&self, name: &str, cwd: &Path, session_id: Option<&str>, last_stored: Option<&str>) -> EngineResult<WorkerHandle> {
         let session = session_id.ok_or_else(|| EngineError::Failed("no session id to attach to".into()))?;
+        let worker = name.strip_prefix(NAME_PREFIX).ok_or_else(|| EngineError::Failed(format!("{name} is not a claude code worker name")))?;
         let path = project_dir(&self.cfg.projects_dir, cwd).join(format!("{session}.jsonl"));
-        let rt = Arc::new(WorkerRt { session_id: Mutex::new(Some(session.to_string())), feed: Feed::default(), discard: None });
+        let followed = self.cfg.workers_dir.join(worker).join(FOLLOWED);
+        let (from, why) = {
+            let (path, followed, session, last_stored) = (path.clone(), followed.clone(), session.to_string(), last_stored.map(str::to_string));
+            tokio::task::spawn_blocking(move || resume_point(&path, &followed, &session, last_stored.as_deref())).await.map_err(|e| EngineError::Failed(e.to_string()))?.map_err(|e| EngineError::Failed(format!("transcript of {name}: {e}")))?
+        };
+        tracing::info!(target: "applog", component = "claude-code", worker, from, why, "attach position");
+        let rt = WorkerRt::new(session.to_string(), None, Some(followed));
         self.workers.insert(name, rt.clone());
-        self.spawn_tail(&rt, path, 0);
+        self.spawn_tail(&rt, path, TailStart::CatchUp { from });
         Ok(WorkerHandle { name: name.to_string() })
+    }
+
+    async fn followed(&self, handle: &WorkerHandle, offset: u64) {
+        let Ok(rt) = self.rt(handle) else { return };
+        let (Some(file), Some(session)) = (&rt.followed, lock(&rt.session_id).clone()) else { return };
+        let mut saved = lock(&rt.saved);
+        if offset <= *saved {
+            return;
+        }
+        let tmp = file.with_extension("tmp");
+        match std::fs::write(&tmp, format!("{session} {offset}")).and_then(|()| std::fs::rename(&tmp, file)) {
+            Ok(()) => *saved = offset,
+            Err(e) => tracing::warn!(error = %e, file = %file.display(), "read position not saved"),
+        }
     }
 
     async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()> {
@@ -597,6 +605,14 @@ mod tests {
     }
 
     #[test]
+    fn a_semicolon_at_the_end_of_a_line_or_a_chunk_survives_typing() {
+        let sent = |calls: Vec<Vec<String>>| calls.into_iter().map(|c| c.last().unwrap().clone()).collect::<Vec<_>>();
+        assert_eq!(sent(keystrokes("w", "loaded);\nthe agent route;\nplain\nleft;")), ["loaded)\\;", "C-j", "the agent route\\;", "C-j", "plain", "C-j", "left\\;"]);
+        let split = format!("{};{}", "a".repeat(TYPE_CHUNK_CHARS - 1), "b");
+        assert_eq!(sent(keystrokes("w", &split)), [format!("{}\\;", "a".repeat(TYPE_CHUNK_CHARS - 1)), "b".to_string()]);
+    }
+
+    #[test]
     fn context_window_follows_claude_code() {
         for m in ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-7", "claude-sonnet-5", "claude-fable-5-2", "opus", "haiku", "my-gateway-opus", "claude-opus-4-6[1m]", "claude-sonnet-4-6[1M]"] {
             assert_eq!(context_window(m, false), 1_000_000, "{m}");
@@ -613,7 +629,7 @@ mod tests {
     }
 
     fn cfg() -> AdapterConfig {
-        AdapterConfig::new("claude".into(), "/p".into(), "/n".into(), "/s".into())
+        AdapterConfig::new("claude".into(), "/p".into(), "/w".into(), "/n".into(), "/s".into())
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Activity, ConversationEvent } from "../api/types";
 import { groupEvents, visibleTools, waitingKeys } from "../logic/events";
+import { CATCH_UP_TITLE, catchUpText } from "../logic/activity";
 import { fmt, tok } from "../logic/format";
 import { snapAfterWheel } from "../logic/scrollSnap";
 import { PAGE, interrupt, loadOlder } from "../store/actions";
@@ -28,15 +29,18 @@ export function ActivityBlock({ activity }: { activity: Activity }) {
   const hidden = activity.tools.length - shown.length;
   const cur = [...activity.tools].reverse().find((t) => t.running) ?? activity.tools[activity.tools.length - 1];
   const open = list || detail;
+  const catching = catchUpText(activity);
   return (
     <div className="act" id="act">
       <i className="spin" />
-      <span className="av">{activity.verb}...</span>
+      <span className="av" title={catching ? CATCH_UP_TITLE : undefined}>{catching ?? `${activity.verb}...`}</span>
       <span className="am">
         {fmt(elapsed)}
         {activity.tokens > 0 && `, ${tok(activity.tokens)} tokens`}
       </span>
-      {cur ? (
+      {catching ? (
+        <span className="acur" />
+      ) : cur ? (
         <button className="acur" id="actCur" title={`${cur.name} ${cur.arg}`} aria-expanded={open} onClick={() => setList((v) => !v)}>
           <span className="tnm">{cur.name}</span>
           <span className="targ">{cur.arg}</span>
@@ -44,10 +48,12 @@ export function ActivityBlock({ activity }: { activity: Activity }) {
       ) : (
         <span className="acur" />
       )}
-      <Btn small variant="ghost" data-act="interrupt" title="Esc" onClick={() => interrupt()}>
-        Interrupt
-      </Btn>
-      {open && (
+      {!catching && (
+        <Btn small variant="ghost" data-act="interrupt" title="Esc" onClick={() => interrupt()}>
+          Interrupt
+        </Btn>
+      )}
+      {open && !catching && (
         <ul className="tcl">
           {hidden > 0 && <li className="tmore">{hidden} earlier step{hidden === 1 ? "" : "s"}</li>}
           {shown.map((t) => {
