@@ -1,3 +1,5 @@
+mod sub;
+
 use crate::AppState;
 use crate::db::events::{self as events_q, NewImported};
 use crate::db::transcripts::{self as q, NewTranscript, Seen, TranscriptRow};
@@ -12,6 +14,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use sub::process_sub;
 use utoipa::ToSchema;
 
 pub const SETTLE_MS: i64 = 10 * 60 * 1000;
@@ -696,48 +699,6 @@ async fn process_main(state: &AppState, env: &Env, f: &Found) -> ServiceResult<O
     Ok(Some(o))
 }
 
-async fn process_sub(state: &AppState, env: &Env, f: &Found, parent: Option<&Outcome>) -> ServiceResult<Option<Outcome>> {
-    let existing = q::find(&state.pool, f.engine, &f.session_id, &f.agent_id).await?;
-    let parent_row = match parent {
-        Some(p) => p.clone(),
-        None => match q::find(&state.pool, f.engine, &f.session_id, "").await? {
-            Some(r) => outcome_of_row(&r),
-            None => Outcome { state: "unsorted".into(), cull: None, topic_id: None, thread_id: None, row_id: None, cwd: f.start_cwd.clone(), sub_of_nier: false },
-        },
-    };
-    let nier_parent = match parent_row.row_id {
-        Some(id) => q::get(&state.pool, id).await?.is_some_and(|r| r.origin == "nier"),
-        None => false,
-    };
-    let origin = if nier_parent || existing.as_ref().is_some_and(|r| r.origin == "nier") { "nier" } else { "terminal" };
-    let reopened = existing.as_ref().is_some_and(|r| r.state == "private");
-    let mut o = if parent_row.state == "unsorted" && parent_row.cwd.is_none() {
-        Outcome { cwd: f.start_cwd.clone(), ..parent_row.clone() }
-    } else {
-        parent_row.clone()
-    };
-    o.row_id = existing.as_ref().map(|r| r.id);
-    o.sub_of_nier = origin == "nier";
-    if env.apply {
-        let a = Analysis::default();
-        let mut f2 = f.clone();
-        f2.start_cwd = f.start_cwd.clone().or_else(|| existing.as_ref().and_then(|r| r.start_cwd.clone()));
-        let mut row_new = new_row(&f2, &a, &o, origin, parent_row.row_id, env.now);
-        if let Some(r) = &existing {
-            row_new.user_msgs = r.user_msgs;
-            row_new.first_user = None;
-            row_new.title = r.title.clone();
-        }
-        let row = q::upsert(&state.pool, &row_new).await?;
-        q::set_state(&state.pool, row.id, &o.state, o.cull.as_deref(), o.topic_id, o.thread_id).await?;
-        if reopened {
-            q::advance_offset(&state.pool, row.id, 0).await?;
-        }
-        o.row_id = Some(row.id);
-    }
-    Ok(Some(o))
-}
-
 fn tally(report: &mut ScanReport, o: &Outcome, groups: &mut HashSet<Option<String>>, is_main: bool) {
     match o.state.as_str() {
         "linked" => report.linked += 1,
@@ -893,7 +854,9 @@ pub async fn scan(state: &AppState, dry_run: bool) -> ServiceResult<ScanReport> 
         if let Some(o) = process_sub(state, &env, f, parent).await? {
             tally(&mut report, &o, &mut groups, false);
         }
+        flush_seen(state, &env, SEEN_BATCH).await?;
     }
+    flush_seen(state, &env, 1).await?;
     report.unsorted_groups = groups.len() as i64;
     if !dry_run {
         for row in q::importable(&state.pool).await? {

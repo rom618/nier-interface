@@ -46,7 +46,7 @@ async fn the_gate_answers_503_then_hands_over() {
     server.abort();
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn during_a_slow_migration_health_says_migrating_and_routes_503() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("slow.db");
@@ -59,15 +59,23 @@ async fn during_a_slow_migration_health_says_migrating_and_routes_503() {
     setup.close().await;
 
     let blocker = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options).await.unwrap();
-    let mut held = nier::db::begin_write(&blocker).await.unwrap();
-    sqlx::query("INSERT INTO topics (name, kind, state, folder, created, updated) VALUES ('alpha', 'task', 'active', '/t/1', 1, 2)").execute(&mut *held).await.unwrap();
+    let held = Arc::new(std::sync::Mutex::new(None));
+    let (holding, runtime) = (held.clone(), tokio::runtime::Handle::current());
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     let boot = Arc::new(BootStatus::default());
     let reporting = boot.clone();
     let server = tokio::spawn(serve(listener, None, boot, async move {
-        let pool = nier::db::connect_reporting(&path, &|s| reporting.report(s)).await?;
+        let report = |stage: nier::db::Stage| {
+            if matches!(stage, nier::db::Stage::Migrate { .. }) {
+                let mut tx = tokio::task::block_in_place(|| runtime.block_on(nier::db::begin_write(&blocker))).unwrap();
+                tokio::task::block_in_place(|| runtime.block_on(sqlx::query("INSERT INTO topics (name, kind, state, folder, created, updated) VALUES ('alpha', 'task', 'active', '/t/1', 1, 2)").execute(&mut *tx))).unwrap();
+                *holding.lock().unwrap() = Some(tx);
+            }
+            reporting.report(stage);
+        };
+        let pool = nier::db::connect_reporting(&path, &report).await?;
         reporting.startup();
         pool.close().await;
         Ok(Ready { main: Router::new().route("/api/health", get(|| async { "full" })), extra: Router::new() })
@@ -89,7 +97,8 @@ async fn during_a_slow_migration_health_says_migrating_and_routes_503() {
     assert_eq!(get_json(&addr, "/api/topics").await.0, 503);
     assert_eq!(get_json(&addr, "/").await.0, 503);
 
-    held.commit().await.unwrap();
+    let tx = held.lock().unwrap().take().unwrap();
+    tx.commit().await.unwrap();
     let mut served = false;
     for _ in 0..400 {
         let (status, text, _) = get_json(&addr, "/api/health").await;

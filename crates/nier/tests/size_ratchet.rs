@@ -10,7 +10,7 @@ const FILES_OVER: &[(&str, usize)] = &[
     ("services/migrate.rs", 664),
     ("services/reader.rs", 727),
     ("services/topic_change/mod.rs", 789),
-    ("services/transcripts.rs", 964),
+    ("services/transcripts.rs", 927),
 ];
 
 const FNS_OVER: &[(&str, usize)] = &[

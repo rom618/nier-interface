@@ -51,10 +51,13 @@ pub async fn connect_reporting(path: &Path, report: &(dyn Fn(Stage) + Send + Syn
         .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
         .foreign_keys(true)
         .busy_timeout(std::time::Duration::from_secs(30));
-    let pool = SqlitePoolOptions::new().max_connections(8).connect_with(options).await?;
+    let mut pool = SqlitePoolOptions::new().max_connections(8).connect_with(options.clone()).await?;
     let pending = pending_versions(&pool).await?;
     backup_before_migrations(&pool, path, &pending, report).await?;
     if !pending.is_empty() {
+        // The backup closes a descriptor on the live file, which drops this process's POSIX locks: only fresh connections hold them again.
+        pool.close().await;
+        pool = SqlitePoolOptions::new().max_connections(8).connect_with(options).await?;
         report(Stage::Migrate { pending });
     }
     sqlx::migrate!("./migrations").run(&pool).await?;
@@ -98,13 +101,72 @@ async fn backup_before_migrations(pool: &SqlitePool, path: &Path, pending: &[i64
     }
     let version = applied.iter().copied().max().unwrap_or(0);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let dest = path.with_file_name(format!("{name}.before-{version}-{}", now_ms()));
+    remove_partial_copies(path, &name)?;
+    let final_name = format!("{name}.before-{version}-{}", now_ms());
+    let dest = path.with_file_name(&final_name);
+    let partial = path.with_file_name(format!("{final_name}.partial"));
     let pages: i64 = sqlx::query_scalar("PRAGMA page_count").fetch_one(pool).await?;
     let page_size: i64 = sqlx::query_scalar("PRAGMA page_size").fetch_one(pool).await?;
-    report(Stage::Backup { dest: dest.clone(), total: (pages * page_size) as u64, pending: pending.to_vec() });
-    sqlx::query("VACUUM INTO ?").bind(dest.to_string_lossy().into_owned()).execute(pool).await?;
+    report(Stage::Backup { dest: partial.clone(), total: (pages * page_size) as u64, pending: pending.to_vec() });
+    copy_consistent(pool, path, &partial).await?;
+    std::fs::rename(&partial, &dest)?;
+    std::fs::File::open(parent_dir(path))?.sync_all()?;
     tracing::info!(backup = %dest.display(), "database copied before pending migrations");
     prune_backups(path, &name);
+    Ok(())
+}
+
+pub async fn copy_consistent(pool: &SqlitePool, live: &Path, dest: &Path) -> Result<(), sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    let (busy, log, checkpointed): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(TRUNCATE)").fetch_one(&mut *conn).await?;
+    if busy != 0 || log != checkpointed {
+        return Err(sqlx::Error::Protocol(format!("wal checkpoint incomplete before the copy: busy {busy}, log {log}, checkpointed {checkpointed}")));
+    }
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+    let copied = copy_under_write_lock(live, dest).await;
+    let committed = sqlx::query("COMMIT").execute(&mut *conn).await;
+    let Err(error) = copied.and(committed.map(drop)) else {
+        return Ok(());
+    };
+    match std::fs::remove_file(dest) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(sqlx::Error::Io(std::io::Error::other(format!("{error}; the partial copy {} was not removed: {e}", dest.display())))),
+        _ => Err(error),
+    }
+}
+
+async fn copy_under_write_lock(live: &Path, dest: &Path) -> Result<(), sqlx::Error> {
+    let mut wal = live.as_os_str().to_owned();
+    wal.push("-wal");
+    let wal = PathBuf::from(wal);
+    if wal.try_exists()? {
+        let left = std::fs::metadata(&wal)?.len();
+        if left != 0 {
+            return Err(sqlx::Error::Protocol(format!("another writer committed between the wal checkpoint and the write lock: {} holds {left} bytes, not copying", wal.display())));
+        }
+    }
+    let (live, dest) = (live.to_path_buf(), dest.to_path_buf());
+    tokio::task::spawn_blocking(move || {
+        std::fs::copy(&live, &dest)?;
+        std::fs::File::open(&dest)?.sync_all()
+    })
+    .await
+    .map_err(std::io::Error::other)?
+    .map_err(sqlx::Error::Io)
+}
+
+fn parent_dir(path: &Path) -> &Path {
+    path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
+fn remove_partial_copies(path: &Path, name: &str) -> std::io::Result<()> {
+    let prefix = format!("{name}.before-");
+    for entry in std::fs::read_dir(parent_dir(path))? {
+        let entry = entry?;
+        let file = entry.file_name().to_string_lossy().into_owned();
+        if file.starts_with(&prefix) && file.ends_with(".partial") {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
     Ok(())
 }
 
