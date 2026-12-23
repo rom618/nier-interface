@@ -16,5 +16,35 @@ export function agentTimeTitle(a: SubAgent, now: number): string {
     `Started ${fmtS((now - a.started) / 1000)} ago`,
     `Active ${fmtS(activeOf(a, now))} over ${turns}, elapsed ${fmtS(elapsedOf(a, now))}`,
     ...(a.last_active ? [`Last activity ${fmtS((now - a.last_active) / 1000)} ago`] : []),
+    ...(a.effort ? [`Effort ${a.effort}`] : []),
+    ...(a.prompt ? [a.prompt.split("\n")[0].slice(0, 160)] : []),
   ].join("\n");
+}
+
+export interface AgentNode {
+  a: SubAgent;
+  children: AgentNode[];
+}
+
+export function runs(node: AgentNode): boolean {
+  return node.a.state === "running" || node.children.some(runs);
+}
+
+export function buildTree(agents: SubAgent[]): AgentNode[] {
+  const nodes = new Map(agents.map((a) => [a.id, { a, children: [] as AgentNode[] }]));
+  const roots: AgentNode[] = [];
+  for (const node of nodes.values()) {
+    const parent = node.a.parent ? nodes.get(node.a.parent) : undefined;
+    (parent ? parent.children : roots).push(node);
+  }
+  for (const node of nodes.values()) node.children.sort((x, y) => Number(runs(y)) - Number(runs(x)));
+  return roots;
+}
+
+export function findNode(nodes: AgentNode[], id: string): AgentNode | undefined {
+  for (const node of nodes) {
+    const found = node.a.id === id ? node : findNode(node.children, id);
+    if (found) return found;
+  }
+  return undefined;
 }

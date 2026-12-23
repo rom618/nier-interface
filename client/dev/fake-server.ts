@@ -89,6 +89,7 @@ interface Db {
   topics: FTopic[];
   workers: Record<number, { state: WorkerState; turn: boolean }>;
   bg: Record<number, number>;
+  nested: boolean;
   events: Record<number, RawEvent[]>;
   items: Item[];
   slots: (number | null)[];
@@ -487,6 +488,7 @@ function seed(): Db {
     topics,
     workers,
     bg: {},
+    nested: false,
     events,
     items,
     slots,
@@ -832,6 +834,24 @@ function bgAgents(thread: number): SubAgent[] {
   }));
 }
 
+function nestedAgents(): SubAgent[] {
+  const now = Date.now();
+  const hour = 3600_000;
+  const one = (id: string, desc: string, model: string, state: SubAgent["state"], age: number, active: number, tokens: number, parent?: string): SubAgent => ({
+    id: `${WORKING_THREAD}-${id}`, thread_id: WORKING_THREAD, type: "general-purpose", desc, parent: parent && `${WORKING_THREAD}-${parent}`, depth: parent ? 2 : 1,
+    prompt: `Model choice: ${model}, effort medium\n${desc}.`, model, effort: "medium", state, started: now - age, ended: state === "running" ? null : now - age + active * 3,
+    active_ms: active, active_until: state === "running" ? now - 30_000 : null, last_active: state === "running" ? now - 30_000 : now - age + active * 3, turns: parent ? 1 : 3,
+    tokens, input_tokens: 40, output_tokens: 900, cache_read_tokens: tokens * 3, cache_write_tokens: 500, background: true, now: state,
+  });
+  return [
+    one("lead", "Plan and drive the engine switch", "opus", "done", 22 * hour, 5 * hour, 182_400),
+    one("route", "Code agent engine-switch route", "sonnet", "done", 21 * hour, 4 * hour + 45 * 60_000, 143_000, "lead"),
+    one("folded", "Code app messages folded", "sonnet", "failed", 20 * hour, 72 * 60_000, 61_200, "lead"),
+    one("review", "Blind review of the provided diff files", "sol", "running", 25 * 60_000, 12 * 60_000, 9_800, "lead"),
+    one("solo", "Map the hook call sites", "haiku", "done", 30 * 60_000, 4 * 60_000, 4_600),
+  ];
+}
+
 function bgCount(thread: number): number {
   return thread === WORKING_THREAD ? buildAgents().filter((a) => a.background && a.state === "running").length : (db.bg[thread] ?? 0);
 }
@@ -1141,6 +1161,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/dev/delay") {
       hooks.delay = Number(b.ms ?? 0);
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/nested") {
+      db.nested = true;
+      emit("subagents", { type: "subagents", thread_id: WORKING_THREAD, agents: nestedAgents() });
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/bg") {
@@ -2003,7 +2028,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, 200, db.catchUp[Number(r[1])] ?? (Number(r[1]) === WORKING_THREAD && db.turn.running ? buildActivity() : null));
   }
   if ((r = /^\/api\/threads\/(\d+)\/subagents$/.exec(path))) {
-    return json(res, 200, Number(r[1]) === WORKING_THREAD ? buildAgents() : bgAgents(Number(r[1])));
+    return json(res, 200, Number(r[1]) === WORKING_THREAD ? (db.nested ? nestedAgents() : buildAgents()) : bgAgents(Number(r[1])));
   }
   if ((r = /^\/api\/topics\/(\d+)\/permissions$/.exec(path)) && m === "GET") {
     const t = db.topics.find((x) => x.id === Number(r![1]));
