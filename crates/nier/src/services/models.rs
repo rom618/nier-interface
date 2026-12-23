@@ -2,6 +2,7 @@ use crate::AppState;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use utoipa::ToSchema;
 
@@ -20,7 +21,9 @@ pub struct ModelChoice {
     pub provider: Option<String>,
 }
 
-pub type Cache = tokio::sync::Mutex<HashMap<String, (Instant, Result<Vec<ModelChoice>, String>)>>;
+pub type Slot = Arc<tokio::sync::Mutex<Option<(Instant, Result<Vec<ModelChoice>, String>)>>>;
+
+pub type Cache = tokio::sync::Mutex<HashMap<String, Slot>>;
 
 pub fn claude_models() -> Vec<ModelChoice> {
     let choice = |group: &str, (id, label): &(&str, &str)| ModelChoice { id: id.to_string(), label: label.to_string(), group: group.into(), provider: None };
@@ -94,18 +97,19 @@ pub async fn list(state: &AppState, engine: &str, refresh: bool) -> Result<Vec<M
         Some(EngineKind::ClaudeCode) => return Ok(claude_models()),
         Some(EngineKind::Pi | EngineKind::Codex | EngineKind::Agy) | None => {}
     }
-    let mut cache = state.models.lock().await;
+    let slot = state.models.lock().await.entry(engine.to_string()).or_default().clone();
+    let mut entry = slot.lock().await;
     if refresh {
-        cache.remove(engine);
+        *entry = None;
     }
-    if let Some((at, known)) = cache.get(engine) {
+    if let Some((at, known)) = entry.as_ref() {
         if known.is_ok() || at.elapsed() < ERROR_TTL {
             return known.clone();
         }
     }
     let command = if kind == Some(EngineKind::Agy) { vec![state.config.agy_bin.clone()] } else { state.config.models_command.clone() };
     let fresh = run(&command, engine).await;
-    cache.insert(engine.to_string(), (Instant::now(), fresh.clone()));
+    *entry = Some((Instant::now(), fresh.clone()));
     fresh
 }
 

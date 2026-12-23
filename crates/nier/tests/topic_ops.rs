@@ -347,7 +347,8 @@ async fn a_failing_models_command_is_reported_and_kept_for_five_minutes() {
     assert!(v["error"].as_str().unwrap_or_default().contains("not JSON"), "{v}");
     env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "x"}))).await;
     assert_eq!(runs(dir.path()), 1, "a failed list is kept for five minutes");
-    env.state.models.lock().await.get_mut("pi").unwrap().0 -= std::time::Duration::from_secs(301);
+    let slot = env.state.models.lock().await.get("pi").unwrap().clone();
+    slot.lock().await.as_mut().unwrap().0 -= std::time::Duration::from_secs(301);
     env.call("POST", &format!("/api/threads/{thread}/model"), Some(json!({"model": "x"}))).await;
     assert_eq!(runs(dir.path()), 2, "after five minutes the list is read again");
     env.call("GET", "/api/engines?refresh=true", None).await;
@@ -372,6 +373,32 @@ async fn a_failed_models_list_is_kept_for_five_minutes_and_the_refresh_reads_aga
     assert!(v[3]["models_error"].is_string(), "{}", v[3]);
     let (_, v) = env.call("GET", "/api/engines?refresh=true", None).await;
     assert_eq!((v[3]["models_error"].clone(), v[3]["models"][0]["id"].as_str()), (json!(null), Some("gemini-4-neon")));
+}
+
+#[tokio::test]
+async fn a_slow_engine_listing_its_models_does_not_block_a_cached_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("agy");
+    std::fs::write(&script, "#!/bin/sh\nsleep 5\nprintf 'gemini-4-neon-medium\\tGemini 4 Neon (Medium)\\n'\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let models = fake_models(dir.path(), PI_LIST);
+    let env = common::env_with(|c| {
+        c.agy_bin = script.display().to_string();
+        c.models_command = models;
+    })
+    .await;
+    nier::services::models::list(&env.state, "pi", false).await.unwrap();
+    let slow = tokio::spawn({
+        let state = env.state.clone();
+        async move { nier::services::models::list(&state, "agy", false).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let started = std::time::Instant::now();
+    nier::services::models::list(&env.state, "pi", false).await.unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+    assert!(!slow.is_finished());
+    slow.await.unwrap().unwrap();
 }
 
 #[tokio::test]
