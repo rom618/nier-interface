@@ -230,10 +230,9 @@ impl Sweep {
             return false;
         };
         if !self.dry_run {
-            if self.taken_since_the_survey(topic_id, dir, None).await {
-                return false;
-            }
-            match remove_merged(dir, gone, self.now).await {
+            let (scratch, path) = (self.scratch.clone(), dir.to_path_buf());
+            let in_use = async move { Ok(holder_in(scratch, path).await?.map(|h| h.reason())) };
+            match remove_merged(dir, gone, self.now, in_use).await {
                 Ok(None) => {}
                 Ok(Some(reason)) => {
                     self.skip(topic_id, dir, &reason);
@@ -248,6 +247,11 @@ impl Sweep {
         self.took(topic_id, KIND_WORKTREE, dir, bytes, !self.dry_run);
         true
     }
+}
+
+async fn holder_in(scratch: PathBuf, path: PathBuf) -> Result<Option<Holder>, String> {
+    let found = blocking(move || holders_of(Path::new(PROC), &scratch, std::slice::from_ref(&path)).map(|mut h| h.held.remove(&path))).await?;
+    found.map_err(|e| format!("cannot tell what is in use: {e}"))
 }
 
 fn asked_before(row: &ItemRow) -> Option<String> {
@@ -448,14 +452,6 @@ async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static
     if !still_there {
         return Ok(("already gone", None));
     }
-    let (scratch, path) = (state.config.scratch_dir.clone(), q.path.clone());
-    let holder = blocking(move || holders_of(Path::new(PROC), &scratch, std::slice::from_ref(&path)).map(|mut h| h.held.remove(&path)))
-        .await
-        .map_err(internal)?
-        .map_err(|e| internal(format!("cannot tell what is in use: {e}")))?;
-    if let Some(h) = holder {
-        return Err(ServiceError::Conflict(format!("an agent is using this worktree right now ({} pid {}); try again later", h.comm, h.pid)));
-    }
     if let Some(inner) = inner_worktree(&q.path) {
         return Err(ServiceError::Conflict(format!("this worktree holds another one ({}); remove that one first", inner.display())));
     }
@@ -463,6 +459,8 @@ async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static
         return Err(ServiceError::Conflict(format!("this worktree {why}; move or remove it first")));
     }
     let main = main_repo(&q.path).await.map_err(internal)?;
+    let (scratch, path) = (state.config.scratch_dir.clone(), q.path.clone());
+    let (topic_id, bytes) = blocking(move || (topic_of(&scratch, &path), tree_bytes(&path))).await.map_err(internal)?;
     let now = loss_of(&q.path).await.map_err(internal)?;
     if now.head != q.head || now.fingerprint != q.fingerprint {
         return Ok((CHANGED_SINCE, None));
@@ -470,8 +468,9 @@ async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static
     if stores_submodules(&q.path).await.map_err(internal)? {
         return Err(ServiceError::Conflict("this worktree holds a submodule stored in its git folder; move or remove it first".into()));
     }
-    let (scratch, path) = (state.config.scratch_dir.clone(), q.path.clone());
-    let (topic_id, bytes) = blocking(move || (topic_of(&scratch, &path), tree_bytes(&path))).await.map_err(internal)?;
+    if let Some(h) = holder_in(state.config.scratch_dir.clone(), q.path.clone()).await.map_err(internal)? {
+        return Err(ServiceError::Conflict(format!("an agent is using this worktree right now ({} pid {}); try again later", h.comm, h.pid)));
+    }
     remove_answered(&main, &q.path).await.map_err(internal)?;
     log_removal(topic_id.ok_or_else(|| internal("not in a topic folder".into()))?, KIND_WORKTREE, &q.path, bytes);
     let summary = if q.branch == "HEAD" { format!("removed; it was at commit {}", q.head) } else { format!("removed; branch {} kept", q.branch) };

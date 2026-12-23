@@ -169,14 +169,17 @@ pub(crate) async fn remove_answered(main: &Path, wt: &Path) -> Result<(), String
     remove_worktree(main, wt, true).await
 }
 
-/// Removes a merged worktree if every reason to keep it is still absent; else says which one appeared.
-pub(crate) async fn remove_merged(wt: &Path, gone: &[PathBuf], now: SystemTime) -> Result<Option<String>, String> {
+/// Removes a merged worktree if every reason to keep it is still absent, `in_use` asked last; else says which one appeared.
+pub(crate) async fn remove_merged(wt: &Path, gone: &[PathBuf], now: SystemTime, in_use: impl Future<Output = Result<Option<String>, String>>) -> Result<Option<String>, String> {
     let main = match judge_worktree(wt, now).await? {
         Verdict::Remove(main) => main,
         Verdict::Keep(reason) => return Ok(Some(reason.into())),
         Verdict::Unmerged(_) => return Ok(Some("changed while this sweep ran".into())),
     };
     if let Some(reason) = holds_other_work(wt, gone).await? {
+        return Ok(Some(reason));
+    }
+    if let Some(reason) = in_use.await? {
         return Ok(Some(reason));
     }
     remove_worktree(&main, wt, false).await?;
@@ -376,10 +379,12 @@ mod tests {
         let later = SystemTime::now() + 2 * WORKTREE_IDLE;
         assert!(matches!(judge_worktree(&wt, later).await, Ok(Verdict::Remove(_))));
         std::fs::write(wt.join(".env"), "KEY=1\n").unwrap();
-        assert_eq!(remove_merged(&wt, &[], later).await, Ok(Some("ignored files".into())));
+        assert_eq!(remove_merged(&wt, &[], later, async { Ok(None) }).await, Ok(Some("ignored files".into())));
         assert!(wt.join(".env").exists());
         std::fs::remove_file(wt.join(".env")).unwrap();
-        assert_eq!(remove_merged(&wt, &[], later).await, Ok(None));
+        assert_eq!(remove_merged(&wt, &[], later, async { Ok(Some("in use".into())) }).await, Ok(Some("in use".into())));
+        assert!(remove_merged(&wt, &[], later, async { Err("no /proc".into()) }).await.is_err() && wt.exists());
+        assert_eq!(remove_merged(&wt, &[], later, async { Ok(None) }).await, Ok(None));
         assert!(!wt.exists());
     }
 

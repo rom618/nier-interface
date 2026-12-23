@@ -141,7 +141,8 @@ mod tests {
         held.try_lock().unwrap();
         assert_eq!(remove(&f, None, |_| Ok(None)).unwrap(), Removal::Kept(BUILDING));
         assert!(f.target.join("debug/x").exists());
-        drop(held);
+        // Not drop: a child forked by another test still shares the lock until it execs.
+        held.unlock().unwrap();
         assert_eq!(remove(&f, None, |_| Ok(None)).unwrap(), Removal::Removed);
     }
 
