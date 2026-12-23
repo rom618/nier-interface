@@ -12,6 +12,7 @@ pub mod laposte;
 pub mod migrate;
 pub mod pending;
 pub mod perm_rules;
+pub mod search_all;
 pub mod slots;
 pub mod sort;
 pub mod sessions;
