@@ -81,13 +81,15 @@ async fn similar_of(state: &AppState, r: &ItemRow) -> ServiceResult<Option<Simil
 
 fn read_log(path: &Option<String>) -> Vec<String> {
     let Some(p) = path else { return Vec::new() };
-    let text = std::fs::read_to_string(p).unwrap_or_default();
-    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let bytes = std::fs::read(p).unwrap_or_default();
+    let lines: Vec<String> = String::from_utf8_lossy(&bytes).lines().map(str::to_string).collect();
     let skip = lines.len().saturating_sub(200);
     lines.into_iter().skip(skip).collect()
 }
 
 const SCRIPT_TEXT_MAX: u64 = 65_536;
+
+const NOTHING_RAN: &str = "The password window was closed, so nothing ran.";
 
 pub fn script_text(folder: &Path, cmd: &str) -> Option<String> {
     let path = Path::new(cmd).canonicalize().ok()?;
@@ -158,7 +160,8 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
         body,
         selected: (r.state == "selected").then(|| Selected { choice: r.choice.clone(), note: r.note.clone() }),
         source: r.source_file.zip(r.source_line).map(|(file, line)| SourceRef { file, line }),
-        run: r.run_state.clone().map(|state| RunView { state, exit_code: r.exit_code, log_path: r.log_path.clone(), lines: log.clone() }),
+        run_note: (r.state == "open" && r.run_state.as_deref() == Some("cancelled")).then(|| NOTHING_RAN.to_string()),
+        run: r.run_state.clone().filter(|s| s != "cancelled").map(|state| RunView { state, exit_code: r.exit_code, log_path: r.log_path.clone(), lines: log.clone() }),
         closed: (r.state == "closed").then(|| ClosedView { line: r.closed_line.clone().unwrap_or_default(), fail: r.closed_fail, blocking: r.blocking, log }),
         result: r.result_json.as_deref().and_then(|j| serde_json::from_str(j).ok()),
         topic_closed,
@@ -215,6 +218,10 @@ pub struct ClosedItem {
     /// What closing it did ("applied: ...", "sent to fun", "replied"); `dismissed` for an item dismissed without one.
     pub line: String,
     pub fail: bool,
+    /// A script whose last run failed, which can be run again.
+    pub can_run_again: bool,
+    /// Running it again asks for the password first.
+    pub sudo: bool,
     /// `person`, `agent` or `nier`; null when no closer was recorded.
     pub by: Option<String>,
     pub owner: String,
@@ -227,6 +234,8 @@ pub async fn closed_recent(state: &AppState, topic_id: Option<i64>) -> ServiceRe
     Ok(rows
         .into_iter()
         .map(|r| ClosedItem {
+            can_run_again: r.state == "closed" && r.failed_script(),
+            sudo: r.sudo,
             line: r.closed_line.unwrap_or_else(|| "dismissed".into()),
             id: r.id,
             kind: r.kind,
@@ -339,7 +348,17 @@ pub async fn take_outbox_block(state: &AppState, topic_id: i64) -> ServiceResult
 }
 
 pub fn results_event(thread_id: i64, block: &str, rows: &[ItemRow], sent_text: Option<&str>) -> Append {
-    let items: Vec<_> = rows.iter().map(|r| json!({"id": r.id, "line": result_line(r)})).collect();
+    let items: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            let mut item = json!({"id": r.id, "line": result_line(r)});
+            if r.kind == "script" && r.choice.as_deref() == Some("failed") {
+                item["script_failed"] = json!(true);
+                item["sudo"] = json!(r.sudo);
+            }
+            item
+        })
+        .collect();
     let mut body = json!({"text": block.trim_end(), "items": items});
     if let Some(sent) = sent_text {
         body["sent_text"] = json!(sent);

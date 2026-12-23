@@ -12,6 +12,7 @@ pub mod laposte;
 pub mod migrate;
 pub mod pending;
 pub mod perm_rules;
+pub mod search_all;
 pub mod slots;
 pub mod sort;
 pub mod sessions;
@@ -26,10 +27,21 @@ use sqlx::SqlitePool;
 pub type Pool = SqlitePool;
 pub type DbError = sqlx::Error;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+pub enum Stage {
+    Open,
+    Backup { dest: PathBuf, total: u64, pending: Vec<i64> },
+    Migrate { pending: Vec<i64> },
+}
+
 pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
+    connect_reporting(path, &|_| {}).await
+}
+
+pub async fn connect_reporting(path: &Path, report: &(dyn Fn(Stage) + Send + Sync)) -> Result<SqlitePool, sqlx::Error> {
+    report(Stage::Open);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -40,7 +52,11 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .foreign_keys(true)
         .busy_timeout(std::time::Duration::from_secs(30));
     let pool = SqlitePoolOptions::new().max_connections(8).connect_with(options).await?;
-    backup_before_migrations(&pool, path).await?;
+    let pending = pending_versions(&pool).await?;
+    backup_before_migrations(&pool, path, &pending, report).await?;
+    if !pending.is_empty() {
+        report(Stage::Migrate { pending });
+    }
     sqlx::migrate!("./migrations").run(&pool).await?;
     Ok(pool)
 }
@@ -50,18 +66,42 @@ pub async fn begin_write(pool: &SqlitePool) -> Result<sqlx::Transaction<'static,
     pool.begin_with("BEGIN IMMEDIATE").await
 }
 
-async fn backup_before_migrations(pool: &SqlitePool, path: &Path) -> Result<(), sqlx::Error> {
+async fn applied_versions(pool: &SqlitePool) -> Result<Option<Vec<i64>>, sqlx::Error> {
     let tracked: i64 = sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'").fetch_one(pool).await?;
     if tracked == 0 {
-        return Ok(());
+        return Ok(None);
     }
-    let applied: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success = 1").fetch_all(pool).await?;
-    if sqlx::migrate!("./migrations").iter().all(|m| applied.contains(&m.version)) {
+    Ok(Some(sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success = 1").fetch_all(pool).await?))
+}
+
+async fn pending_versions(pool: &SqlitePool) -> Result<Vec<i64>, sqlx::Error> {
+    let applied = applied_versions(pool).await?.unwrap_or_default();
+    Ok(sqlx::migrate!("./migrations").iter().map(|m| m.version).filter(|v| !applied.contains(v)).collect())
+}
+
+/// Versions applied in the database at `path` that this binary does not embed: such a database refuses this binary at start.
+pub async fn unknown_applied(path: &Path) -> Result<Vec<i64>, sqlx::Error> {
+    let options = SqliteConnectOptions::new().filename(path).read_only(true);
+    let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await?;
+    let applied = applied_versions(&pool).await?.unwrap_or_default();
+    pool.close().await;
+    let known: Vec<i64> = sqlx::migrate!("./migrations").iter().map(|m| m.version).collect();
+    Ok(applied.into_iter().filter(|v| !known.contains(v)).collect())
+}
+
+async fn backup_before_migrations(pool: &SqlitePool, path: &Path, pending: &[i64], report: &(dyn Fn(Stage) + Send + Sync)) -> Result<(), sqlx::Error> {
+    let Some(applied) = applied_versions(pool).await? else {
+        return Ok(());
+    };
+    if pending.is_empty() {
         return Ok(());
     }
     let version = applied.iter().copied().max().unwrap_or(0);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let dest = path.with_file_name(format!("{name}.before-{version}-{}", now_ms()));
+    let pages: i64 = sqlx::query_scalar("PRAGMA page_count").fetch_one(pool).await?;
+    let page_size: i64 = sqlx::query_scalar("PRAGMA page_size").fetch_one(pool).await?;
+    report(Stage::Backup { dest: dest.clone(), total: (pages * page_size) as u64, pending: pending.to_vec() });
     copy_consistent(pool, path, &dest).await?;
     tracing::info!(backup = %dest.display(), "database copied before pending migrations");
     prune_backups(path, &name);

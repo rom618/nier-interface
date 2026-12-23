@@ -59,6 +59,7 @@ pub struct ItemView {
     pub selected: Option<Selected>,
     pub source: Option<SourceRef>,
     pub run: Option<RunView>,
+    pub run_note: Option<String>,
     pub closed: Option<ClosedView>,
     pub result: Option<ItemResult>,
     pub topic_closed: bool,

@@ -13,7 +13,7 @@ const NIER: [string, string][] = [
   ["Ctrl Enter", "Send all answers"],
   ["Alt C, c", "Open Chat, the free conversation with no topic; again to go back. c without a message box"],
   ["Ctrl K, g", "Switch to any topic, pin it to a slot. In the composer Ctrl K kills to end of line, as in Claude Code. g without a message box"],
-  ["t", "Without a message box: go through what other topics block on you, one at a time, then review and send"],
+  ["t", "Without a message box: go through what waits in other topics, one conversation at a time; during it, t goes to the next one"],
   ["j k", "Move through the rail rows. Enter expands, a letter key picks a choice"],
   ["Alt, Ctrl", "Hold to show the slot numbers (Ctrl after half a second)"],
   ["Middle-click, x", "On a slot: close it. The topic stays and comes back to a slot when it needs you, or through Ctrl K"],

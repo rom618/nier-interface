@@ -89,7 +89,7 @@ export function navInitial(): NavSlice {
   };
 }
 
-export type Modal = null | "switcher" | "help" | "triage" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename" | "closed";
+export type Modal = null | "switcher" | "help" | "history" | "rewind" | "info" | "meta" | "move" | "perms" | "side" | "split" | "laposte" | "rename" | "closed";
 
 export interface ToastAction {
   label: string;

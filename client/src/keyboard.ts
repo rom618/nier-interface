@@ -1,7 +1,7 @@
 import { getState, set } from "./store/store";
 import { drafts } from "./logic/drafts";
-import { escAction, globalKeyAction, isTypingTarget, jumpIndex, letterKeys, typesIntoComposer } from "./logic/keys";
-import { rowChoices } from "./logic/outbox";
+import { escAction, globalKeyAction, isTypingTarget, jumpIndex, typesIntoComposer } from "./logic/keys";
+import { answeredThereOnly } from "./logic/outbox";
 import { choicesOf, cursorOf, initialForm, loneFree, refuseIndex, takesComment } from "./logic/promptForm";
 import {
   backgroundIt,
@@ -11,7 +11,7 @@ import {
   openSlot,
   placeCurrent,
   reopenClosedSlot,
-  openTriage,
+  openWalk,
   promptCommentEnter,
   promptCursor,
   promptFreeConfirm,
@@ -30,11 +30,8 @@ import {
   toggleDetail,
   toggleMeta,
   showTasks,
-  triBack,
-  triPick,
-  triRun,
-  triSend,
-  triSkip,
+  walkStep,
+  openWaitItem,
 } from "./store/actions";
 import { blockersOf, currentThread } from "./store/selectors";
 
@@ -121,36 +118,6 @@ export function promptKey(e: KeyboardEvent): boolean {
   return false;
 }
 
-function triKey(e: KeyboardEvent) {
-  const s = getState();
-  const tri = s.triage;
-  if (!tri) return;
-  const k = e.key;
-  if (tri.review) {
-    if (k === "ArrowLeft" || k === "Backspace") triBack();
-    return;
-  }
-  const item = s.items.find((t) => t.id === tri.queue[tri.i]);
-  if (!item) return;
-  if (k === "s") return triSkip();
-  if (k === "ArrowLeft" || k === "Backspace") return triBack();
-  if (item.kind === "script") {
-    if (k === "r" || k === "Enter") {
-      e.preventDefault();
-      void triRun();
-    }
-    return;
-  }
-  if (k === "Enter") {
-    e.preventDefault();
-    triPick(0);
-    return;
-  }
-  const lk = letterKeys(rowChoices(item).map((c) => c.label));
-  const i = lk.indexOf(k.toLowerCase());
-  if (i > -1) triPick(i);
-}
-
 function railKey(e: KeyboardEvent): boolean {
   const s = getState();
   if (!s.rail || s.modal || e.ctrlKey || e.metaKey || e.altKey) return false;
@@ -169,7 +136,8 @@ function railKey(e: KeyboardEvent): boolean {
   const item = s.items.find((t) => t.id === s.railCur);
   if (!item || item.closed) return false;
   if (k === "Enter") {
-    set({ openItemId: s.openItemId === item.id ? null : item.id });
+    if (answeredThereOnly(item)) openWaitItem(item);
+    else set({ openItemId: s.openItemId === item.id ? null : item.id });
     return true;
   }
   if (s.openItemId === item.id && !s.picks[item.id]) {
@@ -210,11 +178,6 @@ function onKeyDown(e: KeyboardEvent) {
     promptSubmit();
     return;
   }
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && s.modal === "triage" && s.triage?.review) {
-    e.preventDefault();
-    void triSend();
-    return;
-  }
   if (e.key === "Alt" && !e.repeat) {
     altOn(true);
     return;
@@ -241,10 +204,8 @@ function onKeyDown(e: KeyboardEvent) {
       doubleEsc: now - lastEsc < 700,
     });
     if (act === "back") set({ agSel: null });
-    else if (act === "closeModal") {
-      set({ triage: null });
-      setModal(null);
-    } else if (act === "denyPrompt") denyPrompt();
+    else if (act === "closeModal") setModal(null);
+    else if (act === "denyPrompt") denyPrompt();
     else if (act === "interrupt") interrupt();
     else if (act === "exitShell") set({ shell: false });
     else if (act === "clearDraft") window.dispatchEvent(new CustomEvent("nier-fill-composer", { detail: "" }));
@@ -264,7 +225,6 @@ function onKeyDown(e: KeyboardEvent) {
     inComposer,
     modalOpen,
     chatView: s.view === "chat",
-    triage: s.modal === "triage",
   });
 
   if (action?.type === "slot" && e.altKey) {
@@ -316,18 +276,19 @@ function onKeyDown(e: KeyboardEvent) {
     return;
   }
 
-  if (s.modal === "triage") {
-    triKey(e);
-    return;
-  }
   if (hasPrompt && !modalOpen && !isTypingTarget(target) && !e.altKey && !target?.closest("#prompt")) {
     if (promptKey(e)) return;
+  }
+  if (s.walk && action?.type === "walk") {
+    e.preventDefault();
+    walkStep(1);
+    return;
   }
   if (!isTypingTarget(target) && railKey(e)) return;
   if (typeIntoComposer(e, target)) return;
   if (!action) return;
   if (action.type === "chat") toggleChat();
-  else if (action.type === "triage") openTriage();
+  else if (action.type === "walk") openWalk();
   else if (action.type === "switcher") {
     e.preventDefault();
     setModal("switcher");

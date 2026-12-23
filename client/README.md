@@ -190,7 +190,7 @@ The look follows mockup a8 (kept outside this repo): tokens in
   your messages outside the box; `?` in an empty box opens Help; `/` after a space opens the commands menu
   mid-prompt; Ctrl+] then a character moves the caret on pi topics; "ultrathink" shows a tag.
 - `src/logic/`: pure, unit-tested rules (keys, slot assignment, prompt form, batching outbox,
-  event grouping, triage, thread state derivation, topic list, files, history paging, markdown
+  event grouping, the walk through what waits, thread state derivation, topic list, files, history paging, markdown
   notes, sort proposals and undo, backend address).
 - `src/store/`: one store (`store.ts`: `State` is the intersection of the slice states, `set`, `getState`,
   `useStore`), `runtime.ts` (`rt`: the module-level singletons: timers, the open stream, local ids, the

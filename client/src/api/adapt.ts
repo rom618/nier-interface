@@ -143,7 +143,7 @@ export function adaptEvent(raw: RawEvent): ConversationEvent | null {
         ...base,
         kind: "results",
         role: "system",
-        body: { text: str(b.text), items: Array.isArray(b.items) ? b.items.map((i) => ({ id: Number(obj(i).id), line: str(obj(i).line) })) : [] },
+        body: { text: str(b.text), items: Array.isArray(b.items) ? b.items.map((i) => ({ id: Number(obj(i).id), line: str(obj(i).line), ...(obj(i).script_failed === true ? { script_failed: true, sudo: obj(i).sudo === true } : {}) })) : [] },
       };
     default:
       return null;

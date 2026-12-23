@@ -22,6 +22,19 @@ leave a reply unread for hours.
   view. The amber count on the Other topics chip does the same across the other topics. Oldest
   first; clicking again while that thread is on screen goes to the next one, then wraps. A blocked
   row's chevron still folds it open to answer in place.
+- UC-attention-6 (e2e waiting.spec) Actor: rom. Trigger: "Go through them (N)" under Other topics,
+  or `t` when no message box takes it. Precondition: something blocks on me in another topic.
+  1. The oldest waiting conversation opens, with its real form; a bar under its head says
+     "Waiting on you: 1 of N", one entry per conversation.
+  2. "Next: <topic>" and "Previous" exist only when there is somewhere to go; "Back to <topic>"
+     ends the walk and returns where I was ("Done" when there was none).
+  3. Once nothing of the conversation waits the count reads "Answered" and Next (on the last one,
+     Back) is the main button. Nothing moves by itself. `t` goes to the next one when no field
+     or form has the keys.
+  - Alternatives: a conversation answered elsewhere before I reach it is skipped (N stays the
+    number of the start); opening any other conversation myself, or reloading, ends the walk.
+- UC-attention-7 (e2e waiting.spec) A question that came as a form, with no choices for its row,
+  has no chevron: the row and its "Open" link go to its conversation.
 - Alternatives: no notification for the topic on screen while the window has focus, nor later for
   what was seen then; nothing for what already waited when the app started; none for paused, done
   or archived topics; none in the web or phone build or in read-only mode; Settings, Notifications

@@ -4,6 +4,9 @@ export type Ms = number;
 type With<T, N> = Omit<T, keyof N> & N;
 
 export type HealthOut = G.HealthOut;
+export type BootHealthOut = G.BootHealthOut;
+export type BootStep = G.BootStep;
+export type HealthPhase = G.HealthPhase;
 export type UpdatePhase = G.Phase;
 export type UpdateState = G.UpdateState;
 export interface UpdateStatus { enabled: boolean; current: string; latest?: string | null; available: boolean; state?: UpdateState | null; claude_version?: string | null; checked_with: string; claude_newer: boolean; }
@@ -79,7 +82,8 @@ export interface ShellOutputBody { stdout: string; stderr: string; cwd: string |
 export interface ChipBody { text: string; link?: string; }
 export interface SystemBody { text: string; }
 export interface MarkerBody { kind: string; text: string; session_id?: string | null; context_tokens?: number | null; engine?: string | null; }
-export interface ResultsBody { text: string; items: { id: number; line: string }[]; }
+export interface ResultsItem { id: number; line: string; script_failed?: boolean; sudo?: boolean; }
+export interface ResultsBody { text: string; items: ResultsItem[]; }
 export interface FlowBody { item_id: number; line: string; state: "sent" | "pending"; fail?: boolean; log?: string[]; }
 
 export interface EventBodies {

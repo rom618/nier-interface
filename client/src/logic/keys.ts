@@ -12,7 +12,6 @@ export interface KeyContext {
   inComposer: boolean;
   modalOpen: boolean;
   chatView: boolean;
-  triage?: boolean;
 }
 
 export type GlobalAction =
@@ -27,7 +26,7 @@ export type GlobalAction =
   | { type: "meta" }
   | { type: "chat" }
   | { type: "background" }
-  | { type: "triage" }
+  | { type: "walk" }
   | { type: "help" }
   | { type: "agents" }
   | { type: "killLine" }
@@ -123,7 +122,6 @@ export function globalKeyAction(e: KeyLike, ctx: KeyContext): GlobalAction | nul
     return null;
   }
   if (e.altKey) {
-    if (ctx.triage) return null;
     if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !ctx.typing && !ctx.modalOpen && ctx.chatView)
       return { type: "jump", dir: e.key === "ArrowUp" ? -1 : 1 };
     if (e.code === "KeyP" && !e.shiftKey && ctx.chatView) return { type: "meta" };
@@ -134,7 +132,7 @@ export function globalKeyAction(e: KeyLike, ctx: KeyContext): GlobalAction | nul
   }
   if (ctx.modalOpen || ctx.typing) return null;
   if (e.key === "c") return { type: "chat" };
-  if (e.key === "t") return { type: "triage" };
+  if (e.key === "t") return { type: "walk" };
   if (e.key === "g") return { type: "switcher" };
   if (e.key === "?") return { type: "help" };
   if (e.key === "ArrowLeft") return { type: "agents" };

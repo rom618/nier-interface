@@ -122,3 +122,75 @@ async fn a_copy_is_refused_when_a_reader_keeps_the_wal_from_being_checkpointed()
     assert!(err.to_string().contains("wal checkpoint incomplete"), "{err}");
     assert!(!dest.exists());
 }
+
+async fn database_before_last(path: &std::path::Path) -> i64 {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(path).create_if_missing(true).foreign_keys(true))
+        .await
+        .unwrap();
+    let full = sqlx::migrate!("./migrations");
+    let last = full.iter().map(|m| m.version).max().unwrap();
+    let old = sqlx::migrate::Migrator { migrations: Cow::Owned(full.iter().filter(|m| m.version < last).cloned().collect()), ..sqlx::migrate::Migrator::DEFAULT };
+    old.run(&pool).await.unwrap();
+    pool.close().await;
+    last
+}
+
+fn describe(stage: nier::db::Stage) -> String {
+    match stage {
+        nier::db::Stage::Open => "open".into(),
+        nier::db::Stage::Backup { total, .. } => format!("backup {}", total > 0),
+        nier::db::Stage::Migrate { pending } => format!("migrate {pending:?}"),
+    }
+}
+
+#[tokio::test]
+async fn connect_reporting_reports_open_backup_then_migrate() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.db");
+    let last = database_before_last(&path).await;
+
+    let seen = std::sync::Mutex::new(Vec::new());
+    let copies = std::sync::Mutex::new(Vec::new());
+    let pool = nier::db::connect_reporting(&path, &|stage| {
+        if let nier::db::Stage::Backup { dest, pending, .. } = &stage {
+            copies.lock().unwrap().push((dest.clone(), pending.clone()));
+        }
+        seen.lock().unwrap().push(describe(stage));
+    })
+    .await
+    .unwrap();
+    pool.close().await;
+
+    assert_eq!(*seen.lock().unwrap(), vec!["open".to_string(), "backup true".to_string(), format!("migrate [{last}]")]);
+    let made = backups(dir.path());
+    assert_eq!(made.len(), 1, "{made:?}");
+    let copies = copies.lock().unwrap();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].0, dir.path().join(&made[0]));
+    assert_eq!(copies[0].1, vec![last]);
+}
+
+#[tokio::test]
+async fn nothing_pending_reports_only_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.db");
+    nier::db::connect(&path).await.unwrap().close().await;
+
+    let seen = std::sync::Mutex::new(Vec::new());
+    nier::db::connect_reporting(&path, &|stage| seen.lock().unwrap().push(describe(stage))).await.unwrap().close().await;
+    assert_eq!(*seen.lock().unwrap(), vec!["open".to_string()]);
+}
+
+#[tokio::test]
+async fn unknown_applied_lists_versions_this_binary_does_not_know() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.db");
+    let pool = nier::db::connect(&path).await.unwrap();
+    assert_eq!(nier::db::unknown_applied(&path).await.unwrap(), Vec::<i64>::new());
+
+    sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (99999, 'future', 1, x'00', 0)").execute(&pool).await.unwrap();
+    assert_eq!(nier::db::unknown_applied(&path).await.unwrap(), vec![99999]);
+    pool.close().await;
+}

@@ -118,8 +118,10 @@ interface Db {
 }
 
 const scriptLogs = new Map<number, string[]>();
+const scriptExits = new Map<number, number>();
 const undoers = new Map<number, () => void>();
 let db: Db = seed();
+let boot: Record<string, unknown> | null = null;
 const diskState = { full: false, low: false, free_bytes: 50 * 1024 ** 3, path: "/" };
 const ENGINE_NAMES = ["claude-code", "pi", "codex", "agy"];
 const hooks = { delay: 0, failDelivery: false, holdDelivery: false, holdRead: false, holdReply: false, hold: false, failPost: 0 };
@@ -473,11 +475,11 @@ function seed(): Db {
   workers[8].state = "working";
 
   const ended: ClosedItem[] = [
-    { id: 90, kind: "proposal", short: "set the kind of radis to area", text: "Make radis an area: it has several threads", topic_id: 1, state: "closed", line: "applied: set the kind of radis to area", fail: false, by: "person", owner: "person", at: m(50) },
-    { id: 91, kind: "later", short: "La Poste U1: to test with a real message", text: "La Poste U1: to test here with a real message from a colleague, then propose", topic_id: 1, state: "closed", line: "done by the agent: tested with Ana's message", fail: false, by: "agent", owner: "agent", at: m(130) },
-    { id: 92, kind: "route", short: "This goes to fun", text: "This goes to fun", topic_id: 5, state: "closed", line: "sent to fun", fail: false, by: "person", owner: "person", at: m(300) },
-    { id: 93, kind: "later", short: "La Poste · Ana (laptop)", text: "La Poste · Ana (laptop)", topic_id: 9, state: "closed", line: "replied", fail: false, by: "person", owner: "person", at: m(1600) },
-    { id: 94, kind: "later", short: "Prune the old snapshots", text: "Prune the old snapshots", topic_id: 1, state: "dismissed", line: "dismissed", fail: false, by: "person", owner: "person", at: m(4000) },
+    { id: 90, kind: "proposal", short: "set the kind of radis to area", text: "Make radis an area: it has several threads", topic_id: 1, state: "closed", line: "applied: set the kind of radis to area", fail: false, can_run_again: false, sudo: false, by: "person", owner: "person", at: m(50) },
+    { id: 91, kind: "later", short: "La Poste U1: to test with a real message", text: "La Poste U1: to test here with a real message from a colleague, then propose", topic_id: 1, state: "closed", line: "done by the agent: tested with Ana's message", fail: false, can_run_again: false, sudo: false, by: "agent", owner: "agent", at: m(130) },
+    { id: 92, kind: "route", short: "This goes to fun", text: "This goes to fun", topic_id: 5, state: "closed", line: "sent to fun", fail: false, can_run_again: false, sudo: false, by: "person", owner: "person", at: m(300) },
+    { id: 93, kind: "later", short: "La Poste · Ana (laptop)", text: "La Poste · Ana (laptop)", topic_id: 9, state: "closed", line: "replied", fail: false, can_run_again: false, sudo: false, by: "person", owner: "person", at: m(1600) },
+    { id: 94, kind: "later", short: "Prune the old snapshots", text: "Prune the old snapshots", topic_id: 1, state: "dismissed", line: "dismissed", fail: false, can_run_again: false, sudo: false, by: "person", owner: "person", at: m(4000) },
   ];
 
   return {
@@ -683,7 +685,7 @@ function publish(item: Item) {
 function closeItem(item: Item, line: string, fail = false, log: string[] = [], by: ClosedItem["by"] = "person", state: ClosedItem["state"] = "closed") {
   item.state = "closed";
   item.closed = { line, fail, blocking: item.blocking, log };
-  db.ended.unshift({ id: item.id, kind: item.kind, short: item.short, text: item.text, topic_id: item.topic_id, state, line, fail, by, owner: item.owner ?? "person", at: Date.now() });
+  db.ended.unshift({ id: item.id, kind: item.kind, short: item.short, text: item.text, topic_id: item.topic_id, state, line, fail, can_run_again: fail && item.kind === "script", sudo: item.sudo ?? false, by, owner: item.owner ?? "person", at: Date.now() });
   item.selected = null;
   publish(item);
   if (isPending(item)) emit("pending", { type: "pending", pending_id: item.id, thread_id: item.thread_id, kind: item.kind, open: false });
@@ -1066,6 +1068,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   const m = req.method ?? "GET";
   let r: RegExpExecArray | null;
 
+  if (boot && path.startsWith("/api/")) return json(res, 503, boot);
+
   if (path === "/api/stream") {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
     res.write(`event: hello\ndata: ${JSON.stringify({ type: "hello", build: "fake", api: 1, disk: diskState })}\n\n`);
@@ -1085,6 +1089,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       timers.forEach(clearTimeout);
       timers.clear();
       undoers.clear();
+      scriptExits.clear();
       db = seed();
       poolPending = 0;
       hooks.delay = 0;
@@ -1099,12 +1104,23 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       Object.assign(laposte, { state: "off", detail: null, sent: [], replies: [], refused: [] });
       Object.assign(update, { enabled: false, current: "fake", latest: null, available: false, state: null });
       Object.assign(me, { read_only: false, mirror: false, as_of: null, host_label: null });
+      boot = null;
       held = [];
       heldId = 1;
       failing.clear();
       for (const c of clients) c.end();
       clients.clear();
       return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/boot") {
+      if (b.off) {
+        boot = null;
+        return json(res, 200, { ok: true });
+      }
+      boot = { ok: false, phase: "migrating", step: b.step, since: Date.now(), done: b.done, total: b.total, pending: b.pending, pid: 1, build: "fake", api: 1, error: "the database is being updated" };
+      for (const c of clients) c.end();
+      clients.clear();
+      return json(res, 200, boot);
     }
     if (path === "/dev/usage") {
       db.usageModel = b.model === "pool" ? "pool" : "accounts";
@@ -1327,6 +1343,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/dev/run-lines") {
       scriptLogs.set(Number(b.id), b.lines as string[]);
+      if (b.exit) scriptExits.set(Number(b.id), Number(b.exit));
+      else scriptExits.delete(Number(b.id));
       return json(res, 200, {});
     }
     if (path === "/dev/shell") {
@@ -1393,7 +1411,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       { name: "agy", label: "Antigravity", capabilities: ["session_id", "models"], models: [{ id: "gemini-pro", label: "Gemini Pro", group: "main", provider: null }], efforts: [], default_model: null, default_effort: null, models_error: null },
     ]);
   }
-  if (path === "/api/health" && m === "GET") return json(res, diskState.full ? 503 : 200, { ok: !diskState.full, workers: 1, db: true, disk_full: diskState.full, disk_free: diskState.free_bytes, delivering: 0, build: "fake", api: 1 });
+  if (path === "/api/health" && m === "GET") return json(res, diskState.full ? 503 : 200, { ok: !diskState.full, workers: 1, db: true, disk_full: diskState.full, disk_free: diskState.free_bytes, delivering: 0, build: "fake", api: 1, phase: "ready", pid: 1 });
   if (path === "/api/topics" && m === "GET") return json(res, 200, db.topics.map(topicView));
   if ((r = /^\/api\/threads\/(\d+)\/tasks$/.exec(path)) && m === "GET") {
     if (!findThread(Number(r[1]))) return json(res, 404, { error: "no such thread" });
@@ -1822,9 +1840,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const item = db.items.find((i) => i.id === Number(r![1]));
     if (!item) return json(res, 404, { error: "no item" });
     if (item.kind !== "script") return json(res, 400, { error: "only script items can run" });
-    if (item.state !== "open" || item.run) return json(res, 409, { error: "script already ran or is running" });
+    const again = item.state === "closed" && item.run?.state === "failed";
+    if (!again && (item.state !== "open" || item.run)) return json(res, 409, { error: "script already ran or is running" });
     if (item.sudo) return json(res, 409, { error: "no polkit authentication agent runs in this session" });
     const log = scriptLogs.get(item.id) ?? ["exit 0"];
+    const exit = scriptExits.get(item.id) ?? 0;
+    item.state = "open";
+    item.closed = null;
+    db.ended = db.ended.filter((e) => e.id !== item.id);
     item.run = { state: "running", lines: [] };
     let i = 0;
     const step = () => {
@@ -1832,6 +1855,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         item.run!.lines.push(log[i++]);
         publish(item);
         later(300, step);
+      } else if (exit) {
+        const line = `${item.name}: failed (note: ${again ? "run again; " : ""}exit ${exit})`;
+        item.run = { state: "failed", exit_code: exit, lines: log };
+        addEvent(item.thread_id, "results", { text: line, items: [{ id: item.id, line, script_failed: true, sudo: item.sudo }] }, "system");
+        closeItem(item, line, true, log);
       } else {
         item.run = { state: "done", exit_code: 0, lines: log };
         closeItem(item, `ran ${item.name}, log ${log.length} lines`, false, log);

@@ -11,6 +11,7 @@ pub mod message;
 pub mod mirror;
 pub mod models;
 pub mod mirror_watch;
+pub mod boot_status;
 pub mod bootstrap;
 pub mod bugs;
 pub mod change_log;
