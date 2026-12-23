@@ -118,6 +118,18 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   another item (owner person). The bootstrap ITEMS_RULE and the `signal` description say
   `todo-for-you` is only for a step the user asked to be reminded of or put off, never for the
   agent's own next steps (to test, to finish, to propose).
+- UC-todo-13 an agent's to-do that waits. Trigger: a worker presses `todo-for-me` with `data.not_before`
+  (a date, `YYYY-MM-DD` meaning 09:00 local, or a time) and or `data.after_item` (an item id), or
+  `todo-wait` on a to-do of its topic (`data.id`; a null key clears that part), or an agent uses the
+  same fields on `POST /api/agent/items` and `/items/{id}/update`. Main: the wait is stored on the item;
+  with both parts both must be met; items chain (C after B after A). Failures (400, nothing written):
+  an item of the person, the item itself, an unknown item (or one of another private topic), one
+  already over, a cycle, a date that does not exist or more than 2 years ahead. Result: the answer
+  says what it waits for.
+- UC-todo-14 due to-dos are marked. Trigger: the date passed and the linked item is over (closed,
+  dismissed, gone, or a script that ran). Main: the to-do reads `due` in `topic_items` and in the
+  bootstrap open items, where it comes first; a waiting one reads `after #12` or `from <date>`; the
+  "Kept by the agent" list shows the same text as a tag.
 - UC-todo-10 agent API owner. Main: `POST /api/agent/items` requires `owner`, `person` (rom must do or
   check it) or `agent` (work handed to a topic's sessions, the bootstrap's "tell the <name> topic"
   way); a missing or other value is 400. The answer's item carries `owner`. An add (when it

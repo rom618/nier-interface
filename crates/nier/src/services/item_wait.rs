@@ -3,7 +3,7 @@ use crate::db::items::{self as iq, ItemRow};
 use crate::db::{item_wake as wq, now_ms, topics as tq};
 use crate::error::{ServiceError, ServiceResult};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_AHEAD_MS: i64 = 731 * 24 * 3600 * 1000;
 const DATE_HELP: &str = "not_before must be YYYY-MM-DD, YYYY-MM-DD HH:MM or an RFC 3339 time with an offset";
@@ -163,6 +163,37 @@ pub async fn describe(state: &AppState, item: &ItemRow, now: i64) -> ServiceResu
     Ok(Some(parts.join(" and ")))
 }
 
+pub async fn describe_new(state: &AppState, wait: Wait, now: i64) -> ServiceResult<Option<String>> {
+    let row = ItemRow { kind: "later".into(), owner: "agent".into(), state: "open".into(), not_before: wait.not_before, after_item: wait.after_item, ..Default::default() };
+    describe(state, &row, now).await
+}
+
+fn marked(short: &str, wait: &str) -> String {
+    short.strip_suffix(')').map_or_else(|| short.to_string(), |head| format!("{head}, {wait})"))
+}
+
+/// The open to-dos of a topic as the worker's bootstrap lists them, its due ones first.
+pub async fn todo_marks(state: &AppState, topic_id: i64, limit: i64) -> ServiceResult<Vec<(i64, String)>> {
+    let now = now_ms();
+    let mut waits = BTreeMap::new();
+    for row in iq::list(&state.pool, Some(topic_id), None, false).await? {
+        if let Some(wait) = describe(state, &row, now).await? {
+            waits.insert(row.id, wait);
+        }
+    }
+    let mut out: Vec<(i64, String, bool)> = tq::open_todo_items(&state.pool, topic_id, i64::MAX)
+        .await?
+        .into_iter()
+        .map(|i| match waits.get(&i.id) {
+            Some(wait) => (i.id, marked(&i.short, wait), wait == "due"),
+            None => (i.id, i.short, false),
+        })
+        .collect();
+    out.sort_by_key(|(_, _, due)| !due);
+    out.truncate(usize::try_from(limit).unwrap_or(0));
+    Ok(out.into_iter().map(|(id, short, _)| (id, short)).collect())
+}
+
 async fn date_ms(state: &AppState, text: &str, now: i64) -> ServiceResult<i64> {
     let (value, local) = match parse_not_before(text).map_err(ServiceError::BadRequest)? {
         When::Local(v) => (v, true),
@@ -292,6 +323,11 @@ mod tests {
         assert!(is_due(&row, None, 0), "a linked item that is gone is over");
         assert!(!is_due(&ItemRow { owner: "person".into(), ..row.clone() }, None, 0));
         assert!(!is_due(&ItemRow { state: "closed".into(), ..row }, None, 0));
+    }
+
+    #[test]
+    fn a_wait_goes_inside_the_own_to_do_mark() {
+        assert_eq!(marked("back up (your own to-do)", "after #12"), "back up (your own to-do, after #12)");
     }
 
     #[test]

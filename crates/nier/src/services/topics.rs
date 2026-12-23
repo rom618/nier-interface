@@ -168,7 +168,7 @@ fn doc_page_changed(page: &str, topic: &q::TopicRow) -> bool {
 }
 
 pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, engine: &str) -> ServiceResult<crate::services::bootstrap::TopicBlock> {
-    let items = q::open_todo_items(&state.pool, topic.id, BLOCK_ITEMS).await?;
+    let items = crate::services::item_wait::todo_marks(state, topic.id, BLOCK_ITEMS).await?;
     let open_total = q::open_todo_total(&state.pool, topic.id).await?;
     let chat_topics = if topic.kind == TopicKind::Chat.as_str() { Some(chat_topic_list(state, crate::services::bootstrap::MAX_CHAT_TOPICS).await?.into_iter().map(|t| (t.id, t.name, t.goal)).collect()) } else { None };
     Ok(crate::services::bootstrap::TopicBlock {
@@ -177,7 +177,7 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, 
         goal: topic.goal.clone(),
         doc_page: topic.doc_page.clone(),
         notes: topic.notes.clone(),
-        open_items: items.into_iter().map(|i| (i.id, i.short)).collect(),
+        open_items: items,
         open_total,
         folder: topic.folder.clone(),
         scratch: crate::services::topic_files::scratch_dir(&state.config, topic.id).to_string_lossy().into_owned(),

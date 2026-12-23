@@ -3537,7 +3537,13 @@ components:
       - blocking
       - created
       - owner
+      - due
       properties:
+        after_item:
+          type:
+          - integer
+          - 'null'
+          format: int64
         blocking:
           type: boolean
         closed_line:
@@ -3547,11 +3553,18 @@ components:
         created:
           type: integer
           format: int64
+        due:
+          type: boolean
         id:
           type: integer
           format: int64
         kind:
           type: string
+        not_before:
+          type:
+          - integer
+          - 'null'
+          format: int64
         owner:
           type: string
         short:
@@ -4185,10 +4198,21 @@ components:
       - text
       - owner
       properties:
+        after_item:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: 'owner `agent` only: the to-do is due once this item is over.'
         dry_run:
           type: boolean
         kind:
           type: string
+        not_before:
+          type:
+          - string
+          - 'null'
+          description: 'owner `agent` only: the to-do is not due before this date.'
         owner:
           $ref: '#/components/schemas/Owner'
           description: '`person`: the user must do or check it (their Later list); `agent`: a to-do for the topic''s sessions, shown with its tasks.'
@@ -7202,8 +7226,19 @@ components:
     UpdateItemIn:
       type: object
       properties:
+        after_item:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: absent keeps, null clears.
         dry_run:
           type: boolean
+        not_before:
+          type:
+          - string
+          - 'null'
+          description: absent keeps, null clears.
         text:
           type:
           - string

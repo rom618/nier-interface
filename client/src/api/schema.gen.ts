@@ -64,11 +64,14 @@ export interface Advice {
 }
 
 export interface AgentItem {
+  after_item?: number | null;
   blocking: boolean;
   closed_line?: string | null;
   created: number;
+  due: boolean;
   id: number;
   kind: string;
+  not_before?: number | null;
   owner: string;
   short: string;
   state: string;
@@ -279,8 +282,10 @@ export interface CreateIn {
 }
 
 export interface CreateItemIn {
+  after_item?: number | null;
   dry_run?: boolean;
   kind: string;
+  not_before?: string | null;
   owner: Owner;
   text: string;
   topic: string;
@@ -1249,7 +1254,9 @@ export interface UndoOut {
 }
 
 export interface UpdateItemIn {
+  after_item?: number | null;
   dry_run?: boolean;
+  not_before?: string | null;
   text?: string | null;
   topic?: string | null;
 }

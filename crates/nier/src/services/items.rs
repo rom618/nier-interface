@@ -247,15 +247,20 @@ pub struct TodoItemView {
     pub short: String,
     pub text: String,
     pub owner: String,
+    pub wait: Option<String>,
 }
 
 pub async fn open_todo(state: &AppState, topic_id: i64) -> ServiceResult<Vec<TodoItemView>> {
-    Ok(q::list(&state.pool, Some(topic_id), None, false)
-        .await?
-        .into_iter()
-        .filter(|r| r.state == "open" && (r.kind == "later" || r.kind == "check") && r.laposte_mid.is_none())
-        .map(|r| TodoItemView { id: r.id, kind: r.kind, short: r.short, text: r.text, owner: r.owner })
-        .collect())
+    let now = now_ms();
+    let mut out = Vec::new();
+    for r in q::list(&state.pool, Some(topic_id), None, false).await? {
+        if r.state == "open" && (r.kind == "later" || r.kind == "check") && r.laposte_mid.is_none() {
+            let wait = crate::services::item_wait::describe(state, &r, now).await?;
+            out.push(TodoItemView { id: r.id, kind: r.kind, short: r.short, text: r.text, owner: r.owner, wait });
+        }
+    }
+    out.sort_by_key(|i| i.wait.as_deref() != Some("due"));
+    Ok(out)
 }
 
 pub async fn outbox(state: &AppState, topic_id: i64) -> ServiceResult<Vec<ItemView>> {
