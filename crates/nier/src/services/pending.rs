@@ -277,11 +277,17 @@ async fn attach_preface(state: &AppState, thread_id: i64, pending_id: i64) -> Se
             break text;
         }
         if std::time::Instant::now() >= deadline {
+            tracing::info!(target: "applog", component = "pending", thread_id, pending = pending_id, reason = "dialog not seen on the pane within the wait", "no preface for the question");
             return Ok(());
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     };
-    if text.is_empty() || !q::set_preface(&state.pool, pending_id, &text).await? {
+    if text.is_empty() {
+        tracing::info!(target: "applog", component = "pending", thread_id, pending = pending_id, reason = "no text above the dialog", "no preface for the question");
+        return Ok(());
+    }
+    if !q::set_preface(&state.pool, pending_id, &text).await? {
+        tracing::info!(target: "applog", component = "pending", thread_id, pending = pending_id, reason = "the question was answered before its text was read", "no preface for the question");
         return Ok(());
     }
     if let Some(item) = items_q::by_pending(&state.pool, pending_id).await? {
