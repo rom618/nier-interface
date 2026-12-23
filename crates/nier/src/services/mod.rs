@@ -60,6 +60,7 @@ pub mod redact;
 pub mod retention;
 pub mod routing;
 pub mod run_topic;
+pub mod scratch_remove;
 pub mod scratch_scan;
 pub mod scratch_sweep;
 pub mod scratch_worktree;

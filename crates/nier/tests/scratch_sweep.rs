@@ -767,3 +767,18 @@ async fn a_change_deep_in_the_files_or_in_the_history_counts_as_the_last_change(
         "{r:?}"
     );
 }
+
+#[tokio::test]
+async fn a_leftover_of_an_interrupted_removal_goes_at_the_next_pass() {
+    let fx = fixture().await;
+    let left = fx.work.join("target.nier-removing-1700000000000");
+    std::fs::create_dir_all(left.join("debug")).unwrap();
+    std::fs::write(left.join("debug/big.bin"), vec![0u8; 4096]).unwrap();
+    let held = fx.work.join("other.nier-removing-1700000000001");
+    std::fs::create_dir_all(&held).unwrap();
+    let not_ours = fx.work.join("notes.nier-removing-soon");
+    std::fs::create_dir_all(&not_ours).unwrap();
+    let _running = sleep_in(&held);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert!(!left.exists() && held.exists() && not_ours.exists(), "{r:?}");
+}

@@ -4,6 +4,7 @@ use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::proc_use::{Holder, Holders};
 use crate::services::items::{self, ItemAnswer, ItemResult, ItemView};
+use crate::services::scratch_remove::{Removal, holder_of_any, remove_build};
 use crate::services::scratch_scan::{Found, Kind, PROC, checkout, find, holders_of, newest_mtime, topic_dirs, tree_bytes};
 use crate::services::scratch_worktree::{Loss, Unmerged, Verdict, git_out, holds_other_work, is_idle, judge_worktree, loss_of, main_repo, remove_worktree};
 use crate::services::{topic_files, topics};
@@ -140,17 +141,17 @@ impl Sweep {
                 gone.push(wt.path.clone());
             }
         }
-        for t in found.iter().filter(|f| f.kind == Kind::Target) {
+        for t in found.iter().filter(|f| matches!(f.kind, Kind::Target | Kind::Leftover)) {
             if gone.iter().any(|g| t.path.starts_with(g)) {
                 continue;
             }
-            self.target(topic_id, &t.path).await;
+            self.target(topic_id, &t.path, t.kind == Kind::Leftover).await;
         }
     }
 
-    async fn target(&mut self, topic_id: i64, dir: &Path) {
+    async fn target(&mut self, topic_id: i64, dir: &Path, leftover: bool) {
         let newest = newest_mtime(dir, 2);
-        if !newest.is_some_and(|t| is_idle(t, self.now, TARGET_IDLE)) {
+        if !leftover && !newest.is_some_and(|t| is_idle(t, self.now, TARGET_IDLE)) {
             return self.skip(topic_id, dir, "build folder used within 3 days");
         }
         if let Some(reason) = self.held.get(dir).map(Holder::reason) {
@@ -162,9 +163,11 @@ impl Sweep {
             if self.taken_since_the_survey(topic_id, dir, newest).await {
                 return;
             }
-            let owned = dir.to_path_buf();
-            match blocking(move || std::fs::remove_dir_all(owned)).await {
-                Ok(Ok(())) => {}
+            let (scratch, owned) = (self.scratch.clone(), dir.to_path_buf());
+            match blocking(move || remove_build(&scratch, &owned, newest, |paths| holder_of_any(Path::new(PROC), &scratch, paths))).await {
+                Ok(Ok(Removal::Removed)) => {}
+                Ok(Ok(Removal::Held(h))) => return self.skip(topic_id, dir, &h.reason()),
+                Ok(Ok(Removal::Used)) => return self.skip(topic_id, dir, "used while this sweep ran"),
                 Ok(Err(e)) => return self.fail(topic_id, dir, &e.to_string()),
                 Err(e) => return self.fail(topic_id, dir, &e),
             }

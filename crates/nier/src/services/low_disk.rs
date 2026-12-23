@@ -6,6 +6,7 @@ use crate::services::disk;
 use crate::services::{items, topics};
 use crate::services::ports::WorkerControl;
 use crate::services::proc_use::{Holder, Holders};
+use crate::services::scratch_remove::{Removal, holder_of_any, remove_build};
 use crate::services::scratch_scan::{Kind, PROC, find, holders_of, newest_mtime, topic_dirs, tree_bytes};
 use crate::services::scratch_sweep::{self, SweepEntry, SweepSkip};
 use serde::Serialize;
@@ -160,25 +161,28 @@ fn hold_of(holder: Option<&Holder>, live: bool, idle: Duration, limits: &Limits)
 
 struct Survey {
     cands: Vec<Candidate>,
+    leftovers: Vec<Candidate>,
     unreadable: Vec<(i64, PathBuf)>,
     blind: usize,
 }
 
 fn survey(scratch: &Path, proc_root: &Path, live: &BTreeSet<i64>, now: SystemTime, limits: &Limits) -> std::io::Result<Survey> {
     let mut seen = Vec::new();
+    let mut aside = Vec::new();
     let mut unreadable = Vec::new();
     for (topic_id, dir) in topic_dirs(scratch) {
         for found in find(&dir.join(crate::services::topic_files::WORK)) {
-            if found.kind != Kind::Target {
+            if !matches!(found.kind, Kind::Target | Kind::Leftover) {
                 continue;
             }
             match newest_mtime(&found.path, 2) {
-                Some(last_use) => seen.push((topic_id, found.path, last_use)),
+                Some(last_use) if found.kind == Kind::Target => seen.push((topic_id, found.path, last_use)),
+                Some(last_use) => aside.push((topic_id, found.path, last_use)),
                 None => unreadable.push((topic_id, found.path)),
             }
         }
     }
-    let paths: Vec<PathBuf> = seen.iter().map(|(_, p, _)| p.clone()).collect();
+    let paths: Vec<PathBuf> = seen.iter().chain(&aside).map(|(_, p, _)| p.clone()).collect();
     let Holders { held, unreadable: blind } = if paths.is_empty() { Holders::default() } else { holders_of(proc_root, scratch, &paths)? };
     let cands = seen
         .into_iter()
@@ -188,7 +192,14 @@ fn survey(scratch: &Path, proc_root: &Path, live: &BTreeSet<i64>, now: SystemTim
             Candidate { topic_id, path, last_use, hold }
         })
         .collect();
-    Ok(Survey { cands, unreadable, blind })
+    let leftovers = aside
+        .into_iter()
+        .map(|(topic_id, path, last_use)| {
+            let hold = held.get(&path).map_or(Hold::Free, |h| Hold::Process(h.clone()));
+            Candidate { topic_id, path, last_use, hold }
+        })
+        .collect();
+    Ok(Survey { cands, leftovers, unreadable, blind })
 }
 
 struct Pass<'a, L> {
@@ -259,20 +270,28 @@ impl<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64>>>> Pass<'_, L>
         Ok(u64::try_from(bytes).unwrap_or(0))
     }
 
+    fn held_now(&mut self, c: &Candidate, h: &Holder) {
+        self.report.kept_process += 1;
+        self.skip(c.topic_id, &c.path, &h.reason());
+        if self.report.mode == Mode::Urgent {
+            self.warn_held(c, h);
+        }
+    }
+
+    fn used_now(&mut self, c: &Candidate) {
+        self.report.kept_recent += 1;
+        self.skip(c.topic_id, &c.path, "used while this pass ran");
+    }
+
     async fn taken_since_the_survey(&mut self, c: &Candidate) -> ServiceResult<bool> {
         let (proc_root, scratch, path) = (self.proc_root.to_path_buf(), self.scratch.clone(), c.path.clone());
         let holder = blocking(move || holders_of(&proc_root, &scratch, std::slice::from_ref(&path)).map(|mut h| h.held.remove(&path))).await?.map_err(in_use_error)?;
         if let Some(h) = holder {
-            self.report.kept_process += 1;
-            self.skip(c.topic_id, &c.path, &h.reason());
-            if self.report.mode == Mode::Urgent {
-                self.warn_held(c, &h);
-            }
+            self.held_now(c, &h);
             return Ok(true);
         }
         if self.report.mode != Mode::Urgent && newest_mtime(&c.path, 2) != Some(c.last_use) {
-            self.report.kept_recent += 1;
-            self.skip(c.topic_id, &c.path, "used while this pass ran");
+            self.used_now(c);
             return Ok(true);
         }
         Ok(false)
@@ -285,10 +304,22 @@ impl<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64>>>> Pass<'_, L>
             if self.taken_since_the_survey(c).await? {
                 return Ok(0);
             }
-            let owned = c.path.clone();
-            if let Err(e) = blocking(move || std::fs::remove_dir_all(owned)).await? {
-                self.fail(c.topic_id, &c.path, &e.to_string());
-                return Ok(0);
+            let (proc_root, scratch, owned) = (self.proc_root.to_path_buf(), self.scratch.clone(), c.path.clone());
+            let used = (self.report.mode != Mode::Urgent).then_some(c.last_use);
+            match blocking(move || remove_build(&scratch, &owned, used, |paths| holder_of_any(&proc_root, &scratch, paths))).await? {
+                Ok(Removal::Removed) => {}
+                Ok(Removal::Held(h)) => {
+                    self.held_now(c, &h);
+                    return Ok(0);
+                }
+                Ok(Removal::Used) => {
+                    self.used_now(c);
+                    return Ok(0);
+                }
+                Err(e) => {
+                    self.fail(c.topic_id, &c.path, &e.to_string());
+                    return Ok(0);
+                }
             }
             self.memory.sizes.remove(&c.path);
             let path = c.path.to_string_lossy();
@@ -306,6 +337,17 @@ impl<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64>>>> Pass<'_, L>
             status: status.into(),
         });
         Ok(bytes)
+    }
+
+    async fn clear_leftovers(&mut self, leftovers: &[Candidate]) -> ServiceResult<()> {
+        for c in leftovers {
+            if matches!(c.hold, Hold::Process(_)) {
+                self.keep(c);
+            } else {
+                self.remove(c, Tier::Free).await?;
+            }
+        }
+        Ok(())
     }
 
     async fn held_since_the_survey(&self, c: &Candidate, limits: &Limits) -> ServiceResult<Option<Candidate>> {
@@ -436,6 +478,7 @@ where
     for (topic_id, path) in &found.unreadable {
         pass.skip(*topic_id, path, "cannot read");
     }
+    pass.clear_leftovers(&found.leftovers).await?;
     if mode == Mode::Size {
         pass.fit_topics(&found.cands, limits).await?;
     } else {

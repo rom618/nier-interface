@@ -6,6 +6,7 @@ use std::time::SystemTime;
 pub(crate) const PROC: &str = "/proc";
 pub(crate) const WALK_CAP: usize = 1_000_000;
 const SCAN_DEPTH: u8 = 3;
+pub(crate) const LEFTOVER: &str = ".nier-removing-";
 const RUSTC_INFO: &str = ".rustc_info.json";
 const CACHEDIR_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 const BY_CARGO: &[u8] = b"created by cargo";
@@ -62,6 +63,7 @@ pub(crate) fn tree_bytes(root: &Path) -> i64 {
 pub(crate) enum Kind {
     Target,
     Worktree,
+    Leftover,
     Plain,
 }
 
@@ -109,7 +111,15 @@ fn is_target(dir: &Path) -> bool {
     marked && !has_git(dir) && entries(dir).is_some_and(|all| all.iter().all(|(name, t, p)| is_cargo_output(name, *t, p) || (t.is_dir() && is_triple(p))))
 }
 
+fn is_leftover(dir: &Path) -> bool {
+    let parts = dir.file_name().and_then(|n| n.to_str()).and_then(|n| n.rsplit_once(LEFTOVER));
+    !has_git(dir) && parts.is_some_and(|(name, at)| !name.is_empty() && !at.is_empty() && at.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn classify(dir: &Path) -> Kind {
+    if is_leftover(dir) {
+        return Kind::Leftover;
+    }
     if is_target(dir) {
         return Kind::Target;
     }
@@ -149,7 +159,7 @@ fn claude_worktrees(dir: &Path, depth: u8, out: &mut Vec<Found>) {
     }
     for child in subdirs(&worktrees) {
         match classify(&child) {
-            Kind::Target => out.push(Found { kind: Kind::Target, path: child, depth: depth + 1 }),
+            kind @ (Kind::Target | Kind::Leftover) => out.push(Found { kind, path: child, depth: depth + 1 }),
             Kind::Worktree => {
                 out.push(Found { kind: Kind::Worktree, path: child.clone(), depth: depth + 1 });
                 checkout(&child, depth + 1, out);
@@ -162,7 +172,7 @@ fn claude_worktrees(dir: &Path, depth: u8, out: &mut Vec<Found>) {
 pub(crate) fn checkout(dir: &Path, depth: u8, out: &mut Vec<Found>) {
     for child in visible_subdirs(dir) {
         match classify(&child) {
-            Kind::Target => out.push(Found { kind: Kind::Target, path: child, depth: depth + 1 }),
+            kind @ (Kind::Target | Kind::Leftover) => out.push(Found { kind, path: child, depth: depth + 1 }),
             Kind::Worktree => {
                 out.push(Found { kind: Kind::Worktree, path: child.clone(), depth: depth + 1 });
                 checkout(&child, depth + 1, out);
@@ -177,7 +187,7 @@ fn scan(dir: &Path, depth: u8, out: &mut Vec<Found>) {
     for child in visible_subdirs(dir) {
         let d = depth + 1;
         match classify(&child) {
-            Kind::Target => out.push(Found { kind: Kind::Target, path: child, depth: d }),
+            kind @ (Kind::Target | Kind::Leftover) => out.push(Found { kind, path: child, depth: d }),
             Kind::Worktree => {
                 out.push(Found { kind: Kind::Worktree, path: child.clone(), depth: d });
                 checkout(&child, d, out);

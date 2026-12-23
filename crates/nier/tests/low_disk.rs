@@ -156,6 +156,18 @@ async fn a_folder_that_becomes_busy_during_an_urgent_pass_only_goes_while_still_
 }
 
 #[tokio::test]
+async fn every_pass_removes_the_leftover_of_an_interrupted_removal() {
+    let env = common::env().await;
+    let left = env.state.config.scratch_dir.join("5/work/target.nier-removing-1700000000000");
+    std::fs::create_dir_all(left.join("debug")).unwrap();
+    std::fs::write(left.join("debug/big.bin"), vec![1u8; 4096]).unwrap();
+    let bounds = Limits { start: 0, ..limits(u64::MAX) };
+    let r = run(&env, Mode::Low, &bounds, false, &[]).await;
+    assert_eq!((r.removed, r.errors), (1, 0), "{r:?}");
+    assert!(!left.exists());
+}
+
+#[tokio::test]
 async fn urgent_mode_takes_recent_folders_only_until_urgency_ends_and_never_a_used_one() {
     let env = common::env().await;
     let held = target(&env, 5, "held", 50 * 60);
