@@ -26,7 +26,7 @@ export function OptionList({ item, form }: { item: Item; form: FormState }) {
               <span className="optl">{c.label}</span>
               {c.desc && <span className="optd">{c.desc}</span>}
             </span>
-            {item.form?.multi && <i className="cb" />}
+            <i className={item.form?.multi ? "cb" : "rd"} aria-hidden="true" />
           </button>
         );
       })}

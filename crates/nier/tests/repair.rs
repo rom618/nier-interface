@@ -152,3 +152,61 @@ async fn a_message_sent_less_than_the_wait_ago_is_not_touched() {
     let report = workers::sweep_once(&env.state, nier::db::now_ms() + 31_000).await;
     assert_eq!(report.repaired, 1);
 }
+
+async fn catching_up(r: &Rig) {
+    let running = r.env.state.workers.get(r.thread).unwrap();
+    common::wait_for("the pump starting the catch-up", async || running.read(|s| s.catching_up())).await;
+}
+
+#[tokio::test]
+async fn nothing_is_resent_or_marked_red_while_catching_up_and_a_late_echo_is_claimed_once() {
+    let r = rig().await;
+    let text = "typed before the restart";
+    let id = type_without_echo(&r, text).await;
+    r.env.engine.set_input_box(&r.name, InputBox::Text(String::new()));
+    let sent = r.env.engine.sent(&r.name);
+    r.env.engine.push(&r.name, EngineEventKind::CatchUp { restore_until: 0, until: 100 });
+    catching_up(&r).await;
+
+    for at in [5000, 20_000, 60_000] {
+        let report = sweep(&r, at).await;
+        assert_eq!((report.repaired, report.undelivered), (0, 0), "at +{at}");
+    }
+    assert_eq!(r.env.engine.sent(&r.name), sent, "nothing is typed again");
+    assert!(body(&r, id).await.get("repair").is_none());
+    assert_eq!(r.env.sink.count_of(BugKind::MessageNotDelivered), 0);
+
+    r.env.engine.push(&r.name, EngineEventKind::UserText { text: text.into() });
+    r.env.engine.push(&r.name, EngineEventKind::Followed { offset: 100 });
+    r.env.engine.push(&r.name, EngineEventKind::CaughtUp);
+    common::wait_for("the echo claimed", async || body(&r, id).await["read_by"] == "echo").await;
+    assert_eq!(body(&r, id).await["delivery"], "delivered");
+    assert_eq!(sweep(&r, 90_000).await.repaired, 0);
+    let rows = r.env.events(r.thread).await.into_iter().filter(|e| e["kind"] == "user_text" && e["body"]["text"] == text).count();
+    assert_eq!(rows, 1);
+    assert_eq!(r.env.sink.count_of(BugKind::MessageNotDelivered), 0);
+}
+
+#[tokio::test]
+async fn a_replayed_turn_end_flushes_nothing_and_one_flush_follows_the_catch_up_when_idle() {
+    let r = rig().await;
+    r.env.idle(r.thread).await;
+    nier::services::held::hold(&r.env.state, r.thread, "held text").await.unwrap();
+    let flushed = || r.env.engine.sent(&r.name).iter().filter(|t| t.contains("held text")).count();
+    r.env.engine.push(&r.name, EngineEventKind::CatchUp { restore_until: 0, until: 100 });
+    catching_up(&r).await;
+    r.env.engine.push(&r.name, EngineEventKind::UserText { text: "an old question".into() });
+    r.env.engine.push(&r.name, EngineEventKind::AssistantText { text: "an old answer".into(), message_id: None, stop_reason: Some("end_turn".into()) });
+    r.env.engine.push(&r.name, EngineEventKind::TurnEnd);
+    r.env.engine.push(&r.name, EngineEventKind::Followed { offset: 100 });
+    common::wait_for("the replayed turn handled", async || r.env.state.workers.get(r.thread).unwrap().read(|s| s.catch_up.as_ref().is_some_and(|c| c.offset == 100))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(flushed(), 0);
+    assert_eq!(sweep(&r, 600_000).await.repaired, 0);
+    assert_eq!(flushed(), 0, "the sweeper does not flush the held text either");
+
+    r.env.engine.push(&r.name, EngineEventKind::CaughtUp);
+    common::wait_for("the held text sent", async || flushed() == 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(flushed(), 1);
+}

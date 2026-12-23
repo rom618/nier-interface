@@ -334,7 +334,7 @@ pub fn guard_limits(bar: &Value, usage: &Value) -> Result<Limits, String> {
         return Err(format!("no {GUARD_FAMILY} accounts in /api/me/bar"));
     }
     let family = families(bar, usage).into_iter().find(|f| f.name == GUARD_FAMILY).ok_or_else(|| format!("no {GUARD_FAMILY} family in /api/me/usage"))?;
-    Ok(Limits { refuse: (family.status == PoolStatus::Red).then(|| family.why.unwrap_or_default()) })
+    Ok(Limits { refuse: (family.status == PoolStatus::Red).then(|| family.why.unwrap_or_default()), exhausted: family.total > 0 && family.serving == 0 })
 }
 
 pub fn model_family(model: &str) -> Option<&'static str> {
@@ -621,7 +621,8 @@ mod tests {
     #[test]
     fn the_guard_refuses_on_red_and_on_missing_claude_data() {
         let ok = json!([acct(json!(null), json!(40), true)]);
-        assert_eq!(guard_limits(&bar(ok.clone(), json!(null)), &usage(1, json!([]), holds())), Ok(Limits { refuse: None }));
+        assert_eq!(guard_limits(&bar(ok.clone(), json!(null)), &usage(1, json!([]), holds())), Ok(Limits { refuse: None, exhausted: false }));
+        assert!(guard_limits(&bar(ok.clone(), json!(null)), &usage(0, json!([]), holds())).unwrap().exhausted);
         let refused = guard_limits(&bar(ok.clone(), json!({"name": "daily", "usedPct": 91})), &usage(1, json!([]), holds())).unwrap();
         assert_eq!(refused.refuse.as_deref(), Some("your cap daily is at 91.0%"));
         let spent = json!([acct(json!(92), json!(40), true), acct(json!(null), json!(40), false)]);

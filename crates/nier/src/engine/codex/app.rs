@@ -46,6 +46,7 @@ struct Rt {
     fifo: Arc<Fifo>,
     next_id: AtomicI64,
     feed: Feed,
+    followed: PathBuf,
 }
 
 pub struct CodexEngine {
@@ -114,6 +115,7 @@ impl CodexEngine {
             fifo: Arc::new(Fifo::new("codex", dir.join("in"))),
             next_id: AtomicI64::new(first_id()),
             feed: Feed::default(),
+            followed: dir.join(FOLLOWED),
         })
     }
 
@@ -131,7 +133,6 @@ impl CodexEngine {
         let (tx, rx) = mpsc::channel(1024);
         rt.feed.set_rx(rx);
         let (poll, fifo, link) = (self.cfg.poll, rt.fifo.clone(), rt.link.clone());
-        let followed = dir.join(FOLLOWED);
         let mut tailer = Tailer::with_parser(dir.join("out.jsonl"), wire::Parser::new(rt.session_id.clone(), name.to_string(), link.clone()));
         let task = tokio::spawn(async move {
             let mut failing = false;
@@ -151,8 +152,8 @@ impl CodexEngine {
                                 return;
                             }
                         }
-                        if any {
-                            let _ = std::fs::write(&followed, tailer.consumed().to_string());
+                        if any && tx.send(EngineEvent::new(None, EngineEventKind::Followed { offset: tailer.consumed() })).await.is_err() {
+                            return;
                         }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -305,6 +306,13 @@ impl Engine for CodexEngine {
         let skip = std::fs::read_to_string(dir.join(FOLLOWED)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         self.spawn_tail(&rt, name, &dir, skip);
         Ok(WorkerHandle { name: name.to_string() })
+    }
+
+    async fn followed(&self, h: &WorkerHandle, offset: u64) {
+        let Ok(rt) = self.rt(h) else { return };
+        if let Err(e) = std::fs::write(&rt.followed, offset.to_string()) {
+            tracing::warn!(error = %e, file = %rt.followed.display(), "read position not saved");
+        }
     }
 
     async fn send(&self, h: &WorkerHandle, text: &str) -> EngineResult<()> {

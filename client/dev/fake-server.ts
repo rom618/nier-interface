@@ -42,6 +42,7 @@ interface ActivityView {
   tokens: number;
   queued: number;
   tools: ActivityTool[];
+  catch_up?: { done: number; total: number } | null;
 }
 
 interface FThread {
@@ -105,6 +106,7 @@ interface Db {
   itemId: number;
   turn: { n: number; start: number; running: boolean; emitted: Record<number, number>; bg: number[]; bgInfo: { n: number; at: number; arg: string; out: string[] }[] };
   lastEnd: number;
+  catchUp: Record<number, ActivityView | undefined>;
   metaOver: Record<number, Partial<WorkerMeta>>;
   rules: Record<number, { id: number; rule: string }[]>;
   answers: { id: number; choice: string | null; note: string | null; has_answers: boolean }[];
@@ -537,6 +539,7 @@ function seed(): Db {
     itemId: 100,
     turn: { n: 0, start: 0, running: false, emitted: {}, bg: [], bgInfo: [] },
     lastEnd: now,
+    catchUp: {},
     tasks: [],
     metaOver: {},
     rules: {},
@@ -1124,6 +1127,15 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       emit("subagents", { type: "subagents", thread_id: thread, agents: bgAgents(thread) });
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/catch-up") {
+      const thread = Number(b.thread_id);
+      const view: ActivityView = b.done === undefined
+        ? { thread_id: thread, running: false, verb: "", started: 0, elapsed_ms: 0, tokens: 0, queued: 0, tools: [], catch_up: null }
+        : { thread_id: thread, running: true, verb: "Catching up", started: Date.now() - 5000, elapsed_ms: 5000, tokens: 0, queued: 0, tools: [], catch_up: { done: Number(b.done), total: Number(b.total) } };
+      db.catchUp[thread] = view.running ? view : undefined;
+      emit("activity", { type: "activity", ...view });
+      return json(res, 200, { ok: true });
+    }
     if (path === "/dev/hold") {
       hooks.hold = b.on !== false;
       return json(res, 200, { ok: true });
@@ -1307,6 +1319,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       publish(item);
       emit("pending", { type: "pending", pending_id: item.id, thread_id: item.thread_id, kind: item.kind, open: true });
       return json(res, 200, { id: item.id });
+    }
+    if (path === "/dev/run-lines") {
+      scriptLogs.set(Number(b.id), b.lines as string[]);
+      return json(res, 200, {});
     }
     if (path === "/dev/shell") {
       db.turn.bgInfo.push({ n: db.turn.n, at: db.turn.bgInfo.length + 20, arg: String(b.command ?? "sleep 600"), out: [] });
@@ -1813,6 +1829,16 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const topicId = Number(r[1]);
     return json(res, 200, { sent: deliver(topicId, outboxOf(topicId)) });
   }
+  if ((r = /^\/api\/topics\/(\d+)\/kind$/.exec(path)) && m === "POST") {
+    const t = db.topics.find((x) => x.id === Number(r![1]));
+    if (!t) return json(res, 404, { error: "not found" });
+    const b = await body(req);
+    if (b.kind !== "area" && b.kind !== "task") return json(res, 400, { error: "kind must be area or task" });
+    const changed = t.kind !== b.kind;
+    t.kind = b.kind;
+    emit("topics", { type: "topics" });
+    return json(res, 200, { id: null, dry_run: false, changed, action: "kind", topic_id: t.id, summary: `kind set to ${b.kind}`, plan: [] });
+  }
   if ((r = /^\/api\/topics\/(\d+)\/(archive|unarchive)$/.exec(path)) && m === "POST") {
     const t = db.topics.find((x) => x.id === Number(r![1]));
     if (!t) return json(res, 404, { error: "no topic" });
@@ -1928,7 +1954,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if ((r = /^\/api\/threads\/(\d+)\/activity$/.exec(path))) {
     if (!findThread(Number(r[1]))) return json(res, 404, { error: "no thread" });
-    return json(res, 200, Number(r[1]) === WORKING_THREAD && db.turn.running ? buildActivity() : null);
+    return json(res, 200, db.catchUp[Number(r[1])] ?? (Number(r[1]) === WORKING_THREAD && db.turn.running ? buildActivity() : null));
   }
   if ((r = /^\/api\/threads\/(\d+)\/subagents$/.exec(path))) {
     return json(res, 200, Number(r[1]) === WORKING_THREAD ? buildAgents() : bgAgents(Number(r[1])));

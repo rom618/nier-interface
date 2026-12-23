@@ -286,8 +286,8 @@ async fn set_kind(state: &AppState, topic: &TopicRow, change: &Change, kind: &st
     if !matches!(kind, "area" | "task") {
         return Err(ServiceError::BadRequest("kind must be area or task".into()));
     }
-    if topic.kind == "general" {
-        return Err(ServiceError::BadRequest("the general topic keeps its kind".into()));
+    if topic.kind == "general" || topic.kind == "chat" {
+        return Err(ServiceError::BadRequest(format!("the {} topic keeps its kind", topic.kind)));
     }
     if topic.kind == kind {
         return Ok(out(topic, change, dry_run, None, false, format!("kind is already {kind}"), vec![]));

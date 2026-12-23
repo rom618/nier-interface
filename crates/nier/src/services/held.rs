@@ -83,7 +83,7 @@ pub async fn sweep(state: &AppState, now: i64) -> usize {
     let threads = q::threads_older_than(&state.pool, cutoff).await.unwrap_or_default();
     let mut flushed = 0;
     for thread_id in threads {
-        let working = state.workers.get(thread_id).is_some_and(|r| r.read(|s| s.working));
+        let working = state.workers.get(thread_id).is_some_and(|r| r.read(|s| s.working || s.catching_up()));
         if working {
             continue;
         }

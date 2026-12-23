@@ -3001,6 +3001,34 @@ paths:
       responses:
         '200': {}
         '404': {}
+  /api/topics/{id}/kind:
+    post:
+      tags:
+      - http::topics
+      operationId: set_kind
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KindIn'
+        required: true
+      responses:
+        '200':
+          description: applied at once and logged; undo through POST /api/sort/applied/{id}/undo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeOut'
+        '400':
+          description: the general topic keeps its kind
+        '404': {}
   /api/topics/{id}/laposte:
     post:
       tags:
@@ -3438,6 +3466,10 @@ components:
       - tools
       - queued
       properties:
+        catch_up:
+          oneOf:
+          - $ref: '#/components/schemas/CatchUpProgress'
+          - type: 'null'
         elapsed_ms:
           type: integer
           format: int64
@@ -3904,6 +3936,21 @@ components:
       properties:
         answer:
           type: string
+    CatchUpProgress:
+      type: object
+      description: Bytes of the transcript read since the worker was re-attached, out of the bytes it gained while Nier was away.
+      required:
+      - done
+      - total
+      properties:
+        done:
+          type: integer
+          format: int64
+          minimum: 0
+        total:
+          type: integer
+          format: int64
+          minimum: 0
     ChangeOut:
       type: object
       required:
@@ -4889,6 +4936,13 @@ components:
           type:
           - string
           - 'null'
+    KindIn:
+      type: object
+      required:
+      - kind
+      properties:
+        kind:
+          $ref: '#/components/schemas/TopicKind'
     LaposteSendIn:
       type: object
       required:

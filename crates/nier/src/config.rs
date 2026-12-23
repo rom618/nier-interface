@@ -53,6 +53,7 @@ pub struct Config {
     pub warm_dir: PathBuf,
     pub worker_plugin_dirs: Vec<PathBuf>,
     pub rate_limits_path: PathBuf,
+    pub net_dir: PathBuf,
     pub usage: UsageConfig,
     pub warm_wait_secs: u64,
     pub side_timeout_ms: u64,
@@ -373,7 +374,7 @@ impl Config {
             polkit_agent: parse_polkit_agent(std::env::var("NIER_POLKIT_AGENT").ok()),
             warm_dir: env_path("NIER_WARM_DIR", || runtime.join("cache-keepalive-fork")),
             worker_plugin_dirs: worker_plugin_dirs(std::env::var("NIER_WORKER_PLUGIN_DIRS").ok(), std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).as_deref()),
-            rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
+            net_dir: PathBuf::from("/sys/class/net"), rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
             usage: parse_usage(std::env::var("NIER_USAGE").ok().as_deref(), |name| std::env::var(name).ok(), &home).unwrap_or_else(|e| panic!("NIER_USAGE: {e}")),
             warm_wait_secs: 90,
             side_timeout_ms: 120_000, auto_items_retry_ms: 60_000,
@@ -418,6 +419,7 @@ impl Config {
         c.mirrors_file = dir.join("mirrors.json");
         c.claude_json_path = dir.join("claude.json");
         c.workers_dir = dir.join("workers");
+        c.net_dir = dir.join("net");
         c.models_command = vec!["false".into()];
         c.hold_engines = Vec::new();
         c.worker_disabled_plugins = Vec::new();

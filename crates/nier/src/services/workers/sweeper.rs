@@ -32,7 +32,8 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             continue;
         }
         let waiting_on_user = crate::db::pending::count_open_for_thread(&state.pool, running.thread_id).await.unwrap_or(0) > 0;
-        let tick = running.apply(WorkerEvent::SweepTick { waiting_on_user, disk_full, stuck_secs: state.config.stuck_secs }, now);
+        let waiting = waiting_on_user || crate::services::warming::no_service(state, &running.engine, now);
+        let tick = running.apply(WorkerEvent::SweepTick { waiting, disk_full, stuck_secs: state.config.stuck_secs }, now);
         if tick.stuck {
             bugs::report_with(state, BugKind::WorkerStuck, None, &format!("thread {} works without transcript growth", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
             report.stuck += 1;
@@ -41,7 +42,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
             bugs::report_with(state, BugKind::CompactNoBoundary, None, &format!("thread {} asked for /compact and no compact boundary came", running.thread_id), BugContext::default().with("thread_id", running.thread_id).with("worker_id", running.worker_id)).await;
         }
         let cutoff = now - state.config.undelivered_secs * 1000;
-        let tool_holds = running.read(|s| !s.open_tools.is_empty() || s.tools_idle_since >= cutoff || (s.working && !s.stuck_reported && s.turn_open_in_transcript()));
+        let tool_holds = running.read(|s| s.catching_up() || !s.open_tools.is_empty() || s.tools_idle_since >= cutoff || (s.working && !s.stuck_reported && s.turn_open_in_transcript()));
         if !disk_full && !tool_holds {
             let repairs = super::repair::repair_thread(state, &running, now, cutoff).await;
             report.repaired += repairs.repaired;
@@ -63,7 +64,7 @@ pub async fn sweep_once(state: &AppState, now: i64) -> SweepReport {
     for running in state.workers.all() {
         let context = crate::services::live::context_tokens(state, &running).await;
         let idle = now - running.read(|s| s.last_activity) >= crate::services::warming::swap_after_ms(context, state.config.idle_swap_secs);
-        if !idle {
+        if !idle || crate::services::warming::no_service(state, &running.engine, now) {
             continue;
         }
         match swap(state, &running).await {

@@ -61,8 +61,29 @@ impl HttpJson {
     }
 
     async fn send(&self, path_and_query: &str, key: &str) -> Result<reqwest::Response, String> {
-        self.client.get(format!("{}{path_and_query}", self.base)).bearer_auth(key).send().await.map_err(|e| e.to_string())
+        self.client.get(format!("{}{path_and_query}", self.base)).bearer_auth(key).send().await.map_err(|e| describe(&e))
     }
+}
+
+fn describe(e: &reqwest::Error) -> String {
+    let kind = if e.is_timeout() {
+        "timeout"
+    } else if e.is_connect() {
+        "connect"
+    } else if e.is_decode() {
+        "decode"
+    } else if e.is_body() {
+        "body"
+    } else {
+        "request"
+    };
+    let mut text = format!("{e} ({kind})");
+    let mut cause = std::error::Error::source(e);
+    while let Some(c) = cause {
+        text.push_str(&format!(": {c}"));
+        cause = c.source();
+    }
+    text
 }
 
 async fn run_key_command(name: &str, argv: &[String]) -> Result<String, String> {
@@ -91,13 +112,14 @@ impl JsonApi for HttpJson {
         if !res.status().is_success() {
             return Err(format!("{} answered {}", self.name, res.status()));
         }
-        res.json().await.map_err(|e| e.to_string())
+        res.json().await.map_err(|e| describe(&e))
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Limits {
     pub refuse: Option<String>,
+    pub exhausted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -187,6 +209,22 @@ mod tests {
         let err = api.get("/api/me/bar").await.unwrap_err();
         assert!(!err.contains("chmod") && !err.contains("secret-value"), "{err}");
         assert!(!key_is_private(&dir.path().join("none")));
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_says_whether_it_timed_out_or_could_not_connect_and_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("key");
+        std::fs::write(&key, "k\n").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let api = HttpJson::new("ccflare", "http://127.0.0.1:9", KeySource::File { path: key.clone(), private: true });
+        let err = api.get("/api/me/bar").await.unwrap_err();
+        assert!(err.starts_with("error sending request") && err.contains("(connect)") && err.contains("Connection refused"), "{err}");
+
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let slow = HttpJson { client: reqwest::Client::builder().timeout(std::time::Duration::from_millis(100)).build().unwrap(), ..HttpJson::new("ccflare", &format!("http://{}", silent.local_addr().unwrap()), KeySource::File { path: key, private: true }) };
+        let err = slow.get("/api/me/bar").await.unwrap_err();
+        assert!(err.starts_with("error sending request") && err.contains("(timeout)") && err.contains("timed out"), "{err}");
     }
 
     async fn serve_accepting(accepted: Arc<std::sync::Mutex<String>>) -> String {

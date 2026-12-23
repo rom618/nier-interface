@@ -79,10 +79,31 @@ test.describe("new topic and new thread entries", () => {
     await expect(page.locator(".menu.tlist button").first()).toHaveText("New thread");
   });
 
-  test("UC-new-thread-3: a task topic has no New thread entry", async ({ page }) => {
+  test("UC-new-thread-3: a task topic has the menu; New thread asks to make it an area, Cancel changes nothing, Confirm then the name creates the thread", async ({ page }) => {
     await start(page);
     await openTopic(page, "kiosk");
-    await expect(page.locator(".tpick")).toHaveCount(0);
+    const kind = async () => ((await (await page.request.get("/api/topics")).json()) as { name: string; kind: string }[]).find((t) => t.name === "kiosk")!.kind;
+    await page.locator(".tpick").click();
+    const menu = page.locator(".menu.tlist");
+    await menu.locator("#newThread").click();
+    await expect(menu.locator("#newThreadArea")).toContainText("This makes kiosk an area that holds several threads");
+    await menu.locator("#newThreadAreaNo").click();
+    await expect(menu.locator("#newThread")).toBeVisible();
+    expect(await kind()).toBe("task");
+    await menu.locator("#newThread").click();
+    await menu.locator("#newThreadAreaOk").click();
+    await page.keyboard.type("second line");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".tpick")).toContainText("second line");
+    await expect.poll(kind).toBe("area");
+    await page.locator(".tpick").click();
+    await expect(page.locator(".menu.tlist button[data-thread]")).toHaveCount(2);
+    await page.keyboard.press("Escape");
+    await page.locator(".tpick").click();
+    await page.locator("#newThread").click();
+    await expect(page.locator("#newThreadArea")).toHaveCount(0);
+    await expect(page.locator("#newThreadName")).toBeFocused();
   });
 
   test("UC-new-topic-4: picking Antigravity tags the new topic and its first thread", async ({ page }) => {

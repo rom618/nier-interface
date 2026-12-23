@@ -255,8 +255,9 @@ pub(super) async fn start_worker_inner(state: &AppState, thread: &topics_q::Thre
         Err(e) => {
             set_dead(state, worker_id).await?;
             if matches!(e, EngineError::StartBlocked) {
-                tracing::warn!(target: "applog", component = "workers", topic = topic.id, thread = thread.id, reason = "no_transcript", "worker start blocked");
-                bugs::report_with(state, BugKind::WorkerStartBlocked, None, &format!("worker {worker_id} of thread {} wrote no transcript (trust dialog?)", thread.id), BugContext::default().with("topic_id", topic.id).with("thread_id", thread.id).with("worker_id", worker_id)).await;
+                tracing::warn!(target: "applog", component = "workers", topic = topic.id, thread = thread.id, reason = if reason == "resume" { "no_input_box" } else { "no_transcript" }, "worker start blocked");
+                let what = if reason == "resume" { "did not show its input box while resuming its session" } else { "wrote no transcript (trust dialog?)" };
+                bugs::report_with(state, BugKind::WorkerStartBlocked, None, &format!("worker {worker_id} of thread {} {what}", thread.id), BugContext::default().with("topic_id", topic.id).with("thread_id", thread.id).with("worker_id", worker_id)).await;
             }
             return Err(ServiceError::Internal(format!("worker did not start: {e}")));
         }
@@ -386,7 +387,14 @@ pub async fn rebuild(state: &AppState) -> ServiceResult<()> {
             continue;
         };
         let cwd = std::path::PathBuf::from(&topic.folder);
-        let handle = state.engine.attach(&row.tmux_name, &cwd, row.session_id.as_deref()).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
+        let last_stored = q::last_transcript_uuid(&state.pool, row.thread_id).await?;
+        let handle = match state.engine.attach_from(&row.tmux_name, &cwd, row.session_id.as_deref(), last_stored.as_deref()).await {
+            Ok(handle) => handle,
+            Err(e) => {
+                bugs::report_with(state, BugKind::WorkerAttachFailed, None, &format!("worker {} of thread {} was not re-attached: {e}", row.id, row.thread_id), BugContext::default().with("worker_id", row.id).with("thread_id", row.thread_id).with("topic_id", topic.id)).await;
+                continue;
+            }
+        };
         let rx = state.engine.events(&handle).await.map_err(|e| ServiceError::Internal(e.to_string()))?;
         let running = Running::new(row.id, row.thread_id, &row.engine, handle, now_ms(), row.session_id.is_some());
         running.apply(WorkerEvent::SessionRestored(row.session_id.clone()), now_ms());

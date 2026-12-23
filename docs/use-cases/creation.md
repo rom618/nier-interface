@@ -40,7 +40,7 @@ thread of that topic starts on; each thread keeps its own engine afterwards.
 - UC-new-thread-1 New thread: the first entry of the thread menu; a title then Enter goes to the
   engine step, Enter creates and opens the thread, Esc cancels the naming.
 - UC-new-thread-2 A topic with a single thread still has the thread menu, so a thread can be added.
-- UC-new-thread-3 A task topic has no New thread entry.
+- UC-new-thread-3 A task topic has the thread menu too: New thread shows "This makes <topic> an area that holds several threads" with Confirm and Cancel; Confirm goes on to the name and engine, and creating the thread first turns the topic into an area (`POST /api/topics/{id}/kind`).
 - UC-new-thread-4 Default and override: the engine row opens on the topic's default engine;
   picking another engine only changes this thread; a refused creation behaves as UC-new-topic-6
   (the title is back in the field when the menu is opened again).

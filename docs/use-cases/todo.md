@@ -75,15 +75,14 @@ Actor: rom (or the work user) through the client or the agent route, unless note
 - UC-todo-7 the worker's bootstrap `## Topic` block lists the first 10 open later/check items with the
   total and carries the layout paragraph (also UC-files-11).
 - UC-todo-9 items from a reply. Trigger: a worker turn ends (Claude Code Stop) with a reply that
-  asks the person something or leaves them an action ("Tu veux que je … ?", "Il te reste
-  à …") while the turn pressed no item button (signal with an item verb, AskUserQuestion,
+  asks the person something ("Tu veux que je … ?") while the turn pressed no item button (signal with an item verb, AskUserQuestion,
   ExitPlanMode). Main: Nier gives the final text of the reply and the thread's open items to Haiku
   (a throwaway Claude Code worker, no tools, 20 s at most; each open item listed with its id and
-  full text) with the topic's name and makes at most 3
-  items: a question (blocking, with an answer type: yes/no with two buttons, options with 2 to 6
+  full text) with the topic's name and makes at most 6
+  items, questions only: a question (blocking, with an answer type: yes/no with two buttons, options with 2 to 6
   buttons, or open with none; "other" stays under the buttons; a question whose type does not
-  fit its choices (or has none) is kept as an open question with no buttons, and logged), or a `later` (todo-for-you); it never makes a `check` (measured 0 % right on real replies, so
-  a check the classifier returns is dropped). A reply that lists numbered questions
+  fit its choices (or has none) is kept as an open question with no buttons, and logged). A to-do or a check the classifier returns is dropped: what a reply tells the
+  person to do stays in the reply (rom, 2026-12-23: of 62 to-dos made in 30 days the person closed 1). A reply that lists numbered questions
   with its recommendations ("answer ok if they suit you", as when a form could not show) makes one
   question per numbered question, up to 6, each with the recommended answer first and marked, then
   the other answer(s). Each item has `origin: "auto"`, the whole question or instruction as text, in the
@@ -91,8 +90,7 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   normal item answer: the question's answer goes to the session at once, the others with the next
   message. Alternatives: Haiku finds nothing (small talk, a report) and nothing is made; an item
   whose quote is not in the reply is dropped; an open item of the thread with the same text or made
-  from the same sentence, or one Haiku judges the same intent, is not made again, nor a to-do whose quote
-  names an open item ("item #93"); an item made for the person during the turn some other way
+  from the same sentence, or one Haiku judges the same intent, is not made again; an item made for the person during the turn some other way
   (agent API from Bash or a sub-agent) stops the classification; a sentence that sends the person to an item or question of
   another topic, or advises about it, makes nothing here; neither do announcements of what the assistant
   will show or ask later, work in progress or already done or authorised, the assistant's or a
@@ -100,14 +98,13 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   restates an open item, a request to verify, look at or test something (never turned into a question)
   and a statement reworded as a question (when in doubt, no item); a question is kept only when its
   quoted sentence has a "?" or a request marker ("dis-moi", "tu veux", "ton accord", "let me know"
-  ...), or sits in a list under a paragraph that asks for answers; a to-do is kept only when its
-  quoted sentence tells the person to act ("il faut que tu", "pense à", "please", an imperative such as
-  "lance" or "merge" outside a clause about the assistant's own step) or sits in such a list; a sentence
-  asking the person to report later ("dis-moi quand", "let me know when") is made as a to-do, never a question; the person wrote
+  ...), or sits in a list under a paragraph that asks for answers; a sentence
+  asking the person to report later ("dis-moi quand", "let me know when") makes nothing; the person wrote
   again before Haiku answered and nothing is made; internal turns, interrupted turns, the Chat topic
   and sort runs are never classified. `/auto-items off` (or `on`) in a thread turns it off (on) for
-  its topic; it is on by default. The worker rules also say that anything the person must answer,
-  do or check becomes an item, never only a sentence of the reply.
+  its topic; it is on by default. The worker rules say that work with a step only the
+  person can do stays with the agent, which asks for that step in the chat; `todo-for-you` is for a
+  step the person asked to be reminded of or put off.
 - UC-todo-8 (client step, e2e) the topic list shows open counts, the blocking mark, the "needs you"
   filter and "not started".
 - UC-todo-9 an agent's own to-do. Trigger: a worker presses `todo-for-me` (its next step must outlive
@@ -119,8 +116,8 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   Tasks header. `topic_items` marks it "yours" and the bootstrap open items "(your own to-do)";
   `item-done` closes it like any agent-made item. The same text pressed with `todo-for-you` is
   another item (owner person). The bootstrap ITEMS_RULE and the `signal` description say
-  `todo-for-you` and `check-this` are only for what the user does himself, never for the agent's own
-  next steps (to test, to finish, to propose).
+  `todo-for-you` is only for a step the user asked to be reminded of or put off, never for the
+  agent's own next steps (to test, to finish, to propose).
 - UC-todo-10 agent API owner. Main: `POST /api/agent/items` requires `owner`, `person` (rom must do or
   check it) or `agent` (work handed to a topic's sessions, the bootstrap's "tell the <name> topic"
   way); a missing or other value is 400. The answer's item carries `owner`. An add (when it

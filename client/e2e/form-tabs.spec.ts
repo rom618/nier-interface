@@ -45,3 +45,28 @@ for (const n of [2, 5, 8]) {
     await page.screenshot({ path: `${SHOTS}/${n}-${info.project.name}.png` });
   });
 }
+
+test("free text on the first question, then Enter: the next question's choices have the focus, not its text field", async ({ page }) => {
+  await start(page);
+  await openTopic(page, "nier");
+  await post(page, "/dev/item", { topic_id: 5, item: { kind: "question", text: "Questions", short: "questions", choices: [], allow_other: true, questions: questions(2) } });
+  const prompt = page.locator("#prompt");
+  await expect(prompt).toBeVisible();
+  await prompt.locator(".pfin").first().click();
+  await page.keyboard.type("my own answer");
+  await page.keyboard.press("Enter");
+  await expect(prompt.locator(".ptab.on")).toContainText("2");
+  expect(await page.evaluate(() => document.activeElement?.classList.contains("pfin") ?? false)).toBe(false);
+});
+
+test("a single-answer question shows round markers and says One answer; a multi-answer one shows boxes and says Several answers", async ({ page }) => {
+  await start(page);
+  await openTopic(page, "nier");
+  await post(page, "/dev/item", { topic_id: 5, item: { kind: "question", text: "Questions", short: "questions", choices: [], allow_other: true, questions: [{ question: "Which one?", header: "One", options: [{ label: "A" }, { label: "B" }] }, { question: "Which ones?", header: "Many", multiSelect: true, options: [{ label: "C" }, { label: "D" }] }] } });
+  const prompt = page.locator("#prompt");
+  await expect(prompt.locator(".prhint")).toHaveText("One answer");
+  await expect(prompt.locator(".opt .rd")).toHaveCount(2);
+  await page.keyboard.press("Tab");
+  await expect(prompt.locator(".prhint")).toHaveText("Several answers");
+  await expect(prompt.locator(".opt .cb")).toHaveCount(2);
+});

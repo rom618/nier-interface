@@ -16,7 +16,7 @@ const FILES_OVER: &[(&str, usize)] = &[
 const FNS_OVER: &[(&str, usize)] = &[
     ("cli/mcp.rs:call_tool", 82),
     ("config.rs:from_env", 82),
-    ("lib.rs:person_routes", 100),
+    ("lib.rs:person_routes", 99),
     ("services/buttons.rs:press", 112),
     ("services/migrate.rs:migrate_topic", 81),
     ("services/migrate.rs:run", 91),
@@ -24,7 +24,6 @@ const FNS_OVER: &[(&str, usize)] = &[
     ("services/topic_change/split.rs:apply", 131),
     ("services/topic_export.rs:export_from", 122),
     ("services/topic_import.rs:import_rows", 213),
-    ("services/workers/observer.rs:handle_event", 114),
 ];
 
 fn measure() -> (BTreeMap<String, usize>, BTreeMap<String, usize>) {

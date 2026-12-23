@@ -135,6 +135,9 @@ pub enum EngineEventKind {
     Skills { list: Vec<(String, String)> },
     Unknown { kind: String },
     Unreadable { message: String },
+    CatchUp { restore_until: u64, until: u64 },
+    Followed { offset: u64 },
+    CaughtUp,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -181,6 +184,12 @@ pub trait Engine: Send + Sync {
     }
     async fn start(&self, spec: WorkerSpec) -> EngineResult<WorkerHandle>;
     async fn attach(&self, name: &str, cwd: &Path, session_id: Option<&str>) -> EngineResult<WorkerHandle>;
+    /// `last_stored` is the source uuid of the last event of the thread already in the database: where an engine with no saved read position resumes.
+    async fn attach_from(&self, name: &str, cwd: &Path, session_id: Option<&str>, _last_stored: Option<&str>) -> EngineResult<WorkerHandle> {
+        self.attach(name, cwd, session_id).await
+    }
+    /// The pump has stored every event before `offset`; the engine may save it as its read position.
+    async fn followed(&self, _handle: &WorkerHandle, _offset: u64) {}
     async fn send(&self, handle: &WorkerHandle, text: &str) -> EngineResult<()>;
     async fn events(&self, handle: &WorkerHandle) -> EngineResult<mpsc::Receiver<EngineEvent>>;
     async fn request_handoff(&self, handle: &WorkerHandle, path: &Path) -> EngineResult<()>;
