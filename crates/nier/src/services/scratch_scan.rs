@@ -131,8 +131,23 @@ fn visible_subdirs(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+fn refuse(path: &Path, why: &str) {
+    let path = path.to_string_lossy();
+    tracing::warn!(target: "applog", component = "scratch_sweep", path = %path, why, "left alone");
+}
+
+pub(crate) fn unlinked_below(root: &Path, path: &Path) -> bool {
+    let (Ok(rel), Ok(real_root), Ok(real)) = (path.strip_prefix(root), root.canonicalize(), path.canonicalize()) else { return false };
+    real == real_root.join(rel)
+}
+
 fn claude_worktrees(dir: &Path, depth: u8, out: &mut Vec<Found>) {
-    for child in subdirs(&dir.join(".claude/worktrees")) {
+    let claude = dir.join(".claude");
+    let worktrees = claude.join("worktrees");
+    if let Some(link) = [&claude, &worktrees].into_iter().find(|p| p.is_symlink()) {
+        return refuse(link, "a link");
+    }
+    for child in subdirs(&worktrees) {
         match classify(&child) {
             Kind::Target => out.push(Found { kind: Kind::Target, path: child, depth: depth + 1 }),
             Kind::Worktree => {
@@ -177,7 +192,18 @@ fn scan(dir: &Path, depth: u8, out: &mut Vec<Found>) {
 
 pub(crate) fn find(work: &Path) -> Vec<Found> {
     let mut out = Vec::new();
+    if work.is_symlink() {
+        refuse(work, "a link");
+        return out;
+    }
     scan(work, 0, &mut out);
+    out.retain(|f| {
+        let inside = unlinked_below(work, &f.path);
+        if !inside {
+            refuse(&f.path, "leads out of the work folder");
+        }
+        inside
+    });
     out.sort_by(|a, b| a.path.cmp(&b.path));
     out
 }
@@ -298,6 +324,18 @@ mod tests {
                 (Kind::Target, "repo/target".to_string(), 2),
             ]
         );
+    }
+
+    #[test]
+    fn a_path_reached_through_a_link_is_not_below_its_root() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("real/inside")).unwrap();
+        std::fs::create_dir_all(d.path().join("out/t")).unwrap();
+        std::os::unix::fs::symlink(d.path().join("real"), d.path().join("alias")).unwrap();
+        std::os::unix::fs::symlink(d.path().join("out"), d.path().join("real/link")).unwrap();
+        assert!(unlinked_below(&d.path().join("alias"), &d.path().join("alias/inside")));
+        assert!(!unlinked_below(&d.path().join("real"), &d.path().join("real/link/t")));
+        assert!(!unlinked_below(&d.path().join("real"), &d.path().join("real/link")));
     }
 
     #[test]

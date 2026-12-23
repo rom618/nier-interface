@@ -587,3 +587,36 @@ async fn a_build_folder_with_triples_custom_profiles_and_docs_still_goes() {
     assert_eq!((r.targets, r.errors), (1, 0), "{r:?}");
     assert!(!t.exists());
 }
+
+fn build_at(dir: &Path) -> PathBuf {
+    std::fs::create_dir_all(dir.join("debug")).unwrap();
+    std::fs::write(dir.join("CACHEDIR.TAG"), TAG).unwrap();
+    std::fs::write(dir.join("debug/big.bin"), vec![0u8; 4096]).unwrap();
+    age_tree(dir, 100);
+    dir.to_path_buf()
+}
+
+#[tokio::test]
+async fn a_symlink_never_leads_the_sweep_out_of_the_work_folder() {
+    use std::os::unix::fs::symlink;
+    let fx = fixture().await;
+    let outside = fx.env.dir.path().join("outside");
+    let by_claude = build_at(&outside.join("claude/worktrees/a"));
+    std::fs::create_dir_all(fx.work.join("repo/.git")).unwrap();
+    symlink(outside.join("claude"), fx.work.join("repo/.claude")).unwrap();
+    let by_worktrees = build_at(&outside.join("worktrees/b"));
+    std::fs::create_dir_all(fx.work.join("other/.git")).unwrap();
+    std::fs::create_dir_all(fx.work.join("other/.claude")).unwrap();
+    symlink(outside.join("worktrees"), fx.work.join("other/.claude/worktrees")).unwrap();
+    let by_work = build_at(&outside.join("work6/target"));
+    std::fs::create_dir_all(fx.env.state.config.scratch_dir.join("6")).unwrap();
+    symlink(outside.join("work6"), fx.env.state.config.scratch_dir.join("6/work")).unwrap();
+    let by_topic = build_at(&outside.join("topic7/work/target"));
+    symlink(outside.join("topic7"), fx.env.state.config.scratch_dir.join("7")).unwrap();
+    let by_link = build_at(&outside.join("linked"));
+    symlink(&by_link, fx.work.join("linked")).unwrap();
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    let all = [by_claude.as_path(), by_worktrees.as_path(), by_work.as_path(), by_topic.as_path(), by_link.as_path()];
+    assert_eq!(survivors(&all), all, "{r:?}");
+    assert_eq!(r.targets, 0, "{r:?}");
+}
