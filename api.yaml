@@ -5133,6 +5133,60 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LargeMove'
+    LowDiskReport:
+      type: object
+      required:
+      - mode
+      - dry_run
+      - free_before
+      - freed
+      - removed
+      - not_needed
+      - kept_process
+      - kept_live
+      - kept_recent
+      - errors
+      - entries
+      - skipped
+      properties:
+        dry_run:
+          type: boolean
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/SweepEntry'
+        errors:
+          type: integer
+          minimum: 0
+        free_before:
+          type: integer
+          format: int64
+          minimum: 0
+        freed:
+          type: integer
+          format: int64
+          minimum: 0
+        kept_live:
+          type: integer
+          minimum: 0
+        kept_process:
+          type: integer
+          minimum: 0
+        kept_recent:
+          type: integer
+          minimum: 0
+        mode:
+          $ref: '#/components/schemas/Mode'
+        not_needed:
+          type: integer
+          minimum: 0
+        removed:
+          type: integer
+          minimum: 0
+        skipped:
+          type: array
+          items:
+            $ref: '#/components/schemas/SweepSkip'
     MeView:
       type: object
       required:
@@ -5191,6 +5245,12 @@ components:
           items:
             type: integer
             format: int64
+    Mode:
+      type: string
+      enum:
+      - low
+      - urgent
+      - size
     ModeIn:
       type: object
       required:
@@ -6782,6 +6842,9 @@ components:
       properties:
         dry_run:
           type: boolean
+        low_disk:
+          type: boolean
+          description: Run one low-disk pass instead of the sweep; the answer is then a LowDiskReport.
       additionalProperties: false
     SweepReport:
       type: object
@@ -6789,11 +6852,15 @@ components:
       - dry_run
       - worktrees
       - targets
+      - asked
       - bytes
       - errors
       - entries
       - skipped
       properties:
+        asked:
+          type: integer
+          minimum: 0
         bytes:
           type: integer
           format: int64

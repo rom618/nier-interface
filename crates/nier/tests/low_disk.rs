@@ -1,6 +1,7 @@
 mod common;
 use nier::services::low_disk::{self, Limits, LowDiskReport, Memory, Mode};
 use nier::services::scratch_sweep;
+use serde_json::json;
 use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -197,4 +198,22 @@ async fn an_urgent_pass_warns_once_about_a_used_folder_and_closes_the_warning_wh
     let closed = warnings(&env).await;
     assert_eq!((closed[0].state.as_str(), closed[0].closed_line.as_deref()), ("closed", Some("disk space is back")));
     assert!(held.exists());
+}
+
+#[tokio::test]
+async fn the_agent_route_runs_a_low_disk_pass_dry_by_default_and_not_above_the_start_level() {
+    let env = common::env().await;
+    let old = target(&env, 5, "old", 30 * DAY);
+    let key = nier::services::agent_keys::create(&env.state.pool, "agent", "write").await.unwrap();
+    let auth = format!("Bearer {key}");
+    env.disk.set_path(&env.state.config.scratch_dir, 1, 10 << 30);
+    let (s, v) = env.call_with("POST", "/api/agent/scratch/sweep", Some(json!({"low_disk": true})), &[("authorization", auth.as_str())]).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["mode"].clone(), v["dry_run"].clone(), v["removed"].clone()), (json!("low"), json!(true), json!(1)), "{v}");
+    assert!(old.exists());
+    env.disk.set_path(&env.state.config.scratch_dir, 1, 60 << 30);
+    let (s, v) = env.call_with("POST", "/api/agent/scratch/sweep", Some(json!({"low_disk": true, "dry_run": false})), &[("authorization", auth.as_str())]).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!((v["removed"].clone(), v["not_needed"].clone()), (json!(0), json!(1)), "{v}");
+    assert!(old.exists());
 }

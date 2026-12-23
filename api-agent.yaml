@@ -223,16 +223,18 @@ routes:
 - id: scratch.sweep
   method: POST
   path: /api/agent/scratch/sweep
-  does: 'remove leftovers in topic scratch work/ folders: git worktrees idle 24 h with no uncommitted change whose HEAD is merged into the main branch, and cargo build folders (CACHEDIR.TAG) unused for 3 days; Nier also runs it daily unless NIER_SCRATCH_SWEEP is off'
+  does: 'remove leftovers in topic scratch work/ folders, .claude/worktrees included: git worktrees idle 24 h with no uncommitted change whose HEAD is merged into the main branch, and cargo build folders (CACHEDIR.TAG or .rustc_info.json) unused for 3 days; a folder a process of this user is using is never removed (processes of other users are not seen); an unmerged or dirty worktree idle 21 days becomes a Remove or Keep question to the person, 10 open at most; Nier also runs it daily unless NIER_SCRATCH_SWEEP is off. low_disk true runs one low-disk pass instead, which Nier also does by itself: below 50 GiB free, build folders go oldest first until 80 GiB; folders used in the last hour (6 h while an agent works in the topic) stay unless less than 5 GiB is free; a topic is also trimmed to 40 GiB of build folders, hourly'
   when: to see or force the cleanup of merged worktrees and build folders; the dry run lists what would go and what stays with the reason
   params: {}
   body:
     dry_run: default true; false applies
+    low_disk: low_disk
   destructive: true
   answer:
     dry_run: true
     worktrees: 1
     targets: 1
+    asked: 0
     bytes: 5300000000
     errors: 0
     entries:

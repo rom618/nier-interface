@@ -588,6 +588,21 @@ export interface LargeReport {
   moves: LargeMove[];
 }
 
+export interface LowDiskReport {
+  dry_run: boolean;
+  entries: SweepEntry[];
+  errors: number;
+  free_before: number;
+  freed: number;
+  kept_live: number;
+  kept_process: number;
+  kept_recent: number;
+  mode: Mode;
+  not_needed: number;
+  removed: number;
+  skipped: SweepSkip[];
+}
+
 export interface MeView {
   as_of?: number | null;
   host_label?: string | null;
@@ -610,6 +625,8 @@ export interface MessageOut {
   held_id?: number | null;
   overtaken?: number[];
 }
+
+export type Mode = "low" | "urgent" | "size";
 
 export interface ModeIn {
   mode: string;
@@ -1103,9 +1120,11 @@ export interface SweepEntry {
 
 export interface SweepIn {
   dry_run?: boolean;
+  low_disk?: boolean;
 }
 
 export interface SweepReport {
+  asked: number;
   bytes: number;
   dry_run: boolean;
   entries: SweepEntry[];
