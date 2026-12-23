@@ -24,5 +24,23 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.locator("#offline")).toHaveCount(0);
       await expect(page.locator(".slot[data-topic]").first()).toBeVisible();
     });
+
+    test("UC-boot-2: a window opened while the server is migrating shows the banner and opens by itself once it is back", async ({ page }, info) => {
+      await post(page, "/dev/reset", {});
+      await post(page, "/dev/boot", { step: "migrate", pending: [43] });
+      await page.goto("/");
+      const banner = page.locator("#booting");
+      await expect(banner).toContainText("Updating the database");
+      await expect(banner).toContainText("applying 43");
+      await expect(page.locator("#offline")).toHaveCount(0);
+      await expect(page.locator(".slot[data-topic]")).toHaveCount(0);
+      await page.screenshot({ path: `${SHOTS}/boot-open-${theme}-${info.project.name}.png` });
+
+      await post(page, "/dev/boot", { off: true });
+      await expect(banner).toHaveCount(0, { timeout: 15000 });
+      await expect(page.locator(".slot[data-topic]").first()).toBeVisible();
+      await expect(page.locator("#crumb")).toContainText("rabbit");
+      await expect(page.locator("#offline")).toHaveCount(0);
+    });
   });
 }

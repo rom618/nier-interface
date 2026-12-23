@@ -183,7 +183,8 @@ export const startUpdate = () => request<{ started: boolean }>("POST", "/api/upd
 export const getMe = async (): Promise<Me> => {
   try {
     return await request<Me>("GET", "/api/me");
-  } catch {
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 503) throw e;
     return NOT_READ_ONLY;
   }
 };
