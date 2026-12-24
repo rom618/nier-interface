@@ -1,4 +1,4 @@
-use crate::util::text::render;
+use crate::util::{lang, text::render};
 use crate::AppState;
 use crate::db::items::{self as items_q, ItemRow, NewItem};
 use crate::db::{events as events_q, now_ms, topics as topics_q};
@@ -129,6 +129,20 @@ fn whole_text(text: &str) -> String {
     text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+fn other_language(text: &str, quote: &str) -> bool {
+    matches!((lang::of(text), lang::of(quote)), (Some(a), Some(b)) if a != b)
+}
+
+fn yes_no_like(label: String, quote: &str) -> String {
+    match (lang::of(quote), label.to_lowercase().as_str()) {
+        (Some(lang::Lang::English), "oui") => "Yes".into(),
+        (Some(lang::Lang::English), "non") => "No".into(),
+        (Some(lang::Lang::French), "yes") => "Oui".into(),
+        (Some(lang::Lang::French), "no") => "Non".into(),
+        _ => label,
+    }
+}
+
 fn first_line(text: &str) -> String {
     text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string()
 }
@@ -197,7 +211,7 @@ pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>,
             continue;
         }
         let mut choices: Vec<String> = Vec::new();
-        for c in raw.choices.iter().map(|c| first_line(c)).filter(|c| !c.is_empty()) {
+        for c in raw.choices.iter().map(|c| yes_no_like(first_line(c), &quote)).filter(|c| !c.is_empty()) {
             if !choices.iter().any(|x| x.eq_ignore_ascii_case(&c)) {
                 choices.push(c);
             }
@@ -214,6 +228,12 @@ pub fn validate(thread_id: i64, answer: &str, reply: &str) -> Result<Vec<Found>,
             tracing::warn!(thread_id, kind = %raw.kind, answer = ?raw.answer, choices = choices.len(), "question kept as open: its answer type and its choices do not fit");
             choices.clear();
         }
+        let text = if other_language(&text, &quote) {
+            tracing::info!(thread_id, "question written in another language than the reply: its own sentence is shown");
+            whole_text(&quote.replace(['*', '`'], ""))
+        } else {
+            text
+        };
         if out.iter().any(|f| normalized_text(&f.text) == normalized_text(&text) || folded(&f.quote) == folded(&quote)) {
             continue;
         }
@@ -366,6 +386,21 @@ mod tests {
         ] {
             assert!(p.contains(rule), "{rule}\n{p}");
         }
+    }
+
+    #[test]
+    fn a_question_in_another_language_than_the_reply_shows_the_replys_own_sentence() {
+        let run = |text: &str, quote: &str, choices: [&str; 2]| {
+            let answer = json!({"items": [{"kind": "question", "text": text, "quote": quote, "answer": "yes_no", "choices": choices}]}).to_string();
+            validate(1, &answer, &format!("Done.\n\n{quote}")).unwrap().remove(0)
+        };
+        let english = "Want me to write **that script** and the recovery page?";
+        let found = run("Veux-tu que j'écrive le script et la page de récupération ?", english, ["Oui", "Non"]);
+        assert_eq!((found.text.as_str(), found.choices), ("Want me to write that script and the recovery page?", vec!["Yes".to_string(), "No".to_string()]));
+        let found = run("Do you want me to run the test on the server?", "Tu veux que je lance le test sur le serveur ?", ["Yes", "No"]);
+        assert_eq!((found.text.as_str(), found.choices), ("Tu veux que je lance le test sur le serveur ?", vec!["Oui".to_string(), "Non".to_string()]));
+        let reworded = "Do you want me to write the backup script and the recovery page?";
+        assert_eq!(run(reworded, english, ["Yes", "No"]).text, reworded);
     }
 
     #[test]

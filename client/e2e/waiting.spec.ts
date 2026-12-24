@@ -114,6 +114,36 @@ test.describe("a script that failed", () => {
     await expect(closed.locator(".okc")).toBeVisible();
   });
 
+  test("UC-script-5: the red row goes once a later script of its conversation has run", async ({ page, isMobile }) => {
+    const { id, row } = await failedScript(page, isMobile);
+    const other = await post(page, "/dev/item", { topic_id: 9, item: { thread_id: 11, kind: "script", text: "", name: "other.sh", what: "another job", short: "other.sh", sudo: false, choices: [] } });
+    const next = await post(page, "/dev/item", { topic_id: 5, item: { thread_id: 7, kind: "script", text: "", name: "clean-up-2.sh", what: "the corrected one", short: "clean-up-2.sh", sudo: false, choices: [] } });
+    for (const [made, gone] of [[other, false], [next, true]] as const) {
+      const nextId = ((await made.json()) as { id: number }).id;
+      await post(page, "/dev/run-lines", { id: nextId, lines: ["done"] });
+      const nextRow = page.locator(`#rb .ri[data-id="${nextId}"]`);
+      await nextRow.locator(".chevb").click();
+      await nextRow.locator('[data-act="run"]').click();
+      await expect(nextRow.locator(".okc")).toBeVisible();
+      await expect(page.locator(`#rb .ri[data-id="${id}"]`)).toHaveCount(gone ? 0 : 1);
+    }
+    await expect(row).toHaveCount(0);
+  });
+
+  test("UC-script-5: it also goes when the later script runs inside its conversation", async ({ page, isMobile }) => {
+    const { row } = await failedScript(page, isMobile);
+    await row.getByRole("button", { name: "Open conversation" }).click();
+    await expect(page.locator("#crumb .area").first()).toHaveText("nier");
+    const next = await post(page, "/dev/item", { topic_id: 5, item: { thread_id: 7, kind: "script", text: "", name: "clean-up-2.sh", what: "the corrected one", short: "clean-up-2.sh", sudo: false, choices: [] } });
+    const id = ((await next.json()) as { id: number }).id;
+    await post(page, "/dev/run-lines", { id, lines: ["done"] });
+    await page.evaluate((i) => fetch(`/api/items/${i}/run`, { method: "POST" }), id);
+    await expect(page.locator(`#thread .fl[data-fid="${id}"]`).last()).toContainText("ran clean-up-2.sh");
+    await page.locator('.slot[data-topic="rabbit"]').click();
+    if (isMobile) await page.locator("#needChip").click();
+    await expect(row).toHaveCount(0);
+  });
+
   test("UC-script-3: the red row wraps a long log line, and Remove takes it off the screen", async ({ page, isMobile }) => {
     const { row } = await failedScript(page, isMobile);
     const log = row.locator(".out.bad");
