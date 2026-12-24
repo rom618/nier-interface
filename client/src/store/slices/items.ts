@@ -49,20 +49,25 @@ export function applyItem(item: Item) {
   }
   const isCurrent = currentTopicId(s) === item.topic_id;
   const known = s.items.some((i) => i.id === item.id);
+  if (item.closed && !item.closed.fail && item.kind === "script") set((st) => ({ items: st.items.filter((i) => !madeUpFor(i, item)) }));
   if (item.closed && !known) return;
   if (item.closed && isCurrent && !item.closed.fail) {
-    set({ items: s.items.filter((i) => i.id !== item.id) });
+    set((st) => ({ items: st.items.filter((i) => i.id !== item.id) }));
     addLocalFlow(item);
     return;
   }
-  const items = known ? s.items.map((i) => (i.id === item.id ? item : i)) : [item].concat(s.items);
-  set({ items });
+  set((st) => ({ items: known ? st.items.map((i) => (i.id === item.id ? item : i)) : [item].concat(st.items) }));
   if (!known && holdsOnArrival(item, s.typedAt[item.thread_id], Date.now())) set((st) => ({ formHold: { ...st.formHold, [item.id]: item.thread_id } }));
   if (item.closed) addLocalFlow(item);
   if (!known && !item.closed && !item.run && !isCurrent && forPerson(item)) announceNew(item);
   if (item.closed && !item.closed.fail) {
     setTimeout(() => set((st) => ({ items: st.items.filter((i) => i.id !== item.id || !i.closed) })), 10000);
   }
+}
+
+/** A failed script of the conversation is made up for once a script asked after it ran. */
+function madeUpFor(failed: Item, ran: Item): boolean {
+  return failed.kind === "script" && !!failed.closed?.fail && failed.thread_id === ran.thread_id && failed.created <= ran.created;
 }
 
 function addLocalFlow(item: Item) {

@@ -19,6 +19,10 @@ failed, so that nothing is left half done or stuck.
   1. Its row under Other topics keeps the script's name and what it does, says "failed (exit n)"
      and shows the last log lines wrapped, with Run again, Open conversation and Remove.
   2. Remove only takes the row off the screen; the item stays in the Closed list.
+- UC-script-5 (e2e waiting.spec) Actor: rom. Trigger: a script failed, and a later script of the
+  same conversation then runs fine.
+  1. The red row of the failed one goes by itself, wherever the later one was run from. The
+     conversation and the Closed list keep the failure, with Run again.
 - UC-script-4 (integration) Actor: Nier. Trigger: Nier restarts while a script runs. The script
   goes on and its output keeps reaching the log beside it.
   1. When Nier is back it follows the script as before and settles the item with its exit code,
