@@ -1,6 +1,6 @@
 {
   "name": "question-other",
-  "claude_version": "2.1.356 (Claude Code)",
+  "claude_version": "2.1.358 (Claude Code)",
   "hook_payload": {
     "verb": "question",
     "text": "Which color?",
