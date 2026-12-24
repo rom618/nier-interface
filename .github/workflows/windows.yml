@@ -1,0 +1,109 @@
+name: windows
+
+on:
+  push:
+    branches: [feat/windows]
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  client:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install
+        working-directory: client
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name client-install -Log "$env:GITHUB_WORKSPACE/ci-logs/client-install.log" -- npm ci'
+      - name: Test
+        working-directory: client
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name client-test -Log "$env:GITHUB_WORKSPACE/ci-logs/client-test.log" -- npm test'
+      - name: Build
+        working-directory: client
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name client-build -Log "$env:GITHUB_WORKSPACE/ci-logs/client-build.log" -- npm run build'
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: log-client
+          path: ci-logs
+
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: client/src-tauri -> target
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install
+        working-directory: client
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name desktop-install -Log "$env:GITHUB_WORKSPACE/ci-logs/desktop-install.log" -- npm ci'
+      - name: Build
+        working-directory: client
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name desktop-build -Log "$env:GITHUB_WORKSPACE/ci-logs/desktop-build.log" -- npm run tauri build -- --no-bundle'
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: log-desktop
+          path: ci-logs
+
+  server:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: . -> target
+      - name: Check
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name server-check -Log "$env:GITHUB_WORKSPACE/ci-logs/server-check.log" -- cargo check -p nier'
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: log-server
+          path: ci-logs
+
+  log:
+    needs: [client, desktop, server]
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: log-*
+          path: ci-logs
+          merge-multiple: true
+      - name: Publish logs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release delete ci-windows --cleanup-tag --yes || true
+          gh release create ci-windows --prerelease --latest=false --target "$GITHUB_SHA" --title ci-windows --notes "commit $GITHUB_SHA, run $GITHUB_RUN_ID" ci-logs/*.log
