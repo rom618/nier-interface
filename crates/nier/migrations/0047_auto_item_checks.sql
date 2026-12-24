@@ -1,0 +1,1 @@
+CREATE TABLE auto_item_checks (thread_id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, event_id INTEGER NOT NULL, reply TEXT NOT NULL, turn_started INTEGER NOT NULL);

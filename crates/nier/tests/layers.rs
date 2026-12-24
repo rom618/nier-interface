@@ -12,6 +12,7 @@ const RANKS: &[(&str, u8)] = &[
     ("applog", 2),
     ("auth", 3),
     ("auto_items", 6),
+    ("auto_items_checks", 6),
     ("boot_status", 2),
     ("bootstrap", 3),
     ("bugs", 3),

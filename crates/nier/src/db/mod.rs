@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod app_logs;
+pub mod auto_item_checks;
 pub mod bugs;
 pub mod bundle;
 pub mod ccflare;
@@ -235,6 +236,7 @@ fn mirror_scrub() -> Vec<String> {
         format!("DELETE FROM events WHERE thread_id IN ({t})"),
         format!("DELETE FROM pending WHERE thread_id IN ({t})"),
         format!("DELETE FROM held_messages WHERE thread_id IN ({t})"),
+        format!("DELETE FROM auto_item_checks WHERE thread_id IN ({t})"),
         format!("DELETE FROM message_client_ids WHERE thread_id IN ({t})"),
         format!("DELETE FROM warmups WHERE thread_id IN ({t}) OR topic_id IN ({p})"),
         format!("DELETE FROM workers WHERE thread_id IN ({t})"),
@@ -317,6 +319,7 @@ mod tests {
             "INSERT INTO threads (id, topic_id, title, created) VALUES (10, 1, 'open', 1), (20, 2, 'secret', 1)",
             r#"INSERT INTO events (id, thread_id, seq, ts, kind, role, body_json) VALUES (100, 10, 1, 1, 'tool_call', 'assistant', '{"id":"t1","name":"Bash","input":{"command":"cat key"}}'), (101, 10, 2, 2, 'tool_result', 'tool', '{"tool_use_id":"t1","content":"hunter2","is_error":false}'), (200, 20, 1, 1, 'user_text', 'user', '{"text":"diary"}')"#,
             "INSERT INTO events_fts (rowid, text, thread_id, topic_id) VALUES (200, 'diary', 20, 2)",
+            "INSERT INTO auto_item_checks (thread_id, event_id, reply, turn_started) VALUES (10, 101, 'open reply', 1), (20, 200, 'diary reply', 1)",
             "INSERT INTO items (kind, text, short, topic_id, thread_id, created, updated) VALUES ('later', 'secret item', 's', 2, 20, 1, 1)",
             "INSERT INTO bugs (fingerprint, kind, first, last, count) VALUES ('fp', 'Kind', 1, 1, 1)",
             r#"INSERT INTO pending (id, thread_id, kind, payload_json, created, answered, answer_json) VALUES (5, 10, 'permission', '{"tool_name":"Bash","tool_input":{"command":"cat key","description":"Read the key"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cat key"}]}]}', 1, NULL, NULL), (6, 10, 'question', '{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"cat key?"}]}}', 1, 2, '{"allow":true,"updated_input":{"questions":[{"question":"cat key?"}],"answers":{"cat key?":"yes"}}}')"#,

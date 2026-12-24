@@ -6,6 +6,7 @@ pub mod agent_spec;
 pub mod agent_threads;
 pub mod auth;
 pub mod auto_items;
+pub mod auto_items_checks;
 pub mod me;
 pub mod message;
 pub mod mirror;

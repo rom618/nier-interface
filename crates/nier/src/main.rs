@@ -170,6 +170,7 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
         nier::services::pending_kept::spawn_restart_expiry(state.clone());
         nier::services::topics::ensure_chat(&state).await?;
         nier::services::workers::spawn_sweeper(state.clone());
+        nier::services::auto_items_checks::resume(&state).await?;
         nier::services::disk::spawn_disk_watch(state.clone());
         if nier::services::scratch_sweep::enabled() {
             nier::services::low_disk::spawn(state.clone());

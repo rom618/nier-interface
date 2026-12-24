@@ -229,40 +229,6 @@ pub fn already_open(f: &Found, open: &[ItemRow]) -> bool {
     open.iter().any(|r| normalized_text(&r.text) == text || r.body.as_deref().is_some_and(|b| folded(b) == quote))
 }
 
-impl crate::services::ports::TurnHooks for AppState {
-    fn after_turn(&self, thread_id: i64, reply: TurnReply) {
-        after_turn(self, thread_id, reply)
-    }
-}
-
-/// Called at the end of a worker turn: classifies the final reply in the background when the turn made no item for the person.
-fn after_turn(state: &AppState, thread_id: i64, reply: TurnReply) {
-    if !state.config.auto_items || reply.asked || reply.text.trim().is_empty() {
-        return;
-    }
-    let Some(event_id) = reply.event_id else { return };
-    let state = state.clone();
-    tokio::spawn(async move {
-        let Err(e) = run(&state, thread_id, &reply.text, event_id, reply.started).await else { return };
-        tracing::warn!(thread_id, error = %e, "items from the reply not made");
-        if !matches!(e, crate::error::ServiceError::Timeout(_)) {
-            return;
-        }
-        let delay = Duration::from_millis(state.config.auto_items_retry_ms);
-        tracing::info!(thread_id, retry_in_ms = delay.as_millis() as u64, "classifying the reply again after a timeout");
-        tokio::time::sleep(delay).await;
-        match items_q::assistant_text_after(&state.pool, thread_id, event_id).await {
-            Ok(false) => {}
-            Ok(true) => return tracing::info!(thread_id, "no retry: a newer reply exists"),
-            Err(e) => return tracing::warn!(thread_id, error = %e, "no retry: the newer replies could not be read"),
-        }
-        match run(&state, thread_id, &reply.text, event_id, reply.started).await {
-            Ok(made) => tracing::info!(thread_id, made = made.len(), "the retry classified the reply"),
-            Err(e) => tracing::warn!(thread_id, error = %e, "items from the reply not made after the retry"),
-        }
-    });
-}
-
 pub async fn run(state: &AppState, thread_id: i64, reply: &str, event_id: i64, turn_started: i64) -> ServiceResult<Vec<i64>> {
     let Some(thread) = topics_q::get_thread(&state.pool, thread_id).await? else { return Ok(Vec::new()) };
     let Some(topic) = topics_q::get_topic(&state.pool, thread.topic_id).await? else { return Ok(Vec::new()) };
