@@ -93,6 +93,7 @@ impl Sweep {
 
     fn fail(&mut self, topic_id: i64, dir: &Path, e: &str) {
         self.report.errors += 1;
+        tracing::warn!(topic = topic_id, path = %dir.display(), error = %e, "scratch folder kept: it could not be checked");
         self.skip(topic_id, dir, &format!("failed: {e}"));
     }
 

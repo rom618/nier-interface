@@ -40,7 +40,7 @@ pub fn stopped_id(content: &str) -> Option<String> {
 
 pub fn notification_drift(text: &str) -> bool {
     let t = text.trim();
-    t.starts_with("<task-notification>") && t.contains("</task-notification>") && !(t.contains("<task-id>") && (t.contains("<status>") || t.contains("<event>")))
+    t.starts_with("<task-notification>") && t.contains("</task-notification>") && !(t.contains("<task-id>") && (t.contains("<status>") || t.contains("<event>") || t.contains(" is working again: ")))
 }
 
 pub fn notification_done(text: &str) -> Option<String> {
@@ -229,6 +229,9 @@ mod tests {
         assert!(!notification_drift(done));
         assert!(notification_drift("<task-notification><summary>x</summary><event>y</event></task-notification>"));
         assert!(notification_drift("<task-notification><task-id>b7</task-id><summary>x</summary></task-notification>"));
+        let again = "<task-notification>\n<task-id>a1</task-id>\n<summary>Agent \"Try it\" is working again: another agent (a2) sent it a message after it had stopped</summary>\n<note>You will get its report.</note>\n</task-notification>";
+        assert!(!notification_drift(again));
+        assert_eq!(notification_done(again), None);
     }
 
     #[test]
