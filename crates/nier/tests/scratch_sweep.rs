@@ -1231,3 +1231,64 @@ async fn the_question_names_private_refs_and_a_sequence() {
     assert_eq!(row(&fx, id).await.closed_line.as_deref(), Some(CHANGED));
     assert!(text.contains("refs/worktree/keep") && text.contains("unfinished sequence"), "{text}");
 }
+
+#[tokio::test]
+async fn a_locked_worktree_is_kept_without_a_question_or_an_error() {
+    let fx = fixture().await;
+    let (answered, id) = asked_about(&fx, "answered").await;
+    let merged = worktree(&fx, "locked-merged", false);
+    let unmerged = worktree(&fx, "locked-unmerged", true);
+    for wt in [&answered, &merged, &unmerged] {
+        git(&fx.main, &["worktree", "lock", wt.to_str().unwrap()]);
+    }
+    old(&merged);
+    ancient(&unmerged);
+    let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
+    assert_eq!((r.worktrees, r.asked, r.errors), (0, 0, 0), "{r:?}");
+    for wt in [&merged, &unmerged] {
+        assert_eq!(reason_of(&r, wt), "is locked (git worktree lock)", "{r:?}");
+    }
+    let (status, body) = answer(&fx, id, "remove").await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(row(&fx, id).await.state, "open");
+    assert!(answered.exists() && merged.exists() && unmerged.exists());
+}
+
+#[tokio::test]
+async fn an_answered_remove_finishes_even_if_the_page_is_closed() {
+    use nier::services::low_disk::{self, Limits, Memory, Mode};
+    let fx = fixture().await;
+    let (wt, id) = asked_about(&fx, "idea").await;
+    let (entered, inside) = tokio::sync::oneshot::channel::<()>();
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
+    let gate = std::sync::Mutex::new(Some((entered, released)));
+    let live = || {
+        let gate = gate.lock().unwrap().take();
+        async move {
+            if let Some((entered, released)) = gate {
+                entered.send(()).unwrap();
+                released.await.unwrap();
+            }
+            Ok(std::collections::BTreeSet::new())
+        }
+    };
+    let mut memory = Memory::new(std::time::Instant::now());
+    let pass = low_disk::pass_with(&fx.env.state, Mode::Size, &Limits::PROD, true, &mut memory, live, Path::new("/proc"));
+    tokio::pin!(pass);
+    tokio::select! {
+        _ = &mut pass => panic!("the pass did not wait"),
+        got = inside => got.unwrap(),
+    }
+    let closed = tokio::time::timeout(Duration::from_secs(1), answer(&fx, id, "remove")).await;
+    assert!(closed.is_err() && wt.exists(), "{closed:?}");
+    release.send(()).unwrap();
+    pass.await.unwrap();
+    for _ in 0..200 {
+        if row(&fx, id).await.state != "open" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!wt.exists(), "the removal was dropped with the request");
+    assert_eq!(row(&fx, id).await.closed_line.as_deref(), Some("removed; branch idea kept"));
+}

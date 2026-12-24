@@ -4,8 +4,8 @@ use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::proc_use::{Holder, Holders};
 use crate::services::items::{self, ItemAnswer, ItemResult, ItemView};
-use crate::services::scratch_remove::{HOLDS_REPOSITORY, Removal, holder_of_any, remove_build};
-use crate::services::scratch_scan::{Found, Kind, PROC, checkout, find, holders_of, holds_repository, last_used, topic_dirs, tree_bytes};
+use crate::services::scratch_remove::{Removal, holder_of_any, remove_build};
+use crate::services::scratch_scan::{Found, Kind, PROC, checkout, find, holders_of, last_used, repository_in, topic_dirs, tree_bytes};
 use crate::services::scratch_worktree::{Loss, Unmerged, Verdict, git_out, holds_other_work, is_idle, judge_worktree, loss_of, main_repo, remove_answered, remove_merged, stores_submodules};
 use crate::services::{topic_files, topics};
 use serde::Serialize;
@@ -164,8 +164,10 @@ impl Sweep {
         let Ok(bytes) = blocking(move || tree_bytes(&owned)).await else { return self.fail(topic_id, dir, "size walk failed") };
         if self.dry_run {
             let owned = dir.to_path_buf();
-            if blocking(move || holds_repository(&owned, &[], None)).await != Ok(false) {
-                return self.skip(topic_id, dir, HOLDS_REPOSITORY);
+            match blocking(move || repository_in(&owned, &[], None)).await {
+                Ok(None) => {}
+                Ok(Some(reason)) => return self.skip(topic_id, dir, reason),
+                Err(e) => return self.fail(topic_id, dir, &e),
             }
         } else {
             if self.taken_since_the_survey(topic_id, dir, newest).await {
@@ -496,9 +498,16 @@ pub async fn answer_if_worktree(state: &AppState, id: i64, a: &ItemAnswer) -> Se
     if item.state != "open" {
         return Err(ServiceError::Conflict("item is not open; undo it first".into()));
     }
-    let (choice, line, result) = match a.choice.as_deref() {
+    let (state, choice) = (state.clone(), a.choice.clone());
+    // Its own task: closing the page must not stop git partway.
+    let settled = tokio::spawn(async move { settle(&state, id, &question, choice.as_deref()).await });
+    settled.await.map_err(|e| ServiceError::Internal(e.to_string()))?.map(Some)
+}
+
+async fn settle(state: &AppState, id: i64, question: &Question, answer: Option<&str>) -> ServiceResult<ItemView> {
+    let (choice, line, result) = match answer {
         Some("keep") => ("keep", "kept".to_string(), "null".to_string()),
-        Some("remove") => match remove_asked(state, &question).await? {
+        Some("remove") => match remove_asked(state, question).await? {
             ("remove", Some(summary)) => {
                 let result = ItemResult { summary: summary.clone(), name: None, topic_id: None, thread_id: None, created: false };
                 ("remove", summary, serde_json::to_string(&result).map_err(|e| ServiceError::Internal(e.to_string()))?)
@@ -511,7 +520,7 @@ pub async fn answer_if_worktree(state: &AppState, id: i64, a: &ItemAnswer) -> Se
         return Err(ServiceError::Conflict("item is not open".into()));
     }
     let row = items_q::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)?;
-    Ok(Some(items::publish(state, row).await?))
+    items::publish(state, row).await
 }
 
 #[cfg(test)]

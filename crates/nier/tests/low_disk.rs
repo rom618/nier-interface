@@ -309,3 +309,48 @@ async fn the_agent_route_runs_a_low_disk_pass_dry_by_default_and_not_above_the_s
     assert_eq!((v["removed"].clone(), v["not_needed"].clone()), (json!(0), json!(1)), "{v}");
     assert!(old.exists());
 }
+
+#[tokio::test]
+async fn a_cargo_test_rerun_during_urgent_passes_keeps_its_target() {
+    let env = common::env().await;
+    let krate = env.state.config.scratch_dir.join("5/work/probe");
+    for folder in ["src", "tests", ".cargo"] {
+        std::fs::create_dir_all(krate.join(folder)).unwrap();
+    }
+    std::fs::write(krate.join("Cargo.toml"), "[package]\nname = \"probe\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[lib]\ndoctest = false\n\n[workspace]\n").unwrap();
+    std::fs::write(krate.join("src/lib.rs"), "").unwrap();
+    std::fs::write(krate.join("tests/t.rs"), "#[test]\nfn runs() {}\n").unwrap();
+    // Widens the moment between cargo's unlock and the test program, when only cargo itself shows.
+    std::fs::write(krate.join(".cargo/config.toml"), "[target.'cfg(all())']\nrunner = [\"sh\", \"-c\", \"sleep 0.5; exec \\\"$@\\\"\", \"sh\"]\n").unwrap();
+    let runs = std::thread::spawn(move || {
+        let mut failed = Vec::new();
+        for _ in 0..6 {
+            let out = Command::new(env!("CARGO")).args(["test", "--offline", "--quiet"]).current_dir(&krate).env_remove("CARGO_TARGET_DIR").env_remove("CARGO_BUILD_TARGET_DIR").output().unwrap();
+            if !out.status.success() {
+                failed.push(String::from_utf8_lossy(&out.stderr).into_owned());
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        failed
+    });
+    let bounds = Limits { min_idle: Duration::ZERO, urgent: u64::MAX, ..limits(u64::MAX) };
+    let mut removed = 0;
+    while !runs.is_finished() {
+        removed += run(&env, Mode::Urgent, &bounds, false, &[]).await.removed;
+    }
+    let failed = runs.join().unwrap();
+    assert!(failed.is_empty(), "{} of 6 runs lost their target, {removed} removals: {:?}", failed.len(), failed.first());
+    assert!(removed > 0, "no pass removed the target between two runs");
+}
+
+#[tokio::test]
+async fn an_idle_target_is_still_removed_while_the_pass_holds_its_locks() {
+    let env = common::env().await;
+    let t = target(&env, 5, "target", 2 * DAY);
+    std::fs::write(t.join("debug/.cargo-lock"), "").unwrap();
+    age(&t.join("debug/.cargo-lock"), 2 * DAY);
+    age(&t.join("debug"), 2 * DAY);
+    let r = run(&env, Mode::Low, &limits(u64::MAX), false, &[]).await;
+    assert_eq!((removed(&r), r.kept_process), (vec!["target".to_string()], 0), "{r:?}");
+    assert!(!t.exists());
+}

@@ -134,8 +134,15 @@ fn is_submodule_link(git: &Path, store: &Path) -> bool {
     to.is_some_and(|to| to.starts_with(store))
 }
 
-/// Whether a repository lies in `root`; true when in doubt. For a worktree, `store` is where git keeps its own submodules.
-pub(crate) fn holds_repository(root: &Path, skip: &[PathBuf], store: Option<&Path>) -> bool {
+pub(crate) const HOLDS_REPOSITORY: &str = "holds a git repository";
+pub(crate) const TOO_MANY_FILES: &str = "too many files to check";
+
+/// Why a repository in `root` keeps it, or cannot be ruled out. For a worktree, `store` is where git keeps its own submodules.
+pub(crate) fn repository_in(root: &Path, skip: &[PathBuf], store: Option<&Path>) -> Option<&'static str> {
+    repository_within(WALK_CAP, root, skip, store)
+}
+
+fn repository_within(cap: usize, root: &Path, skip: &[PathBuf], store: Option<&Path>) -> Option<&'static str> {
     let mut stack = vec![root.to_path_buf()];
     let mut seen = 0usize;
     while let Some(dir) = stack.pop() {
@@ -143,26 +150,27 @@ pub(crate) fn holds_repository(root: &Path, skip: &[PathBuf], store: Option<&Pat
             continue;
         }
         if is_bare_repository(&dir) {
-            return true;
+            return Some(HOLDS_REPOSITORY);
         }
-        let Ok(rd) = std::fs::read_dir(&dir) else { return true };
+        let Ok(rd) = std::fs::read_dir(&dir) else { return Some(HOLDS_REPOSITORY) };
         for entry in rd {
             seen += 1;
-            let Ok((entry, kind)) = entry.and_then(|e| e.file_type().map(|t| (e, t))) else { return true };
-            if seen >= WALK_CAP {
-                return true;
+            let Ok((entry, kind)) = entry.and_then(|e| e.file_type().map(|t| (e, t))) else { return Some(HOLDS_REPOSITORY) };
+            if seen > cap {
+                refuse(root, TOO_MANY_FILES);
+                return Some(TOO_MANY_FILES);
             }
             if entry.file_name() == ".git" {
                 let own = store.is_some_and(|store| dir == root || (kind.is_file() && is_submodule_link(&entry.path(), store)));
                 if !own {
-                    return true;
+                    return Some(HOLDS_REPOSITORY);
                 }
             } else if kind.is_dir() {
                 stack.push(entry.path());
             }
         }
     }
-    false
+    None
 }
 
 fn classify(dir: &Path) -> Kind {
@@ -298,6 +306,16 @@ pub(crate) fn topic_dirs(scratch: &Path) -> Vec<(i64, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_too_large_to_walk_says_so_rather_than_naming_a_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..3 {
+            std::fs::write(dir.path().join(format!("f{n}")), "").unwrap();
+        }
+        assert_eq!(repository_within(3, dir.path(), &[], None), None);
+        assert_eq!(repository_within(2, dir.path(), &[], None), Some(TOO_MANY_FILES));
+    }
 
     #[test]
     fn the_cargo_cache_tag_signature_is_recognised() {

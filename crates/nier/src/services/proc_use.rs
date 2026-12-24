@@ -43,6 +43,7 @@ impl Holder {
 
 const CARGO_COMMS: [&str; 4] = ["rustc", "rustdoc", "clippy-driver", "rust-analyzer"];
 const DELETED: &str = " (deleted)";
+const TARGET_DIR_KEYS: [&str; 3] = ["CARGO_TARGET_DIR=", "CARGO_BUILD_TARGET_DIR=", "build.target-dir="];
 
 fn is_cargo_family(comm: &str) -> bool {
     comm == "cargo" || comm.starts_with("cargo-") || CARGO_COMMS.contains(&comm)
@@ -68,6 +69,10 @@ fn arg_names(arg: &str, path: &str) -> bool {
     arg.match_indices(path).any(|(i, _)| arg[i + path.len()..].chars().next().is_none_or(|c| c == '/'))
 }
 
+fn option<'a>(args: &'a [String], i: usize, name: &str) -> Option<&'a str> {
+    if args[i] == name { args.get(i + 1).map(String::as_str) } else { args[i].strip_prefix(name)?.strip_prefix('=') }
+}
+
 fn resolve(value: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     let p = Path::new(value);
     let joined = if p.is_absolute() { p.to_path_buf() } else { cwd?.join(p) };
@@ -89,6 +94,15 @@ impl Scan<'_> {
     fn hit(&mut self, i: usize, how: How) {
         let slot = self.hits.entry(i).or_insert(how);
         *slot = (*slot).min(how);
+    }
+
+    /// A build run for `at` writes into the `target` of its folder or of one above, often with no file open there.
+    fn project(&mut self, at: &Path, how: How) {
+        let builds_into = |p: &Path| p.file_name().is_some_and(|n| n == "target") && p.parent().is_some_and(|project| at.starts_with(project));
+        let matched: Vec<usize> = self.paths.iter().enumerate().filter(|(_, p)| builds_into(p)).map(|(i, _)| i).collect();
+        for i in matched {
+            self.hit(i, how);
+        }
     }
 
     fn link(&mut self, link: &Path, how: How) {
@@ -126,11 +140,17 @@ fn scan_process(dir: &Path, comm: &str, scope: &Path, paths: &[PathBuf]) -> (Has
         scan.link(&file, How::Map);
     }
     if is_cargo_family(comm) {
+        if let Some(c) = cwd.as_deref().filter(|_| comm != "rust-analyzer") {
+            scan.project(c, How::Cwd);
+        }
         let args = nul_fields(&dir.join("cmdline"));
         for (i, arg) in args.iter().enumerate() {
-            let given = if arg == "--target-dir" { args.get(i + 1).map(String::as_str) } else { arg.strip_prefix("--target-dir=") };
-            if let Some(t) = given.and_then(|v| resolve(v, cwd.as_deref())) {
+            let keyed = TARGET_DIR_KEYS.iter().find_map(|key| arg.split_once(key)).map(|(_, v)| v.trim_matches(['"', '\'']));
+            if let Some(t) = option(&args, i, "--target-dir").or(keyed).and_then(|v| resolve(v, cwd.as_deref())) {
                 scan.link(&t, How::Arg);
+            }
+            if let Some(manifest) = option(&args, i, "--manifest-path").and_then(|v| resolve(v, cwd.as_deref())) {
+                scan.project(&manifest, How::Arg);
             }
             for (idx, p) in paths.iter().enumerate() {
                 if arg_names(arg, &p.to_string_lossy()) {
@@ -161,6 +181,8 @@ pub fn holders(proc_root: &Path, scope: &Path, paths: &[PathBuf]) -> std::io::Re
     let rd = std::fs::read_dir(proc_root)?;
     let mut pids: Vec<(u32, PathBuf)> = rd.flatten().filter_map(|e| Some((e.file_name().to_str()?.parse().ok()?, e.path()))).collect();
     pids.sort();
+    // Nier holds cargo's locks itself while it checks a folder.
+    pids.retain(|(pid, _)| *pid != std::process::id());
     for (pid, dir) in pids {
         let mine = || std::fs::metadata(&dir).is_ok_and(|m| m.uid() == me);
         let comm = std::fs::read_to_string(dir.join("comm"));
@@ -256,16 +278,58 @@ mod tests {
         assert_eq!(only(&f).how, How::Env);
         std::fs::remove_dir_all(&c).unwrap();
         let rel = process(&f, 23, "cargo");
-        std::fs::write(rel.join("environ"), nul(&["CARGO_TARGET_DIR=target".into()])).unwrap();
+        std::fs::write(rel.join("environ"), nul(&["CARGO_TARGET_DIR=out".into()])).unwrap();
         symlink(&f.scope, rel.join("cwd")).unwrap();
-        std::fs::create_dir_all(f.scope.join("target")).unwrap();
-        let paths = [f.scope.join("target")];
+        std::fs::create_dir_all(f.scope.join("out")).unwrap();
+        let paths = [f.scope.join("out")];
         assert_eq!(holders(&f.proc_root, &f.scope, &paths).unwrap().held.get(&paths[0]).map(|h| h.how), Some(How::Env));
         std::fs::remove_dir_all(&rel).unwrap();
         let bash = process(&f, 24, "bash");
         std::fs::write(bash.join("environ"), nul(&[format!("CARGO_TARGET_DIR={t}")])).unwrap();
         std::fs::write(bash.join("cmdline"), nul(&["bash".into(), format!("--target-dir={t}")])).unwrap();
         assert!(found(&f).is_empty());
+    }
+
+    #[test]
+    fn a_cargo_process_in_or_below_a_project_holds_its_target() {
+        let f = fake();
+        let project = f.scope.join("project");
+        for folder in ["project/target", "project/target-old", "project/crates/x", "other"] {
+            std::fs::create_dir_all(f.scope.join(folder)).unwrap();
+        }
+        for manifest in ["project/Cargo.toml", "project/crates/x/Cargo.toml"] {
+            std::fs::write(f.scope.join(manifest), "").unwrap();
+        }
+        let paths = [project.join("target"), project.join("target-old")];
+        let held = |comm: &str, cwd: &Path, args: &[&str]| {
+            let p = process(&f, 70, comm);
+            symlink(cwd, p.join("cwd")).unwrap();
+            std::fs::write(p.join("cmdline"), nul(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())).unwrap();
+            let got = holders(&f.proc_root, &f.scope, &paths).unwrap().held;
+            std::fs::remove_dir_all(&p).unwrap();
+            assert!(!got.contains_key(&paths[1]), "{comm} {cwd:?} {args:?}");
+            got.get(&paths[0]).map(|h| h.how)
+        };
+        for comm in ["cargo", "cargo-nextest", "rustc", "rustdoc", "clippy-driver"] {
+            assert_eq!(held(comm, &project, &[]), Some(How::Cwd), "{comm}");
+        }
+        assert_eq!(held("cargo", &project.join("crates/x"), &[]), Some(How::Cwd));
+        for comm in ["bash", "rust-analyzer"] {
+            assert_eq!(held(comm, &project, &[]), None, "{comm}");
+        }
+        for cwd in [f.scope.clone(), f.scope.join("other")] {
+            assert_eq!(held("cargo", &cwd, &[]), None, "{cwd:?}");
+        }
+        let elsewhere = f.scope.join("other");
+        let t = paths[0].display().to_string();
+        let manifest = project.join("Cargo.toml").display().to_string();
+        for args in [vec!["--manifest-path".to_string(), manifest.clone()], vec![format!("--manifest-path={manifest}")], vec!["--manifest-path=../project/crates/x/Cargo.toml".to_string()]] {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            assert_eq!(held("cargo", &elsewhere, &args), Some(How::Arg), "{args:?}");
+        }
+        for args in ["CARGO_TARGET_DIR=../project/target", "CARGO_BUILD_TARGET_DIR=../project/target", "build.target-dir=\"../project/target\""] {
+            assert_eq!(held("cargo", &elsewhere, &["--config", args]), Some(How::Arg), "{args} {t}");
+        }
     }
 
     #[test]

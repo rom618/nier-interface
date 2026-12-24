@@ -1,4 +1,4 @@
-use crate::services::scratch_scan::{WALK_CAP, holds_repository, is_target, newest_mtime};
+use crate::services::scratch_scan::{WALK_CAP, is_target, newest_mtime, repository_in};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::io::ErrorKind;
@@ -205,6 +205,9 @@ fn status_entries(raw: &[u8]) -> Vec<([u8; 2], PathBuf)> {
 
 /// Why removing this worktree would take other work with it; `gone` are folders this run already removed.
 pub(crate) async fn holds_other_work(wt: &Path, gone: &[PathBuf]) -> Result<Option<String>, String> {
+    if git_dir(wt).await?.join("locked").try_exists().map_err(|e| e.to_string())? {
+        return Ok(Some("is locked (git worktree lock)".into()));
+    }
     let real = wt.canonicalize().map_err(|e| e.to_string())?;
     let gone: Vec<PathBuf> = gone.iter().filter_map(|g| g.canonicalize().ok()).collect();
     let listed = git_bytes(wt, &["worktree", "list", "--porcelain", "-z"]).await?;
@@ -217,8 +220,8 @@ pub(crate) async fn holds_other_work(wt: &Path, gone: &[PathBuf]) -> Result<Opti
         }
     }
     let store = submodule_store(wt).await?;
-    let found = tokio::task::spawn_blocking(move || holds_repository(&real, &gone, Some(&store))).await.map_err(|e| e.to_string())?;
-    Ok(found.then(|| "holds a git repository".into()))
+    let found = tokio::task::spawn_blocking(move || repository_in(&real, &gone, Some(&store))).await.map_err(|e| e.to_string())?;
+    Ok(found.map(str::to_string))
 }
 
 async fn submodule_store(wt: &Path) -> Result<PathBuf, String> {

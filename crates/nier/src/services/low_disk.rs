@@ -6,8 +6,8 @@ use crate::services::disk;
 use crate::services::{items, topics};
 use crate::services::ports::WorkerControl;
 use crate::services::proc_use::{Holder, Holders};
-use crate::services::scratch_remove::{HOLDS_REPOSITORY, Removal, holder_of_any, remove_build};
-use crate::services::scratch_scan::{Kind, PROC, find, holders_of, holds_repository, last_used, topic_dirs, tree_bytes};
+use crate::services::scratch_remove::{Removal, holder_of_any, remove_build};
+use crate::services::scratch_scan::{Kind, PROC, find, holders_of, last_used, repository_in, topic_dirs, tree_bytes};
 use crate::services::scratch_sweep::{self, SweepEntry, SweepSkip};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -302,8 +302,8 @@ impl<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64>>>> Pass<'_, L>
         let dry_run = self.report.dry_run;
         if dry_run {
             let owned = c.path.clone();
-            if blocking(move || holds_repository(&owned, &[], None)).await? {
-                self.skip(c.topic_id, &c.path, HOLDS_REPOSITORY);
+            if let Some(reason) = blocking(move || repository_in(&owned, &[], None)).await? {
+                self.skip(c.topic_id, &c.path, reason);
                 return Ok(0);
             }
         } else {

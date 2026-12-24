@@ -1,6 +1,6 @@
 use crate::db::now_ms;
 use crate::services::proc_use::{self, Holder};
-use crate::services::scratch_scan::{ASIDE, holds_repository, last_used, subdirs, unlinked_below};
+use crate::services::scratch_scan::{ASIDE, last_used, repository_in, subdirs, unlinked_below};
 use std::fs::{File, TryLockError};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 pub(crate) const BUILDING: &str = "in use: a build holds its lock";
-pub(crate) const HOLDS_REPOSITORY: &str = "holds a git repository";
 const ELSEWHERE: &str = "on another filesystem than its work folder";
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -45,27 +44,27 @@ fn lock_builds(dir: &Path) -> io::Result<Option<Vec<File>>> {
     Ok(Some(held))
 }
 
-/// Renames, then puts back the parent's date: it is part of when a worktree last changed.
-fn rename_keeping_date(from: &Path, to: &Path, parent: &Path, date: SystemTime) -> io::Result<()> {
-    std::fs::rename(from, to)?;
-    if let Err(e) = File::open(parent).and_then(|p| p.set_modified(date)) {
-        std::fs::rename(to, from)?;
-        return Err(e);
-    }
-    Ok(())
-}
-
-/// Sets the folder aside in `work` before the last checks, so nothing can start in it between them and the deletion.
+/// Every check runs while cargo's locks are held, so no build can start between them and the deletion.
 pub(crate) fn remove_build(scratch: &Path, work: &Path, dir: &Path, used: Option<SystemTime>, who: impl FnOnce(&[PathBuf]) -> io::Result<Option<Holder>>) -> io::Result<Removal> {
     if !unlinked_below(scratch, dir) {
         return Err(io::Error::other("leads out of the scratch folder"));
     }
     let dir = dir.canonicalize()?;
     let parent = dir.parent().ok_or_else(|| io::Error::other("has no parent"))?.to_path_buf();
-    let date = parent.symlink_metadata()?.modified()?;
     let aside = work.canonicalize()?.join(format!("{ASIDE}{}-{}", now_ms(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let Some(locks) = lock_builds(&dir)? else { return Ok(Removal::Kept(BUILDING)) };
-    match rename_keeping_date(&dir, &aside, &parent, date) {
+    if let Some(reason) = repository_in(&dir, &[], None) {
+        return Ok(Removal::Kept(reason));
+    }
+    let Some(_locks) = lock_builds(&dir)? else { return Ok(Removal::Kept(BUILDING)) };
+    if let Some(h) = who(std::slice::from_ref(&dir))? {
+        return Ok(Removal::Held(h));
+    }
+    if used.is_some() && last_used(&dir) != used {
+        return Ok(Removal::Used);
+    }
+    // The parent keeps its date: it is part of when a worktree last changed.
+    let date = parent.symlink_metadata()?.modified()?;
+    match std::fs::rename(&dir, &aside) {
         Err(e) if e.kind() == ErrorKind::CrossesDevices => {
             let path = dir.to_string_lossy();
             tracing::warn!(target: "applog", component = "scratch_remove", path = %path, "build folder on another filesystem, not removed");
@@ -73,22 +72,16 @@ pub(crate) fn remove_build(scratch: &Path, work: &Path, dir: &Path, used: Option
         }
         moved => moved?,
     }
-    drop(locks);
-    let kept = match who(&[dir.clone(), aside.clone()]) {
-        Ok(Some(h)) => Ok(Removal::Held(h)),
-        Ok(None) if used.is_some() && last_used(&aside) != used => Ok(Removal::Used),
-        Ok(None) if holds_repository(&aside, &[], None) => Ok(Removal::Kept(HOLDS_REPOSITORY)),
-        Ok(None) => return std::fs::remove_dir_all(&aside).map(|()| Removal::Removed),
-        Err(e) => Err(e),
-    };
-    rename_keeping_date(&aside, &dir, &parent, date)?;
-    kept
+    let removed = std::fs::remove_dir_all(&aside);
+    File::open(&parent)?.set_modified(date)?;
+    removed.map(|()| Removal::Removed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::services::proc_use::How;
+    use crate::services::scratch_scan::HOLDS_REPOSITORY;
 
     struct Fx {
         _dir: tempfile::TempDir,
@@ -116,11 +109,11 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_is_set_aside_in_the_work_folder_checked_again_and_only_then_deleted() {
+    fn a_folder_is_checked_where_it_is_before_it_is_set_aside_and_deleted() {
         let f = fixture();
         let holder = Holder { pid: 1, comm: "cargo".into(), how: How::OpenFile };
         let got = remove(&f, None, |paths| {
-            assert!(!paths[0].exists() && paths[1].join("debug/x").exists() && paths[1].parent() == Some(f.work.as_path()), "{paths:?}");
+            assert!(paths == std::slice::from_ref(&f.target) && f.target.join("debug/x").exists() && names(&f.work) == ["repo"], "{paths:?}");
             Ok(Some(holder.clone()))
         });
         assert_eq!(got.unwrap(), Removal::Held(holder.clone()));
