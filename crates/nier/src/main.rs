@@ -163,6 +163,7 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
         started.startup();
         nier::services::delivery::fail_left_queued(&state).await?;
         nier::services::tasks::backfill(&state).await?;
+        let cut_off = nier::services::auto_items_checks::cut_off(&state).await?;
         nier::services::workers::rebuild(&state).await?;
         nier::services::scripts::resume(&state).await?;
         let st = state.clone();
@@ -170,7 +171,7 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
         nier::services::pending_kept::spawn_restart_expiry(state.clone());
         nier::services::topics::ensure_chat(&state).await?;
         nier::services::workers::spawn_sweeper(state.clone());
-        nier::services::auto_items_checks::resume(&state).await?;
+        nier::services::auto_items_checks::resume(&state, cut_off);
         nier::services::disk::spawn_disk_watch(state.clone());
         if nier::services::scratch_sweep::enabled() {
             nier::services::low_disk::spawn(state.clone());

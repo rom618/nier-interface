@@ -29,12 +29,16 @@ fn after_turn(state: &AppState, thread_id: i64, reply: TurnReply) {
     });
 }
 
-/// Checks again, one after the other, the replies whose check a restart cut off.
-pub async fn resume(state: &AppState) -> ServiceResult<()> {
+/// The checks a restart cut off. Read before the workers are rebuilt: their catch-up saves new ones, already running.
+pub async fn cut_off(state: &AppState) -> ServiceResult<Vec<Check>> {
     if !state.config.auto_items {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    let checks = checks_q::all(&state.pool).await?;
+    Ok(checks_q::all(&state.pool).await?)
+}
+
+/// Checks these replies again, one after the other.
+pub fn resume(state: &AppState, checks: Vec<Check>) {
     let state = state.clone();
     tokio::spawn(async move {
         for check in checks {
@@ -53,7 +57,6 @@ pub async fn resume(state: &AppState) -> ServiceResult<()> {
             done(&state, &check).await;
         }
     });
-    Ok(())
 }
 
 async fn moved_on(state: &AppState, check: &Check) -> ServiceResult<bool> {

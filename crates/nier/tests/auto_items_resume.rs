@@ -2,7 +2,7 @@ mod common;
 use nier::db::auto_item_checks::{self as checks_q, Check};
 use nier::engine::{Engine, EngineEventKind};
 use nier::services::auto_items::PREFIX;
-use nier::services::auto_items_checks::resume;
+use nier::services::auto_items_checks::{cut_off, resume};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -131,7 +131,7 @@ async fn a_check_a_restart_cut_off_is_done_again_and_makes_its_item_once() {
     let env = auto_env().await;
     let (_, check) = unchecked(&env, "job").await;
     checks_q::save(&env.state.pool, &check).await.unwrap();
-    resume(&env.state).await.unwrap();
+    resume(&env.state, cut_off(&env.state).await.unwrap());
     let name = classifier(&env, 1).await;
     question(&env, &name);
     wait_rows(&env, 0).await;
@@ -153,7 +153,7 @@ async fn a_row_whose_thread_has_a_newer_reply_is_dropped() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     auto_items(&env, t, "on").await;
     checks_q::save(&env.state.pool, &check).await.unwrap();
-    resume(&env.state).await.unwrap();
+    resume(&env.state, cut_off(&env.state).await.unwrap());
     wait_rows(&env, 0).await;
     assert!(classifiers(&env).is_empty() && items(&env, t).await.is_empty());
 }
@@ -166,7 +166,7 @@ async fn a_row_the_person_already_answered_is_dropped() {
     env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "yes, go"}))).await;
     env.wait_sent(&worker, 3).await;
     checks_q::save(&env.state.pool, &check).await.unwrap();
-    resume(&env.state).await.unwrap();
+    resume(&env.state, cut_off(&env.state).await.unwrap());
     wait_rows(&env, 0).await;
     assert!(classifiers(&env).is_empty() && items(&env, t).await.is_empty());
 }
@@ -176,7 +176,7 @@ async fn a_reply_the_classifier_finds_nothing_in_leaves_no_row_and_no_item() {
     let env = auto_env().await;
     let (_, check) = unchecked(&env, "job").await;
     checks_q::save(&env.state.pool, &check).await.unwrap();
-    resume(&env.state).await.unwrap();
+    resume(&env.state, cut_off(&env.state).await.unwrap());
     let name = classifier(&env, 1).await;
     nothing(&env, &name);
     wait_rows(&env, 0).await;
@@ -215,7 +215,7 @@ async fn resume_starts_nothing_when_auto_items_are_off() {
     let t = env.new_thread("job").await;
     let check = Check { thread_id: t, event_id: 1, reply: REPLY.into(), turn_started: 0 };
     checks_q::save(&env.state.pool, &check).await.unwrap();
-    resume(&env.state).await.unwrap();
+    resume(&env.state, cut_off(&env.state).await.unwrap());
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(classifiers(&env).is_empty());
     assert_eq!(rows(&env).await, [check]);
@@ -228,7 +228,7 @@ async fn every_row_left_is_handled() {
     let (_, second) = unchecked(&env, "two").await;
     checks_q::save(&env.state.pool, &first).await.unwrap();
     checks_q::save(&env.state.pool, &second).await.unwrap();
-    resume(&env.state).await.unwrap();
+    resume(&env.state, cut_off(&env.state).await.unwrap());
     let name = classifier(&env, 1).await;
     question(&env, &name);
     let name = classifier(&env, 2).await;
