@@ -24,7 +24,8 @@ fn a_real_process_that_only_maps_a_file_of_a_folder_is_found() {
     let target = scope.join("target");
     std::fs::create_dir_all(&target).unwrap();
     let library = target.join("preloaded.so");
-    std::fs::copy("/lib/x86_64-linux-gnu/libz.so.1", &library).unwrap();
+    let zlib = ["/lib/x86_64-linux-gnu/libz.so.1", "/usr/lib64/libz.so.1", "/usr/lib/libz.so.1"].into_iter().find(|p| Path::new(p).exists()).unwrap();
+    std::fs::copy(zlib, &library).unwrap();
     let mut child = Command::new("sleep").arg("60").env("LD_PRELOAD", &library).spawn().unwrap();
     let start = Instant::now();
     let holder = loop {
