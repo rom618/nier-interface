@@ -23,6 +23,7 @@ pub const NOISE_TYPES: &[&str] = &[
     "cost-state",
     "queue-operation",
     "call-started",
+    "pr-link",
 ];
 
 pub fn is_noise(kind: &str) -> bool {
@@ -742,7 +743,7 @@ mod tests {
     #[test]
     fn noise_is_skipped_and_unknown_is_reported() {
         let mut p = Parser::new();
-        for t in ["api-request-blob", "api-request", "file-history-snapshot", "last-prompt", "custom-title", "ai-title", "agent-name", "mode", "permission-mode", "atis-latch", "tools-used", "system", "call-started"] {
+        for t in ["api-request-blob", "api-request", "file-history-snapshot", "last-prompt", "custom-title", "ai-title", "agent-name", "mode", "permission-mode", "atis-latch", "tools-used", "system", "call-started", "pr-link"] {
             assert!(p.parse_line(&json!({"type": t, "uuid": "n"}).to_string()).is_empty(), "{t}");
         }
         let e = p.parse_line(&json!({"type": "brand-new-thing", "uuid": "n"}).to_string());
