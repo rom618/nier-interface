@@ -7,13 +7,15 @@ use crate::platform::{dirs, files};
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::mem::zeroed;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY};
-use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_PIPE_BUSY, HANDLE, WAIT_TIMEOUT};
+use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OVERLAPPED, ReadFile, SECURITY_IDENTIFICATION, WriteFile};
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
 
@@ -22,6 +24,8 @@ pub const BUILD: &str = env!("NIER_BUILD_ID");
 
 const BUSY_WAIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
+/// Longest whole exchange: above what the host itself allows (10 s to read, 10 s to write, 5 s to close).
+const EXCHANGE_LIMIT: Duration = Duration::from_secs(30);
 
 /// One host per user. `NIER_TERM_HOST` picks another one, for tests.
 pub fn host_suffix() -> io::Result<String> {
@@ -41,11 +45,72 @@ pub fn call(request: &Request) -> io::Result<Response> {
     call_at(&host_suffix()?, request)
 }
 
-fn connect(name: &str) -> io::Result<File> {
-    let deadline = Instant::now() + BUSY_WAIT;
+/// The pipe, each read and write of which is over by `deadline`.
+struct Bounded {
+    pipe: File,
+    deadline: Instant,
+}
+
+impl Bounded {
+    /// `start` begins one overlapped read or write, whose buffer is free again when this returns.
+    fn finish(&self, start: impl FnOnce(HANDLE, *mut OVERLAPPED) -> i32) -> io::Result<usize> {
+        let pipe = self.pipe.as_raw_handle();
+        // SAFETY: zero is a valid value of this plain structure.
+        let mut pending: OVERLAPPED = unsafe { zeroed() };
+        if start(pipe, &mut pending) == 0 {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+                return Err(e);
+            }
+        }
+        let left = self.deadline.saturating_duration_since(Instant::now()).as_millis() as u32;
+        let mut done = 0;
+        // SAFETY: the handle is open and `pending` is the call just started on it.
+        if unsafe { GetOverlappedResultEx(pipe, &pending, &mut done, left, 0) } != 0 {
+            return Ok(done as usize);
+        }
+        let e = io::Error::last_os_error();
+        if !matches!(e.raw_os_error(), Some(code) if code == WAIT_TIMEOUT as i32 || code == ERROR_IO_INCOMPLETE as i32) {
+            return Err(e);
+        }
+        // The buffer stays in use until the cancelled call is over: wait for that.
+        // SAFETY: as above.
+        unsafe {
+            CancelIoEx(pipe, &pending);
+            GetOverlappedResult(pipe, &pending, &mut done, 1);
+        }
+        Err(io::Error::new(io::ErrorKind::TimedOut, "the terminal host does not answer"))
+    }
+}
+
+impl Read for Bounded {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let length = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+        // SAFETY: the buffer holds `length` bytes and outlives the call, which `finish` sees to its end.
+        match self.finish(|pipe, pending| unsafe { ReadFile(pipe, buffer.as_mut_ptr(), length, std::ptr::null_mut(), pending) }) {
+            Err(e) if e.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) => Ok(0),
+            read => read,
+        }
+    }
+}
+
+impl Write for Bounded {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        let length = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+        // SAFETY: as for the read.
+        self.finish(|pipe, pending| unsafe { WriteFile(pipe, buffer.as_ptr(), length, std::ptr::null_mut(), pending) })
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn connect(name: &str, limit: Instant) -> io::Result<File> {
+    let deadline = limit.min(Instant::now() + BUSY_WAIT);
     loop {
         // The server learns who calls, and cannot act as the caller.
-        match OpenOptions::new().read(true).write(true).security_qos_flags(SECURITY_IDENTIFICATION).open(name) {
+        match OpenOptions::new().read(true).write(true).custom_flags(FILE_FLAG_OVERLAPPED).security_qos_flags(SECURITY_IDENTIFICATION).open(name) {
             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && Instant::now() < deadline => std::thread::sleep(POLL),
             opened => return opened,
         }
@@ -64,8 +129,15 @@ fn check_server(pipe: &File) -> io::Result<()> {
 }
 
 pub fn call_at(suffix: &str, request: &Request) -> io::Result<Response> {
-    let mut pipe = connect(&pipe_name(suffix))?;
+    call_within(suffix, request, EXCHANGE_LIMIT)
+}
+
+/// Fails with `TimedOut` when the whole exchange is not over within `limit`.
+pub fn call_within(suffix: &str, request: &Request, limit: Duration) -> io::Result<Response> {
+    let deadline = Instant::now() + limit;
+    let pipe = connect(&pipe_name(suffix), deadline)?;
     check_server(&pipe)?;
+    let mut pipe = Bounded { pipe, deadline };
     pipe.write_all(&encode(request)?)?;
     let mut line = Vec::new();
     BufReader::new(pipe.take(MAX_LINE as u64 + 1)).read_until(b'\n', &mut line)?;

@@ -13,6 +13,13 @@ impl ProcessLister for ProcFs {
         proc::list_own()
     }
 
+    #[cfg(windows)]
+    fn tmux_sessions(&self) -> Vec<String> {
+        use crate::platform::{term::client, term_wire::Request};
+        client::call(&Request::ListSessions).ok().and_then(|r| r.names).unwrap_or_default()
+    }
+
+    #[cfg(unix)]
     fn tmux_sessions(&self) -> Vec<String> {
         let Ok(o) = std::process::Command::new("tmux").args(crate::engine::claude_code::tmux::server_args(crate::engine::claude_code::tmux::list_sessions())).output() else { return Vec::new() };
         if !o.status.success() {
