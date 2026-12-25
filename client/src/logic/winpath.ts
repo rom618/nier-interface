@@ -41,7 +41,12 @@ function basePattern(base: string): string {
   return [`(?:${letter}:|/${letter})`, ...rest.map(anyCase)].join(SEP);
 }
 
+const basesPattern = (areas: Areas): string =>
+  `(?:${[...[areas.folder, areas.scratch].filter((b): b is string => !!b && DRIVE.test(b)).map(basePattern), "~"].join("|")})`;
+
 export function windowsPathPattern(areas: Areas, topicDirs: string[]): string {
-  const bases = [areas.folder, areas.scratch].filter((b): b is string => !!b && DRIVE.test(b)).map(basePattern);
-  return [`(?:${[...bases, "~"].join("|")})${TAIL}`, `(?:${topicDirs.join("|")})${TAIL}`, "(?:/[\\w.@+-]+)+"].join("|");
+  return [`${basesPattern(areas)}${TAIL}`, `(?:${topicDirs.join("|")})${TAIL}`, "(?:/[\\w.@+-]+)+"].join("|");
 }
+
+export const windowsImagePattern = (areas: Areas, extensions: string): RegExp =>
+  new RegExp(`@?(?:${basesPattern(areas)}|[\\w.@+-]*)${TAIL}\\.(?:${extensions})\\b`, "gi");

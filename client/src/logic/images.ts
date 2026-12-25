@@ -1,7 +1,10 @@
 import { previewKind } from "./files";
 import { type Areas, topicPath } from "./markdown";
+import { onWindows, windowsImagePattern } from "./winpath";
 
-const CANDIDATE = /@?(?:\/[\w.@+-]+)*[\w.@+-]*\/[\w.@+-]+\.(?:png|jpe?g|gif|webp|svg|bmp|avif)\b/gi;
+const EXTENSIONS = "png|jpe?g|gif|webp|svg|bmp|avif";
+const CANDIDATE = new RegExp(`@?(?:\\/[\\w.@+-]+)*[\\w.@+-]*\\/[\\w.@+-]+\\.(?:${EXTENSIONS})\\b`, "gi");
+const candidates = (areas: Areas | null) => (areas && onWindows(areas.folder) ? windowsImagePattern(areas, EXTENSIONS) : CANDIDATE);
 
 export type TextPart = { kind: "text"; text: string } | { kind: "image"; index: number; path: string };
 
@@ -10,7 +13,7 @@ export function splitImages(text: string, areas: Areas | null): TextPart[] {
   if (!paths.length) return [{ kind: "text", text }];
   const out: TextPart[] = [];
   let last = 0;
-  for (const m of text.matchAll(CANDIDATE)) {
+  for (const m of text.matchAll(candidates(areas))) {
     const raw = m[0].startsWith("@") ? m[0].slice(1) : m[0];
     const p = topicPath(raw, areas);
     const index = p ? paths.indexOf(p) : -1;
@@ -25,7 +28,7 @@ export function splitImages(text: string, areas: Areas | null): TextPart[] {
 
 export function imagePaths(text: string, areas: Areas | null): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(CANDIDATE)) {
+  for (const m of text.matchAll(candidates(areas))) {
     const raw = m[0].startsWith("@") ? m[0].slice(1) : m[0];
     const p = topicPath(raw, areas);
     if (p && previewKind(p) === "image" && !out.includes(p)) out.push(p);

@@ -1,3 +1,4 @@
+import { imagePaths, splitImages } from "./images";
 import { describe, expect, it } from "vitest";
 import { splitText, topicPath } from "./markdown";
 
@@ -39,5 +40,21 @@ describe("Windows topic paths", () => {
   ])("leaves %s as text", (spelled) => {
     expect(topicPath(spelled, areas)).toBeNull();
     expect(files(`see ${spelled} now`)).toEqual([]);
+  });
+});
+
+describe("images named by a Windows path", () => {
+  const areas = { folder: "C:\\Users\\Zoé Le Roy\\t\\7", home: "C:\\Users\\Zoé Le Roy" };
+
+  it.each(["C:\\Users\\Zoé Le Roy\\t\\7\\out\\a.png", "C:/Users/Zoé Le Roy/t/7/out/a.png", "/c/Users/Zoé Le Roy/t/7/out/a.png", "~\\t\\7\\out\\a.png", "out\\a.png", "@out/a.png"])("%s shows inline", (p) => {
+    expect(splitImages(`see ${p} here`, areas)).toEqual([
+      { kind: "text", text: "see " },
+      { kind: "image", index: 0, path: "out/a.png" },
+      { kind: "text", text: " here" },
+    ]);
+  });
+
+  it("an image outside the topic stays text", () => {
+    expect(imagePaths("C:\\Windows\\a.png", areas)).toEqual([]);
   });
 });
