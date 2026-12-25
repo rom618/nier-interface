@@ -2,7 +2,7 @@ name: windows
 
 on:
   push:
-    branches: [feat/windows]
+    branches: [feat/windows, 'win/**']
 
 concurrency:
   group: windows-${{ github.ref }}
@@ -84,6 +84,12 @@ jobs:
         run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name server-check -Log "$env:GITHUB_WORKSPACE/ci-logs/server-check.log" -- cargo clippy -p nier --all-features ''--'' -D warnings -A clippy::never_loop -A clippy::collapsible_if -A clippy::collapsible_match -A clippy::large_enum_variant -A clippy::manual_range_contains -A clippy::needless_update -A clippy::ptr_arg -A clippy::redundant_closure -A clippy::redundant_field_names -A clippy::too_many_arguments -A clippy::type_complexity -A clippy::unnecessary_sort_by'
       - name: Build
         run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name server-build -Log "$env:GITHUB_WORKSPACE/ci-logs/server-build.log" -- cargo build -p nier'
+      - name: Windows tests
+        run: |
+          if (Test-Path crates/nier/tests/*_windows.rs) {
+            & "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name windows-tests -Log "$env:GITHUB_WORKSPACE/ci-logs/windows-tests.log" -- cargo test -p nier --test '*_windows'
+            exit $LASTEXITCODE
+          }
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -109,5 +115,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh release delete ci-windows --cleanup-tag --yes || true
-          gh release create ci-windows --prerelease --latest=false --target "$GITHUB_SHA" --title ci-windows --notes "commit $GITHUB_SHA, run $GITHUB_RUN_ID" ci-logs/*.log
+          name=ci-windows
+          if [ "$GITHUB_REF_NAME" != feat/windows ]; then name="ci-windows-${GITHUB_REF_NAME//\//-}"; fi
+          gh release delete "$name" --cleanup-tag --yes || true
+          gh release create "$name" --prerelease --latest=false --target "$GITHUB_SHA" --title "$name" --notes "commit $GITHUB_SHA, run $GITHUB_RUN_ID" ci-logs/*.log
