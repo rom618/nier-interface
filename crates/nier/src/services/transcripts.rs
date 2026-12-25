@@ -977,7 +977,7 @@ mod tests {
         let file = dir.path().join("p.txt");
         assert!(matches!(load_private_paths(&file, Path::new("/h")), Err(ServiceError::Conflict(_))));
         std::fs::write(&file, "# c\n\n~/Media\n/abs/path/\n~\n").unwrap();
-        assert_eq!(load_private_paths(&file, Path::new("/h")).unwrap(), vec!["/h/Media", "/abs/path", "/h"]);
+        assert_eq!(load_private_paths(&file, Path::new("/h")).unwrap().iter().map(PathBuf::from).collect::<Vec<_>>(), ["/h/Media", "/abs/path", "/h"].map(PathBuf::from));
         std::fs::write(&file, "").unwrap();
         assert!(load_private_paths(&file, Path::new("/h")).unwrap().is_empty());
     }

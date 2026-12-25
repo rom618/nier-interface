@@ -15,6 +15,11 @@ pub fn canonical(p: &Path) -> io::Result<PathBuf> {
     dunce::canonicalize(p)
 }
 
+/// A relative path as the API and the database spell it, with `/`.
+pub fn slashed(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
 pub fn hostname() -> Option<String> {
     std::fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).ok().filter(|h| !h.is_empty())
 }

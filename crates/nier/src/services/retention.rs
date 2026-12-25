@@ -1,3 +1,4 @@
+use crate::platform::files;
 use crate::AppState;
 use crate::db::topics as q;
 use crate::error::ServiceResult;
@@ -69,7 +70,13 @@ pub async fn plan(state: &AppState, now: i64) -> ServiceResult<Vec<Deletion>> {
 
 fn remove_entry(path: &Path) -> std::io::Result<()> {
     let meta = path.symlink_metadata()?;
-    if meta.is_dir() && !meta.file_type().is_symlink() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) }
+    if meta.file_type().is_symlink() {
+        files::remove_link(path)
+    } else if meta.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
 }
 
 pub fn apply_topic(scratch: &Path, deletions: &[Deletion]) -> usize {
@@ -120,8 +127,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     fn age(path: &Path, days: u64) {
-        let f = std::fs::File::options().write(true).open(path).or_else(|_| std::fs::File::open(path)).unwrap();
-        f.set_modified(SystemTime::now() - Duration::from_secs(days * 86_400)).unwrap();
+        files::set_dir_mtime(path, SystemTime::now() - Duration::from_secs(days * 86_400)).unwrap();
     }
 
     fn setup() -> tempfile::TempDir {

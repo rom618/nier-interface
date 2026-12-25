@@ -225,7 +225,7 @@ mod tests {
         crate::platform::files::restrict(&key).unwrap();
         let api = HttpJson::new("ccflare", "http://127.0.0.1:9", KeySource::File { path: key.clone(), private: true });
         let err = api.get("/api/me/bar").await.unwrap_err();
-        assert!(err.starts_with("error sending request") && err.contains("(connect)") && err.contains("Connection refused"), "{err}");
+        assert!(err.starts_with("error sending request") && err.contains("(connect)") && err.contains(if cfg!(windows) { "actively refused" } else { "Connection refused" }), "{err}");
 
         let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let slow = HttpJson { client: reqwest::Client::builder().timeout(std::time::Duration::from_millis(100)).build().unwrap(), ..HttpJson::new("ccflare", &format!("http://{}", silent.local_addr().unwrap()), KeySource::File { path: key, private: true }) };
@@ -286,7 +286,7 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(80)).await;
         short.get("/api/me/bar").await.unwrap();
         assert_eq!(runs(dir.path()), 5, "an expired key is asked again");
-        assert!(!dir.path().join("key").exists() && std::fs::read_dir(dir.path()).unwrap().count() == 3, "nothing written but the fake's own files");
+        assert!(!dir.path().join("key").exists() && std::fs::read_dir(dir.path()).unwrap().count() == if cfg!(windows) { 4 } else { 3 }, "nothing written but the fake's own files");
     }
 
     #[tokio::test]

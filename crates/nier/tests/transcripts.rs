@@ -62,12 +62,13 @@ async fn fixture() -> (Fx, Ids) {
     let env = common::env().await;
     let root = env.dir.path().to_path_buf();
     let r = root.to_string_lossy().to_string();
+    let in_json = r.replace('\\', "\\\\");
     let fx_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/transcripts");
     let cfg = env.state.config.clone();
-    copy_tree(&fx_dir.join("claude"), &cfg.claude_projects_dir, &r);
-    copy_tree(&fx_dir.join("pi"), &cfg.pi_sessions_dir, &r);
-    copy_tree(&fx_dir.join("codex/sessions"), &cfg.codex_sessions_dirs[0], &r);
-    copy_tree(&fx_dir.join("codex/archived_sessions"), &cfg.codex_sessions_dirs[1], &r);
+    copy_tree(&fx_dir.join("claude"), &cfg.claude_projects_dir, &in_json);
+    copy_tree(&fx_dir.join("pi"), &cfg.pi_sessions_dir, &in_json);
+    copy_tree(&fx_dir.join("codex/sessions"), &cfg.codex_sessions_dirs[0], &in_json);
+    copy_tree(&fx_dir.join("codex/archived_sessions"), &cfg.codex_sessions_dirs[1], &in_json);
     for d in [&cfg.claude_projects_dir, &cfg.pi_sessions_dir, &cfg.codex_sessions_dirs[0], &cfg.codex_sessions_dirs[1]] {
         age_all(d, 3600);
     }

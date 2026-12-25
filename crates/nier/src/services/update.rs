@@ -578,7 +578,7 @@ mod tests {
             let p = releases.join(name);
             std::fs::create_dir_all(&p).unwrap();
             let t = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1000 + i as u64);
-            std::fs::File::open(&p).unwrap().set_modified(t).unwrap();
+            crate::platform::files::set_dir_mtime(&p, t).unwrap();
         }
         switch_current(dir.path(), Path::new("releases/a")).unwrap();
         switch_current(dir.path(), Path::new("releases/e")).unwrap();

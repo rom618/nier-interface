@@ -80,6 +80,11 @@ pub fn replace_dir_link(target: &Path, link: &Path) -> io::Result<()> {
     std::fs::rename(&fresh, link)
 }
 
+/// Removes a symbolic link, never what it points to.
+pub fn remove_link(p: &Path) -> io::Result<()> {
+    std::fs::remove_file(p)
+}
+
 pub fn replace_exe(fresh: &Path, dest: &Path) -> io::Result<()> {
     std::fs::rename(fresh, dest)
 }

@@ -275,6 +275,7 @@ mod tests {
         config
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn push_snapshots_swaps_and_syncs_topics_then_skips_the_db_when_unchanged() {
         let dir = tempfile::tempdir().unwrap();
@@ -294,6 +295,7 @@ mod tests {
         assert_eq!(push(&config, &forced, true).await.unwrap(), Outcome::Pushed { db: true, topics: true });
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_failed_transfer_keeps_the_state_so_the_next_run_retries_and_leaves_no_snapshot() {
         let dir = tempfile::tempdir().unwrap();

@@ -177,7 +177,7 @@ async fn export_then_import_remaps_ids_paths_and_files() {
     assert_eq!((tr_thread, tr_topic), (new_main, new_alpha.1));
     let new_topic_dir = tcfg.topics_dir.join(new_alpha.1.to_string());
     let new_proj = tcfg.claude_projects_dir.join(project_dir_name(&new_topic_dir));
-    assert_eq!(tr_path, new_proj.join("sess1.jsonl").to_string_lossy());
+    assert_eq!(std::path::Path::new(&tr_path), new_proj.join("sess1.jsonl"));
     let sub_parent: i64 = count(&tpool, "SELECT parent_id FROM transcripts WHERE agent_id = 'a1'").await;
     assert_eq!(sub_parent, imported_event_tr);
 

@@ -41,7 +41,7 @@ fn walk(base: &Path, dir: &Path, min: u64, out: &mut Vec<(String, u64)>) {
         }
         let path = e.path();
         let Ok(meta) = path.symlink_metadata() else { continue };
-        let rel = path.strip_prefix(base).unwrap_or(&path).to_string_lossy().into_owned();
+        let rel = crate::platform::dirs::slashed(path.strip_prefix(base).unwrap_or(&path));
         if meta.is_dir() {
             walk(base, &path, min, out);
         } else if meta.is_file() && meta.len() >= min {

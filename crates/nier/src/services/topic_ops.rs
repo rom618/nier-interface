@@ -231,7 +231,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
         if ft.is_dir() {
             walk(root, &path, depth + 1, out);
         } else if ft.is_file() && let Ok(rel) = path.strip_prefix(root) {
-            out.push(rel.to_string_lossy().to_string());
+            out.push(crate::platform::dirs::slashed(rel));
         }
     }
 }

@@ -52,6 +52,7 @@ async fn weekly_proposes_archive_merge_and_a_worker_run_for_new_folders_only() {
     let _ = fresh;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn root_test_makes_a_blocking_sudo_script_item_once() {
     let env = common::env().await;

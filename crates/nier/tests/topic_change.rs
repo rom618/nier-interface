@@ -515,7 +515,9 @@ fn git_ok(dir: &Path, args: &[&str]) -> String {
 fn assert_worktree_survives_prune(repo: &Path, wt: &Path) {
     git_ok(repo, &["worktree", "prune"]);
     let list = git_ok(repo, &["worktree", "list", "--porcelain"]);
-    assert!(list.contains(&format!("worktree {}\n", wt.canonicalize().unwrap().display())), "{list}");
+    // git spells paths with `/`, and the long name of a folder.
+    let wt_path = nier::platform::dirs::slashed(&nier::platform::dirs::canonical(wt).unwrap());
+    assert!(list.contains(&format!("worktree {wt_path}\n")), "{list}");
     git_ok(wt, &["status"]);
 }
 

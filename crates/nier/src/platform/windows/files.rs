@@ -145,6 +145,12 @@ fn remove_junction(p: &Path) -> io::Result<()> {
     }
 }
 
+/// Removes a link, never what it points to: a junction or a link to a folder is removed as a folder.
+pub fn remove_link(p: &Path) -> io::Result<()> {
+    use std::os::windows::fs::FileTypeExt;
+    if std::fs::symlink_metadata(p)?.file_type().is_symlink_dir() { std::fs::remove_dir(p) } else { std::fs::remove_file(p) }
+}
+
 /// Between the removal and the rename only `<link>.new` exists.
 pub fn replace_dir_link(target: &Path, link: &Path) -> io::Result<()> {
     let target = std::path::absolute(link.parent().map_or_else(|| target.to_path_buf(), |dir| dir.join(target)))?;

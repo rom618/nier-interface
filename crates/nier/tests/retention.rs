@@ -3,8 +3,7 @@ use serde_json::json;
 use std::time::{Duration, SystemTime};
 
 fn age(path: &std::path::Path, days: u64) {
-    let f = std::fs::File::open(path).unwrap();
-    f.set_modified(SystemTime::now() - Duration::from_secs(days * 86_400)).unwrap();
+    nier::platform::files::set_dir_mtime(path, SystemTime::now() - Duration::from_secs(days * 86_400)).unwrap();
 }
 
 async fn topic(env: &common::Env, name: &str) -> (i64, std::path::PathBuf, std::path::PathBuf) {

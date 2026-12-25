@@ -546,6 +546,7 @@ mod tests {
         json!({"nier-guard": {"PreToolUse": [{"matcher": matcher, "hooks": [handler]}]}}).to_string()
     }
 
+    #[cfg(unix)]
     #[test]
     fn script_makes_the_fifo_holds_it_open_keeps_the_pane_tty_open_and_keeps_secrets_out_of_the_command_line() {
         let cfg = AgyConfig::new("/home/dev/.local/bin/agy".into(), "/w".into(), "/nier bin/nier".into(), "/sock".into());

@@ -26,7 +26,7 @@ fn sleep_in(dir: &Path) -> Running {
 
 fn age(path: &Path, secs: u64) {
     let t = SystemTime::now() - Duration::from_secs(secs);
-    std::fs::File::open(path).unwrap().set_modified(t).unwrap();
+    nier::platform::files::set_dir_mtime(path, t).unwrap();
 }
 
 fn target(env: &common::Env, topic: i64, name: &str, secs: u64) -> PathBuf {

@@ -15,7 +15,13 @@ async fn serve(env: &common::Env) -> String {
 }
 
 async fn run(url: &str, home: &Path, agent_key: Option<&str>) -> (bool, String) {
+    // Windows does not run a script by its shebang line.
+    #[cfg(unix)]
     let mut cmd = tokio::process::Command::new(client());
+    #[cfg(windows)]
+    let mut cmd = tokio::process::Command::new("python");
+    #[cfg(windows)]
+    cmd.arg(client());
     cmd.args(["nier", "GET", "/topics"]).env_clear().env("PATH", std::env::var("PATH").unwrap()).env("HOME", home).env("NIER_URL", url);
     if let Some(k) = agent_key {
         cmd.env("NIER_AGENT_KEY", k);

@@ -132,6 +132,11 @@ impl Fx {
     }
 }
 
+/// The report and the rewritten documents hold native paths.
+fn slashed(text: &str) -> String {
+    text.replace('\\', "/")
+}
+
 fn snapshot(root: &Path) -> BTreeMap<String, String> {
     fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
         for e in std::fs::read_dir(dir).unwrap() {
@@ -175,7 +180,7 @@ async fn uc_migrate_1_dry_run_prints_every_move_and_changes_nothing() {
     let (tree, db, cj) = (snapshot(&fx.root), db_state(&fx.env).await, std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap());
     let report = fx.run(true).await;
     assert!(report.ok, "{:?}", report.lines);
-    let text = report.lines.join("\n");
+    let text = slashed(&report.lines.join("\n"));
     for needle in ["CHECK service stopped", "TOPIC 1 cc", "MOVE plan.md -> work/plan.md", "MOVE HANDOFF.md -> handoffs/", "NOTE README.md -> topics.notes", "file -> README.md", "REPAIR work/wt/x", "WARN work/.venv", "MOVE x.json -> tmp/x.json", "LARGE out/: 1 files", "TRUST", "RMDIR"] {
         assert!(text.contains(needle), "missing {needle} in\n{text}");
     }
@@ -272,7 +277,7 @@ async fn uc_migrate_3_entries_are_mapped_and_the_database_follows() {
     assert_eq!(t.goal.as_deref(), Some("talk to topics instead of windows."));
     assert_eq!(t.doc_page.as_deref(), Some("docs/topics/nier.md"));
     let notes = t.notes.unwrap();
-    assert!(notes.contains("# cc") && notes.contains(&format!("{}/work/plan.md", sc.display())) && !notes.contains("issues/cc"), "{notes}");
+    assert!(notes.contains("# cc") && slashed(&notes).contains(&slashed(&format!("{}/work/plan.md", sc.display()))) && !notes.contains("issues/cc"), "{notes}");
     assert!(!t.private);
     let folders = tq::folders_of(&fx.env.state.pool, t.id).await.unwrap();
     assert!(folders.iter().any(|f| f.kind == "legacy" && f.path == fx.legacy.join("cc").to_string_lossy()));
@@ -339,7 +344,7 @@ async fn uc_migrate_5_worktree_works_after_repair() {
     let wt = fx.scratch(cc.id).join("work/wt/x");
     git(&wt, &["status", "--porcelain"]);
     let list = git(&fx.repo, &["worktree", "list", "--porcelain"]);
-    assert!(list.contains(&wt.to_string_lossy().into_owned()), "{list}");
+    assert!(list.contains(&nier::platform::dirs::slashed(&nier::platform::dirs::canonical(&wt).unwrap())), "{list}");
     assert!(!list.contains("prunable"), "{list}");
     assert!(r.lines.iter().any(|l| l.contains("REPAIRED work/wt/x")));
 }
@@ -361,7 +366,7 @@ async fn uc_migrate_5_worktrees_whose_repo_moves_too_are_relinked_at_any_of_thre
     migrate::import_folders(&fx.env.state).await.unwrap();
     let dry = fx.run(true).await;
     for rel in ["work/fixes/app-fix", "work/_work/replay/wt0", "work/jarvis/"] {
-        assert!(dry.lines.contains(&format!("  REPAIR {rel} (git worktree repair)")), "{rel}: {:?}", dry.lines);
+        assert!(dry.lines.iter().any(|l| slashed(l) == format!("  REPAIR {rel} (git worktree repair)")), "{rel}: {:?}", dry.lines);
     }
     let r = fx.run(false).await;
     assert!(r.ok, "{:?}", r.lines);
@@ -607,15 +612,15 @@ async fn uc_migrate_9_docs_rewrites_mapped_paths_and_leaves_other_devices_manual
     write(&repo.join("machines/desk.md"), &format!("see {tilde}/cc/plan.md\n"));
     let dry = migrate::docs(&fx.env.state, std::slice::from_ref(&repo), &fx.opts(true)).await.unwrap();
     assert!(std::fs::read_to_string(repo.join("machines/desk.md")).unwrap().contains("~/issues/cc"));
-    let text = dry.lines.join("\n");
+    let text = slashed(&dry.lines.join("\n"));
     assert!(text.contains("MANUAL docsrepo/topics/a.md:2") && text.contains("MANUAL docsrepo/machines/nas.md:1"), "{text}");
     migrate::docs(&fx.env.state, std::slice::from_ref(&repo), &fx.opts(false)).await.unwrap();
     let n = fx.env.state.config.topics_dir.join(cc.id.to_string());
     let a = std::fs::read_to_string(repo.join("topics/a.md")).unwrap();
-    assert!(a.contains(&format!("~/scratch/{}/work/plan.md and {}/out/x.html.", cc.id, n.display())), "{a}");
+    assert!(slashed(&a).contains(&slashed(&format!("~/scratch/{}/work/plan.md and {}/out/x.html.", cc.id, n.display()))), "{a}");
     assert!(a.contains(&format!("nas keeps {tilde}/cc/plan.md")) && a.contains(&format!("{tilde}/nope/x")));
     assert_eq!(std::fs::read_to_string(repo.join("machines/nas.md")).unwrap(), format!("see {tilde}/cc/plan.md\n"));
-    assert!(std::fs::read_to_string(repo.join("machines/desk.md")).unwrap().contains(&format!("~/scratch/{}/work/plan.md", cc.id)));
+    assert!(slashed(&std::fs::read_to_string(repo.join("machines/desk.md")).unwrap()).contains(&format!("~/scratch/{}/work/plan.md", cc.id)));
 }
 
 #[tokio::test]
@@ -628,7 +633,7 @@ async fn item_texts_follow_the_move_map() {
     let r = fx.run(false).await;
     assert!(r.ok, "{:?}", r.lines);
     let got = iq::get(&fx.env.state.pool, item.id).await.unwrap().unwrap();
-    assert_eq!(got.text, format!("check {}/work/plan.md", fx.scratch(cc.id).display()));
+    assert_eq!(slashed(&got.text), slashed(&format!("check {}/work/plan.md", fx.scratch(cc.id).display())));
 }
 
 #[tokio::test]

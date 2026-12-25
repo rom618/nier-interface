@@ -267,12 +267,12 @@ mod tests {
 
     #[test]
     fn a_closed_password_window_needs_sudo_the_code_and_the_message() {
-        let log = "Error executing command as another user: Request dismissed\n\n";
-        assert!(password_dismissed(true, Some(126), log));
-        assert!(!password_dismissed(false, Some(126), log));
-        assert!(!password_dismissed(true, Some(1), log));
-        assert!(!password_dismissed(true, Some(126), "permission denied\n"));
-        assert!(!password_dismissed(true, Some(126), &format!("{log}done\n")));
+        let (code, log) = (shell::DISMISSED_CODE, format!("{}\n\n", shell::DISMISSED_LINE));
+        assert!(password_dismissed(true, Some(code), &log));
+        assert!(!password_dismissed(false, Some(code), &log));
+        assert!(!password_dismissed(true, Some(1), &log));
+        assert!(!password_dismissed(true, Some(code), "permission denied\n"));
+        assert!(!password_dismissed(true, Some(code), &format!("{log}done\n")));
     }
 
     #[test]

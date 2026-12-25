@@ -246,9 +246,13 @@ async fn sql(env: &common::Env, q: &'static str, binds: &[&str]) {
     query.execute(&env.state.pool).await.unwrap();
 }
 
+fn in_json(path: &str) -> String {
+    path.replace('\\', "\\\\")
+}
+
 fn add_session(cfg: &nier::config::Config, root: &str, id: &str, cwd: &str) {
     let template = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/transcripts/claude/-fixture-projects/c-unsorted.jsonl");
-    let text = std::fs::read_to_string(template).unwrap().replace("__ROOT__/elsewhere/tool", cwd).replace("c-unsorted", id).replace("__ROOT__", root);
+    let text = std::fs::read_to_string(template).unwrap().replace("__ROOT__/elsewhere/tool", &in_json(cwd)).replace("c-unsorted", id).replace("__ROOT__", &in_json(root));
     let dir = cfg.claude_projects_dir.join("-fixture-projects");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(format!("{id}.jsonl")), text).unwrap();

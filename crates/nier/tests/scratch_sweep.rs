@@ -26,8 +26,7 @@ fn git(dir: &Path, args: &[&str]) {
 
 fn age(path: &Path, hours: u64) {
     let t = SystemTime::now() - Duration::from_secs(hours * 3600);
-    let f = std::fs::File::open(path).unwrap();
-    f.set_modified(t).unwrap();
+    nier::platform::files::set_dir_mtime(path, t).unwrap();
 }
 
 struct Fx {

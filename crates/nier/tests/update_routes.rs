@@ -59,7 +59,7 @@ async fn post_starts_the_unit_once_and_a_second_post_conflicts() {
     let (s, body) = env.call("POST", "/api/update", None).await;
     assert_eq!(s, 202);
     assert_eq!(body["started"], true);
-    assert_eq!(std::fs::read_to_string(calls).unwrap().trim(), "--user start --no-block nier-update.service");
+    assert_eq!(std::fs::read_to_string(calls).unwrap().trim(), if cfg!(windows) { "service start --no-block nier-update.service" } else { "--user start --no-block nier-update.service" });
     let (_, status) = env.call("GET", "/api/update", None).await;
     assert_eq!(status["state"]["state"], "running");
     let (s, _) = env.call("POST", "/api/update", None).await;

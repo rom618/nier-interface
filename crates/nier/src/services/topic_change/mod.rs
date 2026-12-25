@@ -824,8 +824,9 @@ mod tests {
         std::fs::create_dir_all(src.folder.join("pending")).unwrap();
         let moves = plan_file_moves(&src, &dst, 7).unwrap();
         assert_eq!(moves.len(), 5);
-        assert!(moves.iter().all(|m| m.to.contains("/from-7/")));
-        assert!(!moves.iter().any(|m| m.from.contains("/handoffs/") || m.from.contains("/scratch/tmp/") || m.from.contains("src-scratch/tmp")));
+        let slashed = |path: &str| path.replace('\\', "/");
+        assert!(moves.iter().all(|m| slashed(&m.to).contains("/from-7/")));
+        assert!(!moves.iter().map(|m| slashed(&m.from)).any(|from| from.contains("/handoffs/") || from.contains("/scratch/tmp/") || from.contains("src-scratch/tmp")));
         let lines = file_plan_lines(&src, &moves, 7);
         assert_eq!(lines.len(), 4);
         assert!(lines[1].contains("2 entries of out/"));

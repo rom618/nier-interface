@@ -133,11 +133,19 @@ fn form_input() -> Value {
     json!({"questions": [{"question": "Pick a color?", "header": "Color", "options": [{"label": "Red"}, {"label": "Blue"}], "multiSelect": false}]})
 }
 
+/// A named pipe is not a file: on Windows it is ready once it can be opened.
+async fn listening(socket: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    return socket.exists();
+    #[cfg(windows)]
+    return nier::platform::ipc::connect(socket).await.is_ok();
+}
+
 async fn serve(env: &common::Env) -> std::path::PathBuf {
     let socket = env.state.config.socket_path.clone();
     let (state, path) = (env.state.clone(), socket.clone());
     tokio::spawn(async move { nier::internal::serve_at(state, &path).await.unwrap() });
-    common::wait_for("the socket", async || socket.exists()).await;
+    common::wait_for("the socket", async || listening(&socket).await).await;
     socket
 }
 
@@ -353,7 +361,7 @@ async fn reasked_after_a_restart(env: &common::Env, preface: Option<&str>) -> (n
     let socket = env.dir.path().join("restarted.sock");
     let (served, path) = (fresh.clone(), socket.clone());
     tokio::spawn(async move { nier::internal::serve_at(served, &path).await.unwrap() });
-    common::wait_for("the socket", async || socket.exists()).await;
+    common::wait_for("the socket", async || listening(&socket).await).await;
     let (stream, asked) = ask_through_hook(env, &socket, &token).await;
     assert_eq!(asked, id);
     common::wait_for("the hook to hold the same form", async || fresh.pending_waiters.holds(id)).await;

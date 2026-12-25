@@ -148,7 +148,7 @@ mod tests {
         let mut log = Log::new(false);
         let text = "see ~/claude/issues/a/plan.md\non nas ~/claude/issues/a/x\nplain\n";
         let r = rewrite_file("r/t.md", text, Path::new("/r/t.md"), "desk", &others(), &rw, &mut log);
-        assert_eq!(r.text, "see /s/1/work/plan.md\non nas ~/claude/issues/a/x\nplain\n");
+        assert_eq!(r.text.replace('\\', "/"), "see /s/1/work/plan.md\non nas ~/claude/issues/a/x\nplain\n");
         assert_eq!((r.changed, r.manual), (1, 1));
         assert!(log.lines.iter().any(|l| l.starts_with("MANUAL r/t.md:2")));
     }

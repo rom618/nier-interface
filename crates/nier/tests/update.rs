@@ -134,7 +134,7 @@ fn old_release(dir: &Path, name: &str, age: u64) {
     std::fs::create_dir_all(&p).unwrap();
     std::fs::write(p.join("nier"), name).unwrap();
     let t = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(age);
-    std::fs::File::open(&p).unwrap().set_modified(t).unwrap();
+    nier::platform::files::set_dir_mtime(&p, t).unwrap();
 }
 
 fn releases(dir: &Path) -> Vec<String> {

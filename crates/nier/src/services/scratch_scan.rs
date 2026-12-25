@@ -364,7 +364,7 @@ mod tests {
     }
 
     fn found(work: &Path) -> Vec<(Kind, String, u8)> {
-        find(work).into_iter().map(|f| (f.kind, f.path.strip_prefix(work).unwrap().to_string_lossy().into_owned(), f.depth)).collect()
+        find(work).into_iter().map(|f| (f.kind, crate::platform::dirs::slashed(f.path.strip_prefix(work).unwrap()), f.depth)).collect()
     }
 
     #[test]

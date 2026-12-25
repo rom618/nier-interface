@@ -211,7 +211,7 @@ mod tests {
         mk("top", "gitdir: /r/.git/worktrees/top\n");
         std::fs::create_dir_all(d.path().join("repo/.git/worktrees/a")).unwrap();
         std::fs::create_dir_all(d.path().join("lone/.git/objects")).unwrap();
-        let rel: Vec<(String, Kind)> = all_in(d.path()).into_iter().map(|(p, k)| (p.strip_prefix(d.path()).unwrap().display().to_string(), k)).collect();
+        let rel: Vec<(String, Kind)> = all_in(d.path()).into_iter().map(|(p, k)| (crate::platform::dirs::slashed(p.strip_prefix(d.path()).unwrap()), k)).collect();
         let want = [("deep/x/y", Kind::Worktree), ("top", Kind::Worktree), ("wt/a", Kind::Worktree), ("repo", Kind::Repo)];
         assert_eq!(rel, want.map(|(p, k)| (p.to_string(), k)));
     }

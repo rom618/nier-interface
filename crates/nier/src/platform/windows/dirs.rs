@@ -16,6 +16,11 @@ pub fn canonical(p: &Path) -> io::Result<PathBuf> {
     dunce::canonicalize(p)
 }
 
+/// A relative path as the API and the database spell it, with `/`.
+pub fn slashed(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
 pub fn hostname() -> Option<String> {
     let mut buffer = [0u16; 256];
     let mut len = buffer.len() as u32;
@@ -38,6 +43,11 @@ mod tests {
         let home = home_opt().unwrap();
         assert!(home.is_absolute());
         assert_eq!(runtime_dir().unwrap(), home.join(".local").join("state").join("nier").join("run"));
+    }
+
+    #[test]
+    fn a_relative_path_is_spelled_with_slashes() {
+        assert_eq!(slashed(&Path::new("out").join("a").join("b.txt")), "out/a/b.txt");
     }
 
     #[test]

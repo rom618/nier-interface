@@ -405,6 +405,7 @@ impl Engine for CodexEngine {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn script_makes_the_fifo_holds_it_open_keeps_the_pane_tty_open_and_keeps_secrets_out_of_the_command_line() {
         let cfg = CodexConfig::new("/home/dev/.local/bin/codex".into(), "/w".into(), "/opt/nier bin/nier".into(), "/sock".into());
