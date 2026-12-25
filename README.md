@@ -63,7 +63,7 @@ Known limit: agents run as your Windows user. One that sets out to do it can rea
 
 ### Not yet proven
 
-Nier for Windows is tested on GitHub's Windows Server 2022 and 2025 machines with a stand-in for Claude Code, not on a personal PC with a signed-in account. Not proven:
+Nier for Windows is tested on GitHub's Windows Server 2022 and 2025 machines with a stand-in for Claude Code. The real Claude Code 2.1.358 was also run there in Nier's terminal host, without an account and with fake replies: start, messages, permissions, questions, status line and restart work, with and without Git for Windows. Nothing was tried on a personal PC with a signed-in account. Not proven:
 
 - signing in to Claude, real model turns, `/usage` and model lists;
 - a standard (not administrator) account;
