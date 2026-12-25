@@ -204,6 +204,7 @@ async fn connect_reporting_reports_open_backup_then_migrate() {
     assert_eq!(copies[0].1, vec![last]);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn the_process_holds_its_lock_on_the_database_after_a_backup() {
     use std::os::unix::fs::MetadataExt;

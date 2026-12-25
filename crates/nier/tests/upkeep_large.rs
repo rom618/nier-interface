@@ -54,8 +54,9 @@ async fn large_files_never_follow_symlinks_and_never_overwrite() {
     let (_, folder, scratch) = topic(&env, "links").await;
     let outside = tempfile::tempdir().unwrap();
     blob(&outside.path().join("big.bin"), 500);
+    #[cfg(unix)]
     std::os::unix::fs::symlink(outside.path().join("big.bin"), folder.join("out/link.bin")).unwrap();
-    std::os::unix::fs::symlink(outside.path(), folder.join("out/dirlink")).unwrap();
+    common::symlink_dir(outside.path(), &folder.join("out/dirlink"));
     blob(&folder.join("out/dup.bin"), 200);
     blob(&scratch.join("out/dup.bin"), 3);
     let (_, v) = env.call("POST", "/api/upkeep/large", Some(json!({"dry_run": false}))).await;
@@ -65,7 +66,9 @@ async fn large_files_never_follow_symlinks_and_never_overwrite() {
     assert_eq!(v["moved"], 0);
     assert_eq!(std::fs::read(scratch.join("out/dup.bin")).unwrap().len(), 3);
     assert_eq!(std::fs::read(folder.join("out/dup.bin")).unwrap().len(), 200);
-    assert!(outside.path().join("big.bin").exists() && folder.join("out/link.bin").symlink_metadata().is_ok());
+    assert!(outside.path().join("big.bin").exists());
+    #[cfg(unix)]
+    assert!(folder.join("out/link.bin").symlink_metadata().is_ok());
 }
 
 #[tokio::test]

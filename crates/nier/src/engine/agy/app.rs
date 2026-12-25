@@ -569,6 +569,7 @@ mod tests {
         check_guard(&two, GUARD).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_guard_check_follows_a_link() {
         let dir = tempfile::tempdir().unwrap();

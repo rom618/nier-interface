@@ -5,6 +5,7 @@ use nier::services::bugs::BugKind;
 use nier::services::pending::{self, AnswerIn};
 use nier::services::workers::token_hash;
 use serde_json::{Value, json};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -83,7 +84,9 @@ async fn blocking_item(rig: &Rig) -> serde_json::Value {
 #[tokio::test]
 async fn socket_is_private() {
     let rig = rig().await;
+    #[cfg(unix)]
     let mode = std::fs::metadata(&rig.socket).unwrap().permissions().mode() & 0o777;
+    #[cfg(unix)]
     assert_eq!(mode, 0o600);
     let _ = open_pending;
 }
@@ -235,7 +238,10 @@ async fn permission_is_held_until_answered_allow_and_deny() {
 #[tokio::test]
 async fn permission_hook_that_vanishes_is_reported_and_its_prompt_expires() {
     let rig = rig().await;
+    #[cfg(unix)]
     let mut stream = tokio::net::UnixStream::connect(&rig.socket).await.unwrap();
+    #[cfg(windows)]
+    let mut stream = nier::platform::ipc::connect(&rig.socket).await.unwrap();
     let body = json!({"tool_name": "Bash"}).to_string();
     let req = format!("POST /internal/permission HTTP/1.1\r\nHost: nier\r\nX-Nier-Worker: tok-alpha\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
     stream.write_all(req.as_bytes()).await.unwrap();

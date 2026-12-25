@@ -281,6 +281,7 @@ fn sleep_reading(file: &Path) -> Running {
 fn cargo_building_into(fx: &Fx, target: &Path) -> Running {
     let bin = fx.env.dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink("/bin/sh", bin.join("cargo")).unwrap();
     Running(Command::new(bin.join("cargo")).args(["-c", "read line"]).env("CARGO_TARGET_DIR", target).current_dir(&bin).stdin(Stdio::piped()).spawn().unwrap())
 }
@@ -607,23 +608,23 @@ fn build_at(dir: &Path) -> PathBuf {
 
 #[tokio::test]
 async fn a_symlink_never_leads_the_sweep_out_of_the_work_folder() {
-    use std::os::unix::fs::symlink;
+    use common::symlink_dir;
     let fx = fixture().await;
     let outside = fx.env.dir.path().join("outside");
     let by_claude = build_at(&outside.join("claude/worktrees/a"));
     std::fs::create_dir_all(fx.work.join("repo/.git")).unwrap();
-    symlink(outside.join("claude"), fx.work.join("repo/.claude")).unwrap();
+    symlink_dir(&outside.join("claude"), &fx.work.join("repo/.claude"));
     let by_worktrees = build_at(&outside.join("worktrees/b"));
     std::fs::create_dir_all(fx.work.join("other/.git")).unwrap();
     std::fs::create_dir_all(fx.work.join("other/.claude")).unwrap();
-    symlink(outside.join("worktrees"), fx.work.join("other/.claude/worktrees")).unwrap();
+    symlink_dir(&outside.join("worktrees"), &fx.work.join("other/.claude/worktrees"));
     let by_work = build_at(&outside.join("work6/target"));
     std::fs::create_dir_all(fx.env.state.config.scratch_dir.join("6")).unwrap();
-    symlink(outside.join("work6"), fx.env.state.config.scratch_dir.join("6/work")).unwrap();
+    symlink_dir(&outside.join("work6"), &fx.env.state.config.scratch_dir.join("6/work"));
     let by_topic = build_at(&outside.join("topic7/work/target"));
-    symlink(outside.join("topic7"), fx.env.state.config.scratch_dir.join("7")).unwrap();
+    symlink_dir(&outside.join("topic7"), &fx.env.state.config.scratch_dir.join("7"));
     let by_link = build_at(&outside.join("linked"));
-    symlink(&by_link, fx.work.join("linked")).unwrap();
+    symlink_dir(&by_link, &fx.work.join("linked"));
     let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
     let all = [by_claude.as_path(), by_worktrees.as_path(), by_work.as_path(), by_topic.as_path(), by_link.as_path()];
     assert_eq!(survivors(&all), all, "{r:?}");

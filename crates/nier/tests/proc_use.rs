@@ -1,3 +1,4 @@
+#![cfg(unix)]
 use nier::services::proc_use::{self, How};
 use std::path::Path;
 use std::process::Command;

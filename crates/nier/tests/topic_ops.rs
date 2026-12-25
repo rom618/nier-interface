@@ -269,10 +269,7 @@ async fn engines_list_their_capabilities() {
 }
 
 fn fake_models(dir: &std::path::Path, body: &str) -> Vec<String> {
-    use std::os::unix::fs::PermissionsExt;
-    let script = dir.join("concierge-models");
-    std::fs::write(&script, format!("#!/bin/sh\necho run >> {0}/runs\ncat <<'EOF'\n{body}\nEOF\n", dir.display())).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let script = common::fake_program(dir, "concierge-models", &format!("echo run >> {0}/runs\ncat <<'EOF'\n{body}\nEOF", common::sh_path(dir)));
     vec![script.display().to_string()]
 }
 
@@ -360,12 +357,9 @@ async fn a_failing_models_command_is_reported_and_kept_for_five_minutes() {
 
 #[tokio::test]
 async fn a_failed_models_list_is_kept_for_five_minutes_and_the_refresh_reads_again() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
-    let script = dir.path().join("agy");
-    let body = format!("#!/bin/sh\nif [ ! -e {0}/seen ]; then touch {0}/seen; exit 1; fi\nprintf 'gemini-4-neon-medium\\tGemini 4 Neon (Medium)\\n'\n", dir.path().display());
-    std::fs::write(&script, body).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let body = format!("if [ ! -e {0}/seen ]; then touch {0}/seen; exit 1; fi\nprintf 'gemini-4-neon-medium\\tGemini 4 Neon (Medium)\\n'", common::sh_path(dir.path()));
+    let script = common::fake_program(dir.path(), "agy", &body);
     let env = common::env_with(|c| c.agy_bin = script.display().to_string()).await;
     let (_, v) = env.call("GET", "/api/engines", None).await;
     assert!(v[3]["models_error"].is_string(), "{}", v[3]);
@@ -377,11 +371,8 @@ async fn a_failed_models_list_is_kept_for_five_minutes_and_the_refresh_reads_aga
 
 #[tokio::test]
 async fn a_slow_engine_listing_its_models_does_not_block_a_cached_one() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
-    let script = dir.path().join("agy");
-    std::fs::write(&script, "#!/bin/sh\nsleep 5\nprintf 'gemini-4-neon-medium\\tGemini 4 Neon (Medium)\\n'\n").unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let script = common::fake_program(dir.path(), "agy", "sleep 5\nprintf 'gemini-4-neon-medium\\tGemini 4 Neon (Medium)\\n'");
     let models = fake_models(dir.path(), PI_LIST);
     let env = common::env_with(|c| {
         c.agy_bin = script.display().to_string();

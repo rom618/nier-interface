@@ -5,6 +5,7 @@ use nier::services::agent_keys;
 use nier::services::bugs::BugKind;
 use nier::services::buttons;
 use serde_json::{Value, json};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
 async fn keys(env: &common::Env) -> (String, String) {
@@ -641,7 +642,10 @@ async fn uc_agent_7_cli_writes_a_0600_file_refuses_overwrite_and_stores_only_the
     let file = env.dir.path().join("cfg/agent-key");
     let written = agent_key::create(&env.state.pool, "phase-b", "write", &file, false).await.unwrap();
     assert_eq!(written, file);
+    #[cfg(unix)]
     assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    #[cfg(windows)]
+    assert!(nier::platform::files::is_private(&file).unwrap());
     let token = std::fs::read_to_string(&file).unwrap();
     assert_eq!(token.len(), 64);
     let err = agent_key::create(&env.state.pool, "second", "read", &file, false).await.unwrap_err();
@@ -654,7 +658,10 @@ async fn uc_agent_7_cli_writes_a_0600_file_refuses_overwrite_and_stores_only_the
     assert_eq!(call(&env, &token, "POST", "/api/agent/topics", Some(json!({"name": "viakey", "kind": "task"}))).await.0, 200);
     agent_key::create(&env.state.pool, "second", "read", &file, true).await.unwrap();
     assert_ne!(std::fs::read_to_string(&file).unwrap(), token);
+    #[cfg(unix)]
     assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    #[cfg(windows)]
+    assert!(nier::platform::files::is_private(&file).unwrap());
     let lines = agent_key::list_lines(&env.state.pool).await.unwrap();
     assert_eq!(lines.len(), 2);
     assert!(lines.iter().all(|l| !l.contains(&token)));

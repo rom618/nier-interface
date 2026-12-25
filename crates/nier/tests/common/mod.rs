@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+pub mod programs;
 pub mod scan;
 use axum::Router;
 use axum::body::Body;
@@ -10,10 +11,17 @@ use nier::services::bugs::MemorySink;
 use nier::services::disk::{FakeDiskProbe, Watch};
 use nier::services::peer::{Peer, Verdict};
 use nier::{AppState, config::Config, db};
+#[allow(unused_imports)]
+pub use programs::{fake_program, make_executable, sh_path};
 use std::sync::Arc;
 use tower::ServiceExt;
 
 pub const CLIENT_TOKEN: &str = "test-client-token-0123456789abcdef0123456789abcdef";
+
+/// A link to a folder: a symbolic link on Linux, a junction on Windows.
+pub fn symlink_dir(target: &std::path::Path, link: &std::path::Path) {
+    nier::platform::files::replace_dir_link(target, link).unwrap();
+}
 
 pub struct Env {
     pub dir: tempfile::TempDir,

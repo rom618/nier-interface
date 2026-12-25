@@ -191,8 +191,15 @@ pub fn from_config(config: &UsageConfig) -> Arc<dyn UsageSource> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+    mod programs {
+        #![allow(dead_code)]
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/programs.rs"));
+    }
+    use programs::{fake_program, sh_path};
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_ccflare_key_readable_by_others_is_refused_before_any_request() {
         let dir = tempfile::tempdir().unwrap();
@@ -215,7 +222,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let key = dir.path().join("key");
         std::fs::write(&key, "k\n").unwrap();
-        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        crate::platform::files::restrict(&key).unwrap();
         let api = HttpJson::new("ccflare", "http://127.0.0.1:9", KeySource::File { path: key.clone(), private: true });
         let err = api.get("/api/me/bar").await.unwrap_err();
         assert!(err.starts_with("error sending request") && err.contains("(connect)") && err.contains("Connection refused"), "{err}");
@@ -245,9 +252,7 @@ mod tests {
     }
 
     fn fake_concierge(dir: &std::path::Path) -> Vec<String> {
-        let script = dir.join("concierge");
-        std::fs::write(&script, format!("#!/bin/sh\necho run >> {0}/runs\ncat {0}/value\n", dir.display())).unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let script = fake_program(dir, "concierge", &format!("echo run >> {0}/runs\ncat {0}/value", sh_path(dir)));
         vec![script.display().to_string(), "key".into(), "claude-code".into()]
     }
 
@@ -287,9 +292,7 @@ mod tests {
     #[tokio::test]
     async fn a_failing_key_command_says_so_without_its_output() {
         let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("concierge");
-        std::fs::write(&script, "#!/bin/sh\necho secret-value\nexit 3\n").unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let script = fake_program(dir.path(), "concierge", "echo secret-value\nexit 3");
         let api = HttpJson::new("ccflare", "http://127.0.0.1:9", KeySource::Command(vec![script.display().to_string()]));
         let err = api.get("/api/me/bar").await.unwrap_err();
         assert!(err.contains("gave no key") && !err.contains("secret-value"), "{err}");

@@ -96,8 +96,26 @@ jobs:
           name: log-server
           path: ci-logs
 
+  tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: . -> target
+          cache-on-failure: true
+      - name: Test
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name tests -Log "$env:GITHUB_WORKSPACE/ci-logs/tests.log" -- cargo test -p nier --no-fail-fast'
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: log-tests
+          path: ci-logs
+
   log:
-    needs: [client, desktop, server]
+    needs: [client, desktop, server, tests]
     if: ${{ !cancelled() }}
     runs-on: windows-latest
     permissions:

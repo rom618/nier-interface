@@ -1,3 +1,4 @@
+#![cfg(unix)]
 use nier::engine::claude_code::tmux::RealTmux;
 use nier::engine::codex::{CodexConfig, CodexEngine};
 use nier::engine::{Engine, EngineEvent, EngineEventKind, WorkerHandle, WorkerSpec};

@@ -392,10 +392,11 @@ mod tests {
         let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
         std::fs::create_dir_all(src.join("in")).unwrap();
         std::fs::create_dir_all(dst.join("in")).unwrap();
+        std::fs::create_dir_all(dir.path().join("elsewhere")).unwrap();
         std::fs::write(src.join("in/a.txt"), "new").unwrap();
         std::fs::write(src.join("in/b.txt"), "b").unwrap();
         std::fs::write(dst.join("in/a.txt"), "mine").unwrap();
-        std::os::unix::fs::symlink("/etc", src.join("link")).unwrap();
+        crate::platform::files::replace_dir_link(&dir.path().join("elsewhere"), &src.join("link")).unwrap();
         let mut created = Vec::new();
         let stats = copy_tree(&src, &dst, &CopyJob { rewrite_cwd: None, dry_run: false }, &mut created).unwrap();
         assert_eq!((stats.files, stats.existed, stats.links), (1, 1, 1));

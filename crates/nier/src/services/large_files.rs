@@ -167,6 +167,7 @@ mod tests {
         for dir in [".git", ".venv", "node_modules", "target"] {
             big(&a.folder.join("out/proj").join(dir).join("blob.bin"), 20);
         }
+        #[cfg(unix)]
         std::os::unix::fs::symlink(a.folder.join("out/v.mp4"), a.folder.join("out/link")).unwrap();
         let plan = plan_topic(3, &a, 10);
         let got: Vec<(&str, &str)> = plan.iter().map(|m| (m.path.as_str(), m.to.as_str())).collect();

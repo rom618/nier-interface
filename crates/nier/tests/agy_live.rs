@@ -1,3 +1,4 @@
+#![cfg(unix)]
 use nier::engine::agy::{AgyConfig, AgyEngine};
 use nier::engine::claude_code::tmux::RealTmux;
 use nier::engine::{Engine, EngineEvent, EngineEventKind, WorkerHandle, WorkerSpec};

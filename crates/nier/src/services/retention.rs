@@ -164,7 +164,7 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         std::fs::write(outside.path().join("keep"), "x").unwrap();
         age(&outside.path().join("keep"), 90);
-        std::os::unix::fs::symlink(outside.path(), d.path().join("tmp")).unwrap();
+        crate::platform::files::replace_dir_link(outside.path(), &d.path().join("tmp")).unwrap();
         assert!(plan_topic(1, d.path(), true, crate::db::now_ms()).is_empty());
         assert_eq!(empty_tmp(d.path()), 0);
         assert!(outside.path().join("keep").exists());
@@ -179,7 +179,7 @@ mod tests {
         let tmp = d.path().join("tmp");
         std::fs::create_dir_all(tmp.join("sub")).unwrap();
         std::fs::write(tmp.join("sub/f"), "x").unwrap();
-        std::os::unix::fs::symlink(outside.path(), tmp.join("link")).unwrap();
+        crate::platform::files::replace_dir_link(outside.path(), &tmp.join("link")).unwrap();
         std::fs::write(tmp.join("file"), "x").unwrap();
         assert_eq!(empty_tmp(d.path()), 3);
         assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);

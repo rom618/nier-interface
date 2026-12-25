@@ -3,7 +3,6 @@ use axum::Router;
 use axum::http::header;
 use axum::routing::get;
 use nier::services::update::{Phase, UpdateState};
-use std::os::unix::fs::PermissionsExt;
 
 async fn serve_latest(build: &'static str) -> String {
     let app = Router::new().route(
@@ -20,9 +19,7 @@ async fn serve_latest(build: &'static str) -> String {
 
 fn fake_systemctl(dir: &std::path::Path, code: i32) -> (String, std::path::PathBuf) {
     let calls = dir.join("systemctl-calls");
-    let script = dir.join("systemctl");
-    std::fs::write(&script, format!("#!/bin/sh\necho \"$@\" >> {}\nexit {code}\n", calls.display())).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = common::fake_program(dir, "systemctl", &format!("echo \"$@\" >> {}\nexit {code}", common::sh_path(&calls)));
     (script.to_string_lossy().into_owned(), calls)
 }
 

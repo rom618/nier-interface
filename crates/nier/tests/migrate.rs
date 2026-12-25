@@ -88,6 +88,7 @@ async fn fixture() -> Fx {
     write(&cc.join("data/d.csv"), "1,2");
     std::fs::create_dir_all(cc.join("wt")).unwrap();
     git(&repo, &["worktree", "add", "-q", "-b", "wtx", cc.join("wt/x").to_str().unwrap()]);
+    #[cfg(unix)]
     std::os::unix::fs::symlink("data/d.csv", cc.join("link")).unwrap();
     write(&legacy.join("sort-1/x.json"), "{}");
     write(&legacy.join("sort-1/in/y.txt"), "y");
@@ -264,6 +265,7 @@ async fn uc_migrate_3_entries_are_mapped_and_the_database_follows() {
     assert!(n.join(".claude/settings.local.json").exists());
     assert!(sc.join("work/plan.md").exists() && sc.join("work/data/d.csv").exists() && sc.join("work/.venv/bin/python").exists());
     assert!(!n.join("work").exists() && !n.join("plan.md").exists());
+    #[cfg(unix)]
     assert_eq!(std::fs::read_link(sc.join("work/link")).unwrap(), Path::new("data/d.csv"));
     assert_eq!(std::fs::read_to_string(sc.join("out/film/v.bin")).unwrap(), "v".repeat(64));
     assert!(!n.join("out/film/v.bin").exists());

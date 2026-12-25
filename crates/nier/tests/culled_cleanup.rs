@@ -83,6 +83,7 @@ async fn uc_history_11_raw_files_of_sessions_culled_30_days_ago_are_deleted_dry_
     assert_eq!(again["sessions"], 0);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn only_culled_rows_and_only_paths_under_the_roots_are_touched() {
     let fx = fixture().await;

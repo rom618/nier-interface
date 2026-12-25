@@ -2,7 +2,6 @@ mod common;
 use nier::db::items::NewItem;
 use nier::services::items;
 use serde_json::json;
-use std::os::unix::fs::PermissionsExt;
 
 async fn script_item(env: &common::Env, cmd: &str, sudo: bool) -> (i64, i64) {
     let (_, t) = env.call("POST", "/api/topics", Some(json!({"name": "job", "kind": "task"}))).await;
@@ -15,7 +14,7 @@ async fn script_item(env: &common::Env, cmd: &str, sudo: bool) -> (i64, i64) {
 fn script(dir: &std::path::Path, name: &str, body: &str) -> String {
     let p = dir.join(name);
     std::fs::write(&p, format!("#!/bin/bash\n{body}\n")).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::make_executable(&p);
     p.to_string_lossy().to_string()
 }
 

@@ -85,7 +85,10 @@ async fn uc_files_4_paths_outside_the_topic_are_refused() {
     let (id, folder) = topic(&env, "esc").await;
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("x"), "secret").unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(outside.path().join("x"), folder.join("out/link")).unwrap();
+    #[cfg(windows)]
+    common::symlink_dir(outside.path(), &folder.join("out/link"));
     std::fs::write(folder.join(".hidden"), "h").unwrap();
     for path in ["../x", "out/../../x", "/etc/passwd", "out/link", ".hidden", ".claude/settings.json", "README.md", "scratch-out/../../x", "work/../../x"] {
         let enc = path.replace('/', "%2F");
@@ -192,7 +195,10 @@ async fn open_works_for_scratch_files_and_refuses_a_scratch_symlink_out() {
     assert_eq!(s, 409);
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("x"), "secret").unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(outside.path().join("x"), scratch.join("work/link")).unwrap();
+    #[cfg(windows)]
+    common::symlink_dir(outside.path(), &scratch.join("work/link"));
     let (s, _) = env.call("POST", &format!("/api/topics/{id}/folder/open"), Some(json!({"path": "work/link"}))).await;
     assert_eq!(s, 400);
     let r = raw_call(&env, "GET", &format!("/api/topics/{id}/folder/raw?path=work/link"), vec![]).await;
@@ -265,7 +271,10 @@ async fn a_preview_is_refused_at_mint_time_outside_the_topic_for_hidden_files_an
     let (id, folder) = topic(&env, "prev3").await;
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("x"), "secret").unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(outside.path().join("x"), folder.join("out/link")).unwrap();
+    #[cfg(windows)]
+    common::symlink_dir(outside.path(), &folder.join("out/link"));
     std::fs::write(folder.join(".hidden"), "h").unwrap();
     std::fs::write(folder.join("out/big.html"), "123456789").unwrap();
     std::fs::write(folder.join("out/ok.html"), "12345678").unwrap();

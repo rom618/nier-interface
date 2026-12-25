@@ -3,7 +3,6 @@ use axum::Router;
 use axum::http::header;
 use axum::routing::get;
 use nier::services::claude_version;
-use std::os::unix::fs::PermissionsExt;
 
 async fn serve_latest(build: &'static str) -> String {
     let app = Router::new().route(
@@ -19,10 +18,7 @@ async fn serve_latest(build: &'static str) -> String {
 }
 
 fn fake_claude(dir: &std::path::Path, version: &str) -> String {
-    let script = dir.join("claude-fake");
-    std::fs::write(&script, format!("#!/bin/sh\necho \"{version} (Claude Code)\"\n")).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    script.to_string_lossy().into_owned()
+    common::fake_program(dir, "claude-fake", &format!("echo \"{version} (Claude Code)\"")).to_string_lossy().into_owned()
 }
 
 async fn notices(env: &common::Env) -> Vec<nier::services::items::ItemView> {

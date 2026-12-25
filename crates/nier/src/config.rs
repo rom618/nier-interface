@@ -555,7 +555,7 @@ mod tests {
         let exe = build.join("nier");
         let compiled = root.join("mods-src");
         assert_eq!(resolve_mods_dir(Some(&exe), &compiled), build.join("mods"));
-        std::os::unix::fs::symlink(&build, root.join("current")).unwrap();
+        crate::platform::files::replace_dir_link(&build, &root.join("current")).unwrap();
         assert_eq!(resolve_mods_dir(Some(&exe), &compiled), root.join("current/mods"));
         assert_eq!(worker_plugin_dirs(None, Some(&exe)), [root.join("current/mods/m")]);
     }

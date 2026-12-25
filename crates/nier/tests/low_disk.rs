@@ -3,7 +3,6 @@ use nier::services::low_disk::{self, Limits, LowDiskReport, Memory, Mode};
 use nier::services::scratch_sweep;
 use serde_json::json;
 use std::collections::BTreeSet;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant, SystemTime};
@@ -42,7 +41,11 @@ fn target(env: &common::Env, topic: i64, name: &str, secs: u64) -> PathBuf {
 }
 
 fn size(t: &Path) -> u64 {
-    [t.join("CACHEDIR.TAG"), t.join("debug/big.bin")].iter().map(|p| p.metadata().unwrap().blocks() * 512).sum()
+    let on_disk = |p: &PathBuf| {
+        let meta = p.metadata().unwrap();
+        nier::platform::files::allocated(p, &meta).0
+    };
+    [t.join("CACHEDIR.TAG"), t.join("debug/big.bin")].iter().map(on_disk).sum()
 }
 
 fn limits(stop: u64) -> Limits {

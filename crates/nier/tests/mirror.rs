@@ -1,3 +1,4 @@
+#![cfg(unix)]
 mod common;
 use axum::body::Body;
 use axum::http::Request;

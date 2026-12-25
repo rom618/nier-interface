@@ -1,3 +1,4 @@
+#![cfg(unix)]
 use nier::engine::claude_code::adapter::keystrokes;
 use nier::engine::claude_code::tmux::{self, RealTmux, TmuxRunner};
 use std::path::PathBuf;

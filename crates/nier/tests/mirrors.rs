@@ -1,3 +1,4 @@
+#![cfg(unix)]
 mod common;
 use nier::db::transcripts as tq;
 use serde_json::{Value, json};

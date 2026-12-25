@@ -1,3 +1,4 @@
+mod common;
 use axum::Router;
 use axum::extract::State;
 use axum::http::{StatusCode, header};
@@ -5,6 +6,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use nier::services::update::{self, Options, Outcome, Phase};
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -81,9 +83,7 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let calls = work.path().join("systemctl-calls");
-    let script = work.path().join("systemctl");
-    std::fs::write(&script, format!("#!/bin/sh\necho \"$(date +%s%N) $@\" >> {}\n", calls.display())).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = common::fake_program(work.path(), "systemctl", &format!("echo \"$(date +%s%N) $@\" >> {}", common::sh_path(&calls)));
     let dir = work.path().join("lib");
     std::fs::create_dir_all(dir.join("releases")).unwrap();
     let db_path = work.path().join("nier.db");
@@ -153,12 +153,13 @@ async fn uc_update_1_apply_switches_current_installs_the_client_and_keeps_three_
     for (i, n) in ["old1", "old2", "old3", "old4"].iter().enumerate() {
         old_release(&s.dir, n, 1000 + i as u64);
     }
-    std::os::unix::fs::symlink("releases/old4", s.dir.join("current")).unwrap();
+    common::symlink_dir(Path::new("releases/old4"), &s.dir.join("current"));
     let out = update::apply(&s.opts, &|_| {}).await.unwrap();
     assert_eq!(out, Outcome::Updated { build: "newbuild0001".into() });
     assert_eq!(link(&s.dir).unwrap(), Path::new("releases/newbuild0001"));
     assert_eq!(std::fs::read_to_string(s.dir.join("current/nier")).unwrap(), "binary newbuild0001");
     assert_eq!(std::fs::read_to_string(s.dir.join("nier-client")).unwrap(), "client newbuild0001");
+    #[cfg(unix)]
     assert!(std::fs::metadata(s.dir.join("nier-client")).unwrap().permissions().mode() & 0o111 != 0);
     assert_eq!(releases(&s.dir), ["newbuild0001", "old3", "old4"]);
     assert_eq!(restart_times(&s.calls).len(), 1);
@@ -172,7 +173,7 @@ async fn uc_update_1_apply_switches_current_installs_the_client_and_keeps_three_
 async fn uc_update_2_a_bad_checksum_changes_nothing() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
     old_release(&s.dir, "old1", 1000);
-    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     s.fake.latest.lock().unwrap()["sha256"] = serde_json::json!("0".repeat(64));
     let err = update::apply(&s.opts, &|_| {}).await.unwrap_err();
     assert!(err.to_string().contains("sha256"), "{err}");
@@ -190,7 +191,7 @@ async fn uc_update_2_a_bad_checksum_changes_nothing() {
 async fn uc_update_3_health_that_never_reaches_the_new_build_rolls_back() {
     let s = setup("newbuild0001", "old1", "old1").await;
     old_release(&s.dir, "old1", 1000);
-    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     let err = update::apply(&s.opts, &|_| {}).await.unwrap_err();
     assert!(err.to_string().contains("health"), "{err}");
     assert_eq!(link(&s.dir).unwrap(), Path::new("releases/old1"));
@@ -204,7 +205,7 @@ async fn uc_update_3_health_that_never_reaches_the_new_build_rolls_back() {
 async fn uc_update_8_the_systemd_reload_comes_before_each_restart() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
     old_release(&s.dir, "old1", 1000);
-    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     update::apply(&s.opts, &|_| {}).await.unwrap();
     assert_eq!(systemctl_args(&s.calls), ["--user daemon-reload", "--user restart nier"]);
 }
@@ -245,7 +246,7 @@ async fn uc_update_5_waits_for_deliveries_before_restarting() {
     let mut s = setup("newbuild0001", "old1", "newbuild0001").await;
     s.opts.drain_wait = Duration::from_secs(3);
     old_release(&s.dir, "old1", 1000);
-    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     *s.fake.delivering.lock().unwrap() = 1;
     let counter = s.fake.delivering.clone();
     let cleared = tokio::spawn(async move {
@@ -272,7 +273,7 @@ async fn uc_update_6_a_delivery_that_never_ends_does_not_block_the_update() {
     let mut s = setup("newbuild0001", "old1", "newbuild0001").await;
     s.opts.drain_wait = Duration::from_millis(300);
     old_release(&s.dir, "old1", 1000);
-    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     *s.fake.delivering.lock().unwrap() = 1;
     let out = update::apply(&s.opts, &|_| {}).await.unwrap();
     assert_eq!(out, Outcome::Updated { build: "newbuild0001".into() });
@@ -294,7 +295,7 @@ async fn check_reports_the_latest_build_and_whether_it_differs() {
 async fn uc_update_9_a_stale_tarball_right_after_a_release_is_downloaded_again() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
     old_release(&s.dir, "old1", 1000);
-    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     *s.fake.stale.lock().unwrap() = (make_tarball(s._work.path(), "oldbuild0000"), 1);
     let out = update::apply(&s.opts, &|_| {}).await.unwrap();
     assert_eq!(out, Outcome::Updated { build: "newbuild0001".into() });
@@ -307,7 +308,7 @@ async fn uc_update_9_a_stale_tarball_right_after_a_release_is_downloaded_again()
 async fn uc_update_9_a_tarball_that_stays_stale_fails_after_the_retries_and_installs_nothing() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
     old_release(&s.dir, "old1", 1000);
-    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     *s.fake.stale.lock().unwrap() = (make_tarball(s._work.path(), "oldbuild0000"), u32::MAX);
     let err = update::apply(&s.opts, &|_| {}).await.unwrap_err();
     assert!(err.to_string().starts_with("verify: sha256 mismatch: expected "), "{err}");
@@ -328,7 +329,7 @@ fn migrating(build: &str, step: &str, done: u64) -> serde_json::Value {
 async fn uc_update_10_migrating_longer_than_the_wait_then_ready_updates() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
     old_release(&s.dir, "old1", 1000);
-    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     *s.fake.health.lock().unwrap() = migrating("newbuild0001", "backup", 0);
     let health = s.fake.health.clone();
     let progress = tokio::spawn(async move {
@@ -353,7 +354,7 @@ async fn uc_update_10_migrating_longer_than_the_wait_then_ready_updates() {
 async fn uc_update_11_a_stalled_migration_fails_without_rollback() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
     old_release(&s.dir, "old1", 1000);
-    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     *s.fake.health.lock().unwrap() = migrating("newbuild0001", "migrate", 0);
     let err = update::apply(&s.opts, &|_| {}).await.unwrap_err();
     assert!(err.to_string().contains("no progress"), "{err}");
@@ -367,7 +368,7 @@ async fn uc_update_11_a_stalled_migration_fails_without_rollback() {
 async fn uc_update_12_rollback_is_refused_when_the_database_moved_on() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
     old_release(&s.dir, "old1", 1000);
-    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     *s.fake.health.lock().unwrap() = ready_release();
     apply_an_unknown_migration(&s.opts.db_path).await;
     let err = update::apply(&s.opts, &|_| {}).await.unwrap_err();
@@ -392,7 +393,7 @@ async fn apply_an_unknown_migration(db: &Path) {
 async fn crash_during(step: &'static str, migration_applied: bool) -> (Setup, String) {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
     old_release(&s.dir, "old1", 1000);
-    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     *s.fake.health.lock().unwrap() = migrating("newbuild0001", step, 0);
     if migration_applied {
         apply_an_unknown_migration(&s.opts.db_path).await;
@@ -447,9 +448,9 @@ async fn uc_update_12_a_crash_after_an_unknown_migration_keeps_the_new_build() {
 async fn failing_restart(migration_applied: bool) -> (Setup, String) {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
     old_release(&s.dir, "old1", 1000);
-    std::os::unix::fs::symlink("releases/old1", s.dir.join("current")).unwrap();
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
     *s.fake.health.lock().unwrap() = ready_release();
-    std::fs::write(&s.opts.systemctl, format!("#!/bin/sh\necho \"$(date +%s%N) $@\" >> {}\n[ \"$2\" != restart ]\n", s.calls.display())).unwrap();
+    common::fake_program(s.calls.parent().unwrap(), "systemctl", &format!("echo \"$(date +%s%N) $@\" >> {}\n[ \"$2\" != restart ]", common::sh_path(&s.calls)));
     if migration_applied {
         apply_an_unknown_migration(&s.opts.db_path).await;
     }

@@ -1,3 +1,4 @@
+#![cfg(unix)]
 mod common;
 use nier::services::peer::{Peer, ProcPeer, judge};
 use std::net::SocketAddr;

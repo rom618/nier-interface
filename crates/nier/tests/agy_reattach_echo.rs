@@ -1,3 +1,4 @@
+#![cfg(unix)]
 mod common;
 use nier::db::events::missing_echo;
 use nier::engine::agy::{AgyConfig, AgyEngine};

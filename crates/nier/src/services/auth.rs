@@ -188,12 +188,16 @@ mod tests {
 
     #[test]
     fn client_token_is_created_private_and_stable() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state/client-token");
         let first = ensure_client_token(&path).unwrap();
         assert_eq!(first.len(), 64);
+        #[cfg(unix)]
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(windows)]
+        assert!(crate::platform::files::is_private(&path).unwrap());
         assert_eq!(ensure_client_token(&path).unwrap(), first);
     }
 }

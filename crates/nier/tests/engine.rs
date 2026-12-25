@@ -509,6 +509,7 @@ async fn enter_is_one_bare_tmux_enter_and_the_box_is_read_from_the_pane() {
     assert_eq!(engine.input_box(&handle).await, InputBox::Hidden);
 }
 
+#[cfg(unix)]
 mod codex {
     use nier::engine::claude_code::tmux::FakeTmux;
     use nier::engine::codex::{CodexConfig, CodexEngine};
@@ -893,6 +894,7 @@ mod codex {
     }
 }
 
+#[cfg(unix)]
 mod agy {
     use nier::engine::agy::{AgyConfig, AgyEngine};
     use nier::engine::claude_code::tmux::FakeTmux;

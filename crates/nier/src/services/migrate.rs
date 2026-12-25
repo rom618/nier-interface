@@ -711,6 +711,7 @@ mod tests {
         let a = areas(d.path());
         tree(&old, &["out/small.txt", "out/sub/big.bin"]);
         std::fs::write(old.join("out/sub/big.bin"), vec![0u8; 100]).unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(old.join("out/sub/big.bin"), old.join("out/link.bin")).unwrap();
         let plan = plan_topic(&old, &a, false, 100, "7");
         let out = plan.steps.iter().find(|s| s.from == "out").unwrap();

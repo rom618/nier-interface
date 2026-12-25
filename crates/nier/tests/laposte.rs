@@ -1,3 +1,4 @@
+#![cfg(unix)]
 mod common;
 use nier::config::LaposteConfig;
 use nier::engine::EngineEventKind;

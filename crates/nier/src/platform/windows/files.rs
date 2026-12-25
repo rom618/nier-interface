@@ -277,4 +277,20 @@ mod tests {
         assert!(is_script(&dest) && !fresh.exists() && !is_script(dir.path()));
         assert!(os_str(b"caf\xc3\xa9").is_ok() && os_str(b"caf\xe9").is_err());
     }
+
+    #[test]
+    fn a_program_that_is_running_is_replaced_and_keeps_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let (dest, fresh) = (dir.path().join(exe_name("nier")), dir.path().join("fresh.tmp"));
+        std::fs::copy(std::env::var_os("ComSpec").unwrap(), &dest).unwrap();
+        std::fs::write(&fresh, "new").unwrap();
+        let mut running = std::process::Command::new(&dest).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let replaced = replace_exe(&fresh, &dest);
+        let alive = running.try_wait().unwrap().is_none();
+        running.kill().unwrap();
+        running.wait().unwrap();
+        replaced.unwrap();
+        assert!(alive);
+        assert_eq!(read(&dest), "new");
+    }
 }

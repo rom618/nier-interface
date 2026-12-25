@@ -26,6 +26,7 @@ pub fn for_workers(exe: &Path, dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
@@ -33,12 +34,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let build = dir.path().join("build-nier");
         std::fs::write(&build, b"v1").unwrap();
+        #[cfg(unix)]
         std::fs::set_permissions(&build, std::fs::Permissions::from_mode(0o755)).unwrap();
         let bin = dir.path().join("bin");
         let p = for_workers(&build, &bin);
-        assert_eq!(p, bin.join("nier"));
+        assert_eq!(p, bin.join(files::exe_name("nier")));
         std::fs::remove_file(&build).unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), b"v1");
+        #[cfg(unix)]
         assert!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o111 != 0);
         std::fs::write(&build, b"v2").unwrap();
         install(&build, &bin).unwrap();

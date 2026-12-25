@@ -180,10 +180,13 @@ mod tests {
         std::fs::create_dir_all(&c.claude_projects_dir).unwrap();
         let sneaky = c.claude_projects_dir.join("../elsewhere/s.jsonl");
         assert_eq!(targets_of(&row("claude-code", &sneaky, None), &c), Targets::default());
-        let link = c.claude_projects_dir.join("p/l.jsonl");
-        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(&outside, &link).unwrap();
-        assert_eq!(targets_of(&row("claude-code", &link, None), &c), Targets::default());
+        #[cfg(unix)]
+        {
+            let link = c.claude_projects_dir.join("p/l.jsonl");
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert_eq!(targets_of(&row("claude-code", &link, None), &c), Targets::default());
+        }
         assert_eq!(targets_of(&row("claude-code", Path::new(""), None), &c), Targets::default());
         assert_eq!(targets_of(&row("claude-code", &c.claude_projects_dir, None), &c), Targets::default());
     }

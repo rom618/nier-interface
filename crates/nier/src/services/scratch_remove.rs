@@ -148,6 +148,7 @@ mod tests {
         assert!(f.target.join("debug/deep/clone/.git").exists() && names(&f.work) == ["repo"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_folder_on_another_filesystem_than_the_work_folder_is_kept() {
         let f = fixture();
@@ -162,7 +163,7 @@ mod tests {
         let scratch = d.path().join("scratch");
         std::fs::create_dir_all(&scratch).unwrap();
         std::fs::create_dir_all(d.path().join("outside/target")).unwrap();
-        std::os::unix::fs::symlink(d.path().join("outside"), scratch.join("link")).unwrap();
+        crate::platform::files::replace_dir_link(&d.path().join("outside"), &scratch.join("link")).unwrap();
         assert!(remove_build(&scratch, &scratch, &scratch.join("link/target"), None, |_| Ok(None)).is_err());
         assert!(d.path().join("outside/target").exists());
     }

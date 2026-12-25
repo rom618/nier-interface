@@ -141,8 +141,8 @@ async fn serve(env: &common::Env) -> std::path::PathBuf {
     socket
 }
 
-async fn ask_through_hook(env: &common::Env, socket: &std::path::Path, token: &str) -> (tokio::net::UnixStream, i64) {
-    let mut stream = tokio::net::UnixStream::connect(socket).await.unwrap();
+async fn ask_through_hook(env: &common::Env, socket: &std::path::Path, token: &str) -> (nier::platform::ipc::Stream, i64) {
+    let mut stream = nier::platform::ipc::connect(socket).await.unwrap();
     let body = json!({"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": form_input(), "session_id": "s"}).to_string();
     let req = format!("POST /internal/permission HTTP/1.1\r\nHost: nier\r\nX-Nier-Worker: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
     stream.write_all(req.as_bytes()).await.unwrap();
@@ -338,7 +338,7 @@ async fn a_question_with_no_text_above_it_has_no_preface() {
     assert!(question_item(&env, id).await["preface"].is_null());
 }
 
-async fn reasked_after_a_restart(env: &common::Env, preface: Option<&str>) -> (tokio::net::UnixStream, i64) {
+async fn reasked_after_a_restart(env: &common::Env, preface: Option<&str>) -> (nier::platform::ipc::Stream, i64) {
     let (thread, worker, token) = warm(env, "job").await;
     let mut form = pending::ask_form(&json!({"tool_name": "AskUserQuestion", "tool_input": form_input(), "session_id": "s"})).unwrap();
     if let Some(text) = preface {

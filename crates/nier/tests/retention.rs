@@ -70,7 +70,7 @@ async fn retention_never_follows_a_symlink_out_of_tmp() {
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("keep.txt"), "x").unwrap();
     age(&outside.path().join("keep.txt"), 90);
-    std::os::unix::fs::symlink(outside.path(), scratch.join("tmp/link")).unwrap();
+    common::symlink_dir(outside.path(), &scratch.join("tmp/link"));
     env.call("POST", "/api/upkeep/retention", Some(json!({"dry_run": false}))).await;
     assert!(outside.path().join("keep.txt").exists());
 }

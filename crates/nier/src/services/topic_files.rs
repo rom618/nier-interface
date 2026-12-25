@@ -335,18 +335,22 @@ mod tests {
         let fx = fixture();
         let outside = tempfile::tempdir().unwrap();
         std::fs::write(outside.path().join("x"), "secret").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(outside.path().join("x"), fx.areas.folder.join("out/link")).unwrap();
-        std::os::unix::fs::symlink(outside.path(), fx.areas.folder.join("out/dirlink")).unwrap();
+        crate::platform::files::replace_dir_link(outside.path(), &fx.areas.folder.join("out/dirlink")).unwrap();
+        #[cfg(unix)]
         assert!(matches!(resolve(&fx.areas, "out/link"), Err(ServiceError::BadRequest(_))));
         assert!(matches!(resolve(&fx.areas, "out/dirlink/x"), Err(ServiceError::BadRequest(_))));
-        std::os::unix::fs::symlink(fx.areas.folder.join("in"), fx.areas.scratch.join("work/to-topic")).unwrap();
+        crate::platform::files::replace_dir_link(&fx.areas.folder.join("in"), &fx.areas.scratch.join("work/to-topic")).unwrap();
         std::fs::write(fx.areas.folder.join("in/f"), "x").unwrap();
         assert!(matches!(resolve(&fx.areas, "work/to-topic/f"), Err(ServiceError::BadRequest(_))));
-        std::os::unix::fs::symlink(fx.areas.scratch.join("work"), fx.areas.scratch.join("out/to-work")).unwrap();
+        crate::platform::files::replace_dir_link(&fx.areas.scratch.join("work"), &fx.areas.scratch.join("out/to-work")).unwrap();
         std::fs::write(fx.areas.scratch.join("work/real"), "x").unwrap();
         assert!(resolve(&fx.areas, "scratch-out/to-work/real").is_ok());
         std::fs::write(fx.areas.folder.join("out/real"), "x").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(fx.areas.folder.join("out/real"), fx.areas.folder.join("out/inside")).unwrap();
+        #[cfg(unix)]
         assert!(resolve(&fx.areas, "out/inside").is_ok());
     }
 
@@ -363,7 +367,7 @@ mod tests {
         std::fs::create_dir_all(out.join("a/b/c")).unwrap();
         std::fs::write(out.join("a/b/ok.txt"), "x").unwrap();
         std::fs::write(out.join("a/b/c/too-deep.txt"), "x").unwrap();
-        std::os::unix::fs::symlink(fx.areas.folder.join("in"), out.join("dirlink")).unwrap();
+        crate::platform::files::replace_dir_link(&fx.areas.folder.join("in"), &out.join("dirlink")).unwrap();
         let list = list_dir(&fx.areas, OUT).unwrap();
         let paths: Vec<&str> = list.iter().map(|e| e.path.as_str()).collect();
         assert!(paths.contains(&"out/a/b/ok.txt") && !paths.iter().any(|p| p.contains("too-deep") || p.contains(".hidden") || p.contains(".git") || p.contains("dirlink")));

@@ -411,13 +411,14 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("real/inside")).unwrap();
         std::fs::create_dir_all(d.path().join("out/t")).unwrap();
-        std::os::unix::fs::symlink(d.path().join("real"), d.path().join("alias")).unwrap();
-        std::os::unix::fs::symlink(d.path().join("out"), d.path().join("real/link")).unwrap();
+        crate::platform::files::replace_dir_link(&d.path().join("real"), &d.path().join("alias")).unwrap();
+        crate::platform::files::replace_dir_link(&d.path().join("out"), &d.path().join("real/link")).unwrap();
         assert!(unlinked_below(&d.path().join("alias"), &d.path().join("alias/inside")));
         assert!(!unlinked_below(&d.path().join("real"), &d.path().join("real/link/t")));
         assert!(!unlinked_below(&d.path().join("real"), &d.path().join("real/link")));
     }
 
+    #[cfg(unix)]
     #[test]
     fn tree_bytes_counts_allocated_blocks_and_a_hard_link_once() {
         use std::os::unix::fs::MetadataExt;

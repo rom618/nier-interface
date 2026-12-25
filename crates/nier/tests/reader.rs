@@ -187,10 +187,12 @@ async fn symlinked_briques_and_brique_files_are_not_listed() {
     write(&outside, "brique.yaml", "label: Dehors\ncategorie: agents\n");
     write(&outside, "SKILL.md", "---\nname: dehors\n---\n");
     let r = root(&env, "replicant");
-    std::os::unix::fs::symlink(&outside, r.join("lien")).unwrap();
+    common::symlink_dir(&outside, &r.join("lien"));
     std::fs::create_dir_all(r.join("faux")).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(outside.join("brique.yaml"), r.join("faux/brique.yaml")).unwrap();
     std::fs::create_dir_all(r.join("methode/skills/dehors")).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(outside.join("SKILL.md"), r.join("methode/skills/dehors/SKILL.md")).unwrap();
     let (_, v) = env.call("GET", "/api/reader/replicant/index", None).await;
     let all = v.to_string();
@@ -264,13 +266,17 @@ async fn page_refuses_symlinks_leaving_the_root_and_into_hidden_dirs() {
     let outside = env.dir.path().join("outside.md");
     std::fs::write(&outside, "outside secret").unwrap();
     let ov = root(&env, "docs");
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, ov.join("topics/leak.md")).unwrap();
-    std::os::unix::fs::symlink(env.dir.path(), ov.join("topics/dirleak")).unwrap();
+    common::symlink_dir(env.dir.path(), &ov.join("topics/dirleak"));
     let briques = root(&env, "replicant");
+    #[cfg(unix)]
     std::os::unix::fs::symlink(briques.join(".git/config.md"), ov.join("topics/hiddenleak.md")).ok();
     write(&ov, ".git/inner.md", "hidden inner");
+    #[cfg(unix)]
     std::os::unix::fs::symlink(ov.join(".git/inner.md"), ov.join("topics/inner.md")).unwrap();
-    for p in ["topics/leak.md", "topics/dirleak/outside.md", "topics/inner.md"] {
+    let refused: &[&str] = if cfg!(unix) { &["topics/leak.md", "topics/dirleak/outside.md", "topics/inner.md"] } else { &["topics/dirleak/outside.md"] };
+    for p in refused {
         let (s, v) = env.call("GET", &format!("/api/reader/docs/page?path={p}"), None).await;
         assert_eq!(s, 400, "{p}");
         assert!(!v.to_string().contains("secret"));
@@ -283,6 +289,7 @@ async fn page_refuses_symlinks_leaving_the_root_and_into_hidden_dirs() {
     assert_eq!(hits, json!([]));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn page_inside_the_repo_through_a_symlink_is_allowed() {
     let env = env_with_repos().await;
