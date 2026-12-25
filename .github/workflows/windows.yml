@@ -108,8 +108,10 @@ jobs:
         with:
           workspaces: . -> target
           cache-on-failure: true
+      - name: Console for the tests
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name tests-conpty -Log "$env:GITHUB_WORKSPACE/ci-logs/tests-conpty.log" -- pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/ci/conpty.ps1" -Out "$env:RUNNER_TEMP/conpty"'
       - name: Test
-        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name tests -Log "$env:GITHUB_WORKSPACE/ci-logs/tests.log" -- cargo test -p nier --no-fail-fast'
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name tests -Log "$env:GITHUB_WORKSPACE/ci-logs/tests.log" -- cargo test -p nier --features nierw --no-fail-fast'
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:
