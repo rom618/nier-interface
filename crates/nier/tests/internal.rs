@@ -81,12 +81,11 @@ async fn blocking_item(rig: &Rig) -> serde_json::Value {
     panic!("no blocking item appeared");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn socket_is_private() {
     let rig = rig().await;
-    #[cfg(unix)]
     let mode = std::fs::metadata(&rig.socket).unwrap().permissions().mode() & 0o777;
-    #[cfg(unix)]
     assert_eq!(mode, 0o600);
     let _ = open_pending;
 }
