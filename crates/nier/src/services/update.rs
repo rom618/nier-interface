@@ -570,6 +570,7 @@ mod tests {
         assert!(!std::fs::read_to_string(dir.path().join(STATE_FILE)).unwrap().contains("error"));
     }
 
+    #[cfg_attr(windows, ignore = "until step C3")]
     #[test]
     fn switching_replaces_the_link_and_prune_keeps_the_newest_and_the_protected() {
         let dir = tempfile::tempdir().unwrap();

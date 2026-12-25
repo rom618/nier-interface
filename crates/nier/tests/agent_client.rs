@@ -23,6 +23,9 @@ async fn run(url: &str, home: &Path, agent_key: Option<&str>) -> (bool, String) 
     #[cfg(windows)]
     cmd.arg(client());
     cmd.args(["nier", "GET", "/topics"]).env_clear().env("PATH", std::env::var("PATH").unwrap()).env("HOME", home).env("NIER_URL", url);
+    // Python reads the profile there, and its sockets need the system folder.
+    #[cfg(windows)]
+    cmd.env("USERPROFILE", home).env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
     if let Some(k) = agent_key {
         cmd.env("NIER_AGENT_KEY", k);
     }

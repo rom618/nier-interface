@@ -263,7 +263,7 @@ mod tests {
     fn rewrites_both_forms_and_subpaths() {
         let (t, c) = rw().rewrite("see ~/claude/issues/cc_interface/plan.md, and /h/claude/issues/cc_interface/out/x.html.\nalso ~/claude/issues/cc_interface/ and ~/claude/issues/sort-1/a");
         assert_eq!(
-            t,
+            t.replace('\\', "/"),
             "see ~/.cache/nier/topics/12/work/plan.md, and /h/.local/share/nier/topics/12/out/x.html.\nalso ~/.local/share/nier/topics/12/ and ~/.cache/nier/topics/9/tmp/a"
         );
         assert_eq!(c.len(), 4);

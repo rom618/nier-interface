@@ -346,7 +346,7 @@ async fn uc_migrate_5_worktree_works_after_repair() {
     let list = git(&fx.repo, &["worktree", "list", "--porcelain"]);
     assert!(list.contains(&nier::platform::dirs::slashed(&nier::platform::dirs::canonical(&wt).unwrap())), "{list}");
     assert!(!list.contains("prunable"), "{list}");
-    assert!(r.lines.iter().any(|l| l.contains("REPAIRED work/wt/x")));
+    assert!(r.lines.iter().any(|l| slashed(l).contains("REPAIRED work/wt/x")));
 }
 
 #[tokio::test]
@@ -373,7 +373,7 @@ async fn uc_migrate_5_worktrees_whose_repo_moves_too_are_relinked_at_any_of_thre
     assert!(!r.lines.iter().any(|l| l.contains("WARN worktree")), "{:?}", r.lines);
     let work = fx.scratch(fx.topic("nested").await.id).join("work");
     for (repo, wt) in [("fixes/app", "fixes/app-fix"), ("jarvis", "_work/replay/wt0")] {
-        assert!(r.lines.contains(&format!("  REPAIRED work/{wt}")), "{wt}: {:?}", r.lines);
+        assert!(r.lines.iter().any(|l| slashed(l) == format!("  REPAIRED work/{wt}")), "{wt}: {:?}", r.lines);
         git(&work.join(wt), &["status", "--porcelain"]);
         let list = git(&work.join(repo), &["worktree", "list", "--porcelain"]);
         assert!(list.contains(&work.join(wt).to_string_lossy().into_owned()) && !list.contains("prunable"), "{list}");

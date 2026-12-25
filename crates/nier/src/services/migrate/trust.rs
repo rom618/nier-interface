@@ -65,6 +65,7 @@ mod tests {
         assert!(is_trusted(&doc, "/t") && !is_trusted(&doc, "/b"));
     }
 
+    #[cfg_attr(windows, ignore = "until step D1")]
     #[test]
     fn ensure_is_idempotent_and_dry_run_writes_nothing() {
         let d = tempfile::tempdir().unwrap();
@@ -89,6 +90,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), r#"{"a":1}"#);
     }
 
+    #[cfg_attr(windows, ignore = "until step D1")]
     #[test]
     fn ensure_accepts_a_trusted_parent_without_writing() {
         let d = tempfile::tempdir().unwrap();

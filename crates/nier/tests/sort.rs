@@ -264,8 +264,10 @@ async fn sessions_fixture() -> Sx {
     let r = root.to_string_lossy().to_string();
     let cfg = env.state.config.clone();
     let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/transcripts");
-    copy_tree(&fx.join("claude"), &cfg.claude_projects_dir, &r);
-    for (id, cwd) in [("x-app-1", format!("{r}/repos/app/src")), ("x-app-2", format!("{r}/repos/app/docs/deep"))] {
+    copy_tree(&fx.join("claude"), &cfg.claude_projects_dir, &in_json(&r));
+    // The folders as Claude writes them: native paths.
+    let app = root.join("repos").join("app");
+    for (id, cwd) in [("x-app-1", app.join("src")), ("x-app-2", app.join("docs").join("deep"))].map(|(id, cwd)| (id, cwd.to_string_lossy().into_owned())) {
         add_session(&cfg, &r, id, &cwd);
     }
     std::fs::create_dir_all(root.join("repos/app/.git")).unwrap();
@@ -292,7 +294,7 @@ impl Sx {
     }
 
     fn app(&self) -> String {
-        self.root.join("repos/app").to_string_lossy().into_owned()
+        self.root.join("repos").join("app").to_string_lossy().into_owned()
     }
 
     fn elsewhere(&self) -> String {

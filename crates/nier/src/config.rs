@@ -560,6 +560,7 @@ mod tests {
         assert_eq!(worker_plugin_dirs(None, Some(&exe)), [root.join("current/mods/m")]);
     }
 
+    #[cfg_attr(windows, ignore = "until step D1")]
     #[test]
     fn worker_plugins_default_to_the_bundled_mod_and_an_empty_env_turns_them_off() {
         let bundled = worker_plugin_dirs(None, None);

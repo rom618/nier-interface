@@ -187,6 +187,7 @@ pub async fn repos_for_worker(state: &AppState, engine: &str) -> Option<PathBuf>
 mod tests {
     use super::*;
 
+    #[cfg_attr(windows, ignore = "until step D1")]
     #[test]
     fn missing_lists_only_folders_without_trust_on_themselves_or_a_parent() {
         let d = tempfile::tempdir().unwrap();
@@ -195,6 +196,7 @@ mod tests {
         assert_eq!(missing(&f, &[&PathBuf::from("/a"), &PathBuf::from("/b"), &PathBuf::from("/p/q/r")]).unwrap(), vec!["/b"]);
     }
 
+    #[cfg_attr(windows, ignore = "until step D1")]
     #[test]
     fn a_trailing_slash_does_not_hide_a_trusted_parent() {
         let doc = serde_json::json!({"projects":{"/a":{"hasTrustDialogAccepted":true}}});

@@ -111,7 +111,11 @@ jobs:
       - name: Console for the tests
         run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name tests-conpty -Log "$env:GITHUB_WORKSPACE/ci-logs/tests-conpty.log" -- pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/ci/conpty.ps1" -Out "$env:RUNNER_TEMP/conpty"'
       - name: Test
-        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name tests -Log "$env:GITHUB_WORKSPACE/ci-logs/tests.log" -- cargo test -p nier --features nierw --no-fail-fast'
+        # The runner's TEMP is a short 8.3 name, which no path of a Nier profile is.
+        run: |
+          $env:TEMP = $env:TMP = "$env:USERPROFILE\AppData\Local\Temp"
+          & "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name tests -Log "$env:GITHUB_WORKSPACE/ci-logs/tests.log" -- cargo test -p nier --features nierw --no-fail-fast
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:

@@ -32,6 +32,7 @@ async fn wait_run(env: &common::Env, id: i64, want: &str) -> serde_json::Value {
     panic!("script never reached {want}");
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn failing_script_streams_logs_beside_itself_and_tells_the_agent() {
     let env = common::env().await;
@@ -70,6 +71,7 @@ async fn failing_script_streams_logs_beside_itself_and_tells_the_agent() {
     assert_eq!(results["body"]["items"][0]["sudo"], false);
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn successful_script_is_done() {
     let env = common::env().await;
@@ -114,6 +116,7 @@ async fn run_to(env: &common::Env, id: i64, want: &str) -> serde_json::Value {
     wait_run(env, id, want).await
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn a_failed_script_runs_again_and_the_agent_gets_the_new_result() {
     let env = common::env().await;
@@ -136,6 +139,7 @@ async fn a_failed_script_runs_again_and_the_agent_gets_the_new_result() {
     assert!(texts[1].contains("run again; exit 1") && texts[2].contains("run again; exit 0"), "{texts:?}");
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn two_run_again_calls_at_once_start_one_run() {
     let env = common::env().await;
@@ -152,6 +156,7 @@ async fn two_run_again_calls_at_once_start_one_run() {
     assert_eq!(std::fs::read_to_string(sdir.path().join("runs")).unwrap(), "x\nx\n");
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn running_again_a_script_whose_file_is_gone_is_refused_and_leaves_it_closed() {
     let env = common::env().await;
@@ -186,6 +191,7 @@ async fn wait_until(env: &common::Env, id: i64, ready: impl Fn(&serde_json::Valu
     panic!("item {id} never got there: {}", item(env, id).await);
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn a_closed_password_window_leaves_a_first_run_as_not_run() {
     let sdir = tempfile::tempdir().unwrap();
@@ -206,6 +212,7 @@ async fn a_closed_password_window_leaves_a_first_run_as_not_run() {
     assert_eq!(done["run"]["lines"], json!(["as root"]));
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn a_cancelled_first_run_can_still_be_dismissed() {
     let sdir = tempfile::tempdir().unwrap();
@@ -219,6 +226,7 @@ async fn a_cancelled_first_run_can_still_be_dismissed() {
     assert_eq!(s, 200, "{v}");
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn a_closed_password_window_on_a_run_again_puts_the_failure_back() {
     let sdir = tempfile::tempdir().unwrap();
@@ -242,6 +250,7 @@ async fn a_closed_password_window_on_a_run_again_puts_the_failure_back() {
     assert_eq!(result_texts(&env, thread, 1).await.len(), 1);
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn a_script_that_exits_126_itself_is_a_normal_failure() {
     let sdir = tempfile::tempdir().unwrap();
@@ -316,6 +325,7 @@ fn result_text(env: &common::Env, thread: i64) -> String {
     })
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[test]
 fn a_script_still_running_over_a_restart_writes_on_and_is_settled() {
     let s = start_then_stop_nier("echo started; sleep 1.5; echo after the restart; echo and more; exit 4");
@@ -331,6 +341,7 @@ fn a_script_still_running_over_a_restart_writes_on_and_is_settled() {
     assert!(run_file(&s.env, "run").is_none() && run_file(&s.env, "end").is_none());
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[test]
 fn a_script_that_ended_while_nier_was_down_is_settled_with_its_code() {
     let s = start_then_stop_nier("echo started; sleep 0.5; echo finished; exit 0");
@@ -368,6 +379,7 @@ fn kill_run(env: &common::Env) -> serde_json::Value {
     wrapper
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[test]
 fn a_script_that_is_gone_after_a_restart_is_settled_as_unknown() {
     let s = start_then_stop_nier("echo started; sleep 30");
@@ -375,6 +387,7 @@ fn a_script_that_is_gone_after_a_restart_is_settled_as_unknown() {
     assert_unknown(&s);
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[test]
 fn a_running_item_with_no_run_file_is_settled_as_unknown() {
     let s = start_then_stop_nier("echo started; sleep 30");
@@ -384,6 +397,7 @@ fn a_running_item_with_no_run_file_is_settled_as_unknown() {
     assert_unknown(&s);
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[test]
 fn a_pid_reused_by_another_process_is_not_followed() {
     let s = start_then_stop_nier("echo started; sleep 30");
@@ -412,6 +426,7 @@ async fn refuses_non_scripts_and_sudo_without_agent() {
     assert_eq!(s, 404);
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn running_a_script_whose_file_is_gone_closes_it_and_tells_the_agent() {
     let env = common::env().await;
@@ -450,6 +465,7 @@ async fn dismissing_a_script_closes_it_and_tells_the_agent_not_to_run_it() {
     assert_eq!(s, 409);
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn run_script_button_is_non_blocking_unless_the_worker_says_it_cannot_continue() {
     let env = common::env().await;

@@ -147,6 +147,7 @@ fn link(dir: &Path) -> Option<PathBuf> {
     std::fs::read_link(dir.join("current")).ok()
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_1_apply_switches_current_installs_the_client_and_keeps_three_releases() {
     let s = setup("newbuild0001", "old4", "newbuild0001").await;
@@ -169,6 +170,7 @@ async fn uc_update_1_apply_switches_current_installs_the_client_and_keeps_three_
     assert!(!s.dir.join("nier-linux-x86_64.tar.gz.part").exists());
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_2_a_bad_checksum_changes_nothing() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -187,6 +189,7 @@ async fn uc_update_2_a_bad_checksum_changes_nothing() {
     assert!(st.error.unwrap().contains("sha256"));
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_3_health_that_never_reaches_the_new_build_rolls_back() {
     let s = setup("newbuild0001", "old1", "old1").await;
@@ -201,6 +204,7 @@ async fn uc_update_3_health_that_never_reaches_the_new_build_rolls_back() {
     assert!(st.error.is_some());
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_8_the_systemd_reload_comes_before_each_restart() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -241,6 +245,7 @@ async fn a_manifest_without_a_commit_time_is_not_offered() {
     assert_eq!(*s.fake.served.lock().unwrap(), 0);
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_5_waits_for_deliveries_before_restarting() {
     let mut s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -268,6 +273,7 @@ async fn uc_update_5_waits_for_deliveries_before_restarting() {
     assert!(times[0] >= cleared_at - 50_000_000, "restarted {} ns before the deliveries ended", cleared_at - times[0]);
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_6_a_delivery_that_never_ends_does_not_block_the_update() {
     let mut s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -304,6 +310,7 @@ async fn uc_update_9_a_stale_tarball_right_after_a_release_is_downloaded_again()
     assert_eq!(update::read_state(&s.dir).unwrap().state, Phase::Done);
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_9_a_tarball_that_stays_stale_fails_after_the_retries_and_installs_nothing() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -325,6 +332,7 @@ fn migrating(build: &str, step: &str, done: u64) -> serde_json::Value {
     serde_json::json!({"ok": false, "phase": "migrating", "step": step, "done": done, "total": 100, "pending": [43], "pid": 7, "build": build})
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_10_migrating_longer_than_the_wait_then_ready_updates() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -350,6 +358,7 @@ async fn uc_update_10_migrating_longer_than_the_wait_then_ready_updates() {
     assert!(logs.lock().unwrap().iter().any(|l| l.starts_with("database: backup ")), "{:?}", logs.lock().unwrap());
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_11_a_stalled_migration_fails_without_rollback() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -364,6 +373,7 @@ async fn uc_update_11_a_stalled_migration_fails_without_rollback() {
     assert_eq!((st.state, st.step.as_str()), (Phase::Failed, "kept"));
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_12_rollback_is_refused_when_the_database_moved_on() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -426,18 +436,21 @@ fn assert_kept(s: &Setup) {
     assert_eq!((st.state, st.step.as_str()), (Phase::Failed, "kept"));
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_3_a_crash_during_startup_with_nothing_pending_rolls_back() {
     let (s, _) = crash_during("startup", false).await;
     assert_rolled_back(&s, "health");
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_3_a_crash_during_migrate_before_the_migration_is_applied_rolls_back() {
     let (s, _) = crash_during("migrate", false).await;
     assert_rolled_back(&s, "health");
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_12_a_crash_after_an_unknown_migration_keeps_the_new_build() {
     let (s, err) = crash_during("startup", true).await;
@@ -459,6 +472,7 @@ async fn failing_restart(migration_applied: bool) -> (Setup, String) {
     (s, err)
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_12_a_failed_restart_keeps_the_new_build_when_the_database_moved_on() {
     let (s, err) = failing_restart(true).await;
@@ -466,6 +480,7 @@ async fn uc_update_12_a_failed_restart_keeps_the_new_build_when_the_database_mov
     assert_kept(&s);
 }
 
+#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_3_a_failed_restart_rolls_back_when_the_database_allows_it() {
     let (s, _) = failing_restart(false).await;

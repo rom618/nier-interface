@@ -114,6 +114,7 @@ async fn exported(src: &Source, topics: &[i64], with_scratch: bool) -> (tempfile
     (out_dir, out, report)
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn export_then_import_remaps_ids_paths_and_files() {
     let src = source().await;

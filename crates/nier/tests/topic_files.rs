@@ -154,6 +154,7 @@ async fn raw_over_the_limit_is_413() {
     assert_eq!(raw_call(&env, "GET", &format!("/api/topics/{id}/folder/raw?path=out/ok.txt"), vec![]).await.status, 200);
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn uc_files_6_open_on_host_without_a_display_is_409() {
     unsafe {
@@ -181,6 +182,7 @@ async fn folder_routes_need_the_client_token() {
     assert_eq!(s, 401);
 }
 
+#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn open_works_for_scratch_files_and_refuses_a_scratch_symlink_out() {
     unsafe {

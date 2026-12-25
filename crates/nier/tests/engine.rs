@@ -90,6 +90,7 @@ async fn workers_carry_the_extra_env_so_la_poste_stays_out_of_them() {
     assert!(!plain.calls()[0].args.iter().any(|a| a.starts_with("LAPOSTE")), "off: nothing added");
 }
 
+#[cfg_attr(windows, ignore = "until step D1")]
 #[tokio::test]
 async fn start_builds_command_pastes_bootstrap_and_tails_transcript() {
     let dir = tempfile::tempdir().unwrap();

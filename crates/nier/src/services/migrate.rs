@@ -715,7 +715,7 @@ mod tests {
         std::os::unix::fs::symlink(old.join("out/sub/big.bin"), old.join("out/link.bin")).unwrap();
         let plan = plan_topic(&old, &a, false, 100, "7");
         let out = plan.steps.iter().find(|s| s.from == "out").unwrap();
-        assert_eq!(out.large, vec![("sub/big.bin".to_string(), 100)]);
+        assert_eq!(out.large.iter().map(|(p, size)| (p.replace('\\', "/"), *size)).collect::<Vec<_>>(), [("sub/big.bin".to_string(), 100)]);
         exec_step(&old, &a, out).unwrap();
         assert!(a.scratch.join("out/sub/big.bin").exists() && a.folder.join("out/small.txt").exists());
         assert!(!a.folder.join("out/sub/big.bin").exists());

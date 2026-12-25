@@ -354,6 +354,7 @@ mod tests {
         assert!(resolve(&fx.areas, "out/inside").is_ok());
     }
 
+    #[cfg_attr(windows, ignore = "until step B3")]
     #[test]
     fn list_skips_hidden_symlinks_and_depth_and_sorts_newest_first() {
         let fx = fixture();

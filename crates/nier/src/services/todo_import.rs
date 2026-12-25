@@ -372,7 +372,7 @@ async fn candidates(state: &AppState, lookup: &Lookup) -> ServiceResult<Vec<Cand
             if page.lines.iter().all(|l| l.checked) {
                 continue;
             }
-            let rel = path.strip_prefix(repo).unwrap_or(&path).to_string_lossy().into_owned();
+            let rel = crate::platform::dirs::slashed(path.strip_prefix(repo).unwrap_or(&path));
             let file = format!("{repo_name}/{rel}");
             let owner_ok = page_includes(owner, page.owner.as_deref());
             let resolved = resolve_page(state, lookup, &page, &rel, &file).await?;

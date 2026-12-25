@@ -61,12 +61,13 @@ async fn fixture() -> (Fx, Ids) {
     let env = common::env().await;
     let root = env.dir.path().to_path_buf();
     let r = root.to_string_lossy().to_string();
+    let in_json = r.replace('\\', "\\\\");
     let fx_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/transcripts");
     let cfg = env.state.config.clone();
-    copy_tree(&fx_dir.join("claude"), &cfg.claude_projects_dir, &r);
-    copy_tree(&fx_dir.join("pi"), &cfg.pi_sessions_dir, &r);
-    copy_tree(&fx_dir.join("codex/sessions"), &cfg.codex_sessions_dirs[0], &r);
-    copy_tree(&fx_dir.join("codex/archived_sessions"), &cfg.codex_sessions_dirs[1], &r);
+    copy_tree(&fx_dir.join("claude"), &cfg.claude_projects_dir, &in_json);
+    copy_tree(&fx_dir.join("pi"), &cfg.pi_sessions_dir, &in_json);
+    copy_tree(&fx_dir.join("codex/sessions"), &cfg.codex_sessions_dirs[0], &in_json);
+    copy_tree(&fx_dir.join("codex/archived_sessions"), &cfg.codex_sessions_dirs[1], &in_json);
     for d in [&cfg.claude_projects_dir, &cfg.pi_sessions_dir, &cfg.codex_sessions_dirs[0], &cfg.codex_sessions_dirs[1]] {
         age_all(d, 3600);
     }
@@ -218,7 +219,7 @@ async fn group_attach_takes_every_unsorted_session_of_a_start_cwd() {
     let (fx, ids, key) = ready().await;
     let row = fx.row("c-unsorted").await;
     let group = row.start_cwd.clone().unwrap();
-    let (_, listed) = fx.call(&key, "GET", &format!("/api/agent/transcripts?state=unsorted&group={}", group.replace('/', "%2F")), None).await;
+    let (_, listed) = fx.call(&key, "GET", &format!("/api/agent/transcripts?state=unsorted&group={}", group.replace('\\', "%5C").replace('/', "%2F")), None).await;
     assert!(!listed.as_array().unwrap().is_empty());
     let (s, plan) = fx.call(&key, "POST", "/api/agent/transcripts/groups/attach", Some(json!({"group": group, "topic": "alpha"}))).await;
     assert_eq!(s, 200, "{plan}");
