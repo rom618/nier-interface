@@ -1,0 +1,26 @@
+{"op":"new_session","name":"nier-1","cwd":"C:\\Users\\a b","cols":200,"rows":50,"env":[["K","v=1"]],"argv":["prog.exe","--tools",""]}
+{"op":"has_session","name":"nier-1"}
+{"op":"kill_session","name":"nier-1"}
+{"op":"list_sessions"}
+{"op":"capture","name":"nier-1","history":500}
+{"op":"input","name":"nier-1","hex":"1b5b41"}
+{"op":"paste","name":"nier-1","text":"é \"x\"\n❯"}
+{"op":"owns","pid":42}
+{"op":"info"}
+{"op":"shutdown"}
+{"ok":true}
+{"ok":true,"pid":42}
+{"ok":true,"alive":false}
+{"ok":true,"names":["nier-1","nier-2"]}
+{"ok":true,"text":"❯ \n──"}
+{"ok":true,"session":"nier-1","comm":"prog"}
+{"ok":true,"session":null}
+{"ok":true,"proto":1,"build":"abc","sessions":0,"console":"bundled"}
+{"ok":true,"console":"system"}
+{"ok":false,"code":"no_session","error":"no session nier-1"}
+{"ok":false,"code":"exists","error":"x"}
+{"ok":false,"code":"spawn","error":"x"}
+{"ok":false,"code":"not_empty","error":"x"}
+{"ok":false,"code":"denied","error":"x"}
+{"ok":false,"code":"bad_request","error":"x"}
+{"ok":false,"code":"unsupported","error":"x"}

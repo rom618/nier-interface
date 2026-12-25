@@ -25,6 +25,8 @@ mod shared {
     }
 }
 
+pub mod term_wire;
+
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
