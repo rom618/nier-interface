@@ -30,3 +30,16 @@ failed, so that nothing is left half done or stuck.
   - Failure: the script is gone and left no exit code: the item is failed with "Nier restarted
     while it ran, so how it ended is unknown; read its log before running it again", and the
     agent is told like for any failure.
+
+## On Windows
+
+- UC-script-6 (integration) Actor: rom. Trigger: Run on a `.ps1`, `.cmd`, `.bat`, `.sh` or `.exe`
+  script. It runs with its output in the live log; `.ps1` runs in Windows PowerShell, `.sh` in Git's
+  bash.
+  - Failures: a `.sh` script without Git for Windows, or another kind of file: the run fails and the
+    log says why.
+- UC-script-7 Actor: rom. Trigger: Run on a script that needs administrator rights.
+  1. The Windows administrator window appears instead of the password window. Accepted, the script
+     runs as administrator and writes into the same log.
+  - Refused: nothing ran; the item says so and keeps Run. Not yet tried with the real window.
+

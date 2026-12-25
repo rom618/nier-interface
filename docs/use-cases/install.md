@@ -4,6 +4,8 @@ A machine that does not build Nier itself runs `install.sh`: it downloads the re
 systemd units, writes `nier.env`, trusts the Nier folders in Claude Code, and optionally adds the
 desktop launcher and the MCP server. Running it again changes nothing that is already right. After
 the first install, versions change through `nier update apply` or the Update button.
+On Windows `install.ps1` downloads the release and `nier setup` does the rest (UC-install-19 and
+following; README, Windows).
 
 ## Stories
 
@@ -51,3 +53,22 @@ the first install, versions change through `nier update apply` or the Update but
 - UC-install-9 A trusted parent folder is enough: when a parent of each Nier folder is already
   trusted, `nier migrate trust` is not run. Claude Code running: `nier migrate trust` refuses; the rest is installed, a note gives
   the command to run once Claude Code is closed, and the next run adds the trust.
+
+## Windows
+
+- UC-install-19 New machine: `install.ps1` downloads the archive, checks its sha256, unpacks it and
+  runs `nier setup install`, which installs the release under `.local\lib\nier`, writes `nier.cmd`,
+  adds `.local\bin` to the user's `PATH`, adds the Settings > Apps entry, the Start menu shortcut
+  and the start at login, writes `NIER_UPDATE_URL`, trusts the Nier folders, registers the MCP
+  server, starts Nier and waits for `/api/health`.
+- UC-install-20 Second run: nothing changes. `--dry-run` prints `would: ...` and writes nothing.
+  Something of the same name that is not Nier's (command, shortcut, login entry, MCP server) is
+  left as it is, with a note.
+- UC-install-21 No `claude.exe`: the rest is installed and a note says to install Claude Code, sign
+  in and run `nier setup install` again. Claude Code running: the folders are not trusted, with the
+  same advice.
+- UC-install-22 Wrong sha256: nothing is installed.
+- UC-install-23 Uninstall (Settings > Apps or `nier setup uninstall`): Nier and its agents' terminals
+  are stopped and what install added is removed; the data folders stay. `--purge` removes them.
+  A program still running from a release stops the removal of the programs, with its folder named.
+

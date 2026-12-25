@@ -29,11 +29,11 @@ async fn main() -> anyhow::Result<()> {
         #[cfg(windows)]
         "term-host" | "script-run" | "service" | "setup" => nier::cli::win::main(&command).await,
         "--help" | "-h" | "help" => {
-            println!("{USAGE}");
+            println!("{USAGE}{USAGE_WINDOWS}");
             Ok(())
         }
         _ => {
-            eprintln!("{USAGE}");
+            eprintln!("{USAGE}{USAGE_WINDOWS}");
             std::process::exit(2);
         }
     }
@@ -59,6 +59,8 @@ const USAGE: &str = "usage: nier serve | mcp | hook permission | agent-key | ope
       writes the topics, threads, events, items, transcripts, folders and Claude Code transcript files into one tar
   nier import <bundle.tar> [--dry-run]
       adds the bundle's topics with new ids to this machine's database; the service must be stopped";
+
+const USAGE_WINDOWS: &str = if cfg!(windows) { "\n  nier setup install | uninstall [--purge] | status\n  nier service start nier | stop nier | restart nier | status" } else { "" };
 
 fn home_dir() -> std::path::PathBuf {
     dirs::home_opt().unwrap_or_default()
