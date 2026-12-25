@@ -138,6 +138,24 @@ jobs:
           cd dist/release
           archive=nier-windows-x86_64.tar.gz
           sha256sum -c "$archive.sha256"
+          # A shipped program may only need DLLs that Windows itself has.
+          mkdir ../unpacked
+          tar -xzf "$archive" -C ../unpacked
+          foreign=0
+          for program in $(find ../unpacked -type f \( -iname '*.exe' -o -iname '*.dll' \)); do
+            imports=$(objdump -p "$program" | sed -n 's/.*DLL Name: //p')
+            [ -n "$imports" ] || { echo "::error::no import table read in ${program##*/}"; exit 1; }
+            for dll in $imports; do
+              case "${dll,,}" in
+                api-ms-win-*|ext-ms-win-*) ;;
+                advapi32.dll|bcrypt.dll|bcryptprimitives.dll|combase.dll|comctl32.dll|crypt32.dll|d2d1.dll|d3d11.dll|d3dcompiler_47.dll) ;;
+                dwmapi.dll|dwrite.dll|dxgi.dll|gdi32.dll|imm32.dll|iphlpapi.dll|kernel32.dll|ntdll.dll|ole32.dll|oleaut32.dll) ;;
+                propsys.dll|shell32.dll|shlwapi.dll|user32.dll|userenv.dll|usp10.dll|winmm.dll|ws2_32.dll) ;;
+                *) echo "::error::${program##*/} imports $dll, which is not part of Windows"; foreign=1 ;;
+              esac
+            done
+          done
+          [ "$foreign" = 0 ]
           # The manifest is last: it never names an archive that is not there yet.
           files=("$archive" "$archive.sha256" install.ps1 latest-windows.json)
           notes="commit $GITHUB_SHA, run $GITHUB_RUN_ID"
