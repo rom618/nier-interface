@@ -5,6 +5,7 @@ pub mod engine;
 pub mod error;
 pub mod http;
 pub mod internal;
+pub mod platform;
 pub mod services;
 pub mod util;
 

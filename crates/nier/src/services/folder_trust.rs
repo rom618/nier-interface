@@ -4,6 +4,7 @@ use crate::services::bugs::{self, BugKind};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use crate::platform::files;
 use crate::services::procs::{ProcFs, ProcessLister, claude_processes};
 
 pub const KEY: &str = "hasTrustDialogAccepted";
@@ -92,12 +93,13 @@ fn write_atomic(path: &Path, doc: &Value) -> ServiceResult<()> {
     let tmp = path.with_extension("json.nier-tmp");
     let io = |e: std::io::Error| ServiceError::Internal(format!("write {}: {e}", path.display()));
     let text = serde_json::to_string_pretty(doc).map_err(|e| ServiceError::Internal(e.to_string()))?;
-    std::fs::write(&tmp, text).map_err(io)?;
-    let perms = match std::fs::metadata(path) {
-        Ok(meta) => meta.permissions(),
-        Err(_) => std::os::unix::fs::PermissionsExt::from_mode(0o600),
-    };
-    std::fs::set_permissions(&tmp, perms).map_err(io)?;
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            std::fs::write(&tmp, text).map_err(io)?;
+            std::fs::set_permissions(&tmp, meta.permissions()).map_err(io)?;
+        }
+        Err(_) => files::write_private(&tmp, text.as_bytes()).map_err(io)?,
+    }
     std::fs::rename(&tmp, path).map_err(io)
 }
 

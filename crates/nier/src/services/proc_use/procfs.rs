@@ -1,45 +1,11 @@
+use super::{Holder, Holders, How};
+use crate::platform::dirs;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum How {
-    OpenFile,
-    Cwd,
-    Exe,
-    Map,
-    Arg,
-    Env,
-}
-
-impl How {
-    pub fn label(self) -> &'static str {
-        match self {
-            How::OpenFile => "open file",
-            How::Cwd => "cwd",
-            How::Exe => "program",
-            How::Map => "mapped file",
-            How::Arg => "arguments",
-            How::Env => "CARGO_TARGET_DIR",
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Holder {
-    pub pid: u32,
-    pub comm: String,
-    pub how: How,
-}
-
-impl Holder {
-    pub fn reason(&self) -> String {
-        format!("in use: {} pid {} ({})", self.comm, self.pid, self.how.label())
-    }
-}
 
 const CARGO_COMMS: [&str; 4] = ["rustc", "rustdoc", "clippy-driver", "rust-analyzer"];
 const DELETED: &str = " (deleted)";
@@ -76,7 +42,7 @@ fn option<'a>(args: &'a [String], i: usize, name: &str) -> Option<&'a str> {
 fn resolve(value: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     let p = Path::new(value);
     let joined = if p.is_absolute() { p.to_path_buf() } else { cwd?.join(p) };
-    Some(std::fs::canonicalize(&joined).unwrap_or(joined))
+    Some(dirs::canonical(&joined).unwrap_or(joined))
 }
 
 fn nul_fields(path: &Path) -> Vec<String> {
@@ -168,13 +134,6 @@ fn scan_process(dir: &Path, comm: &str, scope: &Path, paths: &[PathBuf]) -> (Has
     (scan.hits, blind)
 }
 
-#[derive(Debug, Default)]
-pub struct Holders {
-    pub held: HashMap<PathBuf, Holder>,
-    /// Processes of this user whose files could not be read: they count as using nothing.
-    pub unreadable: usize,
-}
-
 pub fn holders(proc_root: &Path, scope: &Path, paths: &[PathBuf]) -> std::io::Result<Holders> {
     let mut out = Holders::default();
     let me = std::fs::metadata("/proc/self")?.uid();
@@ -216,7 +175,7 @@ mod tests {
 
     fn fake() -> Fake {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = dirs::canonical(dir.path()).unwrap();
         let scope = root.join("scratch");
         let target = scope.join("t");
         std::fs::create_dir_all(target.join("debug/deps")).unwrap();

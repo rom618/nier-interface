@@ -39,7 +39,7 @@ pub fn group_key(cwd: Option<&str>, home: &Path) -> String {
 }
 
 fn home_dir() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    crate::platform::dirs::home_opt().unwrap_or_default()
 }
 
 pub fn key_of(cwd: Option<&str>) -> String {

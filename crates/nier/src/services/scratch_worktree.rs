@@ -1,9 +1,10 @@
+use crate::platform::dirs;
 use crate::services::scratch_scan::{WALK_CAP, is_target, newest_mtime, repository_in};
+use crate::util::time::unix_parts;
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -125,7 +126,7 @@ async fn git_dir(wt: &Path) -> Result<PathBuf, String> {
 /// A checkout made by `git worktree add`: its git folder is `<common>/worktrees/<name>`.
 async fn is_linked(wt: &Path) -> Result<bool, String> {
     let common = git_out(wt, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await?;
-    let real = |p: &Path| p.canonicalize().map_err(|e| e.to_string());
+    let real = |p: &Path| dirs::canonical(p).map_err(|e| e.to_string());
     Ok(real(&git_dir(wt).await?)?.parent() == Some(real(Path::new(&common))?.join("worktrees").as_path()))
 }
 
@@ -208,13 +209,13 @@ pub(crate) async fn holds_other_work(wt: &Path, gone: &[PathBuf]) -> Result<Opti
     if git_dir(wt).await?.join("locked").try_exists().map_err(|e| e.to_string())? {
         return Ok(Some("is locked (git worktree lock)".into()));
     }
-    let real = wt.canonicalize().map_err(|e| e.to_string())?;
-    let gone: Vec<PathBuf> = gone.iter().filter_map(|g| g.canonicalize().ok()).collect();
+    let real = dirs::canonical(wt).map_err(|e| e.to_string())?;
+    let gone: Vec<PathBuf> = gone.iter().filter_map(|g| dirs::canonical(g).ok()).collect();
     let listed = git_bytes(wt, &["worktree", "list", "--porcelain", "-z"]).await?;
     for field in listed.split(|b| *b == 0) {
         let Some(path) = field.strip_prefix(b"worktree ") else { continue };
         let path = PathBuf::from(OsStr::from_bytes(path));
-        let path = path.canonicalize().unwrap_or(path);
+        let path = dirs::canonical(&path).unwrap_or(path);
         if path != real && path.starts_with(&real) && !gone.contains(&path) {
             return Ok(Some("holds another worktree".into()));
         }
@@ -226,7 +227,7 @@ pub(crate) async fn holds_other_work(wt: &Path, gone: &[PathBuf]) -> Result<Opti
 
 async fn submodule_store(wt: &Path) -> Result<PathBuf, String> {
     let gitdir = git_dir(wt).await?;
-    Ok(gitdir.canonicalize().map_err(|e| e.to_string())?.join("modules"))
+    Ok(dirs::canonical(&gitdir).map_err(|e| e.to_string())?.join("modules"))
 }
 
 /// A submodule of a linked worktree keeps its commits in that worktree's git folder; true when in doubt.
@@ -329,8 +330,8 @@ fn hash_of(parts: &[String], files: &[PathBuf]) -> String {
         hash.update([0]);
     }
     for file in files {
-        let stat = file.symlink_metadata().map(|m| format!("{} {} {}", m.len(), m.mtime(), m.mtime_nsec())).unwrap_or_else(|_| "gone".into());
-        hash.update(file.as_os_str().as_bytes());
+        let stat = file.symlink_metadata().and_then(|m| Ok((m.len(), unix_parts(m.modified()?)))).map(|(len, (secs, nanos))| format!("{len} {secs} {nanos}")).unwrap_or_else(|_| "gone".into());
+        hash.update(file.as_os_str().as_encoded_bytes());
         hash.update([0]);
         hash.update(stat);
         hash.update([0]);

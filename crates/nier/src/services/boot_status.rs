@@ -1,3 +1,4 @@
+pub use crate::platform::proc::bytes_read as storage_io;
 use crate::db;
 use crate::util::sync::lock;
 use crate::util::time::now_ms;
@@ -82,12 +83,6 @@ impl BootStatus {
             io: storage_io(),
         }
     }
-}
-
-pub fn storage_io() -> Option<u64> {
-    let text = std::fs::read_to_string("/proc/self/io").ok()?;
-    let field = |name: &str| text.lines().find_map(|l| l.strip_prefix(name)?.trim().parse::<u64>().ok());
-    Some(field("read_bytes:")? + field("write_bytes:")?)
 }
 
 #[cfg(test)]

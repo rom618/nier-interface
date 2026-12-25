@@ -1,3 +1,5 @@
+use crate::platform::dirs;
+use crate::platform::files::{self, FileId};
 use crate::services::proc_use::{self, Holders};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -43,9 +45,8 @@ pub(crate) fn last_used(target: &Path) -> Option<SystemTime> {
 }
 
 pub(crate) fn tree_bytes(root: &Path) -> i64 {
-    use std::os::unix::fs::MetadataExt;
     let mut stack = vec![root.to_path_buf()];
-    let mut linked: HashSet<(u64, u64)> = HashSet::new();
+    let mut linked: HashSet<FileId> = HashSet::new();
     let mut seen = 0usize;
     let mut total = 0u64;
     while let Some(dir) = stack.pop() {
@@ -58,8 +59,11 @@ pub(crate) fn tree_bytes(root: &Path) -> i64 {
             let Ok(meta) = entry.metadata() else { continue };
             if meta.is_dir() {
                 stack.push(entry.path());
-            } else if meta.nlink() <= 1 || linked.insert((meta.dev(), meta.ino())) {
-                total += meta.blocks() * 512;
+            } else {
+                let (bytes, shared) = files::allocated(&entry.path(), &meta);
+                if shared.is_none_or(|id| linked.insert(id)) {
+                    total += bytes;
+                }
             }
         }
     }
@@ -130,7 +134,7 @@ fn is_bare_repository(dir: &Path) -> bool {
 
 fn is_submodule_link(git: &Path, store: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(git) else { return false };
-    let to = text.strip_prefix("gitdir:").and_then(|to| git.parent()?.join(to.trim()).canonicalize().ok());
+    let to = text.strip_prefix("gitdir:").and_then(|to| dirs::canonical(&git.parent()?.join(to.trim())).ok());
     to.is_some_and(|to| to.starts_with(store))
 }
 
@@ -201,7 +205,7 @@ fn refuse(path: &Path, why: &str) {
 }
 
 pub(crate) fn unlinked_below(root: &Path, path: &Path) -> bool {
-    let (Ok(rel), Ok(real_root), Ok(real)) = (path.strip_prefix(root), root.canonicalize(), path.canonicalize()) else { return false };
+    let (Ok(rel), Ok(real_root), Ok(real)) = (path.strip_prefix(root), dirs::canonical(root), dirs::canonical(path)) else { return false };
     real == real_root.join(rel)
 }
 
@@ -288,8 +292,8 @@ pub(crate) fn subdirs(dir: &Path) -> Vec<PathBuf> {
 }
 
 pub(crate) fn holders_of(proc_root: &Path, scratch: &Path, paths: &[PathBuf]) -> std::io::Result<Holders> {
-    let scratch = scratch.canonicalize()?;
-    let real: Vec<(&PathBuf, PathBuf)> = paths.iter().filter_map(|p| Some((p, p.canonicalize().ok()?))).collect();
+    let scratch = dirs::canonical(scratch)?;
+    let real: Vec<(&PathBuf, PathBuf)> = paths.iter().filter_map(|p| Some((p, dirs::canonical(p).ok()?))).collect();
     let canonical: Vec<PathBuf> = real.iter().map(|(_, c)| c.clone()).collect();
     let scope = if canonical.iter().all(|c| c.starts_with(&scratch)) { scratch.as_path() } else { Path::new("/") };
     let found = proc_use::holders(proc_root, scope, &canonical)?;

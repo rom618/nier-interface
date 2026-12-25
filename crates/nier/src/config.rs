@@ -1,3 +1,4 @@
+use crate::platform::{dirs, files, service};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
@@ -238,7 +239,7 @@ pub fn parse_reader_repos(value: &str) -> Result<Vec<ReaderRepo>, String> {
 }
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+    dirs::home_opt().unwrap_or_else(|| PathBuf::from("."))
 }
 
 pub fn log_days_from(env: Option<String>) -> i64 {
@@ -259,7 +260,7 @@ fn env_opt(name: &str) -> Option<String> {
 
 pub fn worker_plugin_dirs(env: Option<String>, exe: Option<&Path>) -> Vec<PathBuf> {
     match env {
-        Some(v) => v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect(),
+        Some(v) => v.split(dirs::LIST_SEP).filter(|s| !s.is_empty()).map(PathBuf::from).collect(),
         None => bundled_plugins(&resolve_mods_dir(exe, &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods"))),
     }
 }
@@ -267,7 +268,7 @@ pub fn worker_plugin_dirs(env: Option<String>, exe: Option<&Path>) -> Vec<PathBu
 pub fn resolve_mods_dir(exe: Option<&Path>, compiled: &Path) -> PathBuf {
     let Some(dir) = exe.and_then(|e| e.parent()) else { return compiled.to_path_buf() };
     let root = dir.parent().filter(|r| r.file_name().is_some_and(|n| n == "releases")).and_then(|r| r.parent());
-    let current = root.map(|r| r.join("current")).filter(|c| c.canonicalize().ok() == dir.canonicalize().ok());
+    let current = root.map(|r| r.join("current")).filter(|c| dirs::canonical(c).ok() == dirs::canonical(dir).ok());
     current.map(|c| c.join("mods")).into_iter().chain([dir.join("mods")]).find(|p| !bundled_plugins(p).is_empty()).unwrap_or_else(|| compiled.to_path_buf())
 }
 
@@ -276,14 +277,13 @@ pub fn bundled_plugins(mods: &Path) -> Vec<PathBuf> {
     let keep = mods.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "current");
     let mut dirs: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.join(".claude-plugin/plugin.json").is_file()).collect();
     if !keep {
-        dirs = dirs.into_iter().filter_map(|p| p.canonicalize().ok()).collect();
+        dirs = dirs.into_iter().filter_map(|p| dirs::canonical(&p).ok()).collect();
     }
     dirs.sort();
     dirs
 }
 
 pub fn plugin_script_rules(plugin_dirs: &[PathBuf]) -> Vec<String> {
-    use std::os::unix::fs::PermissionsExt;
     let mut rules = Vec::new();
     for dir in plugin_dirs {
         let Ok(skills) = std::fs::read_dir(dir.join("skills")) else { continue };
@@ -293,7 +293,7 @@ pub fn plugin_script_rules(plugin_dirs: &[PathBuf]) -> Vec<String> {
             .flatten()
             .filter_map(|e| e.ok())
             .map(|e| e.path())
-            .filter(|p| p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false))
+            .filter(|p| files::is_script(p))
             .collect();
         scripts.sort();
         rules.extend(scripts.iter().map(|p| format!("Bash({}:*)", p.to_string_lossy())));
@@ -322,7 +322,7 @@ fn read_secret(path: &std::path::Path) -> Option<String> {
 impl Config {
     pub fn from_env() -> Self {
         let home = home();
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir());
+        let runtime = dirs::runtime_dir().unwrap_or_else(|| std::env::temp_dir());
         let data = home.join(".local/share/nier");
         let db_path = env_path("NIER_DB", || data.join("nier.db"));
         Self {
@@ -339,7 +339,7 @@ impl Config {
             client_token_path: env_path("NIER_CLIENT_TOKEN", || home.join(".local/state/nier/client-token")),
             claude_projects_dir: env_path("NIER_CLAUDE_PROJECTS", || home.join(".claude/projects")),
             pi_sessions_dir: env_path("NIER_PI_SESSIONS", || home.join(".pi/agent/sessions")),
-            codex_sessions_dirs: std::env::var("NIER_CODEX_SESSIONS").map(|v| v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_else(|_| vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")]),
+            codex_sessions_dirs: std::env::var("NIER_CODEX_SESSIONS").map(|v| v.split(dirs::LIST_SEP).filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_else(|_| vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")]),
             private_paths_file: env_path("NIER_PRIVATE_PATHS", || home.join(".config/nier/private-paths.txt")),
             mirrors_file: env_path("NIER_AGENT_RESUME_MIRRORS", || std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".local/state")).join("agent-resume/mirrors.json")),
             claude_json_path: env_path("NIER_CLAUDE_JSON", || home.join(".claude.json")),
@@ -366,14 +366,14 @@ impl Config {
             bootstrap_wait_ms: 60_000,
             undelivered_secs: 30,
             bug_repeat_secs: 3600,
-            docs_repos: std::env::var("NIER_DOCS_REPOS").map(|v| v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_default(),
+            docs_repos: std::env::var("NIER_DOCS_REPOS").map(|v| v.split(dirs::LIST_SEP).filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_default(),
             docs_pull: true,
             reader_repos: std::env::var("NIER_READER_REPOS")
                 .map(|v| parse_reader_repos(&v).unwrap_or_else(|e| panic!("NIER_READER_REPOS: {e}")))
                 .unwrap_or_else(|_| vec![ReaderRepo { name: "replicant".into(), root: home.join(".local/state/ccflare-concierge/briques"), kind: ReaderKind::Briques }]),
             polkit_agent: parse_polkit_agent(std::env::var("NIER_POLKIT_AGENT").ok()),
             warm_dir: env_path("NIER_WARM_DIR", || runtime.join("cache-keepalive-fork")),
-            worker_plugin_dirs: worker_plugin_dirs(std::env::var("NIER_WORKER_PLUGIN_DIRS").ok(), std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).as_deref()),
+            worker_plugin_dirs: worker_plugin_dirs(std::env::var("NIER_WORKER_PLUGIN_DIRS").ok(), std::env::current_exe().ok().and_then(|p| dirs::canonical(&p).ok()).as_deref()),
             net_dir: PathBuf::from("/sys/class/net"), rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
             usage: parse_usage(std::env::var("NIER_USAGE").ok().as_deref(), |name| std::env::var(name).ok(), &home).unwrap_or_else(|e| panic!("NIER_USAGE: {e}")),
             warm_wait_secs: 90,
@@ -388,14 +388,14 @@ impl Config {
             extra_http_addr: std::env::var("NIER_HTTP_EXTRA").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
             mirror_config_path: env_path("NIER_MIRROR_CONFIG", || home.join(".config/nier/mirror.json")),
             mirror_state_path: env_path("NIER_MIRROR_STATE", || home.join(".local/state/nier/mirror-state")),
-            mirror_tmp_dir: env_path("NIER_MIRROR_TMP", || std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()).map(|r| PathBuf::from(r).join("nier-mirror")).unwrap_or_else(|| home.join(".cache/nier/mirror"))),
+            mirror_tmp_dir: env_path("NIER_MIRROR_TMP", || dirs::runtime_dir().filter(|r| !r.as_os_str().is_empty()).map(|r| r.join("nier-mirror")).unwrap_or_else(|| home.join(".cache/nier/mirror"))),
             mirror_host_label: env_opt("NIER_MIRROR_HOST_LABEL"),
             permission_judge: parse_permission_judge(std::env::var("NIER_PERMISSION_JUDGE").ok().as_deref(), std::env::var("KEEPERS_GARDE_FOU_QUESTIONS").ok().as_deref()).unwrap_or_else(|e| panic!("NIER_PERMISSION_JUDGE: {e}")),
             laposte: parse_laposte(std::env::var("NIER_LAPOSTE").ok().as_deref(), std::env::var("LAPOSTE_BIN").ok().as_deref(), &home).unwrap_or_else(|e| panic!("NIER_LAPOSTE: {e}")),
             update_url: env_opt("NIER_UPDATE_URL").map(|v| v.trim_end_matches('/').to_string()),
-            systemctl_bin: "systemctl".into(),
+            systemctl_bin: service::default_bin(),
             update_dir: env_path("NIER_UPDATE_DIR", || home.join(".local/lib/nier")),
-            web_dir: resolve_web_dir(std::env::var_os("NIER_WEB_DIR").map(PathBuf::from), std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).as_deref(), &PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))),
+            web_dir: resolve_web_dir(std::env::var_os("NIER_WEB_DIR").map(PathBuf::from), std::env::current_exe().ok().and_then(|p| dirs::canonical(&p).ok()).as_deref(), &PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/dist"))),
             mirror: std::env::args().nth(1).as_deref() == Some("serve") && std::env::args().any(|a| a == "--mirror"),
             sort_weekly: std::env::var("NIER_SORT_WEEKLY").is_ok_and(|v| v == "1"),
             sort_model: std::env::var("NIER_SORT_MODEL").unwrap_or_else(|_| "opus".into()),
@@ -548,7 +548,7 @@ mod tests {
     #[test]
     fn mods_dir_on_a_release_install_goes_through_the_current_link() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = dirs::canonical(dir.path()).unwrap();
         let build = root.join("releases/b1");
         std::fs::create_dir_all(build.join("mods/m/.claude-plugin")).unwrap();
         std::fs::write(build.join("mods/m/.claude-plugin/plugin.json"), "{}").unwrap();

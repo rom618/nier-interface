@@ -142,7 +142,7 @@ pub fn live_paths(state: &AppState) -> Vec<String> {
     if let Some(c) = cache.iter().find(|c| c.file == file && c.mtime == mtime && (mtime.is_some() || c.missing_logged)) {
         return c.forms.clone();
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = crate::platform::dirs::home_opt().unwrap_or_default();
     let (forms, missing) = match load_private_paths(&file, &home) {
         Ok(p) => (self::forms(&p, &home), false),
         Err(_) => (Vec::new(), true),

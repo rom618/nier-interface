@@ -2,17 +2,15 @@ use crate::AppState;
 use crate::db::items::{self as q, FailedRun, ItemRow};
 use crate::db::now_ms;
 use crate::error::{ServiceError, ServiceResult};
+use crate::platform::shell::{self, ScriptRun};
 use crate::services::items::{self, ItemView};
 use crate::services::procs;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_millis(200);
-const WRAPPER: &str = r#"end=$1; shift; "$@"; code=$?; printf %s "$code" > "$end.tmp" && mv "$end.tmp" "$end""#;
-const DISMISSED: &str = "Error executing command as another user: Request dismissed";
 const LOST: &str = "Nier restarted while it ran, so how it ended is unknown; read its log before running it again";
 
 #[derive(Serialize, Deserialize)]
@@ -52,7 +50,7 @@ enum Outcome {
 }
 
 pub fn password_dismissed(sudo: bool, code: Option<i64>, log: &str) -> bool {
-    sudo && code == Some(126) && log.lines().rev().map(str::trim).find(|l| !l.is_empty()) == Some(DISMISSED)
+    sudo && code == Some(shell::DISMISSED_CODE) && log.lines().rev().map(str::trim).find(|l| !l.is_empty()) == Some(shell::DISMISSED_LINE)
 }
 
 pub fn runs_dir(state: &AppState) -> PathBuf {
@@ -69,33 +67,6 @@ fn runs_of(dir: &Path, item_id: i64) -> Vec<PathBuf> {
         .collect();
     found.sort();
     found
-}
-
-pub fn polkit_agent_running() -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let Ok(rd) = std::fs::read_dir("/proc") else { return false };
-    let me = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();
-    rd.filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().chars().all(|c| c.is_ascii_digit())).any(|e| {
-        let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default();
-        if is_agent_comm(&comm) {
-            return true;
-        }
-        let mine = std::fs::metadata(e.path()).map(|m| Some(m.uid()) == me).unwrap_or(false);
-        mine && !is_helper_comm(&comm) && has_agent_library(&std::fs::read_to_string(e.path().join("maps")).unwrap_or_default())
-    })
-}
-
-pub fn is_helper_comm(comm: &str) -> bool {
-    matches!(comm.trim(), "pkexec" | "polkitd" | "pkcheck" | "pkaction" | "pkttyagent")
-}
-
-pub fn has_agent_library(maps: &str) -> bool {
-    maps.lines().any(|l| l.contains("libpolkit-agent-1"))
-}
-
-pub fn is_agent_comm(comm: &str) -> bool {
-    let comm = comm.trim().to_ascii_lowercase();
-    (comm.contains("polkit") || comm.contains("policykit")) && comm != "polkitd"
 }
 
 pub fn log_path_for(script: &Path) -> PathBuf {
@@ -123,7 +94,7 @@ pub async fn run(state: &AppState, item_id: i64) -> ServiceResult<ItemView> {
         let note = format!("its script {} no longer exists; do not run it, make it again if it is still needed", cmd.display());
         return crate::services::item_actions::dismiss_script(state, item, note).await;
     }
-    if item.sudo && !state.config.polkit_agent.unwrap_or_else(polkit_agent_running) {
+    if item.sudo && !state.config.polkit_agent.unwrap_or_else(shell::elevation_available) {
         return Err(ServiceError::Conflict("no polkit authentication agent runs in this session; run the script in a terminal with sudo".into()));
     }
     let (run, log) = claim(state, &item, log_path_for(&cmd), again).await?;
@@ -181,17 +152,7 @@ async fn execute(state: AppState, run: Run, cmd: PathBuf, topic_id: Option<i64>,
 }
 
 fn spawn(run: &Run, cmd: &Path, pkexec: &str, cwd: Option<PathBuf>, log: &std::fs::File) -> std::io::Result<Wrapper> {
-    let mut command = tokio::process::Command::new("bash");
-    command.arg("-c").arg(WRAPPER).arg("nier-script").arg(run.end_file());
-    if run.sudo {
-        command.arg(pkexec);
-    }
-    command.arg(cmd);
-    if let Some(dir) = cwd.filter(|d| d.is_dir()) {
-        command.current_dir(dir);
-    }
-    command.stdin(Stdio::null()).stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log.try_clone()?)).process_group(0);
-    let mut child = command.spawn()?;
+    let mut child = shell::script(&ScriptRun { end: &run.end_file(), script: cmd, sudo: run.sudo, pkexec, cwd: cwd.as_deref(), log })?;
     let pid = child.id().unwrap_or_default();
     let wrapper = Wrapper { pid, start: procs::start_time(pid).unwrap_or_default(), again: run.again.clone() };
     if let Err(e) = write_wrapper(&run.file, &wrapper) {
@@ -303,24 +264,6 @@ async fn settle(state: &AppState, run: &Run, outcome: Outcome) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn agent_names_are_told_apart_from_the_daemon() {
-        for ok in ["hyprpolkitagent\n", "polkit-gnome-au", "lxqt-policykit", "polkit-kde-auth"] {
-            assert!(is_agent_comm(ok), "{ok}");
-        }
-        for no in ["polkitd\n", "bash", "systemd", ""] {
-            assert!(!is_agent_comm(no), "{no}");
-        }
-    }
-
-    #[test]
-    fn a_shell_that_maps_the_polkit_agent_library_counts_as_an_agent_but_pkexec_does_not() {
-        let maps = "7f00-7f01 r--p 0 00:00 0 /usr/lib/libpolkit-agent-1.so.0.0.0\n7f02-7f03 r--p 0 00:00 0 /usr/lib/libc.so.6\n";
-        assert!(has_agent_library(maps));
-        assert!(!has_agent_library("7f02-7f03 r--p 0 00:00 0 /usr/lib/libpolkit-gobject-1.so.0.0.0\n"));
-        assert!(is_helper_comm("pkexec\n") && is_helper_comm("pkttyagent") && !is_helper_comm("qs\n"));
-    }
 
     #[test]
     fn a_closed_password_window_needs_sudo_the_code_and_the_message() {

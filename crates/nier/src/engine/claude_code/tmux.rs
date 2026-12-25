@@ -16,6 +16,10 @@ pub trait TmuxRunner: Send + Sync {
 
 pub struct RealTmux;
 
+pub fn runner() -> std::sync::Arc<dyn TmuxRunner> {
+    std::sync::Arc::new(RealTmux)
+}
+
 pub const SERVER: &str = "nier";
 
 pub fn server_args(args: Vec<String>) -> Vec<String> {

@@ -92,8 +92,8 @@ const SCRIPT_TEXT_MAX: u64 = 65_536;
 const NOTHING_RAN: &str = "The password window was closed, so nothing ran.";
 
 pub fn script_text(folder: &Path, cmd: &str) -> Option<String> {
-    let path = Path::new(cmd).canonicalize().ok()?;
-    let root = folder.canonicalize().ok()?;
+    let path = crate::platform::dirs::canonical(Path::new(cmd)).ok()?;
+    let root = crate::platform::dirs::canonical(folder).ok()?;
     if !path.starts_with(&root) || !path.is_file() || std::fs::metadata(&path).ok()?.len() > SCRIPT_TEXT_MAX {
         return None;
     }

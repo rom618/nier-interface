@@ -1,4 +1,5 @@
 use crate::db::now_ms;
+use crate::platform::{dirs, files};
 use crate::services::proc_use::{self, Holder};
 use crate::services::scratch_scan::{ASIDE, last_used, repository_in, subdirs, unlinked_below};
 use std::fs::{File, TryLockError};
@@ -20,7 +21,7 @@ pub(crate) enum Removal {
 }
 
 pub(crate) fn holder_of_any(proc_root: &Path, scratch: &Path, paths: &[PathBuf]) -> io::Result<Option<Holder>> {
-    let found = proc_use::holders(proc_root, &scratch.canonicalize()?, paths)?;
+    let found = proc_use::holders(proc_root, &dirs::canonical(scratch)?, paths)?;
     Ok(paths.iter().find_map(|p| found.held.get(p).cloned()))
 }
 
@@ -49,9 +50,9 @@ pub(crate) fn remove_build(scratch: &Path, work: &Path, dir: &Path, used: Option
     if !unlinked_below(scratch, dir) {
         return Err(io::Error::other("leads out of the scratch folder"));
     }
-    let dir = dir.canonicalize()?;
+    let dir = dirs::canonical(dir)?;
     let parent = dir.parent().ok_or_else(|| io::Error::other("has no parent"))?.to_path_buf();
-    let aside = work.canonicalize()?.join(format!("{ASIDE}{}-{}", now_ms(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let aside = dirs::canonical(work)?.join(format!("{ASIDE}{}-{}", now_ms(), NEXT.fetch_add(1, Ordering::Relaxed)));
     if let Some(reason) = repository_in(&dir, &[], None) {
         return Ok(Removal::Kept(reason));
     }
@@ -73,7 +74,7 @@ pub(crate) fn remove_build(scratch: &Path, work: &Path, dir: &Path, used: Option
         moved => moved?,
     }
     let removed = std::fs::remove_dir_all(&aside);
-    File::open(&parent)?.set_modified(date)?;
+    files::set_dir_mtime(&parent, date)?;
     removed.map(|()| Removal::Removed)
 }
 
@@ -92,7 +93,7 @@ mod tests {
 
     fn fixture() -> Fx {
         let dir = tempfile::tempdir().unwrap();
-        let scratch = dir.path().canonicalize().unwrap();
+        let scratch = dirs::canonical(dir.path()).unwrap();
         let work = scratch.join("5/work");
         let target = work.join("repo/target");
         std::fs::create_dir_all(target.join("debug")).unwrap();

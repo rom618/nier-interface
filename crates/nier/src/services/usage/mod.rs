@@ -98,8 +98,7 @@ async fn run_key_command(name: &str, argv: &[String]) -> Result<String, String> 
 }
 
 pub fn key_is_private(path: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o077 == 0)
+    crate::platform::files::is_private(path).is_ok_and(|private| private)
 }
 
 #[async_trait]

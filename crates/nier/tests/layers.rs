@@ -59,6 +59,7 @@ const RANKS: &[(&str, u8)] = &[
     ("peer", 2),
     ("perm_rules", 4),
     ("plan_dialog", 4),
+    ("platform", 0),
     ("ports", 2),
     ("previews", 3),
     ("proc_use", 2),
@@ -109,7 +110,7 @@ const DB_IMPORTS_SERVICES: &[(&str, usize)] = &[];
 const HTTP_DB_ALLOWED: &[(&str, usize)] = &[
 ];
 
-const TOPS: &[&str] = &["cli", "config", "db", "engine", "error", "http", "internal", "util"];
+const TOPS: &[&str] = &["cli", "config", "db", "engine", "error", "http", "internal", "platform", "util"];
 
 struct Edge {
     file: String,

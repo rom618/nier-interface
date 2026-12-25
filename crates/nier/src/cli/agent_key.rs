@@ -12,7 +12,7 @@ pub enum Command {
 }
 
 pub fn default_key_file() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join(".config/nier/agent-key")
+    crate::platform::dirs::home_opt().unwrap_or_else(|| PathBuf::from(".")).join(".config/nier/agent-key")
 }
 
 pub fn parse(args: &[String]) -> Result<Command, String> {

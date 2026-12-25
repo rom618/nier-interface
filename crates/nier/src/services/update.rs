@@ -2,6 +2,7 @@ mod watch;
 
 pub use watch::{Answer, Verdict, Watch};
 
+use crate::platform::{files, service, shell};
 use crate::config::Config;
 use crate::error::{ServiceError, ServiceResult};
 use serde::{Deserialize, Serialize};
@@ -160,7 +161,7 @@ async fn unpack(tarball: &Path, dir: &Path, build: &str) -> anyhow::Result<PathB
         std::fs::remove_dir_all(&tmp)?;
     }
     std::fs::create_dir_all(&tmp)?;
-    let status = tokio::process::Command::new("tar").arg("-xzf").arg(tarball).arg("-C").arg(&tmp).status().await?;
+    let status = tokio::process::Command::from(shell::tar()).arg("-xzf").arg(tarball).arg("-C").arg(&tmp).status().await?;
     if !status.success() {
         let _ = std::fs::remove_dir_all(&tmp);
         anyhow::bail!("tar failed: {status}");
@@ -181,10 +182,7 @@ fn current_link(dir: &Path) -> PathBuf {
 }
 
 fn switch_current(dir: &Path, target: &Path) -> anyhow::Result<()> {
-    let fresh = dir.join("current.new");
-    let _ = std::fs::remove_file(&fresh);
-    std::os::unix::fs::symlink(target, &fresh)?;
-    std::fs::rename(&fresh, current_link(dir))?;
+    files::replace_dir_link(target, &current_link(dir))?;
     Ok(())
 }
 
@@ -195,13 +193,13 @@ fn install_client(dir: &Path, release: &Path) -> anyhow::Result<()> {
     }
     let tmp = dir.join("nier-client.tmp");
     std::fs::copy(&built, &tmp)?;
-    std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
-    std::fs::rename(&tmp, dir.join("nier-client"))?;
+    files::set_executable(&tmp)?;
+    files::replace_exe(&tmp, &dir.join("nier-client"))?;
     Ok(())
 }
 
 async fn systemctl(bin: &str, args: &[&str]) -> anyhow::Result<()> {
-    let status = tokio::process::Command::new(bin).arg("--user").args(args).status().await?;
+    let status = tokio::process::Command::from(service::command(bin, args)).status().await?;
     if !status.success() {
         anyhow::bail!("systemctl {} failed: {status}", args.join(" "));
     }
@@ -510,7 +508,7 @@ pub async fn start(config: &Config) -> ServiceResult<()> {
         return Err(ServiceError::Conflict("an update is already running".into()));
     }
     write_state(&config.update_dir, Phase::Running, "", "queued", None);
-    let status = tokio::process::Command::new(&config.systemctl_bin).args(["--user", "start", "--no-block", "nier-update.service"]).status().await;
+    let status = tokio::process::Command::from(service::command(&config.systemctl_bin, &["start", "--no-block", "nier-update.service"])).status().await;
     match status {
         Ok(s) if s.success() => Ok(()),
         other => {

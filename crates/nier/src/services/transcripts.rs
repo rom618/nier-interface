@@ -137,7 +137,7 @@ pub fn private_forms(state: &AppState) -> ServiceResult<Vec<String>> {
 }
 
 fn home_dir() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    crate::platform::dirs::home_opt().unwrap_or_default()
 }
 
 fn ms_of(t: std::io::Result<std::time::SystemTime>) -> i64 {

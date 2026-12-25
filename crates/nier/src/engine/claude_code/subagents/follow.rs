@@ -1,7 +1,7 @@
+use crate::platform::files;
 use crate::util::sync::lock;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::SystemTime;
@@ -25,7 +25,7 @@ impl<S: Feed> Follow<S> {
     pub(super) fn update(&mut self, path: &Path) -> Option<usize> {
         let mut file = std::fs::File::open(path).ok()?;
         let meta = file.metadata().ok()?;
-        let now = (meta.ino(), meta.len(), meta.modified().ok()?);
+        let now = (files::file_id(path).ok()?.file, meta.len(), meta.modified().ok()?);
         if self.seen == Some(now) {
             return Some(0);
         }

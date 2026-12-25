@@ -1,7 +1,8 @@
 use crate::AppState;
 use crate::db::Swap;
+use crate::platform::files;
 use crate::services::stream::StreamMsg;
-use std::os::unix::fs::MetadataExt;
+use crate::util::time::unix_parts;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
@@ -33,7 +34,8 @@ pub struct Stamp {
 
 pub fn stamp(path: &Path) -> Option<Stamp> {
     let meta = std::fs::metadata(path).ok()?;
-    Some(Stamp { inode: meta.ino(), mtime_ms: meta.mtime() * 1000 + meta.mtime_nsec() / 1_000_000 })
+    let (secs, nanos) = unix_parts(meta.modified().ok()?);
+    Some(Stamp { inode: files::file_id(path).ok()?.file, mtime_ms: secs * 1000 + nanos / 1_000_000 })
 }
 
 pub fn changed(last: Option<Stamp>, now: Option<Stamp>) -> Option<Stamp> {

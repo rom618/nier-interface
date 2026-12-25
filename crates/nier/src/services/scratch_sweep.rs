@@ -329,7 +329,7 @@ async fn ask(state: &AppState, sweep: &mut Sweep, old: &Old, open: &mut usize, o
         let range = format!("{}..HEAD", old.state.reference);
         let ahead = count_commits(wt, &[&range]).await?;
         let unpushed = count_commits(wt, &[&range, "--not", "--remotes"]).await?;
-        let canonical = wt.canonicalize().map_err(|e| e.to_string())?;
+        let canonical = crate::platform::dirs::canonical(wt).map_err(|e| e.to_string())?;
         Ok::<_, String>((loss, ahead, unpushed, canonical))
     };
     let (loss, ahead, unpushed, canonical) = match facts.await {
@@ -447,7 +447,7 @@ fn question_of(item: &ItemRow) -> Option<Question> {
 }
 
 fn is_swept_worktree(scratch: &Path, path: &Path) -> bool {
-    topic_dirs(scratch).into_iter().flat_map(|(_, dir)| find(&dir.join(topic_files::WORK))).any(|f| f.kind == Kind::Worktree && f.path.canonicalize().is_ok_and(|p| p == path))
+    topic_dirs(scratch).into_iter().flat_map(|(_, dir)| find(&dir.join(topic_files::WORK))).any(|f| f.kind == Kind::Worktree && crate::platform::dirs::canonical(&f.path).is_ok_and(|p| p == path))
 }
 
 async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static str, Option<String>)> {
@@ -484,7 +484,7 @@ async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static
 }
 
 fn topic_of(scratch: &Path, path: &Path) -> Option<i64> {
-    topic_dirs(scratch).into_iter().find_map(|(id, dir)| path.starts_with(dir.canonicalize().ok()?).then_some(id))
+    topic_dirs(scratch).into_iter().find_map(|(id, dir)| path.starts_with(crate::platform::dirs::canonical(&dir).ok()?).then_some(id))
 }
 
 fn inner_worktree(wt: &Path) -> Option<PathBuf> {

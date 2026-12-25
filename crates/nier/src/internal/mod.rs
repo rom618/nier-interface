@@ -1,6 +1,7 @@
 use crate::AppState;
 use crate::db::workers::{self as workers_q, WorkerRow};
 use crate::error::{ServiceError, ServiceResult};
+use crate::platform::ipc;
 use crate::services::bugs::{self, BugKind};
 use crate::services::{buttons, conversation, pending, workers};
 use axum::extract::{Query, State};
@@ -132,20 +133,8 @@ pub async fn serve(state: AppState) -> anyhow::Result<()> {
     serve_at(state, &path).await
 }
 
-pub fn bind(path: &Path) -> anyhow::Result<tokio::net::UnixListener> {
-    use std::os::unix::fs::PermissionsExt;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    }
-    let _ = std::fs::remove_file(path);
-    let listener = tokio::net::UnixListener::bind(path)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
-}
-
 pub async fn serve_at(state: AppState, path: &Path) -> anyhow::Result<()> {
-    let listener = bind(path)?;
+    let listener = ipc::bind(path)?;
     axum::serve(listener, router(state)).await?;
     Ok(())
 }

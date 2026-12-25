@@ -1,4 +1,5 @@
-use nier::engine::claude_code::tmux::RealTmux;
+use nier::engine::claude_code::tmux;
+use nier::platform::dirs;
 use nier::engine::multi::MultiEngine;
 use nier::engine::agy::{AgyConfig, AgyEngine};
 use nier::engine::codex::{CodexConfig, CodexEngine};
@@ -58,7 +59,7 @@ const USAGE: &str = "usage: nier serve | mcp | hook permission | agent-key | ope
       adds the bundle's topics with new ids to this machine's database; the service must be stopped";
 
 fn home_dir() -> std::path::PathBuf {
-    std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default()
+    dirs::home_opt().unwrap_or_default()
 }
 
 async fn export_cmd() -> anyhow::Result<()> {
@@ -91,7 +92,7 @@ async fn build_state(config: Arc<Config>, boot: &nier::services::boot_status::Bo
     let worker_exe = nier::services::stable_exe::for_workers(&std::env::current_exe()?, &config.scratch_dir.parent().unwrap_or(std::path::Path::new(".")).join("bin"));
     let mut adapter = AdapterConfig::new(config.claude_bin.clone(), config.claude_projects_dir.clone(), config.workers_dir.clone(), worker_exe.clone(), config.socket_path.clone());
     let secrets = [config.client_token_path.clone(), nier::cli::agent_key::default_key_file(), config.gate_secret_file.clone()];
-    adapter.deny_rules = nier::engine::claude_code::adapter::secret_deny_rules(&secrets, std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref());
+    adapter.deny_rules = nier::engine::claude_code::adapter::secret_deny_rules(&secrets, dirs::home_opt().as_deref());
     adapter.disabled_plugins = config.worker_disabled_plugins.clone();
     adapter.append_prompt_file = config.worker_append_prompt_file.clone();
     adapter.plugin_dirs = config.worker_plugin_dirs.clone();
@@ -100,8 +101,8 @@ async fn build_state(config: Arc<Config>, boot: &nier::services::boot_status::Bo
     adapter.judge = config.permission_judge;
     let laposte_env = if config.laposte.is_some() { nier::services::laposte::worker_env() } else { Vec::new() };
     adapter.extra_env = laposte_env.clone();
-    let claude = Arc::new(ClaudeCodeEngine::new(Arc::new(RealTmux), adapter));
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    let claude = Arc::new(ClaudeCodeEngine::new(tmux::runner(), adapter));
+    let home = dirs::home_opt().unwrap_or_default();
     let mut pi_cfg = PiConfig::new(
         std::env::var("NIER_PI_BIN").unwrap_or_else(|_| home.join(".pi/agent/bin/pi").to_string_lossy().into_owned()),
         config.pi_sessions_dir.clone(),
@@ -109,10 +110,10 @@ async fn build_state(config: Arc<Config>, boot: &nier::services::boot_status::Bo
         config.socket_path.clone(),
     );
     pi_cfg.extra_env = laposte_env.clone();
-    let pi = Arc::new(PiEngine::new(Arc::new(RealTmux), pi_cfg));
+    let pi = Arc::new(PiEngine::new(tmux::runner(), pi_cfg));
     let mut codex_cfg = CodexConfig::new(config.codex_bin.clone(), config.workers_dir.clone(), worker_exe.clone(), config.socket_path.clone());
     codex_cfg.extra_env = laposte_env.clone();
-    let codex = Arc::new(CodexEngine::new(Arc::new(RealTmux), codex_cfg));
+    let codex = Arc::new(CodexEngine::new(tmux::runner(), codex_cfg));
     let mut agy_cfg = AgyConfig::new(config.agy_bin.clone(), config.workers_dir.clone(), worker_exe, config.socket_path.clone());
     agy_cfg.extra_env = laposte_env;
     agy_cfg.hooks_file = config.agy_hooks.clone();
@@ -122,7 +123,7 @@ async fn build_state(config: Arc<Config>, boot: &nier::services::boot_status::Bo
     if let nier::config::UsageConfig::Aether { url, key_path } = &config.usage {
         agy_cfg.aether = Some((url.clone(), key_path.clone()));
     }
-    let agy = Arc::new(AgyEngine::new(Arc::new(RealTmux), agy_cfg));
+    let agy = Arc::new(AgyEngine::new(tmux::runner(), agy_cfg));
     let engine = Arc::new(MultiEngine::new(claude, pi, codex, agy));
     let mut state = AppState::new(pool, config.clone(), engine, nier::services::bugs::load_sink(&config.dsn_path));
     state.client_token = Arc::new(nier::services::auth::ensure_client_token(&config.client_token_path)?);

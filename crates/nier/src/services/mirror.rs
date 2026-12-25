@@ -1,6 +1,6 @@
 use crate::config::Config;
+use crate::util::time::unix_parts;
 use serde::Deserialize;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub const DB_NEXT: &str = "nier.db.next";
@@ -59,8 +59,8 @@ pub fn load_target(path: &Path) -> Result<Option<Target>, String> {
 }
 
 fn part(path: &Path) -> String {
-    match std::fs::metadata(path) {
-        Ok(m) => format!("{}.{}:{}", m.mtime(), m.mtime_nsec(), m.len()),
+    match std::fs::metadata(path).and_then(|m| Ok((unix_parts(m.modified()?), m.len()))) {
+        Ok(((secs, nanos), len)) => format!("{secs}.{nanos}:{len}"),
         Err(_) => "-".into(),
     }
 }

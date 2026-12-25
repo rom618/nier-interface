@@ -1,11 +1,12 @@
+use crate::platform::files;
 use std::path::{Path, PathBuf};
 
 pub fn install(exe: &Path, dir: &Path) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let dest = dir.join("nier");
+    let dest = dir.join(files::exe_name("nier"));
     let tmp = dir.join(format!("nier.tmp-{}", std::process::id()));
     std::fs::copy(exe, &tmp)?;
-    if let Err(e) = std::fs::rename(&tmp, &dest) {
+    if let Err(e) = files::replace_exe(&tmp, &dest) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }

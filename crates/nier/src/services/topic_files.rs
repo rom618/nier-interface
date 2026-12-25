@@ -1,3 +1,4 @@
+use crate::platform::{dirs, shell};
 use crate::AppState;
 use crate::config::Config;
 use crate::db::topics as q;
@@ -108,8 +109,8 @@ pub fn resolve(areas: &Areas, rel: &str) -> ServiceResult<PathBuf> {
         SCRATCH_OUT => (&areas.scratch, areas.scratch.join(OUT).join(tail)),
         _ => return Err(bad()),
     };
-    let root = base.canonicalize().map_err(|_| ServiceError::NotFound)?;
-    let real = joined.canonicalize().map_err(|_| ServiceError::NotFound)?;
+    let root = dirs::canonical(base).map_err(|_| ServiceError::NotFound)?;
+    let real = dirs::canonical(&joined).map_err(|_| ServiceError::NotFound)?;
     if !real.starts_with(&root) {
         return Err(bad());
     }
@@ -262,25 +263,13 @@ pub async fn save_upload(state: &AppState, topic_id: i64, name: &str, bytes: &[u
     Ok(Saved { path: format!("{IN}/{name}"), size: bytes.len() as i64 })
 }
 
-pub fn display_available() -> bool {
-    ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
-}
-
 pub async fn open_on_host(state: &AppState, topic_id: i64, rel: &str) -> ServiceResult<()> {
     let areas = areas_of(state, topic_id).await?;
     let path = resolve(&areas, rel)?;
-    if !display_available() {
+    if !shell::display_available() {
         return Err(ServiceError::Conflict("no display on this host".into()));
     }
-    spawn_opener(&path).map_err(|e| ServiceError::Internal(format!("xdg-open: {e}")))
-}
-
-fn spawn_opener(path: &Path) -> std::io::Result<()> {
-    let mut child = tokio::process::Command::new("xdg-open").arg(path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()?;
-    tokio::spawn(async move {
-        let _ = child.wait().await;
-    });
-    Ok(())
+    shell::open_file(&path).map_err(|e| ServiceError::Internal(format!("xdg-open: {e}")))
 }
 
 #[cfg(test)]
@@ -319,9 +308,9 @@ mod tests {
         std::fs::write(fx.areas.scratch.join("work/w.txt"), "x").unwrap();
         std::fs::write(fx.areas.scratch.join("tmp/t.txt"), "x").unwrap();
         std::fs::write(fx.areas.scratch.join("out/big.bin"), "x").unwrap();
-        assert!(resolve(&fx.areas, "out/a.txt").unwrap().starts_with(fx.areas.folder.canonicalize().unwrap()));
+        assert!(resolve(&fx.areas, "out/a.txt").unwrap().starts_with(dirs::canonical(&fx.areas.folder).unwrap()));
         for rel in ["work/w.txt", "tmp/t.txt", "scratch-out/big.bin"] {
-            assert!(resolve(&fx.areas, rel).unwrap().starts_with(fx.areas.scratch.canonicalize().unwrap()), "{rel}");
+            assert!(resolve(&fx.areas, rel).unwrap().starts_with(dirs::canonical(&fx.areas.scratch).unwrap()), "{rel}");
         }
         assert!(resolve(&fx.areas, "scratch-out/big.bin").unwrap().ends_with("out/big.bin"));
         assert!(matches!(resolve(&fx.areas, "work/missing"), Err(ServiceError::NotFound)));

@@ -1,7 +1,7 @@
 use crate::AppState;
 use crate::db::workers;
 use crate::error::ServiceResult;
-use std::os::unix::fs::MetadataExt;
+use crate::platform::files;
 use std::path::{Path, PathBuf};
 
 pub use crate::services::procs::{ProcFs, ProcInfo, ProcessLister, claude_processes};
@@ -42,8 +42,8 @@ fn nearest_existing(path: &Path) -> Option<PathBuf> {
 }
 
 pub fn same_device(a: &Path, b: &Path) -> Option<bool> {
-    let a = std::fs::metadata(nearest_existing(a)?).ok()?.dev();
-    let b = std::fs::metadata(nearest_existing(b)?).ok()?.dev();
+    let a = files::file_id(&nearest_existing(a)?).ok()?.volume;
+    let b = files::file_id(&nearest_existing(b)?).ok()?.volume;
     Some(a == b)
 }
 

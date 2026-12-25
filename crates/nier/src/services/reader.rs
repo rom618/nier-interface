@@ -101,7 +101,7 @@ pub fn list_repos(cfg: &Config) -> Vec<RepoInfo> {
 
 fn repo_of(cfg: &Config, repo: &str) -> ServiceResult<(PathBuf, ReaderKind)> {
     let r = cfg.reader_repos.iter().find(|r| r.name == repo).ok_or(ServiceError::NotFound)?;
-    Ok((r.root.canonicalize().map_err(|_| ServiceError::NotFound)?, r.kind))
+    Ok((crate::platform::dirs::canonical(&r.root).map_err(|_| ServiceError::NotFound)?, r.kind))
 }
 
 fn root_of(cfg: &Config, repo: &str) -> ServiceResult<PathBuf> {
@@ -135,7 +135,7 @@ pub struct Resolved {
 pub fn resolve_page(cfg: &Config, repo: &str, rel: &str) -> ServiceResult<Resolved> {
     let root = root_of(cfg, repo)?;
     let rel = clean_rel(rel)?;
-    let file = root.join(&rel).canonicalize().map_err(|_| ServiceError::NotFound)?;
+    let file = crate::platform::dirs::canonical(&root.join(&rel)).map_err(|_| ServiceError::NotFound)?;
     let inside = file.strip_prefix(&root).map_err(|_| ServiceError::BadRequest("path leaves the repository".into()))?;
     if inside.components().any(|c| hidden(&c.as_os_str().to_string_lossy())) {
         return Err(ServiceError::BadRequest("path is hidden".into()));

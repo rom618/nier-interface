@@ -1,3 +1,4 @@
+use crate::platform::{dirs, shell};
 use crate::db::bundle::JsonRow;
 use crate::engine::claude_code::transcript::project_dir_name;
 use crate::error::{ServiceError, ServiceResult};
@@ -42,7 +43,7 @@ pub fn internal(e: impl std::fmt::Display) -> ServiceError {
 }
 
 pub fn host_name() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).ok().filter(|h| !h.is_empty()).unwrap_or_else(|| "unknown".into())
+    dirs::hostname().unwrap_or_else(|| "unknown".into())
 }
 
 pub fn under<'a>(path: &'a str, base: &str) -> Option<&'a str> {
@@ -237,7 +238,7 @@ pub fn copy_tree(src: &Path, dst: &Path, job: &CopyJob, created: &mut Vec<PathBu
 }
 
 pub fn tar_create(out: &Path, dir: &Path) -> ServiceResult<()> {
-    let result = std::process::Command::new("tar").arg("-cf").arg(out).arg("-C").arg(dir).arg(".").output().map_err(|e| internal(format!("tar: {e}")))?;
+    let result = shell::tar().arg("-cf").arg(out).arg("-C").arg(dir).arg(".").output().map_err(|e| internal(format!("tar: {e}")))?;
     if !result.status.success() {
         return Err(internal(format!("tar failed: {}", String::from_utf8_lossy(&result.stderr).trim())));
     }
@@ -246,7 +247,7 @@ pub fn tar_create(out: &Path, dir: &Path) -> ServiceResult<()> {
 
 pub fn tar_extract(bundle: &Path, dir: &Path) -> ServiceResult<()> {
     std::fs::create_dir_all(dir).map_err(internal)?;
-    let result = std::process::Command::new("tar").arg("-xf").arg(bundle).arg("-C").arg(dir).arg("--no-same-owner").output().map_err(|e| internal(format!("tar: {e}")))?;
+    let result = shell::tar().arg("-xf").arg(bundle).arg("-C").arg(dir).arg("--no-same-owner").output().map_err(|e| internal(format!("tar: {e}")))?;
     if !result.status.success() {
         return Err(ServiceError::BadRequest(format!("{} is not a readable bundle: {}", bundle.display(), String::from_utf8_lossy(&result.stderr).trim())));
     }

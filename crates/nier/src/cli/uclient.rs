@@ -69,7 +69,7 @@ impl InternalCaller for MissingEnv {
 #[async_trait]
 impl InternalCaller for SocketCaller {
     async fn call(&self, method: &str, path: &str, body: Option<Value>) -> std::io::Result<(u16, Value)> {
-        let mut stream = tokio::net::UnixStream::connect(&self.socket).await?;
+        let mut stream = crate::platform::ipc::connect(&self.socket).await?;
         let payload = body.map(|b| b.to_string()).unwrap_or_default();
         let request = format!(
             "{method} {path} HTTP/1.1\r\nHost: nier\r\nX-Nier-Worker: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",

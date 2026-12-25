@@ -1,21 +1,9 @@
+use super::{PeerJudge, ProcPeer, Verdict};
 use crate::engine::claude_code::tmux;
-use axum::extract::connect_info::Connected;
-use axum::serve::IncomingStream;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::unix::fs::MetadataExt;
-use std::sync::Arc;
-use tokio::net::TcpListener;
-use tokio::sync::OnceCell;
 
 const MAX_HOPS: usize = 128;
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Verdict {
-    NotAgent,
-    Remote,
-    Agent { pid: u32, pane_comm: String },
-    Unknown(String),
-}
 
 pub trait PeerProcs: Send + Sync {
     fn tcp_table(&self, v6: bool) -> String;
@@ -26,45 +14,11 @@ pub trait PeerProcs: Send + Sync {
     fn comm(&self, pid: u32) -> String;
 }
 
-#[derive(Clone, Debug)]
-pub struct Peer {
-    pub remote: SocketAddr,
-    pub local: Option<SocketAddr>,
-    verdict: Arc<OnceCell<Verdict>>,
-}
-
-impl Peer {
-    pub fn new(remote: SocketAddr, local: Option<SocketAddr>) -> Self {
-        Self { remote, local, verdict: Arc::new(OnceCell::new()) }
-    }
-
-    pub fn fixed(v: Verdict) -> Self {
-        let unset = SocketAddr::from(([0, 0, 0, 0], 0));
-        Self { remote: unset, local: Some(unset), verdict: Arc::new(OnceCell::new_with(Some(v))) }
-    }
-
-    pub async fn verdict(&self, procs: Arc<dyn PeerProcs>) -> Verdict {
-        self.verdict
-            .get_or_init(|| async {
-                let Some(local) = self.local else { return Verdict::Unknown("the local address of the connection is unreadable".into()) };
-                let remote = self.remote;
-                match tokio::task::spawn_blocking(move || judge(procs.as_ref(), remote, local)).await {
-                    Ok(v) => v,
-                    Err(e) => Verdict::Unknown(format!("the lookup task failed: {e}")),
-                }
-            })
-            .await
-            .clone()
+impl<T: PeerProcs> PeerJudge for T {
+    fn judge(&self, remote: SocketAddr, local: SocketAddr) -> Verdict {
+        judge(self, remote, local)
     }
 }
-
-impl Connected<IncomingStream<'_, TcpListener>> for Peer {
-    fn connect_info(stream: IncomingStream<'_, TcpListener>) -> Self {
-        Peer::new(*stream.remote_addr(), stream.io().local_addr().ok())
-    }
-}
-
-pub struct ProcPeer;
 
 fn same_uid(pid: u32) -> bool {
     let me = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();

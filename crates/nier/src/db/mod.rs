@@ -23,6 +23,7 @@ pub mod transcripts;
 pub mod warmups;
 pub mod workers;
 
+use crate::platform::files;
 use sqlx::SqlitePool;
 
 pub type Pool = SqlitePool;
@@ -111,7 +112,7 @@ async fn backup_before_migrations(pool: &SqlitePool, path: &Path, pending: &[i64
     report(Stage::Backup { dest: partial.clone(), total: (pages * page_size) as u64, pending: pending.to_vec() });
     copy_consistent(pool, path, &partial).await?;
     std::fs::rename(&partial, &dest)?;
-    std::fs::File::open(parent_dir(path))?.sync_all()?;
+    files::sync_dir(parent_dir(path))?;
     tracing::info!(backup = %dest.display(), "database copied before pending migrations");
     prune_backups(path, &name);
     Ok(())
@@ -148,7 +149,7 @@ async fn copy_under_write_lock(live: &Path, dest: &Path) -> Result<(), sqlx::Err
     let (live, dest) = (live.to_path_buf(), dest.to_path_buf());
     tokio::task::spawn_blocking(move || {
         std::fs::copy(&live, &dest)?;
-        std::fs::File::open(&dest)?.sync_all()
+        files::sync_file(&dest)
     })
     .await
     .map_err(std::io::Error::other)?

@@ -1,0 +1,20 @@
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub const LIST_SEP: char = ':';
+
+pub fn home_opt() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+pub fn runtime_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
+}
+
+pub fn canonical(p: &Path) -> io::Result<PathBuf> {
+    dunce::canonicalize(p)
+}
+
+pub fn hostname() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).ok().filter(|h| !h.is_empty())
+}

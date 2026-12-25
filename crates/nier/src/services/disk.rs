@@ -24,8 +24,7 @@ pub struct StatvfsProbe;
 
 impl DiskProbe for StatvfsProbe {
     fn free_bytes(&self, path: &Path) -> std::io::Result<(u64, u64)> {
-        let s = rustix::fs::statvfs(path)?;
-        Ok((s.f_fsid, s.f_bavail.saturating_mul(s.f_frsize)))
+        crate::platform::files::space(path)
     }
 }
 
