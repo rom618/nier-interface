@@ -148,6 +148,7 @@ channel_url() {
 
 channel_of() {
     case $1 in
+        "") echo off ;;
         */releases/download/latest) echo latest ;;
         */releases/latest/download) echo stable ;;
         *) echo custom ;;
@@ -215,6 +216,7 @@ link_atomic() {
 
 update_check() {
     local url=$1 out
+    [ -n "$url" ] || return 0
     out=$(NIER_UPDATE_URL=$url timeout 20 "$2" update check 2>/dev/null </dev/null || true)
     LATEST_BUILD=$(printf '%s' "$out" | sed -n 's/.*"latest":"\([^"]*\)".*/\1/p')
     LATEST_AVAILABLE=$(printf '%s' "$out" | sed -n 's/.*"available":\(true\|false\).*/\1/p')
@@ -502,6 +504,8 @@ main() {
         if [ -n "${NIER_UPDATE_URL:-}" ] && [ "${NIER_UPDATE_URL%/}" != "$URL_NOW" ]; then
             note "NIER_UPDATE_URL in the environment differs from $(short "$ENV_FILE"): kept the file's value (--channel changes it)"
         fi
+    elif has_key NIER_UPDATE_URL; then
+        CHANNEL_FROM="from nier.env"
     elif [ -n "${NIER_UPDATE_URL:-}" ]; then
         URL_TARGET=${NIER_UPDATE_URL%/}
         CHANNEL_FROM="from the NIER_UPDATE_URL variable"
@@ -526,6 +530,7 @@ main() {
             sumfile=$TARBALL.sha256
             from="$(short "$TARBALL")"
         else
+            [ -n "$URL_TARGET" ] || die "updates are off in nier.env: give --tarball or --channel"
             archive=$TMP/$ARCHIVE
             sumfile=$TMP/$ARCHIVE.sha256
             from=$URL_TARGET

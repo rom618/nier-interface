@@ -39,6 +39,8 @@ following; README, Windows).
 - UC-install-5 `nier.env`: only the keys that are missing are added, in the order of the profile
   template; a key already there changes only when its variable is given (`note: changed KEY`);
   other lines, comments and order stay; the previous file is saved first; values are never printed.
+  An empty `NIER_UPDATE_URL=` line means updates are off and is kept: nothing asks for a newer
+  version, a new install needs `--tarball` or `--channel`, and `--channel` turns updates back on.
 - UC-install-18 No usage service: with no aether (or ccflare) address, `NIER_USAGE` is written empty,
   so Nier starts on the account `claude` is signed in to, without a usage meter, and a note says so.
   A `nier.env` that names the service without its address, which stops Nier at start, is repaired by

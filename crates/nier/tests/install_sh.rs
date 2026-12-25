@@ -711,3 +711,58 @@ fn uc_install_18_a_nier_env_that_names_the_service_without_its_address_is_repair
     assert!(std::fs::read_to_string(&envfile).unwrap().starts_with("# kept\nNIER_USAGE=\nNIER_PERMISSION_JUDGE=nier\n"));
     assert!(o.out.contains("note: changed NIER_USAGE"), "{}", o.out);
 }
+
+#[test]
+fn an_empty_update_url_is_kept() {
+    let Some(env) = Env::new("e1e1e1e1e1e1") else { return };
+    let tar = env.tarball("e1e1e1e1e1e1");
+    std::fs::create_dir_all(env.path(".config/nier")).unwrap();
+    let envfile = env.path(".config/nier/nier.env");
+    std::fs::write(&envfile, "NIER_UPDATE_URL=\n").unwrap();
+
+    let o = env.run(&work_args(tar.to_str().unwrap()), &WORK_ENV);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert_eq!(env_line(&envfile, "NIER_UPDATE_URL").as_deref(), Some(""));
+    assert!(o.out.contains("updates: off (from nier.env)"), "{}", o.out);
+
+    let before = fingerprint(&env.home);
+    let o = env.run(&["--yes"], &[("NIER_UPDATE_URL", "https://other.test/x"), ("DISPLAY", ":0")]);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert_eq!(fingerprint(&env.home), before);
+    assert!(o.out.contains("installed: release e1e1e1e1e1e1") && o.out.contains("updates: off (from nier.env)"), "{}", o.out);
+
+    let o = env.run(&["status"], &[]);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert!(o.out.contains("installed: release e1e1e1e1e1e1 (off: unknown)"), "{}", o.out);
+    assert!(!env.stdin_log().iter().any(|l| l.starts_with("nier update")), "{:?}", env.stdin_log());
+}
+
+#[test]
+fn an_empty_update_url_needs_a_tarball() {
+    let Some(env) = Env::new("e2e2e2e2e2e2") else { return };
+    std::fs::create_dir_all(env.path(".config/nier")).unwrap();
+    std::fs::write(env.path(".config/nier/nier.env"), "NIER_UPDATE_URL=\n").unwrap();
+    let before = fingerprint(&env.home);
+
+    let o = env.run(&["--yes", "--profile", "work"], &WORK_ENV);
+    assert_eq!(o.code, Some(1), "{}{}", o.out, o.err);
+    assert!(o.err.contains("updates are off in nier.env: give --tarball or --channel"), "{}", o.err);
+    assert_eq!(fingerprint(&env.home), before);
+    assert!(env.mutating_systemctl().is_empty());
+}
+
+#[test]
+fn channel_turns_updates_back_on() {
+    let Some(env) = Env::new("e3e3e3e3e3e3") else { return };
+    let tar = env.tarball("e3e3e3e3e3e3");
+    std::fs::create_dir_all(env.path(".config/nier")).unwrap();
+    let envfile = env.path(".config/nier/nier.env");
+    std::fs::write(&envfile, "NIER_UPDATE_URL=\n").unwrap();
+    assert_eq!(env.run(&work_args(tar.to_str().unwrap()), &WORK_ENV).code, Some(0));
+    assert_eq!(env_line(&envfile, "NIER_UPDATE_URL").as_deref(), Some(""));
+
+    let o = env.run(&["--yes", "--channel", "stable"], &WORK_ENV);
+    assert_eq!(o.code, Some(0), "{}{}", o.out, o.err);
+    assert_eq!(env_line(&envfile, "NIER_UPDATE_URL").as_deref(), Some("https://github.com/rom618/nier-interface/releases/latest/download"));
+    assert!(o.out.contains("updates: stable (from --channel)"), "{}", o.out);
+}
