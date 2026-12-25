@@ -198,7 +198,7 @@ async fn uc_todo_4_a_second_import_adds_nothing_and_closed_items_stay_closed() {
 async fn uc_todo_4_mirrored_items_are_adopted_and_get_their_topic() {
     let r = rig("rom").await;
     let (alpha, _, _) = r.base().await;
-    let file = r.docs.join("topics/alpha.md").to_string_lossy().into_owned();
+    let file = r.docs.join("topics").join("alpha.md").to_string_lossy().into_owned();
     let mirrored = |raw: &str, text: &str| NewItem {
         kind: "later".into(),
         short: text.into(),

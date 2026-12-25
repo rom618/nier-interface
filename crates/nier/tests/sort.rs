@@ -267,7 +267,7 @@ async fn sessions_fixture() -> Sx {
     copy_tree(&fx.join("claude"), &cfg.claude_projects_dir, &in_json(&r));
     // The folders as Claude writes them: native paths.
     let app = root.join("repos").join("app");
-    for (id, cwd) in [("x-app-1", app.join("src")), ("x-app-2", app.join("docs").join("deep"))].map(|(id, cwd)| (id, cwd.to_string_lossy().into_owned())) {
+    for (id, cwd) in [("x-app-1", app.join("src")), ("x-app-2", app.join("docs").join("deep")), ("c-unsorted", root.join("elsewhere").join("tool"))].map(|(id, cwd)| (id, cwd.to_string_lossy().into_owned())) {
         add_session(&cfg, &r, id, &cwd);
     }
     std::fs::create_dir_all(root.join("repos/app/.git")).unwrap();

@@ -352,22 +352,19 @@ pub fn in_job(cwd: &str) -> bool {
 }
 
 pub fn topic_for_cwd(cwd: &str, f: &Folders) -> Option<i64> {
-    let slashed = |p: &str| crate::platform::dirs::slashed(Path::new(p));
+    let slashed = |p: &str| crate::platform::dirs::slashed(Path::new(p)).trim_end_matches('/').to_string();
     let (cwd, legacy) = (slashed(cwd), slashed(&f.legacy));
-    let cwd = cwd.trim_end_matches('/');
     let best = f
         .entries
         .iter()
         .filter_map(|(p, id)| {
             let p = slashed(p);
-            let p = p.trim_end_matches('/');
             (!p.is_empty() && (cwd == p || cwd.starts_with(&format!("{p}/")))).then_some((p.len(), *id))
         })
         .max_by_key(|(len, _)| *len);
     if let Some((_, id)) = best {
         return Some(id);
     }
-    let legacy = legacy.trim_end_matches('/');
     (!legacy.is_empty() && cwd == legacy).then_some(f.general).flatten()
 }
 

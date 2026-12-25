@@ -376,10 +376,10 @@ async fn uc_migrate_5_worktrees_whose_repo_moves_too_are_relinked_at_any_of_thre
         assert!(r.lines.iter().any(|l| slashed(l) == format!("  REPAIRED work/{wt}")), "{wt}: {:?}", r.lines);
         git(&work.join(wt), &["status", "--porcelain"]);
         let list = git(&work.join(repo), &["worktree", "list", "--porcelain"]);
-        assert!(list.contains(&work.join(wt).to_string_lossy().into_owned()) && !list.contains("prunable"), "{list}");
+        assert!(list.contains(&nier::platform::dirs::slashed(&nier::platform::dirs::canonical(&work.join(wt)).unwrap())) && !list.contains("prunable"), "{list}");
     }
     git(&outside, &["status", "--porcelain"]);
-    assert_eq!(git(&outside, &["rev-parse", "--git-common-dir"]).trim(), work.join("jarvis/.git").to_string_lossy());
+    assert_eq!(git(&outside, &["rev-parse", "--git-common-dir"]).trim(), nier::platform::dirs::slashed(&nier::platform::dirs::canonical(&work.join("jarvis/.git")).unwrap()));
 }
 
 #[tokio::test]
