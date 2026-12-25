@@ -270,8 +270,8 @@ fn the_updater_verbs_work_from_an_update_the_supervisor_started() {
         assert!(update.contains(line), "{line}: {update}");
     }
     assert!(!alive(first));
-    let last = until("three starts", || (profile.starts().len() == 3).then(|| profile.starts()[2]));
-    assert!(alive(last));
+    // The `stop` can end the second server before it wrote its line: two or three lines are seen.
+    until("a live server after the update", || profile.starts().last().copied().filter(|pid| *pid != first && alive(*pid)));
     let starts = profile.seen("starts.log");
     assert!(starts.lines().last().is_some_and(|l| l.contains(r"|serve|") && l.ends_with(r"releases\b2\nier.exe")), "{starts}");
 }
