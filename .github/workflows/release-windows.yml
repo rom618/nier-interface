@@ -100,7 +100,9 @@ jobs:
           path: ${{ runner.temp }}/dist
       - name: Scenarios
         timeout-minutes: 30
-        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name release-e2e-${{ matrix.os }} -Log "$env:GITHUB_WORKSPACE/ci-logs/release-e2e-${{ matrix.os }}.log" -- pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/ci/e2e.ps1" -First "$env:RUNNER_TEMP/dist/release" -Second "$env:RUNNER_TEMP/dist/next" -Fake "$env:RUNNER_TEMP/dist/fake-claude.exe" -Shot "$env:GITHUB_WORKSPACE/ci-logs/release-e2e-${{ matrix.os }}-client.png"'
+        run: |
+          New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE/ci-logs" | Out-Null
+          & "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name release-e2e-${{ matrix.os }} -Log "$env:GITHUB_WORKSPACE/ci-logs/release-e2e-${{ matrix.os }}.log" -- pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/ci/e2e.ps1" -First "$env:RUNNER_TEMP/dist/release" -Second "$env:RUNNER_TEMP/dist/next" -Fake "$env:RUNNER_TEMP/dist/fake-claude.exe" -Shot "$env:GITHUB_WORKSPACE/ci-logs/release-e2e-${{ matrix.os }}-client.png"
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:
