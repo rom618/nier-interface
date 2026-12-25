@@ -225,6 +225,7 @@ jobs:
             Start-Sleep -Seconds 1
           }
           if (Test-Path "$env:USERPROFILE\.local\lib\nier") { throw 'the programs are still there' }
+          Write-Host "::notice title=published $env:RELEASE::installed build $($health.build) from $from, update check latest $($check.latest) available $($check.available), uninstalled"
 
   cleanup:
     if: ${{ inputs.delete_releases }}
