@@ -5,6 +5,8 @@ pub mod pane;
 pub mod plan;
 pub mod subagents;
 mod tail;
+#[cfg(any(windows, test))]
+pub mod termhost;
 pub mod tmux;
 pub mod transcript;
 
