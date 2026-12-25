@@ -84,6 +84,8 @@ jobs:
         run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name server-check -Log "$env:GITHUB_WORKSPACE/ci-logs/server-check.log" -- cargo clippy -p nier --all-features ''--'' -D warnings -A clippy::never_loop -A clippy::collapsible_if -A clippy::collapsible_match -A clippy::large_enum_variant -A clippy::manual_range_contains -A clippy::needless_update -A clippy::ptr_arg -A clippy::redundant_closure -A clippy::redundant_field_names -A clippy::too_many_arguments -A clippy::type_complexity -A clippy::unnecessary_sort_by'
       - name: Build
         run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name server-build -Log "$env:GITHUB_WORKSPACE/ci-logs/server-build.log" -- cargo build -p nier'
+      - name: Console for the tests
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name conpty -Log "$env:GITHUB_WORKSPACE/ci-logs/conpty.log" -- pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/ci/conpty.ps1" -Out "$env:RUNNER_TEMP/conpty"'
       - name: Windows tests
         run: |
           if (Test-Path crates/nier/tests/*_windows.rs) {

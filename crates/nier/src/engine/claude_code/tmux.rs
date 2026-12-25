@@ -16,8 +16,15 @@ pub trait TmuxRunner: Send + Sync {
 
 pub struct RealTmux;
 
+#[cfg(unix)]
 pub fn runner() -> std::sync::Arc<dyn TmuxRunner> {
     std::sync::Arc::new(RealTmux)
+}
+
+#[cfg(windows)]
+pub fn runner() -> std::sync::Arc<dyn TmuxRunner> {
+    use super::termhost::{pipe::PipeLink, runner::HostRunner};
+    std::sync::Arc::new(HostRunner::new(PipeLink::default()))
 }
 
 pub const SERVER: &str = "nier";
