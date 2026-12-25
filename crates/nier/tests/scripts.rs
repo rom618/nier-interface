@@ -210,7 +210,7 @@ async fn a_closed_password_window_leaves_a_first_run_as_not_run() {
     let back = wait_until(&env, id, |i| !i["run_note"].is_null()).await;
     assert_eq!(back["state"], "open");
     assert!(back["run"].is_null());
-    assert_eq!(back["run_note"], "The password window was closed, so nothing ran.");
+    assert_eq!(back["run_note"], if cfg!(windows) { "The administrator window was refused, so nothing ran." } else { "The password window was closed, so nothing ran." });
     assert!(env.events(thread).await.iter().all(|e| e["kind"] != "results"), "nothing is delivered");
     std::fs::remove_file(sdir.path().join("dismiss")).unwrap();
     let done = run_to(&env, id, "done").await;
