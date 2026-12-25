@@ -2,7 +2,7 @@ name: windows
 
 on:
   push:
-    branches: [feat/windows, 'win/**']
+    branches: [main, feat/windows, 'win/**']
 
 concurrency:
   group: windows-${{ github.ref }}
@@ -123,6 +123,8 @@ jobs:
           path: ci-logs
 
   e2e:
+    # On main and feat/windows, release-windows.yml runs the scenarios on the archive it publishes.
+    if: github.ref_name != 'main' && github.ref_name != 'feat/windows'
     strategy:
       fail-fast: false
       matrix:

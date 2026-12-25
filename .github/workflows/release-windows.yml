@@ -1,0 +1,247 @@
+name: release-windows
+
+on:
+  push:
+    branches: [main, feat/windows]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      delete_releases:
+        description: 'Only delete these trial releases and their tags: exact ci-windows-* names, space separated'
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    if: ${{ !inputs.delete_releases }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    concurrency:
+      group: release-windows-build-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Build id
+        run: |
+          "NIER_BUILD_ID=$($env:GITHUB_SHA.Substring(0, 12))" >> $env:GITHUB_ENV
+          "NIER_BUILD_TIME=$(git log -1 --format=%ct)" >> $env:GITHUB_ENV
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            client/src-tauri -> target
+          cache-on-failure: true
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install
+        working-directory: client
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name release-npm -Log "$env:GITHUB_WORKSPACE/ci-logs/release-npm.log" -- npm ci'
+      - name: Web client
+        working-directory: client
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name release-web -Log "$env:GITHUB_WORKSPACE/ci-logs/release-web.log" -- npm run build'
+      - name: Desktop client
+        working-directory: client
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name release-desktop -Log "$env:GITHUB_WORKSPACE/ci-logs/release-desktop.log" -- npm run tauri build -- --no-bundle'
+      - name: Console
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name release-conpty -Log "$env:GITHUB_WORKSPACE/ci-logs/release-conpty.log" -- pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/ci/conpty.ps1" -Out "$env:RUNNER_TEMP/conpty"'
+      # "release" is what gets published; "next" is only the newer build the update scenarios need.
+      - name: Server and packages
+        run: |
+          $dist = "$env:RUNNER_TEMP/dist"
+          $subject = git log -1 --format=%s
+          function Release([string]$dir, [string]$features, [string]$text) {
+            & "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name "release-server-$dir" -Log "$env:GITHUB_WORKSPACE/ci-logs/release-server-$dir.log" -- cargo build --release -p nier --features $features
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "$env:GITHUB_WORKSPACE/.github/ci/package.ps1" -Out "$dist/$dir" -Build $env:NIER_BUILD_ID -Commit $env:GITHUB_SHA -CommittedAt $env:NIER_BUILD_TIME -Subject $text `
+              -Nier target/release/nier.exe -Nierw target/release/nierw.exe -Client client/src-tauri/target/release/nier-client.exe -Web client/dist -Conpty "$env:RUNNER_TEMP/conpty"
+          }
+          Release release 'nierw' $subject
+          $env:NIER_BUILD_ID = "$env:NIER_BUILD_ID-next"
+          $env:NIER_BUILD_TIME = "$([long]$env:NIER_BUILD_TIME + 1)"
+          Release next 'nierw,fake-claude' 'the next build'
+          Copy-Item target/release/fake-claude.exe $dist
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-release
+          path: ${{ runner.temp }}/dist
+          include-hidden-files: true
+          if-no-files-found: error
+
+  e2e:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    concurrency:
+      group: release-windows-e2e-${{ matrix.os }}-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: windows-release
+          path: ${{ runner.temp }}/dist
+      - name: Scenarios
+        timeout-minutes: 30
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name release-e2e-${{ matrix.os }} -Log "$env:GITHUB_WORKSPACE/ci-logs/release-e2e-${{ matrix.os }}.log" -- pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/ci/e2e.ps1" -First "$env:RUNNER_TEMP/dist/release" -Second "$env:RUNNER_TEMP/dist/next" -Fake "$env:RUNNER_TEMP/dist/fake-claude.exe" -Shot "$env:GITHUB_WORKSPACE/ci-logs/release-e2e-${{ matrix.os }}-client.png"'
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: log-release-e2e-${{ matrix.os }}
+          path: ci-logs
+
+  publish:
+    needs: [build, e2e]
+    if: github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'feat/windows'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: release-windows-publish-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    outputs:
+      release: ${{ steps.publish.outputs.release }}
+      build: ${{ steps.publish.outputs.build }}
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: windows-release
+          path: dist
+      - name: Publish
+        id: publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd dist/release
+          archive=nier-windows-x86_64.tar.gz
+          sha256sum -c "$archive.sha256"
+          # The manifest is last: it never names an archive that is not there yet.
+          files=("$archive" "$archive.sha256" install.ps1 latest-windows.json)
+          notes="commit $GITHUB_SHA, run $GITHUB_RUN_ID"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            name="$GITHUB_REF_NAME"
+          else
+            name=windows-preview
+            if [ "$GITHUB_REF_NAME" = main ]; then name=latest-windows; fi
+            head=$(gh api "repos/$GH_REPO/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+            if [ "$head" != "$GITHUB_SHA" ]; then
+              echo "::notice::$GITHUB_REF_NAME is now at $head: its run publishes, not this one"
+              exit 0
+            fi
+          fi
+
+          published() { [ "$(gh release view "$name" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            for _ in $(seq 60); do published && break; sleep 30; done
+            published || { echo "::error::no release $name after 30 minutes: the Linux job did not create it"; exit 1; }
+          fi
+
+          if ! gh release view "$name" >/dev/null 2>&1; then
+            gh release create "$name" --prerelease --latest=false --target "$GITHUB_SHA" --title "$name" --notes "$notes" "${files[@]}"
+          else
+            asset() { gh api "repos/$GH_REPO/releases/tags/$name" --jq ".assets[] | select(.name == \"$1\") | .id"; }
+            drop() { if [ -n "$1" ]; then gh api -X DELETE "repos/$GH_REPO/releases/assets/$1"; fi; }
+            # Everything is uploaded under another name first, then each asset is swapped by two quick calls.
+            mkdir new
+            for f in "${files[@]}"; do
+              drop "$(asset "$f.new")"
+              cp "$f" "new/$f.new"
+            done
+            gh release upload "$name" new/*.new
+            for f in "${files[@]}"; do
+              new=$(asset "$f.new")
+              drop "$(asset "$f")"
+              gh api -X PATCH "repos/$GH_REPO/releases/assets/$new" -f name="$f" --silent
+            done
+            if [ "$GITHUB_REF_TYPE" != tag ]; then
+              gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$name" -f sha="$GITHUB_SHA" -F force=true --silent
+              gh release edit "$name" --notes "$notes"
+            fi
+          fi
+          echo "release=$name" >> "$GITHUB_OUTPUT"
+          echo "build=$(jq -r .build latest-windows.json)" >> "$GITHUB_OUTPUT"
+
+  published:
+    needs: publish
+    if: needs.publish.outputs.release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      # Windows PowerShell, as a user's: the README's one line, with -Url for a feed that is not the default.
+      - name: Install from the published feed, check, uninstall
+        shell: powershell
+        env:
+          RELEASE: ${{ needs.publish.outputs.release }}
+          BUILD: ${{ needs.publish.outputs.build }}
+        run: |
+          $from = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE"
+          if ($env:RELEASE -eq 'latest-windows') {
+            irm "$from/install.ps1" | iex
+          } else {
+            & ([scriptblock]::Create((irm "$from/install.ps1"))) -Url $from
+          }
+          $health = Invoke-RestMethod http://127.0.0.1:7340/api/health -TimeoutSec 10
+          if ($health.build -ne $env:BUILD) { throw "the server is build $($health.build), not $env:BUILD" }
+          $setting = Get-Content "$env:USERPROFILE\.config\nier\nier.env" | Where-Object { $_ -like 'NIER_UPDATE_URL=*' }
+          if ($setting -ne "NIER_UPDATE_URL=$from") { throw "nier.env holds: $setting" }
+          # `nier update check` reads the variable of its own environment, not nier.env.
+          $env:NIER_UPDATE_URL = $from
+          $check = & "$env:USERPROFILE\.local\bin\nier.cmd" update check
+          Write-Host "update check: $check"
+          if ($LASTEXITCODE -ne 0) { throw "update check ended with code $LASTEXITCODE" }
+          $check = $check | ConvertFrom-Json
+          if ($check.latest -ne $env:BUILD -or $check.available) { throw "update check: latest $($check.latest), available $($check.available)" }
+          & "$env:USERPROFILE\.local\bin\nier.cmd" setup uninstall --purge
+          if ($LASTEXITCODE -ne 0) { throw "uninstall ended with code $LASTEXITCODE" }
+          foreach ($i in 1..120) {
+            if (-not (Test-Path "$env:USERPROFILE\.local\lib\nier")) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (Test-Path "$env:USERPROFILE\.local\lib\nier") { throw 'the programs are still there' }
+
+  cleanup:
+    if: ${{ inputs.delete_releases }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Delete trial releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NAMES: ${{ inputs.delete_releases }}
+        run: |
+          set -euf -o pipefail
+          for name in $NAMES; do
+            case "$name" in
+              ci-windows-*) ;;
+              *) echo "::error::$name is not a ci-windows-* trial release"; exit 1 ;;
+            esac
+          done
+          for name in $NAMES; do gh release delete "$name" --cleanup-tag --yes; done
