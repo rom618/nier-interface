@@ -25,7 +25,12 @@ async fn rig() -> Rig {
     let path = socket.clone();
     tokio::spawn(async move { nier::internal::serve_at(state, &path).await.unwrap() });
     for _ in 0..100 {
-        if socket.exists() {
+        #[cfg(unix)]
+        let ready = socket.exists();
+        // A named pipe is not a file: it is ready once it can be opened.
+        #[cfg(windows)]
+        let ready = nier::platform::ipc::connect(&socket).await.is_ok();
+        if ready {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
