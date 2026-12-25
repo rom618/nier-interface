@@ -52,6 +52,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: client/src-tauri -> target
+          cache-on-failure: true
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: 24
@@ -78,6 +79,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: . -> target
+          cache-on-failure: true
       - name: Check
         run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name server-check -Log "$env:GITHUB_WORKSPACE/ci-logs/server-check.log" -- cargo check -p nier'
       - uses: actions/upload-artifact@v7.0.2

@@ -1,5 +1,6 @@
 import { type Token, type Tokens, lexer } from "marked";
 import { emojiFor } from "./emoji";
+import { onWindows, windowsPathPattern, windowsRelative } from "./winpath";
 
 export type { Token, Tokens };
 
@@ -63,6 +64,10 @@ export interface Areas {
 const under = (p: string, base: string | undefined): string | null => (base && p.startsWith(`${base}/`) ? p.slice(base.length + 1) : null);
 
 export function topicPath(raw: string, areas: Areas | null): string | null {
+  if (areas && onWindows(areas.folder)) {
+    const rel = windowsRelative(raw, areas);
+    return rel === null ? null : topicPath(rel, null);
+  }
   let p = raw.trim();
   if (p.startsWith("~/")) {
     if (!areas?.home) return null;
@@ -99,16 +104,21 @@ const ITEM_SEP = "(?:\\s*,\\s*(?:(?:et|and|ou|or)\\s+)?|\\s+(?:et|and|ou|or|&)\\
 const ITEM_NUM = "#\\d{1,9}(?![\\w#])";
 const ITEM_REFS = `(?<![\\w/.:@#~\u00c0-\u024f-])((?:${ITEM_WORDS})[ \u00a0]+)(${ITEM_NUM}(?:${ITEM_SEP}${ITEM_NUM})*)`;
 
-const SCAN = new RegExp(
-  [
-    `(${OPEN}\\d+${CLOSE})`,
-    ":([a-z0-9_+-]+):",
-    "(?<![\\w/.-])([A-Za-z0-9][\\w.-]*)/([A-Za-z0-9][\\w.-]*)#(\\d+)\\b",
-    "(?<![\\w/.~-])((?:/[\\w.@+-]+)+|~(?:/[\\w.@+-]+)+|(?:in|out|work|pending|scratch-out|tmp)(?:/[\\w.@+-]+)+)",
-    ITEM_REFS,
-  ].join("|"),
-  "g",
-);
+const scanner = (before: string, paths: string) =>
+  new RegExp(
+    [
+      `(${OPEN}\\d+${CLOSE})`,
+      ":([a-z0-9_+-]+):",
+      "(?<![\\w/.-])([A-Za-z0-9][\\w.-]*)/([A-Za-z0-9][\\w.-]*)#(\\d+)\\b",
+      `${before}(${paths})`,
+      ITEM_REFS,
+    ].join("|"),
+    "g",
+  );
+
+const SCAN = scanner("(?<![\\w/.~-])", "(?:/[\\w.@+-]+)+|~(?:/[\\w.@+-]+)+|(?:in|out|work|pending|scratch-out|tmp)(?:/[\\w.@+-]+)+");
+
+const scanFor = (areas: Areas | null) => (areas && onWindows(areas.folder) ? scanner("(?<![\\w/\\\\.~-])", windowsPathPattern(areas, TOPIC_DIRS)) : SCAN);
 
 export function splitText(text: string, areas: Areas | null): Seg[] {
   const out: Seg[] = [];
@@ -119,7 +129,7 @@ export function splitText(text: string, areas: Areas | null): Seg[] {
     if (prev && prev.kind === "text") prev.text += s;
     else out.push({ kind: "text", text: s });
   };
-  for (const m of text.matchAll(SCAN)) {
+  for (const m of text.matchAll(scanFor(areas))) {
     const at = m.index ?? 0;
     push(text.slice(last, at));
     last = at + m[0].length;

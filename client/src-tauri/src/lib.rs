@@ -2,15 +2,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tauri::Manager;
 
-const DELETED_SUFFIX: &str = " (deleted)";
+mod os;
+
 const SETTLE: Duration = Duration::from_secs(5);
 
 fn token_path() -> Result<PathBuf, String> {
-    if let Some(dir) = std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(dir).join("nier").join("client-token"));
-    }
-    let home = std::env::var_os("HOME").filter(|v| !v.is_empty()).ok_or("HOME is not set")?;
-    Ok(PathBuf::from(home).join(".local/state/nier/client-token"))
+    Ok(os::state_dir()?.join("nier").join("client-token"))
 }
 
 fn read_token(path: &std::path::Path) -> Result<String, String> {
@@ -25,11 +22,7 @@ fn read_token(path: &std::path::Path) -> Result<String, String> {
 const DEFAULT_HTTP: &str = "127.0.0.1:7340";
 
 fn config_path() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(dir).join("nier").join("client.json"));
-    }
-    let home = std::env::var_os("HOME").filter(|v| !v.is_empty())?;
-    Some(PathBuf::from(home).join(".config/nier/client.json"))
+    Some(os::config_dir()?.join("nier").join("client.json"))
 }
 
 fn http_from_file(path: &std::path::Path) -> Option<String> {
@@ -148,53 +141,44 @@ fn open_url_background(app: tauri::AppHandle, url: String) -> Result<(), String>
     opened
 }
 
-fn running_exe() -> Result<PathBuf, String> {
-    let link = std::fs::read_link("/proc/self/exe").map_err(|e| format!("/proc/self/exe: {e}"))?;
-    let text = link.to_string_lossy();
-    Ok(PathBuf::from(text.strip_suffix(DELETED_SUFFIX).unwrap_or(&text)))
-}
-
 fn installed_bin() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("NIER_CLIENT_BIN").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(path));
     }
-    let home = std::env::var_os("HOME").filter(|v| !v.is_empty()).ok_or("HOME is not set")?;
-    Ok(PathBuf::from(home).join(".local/bin/nier-client"))
+    os::installed_bin()
 }
 
 static STARTED: std::sync::OnceLock<SystemTime> = std::sync::OnceLock::new();
 
 fn installed_newer(running: &Path, running_file: (u64, u64), started: SystemTime, installed: &Path, now: SystemTime) -> Result<bool, String> {
-    use std::os::unix::fs::MetadataExt;
     let canon = installed.canonicalize().map_err(|e| format!("cannot read {}: {e}", installed.display()))?;
     if canon != running {
         return Ok(false);
     }
     let meta = std::fs::metadata(&canon).map_err(|e| format!("cannot stat {}: {e}", canon.display()))?;
     let mtime = meta.modified().map_err(|e| format!("cannot stat {}: {e}", canon.display()))?;
-    let changed = (meta.dev(), meta.ino()) != running_file || mtime > started;
+    let id = os::file_id(&canon).map_err(|e| format!("cannot stat {}: {e}", canon.display()))?;
+    let changed = id != running_file || mtime > started;
     Ok(changed && now.duration_since(mtime).is_ok_and(|age| age >= SETTLE))
 }
 
 #[tauri::command]
 fn client_update() -> Result<bool, String> {
-    use std::os::unix::fs::MetadataExt;
-    let running = std::fs::metadata("/proc/self/exe").map_err(|e| format!("/proc/self/exe: {e}"))?;
+    let running = os::running_file_id()?;
     let started = *STARTED.get_or_init(SystemTime::now);
-    installed_newer(&running_exe()?, (running.dev(), running.ino()), started, &installed_bin()?, SystemTime::now())
+    installed_newer(&os::running_exe()?, running, started, &installed_bin()?, SystemTime::now())
 }
 
 #[tauri::command]
 fn client_relaunch() -> Result<(), String> {
-    use std::os::unix::process::CommandExt;
-    let exe = running_exe()?;
+    let exe = os::running_exe()?;
     std::fs::metadata(&exe).map_err(|e| format!("cannot find {}: {e}", exe.display()))?;
-    let err = std::process::Command::new(&exe).args(std::env::args_os().skip(1)).exec();
-    Err(format!("cannot start {}: {err}", exe.display()))
+    os::relaunch(&exe)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    os::startup();
     STARTED.get_or_init(SystemTime::now);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -281,6 +265,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn installed_client_is_newer_when_replaced_or_rewritten_after_start_and_settled() {
         use std::os::unix::fs::MetadataExt;

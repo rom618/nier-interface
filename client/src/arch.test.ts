@@ -18,7 +18,7 @@ function walk(dir: string): string[] {
   return out;
 }
 
-const files = walk(SRC).map((p) => ({ rel: relative(SRC, p), text: readFileSync(p, "utf8") }));
+const files = walk(SRC).map((p) => ({ rel: relative(SRC, p).replaceAll("\\", "/"), text: readFileSync(p, "utf8") }));
 
 function lineCount(text: string): number {
   const n = text.split("\n").length;
