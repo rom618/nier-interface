@@ -1,4 +1,5 @@
 use crate::db::Pool;
+use crate::platform::files;
 use crate::services::agent_keys;
 use std::path::{Path, PathBuf};
 
@@ -47,8 +48,6 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
 }
 
 pub async fn create(pool: &Pool, name: &str, scope: &str, path: &Path, force: bool) -> anyhow::Result<PathBuf> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     if !force && std::fs::symlink_metadata(path).is_ok() {
         anyhow::bail!("{} exists; pass --force to overwrite it", path.display());
     }
@@ -57,16 +56,7 @@ pub async fn create(pool: &Pool, name: &str, scope: &str, path: &Path, force: bo
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).mode(0o600);
-        if force {
-            opts.create(true).truncate(true);
-        } else {
-            opts.create_new(true);
-        }
-        let mut file = opts.open(path)?;
-        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-        file.write_all(token.as_bytes())
+        if force { files::write_private(path, token.as_bytes()) } else { files::write_private_new(path, token.as_bytes()) }
     })();
     if let Err(e) = written {
         let _ = agent_keys::revoke(pool, name).await;

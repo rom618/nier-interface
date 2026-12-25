@@ -15,6 +15,8 @@ mod shared {
         pub cwd: PathBuf,
     }
 
+    // Read by the Unix runner only, until the Windows one exists.
+    #[cfg_attr(windows, allow(dead_code))]
     pub struct ScriptRun<'a> {
         pub end: &'a Path,
         pub script: &'a Path,
@@ -31,3 +33,7 @@ pub mod term_wire;
 mod unix;
 #[cfg(unix)]
 pub use unix::*;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::*;

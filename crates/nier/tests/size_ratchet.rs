@@ -6,7 +6,7 @@ const MAX_FILE_LINES: usize = 600;
 const MAX_FN_LINES: usize = 80;
 
 const FILES_OVER: &[(&str, usize)] = &[
-    ("services/laposte/mod.rs", 1073),
+    ("services/laposte/mod.rs", 1072),
     ("services/migrate.rs", 664),
     ("services/reader.rs", 727),
     ("services/topic_change/mod.rs", 789),

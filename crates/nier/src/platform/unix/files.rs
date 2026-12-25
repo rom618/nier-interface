@@ -1,6 +1,9 @@
 pub use crate::platform::shared::FileId;
+use std::borrow::Cow;
+use std::ffi::OsStr;
 use std::fs::{File, Metadata, OpenOptions, Permissions};
 use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::time::SystemTime;
@@ -9,6 +12,21 @@ pub fn write_private(p: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(p)?;
     std::fs::set_permissions(p, Permissions::from_mode(0o600))?;
     file.write_all(bytes)
+}
+
+pub fn write_private_new(p: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(p)?;
+    std::fs::set_permissions(p, Permissions::from_mode(0o600))?;
+    file.write_all(bytes)
+}
+
+/// The mode applies to a file this call creates: one that was there keeps its own.
+pub fn write_private_keeping_mode(p: &Path, bytes: &[u8]) -> io::Result<()> {
+    OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(p)?.write_all(bytes)
+}
+
+pub fn restrict(p: &Path) -> io::Result<()> {
+    std::fs::set_permissions(p, Permissions::from_mode(0o600))
 }
 
 pub fn create_private_dir(p: &Path) -> io::Result<()> {
@@ -68,4 +86,8 @@ pub fn replace_exe(fresh: &Path, dest: &Path) -> io::Result<()> {
 
 pub fn exe_name(stem: &str) -> String {
     stem.to_string()
+}
+
+pub fn os_str(bytes: &[u8]) -> io::Result<Cow<'_, OsStr>> {
+    Ok(Cow::Borrowed(OsStr::from_bytes(bytes)))
 }

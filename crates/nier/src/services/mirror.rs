@@ -156,6 +156,9 @@ async fn push_db(config: &Config, target: &Target, runner: &dyn Runner) -> Resul
 
 pub async fn push(config: &Config, runner: &dyn Runner, force: bool) -> Result<Outcome, String> {
     let Some(target) = load_target(&config.mirror_config_path)? else { return Ok(Outcome::NoTarget) };
+    if cfg!(windows) {
+        return Err("mirror push is not available in Nier on Windows yet".into());
+    }
     let now = fingerprint(&config.db_path);
     let at = crate::db::now_ms();
     let db = should_push(read_state(&config.mirror_state_path).as_deref(), &now, at, force);

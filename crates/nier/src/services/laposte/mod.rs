@@ -1,4 +1,5 @@
 pub mod advice;
+mod link;
 pub mod rpc;
 pub mod wire;
 
@@ -163,8 +164,7 @@ pub fn session_id(instance: &str, thread_id: i64) -> String {
 
 /// `nier laposte-relay <socket>`: a topic's own process, so La Poste ties the topic to its pid; it only copies bytes between Nier and the socket and ends with either side.
 pub async fn relay(socket: &Path) -> std::io::Result<()> {
-    let stream = tokio::net::UnixStream::connect(socket).await?;
-    let (mut from_daemon, mut to_daemon) = stream.into_split();
+    let (mut from_daemon, mut to_daemon) = link::open(socket).await?;
     let mut stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
     tokio::select! {
@@ -219,8 +219,7 @@ async fn hello(rpc: &Rpc, role: &str) -> Result<wire::HelloResult, RpcError> {
 
 async fn connect(cfg: &LaposteConfig, role: &str) -> Result<(Arc<Rpc>, mpsc::UnboundedReceiver<Notice>), Stop> {
     let path = socket(cfg).await.map_err(Stop::Down)?;
-    let stream = tokio::net::UnixStream::connect(&path).await.map_err(|e| Stop::Down(format!("{}: {e}", path.display())))?;
-    let (r, w) = stream.into_split();
+    let (r, w) = link::open(&path).await.map_err(|e| Stop::Down(format!("{}: {e}", path.display())))?;
     let (rpc, notices) = Rpc::start(r, w);
     hello(&rpc, role).await.map_err(stop_of)?;
     Ok((rpc, notices))

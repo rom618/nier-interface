@@ -12,6 +12,20 @@ path = "src/lib.rs"
 name = "nier"
 path = "src/main.rs"
 
+[[bin]]
+name = "nierw"
+path = "win/nierw.rs"
+required-features = ["nierw"]
+
+[[bin]]
+name = "fake-claude"
+path = "win/fake_claude.rs"
+required-features = ["fake-claude"]
+
+[features]
+nierw = []
+fake-claude = []
+
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
@@ -22,7 +36,6 @@ futures-util.workspace = true
 getrandom.workspace = true
 hex.workspace = true
 reqwest.workspace = true
-rustix.workspace = true
 rustls.workspace = true
 sentry.workspace = true
 serde.workspace = true
@@ -38,6 +51,14 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 utoipa.workspace = true
 yaml_serde.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+junction.workspace = true
+vt100.workspace = true
+windows-sys.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true

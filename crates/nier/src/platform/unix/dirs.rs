@@ -18,3 +18,7 @@ pub fn canonical(p: &Path) -> io::Result<PathBuf> {
 pub fn hostname() -> Option<String> {
     std::fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).ok().filter(|h| !h.is_empty())
 }
+
+pub fn machine_name() -> Option<String> {
+    std::fs::read_to_string("/etc/hostname").map(|h| h.trim().to_string()).ok()
+}

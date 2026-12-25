@@ -1,6 +1,7 @@
 use crate::AppState;
 use crate::db::{now_ms, sessions as q};
 use crate::error::{ServiceError, ServiceResult};
+use crate::platform::files;
 use async_trait::async_trait;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -89,12 +90,10 @@ pub fn constant_time_eq(a: &str, b: &str) -> bool {
 }
 
 pub fn ensure_client_token(path: &Path) -> std::io::Result<String> {
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     if let Ok(existing) = std::fs::read_to_string(path) {
         let token = existing.trim().to_string();
         if token.len() >= 32 {
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+            files::restrict(path)?;
             return Ok(token);
         }
     }
@@ -102,8 +101,7 @@ pub fn ensure_client_token(path: &Path) -> std::io::Result<String> {
         std::fs::create_dir_all(dir)?;
     }
     let token = random_token();
-    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
-    file.write_all(token.as_bytes())?;
+    files::write_private_keeping_mode(path, token.as_bytes())?;
     Ok(token)
 }
 

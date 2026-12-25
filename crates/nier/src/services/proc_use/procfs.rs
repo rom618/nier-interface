@@ -1,4 +1,4 @@
-use super::{Holder, Holders, How};
+use super::{Holder, Holders, How, is_cargo_family};
 use crate::platform::dirs;
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -7,13 +7,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-const CARGO_COMMS: [&str; 4] = ["rustc", "rustdoc", "clippy-driver", "rust-analyzer"];
 const DELETED: &str = " (deleted)";
 const TARGET_DIR_KEYS: [&str; 3] = ["CARGO_TARGET_DIR=", "CARGO_BUILD_TARGET_DIR=", "build.target-dir="];
-
-fn is_cargo_family(comm: &str) -> bool {
-    comm == "cargo" || comm.starts_with("cargo-") || CARGO_COMMS.contains(&comm)
-}
 
 fn undeleted(path: &[u8]) -> PathBuf {
     PathBuf::from(OsStr::from_bytes(path.strip_suffix(DELETED.as_bytes()).unwrap_or(path)))

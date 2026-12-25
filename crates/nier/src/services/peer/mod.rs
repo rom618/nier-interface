@@ -9,6 +9,8 @@ use tokio::sync::OnceCell;
 mod procfs;
 #[cfg(unix)]
 pub use procfs::{PeerProcs, judge};
+#[cfg(windows)]
+mod windows;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verdict {

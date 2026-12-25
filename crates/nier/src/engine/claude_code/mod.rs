@@ -9,5 +9,6 @@ mod tail;
 pub mod termhost;
 pub mod tmux;
 pub mod transcript;
+pub mod winsettings;
 
 pub use adapter::{AdapterConfig, ClaudeCodeEngine};

@@ -5,6 +5,18 @@ use std::path::PathBuf;
 mod procfs;
 #[cfg(unix)]
 pub use procfs::holders;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::holders;
+
+#[cfg_attr(windows, allow(dead_code))]
+const CARGO_COMMS: [&str; 4] = ["rustc", "rustdoc", "clippy-driver", "rust-analyzer"];
+
+#[cfg_attr(windows, allow(dead_code))]
+fn is_cargo_family(comm: &str) -> bool {
+    comm == "cargo" || comm.starts_with("cargo-") || CARGO_COMMS.contains(&comm)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum How {

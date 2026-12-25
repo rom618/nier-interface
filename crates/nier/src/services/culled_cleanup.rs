@@ -28,7 +28,7 @@ fn is_plain(path: &Path, want_dir: bool) -> bool {
 }
 
 fn has_no_dots(path: &Path) -> bool {
-    path.is_absolute() && path.components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::RootDir))
+    path.is_absolute() && path.components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::RootDir | std::path::Component::Prefix(_)))
 }
 
 fn under_roots(path: &Path, roots: &[&Path]) -> bool {

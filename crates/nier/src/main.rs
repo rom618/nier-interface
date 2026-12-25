@@ -26,6 +26,8 @@ async fn main() -> anyhow::Result<()> {
         "export" => export_cmd().await,
         "import" => import_cmd().await,
         "laposte-relay" => laposte_relay().await,
+        #[cfg(windows)]
+        "term-host" | "script-run" | "service" | "setup" => nier::cli::win::main(&command).await,
         "--help" | "-h" | "help" => {
             println!("{USAGE}");
             Ok(())

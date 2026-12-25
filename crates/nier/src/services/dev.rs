@@ -2,13 +2,16 @@ use crate::AppState;
 use crate::db::items::NewItem;
 use crate::db::topics as topics_q;
 use crate::error::{ServiceError, ServiceResult};
+use crate::platform::files;
 use crate::services::items::{self, ItemView};
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 pub const ROOT_TEST_SCRIPT: &str = "#!/bin/bash\nid -u\n";
 
 pub async fn root_test(state: &AppState, topic: &str) -> ServiceResult<ItemView> {
+    if cfg!(windows) {
+        return Err(ServiceError::Conflict("dev root-test is not available in Nier on Windows yet".into()));
+    }
     let found = match topic.parse::<i64>() {
         Ok(id) => topics_q::get_topic(&state.pool, id).await?,
         Err(_) => topics_q::get_topic_by_name(&state.pool, topic).await?,
@@ -18,7 +21,7 @@ pub async fn root_test(state: &AppState, topic: &str) -> ServiceResult<ItemView>
     std::fs::create_dir_all(&dir).map_err(|e| ServiceError::Internal(format!("pending dir: {e}")))?;
     let script = dir.join("root-test.sh");
     std::fs::write(&script, ROOT_TEST_SCRIPT).map_err(|e| ServiceError::Internal(e.to_string()))?;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).map_err(|e| ServiceError::Internal(e.to_string()))?;
+    files::set_executable(&script).map_err(|e| ServiceError::Internal(e.to_string()))?;
     let cmd = script.to_string_lossy().to_string();
     if let Some(open) = items::list(state, Some(topic.id), None, false).await?.into_iter().find(|i| i.cmd.as_deref() == Some(cmd.as_str())) {
         return Ok(open);

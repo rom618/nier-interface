@@ -1,10 +1,8 @@
-use crate::platform::dirs;
+use crate::platform::{dirs, files};
 use crate::services::scratch_scan::{WALK_CAP, is_target, newest_mtime, repository_in};
 use crate::util::time::unix_parts;
 use sha2::{Digest, Sha256};
-use std::ffi::OsStr;
 use std::io::ErrorKind;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -100,9 +98,18 @@ async fn is_dirty(wt: &Path) -> Result<bool, String> {
     Ok(!git_out(wt, &["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"]).await?.is_empty())
 }
 
-fn newest_listed(wt: &Path, listed: &[u8]) -> Option<SystemTime> {
-    let files = listed.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| wt.join(OsStr::from_bytes(f)));
-    files.filter_map(|file| file.ancestors().find_map(|p| newest_mtime(p, 0))).max()
+/// A name that cannot be read is an error: the folder that holds it is then kept.
+fn git_path(name: &[u8]) -> Result<PathBuf, String> {
+    files::os_str(name).map(|n| PathBuf::from(&*n)).map_err(|e| format!("unreadable file name from git: {e}"))
+}
+
+fn newest_listed(wt: &Path, listed: &[u8]) -> Result<Option<SystemTime>, String> {
+    let mut newest = None;
+    for name in listed.split(|b| *b == 0).filter(|f| !f.is_empty()) {
+        let file = wt.join(git_path(name)?);
+        newest = newest.max(file.ancestors().find_map(|p| newest_mtime(p, 0)));
+    }
+    Ok(newest)
 }
 
 async fn last_change(wt: &Path) -> Result<SystemTime, String> {
@@ -115,7 +122,7 @@ async fn last_change(wt: &Path) -> Result<SystemTime, String> {
     };
     let listed = git_bytes(wt, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).await?;
     let owned = wt.to_path_buf();
-    let written = tokio::task::spawn_blocking(move || newest_listed(&owned, &listed)).await.map_err(|e| e.to_string())?;
+    let written = tokio::task::spawn_blocking(move || newest_listed(&owned, &listed)).await.map_err(|e| e.to_string())??;
     Ok([moved, written].into_iter().flatten().fold(committed, SystemTime::max))
 }
 
@@ -188,7 +195,7 @@ pub(crate) async fn remove_merged(wt: &Path, gone: &[PathBuf], now: SystemTime, 
     Ok(None)
 }
 
-fn status_entries(raw: &[u8]) -> Vec<([u8; 2], PathBuf)> {
+fn status_entries(raw: &[u8]) -> Result<Vec<([u8; 2], PathBuf)>, String> {
     let mut fields = raw.split(|b| *b == 0);
     let mut out = Vec::new();
     while let Some(field) = fields.next() {
@@ -199,9 +206,9 @@ fn status_entries(raw: &[u8]) -> Vec<([u8; 2], PathBuf)> {
         if code.iter().any(|c| matches!(c, b'R' | b'C')) {
             fields.next();
         }
-        out.push((code, PathBuf::from(OsStr::from_bytes(&field[3..]))));
+        out.push((code, git_path(&field[3..])?));
     }
-    out
+    Ok(out)
 }
 
 /// Why removing this worktree would take other work with it; `gone` are folders this run already removed.
@@ -214,7 +221,7 @@ pub(crate) async fn holds_other_work(wt: &Path, gone: &[PathBuf]) -> Result<Opti
     let listed = git_bytes(wt, &["worktree", "list", "--porcelain", "-z"]).await?;
     for field in listed.split(|b| *b == 0) {
         let Some(path) = field.strip_prefix(b"worktree ") else { continue };
-        let path = PathBuf::from(OsStr::from_bytes(path));
+        let path = git_path(path)?;
         let path = dirs::canonical(&path).unwrap_or(path);
         if path != real && path.starts_with(&real) && !gone.contains(&path) {
             return Ok(Some("holds another worktree".into()));
@@ -267,7 +274,7 @@ impl OnlyHere {
 
 async fn only_here(wt: &Path) -> Result<OnlyHere, String> {
     let status = git_bytes(wt, &["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching"]).await?;
-    let (ignored, changed): (Vec<_>, Vec<_>) = status_entries(&status).into_iter().partition(|(code, _)| code == b"!!");
+    let (ignored, changed): (Vec<_>, Vec<_>) = status_entries(&status)?.into_iter().partition(|(code, _)| code == b"!!");
     let owned = wt.to_path_buf();
     let ignored = tokio::task::spawn_blocking(move || ignored.into_iter().map(|(_, p)| p).filter(|p| !rebuildable(&owned, p)).collect());
     let ignored = ignored.await.map_err(|e| e.to_string())?;
@@ -287,7 +294,7 @@ async fn only_here(wt: &Path) -> Result<OnlyHere, String> {
     let refs = listed.lines().filter_map(|l| l.split_once(' ')).map(|(name, at)| (name.to_string(), at.to_string())).collect();
     let flagged = git_bytes(wt, &["ls-files", "-v", "-z"]).await?;
     let hidden = flagged.split(|b| *b == 0).filter(|f| f.len() > 2 && (f[0] == b'S' || f[0].is_ascii_lowercase()));
-    let hidden = hidden.map(|f| PathBuf::from(OsStr::from_bytes(&f[2..]))).collect();
+    let hidden = hidden.map(|f| git_path(&f[2..])).collect::<Result<_, _>>()?;
     Ok(OnlyHere { changed, ignored, commits: commits.lines().map(str::to_string).collect(), operations, refs, hidden })
 }
 
@@ -403,6 +410,6 @@ mod tests {
     #[test]
     fn a_renamed_entry_takes_its_two_paths() {
         let got = status_entries(b"R  new\0a\0?? dir/\0!! target/\0");
-        assert_eq!(got, vec![(*b"R ", PathBuf::from("new")), (*b"??", PathBuf::from("dir/")), (*b"!!", PathBuf::from("target/"))]);
+        assert_eq!(got.unwrap(), vec![(*b"R ", PathBuf::from("new")), (*b"??", PathBuf::from("dir/")), (*b"!!", PathBuf::from("target/"))]);
     }
 }

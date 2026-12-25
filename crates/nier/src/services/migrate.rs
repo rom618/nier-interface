@@ -67,7 +67,7 @@ impl Opts {
             dry_run,
             only: None,
             home: crate::platform::dirs::home_opt().unwrap_or_default(),
-            host: std::fs::read_to_string("/etc/hostname").map(|h| h.trim().to_string()).unwrap_or_default(),
+            host: crate::platform::dirs::machine_name().unwrap_or_default(),
             other_hosts: std::env::var("NIER_DOCS_OTHER_HOSTS").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             verify_wait: Duration::from_secs(5),
             echo: true,

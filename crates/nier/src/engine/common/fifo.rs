@@ -2,7 +2,6 @@ use crate::engine::{EngineError, EngineResult};
 use serde_json::Value;
 use std::path::PathBuf;
 use tokio::io::AsyncWriteExt;
-use tokio::net::unix::pipe;
 
 pub struct Fifo {
     label: &'static str,
@@ -19,8 +18,14 @@ impl Fifo {
         &self.path
     }
 
-    pub fn open(&self) -> std::io::Result<pipe::Sender> {
-        pipe::OpenOptions::new().open_sender(&self.path)
+    #[cfg(unix)]
+    pub fn open(&self) -> std::io::Result<tokio::net::unix::pipe::Sender> {
+        tokio::net::unix::pipe::OpenOptions::new().open_sender(&self.path)
+    }
+
+    #[cfg(windows)]
+    pub fn open(&self) -> std::io::Result<tokio::io::Sink> {
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, format!("{} is not available in Nier on Windows yet", self.label)))
     }
 
     pub async fn write(&self, message: &Value) -> EngineResult<()> {
