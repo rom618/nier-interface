@@ -455,13 +455,12 @@ async fn warn_person<L: Fn() -> F, F: Future<Output = ServiceResult<BTreeSet<i64
             continue;
         }
         let size = pass.size(&c).await?;
+        let user = if h.pid == 0 { h.comm.clone() } else { format!("{} (pid {})", h.comm, h.pid) };
         let text = format!(
-            "Disk almost full ({:.1} GB left): Nier did not delete {} ({:.1} GB) because {} (pid {}) is using it. Stop that build or delete the folder.",
+            "Disk almost full ({:.1} GB left): Nier did not delete {} ({:.1} GB) because {user} is using it. Stop that build or delete the folder.",
             pass.report.free_before.saturating_add(pass.report.freed) as f64 / GIB,
             c.path.strip_prefix(&pass.scratch).unwrap_or(&c.path).display(),
             size as f64 / GIB,
-            h.comm,
-            h.pid
         );
         let n = NewItem { kind: "later".into(), short: items::short_of(&text), text, topic_id: Some(topic_id), name: Some(name), owner: Owner::Person, ..Default::default() };
         items::create(state, n).await?;

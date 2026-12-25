@@ -14,8 +14,14 @@ fn open(pid: u32, access: u32) -> io::Result<OwnedHandle> {
     handle::owned(unsafe { OpenProcess(access, 0, pid) })
 }
 
-/// Every process of the machine, as (pid, program file name).
-fn snapshot() -> io::Result<Vec<(u32, String)>> {
+pub struct Entry {
+    pub pid: u32,
+    pub parent: u32,
+    pub comm: String,
+}
+
+/// Every process of the machine, of any user.
+pub fn all() -> io::Result<Vec<Entry>> {
     // SAFETY: no pointer is passed.
     let snapshot = handle::owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) })?;
     // SAFETY: zero is a valid value of this plain structure.
@@ -26,7 +32,7 @@ fn snapshot() -> io::Result<Vec<(u32, String)>> {
     let mut out = Vec::new();
     loop {
         let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
-        out.push((entry.th32ProcessID, String::from_utf16_lossy(&entry.szExeFile[..len])));
+        out.push(Entry { pid: entry.th32ProcessID, parent: entry.th32ParentProcessID, comm: comm_of(&String::from_utf16_lossy(&entry.szExeFile[..len])) });
         // SAFETY: as for the first entry.
         if unsafe { Process32NextW(handle::raw(&snapshot), &mut entry) } == 0 {
             break;
@@ -51,14 +57,14 @@ fn comm_of(program: &str) -> String {
 
 /// The processes of this user; one that refuses to say its user is not ours to see.
 pub fn list_own() -> Vec<Proc> {
-    let (me, all) = match Sid::current().and_then(|me| snapshot().map(|all| (me, all))) {
+    let (me, all) = match Sid::current().and_then(|me| all().map(|all| (me, all))) {
         Ok(found) => found,
         Err(e) => {
             tracing::warn!(error = %e, "cannot list the processes");
             return Vec::new();
         }
     };
-    all.into_iter().filter(|(pid, _)| user_of(*pid).is_ok_and(|user| user == me)).map(|(pid, program)| Proc { pid, comm: comm_of(&program), cwd: PathBuf::new() }).collect()
+    all.into_iter().filter(|p| user_of(p.pid).is_ok_and(|user| user == me)).map(|p| Proc { pid: p.pid, comm: p.comm, cwd: PathBuf::new() }).collect()
 }
 
 pub fn start_time(pid: u32) -> Option<u64> {

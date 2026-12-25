@@ -4,12 +4,38 @@ use nier::services::scratch_sweep;
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n";
 const HOUR: u64 = 3600;
 const DAY: u64 = 24 * HOUR;
+
+/// Windows keeps every folder while any cargo runs: the tests that start one run alone.
+static CARGO: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
+struct Env<T> {
+    env: common::Env,
+    _turn: T,
+}
+
+impl<T> std::ops::Deref for Env<T> {
+    type Target = common::Env;
+
+    fn deref(&self) -> &common::Env {
+        &self.env
+    }
+}
+
+async fn env() -> Env<tokio::sync::RwLockReadGuard<'static, ()>> {
+    let turn = CARGO.read().await;
+    Env { env: common::env().await, _turn: turn }
+}
+
+async fn env_alone() -> Env<tokio::sync::RwLockWriteGuard<'static, ()>> {
+    let turn = CARGO.write().await;
+    Env { env: common::env().await, _turn: turn }
+}
 
 struct Running(Child);
 
@@ -20,8 +46,25 @@ impl Drop for Running {
     }
 }
 
+fn sleeper() -> Command {
+    let (program, args): (&str, &[&str]) = if cfg!(windows) { ("ping", &["-n", "60", "127.0.0.1"]) } else { ("sleep", &["60"]) };
+    let mut command = Command::new(program);
+    command.args(args).stdout(Stdio::null());
+    command
+}
+
 fn sleep_in(dir: &Path) -> Running {
-    Running(Command::new("sleep").arg("60").current_dir(dir).spawn().unwrap())
+    Running(sleeper().current_dir(dir).spawn().unwrap())
+}
+
+const SLEEPER: &str = if cfg!(windows) { "PING" } else { "sleep" };
+
+fn user_of(running: &Running) -> String {
+    format!("{SLEEPER} pid {}", running.0.id())
+}
+
+fn working_in(running: &Running) -> String {
+    format!("in use: {} ({})", user_of(running), if cfg!(windows) { "open file" } else { "cwd" })
 }
 
 fn age(path: &Path, secs: u64) {
@@ -30,7 +73,7 @@ fn age(path: &Path, secs: u64) {
 }
 
 fn target(env: &common::Env, topic: i64, name: &str, secs: u64) -> PathBuf {
-    let t = env.state.config.scratch_dir.join(format!("{topic}/work/{name}"));
+    let t = env.state.config.scratch_dir.join(topic.to_string()).join("work").join(name);
     std::fs::create_dir_all(t.join("debug")).unwrap();
     std::fs::write(t.join("CACHEDIR.TAG"), TAG).unwrap();
     std::fs::write(t.join("debug/big.bin"), vec![1u8; 4096]).unwrap();
@@ -60,16 +103,16 @@ async fn run(env: &common::Env, mode: Mode, limits: &Limits, dry_run: bool, live
 }
 
 fn removed(r: &LowDiskReport) -> Vec<String> {
-    r.entries.iter().map(|e| e.path.rsplit('/').next().unwrap().to_string()).collect()
+    r.entries.iter().map(|e| Path::new(&e.path).file_name().unwrap().to_string_lossy().into_owned()).collect()
 }
 
 fn reason(r: &LowDiskReport, dir: &Path) -> String {
-    r.skipped.iter().find(|s| s.path == dir.to_string_lossy()).map(|s| s.reason.clone()).unwrap_or_default()
+    r.skipped.iter().find(|s| Path::new(&s.path) == dir).map(|s| s.reason.clone()).unwrap_or_default()
 }
 
 #[tokio::test]
 async fn low_mode_removes_the_oldest_folders_until_the_stop_level() {
-    let env = common::env().await;
+    let env = env().await;
     let made: Vec<PathBuf> = [("d1", 1), ("d2", 2), ("d3", 3), ("d4", 4)].iter().map(|(n, d)| target(&env, 5, n, d * DAY)).collect();
     let r = run(&env, Mode::Low, &limits(2 * size(&made[0])), false, &[]).await;
     assert_eq!((removed(&r), r.not_needed, r.errors), (vec!["d4".to_string(), "d3".to_string()], 2, 0), "{r:?}");
@@ -80,7 +123,7 @@ async fn low_mode_removes_the_oldest_folders_until_the_stop_level() {
 
 #[tokio::test]
 async fn low_mode_does_nothing_above_the_start_level() {
-    let env = common::env().await;
+    let env = env().await;
     let old = target(&env, 5, "old", 30 * DAY);
     let bounds = Limits { start: 0, ..limits(u64::MAX) };
     let r = run(&env, Mode::Low, &bounds, false, &[]).await;
@@ -90,20 +133,20 @@ async fn low_mode_does_nothing_above_the_start_level() {
 
 #[tokio::test]
 async fn a_folder_a_process_uses_is_kept_and_the_next_oldest_goes() {
-    let env = common::env().await;
+    let env = env().await;
     let held = target(&env, 5, "held", 9 * DAY);
     let next = target(&env, 5, "next", 5 * DAY);
     let newest = target(&env, 5, "newest", 2 * DAY);
     let running = sleep_in(&held);
     let r = run(&env, Mode::Low, &limits(size(&next)), false, &[]).await;
     assert_eq!((removed(&r), r.kept_process), (vec!["next".to_string()], 1), "{r:?}");
-    assert_eq!(reason(&r, &held), format!("in use: sleep pid {} (cwd)", running.0.id()));
+    assert_eq!(reason(&r, &held), working_in(&running));
     assert!(held.exists() && !next.exists() && newest.exists());
 }
 
 #[tokio::test]
 async fn a_folder_used_in_the_last_hour_is_kept() {
-    let env = common::env().await;
+    let env = env().await;
     let recent = target(&env, 5, "recent", 20 * 60);
     let r = run(&env, Mode::Low, &limits(u64::MAX), false, &[]).await;
     assert_eq!((r.removed, r.kept_recent), (0, 1), "{r:?}");
@@ -113,7 +156,7 @@ async fn a_folder_used_in_the_last_hour_is_kept() {
 
 #[tokio::test]
 async fn a_topic_with_a_working_agent_keeps_folders_used_in_the_last_six_hours() {
-    let env = common::env().await;
+    let env = env().await;
     let three = target(&env, 5, "three", 3 * HOUR);
     let eight = target(&env, 5, "eight", 8 * HOUR);
     let r = run(&env, Mode::Low, &limits(u64::MAX), false, &[5]).await;
@@ -135,7 +178,7 @@ async fn run_when_topic_5_starts_working_mid_pass(env: &common::Env, mode: Mode,
 
 #[tokio::test]
 async fn a_topic_that_starts_working_during_a_pass_keeps_its_recent_folders() {
-    let env = common::env().await;
+    let env = env().await;
     let three = target(&env, 5, "three", 3 * HOUR);
     let eight = target(&env, 5, "eight", 8 * HOUR);
     let r = run_when_topic_5_starts_working_mid_pass(&env, Mode::Low, &limits(u64::MAX)).await;
@@ -146,7 +189,7 @@ async fn a_topic_that_starts_working_during_a_pass_keeps_its_recent_folders() {
 
 #[tokio::test]
 async fn a_folder_that_becomes_busy_during_an_urgent_pass_only_goes_while_still_urgent() {
-    let env = common::env().await;
+    let env = env().await;
     let free = target(&env, 6, "free", 9 * DAY);
     let busy = target(&env, 5, "busy", 3 * HOUR);
     let bounds = Limits { urgent: size(&free), ..limits(u64::MAX) };
@@ -160,7 +203,7 @@ async fn a_folder_that_becomes_busy_during_an_urgent_pass_only_goes_while_still_
 
 #[tokio::test]
 async fn every_pass_removes_the_leftover_of_an_interrupted_removal() {
-    let env = common::env().await;
+    let env = env().await;
     let left = env.state.config.scratch_dir.join("5/work/.nier-removing-1700000000000-0");
     std::fs::create_dir_all(left.join("debug")).unwrap();
     std::fs::write(left.join("debug/big.bin"), vec![1u8; 4096]).unwrap();
@@ -199,7 +242,7 @@ fn real_cargo_stopped_mid_build(krate: &Path, target: &Path) -> Build {
 
 #[tokio::test]
 async fn a_folder_a_real_cargo_is_building_into_is_kept_even_when_proc_shows_nothing() {
-    let env = common::env().await;
+    let env = env_alone().await;
     let t = env.state.config.scratch_dir.join("5/work/target");
     std::fs::create_dir_all(t.parent().unwrap()).unwrap();
     let _build = real_cargo_stopped_mid_build(&env.dir.path().join("probe"), &t);
@@ -216,7 +259,7 @@ async fn a_folder_a_real_cargo_is_building_into_is_kept_even_when_proc_shows_not
 
 #[tokio::test]
 async fn urgent_mode_takes_recent_folders_only_until_urgency_ends_and_never_a_used_one() {
-    let env = common::env().await;
+    let env = env().await;
     let held = target(&env, 5, "held", 50 * 60);
     let older = target(&env, 5, "older", 30 * 60);
     let newer = target(&env, 5, "newer", 10 * 60);
@@ -224,13 +267,13 @@ async fn urgent_mode_takes_recent_folders_only_until_urgency_ends_and_never_a_us
     let bounds = Limits { urgent: size(&older), ..limits(u64::MAX) };
     let r = run(&env, Mode::Urgent, &bounds, false, &[5]).await;
     assert_eq!((removed(&r), r.not_needed, r.kept_process), (vec!["older".to_string()], 1, 1), "{r:?}");
-    assert_eq!(reason(&r, &held), format!("in use: sleep pid {} (cwd)", running.0.id()));
+    assert_eq!(reason(&r, &held), working_in(&running));
     assert!(held.exists() && !older.exists() && newer.exists());
 }
 
 #[tokio::test]
 async fn size_mode_trims_only_the_topic_over_its_limit_oldest_first() {
-    let env = common::env().await;
+    let env = env().await;
     let a = target(&env, 5, "a", 4 * DAY);
     let b = target(&env, 5, "b", 3 * DAY);
     let c = target(&env, 5, "c", 2 * DAY);
@@ -243,7 +286,7 @@ async fn size_mode_trims_only_the_topic_over_its_limit_oldest_first() {
 
 #[tokio::test]
 async fn size_mode_counts_a_used_folder_but_does_not_remove_it() {
-    let env = common::env().await;
+    let env = env().await;
     let held = target(&env, 5, "held", 4 * DAY);
     let d = target(&env, 5, "d", 3 * DAY);
     let e = target(&env, 5, "e", 2 * DAY);
@@ -256,7 +299,7 @@ async fn size_mode_counts_a_used_folder_but_does_not_remove_it() {
 
 #[tokio::test]
 async fn a_dry_run_lists_in_the_same_order_and_removes_nothing() {
-    let env = common::env().await;
+    let env = env().await;
     let young = target(&env, 5, "young", 2 * DAY);
     let old = target(&env, 6, "old", 8 * DAY);
     let r = run(&env, Mode::Low, &limits(u64::MAX), true, &[]).await;
@@ -271,7 +314,7 @@ async fn warnings(env: &common::Env) -> Vec<nier::db::items::ItemRow> {
 
 #[tokio::test]
 async fn an_urgent_pass_warns_once_about_a_used_folder_and_closes_the_warning_when_space_is_back() {
-    let env = common::env().await;
+    let env = env().await;
     env.new_thread("builds").await;
     let topic = nier::db::topics::get_topic_by_name(&env.state.pool, "builds").await.unwrap().unwrap().id;
     let held = target(&env, topic, "held", 9 * DAY);
@@ -286,7 +329,9 @@ async fn an_urgent_pass_warns_once_about_a_used_folder_and_closes_the_warning_wh
     let item = &made[0];
     assert_eq!((item.kind.as_str(), item.owner.as_str(), item.state.as_str(), item.topic_id), ("later", "person", "open", Some(topic)));
     assert_eq!(item.name.as_deref(), Some(format!("disk-full:{}", held.display()).as_str()));
-    assert!(item.text.contains(&format!("because sleep (pid {}) is using it", running.0.id())) && item.text.contains(&format!("{topic}/work/held")), "{}", item.text);
+    let user = format!("{SLEEPER} (pid {})", running.0.id());
+    let shown = Path::new(&topic.to_string()).join("work").join("held");
+    assert!(item.text.contains(&format!("because {user} is using it")) && item.text.contains(&shown.display().to_string()), "{}", item.text);
     env.disk.set_path(&env.state.config.scratch_dir, 1, 1 << 30);
     let mut memory = Memory::new(Instant::now());
     low_disk::pass_with(&env.state, Mode::Size, &bounds, false, &mut memory, || std::future::ready(Ok(BTreeSet::new())), Path::new("/proc")).await.unwrap();
@@ -297,7 +342,7 @@ async fn an_urgent_pass_warns_once_about_a_used_folder_and_closes_the_warning_wh
 
 #[tokio::test]
 async fn the_agent_route_runs_a_low_disk_pass_dry_by_default_and_not_above_the_start_level() {
-    let env = common::env().await;
+    let env = env().await;
     let old = target(&env, 5, "old", 30 * DAY);
     let key = nier::services::agent_keys::create(&env.state.pool, "agent", "write").await.unwrap();
     let auth = format!("Bearer {key}");
@@ -315,7 +360,7 @@ async fn the_agent_route_runs_a_low_disk_pass_dry_by_default_and_not_above_the_s
 
 #[tokio::test]
 async fn a_cargo_test_rerun_during_urgent_passes_keeps_its_target() {
-    let env = common::env().await;
+    let env = env_alone().await;
     let krate = env.state.config.scratch_dir.join("5/work/probe");
     for folder in ["src", "tests", ".cargo"] {
         std::fs::create_dir_all(krate.join(folder)).unwrap();
@@ -324,7 +369,8 @@ async fn a_cargo_test_rerun_during_urgent_passes_keeps_its_target() {
     std::fs::write(krate.join("src/lib.rs"), "").unwrap();
     std::fs::write(krate.join("tests/t.rs"), "#[test]\nfn runs() {}\n").unwrap();
     // Widens the moment between cargo's unlock and the test program, when only cargo itself shows.
-    std::fs::write(krate.join(".cargo/config.toml"), "[target.'cfg(all())']\nrunner = [\"sh\", \"-c\", \"sleep 0.5; exec \\\"$@\\\"\", \"sh\"]\n").unwrap();
+    let shell = if cfg!(windows) { "C:/Program Files/Git/bin/sh.exe" } else { "sh" };
+    std::fs::write(krate.join(".cargo/config.toml"), format!("[target.'cfg(all())']\nrunner = [\"{shell}\", \"-c\", \"sleep 0.5; exec \\\"$@\\\"\", \"sh\"]\n")).unwrap();
     let runs = std::thread::spawn(move || {
         let mut failed = Vec::new();
         for _ in 0..6 {
@@ -348,7 +394,7 @@ async fn a_cargo_test_rerun_during_urgent_passes_keeps_its_target() {
 
 #[tokio::test]
 async fn an_idle_target_is_still_removed_while_the_pass_holds_its_locks() {
-    let env = common::env().await;
+    let env = env().await;
     let t = target(&env, 5, "target", 2 * DAY);
     std::fs::write(t.join("debug/.cargo-lock"), "").unwrap();
     age(&t.join("debug/.cargo-lock"), 2 * DAY);

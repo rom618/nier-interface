@@ -235,7 +235,8 @@ impl Sweep {
         if !self.dry_run {
             let (scratch, path) = (self.scratch.clone(), dir.to_path_buf());
             let in_use = async move { Ok(holder_in(scratch, path).await?.map(|h| h.reason())) };
-            match remove_merged(dir, gone, self.now, in_use).await {
+            let work = self.scratch.join(topic_id.to_string()).join(topic_files::WORK);
+            match remove_merged(dir, &work, gone, self.now, in_use).await {
                 Ok(None) => {}
                 Ok(Some(reason)) => {
                     self.skip(topic_id, dir, &reason);
@@ -467,6 +468,7 @@ async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static
     let main = main_repo(&q.path).await.map_err(internal)?;
     let (scratch, path) = (state.config.scratch_dir.clone(), q.path.clone());
     let (topic_id, bytes) = blocking(move || (topic_of(&scratch, &path), tree_bytes(&path))).await.map_err(internal)?;
+    let topic_id = topic_id.ok_or_else(|| internal("not in a topic folder".into()))?;
     let now = loss_of(&q.path).await.map_err(internal)?;
     if now.head != q.head || now.fingerprint != q.fingerprint {
         return Ok((CHANGED_SINCE, None));
@@ -475,10 +477,11 @@ async fn remove_asked(state: &AppState, q: &Question) -> ServiceResult<(&'static
         return Err(ServiceError::Conflict("this worktree holds a submodule stored in its git folder; move or remove it first".into()));
     }
     if let Some(h) = holder_in(state.config.scratch_dir.clone(), q.path.clone()).await.map_err(internal)? {
-        return Err(ServiceError::Conflict(format!("an agent is using this worktree right now ({} pid {}); try again later", h.comm, h.pid)));
+        return Err(ServiceError::Conflict(format!("an agent is using this worktree right now ({}); try again later", h.who())));
     }
-    remove_answered(&main, &q.path).await.map_err(internal)?;
-    log_removal(topic_id.ok_or_else(|| internal("not in a topic folder".into()))?, KIND_WORKTREE, &q.path, bytes);
+    let work = state.config.scratch_dir.join(topic_id.to_string()).join(topic_files::WORK);
+    remove_answered(&main, &q.path, &work).await.map_err(internal)?;
+    log_removal(topic_id, KIND_WORKTREE, &q.path, bytes);
     let summary = if q.branch == "HEAD" { format!("removed; it was at commit {}", q.head) } else { format!("removed; branch {} kept", q.branch) };
     Ok(("remove", Some(summary)))
 }

@@ -1,4 +1,6 @@
 use crate::platform::{dirs, files};
+#[cfg(windows)]
+use crate::services::{proc_use, scratch_remove::aside_in};
 use crate::services::scratch_scan::{WALK_CAP, is_target, newest_mtime, repository_in};
 use crate::util::time::unix_parts;
 use sha2::{Digest, Sha256};
@@ -13,6 +15,7 @@ const REBUILDABLE: [&str; 7] = ["node_modules", "__pycache__", ".pytest_cache", 
 const OPERATIONS: [(&str, &str); 7] = [("rebase-merge", "rebase"), ("rebase-apply", "rebase"), ("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"), ("BISECT_LOG", "bisect"), ("sequencer", "sequence of cherry-picks or reverts")];
 const PRIVATE_REFS: [&str; 3] = ["refs/worktree", "refs/bisect", "refs/rewritten"];
 const MAIN_REFS: [&str; 3] = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/heads/main"];
+const GIT_OPTIONS: &[&str] = if cfg!(windows) { &["-c", "core.longpaths=true"] } else { &[] };
 
 pub fn is_idle(newest: SystemTime, now: SystemTime, min: Duration) -> bool {
     now.duration_since(newest).is_ok_and(|age| age >= min)
@@ -24,7 +27,7 @@ async fn git_raw(dir: &Path, args: &[&str]) -> Result<(Option<i32>, Vec<u8>), St
 
 async fn git_within(limit: Duration, dir: &Path, args: &[&str]) -> Result<(Option<i32>, Vec<u8>), String> {
     let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C").arg(dir).args(args).kill_on_drop(true).stdin(std::process::Stdio::null()).env("GIT_TERMINAL_PROMPT", "0");
+    cmd.arg("-C").arg(dir).args(GIT_OPTIONS).args(args).kill_on_drop(true).stdin(std::process::Stdio::null()).env("GIT_TERMINAL_PROMPT", "0");
     let out = tokio::time::timeout(limit, cmd.output()).await.map_err(|_| "git timed out".to_string())?.map_err(|e| e.to_string())?;
     Ok((out.status.code(), out.stdout))
 }
@@ -161,7 +164,8 @@ pub(crate) async fn judge_worktree(wt: &Path, now: SystemTime) -> Result<Verdict
     }
 }
 
-async fn remove_worktree(main: &Path, wt: &Path, force: bool) -> Result<(), String> {
+#[cfg(unix)]
+async fn remove_worktree(main: &Path, wt: &Path, _: &Path, force: bool) -> Result<(), String> {
     let target = wt.to_string_lossy().into_owned();
     let mut args = vec!["worktree", "remove", target.as_str()];
     if force {
@@ -173,13 +177,53 @@ async fn remove_worktree(main: &Path, wt: &Path, force: bool) -> Result<(), Stri
     Ok(())
 }
 
+#[cfg(windows)]
+async fn move_worktree(main: &Path, from: &Path, to: &Path) -> Result<(), String> {
+    let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
+    if git_within(REMOVE_TIMEOUT, main, &["worktree", "move", &from, &to]).await?.0 != Some(0) {
+        return Err("git could not move the worktree; a file in it may be open".into());
+    }
+    Ok(())
+}
+
+/// Windows deletes no open file, so git would stop with half a work tree. The folder is first moved
+/// aside, which fails as a whole while anything in it is open; the next sweep finishes a deletion that stops.
+#[cfg(windows)]
+async fn remove_worktree(main: &Path, wt: &Path, work: &Path, force: bool) -> Result<(), String> {
+    let text = |e: std::io::Error| e.to_string();
+    let entry = git_dir(wt).await?;
+    if entry.parent().and_then(Path::file_name).is_none_or(|n| n != "worktrees") {
+        return Err("not a linked worktree".into());
+    }
+    let aside = aside_in(work).map_err(text)?;
+    move_worktree(main, wt, &aside).await?;
+    // Windows moves the folder of a running program: asked again, now that no path leads to it.
+    let looked = aside.clone();
+    let held = tokio::task::spawn_blocking(move || proc_use::holders(Path::new(""), Path::new(""), std::slice::from_ref(&looked)).map(|h| h.held.into_values().next())).await;
+    let mut reason = match held {
+        Ok(Ok(holder)) => holder.map(|h| h.reason()),
+        Ok(Err(e)) => Some(e.to_string()),
+        Err(e) => Some(e.to_string()),
+    };
+    if reason.is_none() && !force && is_dirty(&aside).await.unwrap_or(true) {
+        reason = Some("changed while this sweep ran".into());
+    }
+    if let Some(reason) = reason {
+        move_worktree(main, &aside, wt).await.map_err(|e| format!("{reason}; left at {}: {e}", aside.display()))?;
+        return Err(reason);
+    }
+    std::fs::remove_file(aside.join(".git")).map_err(text)?;
+    std::fs::remove_dir_all(entry).map_err(text)?;
+    std::fs::remove_dir_all(&aside).map_err(text)
+}
+
 /// Removes a worktree the person agreed to lose.
-pub(crate) async fn remove_answered(main: &Path, wt: &Path) -> Result<(), String> {
-    remove_worktree(main, wt, true).await
+pub(crate) async fn remove_answered(main: &Path, wt: &Path, work: &Path) -> Result<(), String> {
+    remove_worktree(main, wt, work, true).await
 }
 
 /// Removes a merged worktree if every reason to keep it is still absent, `in_use` asked last; else says which one appeared.
-pub(crate) async fn remove_merged(wt: &Path, gone: &[PathBuf], now: SystemTime, in_use: impl Future<Output = Result<Option<String>, String>>) -> Result<Option<String>, String> {
+pub(crate) async fn remove_merged(wt: &Path, work: &Path, gone: &[PathBuf], now: SystemTime, in_use: impl Future<Output = Result<Option<String>, String>>) -> Result<Option<String>, String> {
     let main = match judge_worktree(wt, now).await? {
         Verdict::Remove(main) => main,
         Verdict::Keep(reason) => return Ok(Some(reason.into())),
@@ -191,7 +235,7 @@ pub(crate) async fn remove_merged(wt: &Path, gone: &[PathBuf], now: SystemTime, 
     if let Some(reason) = in_use.await? {
         return Ok(Some(reason));
     }
-    remove_worktree(&main, wt, false).await?;
+    remove_worktree(&main, wt, work, false).await?;
     Ok(None)
 }
 
@@ -348,6 +392,8 @@ fn hash_of(parts: &[String], files: &[PathBuf]) -> String {
 
 /// What removing this worktree would lose, and a fingerprint that changes whenever that does.
 pub(crate) async fn loss_of(wt: &Path) -> Result<Loss, String> {
+    // Windows spells a folder several ways (short names): the fingerprint names its files by one.
+    let wt = &if cfg!(windows) { dirs::canonical(wt).map_err(|e| e.to_string())? } else { wt.to_path_buf() };
     let head = git_out(wt, &["rev-parse", "HEAD"]).await?;
     let branch = git_out(wt, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
     let OnlyHere { changed, ignored, commits, operations, refs, hidden } = only_here(wt).await?;
@@ -398,12 +444,22 @@ mod tests {
         let later = SystemTime::now() + 2 * WORKTREE_IDLE;
         assert!(matches!(judge_worktree(&wt, later).await, Ok(Verdict::Remove(_))));
         std::fs::write(wt.join(".env"), "KEY=1\n").unwrap();
-        assert_eq!(remove_merged(&wt, &[], later, async { Ok(None) }).await, Ok(Some("ignored files".into())));
+        assert_eq!(remove_merged(&wt, dir.path(), &[], later, async { Ok(None) }).await, Ok(Some("ignored files".into())));
         assert!(wt.join(".env").exists());
         std::fs::remove_file(wt.join(".env")).unwrap();
-        assert_eq!(remove_merged(&wt, &[], later, async { Ok(Some("in use".into())) }).await, Ok(Some("in use".into())));
-        assert!(remove_merged(&wt, &[], later, async { Err("no /proc".into()) }).await.is_err() && wt.exists());
-        assert_eq!(remove_merged(&wt, &[], later, async { Ok(None) }).await, Ok(None));
+        assert_eq!(remove_merged(&wt, dir.path(), &[], later, async { Ok(Some("in use".into())) }).await, Ok(Some("in use".into())));
+        assert!(remove_merged(&wt, dir.path(), &[], later, async { Err("no /proc".into()) }).await.is_err() && wt.exists());
+        #[cfg(windows)]
+        {
+            let mut late = None;
+            let opened = async {
+                late = Some(std::fs::File::open(wt.join(".gitignore")).map_err(|e| e.to_string())?);
+                Ok(None)
+            };
+            assert!(remove_merged(&wt, dir.path(), &[], later, opened).await.is_err());
+            assert!(wt.join(".gitignore").exists() && wt.join(".git").exists());
+        }
+        assert_eq!(remove_merged(&wt, dir.path(), &[], later, async { Ok(None) }).await, Ok(None));
         assert!(!wt.exists());
     }
 

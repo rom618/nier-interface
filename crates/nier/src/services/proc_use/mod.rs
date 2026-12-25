@@ -10,10 +10,8 @@ mod windows;
 #[cfg(windows)]
 pub use windows::holders;
 
-#[cfg_attr(windows, allow(dead_code))]
 const CARGO_COMMS: [&str; 4] = ["rustc", "rustdoc", "clippy-driver", "rust-analyzer"];
 
-#[cfg_attr(windows, allow(dead_code))]
 fn is_cargo_family(comm: &str) -> bool {
     comm == "cargo" || comm.starts_with("cargo-") || CARGO_COMMS.contains(&comm)
 }
@@ -26,6 +24,8 @@ pub enum How {
     Map,
     Arg,
     Env,
+    #[cfg(windows)]
+    Running,
 }
 
 impl How {
@@ -37,6 +37,8 @@ impl How {
             How::Map => "mapped file",
             How::Arg => "arguments",
             How::Env => "CARGO_TARGET_DIR",
+            #[cfg(windows)]
+            How::Running => "running",
         }
     }
 }
@@ -49,8 +51,13 @@ pub struct Holder {
 }
 
 impl Holder {
+    /// Windows cannot always tell which process holds a folder: the number is then 0.
+    pub fn who(&self) -> String {
+        if self.pid == 0 { self.comm.clone() } else { format!("{} pid {}", self.comm, self.pid) }
+    }
+
     pub fn reason(&self) -> String {
-        format!("in use: {} pid {} ({})", self.comm, self.pid, self.how.label())
+        format!("in use: {} ({})", self.who(), self.how.label())
     }
 }
 

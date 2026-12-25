@@ -1,6 +1,6 @@
 use crate::db::now_ms;
 use crate::platform::{dirs, files};
-use crate::services::proc_use::{self, Holder};
+use crate::services::proc_use::{self, Holder, How};
 use crate::services::scratch_scan::{ASIDE, last_used, repository_in, subdirs, unlinked_below};
 use std::fs::{File, TryLockError};
 use std::io::{self, ErrorKind};
@@ -11,6 +11,16 @@ use std::time::SystemTime;
 pub(crate) const BUILDING: &str = "in use: a build holds its lock";
 const ELSEWHERE: &str = "on another filesystem than its work folder";
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// Where a folder of `work` goes before it is deleted; the next sweep finishes what stays there.
+pub(crate) fn aside_in(work: &Path) -> io::Result<PathBuf> {
+    Ok(dirs::canonical(work)?.join(format!("{ASIDE}{}-{}", now_ms(), NEXT.fetch_add(1, Ordering::Relaxed))))
+}
+
+/// Windows renames no folder while something in it is open.
+fn open_inside(e: &io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32))
+}
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Removal {
@@ -52,12 +62,18 @@ pub(crate) fn remove_build(scratch: &Path, work: &Path, dir: &Path, used: Option
     }
     let dir = dirs::canonical(dir)?;
     let parent = dir.parent().ok_or_else(|| io::Error::other("has no parent"))?.to_path_buf();
-    let aside = dirs::canonical(work)?.join(format!("{ASIDE}{}-{}", now_ms(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let aside = aside_in(work)?;
     if let Some(reason) = repository_in(&dir, &[], None) {
         return Ok(Removal::Kept(reason));
     }
-    let Some(_locks) = lock_builds(&dir)? else { return Ok(Removal::Kept(BUILDING)) };
-    if let Some(h) = who(std::slice::from_ref(&dir))? {
+    let Some(locks) = lock_builds(&dir)? else { return Ok(Removal::Kept(BUILDING)) };
+    // Windows: Nier's own handles would hold the folder too; a build that starts now stops the rename.
+    let _locks = (!cfg!(windows)).then_some(locks);
+    // Windows renames the folder of a running program: there the question is put once no path leads to the folder.
+    let (before, after) = if cfg!(windows) { (None, Some(who)) } else { (Some(who), None) };
+    if let Some(who) = before
+        && let Some(h) = who(std::slice::from_ref(&dir))?
+    {
         return Ok(Removal::Held(h));
     }
     if used.is_some() && last_used(&dir) != used {
@@ -71,7 +87,16 @@ pub(crate) fn remove_build(scratch: &Path, work: &Path, dir: &Path, used: Option
             tracing::warn!(target: "applog", component = "scratch_remove", path = %path, "build folder on another filesystem, not removed");
             return Ok(Removal::Kept(ELSEWHERE));
         }
+        Err(e) if open_inside(&e) => return Ok(Removal::Held(Holder { pid: 0, comm: "another program".into(), how: How::OpenFile })),
         moved => moved?,
+    }
+    if let Some(who) = after {
+        let found = who(std::slice::from_ref(&aside));
+        if !matches!(found, Ok(None)) {
+            std::fs::rename(&aside, &dir)?;
+            files::set_dir_mtime(&parent, date)?;
+            return Ok(found?.map_or(Removal::Used, Removal::Held));
+        }
     }
     let removed = std::fs::remove_dir_all(&aside);
     files::set_dir_mtime(&parent, date)?;
@@ -81,7 +106,6 @@ pub(crate) fn remove_build(scratch: &Path, work: &Path, dir: &Path, used: Option
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::proc_use::How;
     use crate::services::scratch_scan::HOLDS_REPOSITORY;
 
     struct Fx {
@@ -114,7 +138,9 @@ mod tests {
         let f = fixture();
         let holder = Holder { pid: 1, comm: "cargo".into(), how: How::OpenFile };
         let got = remove(&f, None, |paths| {
-            assert!(paths == std::slice::from_ref(&f.target) && f.target.join("debug/x").exists() && names(&f.work) == ["repo"], "{paths:?}");
+            let in_place = paths == std::slice::from_ref(&f.target) && names(&f.work) == ["repo"];
+            // Windows asks once the folder is set aside.
+            assert!(in_place != cfg!(windows) && paths[0].join("debug/x").exists(), "{paths:?}");
             Ok(Some(holder.clone()))
         });
         assert_eq!(got.unwrap(), Removal::Held(holder.clone()));
@@ -135,8 +161,9 @@ mod tests {
         held.try_lock().unwrap();
         assert_eq!(remove(&f, None, |_| Ok(None)).unwrap(), Removal::Kept(BUILDING));
         assert!(f.target.join("debug/x").exists());
-        // Not drop: a child forked by another test still shares the lock until it execs.
+        // Not drop alone: a child forked by another test still shares the lock until it execs.
         held.unlock().unwrap();
+        drop(held);
         assert_eq!(remove(&f, None, |_| Ok(None)).unwrap(), Removal::Removed);
     }
 
@@ -146,6 +173,30 @@ mod tests {
         std::fs::create_dir_all(f.target.join("debug/deep/clone/.git")).unwrap();
         assert_eq!(remove(&f, None, |_| Ok(None)).unwrap(), Removal::Kept(HOLDS_REPOSITORY));
         assert!(f.target.join("debug/deep/clone/.git").exists() && names(&f.work) == ["repo"]);
+    }
+
+    /// Both come after the sweep's last look at the folder under its own name.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_opened_or_a_program_started_after_the_check_keeps_the_folder() {
+        let f = fixture();
+        let ask = |paths: &[PathBuf]| holder_of_any(Path::new(""), &f.scratch, paths);
+        let open = File::open(f.target.join("debug/x")).unwrap();
+        // The folder cannot be renamed at all: no process is named.
+        assert_eq!(remove(&f, None, ask).unwrap(), Removal::Held(Holder { pid: 0, comm: "another program".into(), how: How::OpenFile }));
+        drop(open);
+        let exe = f.target.join("debug/late.exe");
+        std::fs::copy(r"C:\Windows\System32\PING.EXE", &exe).unwrap();
+        let mut running = std::process::Command::new(&exe).args(["-n", "60", "127.0.0.1"]).current_dir(&f.work).stdout(std::process::Stdio::null()).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let started = remove(&f, None, ask);
+        let still = (f.target.join("debug/x").exists(), exe.exists(), names(&f.work));
+        let pid = running.id();
+        running.kill().unwrap();
+        running.wait().unwrap();
+        assert_eq!(started.unwrap(), Removal::Held(Holder { pid, comm: "late".into(), how: How::Exe }));
+        assert_eq!(still, (true, true, vec!["repo".to_string()]));
+        assert_eq!(remove(&f, None, ask).unwrap(), Removal::Removed);
     }
 
     #[cfg(unix)]

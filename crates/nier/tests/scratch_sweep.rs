@@ -50,7 +50,7 @@ async fn fixture() -> Fx {
     git(&main, &["remote", "add", "origin", origin.to_str().unwrap()]);
     git(&main, &["push", "-q", "origin", "main"]);
     git(&main, &["fetch", "-q", "origin"]);
-    let work = env.state.config.scratch_dir.join("5/work");
+    let work = env.state.config.scratch_dir.join("5").join("work");
     std::fs::create_dir_all(&work).unwrap();
     Fx { env, main, work }
 }
@@ -107,7 +107,7 @@ async fn questions(fx: &Fx) -> Vec<nier::db::items::ItemRow> {
 }
 
 fn reason_of(r: &scratch_sweep::SweepReport, dir: &Path) -> String {
-    r.skipped.iter().find(|s| s.path == dir.to_string_lossy()).map(|s| s.reason.clone()).unwrap_or_default()
+    r.skipped.iter().find(|s| Path::new(&s.path) == dir).map(|s| s.reason.clone()).unwrap_or_default()
 }
 
 fn target(fx: &Fx, name: &str, days: u64) -> PathBuf {
@@ -262,10 +262,33 @@ impl Drop for Running {
     }
 }
 
-fn sleep_in(dir: &Path) -> Running {
-    Running(Command::new("sleep").arg("60").current_dir(dir).spawn().unwrap())
+fn sleeper() -> Command {
+    let (program, args): (&str, &[&str]) = if cfg!(windows) { ("ping", &["-n", "60", "127.0.0.1"]) } else { ("sleep", &["60"]) };
+    let mut command = Command::new(program);
+    command.args(args).stdout(Stdio::null());
+    command
 }
 
+fn sleep_in(dir: &Path) -> Running {
+    Running(sleeper().current_dir(dir).spawn().unwrap())
+}
+
+const SLEEPER: &str = if cfg!(windows) { "PING" } else { "sleep" };
+
+fn user_of(running: &Running) -> String {
+    format!("{SLEEPER} pid {}", running.0.id())
+}
+
+fn working_in(running: &Running) -> String {
+    format!("in use: {} ({})", user_of(running), if cfg!(windows) { "open file" } else { "cwd" })
+}
+
+#[cfg(windows)]
+fn sleep_reading(file: &Path) -> Running {
+    Running(sleeper().stdin(std::fs::File::open(file).unwrap()).spawn().unwrap())
+}
+
+#[cfg(unix)]
 fn sleep_reading(file: &Path) -> Running {
     let child = Running(Command::new("sh").args(["-c", "exec 3<\"$1\"; exec sleep 60", "_"]).arg(file).spawn().unwrap());
     let comm = format!("/proc/{}/comm", child.0.id());
@@ -302,18 +325,21 @@ async fn an_idle_target_a_process_uses_is_kept() {
     let free = target(&fx, "target-free", 4);
     let a = sleep_in(&by_cwd);
     let b = sleep_reading(&by_file.join("debug/big.bin"));
-    let c = cargo_building_into(&fx, &by_env);
+    // On Windows a running cargo keeps every folder: tests/sweep_windows.rs.
+    let c = cfg!(unix).then(|| cargo_building_into(&fx, &by_env));
     let (mut feed, guard) = capture();
     let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
     drop(guard);
-    assert_eq!((r.targets, r.errors), (1, 0), "{r:?}");
-    assert!(by_cwd.exists() && by_file.exists() && by_env.exists() && !free.exists());
-    let reason = |dir: &Path| r.skipped.iter().find(|s| s.path == dir.to_string_lossy()).map(|s| s.reason.clone()).unwrap_or_default();
-    assert_eq!(reason(&by_cwd), format!("in use: sleep pid {} (cwd)", a.0.id()));
-    assert_eq!(reason(&by_file), format!("in use: sleep pid {} (open file)", b.0.id()));
-    assert_eq!(reason(&by_env), format!("in use: cargo pid {} (CARGO_TARGET_DIR)", c.0.id()));
+    assert_eq!((r.targets, r.errors), (if c.is_some() { 1 } else { 2 }, 0), "{r:?}");
+    assert!(by_cwd.exists() && by_file.exists() && by_env.exists() == c.is_some() && !free.exists());
+    let reason = |dir: &Path| reason_of(&r, dir);
+    assert_eq!(reason(&by_cwd), working_in(&a));
+    assert_eq!(reason(&by_file), format!("in use: {} (open file)", user_of(&b)));
+    if let Some(c) = &c {
+        assert_eq!(reason(&by_env), format!("in use: cargo pid {} (CARGO_TARGET_DIR)", c.0.id()));
+    }
     let done = feed.drain().into_iter().find(|l| l.msg == "scratch sweep done").expect("the report line");
-    assert_eq!(done.fields.get("kept_in_use"), Some(&json!(3)), "{done:?}");
+    assert_eq!(done.fields.get("kept_in_use"), Some(&json!(if cfg!(windows) { 2 } else { 3 })), "{done:?}");
     assert!(done.fields.get("unreadable_processes").is_some_and(|v| v.is_u64()), "{done:?}");
 }
 
@@ -326,7 +352,7 @@ async fn a_merged_old_worktree_a_process_works_in_is_kept() {
     let r = scratch_sweep::run(&fx.env.state, false).await.unwrap();
     assert_eq!((r.worktrees, r.errors), (0, 0), "{r:?}");
     assert!(wt.exists());
-    assert_eq!(r.skipped[0].reason, format!("in use: sleep pid {} (cwd)", running.0.id()));
+    assert_eq!(r.skipped[0].reason, working_in(&running));
 }
 
 #[tokio::test]
@@ -412,7 +438,7 @@ async fn the_oldest_worktrees_are_asked_first_and_the_rest_wait() {
     age_all(&older, 35 * 24);
     let r = scratch_sweep::run_with(&fx.env.state, false, 1).await.unwrap();
     assert_eq!((r.asked, reason_of(&r, &younger)), (1, "not asked yet: 1 questions already open".to_string()), "{r:?}");
-    assert_eq!(r.entries[0].path, older.to_string_lossy());
+    assert_eq!(Path::new(&r.entries[0].path), older);
 }
 
 #[tokio::test]
@@ -494,7 +520,7 @@ async fn answering_remove_while_a_process_works_there_is_refused() {
     let running = sleep_in(&wt);
     let (status, body) = answer(&fx, id, "remove").await;
     assert_eq!(status, 409, "{body}");
-    assert!(body.to_string().contains(&format!("sleep pid {}", running.0.id())), "{body}");
+    assert!(body.to_string().contains(&user_of(&running)), "{body}");
     assert!(wt.exists());
     assert_eq!(row(&fx, id).await.state, "open");
 }
@@ -710,7 +736,7 @@ async fn answering_remove_on_unchanged_uncommitted_files_removes_the_worktree() 
     let (wt, id) = asked_dirty(&fx, "same").await;
     let (status, body) = answer(&fx, id, "remove").await;
     assert_eq!(status, 200, "{body}");
-    assert!(!wt.exists());
+    assert!(!wt.exists(), "{:?}", row(&fx, id).await);
     assert_eq!(row(&fx, id).await.closed_line.as_deref(), Some("removed; branch same kept"));
 }
 
@@ -813,7 +839,7 @@ async fn the_daily_sweep_logs_each_folder_it_removes_with_its_size() {
     let lines: Vec<_> = feed.drain().into_iter().filter(|l| l.msg.ends_with(" removed")).collect();
     let mut got: Vec<_> = lines.iter().map(|l| (l.msg.as_str(), l.fields.contains_key("path"), l.fields.get("bytes").cloned())).collect();
     got.sort_by(|a, b| a.0.cmp(b.0));
-    let bytes = |dir: &Path| r.entries.iter().find(|e| e.path == dir.to_string_lossy()).map(|e| json!(e.bytes));
+    let bytes = |dir: &Path| r.entries.iter().find(|e| Path::new(&e.path) == dir).map(|e| json!(e.bytes));
     assert_eq!(got, vec![("build folder removed", true, bytes(&stale)), ("worktree removed", true, bytes(&wt))], "{lines:?}");
 }
 
@@ -1172,6 +1198,8 @@ async fn every_removal_can_be_read_in_the_journal_with_its_full_path() {
     let merged = worktree(&fx, "done", false);
     old(&merged);
     let stale = target(&fx, "target-old", 5);
+    // An answered removal is logged under the path the question holds: the canonical one.
+    let asked = nier::platform::dirs::canonical(&asked).unwrap();
     let journal = Journal::default();
     let writer = journal.clone();
     let second = tracing::Dispatch::new(tracing_subscriber::registry());
