@@ -97,6 +97,12 @@ impl Descriptor {
         Self::from_sddl(&format!("D:P(A;{inherit};FA;;;{user})(A;{inherit};FA;;;SY)(A;{inherit};FA;;;BA)"))
     }
 
+    /// Full control of a pipe for this user and SYSTEM.
+    pub fn pipe() -> io::Result<Self> {
+        let user = Sid::current()?.text()?;
+        Self::from_sddl(&format!("D:P(A;;FA;;;{user})(A;;FA;;;SY)"))
+    }
+
     /// Borrows the descriptor: keep `self` alive while the result is in use.
     pub fn attributes(&self) -> SECURITY_ATTRIBUTES {
         SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: self.0.0, bInheritHandle: 0 }

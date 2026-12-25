@@ -78,7 +78,13 @@ impl InternalCaller for SocketCaller {
         );
         stream.write_all(request.as_bytes()).await?;
         let mut raw = Vec::new();
-        stream.read_to_end(&mut raw).await?;
+        match stream.read_to_end(&mut raw).await {
+            // A Windows pipe the server has closed can report this instead of the end of the stream.
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe && !raw.is_empty() => {}
+            read => {
+                read?;
+            }
+        }
         parse_response(&raw)
     }
 }
