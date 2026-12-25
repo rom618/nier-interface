@@ -410,6 +410,19 @@ mod tests {
     }
 
     #[test]
+    fn the_commands_of_the_powershell_tool_are_followed_like_those_of_bash() {
+        let r = fresh();
+        observe(&r, &call("a", "PowerShell", json!({"command": "Start-Sleep 45"})), 200);
+        assert_eq!(snap(&r).fg_bash, vec!["a"]);
+        observe(&r, &result("a", &format!("{BG_RESULT_PREFIX}sh_1"), false), 210);
+        observe(&r, &call("b", "PowerShell", json!({"command": "Start-Sleep 5", "run_in_background": true})), 220);
+        assert!(observe(&r, &result("b", &format!("{BG_START_PREFIX}sh_2"), false), 230).drift.is_none());
+        let s = snap(&r);
+        assert!(s.fg_bash.is_empty() && s.bg_confirmed == 1);
+        assert_eq!(s.bg_shells, vec![("sh_1".to_string(), "Start-Sleep 45".to_string(), None), ("sh_2".to_string(), "Start-Sleep 5".to_string(), None)]);
+    }
+
+    #[test]
     fn e8_a_manual_background_counts_and_a_stop_result_ends_the_shell() {
         let r = fresh();
         observe(&r, &call("a", "Bash", json!({"command": "make"})), 200);

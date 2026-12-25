@@ -1,4 +1,5 @@
 use crate::engine::EngineEventKind;
+use crate::services::model::turn::is_shell;
 use crate::services::live::WorkerMeta;
 use crate::util::text::clip_bytes_cut;
 use serde_json::Value;
@@ -397,7 +398,7 @@ fn tool_call(s: &mut Status, id: &String, name: &String, input: &Value, now: i64
     if crate::services::tasks::is_task_tool(name) {
         s.task_calls.insert(id.clone());
     }
-    if name == "Bash" {
+    if is_shell(name) {
         if input.get("run_in_background").and_then(Value::as_bool) != Some(true) {
             s.fg_bash.insert(id.clone(), now);
         }
@@ -406,7 +407,7 @@ fn tool_call(s: &mut Status, id: &String, name: &String, input: &Value, now: i64
     if name == "Monitor" {
         s.bash_cmds.insert(id.clone(), format!("monitor: {}", input.get("description").and_then(Value::as_str).unwrap_or("")));
     }
-    if name == "Monitor" || (name == "Bash" && input.get("run_in_background").and_then(Value::as_bool) == Some(true)) {
+    if name == "Monitor" || (is_shell(name) && input.get("run_in_background").and_then(Value::as_bool) == Some(true)) {
         s.expect_bg.insert(id.clone());
     }
     if matches!(name.as_str(), "TaskStop" | "KillShell") {

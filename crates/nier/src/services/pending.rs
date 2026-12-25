@@ -5,6 +5,7 @@ use crate::db::items::{self as items_q, By, NewItem};
 use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::bugs::{self, BugContext, BugKind};
+use crate::services::model::turn::is_shell;
 use crate::services::pending_preface;
 use crate::services::stream::StreamMsg;
 use serde::{Deserialize, Serialize};
@@ -72,7 +73,7 @@ pub fn permission_summary(payload: &Value) -> String {
         .or_else(|| input.as_object().and_then(|o| o.values().find_map(Value::as_str)))
         .unwrap_or("");
     let short: String = first.chars().take(60).collect();
-    let verb = if tool == "Bash" { "Run" } else { "Use" };
+    let verb = if is_shell(tool) { "Run" } else { "Use" };
     format!("{verb} {tool}: {short}")
 }
 
@@ -613,6 +614,7 @@ mod tests {
         let long = "x".repeat(100);
         let without = json!({"tool_name": "Bash", "tool_input": {"command": long}});
         assert_eq!(permission_summary(&without), format!("Run Bash: {}", "x".repeat(60)));
+        assert_eq!(permission_summary(&json!({"tool_name": "PowerShell", "tool_input": {"command": "dir"}})), "Run PowerShell: dir");
         assert_eq!(permission_summary(&json!({"tool_name": "Write", "tool_input": {"file_path": "/a/b"}})), "Use Write: /a/b");
     }
 

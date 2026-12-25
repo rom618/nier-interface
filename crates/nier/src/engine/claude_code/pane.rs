@@ -66,6 +66,31 @@ pub fn input_box_text(pane: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// The real screens of Claude Code in the Windows terminal host, one per title.
+    fn windows_screen(title: &str) -> &'static str {
+        let all = include_str!("../../../tests/fixtures/claude-2.1.358-windows.txt");
+        all.split("=== ").find_map(|s| s.strip_prefix(title)?.strip_prefix('\n')).unwrap()
+    }
+
+    #[test]
+    fn the_real_windows_screens_are_read_like_the_linux_ones() {
+        let typed = |title: &str| match read_input_box(windows_screen(title)) {
+            InputBox::Text(text) => text,
+            other => panic!("{title}: {other:?}"),
+        };
+        assert_eq!(typed("long line").replace('\n', " "), "été à la plage, « çà et là », œuf, naïve ".repeat(9).trim_end());
+        assert_eq!(typed("wide characters"), "wide: 漢字 🙂 ✅ é fin");
+        assert_eq!(typed("six lines"), "line 1 é\nline 2 é\nline 3 é\nline 4 é\nline 5 é\nline 6 é");
+        assert_eq!(typed("thirty lines pasted"), "[Pasted text #1 +29 lines]");
+        assert_eq!(typed("emptied"), "");
+        assert_eq!(typed("question closed"), "");
+        assert!(matches!(read_input_box(windows_screen("trust")), InputBox::Hidden));
+        assert!(matches!(read_input_box(windows_screen("question")), InputBox::Dialog));
+        let above = crate::engine::claude_code::ask::text_above_dialog(windows_screen("question")).unwrap();
+        let words = "Voici deux propositions, déjà vérifiées, pour la couleur de la page « Réglages » ; ".repeat(4);
+        assert_eq!(above, format!("{}\n\n- rouge, plus chaud\n- bleu, plus froid", words.trim_end()));
+    }
+
     #[test]
     fn the_input_box_is_a_prompt_line_under_a_rule_and_a_dialog_choice_is_not() {
         let ready = " ▐▛███▛█   Claude Code v2.1.337\n  ~/t/4\n──────────────\n❯ \n──────────────\n  ⏸ manual mode on\n";

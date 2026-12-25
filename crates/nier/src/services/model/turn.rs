@@ -38,6 +38,11 @@ impl TurnReply {
     }
 }
 
+/// Claude Code's shell tool: `PowerShell` on a Windows without Git Bash.
+pub fn is_shell(name: &str) -> bool {
+    matches!(name, "Bash" | "PowerShell")
+}
+
 /// A tool call that already puts something in front of the person: a Nier button that makes an item, or Claude Code's own question dialogs.
 pub fn asks_person(name: &str, input: &Value) -> bool {
     match name {

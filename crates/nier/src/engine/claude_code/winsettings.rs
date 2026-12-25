@@ -47,7 +47,9 @@ pub fn windows_deny_rules(secret: &str, home: Option<&Path>) -> Option<Vec<Strin
     let mut rules = vec![format!("Read({})", rule_path(secret))];
     rules.extend([&native, &forward, &winpath::posix(secret)].map(|p| format!("Bash(*{p}*)")));
     if let Some(rel) = &relative {
-        rules.extend(["~", "$HOME"].map(|root| format!("Bash(*{root}/{rel}*)")));
+        rules.extend(["~", "$HOME", "$USERPROFILE"].map(|root| format!("Bash(*{root}/{rel}*)")));
+        // Claude Code puts the folder in place of `$HOME` before it compares.
+        rules.extend(home.map(|h| format!("Bash(*{}/{rel}*)", winpath::backward(&h.to_string_lossy()))));
     }
     rules.extend([&native, &forward].map(|p| format!("PowerShell(*{p}*)")));
     if let Some(rel) = &relative {
@@ -130,6 +132,8 @@ mod tests {
                 "Bash(*/c/Users/Jo/.local/state/nier/client-token*)",
                 "Bash(*~/.local/state/nier/client-token*)",
                 "Bash(*$HOME/.local/state/nier/client-token*)",
+                "Bash(*$USERPROFILE/.local/state/nier/client-token*)",
+                r"Bash(*c:\users\jo/.local/state/nier/client-token*)",
                 r"PowerShell(*C:\Users\Jo\.local\state\nier\client-token*)",
                 "PowerShell(*C:/Users/Jo/.local/state/nier/client-token*)",
                 r"PowerShell(*~\.local\state\nier\client-token*)",

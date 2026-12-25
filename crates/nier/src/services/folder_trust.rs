@@ -24,9 +24,9 @@ pub fn required(c: &crate::config::Config) -> [&PathBuf; 2] {
     [&c.topics_dir, &c.scratch_dir]
 }
 
-/// Windows writes one folder with `\` or `/`, in any case, and Claude Code's keys use either.
+/// Claude Code looks a Windows folder up as `C:/x`, in the case of the folder: a key in another case does not keep its dialog away.
 fn same_key(key: &str, folder: &str) -> bool {
-    if cfg!(windows) || winpath::is_windows(folder) { winpath::same(key, folder) } else { key == folder }
+    if cfg!(windows) || winpath::is_windows(folder) { winpath::forward(key).trim_end_matches('/') == winpath::forward(folder).trim_end_matches('/') } else { key == folder }
 }
 
 pub fn is_trusted(doc: &Value, folder: &str) -> bool {
@@ -212,6 +212,13 @@ mod tests {
         let doc = serde_json::json!({"projects":{"/a":{"hasTrustDialogAccepted":true}}});
         assert!(covered(&doc, Path::new("/a/b/")));
         assert!(covered(&doc, Path::new("/a/")));
+    }
+
+    #[test]
+    fn a_windows_key_in_another_case_is_not_trust() {
+        let trusted = |key: &str| is_trusted(&serde_json::json!({"projects": {key: {KEY: true}}}), r"C:\probe\a");
+        assert!(trusted("C:/probe/a") && trusted("C:/probe/a/") && trusted(r"C:\probe\a"));
+        assert!(!trusted("C:/PROBE/A") && !trusted("c:/probe/a") && !trusted("C:/probe/ab"));
     }
 
     struct Procs(Vec<&'static str>);

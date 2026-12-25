@@ -11,6 +11,8 @@ use tokio::time::Instant;
 
 const START_WAIT: Duration = Duration::from_secs(10);
 const START_POLL: Duration = Duration::from_millis(100);
+/// Claude Code takes more than 800 characters read at once for a paste, and a pipe call is faster than its reads.
+const TYPING: Duration = Duration::from_micros(100);
 
 /// `call` fails with `NotFound` when no host listens; `start` launches one without waiting for it.
 pub trait HostLink: Send + Sync + 'static {
@@ -83,7 +85,12 @@ impl<L: HostLink> TmuxRunner for HostRunner<L> {
             HostCall::Kill(name) => absent_is_failure(self.send(Request::KillSession { name }).await),
             HostCall::List => absent_is_failure(self.send(Request::ListSessions).await),
             HostCall::Capture { name, history } => absent_is_failure(self.send(Request::Capture { name, history }).await),
-            HostCall::Input { name, bytes } => output(self.send(Request::Input { name, hex: hex::encode(bytes) }).await?),
+            HostCall::Input { name, bytes } => {
+                let pause = TYPING * u32::try_from(bytes.len()).map_err(io::Error::other)?;
+                let answer = output(self.send(Request::Input { name, hex: hex::encode(bytes) }).await?);
+                tokio::time::sleep(pause).await;
+                answer
+            }
             HostCall::LoadBuffer { buffer } => {
                 let data = stdin.ok_or_else(|| io::Error::other("load-buffer without input"))?;
                 lock(&self.buffers).insert(buffer, data);
@@ -214,6 +221,19 @@ mod tests {
         let rig = rig(vec![Err(io::Error::from(io::ErrorKind::PermissionDenied))]);
         assert_eq!(run(&rig, create()).await.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(*lock(&rig.starts), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn typing_leaves_the_program_time_to_read_and_a_paste_does_not_wait() {
+        let rig = rig((0..5).map(|_| Ok(Response::done())).collect());
+        let begun = Instant::now();
+        for _ in 0..4 {
+            assert!(run(&rig, tmux::type_literal("nier-1", &"x".repeat(200))).await.unwrap().0);
+        }
+        assert_eq!(begun.elapsed().as_millis(), 80);
+        rig.runner.run(tmux::load_buffer("b"), Some(vec![b'x'; 9000])).await.unwrap();
+        assert!(run(&rig, tmux::paste_buffer("b", "nier-1")).await.unwrap().0);
+        assert_eq!(begun.elapsed().as_millis(), 80);
     }
 
     #[tokio::test]

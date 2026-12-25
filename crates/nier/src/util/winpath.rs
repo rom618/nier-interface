@@ -74,11 +74,6 @@ pub fn fold(text: &str) -> String {
     fold_spans(text).0
 }
 
-/// Whether two spellings name the same folder.
-pub fn same(a: &str, b: &str) -> bool {
-    fold(a).trim_end_matches('/') == fold(b).trim_end_matches('/')
-}
-
 /// What `path` holds below `base`, with `/`.
 pub fn below(path: &str, base: &str) -> Option<String> {
     let path = forward(path);
@@ -115,8 +110,6 @@ mod tests {
     #[test]
     fn folding_ignores_case_and_the_number_of_separators() {
         assert_eq!(fold(r"C:\\Users\\Éva/x"), "c:/users/éva/x");
-        assert!(same(r"C:\Users\X\", "c:/users/x"));
-        assert!(!same(r"C:\Users\x", "c:/users/xy"));
         assert_eq!(below(r"C:\Users\x/.local/a", "c:/users/X").as_deref(), Some(".local/a"));
         assert_eq!(below(r"C:\Users\xy\a", r"C:\Users\x"), None);
         assert_eq!(below(r"C:\Users\x", r"C:\Users\x"), None);

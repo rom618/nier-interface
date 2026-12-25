@@ -21,7 +21,7 @@ pub fn permission_plain(payload: &Value) -> Option<String> {
     let tool = payload.get("tool_name").and_then(Value::as_str)?;
     let input = payload.get("tool_input").unwrap_or(&Value::Null);
     match tool {
-        "Bash" => text(input, "description").map(str::to_string),
+        "Bash" | "PowerShell" => text(input, "description").map(str::to_string),
         "Edit" | "MultiEdit" | "NotebookEdit" => text(input, "file_path").or_else(|| text(input, "notebook_path")).map(|p| format!("Change {p}")),
         "Write" => text(input, "file_path").map(|p| format!("Create or replace {p}")),
         "WebFetch" => text(input, "url").and_then(domain_of).map(|d| format!("Read {d}")),

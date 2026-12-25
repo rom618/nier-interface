@@ -2,6 +2,7 @@ use crate::AppState;
 use crate::util::text::clip_chars;
 use crate::db::events as events_q;
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::model::turn::is_shell;
 use crate::services::stream::StreamMsg;
 use crate::services::workers::Running;
 use serde_json::Value;
@@ -89,7 +90,7 @@ fn first_str<'a>(input: &'a Value, keys: &[&str]) -> &'a str {
 
 pub fn tool_arg(name: &str, input: &Value) -> String {
     let arg = match name {
-        "Bash" => first_str(input, &["command"]),
+        "Bash" | "PowerShell" => first_str(input, &["command"]),
         "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => first_str(input, &["file_path", "notebook_path"]),
         "Grep" | "Glob" => first_str(input, &["pattern"]),
         "WebFetch" => first_str(input, &["url"]),
@@ -105,7 +106,7 @@ pub fn verb_for(name: &str, input: &Value) -> String {
     let short = clip_chars(&arg, 60);
     let with = |verb: &str| if short.is_empty() { verb.to_string() } else { format!("{verb} {short}") };
     match name {
-        "Bash" => with("Running"),
+        "Bash" | "PowerShell" => with("Running"),
         "Read" => with("Reading"),
         "Edit" | "MultiEdit" | "NotebookEdit" => with("Editing"),
         "Write" => with("Writing"),
@@ -150,7 +151,7 @@ impl TurnState {
     pub fn tool_result(&mut self, id: &str, content: &str) {
         if let Some(t) = self.tools.iter_mut().find(|t| t.id == id) {
             t.running = false;
-            if t.name == "Bash" && content.starts_with(BG_RESULT_PREFIX) {
+            if is_shell(&t.name) && content.starts_with(BG_RESULT_PREFIX) {
                 t.background = true;
             }
             t.res = result_summary(content);

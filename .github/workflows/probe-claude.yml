@@ -1,0 +1,110 @@
+name: probe-claude
+
+on:
+  push:
+    branches: [win/probe]
+
+concurrency:
+  group: probe-claude
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - id: made
+        uses: actions/cache@v5.0.1
+        with:
+          path: nier-made
+          key: nier-made-${{ hashFiles('crates/**', 'mods/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/conpty.ps1') }}
+      - name: Rust toolchain
+        if: ${{ steps.made.outputs.cache-hit != 'true' }}
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: ${{ steps.made.outputs.cache-hit != 'true' }}
+        with:
+          workspaces: . -> target
+          cache-on-failure: true
+      - name: Build
+        if: ${{ steps.made.outputs.cache-hit != 'true' }}
+        run: |
+          & "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name probe-build -Log "$env:GITHUB_WORKSPACE/probe-logs/build.log" -- cargo build -p nier --bin nier
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:GITHUB_WORKSPACE/.github/ci/conpty.ps1" -Out "$env:RUNNER_TEMP/conpty"
+          New-Item -ItemType Directory -Force nier-made | Out-Null
+          Copy-Item target/debug/nier.exe, "$env:RUNNER_TEMP/conpty/conpty.dll", "$env:RUNNER_TEMP/conpty/OpenConsole.exe" nier-made
+          Copy-Item mods nier-made/mods -Recurse
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: nier-made
+          path: nier-made
+          include-hidden-files: true
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: probe-build
+          path: probe-logs
+
+  probe:
+    needs: build
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [git, nogit]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: nier-made
+          path: ${{ runner.temp }}/nier-made
+      # Workers take the PATH Windows records, and Claude Code also looks in the usual folder.
+      - name: Hide Git Bash
+        if: ${{ matrix.case == 'nogit' }}
+        run: Rename-Item 'C:\Program Files\Git' 'Git-hidden'
+      - name: Official installer of Claude Code
+        shell: powershell
+        run: irm https://claude.ai/install.ps1 | iex
+      - name: Probe
+        timeout-minutes: 30
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name probe-${{ matrix.case }} -Log "$env:GITHUB_WORKSPACE/probe-logs/${{ matrix.case }}-run.log" -- pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/ci/probe-claude.ps1" -Nier "$env:RUNNER_TEMP/nier-made" -Out "$env:GITHUB_WORKSPACE/probe-logs" -Case ${{ matrix.case }}'
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: probe-${{ matrix.case }}
+          path: probe-logs
+
+  publish:
+    needs: [build, probe]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: probe-*
+          path: probe-logs
+          merge-multiple: true
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # A release refuses an empty file.
+          find probe-logs -type f -size 0 -delete
+          gh release delete ci-windows-probe --cleanup-tag --yes || true
+          gh release create ci-windows-probe --prerelease --latest=false --target "$GITHUB_SHA" --title ci-windows-probe --notes "commit $GITHUB_SHA, run $GITHUB_RUN_ID" probe-logs/*

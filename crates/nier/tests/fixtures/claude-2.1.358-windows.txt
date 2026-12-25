@@ -1,0 +1,140 @@
+=== long line
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   C:\probe\first
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ été à la plage, « çà et là », œuf, naïve été à la plage, « çà et là », œuf, naïve été à la plage, « çà et là », œuf, naïve été à la plage, « çà et là », œuf, naïve été à la plage, « çà et là »,
+  œuf, naïve été à la plage, « çà et là », œuf, naïve été à la plage, « çà et là », œuf, naïve été à la plage, « çà et là », œuf, naïve été à la plage, « çà et là », œuf, naïve
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                                                                                                              ◐ medium · /effort
+=== wide characters
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   C:\probe\first
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ wide: 漢字 🙂 ✅ é fin
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                                                                                                    ctrl+y to paste deleted text
+=== six lines
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   C:\probe\first
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ line 1 é
+  line 2 é
+  line 3 é
+  line 4 é
+  line 5 é
+  line 6 é
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                                                                                                       ctrl+g to edit in Notepad
+=== thirty lines pasted
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   C:\probe\first
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ [Pasted text #1 +29 lines]
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  paste again to expand                                                                                                                                                   ctrl+y to paste deleted text
+=== emptied
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   C:\probe\first
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                                                                                                    ctrl+y to paste deleted text
+=== trust
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ C:\probe\t-back
+
+ Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+=== question
+● got 19 characters, 1 lines, sha 1e4d30e168e5
+
+✻ Worked for 0s · done 9:42 AM
+
+❯ after the early interrupt
+
+● got 25 characters, 1 lines, sha 1881d8074942
+
+✻ Cooked for 0s · done 9:42 AM
+
+❯ say: Voici deux propositions, déjà vérifiées, pour la couleur de la page « Réglages » ; Voici deux propositions, déjà vérifiées, pour la couleur de la page « Réglages » ; Voici deux propositions,
+  déjà vérifiées, pour la couleur de la page « Réglages » ; Voici deux propositions, déjà vérifiées, pour la couleur de la page « Réglages » ;
+  say:
+  say: - rouge, plus chaud
+  say: - bleu, plus froid
+  tool: AskUserQuestion {"questions":[{"header":"Colour","question":"Which colour?","multiSelect":false,"options":[{"description":"warm","label":"Red"},{"description":"cold","label":"Blue"}]}]}
+
+● Voici deux propositions, déjà vérifiées, pour la couleur de la page « Réglages » ; Voici deux propositions, déjà vérifiées, pour la couleur de la page « Réglages » ; Voici deux propositions, déjà
+  vérifiées, pour la couleur de la page « Réglages » ; Voici deux propositions, déjà vérifiées, pour la couleur de la page « Réglages » ;
+
+  - rouge, plus chaud
+  - bleu, plus froid
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Colour
+
+  Which colour?
+  ❯ 1. Red
+       warm
+    2. Blue
+       cold
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+=== question closed
+  <nier-app>Sent by the Nier app, not typed by the person.</nier-app>
+  Question #7 was a form:
+  1. Which colour?
+
+● results:
+  1. AskUserQuestion error=true The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you
+     are doing and wait for the user to tell you how to proceed.
+
+✻ Worked for 0s · done 9:42 AM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on

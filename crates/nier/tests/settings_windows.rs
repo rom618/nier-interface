@@ -47,8 +47,8 @@ fn new_session(tmux: &FakeTmux) -> Option<HostCall> {
 async fn worker() -> Worker {
     let mut env = common::env().await;
     let config = env.state.config.clone();
-    // Claude Code writes its keys with `/`, and Windows ignores their case.
-    let trusted = forward(env.dir.path()).to_lowercase();
+    // Claude Code writes its keys with `/`.
+    let trusted = forward(env.dir.path());
     std::fs::write(&config.claude_json_path, json!({"projects": {trusted: {"hasTrustDialogAccepted": true}}}).to_string()).unwrap();
 
     let exe = stable_exe::for_workers(Path::new(NIER), &env.dir.path().join("bin of José"));
@@ -142,6 +142,8 @@ async fn a_worker_start_writes_the_windows_settings_and_environment() {
         format!("Bash(*{posix}/.config/nier/agent-key*)"),
         "Bash(*~/.config/nier/agent-key*)".to_string(),
         "Bash(*$HOME/.config/nier/agent-key*)".to_string(),
+        "Bash(*$USERPROFILE/.config/nier/agent-key*)".to_string(),
+        format!("Bash(*{native}/.config/nier/agent-key*)"),
         format!(r"PowerShell(*{native}\.config\nier\agent-key*)"),
         format!("PowerShell(*{forward_home}/.config/nier/agent-key*)"),
         r"PowerShell(*~\.config\nier\agent-key*)".to_string(),
@@ -302,7 +304,7 @@ fn a_trusted_folder_is_recognised_and_written_in_both_spellings() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("claude.json");
     let (known, added) = (dir.path().join("Known"), dir.path().join("Added"));
-    std::fs::write(&file, json!({"projects": {forward(&known).to_uppercase(): {"hasTrustDialogAccepted": true}}}).to_string()).unwrap();
+    std::fs::write(&file, json!({"projects": {forward(&known): {"hasTrustDialogAccepted": true}, forward(&added).to_uppercase(): {"hasTrustDialogAccepted": true}}}).to_string()).unwrap();
     assert_eq!(folder_trust::missing(&file, &[&known, &known.join("sub")]).unwrap(), Vec::<String>::new());
     assert_eq!(folder_trust::missing(&file, &[&added]).unwrap(), [added.to_string_lossy().into_owned()]);
     folder_trust::ensure(&file, added.to_str().unwrap(), false, Duration::ZERO).unwrap();
