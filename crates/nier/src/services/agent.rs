@@ -263,6 +263,7 @@ pub async fn topic_create(state: &AppState, name: &str, kind: &str, initial_stat
     if let Some(e) = engine.filter(|e| !crate::services::topic_ops::is_engine(e)) {
         return Err(ServiceError::BadRequest(format!("unknown engine {e}")));
     }
+    crate::services::topic_ops::check_offered(&state.config, engine.unwrap_or_default())?;
     let kind = match kind {
         "area" => TopicKind::Area,
         "task" => TopicKind::Task,

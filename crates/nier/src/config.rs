@@ -1,4 +1,6 @@
 use crate::platform::{dirs, files, service};
+use crate::util::winpath;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
@@ -27,6 +29,8 @@ pub struct Config {
     pub log_days: i64,
     pub signin_user: Option<String>,
     pub claude_bin: String,
+    /// Set on Windows: no other engine can run there.
+    pub claude_code_only: bool,
     pub codex_bin: String,
     pub agy_bin: String,
     pub agy_hooks: PathBuf,
@@ -296,13 +300,31 @@ pub fn plugin_script_rules(plugin_dirs: &[PathBuf]) -> Vec<String> {
             .filter(|p| files::is_script(p))
             .collect();
         scripts.sort();
-        rules.extend(scripts.iter().map(|p| format!("Bash({}:*)", p.to_string_lossy())));
+        rules.extend(scripts.iter().flat_map(|p| winpath::spellings(&p.to_string_lossy())).map(|p| format!("Bash({p}:*)")));
     }
     rules
 }
 
 fn env_path(name: &str, default: impl FnOnce() -> PathBuf) -> PathBuf {
     std::env::var_os(name).map(PathBuf::from).unwrap_or_else(default)
+}
+
+pub fn warm_dir() -> PathBuf {
+    env_path("NIER_WARM_DIR", || dirs::runtime_dir().unwrap_or_else(std::env::temp_dir).join("cache-keepalive-fork"))
+}
+
+/// `NIER_CLAUDE_BIN`, else `claude`. On Windows a full path: the native installer's program by default, a bare name looked up on `path`.
+pub fn claude_program(windows: bool, env: Option<String>, path: Option<OsString>, home: &Path) -> String {
+    if !windows {
+        return env.unwrap_or_else(|| "claude".into());
+    }
+    let Some(name) = env.filter(|v| !v.trim().is_empty()) else { return home.join(".local").join("bin").join("claude.exe").to_string_lossy().into_owned() };
+    if name.contains(['/', '\\']) {
+        return name;
+    }
+    let in_folder = |dir: PathBuf| ["", ".exe", ".cmd", ".bat"].map(|ext| dir.join(format!("{name}{ext}")));
+    let found = path.iter().flat_map(std::env::split_paths).flat_map(in_folder).find(|p| p.extension().is_some() && p.is_file());
+    found.map_or(name, |p| p.to_string_lossy().into_owned())
 }
 
 pub fn resolve_web_dir(env: Option<PathBuf>, exe: Option<&std::path::Path>, compiled: &std::path::Path) -> Option<PathBuf> {
@@ -347,7 +369,7 @@ impl Config {
             dsn_path: env_path("NIER_CIEL_DSN", || home.join(".config/nier/ciel-dsn")),
             ciel_url: env_opt("NIER_CIEL_URL"), ciel_logs: ciel_logs_url(env_opt("NIER_CIEL_LOGS")), log_days: log_days_from(env_opt("NIER_LOG_DAYS")),
             signin_user: env_opt("NIER_SIGNIN_USER"),
-            claude_bin: std::env::var("NIER_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
+            claude_bin: claude_program(cfg!(windows), std::env::var("NIER_CLAUDE_BIN").ok(), std::env::var_os("PATH"), &home), claude_code_only: cfg!(windows),
             codex_bin: std::env::var("NIER_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
             agy_bin: std::env::var("NIER_AGY_BIN").unwrap_or_else(|_| "agy".into()),
             agy_hooks: env_path("NIER_AGY_HOOKS", || home.join(".gemini/config/hooks.json")),
@@ -372,7 +394,7 @@ impl Config {
                 .map(|v| parse_reader_repos(&v).unwrap_or_else(|e| panic!("NIER_READER_REPOS: {e}")))
                 .unwrap_or_else(|_| vec![ReaderRepo { name: "replicant".into(), root: home.join(".local/state/ccflare-concierge/briques"), kind: ReaderKind::Briques }]),
             polkit_agent: parse_polkit_agent(std::env::var("NIER_POLKIT_AGENT").ok()),
-            warm_dir: env_path("NIER_WARM_DIR", || runtime.join("cache-keepalive-fork")),
+            warm_dir: warm_dir(),
             worker_plugin_dirs: worker_plugin_dirs(std::env::var("NIER_WORKER_PLUGIN_DIRS").ok(), std::env::current_exe().ok().and_then(|p| dirs::canonical(&p).ok()).as_deref()),
             net_dir: PathBuf::from("/sys/class/net"), rate_limits_path: env_path("NIER_RATE_LIMITS", || home.join(".claude/claude-rate-limits.json")),
             usage: parse_usage(std::env::var("NIER_USAGE").ok().as_deref(), |name| std::env::var(name).ok(), &home).unwrap_or_else(|e| panic!("NIER_USAGE: {e}")),
@@ -406,6 +428,8 @@ impl Config {
     pub fn for_dir(dir: &std::path::Path) -> Self {
         let mut c = Self::from_env();
         c.db_path = dir.join("nier.db");
+        // Its tests run a fake engine that stands for each one.
+        c.claude_code_only = false;
         c.socket_path = dir.join("run/nier.sock");
         c.topics_dir = dir.join("topics");
         c.scratch_dir = dir.join("scratch");
@@ -560,19 +584,36 @@ mod tests {
         assert_eq!(worker_plugin_dirs(None, Some(&exe)), [root.join("current/mods/m")]);
     }
 
-    #[cfg_attr(windows, ignore = "until step D1")]
     #[test]
     fn worker_plugins_default_to_the_bundled_mod_and_an_empty_env_turns_them_off() {
         let bundled = worker_plugin_dirs(None, None);
         let names: Vec<_> = bundled.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["keepalive-fork", "nier"]);
         let rules = plugin_script_rules(&bundled);
-        assert_eq!(rules.len(), 2);
-        assert!(rules.iter().all(|r| r.starts_with("Bash(/")), "{rules:?}");
+        // A shell on Windows may write a script's path three ways.
+        let spellings = if cfg!(windows) { 3 } else { 1 };
+        assert_eq!(rules.len(), 2 * spellings);
+        assert_eq!(rules.iter().filter(|r| r.starts_with("Bash(/")).count(), 2, "{rules:?}");
         assert!(rules.iter().any(|r| r.ends_with("/mods/nier/skills/nier/scripts/agent-client.py:*)")), "{rules:?}");
         assert!(rules.iter().any(|r| r.ends_with("/mods/nier/skills/item-triage/scripts/triage.py:*)")), "{rules:?}");
         assert!(worker_plugin_dirs(Some(String::new()), None).is_empty());
-        assert_eq!(worker_plugin_dirs(Some("/a:/b".into()), None), [PathBuf::from("/a"), PathBuf::from("/b")]);
+        assert_eq!(worker_plugin_dirs(Some(format!("/a{}/b", dirs::LIST_SEP)), None), [PathBuf::from("/a"), PathBuf::from("/b")]);
+    }
+
+    #[test]
+    fn claude_is_the_native_installers_program_on_windows_and_a_bare_name_is_looked_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Path::new("/h");
+        assert_eq!(claude_program(false, None, None, home), "claude");
+        assert_eq!(claude_program(false, Some("x".into()), None, home), "x");
+        let native = home.join(".local").join("bin").join("claude.exe").to_string_lossy().into_owned();
+        assert_eq!(claude_program(true, None, None, home), native);
+        assert_eq!(claude_program(true, Some(" ".into()), None, home), native);
+        assert_eq!(claude_program(true, Some("/opt/claude".into()), None, home), "/opt/claude");
+        let path = Some(dir.path().as_os_str().to_owned());
+        assert_eq!(claude_program(true, Some("claude".into()), path.clone(), home), "claude");
+        std::fs::write(dir.path().join("claude.cmd"), "").unwrap();
+        assert_eq!(claude_program(true, Some("claude".into()), path, home), dir.path().join("claude.cmd").to_string_lossy());
     }
 
     #[test]

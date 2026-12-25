@@ -61,6 +61,10 @@ pub fn is_engine(id: &str) -> bool {
     EngineKind::parse(id).is_some()
 }
 
+pub fn check_offered(config: &crate::config::Config, engine: &str) -> ServiceResult<()> {
+    crate::engine::profile::refusal(config, engine).map_or(Ok(()), |why| Err(ServiceError::BadRequest(why)))
+}
+
 pub fn engine_ids() -> Vec<&'static str> {
     EngineKind::ALL.iter().map(|k| k.id()).collect()
 }
@@ -123,6 +127,7 @@ pub async fn set_default_engine(state: &AppState, topic_id: i64, engine: &str) -
     if !is_engine(engine) {
         return Err(ServiceError::BadRequest(format!("unknown engine {engine}")));
     }
+    check_offered(&state.config, engine)?;
     let topic = q::get_topic(&state.pool, topic_id).await?.ok_or(ServiceError::NotFound)?;
     if topic.kind == "chat" {
         return Err(ServiceError::Conflict("the Chat topic keeps its engine".into()));
@@ -138,6 +143,7 @@ pub async fn set_engine(state: &AppState, thread_id: i64, engine: &str) -> Servi
     if !is_engine(engine) {
         return Err(ServiceError::BadRequest(format!("engine must be one of {}", engine_ids().join(", "))));
     }
+    check_offered(&state.config, engine)?;
     let thread = q::get_thread(&state.pool, thread_id).await?.ok_or(ServiceError::NotFound)?;
     if thread.state == "done" {
         return Err(ServiceError::Conflict("thread is done".into()));
@@ -197,7 +203,7 @@ pub struct EngineView {
 
 pub async fn engines(state: &AppState, refresh: bool) -> Vec<EngineView> {
     let mut out = Vec::new();
-    for profile in crate::engine::profile::profiles() {
+    for profile in crate::engine::profile::profiles().iter().filter(|p| crate::engine::profile::available(&state.config, p.kind)) {
         let name = profile.id;
         let (models, models_error) = if state.engine.has(name, "models") {
             match models::list(state, name, refresh).await {

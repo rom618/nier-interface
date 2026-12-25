@@ -211,6 +211,16 @@ pub fn profiles() -> &'static [EngineProfile] {
     &PROFILES
 }
 
+/// Codex and Antigravity start through `sh` and a FIFO, pi is a Unix launcher: a `claude_code_only` Nier offers Claude Code alone.
+pub fn available(config: &Config, kind: EngineKind) -> bool {
+    !config.claude_code_only || kind == EngineKind::DEFAULT
+}
+
+/// Why this Nier refuses `engine`, when it is one it knows and cannot run.
+pub fn refusal(config: &Config, engine: &str) -> Option<String> {
+    profile_of(engine).filter(|p| !available(config, p.kind)).map(|p| format!("{} is not available in Nier on Windows yet", p.label))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

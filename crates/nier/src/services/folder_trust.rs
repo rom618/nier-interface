@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use crate::platform::files;
 use crate::services::procs::{ProcFs, ProcessLister, claude_processes};
+use crate::util::winpath;
 
 pub const KEY: &str = "hasTrustDialogAccepted";
 const REREADS: usize = 3;
@@ -23,8 +24,14 @@ pub fn required(c: &crate::config::Config) -> [&PathBuf; 2] {
     [&c.topics_dir, &c.scratch_dir]
 }
 
+/// Windows writes one folder with `\` or `/`, in any case, and Claude Code's keys use either.
+fn same_key(key: &str, folder: &str) -> bool {
+    if cfg!(windows) || winpath::is_windows(folder) { winpath::same(key, folder) } else { key == folder }
+}
+
 pub fn is_trusted(doc: &Value, folder: &str) -> bool {
-    doc.get("projects").and_then(|p| p.get(folder)).and_then(|p| p.get(KEY)).and_then(Value::as_bool) == Some(true)
+    let trusted = |entry: &Value| entry.get(KEY).and_then(Value::as_bool) == Some(true);
+    doc.get("projects").and_then(Value::as_object).is_some_and(|all| all.iter().any(|(key, entry)| same_key(key, folder) && trusted(entry)))
 }
 
 pub(crate) fn read(path: &Path) -> ServiceResult<Value> {
@@ -61,6 +68,8 @@ pub fn blocked_message(label: &str, missing: &[String]) -> String {
 }
 
 pub async fn check_worker_start(state: &AppState, engine: &str) -> ServiceResult<()> {
+    // Every worker start comes through here, also of a thread brought from a Linux Nier.
+    crate::services::topic_ops::check_offered(&state.config, engine)?;
     let Some(p) = crate::engine::profile_of(engine).filter(|p| p.trust_dialog) else { return Ok(()) };
     let path = state.config.claude_json_path.clone();
     let dirs: Vec<PathBuf> = required(&state.config).into_iter().filter(|d| d.exists()).cloned().collect();
@@ -83,9 +92,12 @@ pub fn add_trust(doc: &mut Value, folder: &str) -> ServiceResult<()> {
     let root = doc.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json is not an object".into()))?;
     let projects = root.entry("projects").or_insert_with(|| Value::Object(Map::new()));
     let projects = projects.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json projects is not an object".into()))?;
-    let entry = projects.entry(folder).or_insert_with(|| Value::Object(Map::new()));
-    let entry = entry.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json project entry is not an object".into()))?;
-    entry.insert(KEY.to_string(), Value::Bool(true));
+    let keys = if winpath::drive(folder).is_some() { vec![winpath::backward(folder), winpath::forward(folder)] } else { vec![folder.to_string()] };
+    for key in keys {
+        let entry = projects.entry(key).or_insert_with(|| Value::Object(Map::new()));
+        let entry = entry.as_object_mut().ok_or_else(|| ServiceError::Conflict("claude.json project entry is not an object".into()))?;
+        entry.insert(KEY.to_string(), Value::Bool(true));
+    }
     Ok(())
 }
 
@@ -187,7 +199,6 @@ pub async fn repos_for_worker(state: &AppState, engine: &str) -> Option<PathBuf>
 mod tests {
     use super::*;
 
-    #[cfg_attr(windows, ignore = "until step D1")]
     #[test]
     fn missing_lists_only_folders_without_trust_on_themselves_or_a_parent() {
         let d = tempfile::tempdir().unwrap();
@@ -196,7 +207,6 @@ mod tests {
         assert_eq!(missing(&f, &[&PathBuf::from("/a"), &PathBuf::from("/b"), &PathBuf::from("/p/q/r")]).unwrap(), vec!["/b"]);
     }
 
-    #[cfg_attr(windows, ignore = "until step D1")]
     #[test]
     fn a_trailing_slash_does_not_hide_a_trusted_parent() {
         let doc = serde_json::json!({"projects":{"/a":{"hasTrustDialogAccepted":true}}});

@@ -424,13 +424,17 @@ async fn uc_migrate_7_trust_key_is_added_and_everything_else_keeps_its_place() {
     let topics = fx.env.state.config.topics_dir.to_string_lossy().into_owned();
     let scratch = fx.env.state.config.scratch_dir.to_string_lossy().into_owned();
     let repos = fx.env.state.config.repos_dir.to_string_lossy().into_owned();
-    let expect = json!({"zeta": 1, "projects": {"/b": {"x": 1}, "/a": {"k": 2}, topics.as_str(): {"hasTrustDialogAccepted": true}, scratch.as_str(): {"hasTrustDialogAccepted": true}, repos.as_str(): {"hasTrustDialogAccepted": true}}, "alpha": [1, 2]});
+    let added: Vec<String> = [&topics, &scratch, &repos].into_iter().flat_map(|d| trust_keys(d)).collect();
+    let mut expect = json!({"zeta": 1, "projects": {"/b": {"x": 1}, "/a": {"k": 2}}, "alpha": [1, 2]});
+    for key in &added {
+        expect["projects"][key.as_str()] = json!({"hasTrustDialogAccepted": true});
+    }
     let got: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap()).unwrap();
     assert_eq!(got, expect);
     let keys: Vec<&String> = got.as_object().unwrap().keys().collect();
     assert_eq!(keys, vec!["zeta", "projects", "alpha"]);
     let projects: Vec<&String> = got["projects"].as_object().unwrap().keys().collect();
-    assert_eq!(projects, vec!["/b", "/a", &topics, &scratch, &repos]);
+    assert_eq!(projects, ["/b", "/a"].into_iter().chain(added.iter().map(String::as_str)).collect::<Vec<_>>());
     assert!(!fx.env.state.config.claude_json_path.with_extension("json.nier-tmp").exists());
 }
 
@@ -461,7 +465,7 @@ async fn uc_migrate_7_trust_creates_a_missing_claude_json() {
     let r = migrate::trust_only(&fx.env.state, &FakeProcs::default(), &fx.opts(false)).unwrap();
     assert!(r.ok, "{:?}", r.lines);
     let got: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(got["projects"].as_object().unwrap().len(), 3);
+    assert_eq!(got["projects"].as_object().unwrap().len(), 3 * trust_keys("d").len());
     assert!(trust_backups(&fx).is_empty());
 }
 
@@ -478,6 +482,11 @@ async fn uc_migrate_7_a_trusted_parent_counts_as_trusted() {
     assert!(trust_backups(&fx).is_empty());
 }
 
+/// Claude's trust keys for one folder: on Windows both slash spellings are written.
+fn trust_keys(dir: &str) -> Vec<String> {
+    if cfg!(windows) { vec![dir.to_string(), dir.replace('\\', "/")] } else { vec![dir.to_string()] }
+}
+
 fn trust_backups(fx: &Fx) -> Vec<String> {
     let path = &fx.env.state.config.claude_json_path;
     let prefix = format!("{}.before-nier-", path.file_name().unwrap().to_string_lossy());
@@ -490,7 +499,7 @@ async fn trust_at_start_writes_when_no_claude_runs_and_reports_otherwise() {
     fx.claude_json(r#"{"projects":{}}"#);
     migrate::trust::at_start(&fx.env.state, &FakeProcs::default(), Duration::ZERO).await;
     let text = std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap();
-    assert_eq!(text.matches("\"hasTrustDialogAccepted\": true").count(), 3, "{text}");
+    assert_eq!(text.matches("\"hasTrustDialogAccepted\": true").count(), 3 * trust_keys("d").len(), "{text}");
     assert_eq!(trust_backups(&fx).len(), 1);
     fx.claude_json(r#"{"projects":{}}"#);
     let running = FakeProcs { procs: vec![ProcInfo { pid: 777, comm: "claude".into(), cwd: PathBuf::from("/x") }], tmux: vec![] };

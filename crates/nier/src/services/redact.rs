@@ -1,4 +1,5 @@
 use crate::util::sync::lock;
+use crate::util::winpath;
 use crate::AppState;
 use crate::error::{ServiceError, ServiceResult};
 use serde_json::Value;
@@ -18,6 +19,9 @@ struct Cached {
 static CACHE: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
 
 pub fn forms(paths: &[String], home: &Path) -> Vec<String> {
+    if winpath::is_windows(&home.to_string_lossy()) {
+        return windows_forms(paths, &home.to_string_lossy());
+    }
     let home = home.to_string_lossy().trim_end_matches('/').to_string();
     let mut out: Vec<String> = Vec::new();
     for p in paths {
@@ -50,8 +54,73 @@ pub fn forms(paths: &[String], home: &Path) -> Vec<String> {
     out
 }
 
+/// Each private path as `~/...`, `C:/...` and `/c/...`; `hits` then ignores case and the kind and number of separators.
+fn windows_forms(paths: &[String], home: &str) -> Vec<String> {
+    let home = winpath::forward(home).trim_end_matches('/').to_string();
+    let mut out: Vec<String> = Vec::new();
+    for p in paths {
+        let p = winpath::forward(p).trim_end_matches('/').to_string();
+        let p = winpath::from_posix(&p).unwrap_or(p);
+        if p.is_empty() || p == "~" {
+            continue;
+        }
+        let (full, relative) = match p.strip_prefix("~/") {
+            Some(rest) => (format!("{home}/{rest}"), Some(rest.to_string())),
+            None => (p.clone(), winpath::below(&p, &home)),
+        };
+        // A share keeps its `\\`, by which `hits` knows a Windows list.
+        let full = if full.starts_with("//") { winpath::backward(&full) } else { full };
+        let git_bash = winpath::drive(&full).map(|_| winpath::posix(&full));
+        for form in relative.map(|r| format!("~/{r}")).into_iter().chain([full]).chain(git_bash) {
+            if !out.contains(&form) {
+                out.push(form);
+            }
+        }
+    }
+    out
+}
+
+fn windows_list(paths: &[String]) -> bool {
+    paths.iter().any(|p| winpath::is_windows(p))
+}
+
 fn hits(text: &str, paths: &[String]) -> bool {
+    if windows_list(paths) {
+        let text = winpath::fold(text);
+        return paths.iter().any(|p| !p.is_empty() && text.contains(&winpath::fold(p)));
+    }
     paths.iter().any(|p| !p.is_empty() && text.contains(p.as_str()))
+}
+
+/// Every word a private path touches becomes one mark: a Windows user folder may hold spaces.
+fn mask(text: &str, paths: &[String]) -> String {
+    let (folded, spans) = winpath::fold_spans(text);
+    let mut words: Vec<(usize, usize)> = Vec::new();
+    for needle in paths.iter().map(|p| winpath::fold(p)).filter(|n| !n.is_empty()) {
+        for (at, found) in folded.match_indices(&needle) {
+            let (from, to) = (spans[at].0, spans[at + found.len() - 1].1);
+            let from = text[..from].char_indices().rfind(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
+            let to = text[to..].find(char::is_whitespace).map_or(text.len(), |i| to + i);
+            words.push((from, to));
+        }
+    }
+    words.sort_unstable();
+    let (mut out, mut done) = (String::with_capacity(text.len()), 0);
+    let mut open: Option<(usize, usize)> = None;
+    for (from, to) in words.into_iter().chain([(text.len() + 1, text.len() + 1)]) {
+        match &mut open {
+            Some((_, end)) if from <= *end => *end = (*end).max(to),
+            _ => {
+                if let Some((start, end)) = open.replace((from, to)) {
+                    out.push_str(&text[done..start]);
+                    out.push_str(MARK);
+                    done = end;
+                }
+            }
+        }
+    }
+    out.push_str(&text[done..]);
+    out
 }
 
 pub fn redact(kind: &str, text: &str, paths: &[String]) -> (String, bool) {
@@ -60,6 +129,9 @@ pub fn redact(kind: &str, text: &str, paths: &[String]) -> (String, bool) {
     }
     if matches!(kind, "tool_call" | "tool_result") {
         return (MARK.to_string(), true);
+    }
+    if windows_list(paths) {
+        return (mask(text, paths), true);
     }
     let mut out = String::with_capacity(text.len());
     let mut token_start: Option<usize> = None;
@@ -238,5 +310,35 @@ mod tests {
         let (b, c) = redact_body("assistant_text", &text, &paths);
         assert!((b["text"] == "open [private] now") && c);
         assert_eq!(redact_body("usage", &text, &paths), (text.clone(), false));
+    }
+
+    fn windows(items: &[&str]) -> Vec<String> {
+        forms(&items.iter().map(|s| s.to_string()).collect::<Vec<_>>(), Path::new(r"C:\Users\Jo Éva"))
+    }
+
+    #[test]
+    fn a_windows_path_is_listed_under_home_on_its_drive_and_as_git_bash_names_it() {
+        let all = ["~/Vault", "C:/Users/Jo Éva/Vault", "/c/Users/Jo Éva/Vault"];
+        for line in [r"C:\Users\Jo Éva\Vault\", "c:/users/jo éva/Vault", r"~\Vault", "~/Vault", "/c/Users/Jo Éva/Vault"] {
+            let got = windows(&[line]);
+            assert_eq!(got.iter().map(|f| winpath::fold(f)).collect::<Vec<_>>(), all.map(winpath::fold), "{line}: {got:?}");
+        }
+        assert_eq!(windows(&[r"D:\gate"]), ["D:/gate", "/d/gate"]);
+        assert_eq!(windows(&[r"\\nas\share\x"]), [r"\\nas\share\x"]);
+        assert_eq!(windows(&["~"]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn every_windows_spelling_is_hidden() {
+        let paths = windows(&[r"C:\Users\Jo Éva\Vault"]);
+        let spellings = [r"C:\Users\Jo Éva\Vault\a.txt", r"C:\\Users\\Jo Éva\\Vault\\a.txt", "C:/Users/Jo Éva/Vault/a.txt", r"C:\Users\Jo Éva/Vault/a.txt", "/c/Users/Jo Éva/Vault/a.txt", "c:/users/jo éva/VAULT/a.txt", r"~\Vault\a.txt", "~/vault/a.txt", r"/mnt/c/Users/Jo Éva/Vault"];
+        for spelled in spellings {
+            let (text, changed) = redact("assistant_text", &format!("see\n{spelled} now"), &paths);
+            assert!(changed && text.ends_with(" now") && !text.to_lowercase().contains("vault"), "{spelled}: {text:?}");
+            let call = serde_json::json!({"name": "Bash", "input": {"command": format!("cat \"{spelled}\"")}});
+            assert_eq!(redact_body("tool_call", &call, &paths).0["input"], "[private]", "{spelled}");
+        }
+        assert_eq!(redact("user_text", r"a C:\Users\Jo Éva\Vault\x and ~\Vault b", &paths).0, "a [private] and [private] b");
+        assert_eq!(redact("user_text", r"C:\Users\Jo Éva\Vaul and Vault", &paths), (r"C:\Users\Jo Éva\Vaul and Vault".to_string(), false));
     }
 }

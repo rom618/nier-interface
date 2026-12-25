@@ -5,6 +5,7 @@ use super::pane::{input_box_shown, read_input_box};
 use super::tmux::{self, TmuxRunner};
 use super::tail::{TailStart, resume_point};
 use super::transcript::project_dir;
+use super::winsettings;
 use crate::config::PermissionJudge;
 use crate::engine::profile::FALLBACK_PREFIX as NAME_PREFIX;
 use crate::engine::{ContextRead, Engine, SessionRead, EngineError, EngineEvent, EngineResult, InputBox, Key, WorkerHandle, WorkerSpec, handoff_prompt};
@@ -111,6 +112,10 @@ pub fn secret_deny_rules(secrets: &[PathBuf], home: Option<&Path>) -> Vec<String
     let mut rules = Vec::new();
     for path in secrets {
         let abs = path.to_string_lossy();
+        if let Some(windows) = winsettings::windows_deny_rules(&abs, home) {
+            rules.extend(windows);
+            continue;
+        }
         rules.push(format!("Read(/{abs})"));
         rules.push(format!("Bash(*{abs}*)"));
         if let Some(rel) = home.and_then(|h| path.strip_prefix(h).ok()) {
@@ -132,20 +137,17 @@ fn with_plugins_off(mut settings: serde_json::Value, disabled_plugins: &[String]
 pub const NIER_MCP_RULE: &str = "mcp__nier__*";
 
 pub fn settings_json(nier_exe: &Path, cwd: &Path, extra_allow: &[String], deny: &[String], disabled_plugins: &[String], plugin_dirs: &[PathBuf], judge: PermissionJudge) -> String {
-    let quoted = tmux::shell_quote(&nier_exe.to_string_lossy());
-    let command = format!("{quoted} hook permission");
-    let status = format!("{quoted} hook status");
-    let handoffs = format!("/{}/handoffs/**", cwd.to_string_lossy());
+    let (hook, status) = winsettings::commands(nier_exe);
+    let handoffs = format!("{}/handoffs/**", winsettings::rule_path(&cwd.to_string_lossy()));
     let mut allow = vec![format!("Write({handoffs})"), format!("Edit({handoffs})"), NIER_MCP_RULE.to_string()];
     allow.extend(extra_allow.iter().cloned());
     let mut settings = json!({
         "permissions": {"allow": allow, "deny": deny},
-        "hooks": {"PermissionRequest": [{"matcher": judge.hook_matcher(), "hooks": [{"type": "command", "command": command, "timeout": 86400}]}]},
+        "hooks": {"PermissionRequest": [{"matcher": judge.hook_matcher(), "hooks": [hook]}]},
         "statusLine": {"type": "command", "command": status}
     });
     if !plugin_dirs.is_empty() {
-        let dirs: Vec<String> = plugin_dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect();
-        settings["env"] = json!({"CLAUDE_CODE_PLUGIN_DIRS": dirs.join(":")});
+        settings["env"] = json!({"CLAUDE_CODE_PLUGIN_DIRS": winsettings::plugin_list(plugin_dirs)});
     }
     with_plugins_off(settings, disabled_plugins)
 }
@@ -398,6 +400,7 @@ impl ClaudeCodeEngine {
 #[async_trait]
 impl Engine for ClaudeCodeEngine {
     async fn start(&self, spec: WorkerSpec) -> EngineResult<WorkerHandle> {
+        let spec = winsettings::prepare(spec, &self.cfg.claude_bin, &self.cfg.nier_exe)?;
         std::fs::create_dir_all(&spec.settings_dir).map_err(|e| EngineError::Failed(format!("settings dir: {e}")))?;
         let settings = spec.settings_dir.join("settings.json");
         let mcp = spec.settings_dir.join("mcp.json");

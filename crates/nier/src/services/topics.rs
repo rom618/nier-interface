@@ -254,6 +254,7 @@ async fn create_any(state: &AppState, name: &str, kind: TopicKind, parent_topic:
     if let Some(e) = engine.filter(|e| !crate::services::topic_ops::is_engine(e)) {
         return Err(ServiceError::BadRequest(format!("unknown engine {e}")));
     }
+    crate::services::topic_ops::check_offered(&state.config, engine.unwrap_or_default())?;
     let now = now_ms();
     if let Some(parent_id) = parent_topic {
         let parent = q::get_topic(&state.pool, parent_id).await?.ok_or(ServiceError::NotFound)?;

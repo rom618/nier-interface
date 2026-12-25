@@ -146,7 +146,7 @@ fn holds_address(topic: &tq::TopicRow) -> bool {
 pub use crate::services::model::laposte::topics_changed;
 
 fn cfg(state: &AppState) -> ServiceResult<LaposteConfig> {
-    state.config.laposte.clone().ok_or_else(|| ServiceError::Conflict("La Poste is off on this Nier (NIER_LAPOSTE)".into()))
+    link::usable(state).ok_or_else(|| ServiceError::Conflict(if cfg!(windows) { link::UNAVAILABLE } else { "La Poste is off on this Nier (NIER_LAPOSTE)" }.into()))
 }
 
 fn unavailable(e: RpcError) -> ServiceError {
@@ -235,7 +235,7 @@ async fn cli(state: &AppState) -> ServiceResult<Arc<Rpc>> {
 }
 
 pub fn spawn(state: &AppState) -> Option<(tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>)> {
-    let cfg = state.config.laposte.clone()?;
+    let cfg = link::usable(state)?;
     state.laposte.set_status("connecting", None);
     let retry = Duration::from_millis(cfg.retry_ms);
     let s = state.clone();

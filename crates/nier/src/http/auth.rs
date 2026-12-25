@@ -14,6 +14,9 @@ use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use serde::Deserialize;
 use std::sync::Arc;
 
+/// What holds the workers' terminals.
+const TERMINALS: &str = if cfg!(windows) { "terminal host" } else { "tmux server" };
+
 pub const CLIENT_HEADER: &str = "x-nier-client";
 pub const GATE_HEADER: &str = "x-nier-gate";
 
@@ -37,7 +40,7 @@ async fn refuse_agent(state: &AppState, peer: Option<Peer>, what: String) -> Opt
     match verdict {
         Verdict::NotAgent | Verdict::Remote => None,
         Verdict::Agent { pid, pane_comm } => {
-            bugs::report(state, BugKind::ClientTokenFromAgent, None, &format!("pid {pid} ({pane_comm}) under Nier's tmux server reached {what}")).await;
+            bugs::report(state, BugKind::ClientTokenFromAgent, None, &format!("pid {pid} ({pane_comm}) under Nier's {TERMINALS} reached {what}")).await;
             Some(ServiceError::Forbidden(format!("Nier's own key was sent by an agent's process (pid {pid}, {pane_comm} in Nier's agent sessions); agents use their own key: NIER_AGENT_KEY with the nier skill, or Nier's MCP tools; if a route is missing, ask the person")).into_response())
         }
         Verdict::Unknown(reason) => {
