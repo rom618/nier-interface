@@ -87,6 +87,7 @@ pub async fn run(state: &AppState, item_id: i64) -> ServiceResult<ItemView> {
     if !cmd.is_absolute() {
         return Err(ServiceError::BadRequest("the script path is not absolute".into()));
     }
+    crate::services::topic_files::check_script_path(&cmd)?;
     if !cmd.is_file() {
         if again.is_some() {
             return Err(ServiceError::Conflict("the script file no longer exists; ask the agent for a new one".into()));
@@ -133,7 +134,8 @@ async fn claim(state: &AppState, item: &ItemRow, log_path: PathBuf, again: Optio
     if run.sudo && run.again.is_some() {
         let _ = std::fs::copy(&run.log, run.file.with_extension("prev"));
     }
-    log.set_len(0).map_err(unwritable)?;
+    // An append handle cannot truncate on Windows.
+    std::fs::OpenOptions::new().write(true).truncate(true).open(&run.log).map_err(unwritable)?;
     Ok((run, log))
 }
 

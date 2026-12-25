@@ -32,6 +32,10 @@ struct Source {
     pool: SqlitePool,
 }
 
+fn json_text(path: &Path) -> String {
+    serde_json::to_string(&path.to_string_lossy()).unwrap()
+}
+
 async fn source() -> Source {
     let dir = tempfile::tempdir().unwrap();
     let cfg = config(dir.path());
@@ -73,7 +77,7 @@ async fn source() -> Source {
     write(&t1.join("out/result.txt"), "result");
     write(&t2.join("in/secret.txt"), "other topic file");
     write(&cfg.scratch_dir.join("1/work/data.bin"), "scratch data");
-    let line = |cwd: &Path| format!("{{\"type\":\"user\",\"cwd\":\"{}\",\"message\":\"hi\"}}\n", cwd.display());
+    let line = |cwd: &Path| format!("{{\"type\":\"user\",\"cwd\":{},\"message\":\"hi\"}}\n", json_text(cwd));
     write(&proj1.join("sess1.jsonl"), &format!("{}{}", line(&t1), line(&t1.join("work"))));
     write(&proj1.join("sess1/subagents/agent-a1.jsonl"), &line(&t1));
     write(&proj2.join("sess9.jsonl"), &line(&t2));
@@ -114,7 +118,6 @@ async fn exported(src: &Source, topics: &[i64], with_scratch: bool) -> (tempfile
     (out_dir, out, report)
 }
 
-#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn export_then_import_remaps_ids_paths_and_files() {
     let src = source().await;
@@ -192,7 +195,7 @@ async fn export_then_import_remaps_ids_paths_and_files() {
         assert_eq!(n, 0, "{sql}");
     }
     let log: String = sqlx::query_scalar("SELECT log_path FROM items WHERE short = 'water'").fetch_one(&tpool).await.unwrap();
-    assert_eq!(log, new_topic_dir.join("out/run.log").to_string_lossy());
+    assert_eq!(Path::new(&log), new_topic_dir.join("out/run.log"));
     assert_eq!(count(&tpool, "SELECT count(*) FROM items WHERE short = 'water' AND laposte_mid IS NULL").await, 1);
 
     let (state, line): (String, Option<String>) = sqlx::query_as("SELECT state, closed_line FROM items WHERE short = 'rm'").fetch_one(&tpool).await.unwrap();
@@ -226,11 +229,11 @@ async fn export_then_import_remaps_ids_paths_and_files() {
     let main = std::fs::read_to_string(new_proj.join("sess1.jsonl")).unwrap();
     let lines: Vec<&str> = main.lines().collect();
     assert_eq!(lines.len(), 2);
-    assert!(lines[0].contains(&format!("\"cwd\":\"{}\"", new_topic_dir.display())), "{}", lines[0]);
-    assert!(lines[1].contains(&format!("\"cwd\":\"{}/work\"", new_topic_dir.display())));
+    assert!(lines[0].contains(&format!("\"cwd\":{}", json_text(&new_topic_dir))), "{}", lines[0]);
+    assert!(lines[1].contains(&format!("\"cwd\":{}", json_text(&new_topic_dir.join("work")))), "{}", lines[1]);
     assert!(!main.contains(&src_root));
     let sub = std::fs::read_to_string(new_proj.join("sess1/subagents/agent-a1.jsonl")).unwrap();
-    assert!(sub.contains(&new_topic_dir.to_string_lossy().into_owned()));
+    assert!(sub.contains(json_text(&new_topic_dir).trim_matches('"')));
     assert!(!tcfg.claude_projects_dir.join(project_dir_name(&tcfg.topics_dir.join("2"))).exists());
     assert!(export.lines.iter().any(|l| l.contains("gone.jsonl") && l.starts_with("WARN")), "{:?}", export.lines);
 

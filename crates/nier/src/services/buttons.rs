@@ -10,6 +10,7 @@ use crate::services::item_wait::{self, WaitIn};
 use crate::services::{items, pending};
 use crate::services::stream::StreamMsg;
 use serde_json::{Value, json};
+use std::path::Path;
 
 pub use crate::services::model::verb::{REGISTRY, Verb};
 
@@ -54,8 +55,11 @@ pub fn validate(verb: &Verb, text: &str, data: Option<&Value>) -> Result<(), Str
     if verb.name == "todo-wait" && WaitIn::from_data(data)?.is_empty() {
         return Err("give data.not_before or data.after_item (null clears)".into());
     }
-    if verb.name == "run-script" && data.and_then(|d| d.get("cmd")).and_then(Value::as_str).is_some_and(|c| !c.starts_with('/')) {
-        return Err("data.cmd must be an absolute path".into());
+    if verb.name == "run-script" && let Some(cmd) = data.and_then(|d| d.get("cmd")).and_then(Value::as_str) {
+        if !cmd.starts_with('/') && !Path::new(cmd).is_absolute() {
+            return Err("data.cmd must be an absolute path".into());
+        }
+        crate::services::topic_files::check_script_path(Path::new(cmd)).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -69,8 +73,9 @@ pub fn item_id_of(data: Option<&Value>) -> Option<i64> {
 }
 
 fn script_name(cmd: &str) -> String {
-    let program = cmd.split_whitespace().next().unwrap_or(cmd);
-    program.rsplit('/').next().unwrap_or(program).to_string()
+    // A Windows user folder often holds a space, so a file that exists is the whole program.
+    let program = if cfg!(windows) && Path::new(cmd).is_file() { cmd } else { cmd.split_whitespace().next().unwrap_or(cmd) };
+    program.rsplit(std::path::is_separator).next().unwrap_or(program).to_string()
 }
 
 pub use crate::services::model::verb::lookup;

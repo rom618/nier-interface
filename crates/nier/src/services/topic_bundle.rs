@@ -2,11 +2,12 @@ use crate::platform::{dirs, shell};
 use crate::db::bundle::JsonRow;
 use crate::engine::claude_code::transcript::project_dir_name;
 use crate::error::{ServiceError, ServiceResult};
+use crate::services::topic_files::windows_name_problem;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 
 pub const FORMAT: u32 = 1;
 pub const MANIFEST: &str = "manifest.json";
@@ -47,9 +48,13 @@ pub fn host_name() -> String {
 }
 
 pub fn under<'a>(path: &'a str, base: &str) -> Option<&'a str> {
-    let base = base.trim_end_matches('/');
+    let base = base.trim_end_matches(is_separator);
     let rest = path.strip_prefix(base)?;
-    (rest.is_empty() || rest.starts_with('/')).then_some(rest)
+    (rest.is_empty() || rest.starts_with(is_separator)).then_some(rest)
+}
+
+fn separator_of(dst: &str) -> char {
+    if cfg!(windows) && dst.contains('\\') { '\\' } else { '/' }
 }
 
 #[derive(Clone, Debug)]
@@ -69,14 +74,14 @@ impl PathMap {
     pub fn rewrite(&self, path: &str) -> String {
         for (src, dst) in [(&self.src_topics, &self.dst_topics), (&self.src_scratch, &self.dst_scratch)] {
             let Some(rest) = under(path, src) else { continue };
-            let tail = rest.trim_start_matches('/');
-            let (first, after) = tail.split_once('/').map(|(a, b)| (a, format!("/{b}"))).unwrap_or((tail, String::new()));
+            let tail = rest.trim_start_matches(is_separator);
+            let (first, after) = tail.split_at(tail.find(is_separator).unwrap_or(tail.len()));
             if let Some(new) = first.parse::<i64>().ok().and_then(|old| self.topics.get(&old)) {
-                return format!("{}/{new}{after}", dst.trim_end_matches('/'));
+                return format!("{}{}{new}{after}", dst.trim_end_matches(is_separator), separator_of(dst));
             }
         }
         match under(path, &self.src_home) {
-            Some(rest) => format!("{}{rest}", self.dst_home.trim_end_matches('/')),
+            Some(rest) => format!("{}{rest}", self.dst_home.trim_end_matches(is_separator)),
             None => path.to_string(),
         }
     }
@@ -105,9 +110,10 @@ impl PathMap {
     pub fn transcript_path(&self, path: &str, start_cwd: Option<&str>) -> String {
         match under(path, &self.src_projects) {
             Some(rest) => {
-                let tail = rest.trim_start_matches('/');
-                match tail.split_once('/') {
-                    Some((dir, after)) => format!("{}/{}/{after}", self.dst_projects.trim_end_matches('/'), self.project_dir(dir, start_cwd)),
+                let tail = rest.trim_start_matches(is_separator);
+                let s = separator_of(&self.dst_projects);
+                match tail.split_once(is_separator) {
+                    Some((dir, after)) => format!("{}{s}{}{s}{after}", self.dst_projects.trim_end_matches(is_separator), self.project_dir(dir, start_cwd)),
                     None => self.rewrite(path),
                 }
             }
@@ -116,7 +122,7 @@ impl PathMap {
     }
 
     pub fn projects_relative<'a>(&self, path: &'a str) -> Option<&'a str> {
-        under(path, &self.src_projects).map(|r| r.trim_start_matches('/')).filter(|r| r.contains('/'))
+        under(path, &self.src_projects).map(|r| r.trim_start_matches(is_separator)).filter(|r| r.contains(is_separator))
     }
 }
 
@@ -245,7 +251,44 @@ pub fn tar_create(out: &Path, dir: &Path) -> ServiceResult<()> {
     Ok(())
 }
 
+/// The first entry of a `tar -tf` listing that Windows cannot hold, and why.
+fn refused_entry(listing: &str) -> Option<(&str, &'static str)> {
+    listing.lines().find_map(|line| listed_name(line).split('/').filter(|c| !matches!(*c, "" | "." | "..")).find_map(windows_name_problem).map(|why| (line, why)))
+}
+
+/// tar writes a byte it cannot print as `\ooo`, a control character as a letter and a backslash twice.
+fn listed_name(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line.chars();
+    while let Some(c) = rest.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match rest.next() {
+            Some('0'..='7') => {
+                rest.nth(1);
+                out.push('_');
+            }
+            Some('a' | 'b' | 'f' | 'n' | 'r' | 't' | 'v') => out.push('\u{1}'),
+            _ => out.push('\\'),
+        }
+    }
+    out
+}
+
+fn check_entries(bundle: &Path) -> ServiceResult<()> {
+    let listed = shell::tar().arg("-tf").arg(bundle).output().map_err(|e| internal(format!("tar: {e}")))?;
+    match refused_entry(&String::from_utf8_lossy(&listed.stdout)) {
+        Some((entry, why)) => Err(ServiceError::BadRequest(format!("{} holds \"{entry}\", which cannot be a file on Windows: {why}", bundle.display()))),
+        None => Ok(()),
+    }
+}
+
 pub fn tar_extract(bundle: &Path, dir: &Path) -> ServiceResult<()> {
+    if cfg!(windows) {
+        check_entries(bundle)?;
+    }
     std::fs::create_dir_all(dir).map_err(internal)?;
     let result = shell::tar().arg("-xf").arg(bundle).arg("-C").arg(dir).arg("--no-same-owner").output().map_err(|e| internal(format!("tar: {e}")))?;
     if !result.status.success() {
@@ -312,7 +355,7 @@ pub fn remap(row: &mut JsonRow, key: &str, map: &HashMap<i64, i64>) -> Option<i6
 }
 
 pub fn safe_relative(path: &str) -> bool {
-    !path.is_empty() && !path.starts_with('/') && !path.split('/').any(|c| c == "..")
+    !path.is_empty() && !path.starts_with(is_separator) && !path.split(is_separator).any(|c| c == "..") && !(cfg!(windows) && path.contains(':'))
 }
 
 #[cfg(test)]
@@ -376,6 +419,14 @@ mod tests {
         assert_eq!(out, r#"{"type":"user","cwd":"/home/anna/.local/share/nier/topics/7/work","note":"cwd /home/ann"}"#);
         assert_eq!(rewrite_cwd_line(r#"{"cwd":"/opt/x"}"#, &m), None);
         assert_eq!(rewrite_cwd_line(r#"{"type":"user"}"#, &m), None);
+    }
+
+    #[test]
+    fn a_listing_names_the_entry_windows_cannot_hold() {
+        assert_eq!(refused_entry("./\n./manifest.json\n./topics/1/in/\\303\\251t\\303\\251.txt\n"), None);
+        for bad in ["./topics/1/in/a:b", "./topics/1/in/NUL.txt", "./topics/1/in/dot./x", "./topics/1/in/a\\\\..\\\\b", "./topics/1/in/a\\nb"] {
+            assert_eq!(refused_entry(&format!("./manifest.json\n{bad}\n")).map(|r| r.0), Some(bad));
+        }
     }
 
     #[test]

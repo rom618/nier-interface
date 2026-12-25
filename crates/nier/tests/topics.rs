@@ -226,9 +226,12 @@ async fn bootstrap_of_a_started_worker_carries_the_topic_block() {
     assert!(boot.contains(&format!("## Topic\nblocky (id {id})")) && boot.contains("Goal: reach the goal") && boot.contains("remember the milk"));
     assert!(boot.contains("12 in all, first 10") && boot.contains("todo number 9") && !boot.contains("todo number 10"));
     let (folder, scratch) = (t["folder"].as_str().unwrap(), env.state.config.scratch_dir.join(id.to_string()).display().to_string());
-    assert!(boot.contains(&format!("Never write into {folder}/in/")) && boot.contains(&format!("{scratch}/work/")) && boot.contains(&format!("{scratch}/out/")) && boot.contains(&format!("{scratch}/tmp/ (deleted after 30 days)")));
+    // Windows names folders with `\`; the paths inside commands keep `/`.
+    let sep = std::path::MAIN_SEPARATOR;
+    assert!(boot.contains(&format!("Never write into {folder}{sep}in{sep}")) && boot.contains(&format!("{scratch}{sep}work{sep}")) && boot.contains(&format!("{scratch}{sep}out{sep}")) && boot.contains(&format!("{scratch}{sep}tmp{sep} (deleted after 30 days)")));
     let repos = env.state.config.repos_dir.display().to_string();
-    assert!(boot.contains(&format!("{repos}/<name>; never work in it")) && boot.contains("switch --detach") && boot.contains(&format!("worktree add --no-track -b <new-branch> {scratch}/work/<dir> origin/HEAD")) && boot.contains(&format!("worktree add {scratch}/work/<dir> <branch>")));
+    let scratch_cmd = scratch.replace('\\', "/");
+    assert!(boot.contains(&format!("{repos}{sep}<name>; never work in it")) && boot.contains("switch --detach") && boot.contains(&format!("worktree add --no-track -b <new-branch> {scratch_cmd}/work/<dir> origin/HEAD")) && boot.contains(&format!("worktree add {scratch_cmd}/work/<dir> <branch>")));
 }
 
 #[tokio::test]

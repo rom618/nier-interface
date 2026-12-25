@@ -154,7 +154,6 @@ async fn raw_over_the_limit_is_413() {
     assert_eq!(raw_call(&env, "GET", &format!("/api/topics/{id}/folder/raw?path=out/ok.txt"), vec![]).await.status, 200);
 }
 
-#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn uc_files_6_open_on_host_without_a_display_is_409() {
     unsafe {
@@ -164,8 +163,19 @@ async fn uc_files_6_open_on_host_without_a_display_is_409() {
     let env = common::env().await;
     let (id, folder) = topic(&env, "opn").await;
     std::fs::write(folder.join("out/a.html"), "x").unwrap();
-    let (s, v) = env.call("POST", &format!("/api/topics/{id}/folder/open"), Some(json!({"path": "out/a.html"}))).await;
-    assert_eq!(s, 409, "{v}");
+    #[cfg(unix)]
+    {
+        let (s, v) = env.call("POST", &format!("/api/topics/{id}/folder/open"), Some(json!({"path": "out/a.html"}))).await;
+        assert_eq!(s, 409, "{v}");
+    }
+    #[cfg(windows)]
+    {
+        std::fs::write(folder.join("out/a.cmd"), "@echo ran> \"%~dp0ran.txt\"\r\n").unwrap();
+        let (s, v) = env.call("POST", &format!("/api/topics/{id}/folder/open"), Some(json!({"path": "out/a.cmd"}))).await;
+        assert_eq!(s, 200, "{v}");
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        assert!(!folder.join("out/ran.txt").exists(), "opening a script ran it");
+    }
     let (s, _) = env.call("POST", &format!("/api/topics/{id}/folder/open"), Some(json!({"path": "out/none.html"}))).await;
     assert_eq!(s, 404);
     let (s, _) = env.call("POST", "/api/topics/999/folder/open", Some(json!({"path": "out/a.html"}))).await;
@@ -182,7 +192,6 @@ async fn folder_routes_need_the_client_token() {
     assert_eq!(s, 401);
 }
 
-#[cfg_attr(windows, ignore = "until step B3")]
 #[tokio::test]
 async fn open_works_for_scratch_files_and_refuses_a_scratch_symlink_out() {
     unsafe {
@@ -192,9 +201,10 @@ async fn open_works_for_scratch_files_and_refuses_a_scratch_symlink_out() {
     let env = common::env().await;
     let (id, _) = topic(&env, "opn2").await;
     let scratch = env.state.config.scratch_dir.join(id.to_string());
-    std::fs::write(scratch.join("out/big.mp4"), "x").unwrap();
-    let (s, _) = env.call("POST", &format!("/api/topics/{id}/folder/open"), Some(json!({"path": "scratch-out/big.mp4"}))).await;
-    assert_eq!(s, 409);
+    let (name, expected) = if cfg!(windows) { ("big.cmd", 200) } else { ("big.mp4", 409) };
+    std::fs::write(scratch.join("out").join(name), "x").unwrap();
+    let (s, _) = env.call("POST", &format!("/api/topics/{id}/folder/open"), Some(json!({"path": format!("scratch-out/{name}")}))).await;
+    assert_eq!(s, expected);
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("x"), "secret").unwrap();
     #[cfg(unix)]

@@ -89,7 +89,7 @@ fn read_log(path: &Option<String>) -> Vec<String> {
 
 const SCRIPT_TEXT_MAX: u64 = 65_536;
 
-const NOTHING_RAN: &str = "The password window was closed, so nothing ran.";
+const NOTHING_RAN: &str = if cfg!(windows) { "The administrator window was refused, so nothing ran." } else { "The password window was closed, so nothing ran." };
 
 pub fn script_text(folder: &Path, cmd: &str) -> Option<String> {
     let path = crate::platform::dirs::canonical(Path::new(cmd)).ok()?;

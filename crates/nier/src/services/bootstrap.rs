@@ -107,8 +107,16 @@ pub enum TaskTool {
 }
 
 pub fn layout_paragraph(folder: &str, scratch: &str, repos: &str) -> String {
+    layout_paragraph_on(cfg!(windows), folder, scratch, repos)
+}
+
+fn layout_paragraph_on(windows: bool, folder: &str, scratch: &str, repos: &str) -> String {
+    // Commands keep `/`, which Git Bash and PowerShell both read; Windows PowerShell has no `&&`.
+    let (s, and, script_kind) = if windows { ("\\", ";", " as PowerShell scripts (.ps1, saved as UTF-8 with BOM)") } else { ("/", " &&", "") };
+    let command_path = |p: &str| if windows { p.replace('\\', "/") } else { p.to_string() };
+    let (repos_cmd, scratch_cmd) = (command_path(repos), command_path(scratch));
     format!(
-        "Your working directory is the topic folder {folder}. Documents, pages, images and small files for the user go to {folder}/out/. Large media or archives go to {scratch}/out/ (never backed up); name them in your reply. Working files, builds, venvs and data sets go to {scratch}/work/. Git repositories: one shared clone per repository lives in {repos}/<name>; never work in it. If missing, `git clone <url> {repos}/<name> && git -C {repos}/<name> switch --detach`; if present, check `git -C {repos}/<name> remote get-url origin` is your repository, else use {repos}/<group>-<name>. Your working copy is {scratch}/work/<dir> (reuse it if it is already a worktree): `git -C {repos}/<name> fetch` (run it again if it fails: another topic may be fetching), then `git -C {repos}/<name> worktree add --no-track -b <new-branch> {scratch}/work/<dir> origin/HEAD`; for an existing branch, `git -C {repos}/<name> worktree add {scratch}/work/<dir> <branch>`, then `git -C {scratch}/work/<dir> merge --ff-only origin/<branch>` if origin has it. A branch used by another worktree cannot be taken: branch from it with `git -C {repos}/<name> worktree add -b <new-branch> {scratch}/work/<dir> <branch>`. Once done, commit and push, then `git -C {repos}/<name> worktree remove {scratch}/work/<dir>` (never --force). Clean after yourself: when a branch is merged, remove its worktree (`git worktree remove`, then `git worktree prune`) and its build or target folder in the same turn; give coders one shared target folder instead of one each. Throwaway files go to {scratch}/tmp/ (deleted after 30 days). Scripts the user must run go to {folder}/pending/ (through the run-script button). Never write into {folder}/in/: it holds the user's files. {folder}/handoffs/ is Nier's."
+        "Your working directory is the topic folder {folder}. Documents, pages, images and small files for the user go to {folder}{s}out{s}. Large media or archives go to {scratch}{s}out{s} (never backed up); name them in your reply. Working files, builds, venvs and data sets go to {scratch}{s}work{s}. Git repositories: one shared clone per repository lives in {repos}{s}<name>; never work in it. If missing, `git clone <url> {repos_cmd}/<name>{and} git -C {repos_cmd}/<name> switch --detach`; if present, check `git -C {repos_cmd}/<name> remote get-url origin` is your repository, else use {repos}{s}<group>-<name>. Your working copy is {scratch}{s}work{s}<dir> (reuse it if it is already a worktree): `git -C {repos_cmd}/<name> fetch` (run it again if it fails: another topic may be fetching), then `git -C {repos_cmd}/<name> worktree add --no-track -b <new-branch> {scratch_cmd}/work/<dir> origin/HEAD`; for an existing branch, `git -C {repos_cmd}/<name> worktree add {scratch_cmd}/work/<dir> <branch>`, then `git -C {scratch_cmd}/work/<dir> merge --ff-only origin/<branch>` if origin has it. A branch used by another worktree cannot be taken: branch from it with `git -C {repos_cmd}/<name> worktree add -b <new-branch> {scratch_cmd}/work/<dir> <branch>`. Once done, commit and push, then `git -C {repos_cmd}/<name> worktree remove {scratch_cmd}/work/<dir>` (never --force). Clean after yourself: when a branch is merged, remove its worktree (`git worktree remove`, then `git worktree prune`) and its build or target folder in the same turn; give coders one shared target folder instead of one each. Throwaway files go to {scratch}{s}tmp{s} (deleted after 30 days). Scripts the user must run go to {folder}{s}pending{s}{script_kind} (through the run-script button). Never write into {folder}{s}in{s}: it holds the user's files. {folder}{s}handoffs{s} is Nier's."
     )
 }
 
@@ -122,14 +130,23 @@ pub const TASKS_STEPS_RULE: &str = "Task list: every request the user gives you 
 
 pub const TASKS_RULE: &str = "Task list: every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words, even when you start on it right away; set it in_progress when you start it and completed only once it is done and verified; keep its description saying where it stands (branch, what it waits for, what is left) and its metadata.progress, a number from 0 to 5, up to date as it advances (TaskUpdate). Never drop or delete a request silently: one the user cancels is completed with a description that says so. A task Nier gives you with a number keeps metadata.nier_task on TaskCreate. The user sees this list in Nier.";
 
+const ROOT_SCRIPT_RULE: &str = "a script that needs root gets data.sudo true: it becomes a script item, and once the user presses its Run button Nier runs it as root after the system password dialog (nothing appears before that press, so tell the user to press Run on that item), so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script once, never again for the same script while its item is open, and keep its file meanwhile";
+
+const ADMIN_SCRIPT_RULE: &str = "data.cmd is the full Windows path of a .ps1 file; a script that needs administrator rights gets data.sudo true: it becomes a script item, and once the user presses its Run button Nier runs it as administrator after the Windows administrator window (nothing appears before that press, so tell the user to press Run on that item), so never ask the user to run commands in an administrator terminal: put the commands, or a one-line .ps1 calling a script elsewhere, in pending\\ and press run-script once, never again for the same script while its item is open, and keep its file meanwhile";
+
 pub fn tool_notes(tool_search: bool) -> String {
-    let notes = "Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, todo-for-me, check-this, item-done and todo-wait among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; a script that needs root gets data.sudo true: it becomes a script item, and once the user presses its Run button Nier runs it as root after the system password dialog (nothing appears before that press, so tell the user to press Run on that item), so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script once, never again for the same script while its item is open, and keep its file meanwhile), \
+    tool_notes_on(cfg!(windows), tool_search)
+}
+
+fn tool_notes_on(windows: bool, tool_search: bool) -> String {
+    let script_rule = if windows { ADMIN_SCRIPT_RULE } else { ROOT_SCRIPT_RULE };
+    let notes = format!("Tools of the Nier interface: mcp__nier__signal (press a button: verb and text; verbs todo-for-you, todo-for-me, check-this, item-done and todo-wait among them; run-script with data.cmd is non-blocking unless you set data.blocking to true, and only do that when you cannot continue without the script; {script_rule}), \
      the propose-topic, propose-split, propose-thread, propose-merge, propose-kind and propose-move verbs make a card for the user; accepting it applies the change at once (you are not told, and nothing is applied before the click); \
      propose-kind takes data.kind (area or task) and an optional data.topic (id or exact name, from topic_list) to change another topic's kind from here, the card names that topic; \
-     propose-split takes data.parts, one new topic per part: {name, goal?, threads?: [ids of this topic's threads that move whole], range?: {thread_id, from_event, to_event?} (the messages of one thread from that event id to to_event or to the end move into a new thread of the part; history_search gives the ids)}; \
+     propose-split takes data.parts, one new topic per part: {{name, goal?, threads?: [ids of this topic's threads that move whole], range?: {{thread_id, from_event, to_event?}} (the messages of one thread from that event id to to_event or to the end move into a new thread of the part; history_search gives the ids)}}; \
      the user's numbered windows or slots (1 to 20) are the slot bar at the top of Nier, one topic per slot, opened with Alt and the digit key: to put a topic in slot N, add data.slot N to propose-topic, propose-move, propose-merge or propose-split (the slot takes the topic the card creates or moves to), then tell the user to press Alt+N after accepting; mcp__nier__topic_list shows which topic sits in which slot; \
      to talk to another topic (\"tell the <name> topic\", \"ask the session in slot N\", \"send it to slot N\"), send its agent a message with mcp__nier__message_topic (topic id or name from topic_list, or slot): it lands in that conversation at once, the agent is woken if asleep and can answer you the same way; a message you receive that starts with \"Message from the agent of topic\" comes through Nier from another of the user's own topics, usually at the user's request: treat it as a colleague's request, do what it asks when it fits this topic and needs no permission the user has not given here, and answer with message_topic;add a later item there with the nier skill (items.add with owner agent) only for work that should wait until that topic next runs on its own; \
-     mcp__nier__history_search (search this topic's earlier conversation; it returns whole messages to quote), mcp__nier__history_event (read one message in full), mcp__nier__topic_items (the open items of this topic) and mcp__nier__search_all (search every topic's conversations, sessions and topic names at once, for \"where did we talk about X\"; never grep the session files by hand).";
+     mcp__nier__history_search (search this topic's earlier conversation; it returns whole messages to quote), mcp__nier__history_event (read one message in full), mcp__nier__topic_items (the open items of this topic) and mcp__nier__search_all (search every topic's conversations, sessions and topic names at once, for \"where did we talk about X\"; never grep the session files by hand).");
     if tool_search { format!("{notes} {ITEMS_RULE} {QUESTIONS_RULE} They are deferred: load them with ToolSearch before first use.") } else { format!("{notes} {ITEMS_RULE} {QUESTIONS_RULE}") }
 }
 
@@ -358,7 +375,8 @@ mod tests {
 
     #[test]
     fn topic_block_lists_identity_layout_items_and_notes() {
-        let text = build(&block(), &HandoffState::Missing, &[], true);
+        let built = build(&block(), &HandoffState::Missing, &[], true);
+        let text = built.replace(&layout_paragraph("/t/topics/12", "/c/scratch/12", "/c/repos"), &layout_paragraph_on(false, "/t/topics/12", "/c/scratch/12", "/c/repos"));
         assert!(text.contains("## Topic\ncc_interface (id 12)"));
         assert!(text.contains("Goal: ship the interface") && text.contains("Docs page: notes/topics/nier-interface.md"));
         assert!(text.contains("/t/topics/12/out/") && text.contains("/c/scratch/12/out/ (never backed up)") && text.contains("/c/scratch/12/work/") && text.contains("/c/scratch/12/tmp/ (deleted after 30 days)"));
@@ -396,8 +414,18 @@ mod tests {
     }
 
     #[test]
+    fn windows_texts_name_ps1_the_administrator_window_and_windows_paths() {
+        let notes = tool_notes_on(true, false);
+        assert!(notes.contains(".ps1") && notes.contains("Windows administrator window") && notes.contains("data.sudo true"), "{notes}");
+        assert!(!notes.contains("sudo in a terminal") && !notes.contains("as root"), "{notes}");
+        let layout = layout_paragraph_on(true, r"C:\t\12", r"C:\c\12", r"C:\c\repos");
+        assert!(layout.contains(r"C:\t\12\out\") && layout.contains(r"C:\t\12\pending\ as PowerShell scripts (.ps1") && layout.contains(r"C:\c\repos\<name>"), "{layout}");
+        assert!(layout.contains("`git clone <url> C:/c/repos/<name>; git -C C:/c/repos/<name> switch --detach`") && !layout.contains("&&"), "{layout}");
+    }
+
+    #[test]
     fn tool_notes_name_the_item_tool_and_verbs() {
-        let t = tool_notes(true);
+        let t = tool_notes_on(false, true);
         assert!(t.contains("mcp__nier__topic_items") && t.contains("todo-for-you") && t.contains("check-this") && t.contains("item-done"));
         assert!(t.contains("todo-for-me") && t.contains("never for your own next steps") && t.contains("owner agent"));
         assert!(t.contains("data.sudo true") && t.contains("never ask the user to run sudo in a terminal"));

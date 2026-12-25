@@ -102,6 +102,7 @@ pub fn resolve(areas: &Areas, rel: &str) -> ServiceResult<PathBuf> {
             _ => return Err(bad()),
         }
     }
+    rel.split('/').filter(|s| !s.is_empty() && *s != ".").try_for_each(check_name)?;
     let (head, tail) = rel.split_once('/').unwrap_or((rel, ""));
     let (base, joined) = match head {
         IN | OUT | PENDING | HANDOFFS => (&areas.folder, areas.folder.join(rel)),
@@ -117,11 +118,39 @@ pub fn resolve(areas: &Areas, rel: &str) -> ServiceResult<PathBuf> {
     Ok(real)
 }
 
+/// Why Windows cannot hold a file of this name.
+pub fn windows_name_problem(name: &str) -> Option<&'static str> {
+    if name.contains(['<', '>', ':', '"', '|', '?', '*', '/', '\\']) || name.chars().any(char::is_control) {
+        return Some("it holds one of < > : \" | ? * / \\ or a control character");
+    }
+    if name.ends_with(['.', ' ']) {
+        return Some("it ends with a dot or a space");
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
+    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")).is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']));
+    (port || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")).then_some("Windows keeps that name for a device")
+}
+
+/// Refuses, on Windows only, a name it cannot hold.
+pub fn check_name(name: &str) -> ServiceResult<()> {
+    match windows_name_problem(name).filter(|_| cfg!(windows)) {
+        Some(why) => Err(ServiceError::BadRequest(format!("\"{name}\" cannot be a file name on Windows: {why}"))),
+        None => Ok(()),
+    }
+}
+
+pub fn check_script_path(path: &Path) -> ServiceResult<()> {
+    path.components().try_for_each(|c| match c {
+        Component::Normal(name) => check_name(&name.to_string_lossy()),
+        _ => Ok(()),
+    })
+}
+
 pub fn valid_upload_name(name: &str) -> ServiceResult<()> {
     if name.is_empty() || name.chars().count() > NAME_MAX || name.starts_with('.') || name.contains(['/', '\\', '\0']) {
         return Err(ServiceError::BadRequest("name must be 1 to 200 characters, no slash, not starting with a dot".into()));
     }
-    Ok(())
+    check_name(name)
 }
 
 pub fn content_type(path: &Path) -> &'static str {
@@ -163,7 +192,7 @@ fn walk(base: &Path, dir: &Path, depth: usize, label: &str, backed_up: bool, out
                 walk(base, &path, depth + 1, label, backed_up, out);
             }
         } else if meta.is_file() {
-            let rel = path.strip_prefix(base).unwrap_or(&path).to_string_lossy().into_owned();
+            let rel = dirs::slashed(path.strip_prefix(base).unwrap_or(&path));
             out.push(FileEntry { path: format!("{label}/{rel}"), size: meta.len() as i64, mtime: mtime_ms(&meta), dir: label.to_string(), backed_up });
         }
     }
@@ -354,7 +383,6 @@ mod tests {
         assert!(resolve(&fx.areas, "out/inside").is_ok());
     }
 
-    #[cfg_attr(windows, ignore = "until step B3")]
     #[test]
     fn list_skips_hidden_symlinks_and_depth_and_sorts_newest_first() {
         let fx = fixture();
@@ -415,6 +443,16 @@ mod tests {
             assert!(valid_upload_name(bad).is_err(), "{bad}");
         }
         assert!(valid_upload_name(&"x".repeat(200)).is_ok());
+    }
+
+    #[test]
+    fn names_windows_cannot_hold() {
+        for bad in ["a<b", "a>b", "a:b", "a.txt:x", "a\"b", "a|b", "a?", "a*", "a\\b", "a/b", "a\u{1}b", "a.", "a ", "CON", "con.txt", "Prn", "aux.tar.gz", "NUL", "COM1", "lpt9.log"] {
+            assert!(windows_name_problem(bad).is_some(), "{bad}");
+        }
+        for ok in ["report.pdf", "COM0", "COM10", "console.txt", "a & b ^ %PATH%.txt", "\u{e9}t\u{e9}.md", ".hidden"] {
+            assert!(windows_name_problem(ok).is_none(), "{ok}");
+        }
     }
 
     #[test]
