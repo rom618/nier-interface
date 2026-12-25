@@ -1,7 +1,7 @@
 use crate::util::sync::lock;
 use super::*;
 use crate::AppState;
-use crate::engine::WorkerHandle;
+use crate::engine::{Engine, EngineResult, WorkerHandle};
 use crate::services::stream::StreamMsg;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -12,6 +12,8 @@ pub struct Running {
     pub thread_id: i64,
     pub engine: String,
     pub handle: WorkerHandle,
+    /// Held while text is entered: a paste and typed keys that mix would submit two messages as one.
+    pub(super) input: tokio::sync::Mutex<()>,
     status: Mutex<Status>,
 }
 
@@ -25,6 +27,11 @@ impl Running {
         lock(&self.status)
     }
 
+    pub(super) async fn enter(&self, engine: &dyn Engine, text: &str) -> EngineResult<()> {
+        let _one_writer = self.input.lock().await;
+        engine.send(&self.handle, text).await
+    }
+
     pub fn apply(&self, ev: WorkerEvent, now: i64) -> Effects {
         transition(&mut lock(&self.status), ev, now)
     }
@@ -35,6 +42,7 @@ impl Running {
             thread_id,
             engine: engine.to_string(),
             handle,
+            input: tokio::sync::Mutex::new(()),
             status: Mutex::new(Status::new(now, session_saved)),
         })
     }

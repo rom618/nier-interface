@@ -122,8 +122,59 @@ jobs:
           name: log-tests
           path: ci-logs
 
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: ${{ matrix.os }}
+          workspaces: |
+            . -> target
+            client/src-tauri -> target
+          cache-on-failure: true
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install
+        working-directory: client
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name e2e-install -Log "$env:GITHUB_WORKSPACE/ci-logs/e2e-${{ matrix.os }}-install.log" -- npm ci'
+      - name: Desktop program and web interface
+        working-directory: client
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name e2e-desktop -Log "$env:GITHUB_WORKSPACE/ci-logs/e2e-${{ matrix.os }}-desktop.log" -- npm run tauri build -- --no-bundle'
+      - name: Console
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name e2e-conpty -Log "$env:GITHUB_WORKSPACE/ci-logs/e2e-${{ matrix.os }}-conpty.log" -- pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/ci/conpty.ps1" -Out "$env:RUNNER_TEMP/conpty"'
+      - name: Two releases
+        run: |
+          $time = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          foreach ($n in 1, 2) {
+            $env:NIER_BUILD_ID = "e2e-$n"
+            $env:NIER_BUILD_TIME = "$($time + $n)"
+            & "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name "e2e-build-$n" -Log "$env:GITHUB_WORKSPACE/ci-logs/e2e-${{ matrix.os }}-build$n.log" -- cargo build --release -p nier --features 'nierw,fake-claude'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "$env:GITHUB_WORKSPACE/.github/ci/package.ps1" -Out "$env:RUNNER_TEMP/release-$n" -Build "e2e-$n" -Commit $env:GITHUB_SHA -CommittedAt ($time + $n) -Subject "end to end $n" `
+              -Nier target/release/nier.exe -Nierw target/release/nierw.exe -Client client/src-tauri/target/release/nier-client.exe -Web client/dist -Conpty "$env:RUNNER_TEMP/conpty"
+          }
+      - name: Scenarios
+        timeout-minutes: 30
+        run: '& "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name e2e-${{ matrix.os }} -Log "$env:GITHUB_WORKSPACE/ci-logs/e2e-${{ matrix.os }}.log" -- pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/ci/e2e.ps1" -First "$env:RUNNER_TEMP/release-1" -Second "$env:RUNNER_TEMP/release-2" -Fake "$env:GITHUB_WORKSPACE/target/release/fake-claude.exe" -Shot "$env:GITHUB_WORKSPACE/ci-logs/e2e-${{ matrix.os }}-client.png"'
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: log-e2e-${{ matrix.os }}
+          path: ci-logs
+
   log:
-    needs: [client, desktop, server, tests]
+    needs: [client, desktop, server, tests, e2e]
     if: ${{ !cancelled() }}
     runs-on: windows-latest
     permissions:
@@ -141,7 +192,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
           name=ci-windows
           if [ "$GITHUB_REF_NAME" != feat/windows ]; then name="ci-windows-${GITHUB_REF_NAME//\//-}"; fi
           gh release delete "$name" --cleanup-tag --yes || true
-          gh release create "$name" --prerelease --latest=false --target "$GITHUB_SHA" --title "$name" --notes "commit $GITHUB_SHA, run $GITHUB_RUN_ID" ci-logs/*.log
+          gh release create "$name" --prerelease --latest=false --target "$GITHUB_SHA" --title "$name" --notes "commit $GITHUB_SHA, run $GITHUB_RUN_ID" ci-logs/*.log ci-logs/*.png

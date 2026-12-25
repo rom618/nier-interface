@@ -92,10 +92,12 @@ pub fn end_process(pid: u32, started: u64, wait: Duration) -> io::Result<bool> {
         return Ok(false);
     }
     // SAFETY: the handle is open with the right to terminate.
-    handle::check(unsafe { TerminateProcess(handle::raw(&process), 1) })?;
+    let asked = handle::check(unsafe { TerminateProcess(handle::raw(&process), 1) });
     let millis = u32::try_from(wait.as_millis()).unwrap_or(u32::MAX);
     // SAFETY: the handle is open with the right to wait on it.
     if unsafe { WaitForSingleObject(handle::raw(&process), millis) } != WAIT_OBJECT_0 {
+        // A process already ending refuses to be terminated: only one that stays is a failure.
+        asked?;
         return Err(io::Error::other(format!("process {pid} did not end")));
     }
     Ok(true)

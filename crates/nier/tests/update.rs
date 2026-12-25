@@ -26,6 +26,14 @@ struct Fake {
     served: Arc<Mutex<u32>>,
     health: Arc<Mutex<serde_json::Value>>,
     delivering: Arc<Mutex<u64>>,
+    crash: Arc<Mutex<Option<Crash>>>,
+}
+
+/// Another process answers from the second look at the health after the restart.
+struct Crash {
+    calls: PathBuf,
+    again: serde_json::Value,
+    seen: bool,
 }
 
 async fn latest_json(State(f): State<Fake>) -> impl IntoResponse {
@@ -44,6 +52,12 @@ async fn tarball(State(f): State<Fake>) -> impl IntoResponse {
 }
 
 async fn health(State(f): State<Fake>) -> impl IntoResponse {
+    if let Some(crash) = f.crash.lock().unwrap().as_mut()
+        && std::fs::read_to_string(&crash.calls).is_ok_and(|calls| calls.contains("restart nier"))
+        && std::mem::replace(&mut crash.seen, true)
+    {
+        *f.health.lock().unwrap() = crash.again.clone();
+    }
     let mut v = f.health.lock().unwrap().clone();
     v["delivering"] = serde_json::json!(*f.delivering.lock().unwrap());
     let status = if v["ok"] == true { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
@@ -85,6 +99,7 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
         served: Arc::new(Mutex::new(0)),
         health: Arc::new(Mutex::new(serde_json::json!({"ok": true, "build": health_build}))),
         delivering: Arc::new(Mutex::new(0)),
+        crash: Arc::new(Mutex::new(None)),
     };
     let app = Router::new().route(MANIFEST, get(latest_json)).route(&format!("/{ARCHIVE}"), get(tarball)).route("/api/health", get(health)).with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -410,15 +425,10 @@ async fn crash_during(step: &'static str, migration_applied: bool) -> (Setup, St
     if migration_applied {
         apply_an_unknown_migration(&s.opts.db_path).await;
     }
-    let health = s.fake.health.clone();
-    let crash = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let mut again = migrating("newbuild0001", "open", 0);
-        again["pid"] = serde_json::json!(8);
-        *health.lock().unwrap() = again;
-    });
+    let mut again = migrating("newbuild0001", "open", 0);
+    again["pid"] = serde_json::json!(8);
+    *s.fake.crash.lock().unwrap() = Some(Crash { calls: s.calls.clone(), again, seen: false });
     let err = update::apply(&s.opts, &|_| {}).await.unwrap_err().to_string();
-    crash.await.unwrap();
     assert!(err.contains("the service restarted"), "{err}");
     (s, err)
 }

@@ -236,7 +236,7 @@ pub async fn compact(state: &AppState, thread_id: i64, focus: Option<&str>) -> S
         Some(f) => format!("/compact {f}"),
         None => "/compact".to_string(),
     };
-    if let Err(e) = state.engine.send(&running.handle, &text).await {
+    if let Err(e) = running.enter(state.engine.as_ref(), &text).await {
         running.apply(WorkerEvent::CompactFailed, now_ms());
         return Err(ServiceError::Internal(format!("compact not sent: {e}")));
     }

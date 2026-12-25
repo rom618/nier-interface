@@ -17,7 +17,7 @@ pub async fn send_raw(state: &AppState, thread_id: i64, text: &str, event: Appen
     wait_bootstrap_turn(state, &running).await;
     mark_working(&running);
     broadcast_state(state, thread_id, "working");
-    state.engine.send(&running.handle, text).await.map_err(|e| ServiceError::Internal(format!("message not sent: {e}")))?;
+    running.enter(state.engine.as_ref(), text).await.map_err(|e| ServiceError::Internal(format!("message not sent: {e}")))?;
     tracing::info!(target: "applog", component = "conversation", thread = thread_id, worker = running.worker_id, event = event.id, chars = text.chars().count(), "message sent");
     Ok(event)
 }
@@ -51,7 +51,7 @@ pub async fn deliver_text(state: &AppState, thread_id: i64, text: &str) -> Servi
     wait_bootstrap_turn(state, &running).await;
     let was_working = mark_working(&running);
     broadcast_state(state, thread_id, "working");
-    if let Err(e) = state.engine.send(&running.handle, text).await {
+    if let Err(e) = running.enter(state.engine.as_ref(), text).await {
         if !was_working {
             running.apply(WorkerEvent::SendFailed { was_working }, now_ms());
             broadcast_state(state, thread_id, "warm");

@@ -386,14 +386,22 @@ async fn thread_for(state: &AppState, topic_id: i64, rows: &[ItemRow]) -> Servic
 }
 
 pub async fn deliver_now(state: &AppState, topic_id: i64, rows: Vec<ItemRow>) -> ServiceResult<usize> {
+    // A message being accepted may already carry one of these rows.
+    let rows = state.lanes.claim_free(rows);
     if rows.is_empty() {
         return Ok(0);
     }
-    let thread_id = thread_for(state, topic_id, &rows).await?;
-    let block = results_block(&rows);
-    let sent = results_sent(&rows);
-    state.send_raw(thread_id, &sent, results_event(thread_id, &block, &rows, Some(&sent))).await?;
-    finalize_sent(state, &rows).await?;
+    let sent = send_results(state, topic_id, &rows).await;
+    state.lanes.release(&rows);
+    sent
+}
+
+async fn send_results(state: &AppState, topic_id: i64, rows: &[ItemRow]) -> ServiceResult<usize> {
+    let thread_id = thread_for(state, topic_id, rows).await?;
+    let block = results_block(rows);
+    let sent = results_sent(rows);
+    state.send_raw(thread_id, &sent, results_event(thread_id, &block, rows, Some(&sent))).await?;
+    finalize_sent(state, rows).await?;
     Ok(rows.len())
 }
 
