@@ -4,9 +4,13 @@ use axum::http::header;
 use axum::routing::get;
 use nier::services::update::{Phase, UpdateState};
 
+const MANIFEST: &str = if cfg!(windows) { "/latest-windows.json" } else { "/latest.json" };
+/// On Windows `systemctl --user` is `nier service`.
+const START_UPDATE: &str = if cfg!(windows) { "service start --no-block nier-update.service" } else { "--user start --no-block nier-update.service" };
+
 async fn serve_latest(build: &'static str) -> String {
     let app = Router::new().route(
-        "/latest.json",
+        MANIFEST,
         get(move || async move {
             ([(header::CONTENT_TYPE, "application/json")], serde_json::json!({"build": build, "commit": "c", "subject": "s", "sha256": "h", "committed_at": nier::build_time() + 1000}).to_string())
         }),
@@ -59,7 +63,7 @@ async fn post_starts_the_unit_once_and_a_second_post_conflicts() {
     let (s, body) = env.call("POST", "/api/update", None).await;
     assert_eq!(s, 202);
     assert_eq!(body["started"], true);
-    assert_eq!(std::fs::read_to_string(calls).unwrap().trim(), if cfg!(windows) { "service start --no-block nier-update.service" } else { "--user start --no-block nier-update.service" });
+    assert_eq!(std::fs::read_to_string(calls).unwrap().trim(), START_UPDATE);
     let (_, status) = env.call("GET", "/api/update", None).await;
     assert_eq!(status["state"]["state"], "running");
     let (s, _) = env.call("POST", "/api/update", None).await;

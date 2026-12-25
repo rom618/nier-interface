@@ -10,8 +10,8 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
-use std::time::SystemTime;
-use windows_sys::Win32::Foundation::GENERIC_WRITE;
+use std::time::{Duration, Instant, SystemTime};
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, GENERIC_WRITE};
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_CREATION_DISPOSITION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, GetDiskFreeSpaceExW,
     GetFileInformationByHandle, OPEN_ALWAYS, WRITE_DAC,
@@ -22,6 +22,8 @@ const COUNT_LINKS_ABOVE: u64 = 1024 * 1024;
 const SCRIPT_EXTENSIONS: [&str; 5] = ["py", "sh", "ps1", "cmd", "exe"];
 /// Replaced programs that may still be running, tried one after the other.
 const ASIDE_NAMES: u32 = 1000;
+/// A scanner holds a program or folder just written for a moment.
+const RENAME_WAIT: Duration = Duration::from_secs(10);
 
 /// The access list of `descriptor` applies only if this call creates the file.
 fn create_with(p: &Path, descriptor: &Descriptor, access: u32, disposition: FILE_CREATION_DISPOSITION) -> io::Result<File> {
@@ -184,16 +186,31 @@ fn free_aside(dest: &Path) -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other(format!("no free name to set {} aside", dest.display())))
 }
 
+pub fn rename_retrying(from: &Path, to: &Path) -> io::Result<()> {
+    let deadline = Instant::now() + RENAME_WAIT;
+    loop {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) if matches!(e.raw_os_error().map(|c| c as u32), Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => return Err(io::Error::new(e.kind(), format!("cannot rename {} to {}: {e}", from.display(), to.display()))),
+        }
+    }
+}
+
 /// A running program cannot be overwritten, but it can be renamed.
 pub fn replace_exe(fresh: &Path, dest: &Path) -> io::Result<()> {
     remove_asides(dest);
-    let Err(first) = std::fs::rename(fresh, dest) else { return Ok(()) };
     if !dest.is_file() {
-        return Err(first);
+        return rename_retrying(fresh, dest);
+    }
+    if std::fs::rename(fresh, dest).is_ok() {
+        return Ok(());
     }
     let aside = free_aside(dest)?;
-    std::fs::rename(dest, &aside)?;
-    match std::fs::rename(fresh, dest) {
+    rename_retrying(dest, &aside)?;
+    match rename_retrying(fresh, dest) {
         Ok(()) => Ok(()),
         Err(e) => std::fs::rename(&aside, dest).and(Err(e)),
     }
@@ -282,6 +299,27 @@ mod tests {
         assert_eq!(read(&dest), "new");
         assert!(is_script(&dest) && !fresh.exists() && !is_script(dir.path()));
         assert!(os_str(b"caf\xc3\xa9").is_ok() && os_str(b"caf\xe9").is_err());
+    }
+
+    #[test]
+    fn a_rename_waits_for_the_file_to_be_let_go_then_names_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        std::fs::write(&from, "x").unwrap();
+        // No sharing at all: what a scanner does to a program just written.
+        let held = OpenOptions::new().read(true).share_mode(0).open(&from).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            drop(held);
+        });
+        let started = Instant::now();
+        rename_retrying(&from, &to).unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(900));
+        release.join().unwrap();
+        let _held = OpenOptions::new().read(true).share_mode(0).open(&to).unwrap();
+        let started = Instant::now();
+        let error = rename_retrying(&to, &from).unwrap_err().to_string();
+        assert!(started.elapsed() >= RENAME_WAIT && error.contains(&to.display().to_string()), "{error}");
     }
 
     #[test]

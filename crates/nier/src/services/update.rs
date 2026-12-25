@@ -3,6 +3,10 @@ mod watch;
 pub use watch::{Answer, Verdict, Watch};
 
 use crate::platform::{files, service, shell};
+#[cfg(windows)]
+use crate::platform::files::rename_retrying as rename;
+#[cfg(not(windows))]
+use std::fs::rename;
 use crate::config::Config;
 use crate::error::{ServiceError, ServiceResult};
 use serde::{Deserialize, Serialize};
@@ -15,7 +19,8 @@ use tokio::io::AsyncWriteExt;
 
 pub const KEEP_RELEASES: usize = 3;
 pub const STATE_FILE: &str = "update-state.json";
-pub const TARBALL: &str = "nier-linux-x86_64.tar.gz";
+pub const TARBALL: &str = if cfg!(windows) { "nier-windows-x86_64.tar.gz" } else { "nier-linux-x86_64.tar.gz" };
+pub const MANIFEST: &str = if cfg!(windows) { "latest-windows.json" } else { "latest.json" };
 pub const STALE_RETRIES: u32 = 3;
 pub const STALE_RETRY_SECS: u64 = 20;
 pub const STALL_SECS: u64 = 600;
@@ -112,7 +117,7 @@ fn http(timeout: Duration) -> anyhow::Result<reqwest::Client> {
 }
 
 pub async fn fetch_latest(url: &str) -> anyhow::Result<Latest> {
-    let res = http(Duration::from_secs(10))?.get(format!("{}/latest.json", url.trim_end_matches('/'))).send().await?.error_for_status()?;
+    let res = http(Duration::from_secs(10))?.get(format!("{}/{MANIFEST}", url.trim_end_matches('/'))).send().await?.error_for_status()?;
     Ok(res.json::<Latest>().await?)
 }
 
@@ -166,14 +171,14 @@ async fn unpack(tarball: &Path, dir: &Path, build: &str) -> anyhow::Result<PathB
         let _ = std::fs::remove_dir_all(&tmp);
         anyhow::bail!("tar failed: {status}");
     }
-    if !tmp.join("nier").is_file() {
+    if !tmp.join(files::exe_name("nier")).is_file() {
         let _ = std::fs::remove_dir_all(&tmp);
         anyhow::bail!("the release holds no nier binary");
     }
     if final_dir.exists() {
         std::fs::remove_dir_all(&final_dir)?;
     }
-    std::fs::rename(&tmp, &final_dir)?;
+    rename(&tmp, &final_dir)?;
     Ok(final_dir)
 }
 
@@ -186,15 +191,33 @@ fn switch_current(dir: &Path, target: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn install_client(dir: &Path, release: &Path) -> anyhow::Result<()> {
-    let built = release.join("nier-client");
+/// Copies a program of the release to the top of the folder, over the one that may be running.
+pub fn install_program(dir: &Path, release: &Path, stem: &str) -> anyhow::Result<()> {
+    let name = files::exe_name(stem);
+    let built = release.join(&name);
     if !built.is_file() {
         return Ok(());
     }
-    let tmp = dir.join("nier-client.tmp");
+    let tmp = dir.join(format!("{stem}.tmp"));
     std::fs::copy(&built, &tmp)?;
     files::set_executable(&tmp)?;
-    files::replace_exe(&tmp, &dir.join("nier-client"))?;
+    files::replace_exe(&tmp, &dir.join(name))?;
+    Ok(())
+}
+
+pub fn same_bytes(a: &Path, b: &Path) -> bool {
+    std::fs::read(a).is_ok_and(|bytes| std::fs::read(b).is_ok_and(|other| other == bytes))
+}
+
+/// Windows only: `nierw.exe`, which runs for as long as the session.
+fn install_supervisor(dir: &Path, release: &Path, log: &dyn Fn(&str)) -> anyhow::Result<()> {
+    let name = files::exe_name("nierw");
+    let built = release.join(&name);
+    if !cfg!(windows) || !built.is_file() || same_bytes(&built, &dir.join(&name)) {
+        return Ok(());
+    }
+    install_program(dir, release, "nierw")?;
+    log("nierw.exe replaced: the supervisor that runs stays the previous one until the next login, or `nier service quit` then `nier service start nier`");
     Ok(())
 }
 
@@ -277,8 +300,41 @@ fn prune(dir: &Path, protect: &[PathBuf]) {
         if protect.iter().any(|p| p == &path) {
             continue;
         }
-        let _ = std::fs::remove_dir_all(path);
+        discard(&path);
     }
+}
+
+/// Windows renames a folder with a running program in it, which can then be deleted only in part. Such a program
+/// shows only when it is opened for writing.
+#[cfg(windows)]
+pub fn runs_a_program(dir: &Path) -> bool {
+    const SHARING_VIOLATION: i32 = 32;
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    entries.flatten().map(|e| e.path()).any(|path| {
+        if path.is_dir() {
+            return runs_a_program(&path);
+        }
+        let program = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe") || x.eq_ignore_ascii_case("dll"));
+        program && std::fs::OpenOptions::new().write(true).open(&path).is_err_and(|e| e.raw_os_error() == Some(SHARING_VIOLATION))
+    })
+}
+
+/// A release a program still runs from stays whole.
+#[cfg(windows)]
+fn discard(release: &Path) {
+    if runs_a_program(release) {
+        return;
+    }
+    let mut aside = release.as_os_str().to_owned();
+    aside.push(".tmp");
+    if std::fs::rename(release, &aside).is_ok() {
+        let _ = std::fs::remove_dir_all(aside);
+    }
+}
+
+#[cfg(not(windows))]
+fn discard(release: &Path) {
+    let _ = std::fs::remove_dir_all(release);
 }
 
 async fn fetch_verified(o: &Options, first: Latest, tarball: &Path, log: &dyn Fn(&str)) -> anyhow::Result<Latest> {
@@ -394,7 +450,7 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
     let relative = PathBuf::from("releases").join(&build);
     let go = async {
         switch_current(&o.dir, &relative).map_err(|e| ("switch", e))?;
-        install_client(&o.dir, &release).map_err(|e| ("install-client", e))?;
+        install_program(&o.dir, &release, "nier-client").map_err(|e| ("install-client", e))?;
         log("restarting");
         write_state(&o.dir, Phase::Running, &build, "restart", None);
         restart(&o.systemctl).await.map_err(|e| ("restart", e))?;
@@ -417,6 +473,7 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
         }
         Verdict::Rollback(r) => return Err(recover(o, &build, old_target.as_deref(), "health", format!("health: {r}"), log).await),
     }
+    install_supervisor(&o.dir, &release, log).map_err(|e| fail("install-supervisor", e))?;
     let mut protect = vec![release];
     if let Some(old) = &old_target {
         protect.push(o.dir.join(old));
@@ -470,6 +527,10 @@ fn running(state: &UpdateState, at: i64) -> bool {
     state.state == Phase::Running && at - state.at < STALE_RUNNING_SECS
 }
 
+pub fn in_progress(dir: &Path) -> bool {
+    read_state(dir).is_some_and(|s| running(&s, now()))
+}
+
 pub async fn latest(url: &str, cache: &Cache) -> Option<Latest> {
     match cache.fresh() {
         Some(l) => Some(l),
@@ -504,7 +565,7 @@ pub async fn start(config: &Config) -> ServiceResult<()> {
     if config.update_url.is_none() {
         return Err(ServiceError::NotFound);
     }
-    if read_state(&config.update_dir).is_some_and(|s| running(&s, now())) {
+    if in_progress(&config.update_dir) {
         return Err(ServiceError::Conflict("an update is already running".into()));
     }
     write_state(&config.update_dir, Phase::Running, "", "queued", None);
@@ -570,7 +631,6 @@ mod tests {
         assert!(!std::fs::read_to_string(dir.path().join(STATE_FILE)).unwrap().contains("error"));
     }
 
-    #[cfg_attr(windows, ignore = "until step C3")]
     #[test]
     fn switching_replaces_the_link_and_prune_keeps_the_newest_and_the_protected() {
         let dir = tempfile::tempdir().unwrap();
@@ -579,11 +639,12 @@ mod tests {
             let p = releases.join(name);
             std::fs::create_dir_all(&p).unwrap();
             let t = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1000 + i as u64);
-            crate::platform::files::set_dir_mtime(&p, t).unwrap();
+            files::set_dir_mtime(&p, t).unwrap();
         }
         switch_current(dir.path(), Path::new("releases/a")).unwrap();
         switch_current(dir.path(), Path::new("releases/e")).unwrap();
-        assert_eq!(std::fs::read_link(dir.path().join("current")).unwrap(), Path::new("releases/e"));
+        // Linux keeps the link as written, a Windows junction holds the whole path.
+        assert!(std::fs::read_link(dir.path().join("current")).unwrap().ends_with("releases/e"));
         prune(dir.path(), &[releases.join("a")]);
         let mut left: Vec<String> = std::fs::read_dir(&releases).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         left.sort();

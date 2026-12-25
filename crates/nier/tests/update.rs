@@ -4,6 +4,7 @@ use axum::extract::State;
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
+use nier::platform::{files, shell};
 use nier::services::update::{self, Options, Outcome, Phase};
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
@@ -11,6 +12,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+const MANIFEST: &str = if cfg!(windows) { "/latest-windows.json" } else { "/latest.json" };
+const ARCHIVE: &str = if cfg!(windows) { "nier-windows-x86_64.tar.gz" } else { "nier-linux-x86_64.tar.gz" };
+const NIER: &str = if cfg!(windows) { "nier.exe" } else { "nier" };
+const CLIENT: &str = if cfg!(windows) { "nier-client.exe" } else { "nier-client" };
 
 #[derive(Clone)]
 struct Fake {
@@ -47,12 +53,14 @@ async fn health(State(f): State<Fake>) -> impl IntoResponse {
 fn make_tarball(work: &Path, build: &str) -> Vec<u8> {
     let src = work.join(format!("src-{build}"));
     std::fs::create_dir_all(src.join("web")).unwrap();
-    std::fs::write(src.join("nier"), format!("binary {build}")).unwrap();
-    std::fs::write(src.join("nier-client"), format!("client {build}")).unwrap();
+    std::fs::write(src.join(NIER), format!("binary {build}")).unwrap();
+    std::fs::write(src.join(CLIENT), format!("client {build}")).unwrap();
+    #[cfg(windows)]
+    std::fs::write(src.join("nierw.exe"), format!("supervisor {build}")).unwrap();
     std::fs::write(src.join("web/index.html"), "x").unwrap();
     std::fs::write(src.join("BUILD"), build).unwrap();
     let out = work.join(format!("{build}.tar.gz"));
-    let status = std::process::Command::new("tar").arg("-czf").arg(&out).arg("-C").arg(&src).arg(".").status().unwrap();
+    let status = shell::tar().arg("-czf").arg(&out).arg("-C").arg(&src).arg(".").status().unwrap();
     assert!(status.success());
     std::fs::read(out).unwrap()
 }
@@ -78,7 +86,7 @@ async fn setup(new_build: &str, running: &str, health_build: &str) -> Setup {
         health: Arc::new(Mutex::new(serde_json::json!({"ok": true, "build": health_build}))),
         delivering: Arc::new(Mutex::new(0)),
     };
-    let app = Router::new().route("/latest.json", get(latest_json)).route("/nier-linux-x86_64.tar.gz", get(tarball)).route("/api/health", get(health)).with_state(fake.clone());
+    let app = Router::new().route(MANIFEST, get(latest_json)).route(&format!("/{ARCHIVE}"), get(tarball)).route("/api/health", get(health)).with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -112,7 +120,9 @@ fn call_lines(calls: &Path) -> Vec<(u128, String)> {
         .lines()
         .map(|l| {
             let (t, rest) = l.split_once(' ').unwrap();
-            (t.parse().unwrap(), rest.to_string())
+            // On Windows `systemctl --user` is `nier service`.
+            let rest = if cfg!(windows) { rest.replacen("service ", "--user ", 1) } else { rest.to_string() };
+            (t.parse().unwrap(), rest)
         })
         .collect()
 }
@@ -132,9 +142,9 @@ fn nanos() -> u128 {
 fn old_release(dir: &Path, name: &str, age: u64) {
     let p = dir.join("releases").join(name);
     std::fs::create_dir_all(&p).unwrap();
-    std::fs::write(p.join("nier"), name).unwrap();
+    std::fs::write(p.join(NIER), name).unwrap();
     let t = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(age);
-    nier::platform::files::set_dir_mtime(&p, t).unwrap();
+    files::set_dir_mtime(&p, t).unwrap();
 }
 
 fn releases(dir: &Path) -> Vec<String> {
@@ -143,11 +153,12 @@ fn releases(dir: &Path) -> Vec<String> {
     v
 }
 
+/// The target of `current` inside `dir`: a Windows junction holds the whole path.
 fn link(dir: &Path) -> Option<PathBuf> {
-    std::fs::read_link(dir.join("current")).ok()
+    let target = std::fs::read_link(dir.join("current")).ok()?;
+    Some(target.strip_prefix(dir).map(Path::to_path_buf).unwrap_or(target))
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_1_apply_switches_current_installs_the_client_and_keeps_three_releases() {
     let s = setup("newbuild0001", "old4", "newbuild0001").await;
@@ -158,19 +169,18 @@ async fn uc_update_1_apply_switches_current_installs_the_client_and_keeps_three_
     let out = update::apply(&s.opts, &|_| {}).await.unwrap();
     assert_eq!(out, Outcome::Updated { build: "newbuild0001".into() });
     assert_eq!(link(&s.dir).unwrap(), Path::new("releases/newbuild0001"));
-    assert_eq!(std::fs::read_to_string(s.dir.join("current/nier")).unwrap(), "binary newbuild0001");
-    assert_eq!(std::fs::read_to_string(s.dir.join("nier-client")).unwrap(), "client newbuild0001");
+    assert_eq!(std::fs::read_to_string(s.dir.join("current").join(NIER)).unwrap(), "binary newbuild0001");
+    assert_eq!(std::fs::read_to_string(s.dir.join(CLIENT)).unwrap(), "client newbuild0001");
     #[cfg(unix)]
-    assert!(std::fs::metadata(s.dir.join("nier-client")).unwrap().permissions().mode() & 0o111 != 0);
+    assert!(std::fs::metadata(s.dir.join(CLIENT)).unwrap().permissions().mode() & 0o111 != 0);
     assert_eq!(releases(&s.dir), ["newbuild0001", "old3", "old4"]);
     assert_eq!(restart_times(&s.calls).len(), 1);
     let st = update::read_state(&s.dir).unwrap();
     assert_eq!((st.state, st.build.as_str()), (Phase::Done, "newbuild0001"));
     assert!(!s.dir.join("releases/newbuild0001.tmp").exists());
-    assert!(!s.dir.join("nier-linux-x86_64.tar.gz.part").exists());
+    assert!(!s.dir.join(format!("{ARCHIVE}.part")).exists());
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_2_a_bad_checksum_changes_nothing() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -182,14 +192,13 @@ async fn uc_update_2_a_bad_checksum_changes_nothing() {
     assert_eq!(link(&s.dir).unwrap(), Path::new("releases/old1"));
     assert_eq!(releases(&s.dir), ["old1"]);
     assert!(!s.calls.exists());
-    assert!(!s.dir.join("nier-client").exists());
-    assert!(!s.dir.join("nier-linux-x86_64.tar.gz.part").exists());
+    assert!(!s.dir.join(CLIENT).exists());
+    assert!(!s.dir.join(format!("{ARCHIVE}.part")).exists());
     let st = update::read_state(&s.dir).unwrap();
     assert_eq!((st.state, st.step.as_str()), (Phase::Failed, "verify"));
     assert!(st.error.unwrap().contains("sha256"));
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_3_health_that_never_reaches_the_new_build_rolls_back() {
     let s = setup("newbuild0001", "old1", "old1").await;
@@ -204,7 +213,6 @@ async fn uc_update_3_health_that_never_reaches_the_new_build_rolls_back() {
     assert!(st.error.is_some());
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_8_the_systemd_reload_comes_before_each_restart() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -245,7 +253,6 @@ async fn a_manifest_without_a_commit_time_is_not_offered() {
     assert_eq!(*s.fake.served.lock().unwrap(), 0);
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_5_waits_for_deliveries_before_restarting() {
     let mut s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -273,7 +280,6 @@ async fn uc_update_5_waits_for_deliveries_before_restarting() {
     assert!(times[0] >= cleared_at - 50_000_000, "restarted {} ns before the deliveries ended", cleared_at - times[0]);
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_6_a_delivery_that_never_ends_does_not_block_the_update() {
     let mut s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -306,11 +312,10 @@ async fn uc_update_9_a_stale_tarball_right_after_a_release_is_downloaded_again()
     let out = update::apply(&s.opts, &|_| {}).await.unwrap();
     assert_eq!(out, Outcome::Updated { build: "newbuild0001".into() });
     assert_eq!(*s.fake.served.lock().unwrap(), 2);
-    assert_eq!(std::fs::read_to_string(s.dir.join("current/nier")).unwrap(), "binary newbuild0001");
+    assert_eq!(std::fs::read_to_string(s.dir.join("current").join(NIER)).unwrap(), "binary newbuild0001");
     assert_eq!(update::read_state(&s.dir).unwrap().state, Phase::Done);
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_9_a_tarball_that_stays_stale_fails_after_the_retries_and_installs_nothing() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -323,7 +328,7 @@ async fn uc_update_9_a_tarball_that_stays_stale_fails_after_the_retries_and_inst
     assert_eq!(link(&s.dir).unwrap(), Path::new("releases/old1"));
     assert_eq!(releases(&s.dir), ["old1"]);
     assert!(!s.calls.exists());
-    assert!(!s.dir.join("nier-linux-x86_64.tar.gz.part").exists());
+    assert!(!s.dir.join(format!("{ARCHIVE}.part")).exists());
     let st = update::read_state(&s.dir).unwrap();
     assert_eq!((st.state, st.step.as_str()), (Phase::Failed, "verify"));
 }
@@ -332,7 +337,6 @@ fn migrating(build: &str, step: &str, done: u64) -> serde_json::Value {
     serde_json::json!({"ok": false, "phase": "migrating", "step": step, "done": done, "total": 100, "pending": [43], "pid": 7, "build": build})
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_10_migrating_longer_than_the_wait_then_ready_updates() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -358,7 +362,6 @@ async fn uc_update_10_migrating_longer_than_the_wait_then_ready_updates() {
     assert!(logs.lock().unwrap().iter().any(|l| l.starts_with("database: backup ")), "{:?}", logs.lock().unwrap());
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_11_a_stalled_migration_fails_without_rollback() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -373,7 +376,6 @@ async fn uc_update_11_a_stalled_migration_fails_without_rollback() {
     assert_eq!((st.state, st.step.as_str()), (Phase::Failed, "kept"));
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_12_rollback_is_refused_when_the_database_moved_on() {
     let s = setup("newbuild0001", "old1", "newbuild0001").await;
@@ -436,21 +438,18 @@ fn assert_kept(s: &Setup) {
     assert_eq!((st.state, st.step.as_str()), (Phase::Failed, "kept"));
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_3_a_crash_during_startup_with_nothing_pending_rolls_back() {
     let (s, _) = crash_during("startup", false).await;
     assert_rolled_back(&s, "health");
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_3_a_crash_during_migrate_before_the_migration_is_applied_rolls_back() {
     let (s, _) = crash_during("migrate", false).await;
     assert_rolled_back(&s, "health");
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_12_a_crash_after_an_unknown_migration_keeps_the_new_build() {
     let (s, err) = crash_during("startup", true).await;
@@ -472,7 +471,6 @@ async fn failing_restart(migration_applied: bool) -> (Setup, String) {
     (s, err)
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_12_a_failed_restart_keeps_the_new_build_when_the_database_moved_on() {
     let (s, err) = failing_restart(true).await;
@@ -480,9 +478,56 @@ async fn uc_update_12_a_failed_restart_keeps_the_new_build_when_the_database_mov
     assert_kept(&s);
 }
 
-#[cfg_attr(windows, ignore = "until step C3")]
 #[tokio::test]
 async fn uc_update_3_a_failed_restart_rolls_back_when_the_database_allows_it() {
     let (s, _) = failing_restart(false).await;
     assert_rolled_back(&s, "restart");
+}
+
+/// A program that stays up until its input closes, run from `path`.
+#[cfg(windows)]
+fn running_program(path: &Path) -> std::process::Child {
+    std::fs::copy(std::env::var_os("ComSpec").unwrap(), path).unwrap();
+    std::process::Command::new(path).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap()
+}
+
+#[cfg(windows)]
+fn end(mut child: std::process::Child) {
+    assert!(child.try_wait().unwrap().is_none(), "the program that was replaced or kept must still run");
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_client_and_a_supervisor_that_run_are_replaced_and_the_log_says_what_stays_old() {
+    let s = setup("newbuild0001", "old1", "newbuild0001").await;
+    old_release(&s.dir, "old1", 1000);
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
+    let client = running_program(&s.dir.join(CLIENT));
+    let supervisor = running_program(&s.dir.join("nierw.exe"));
+    let logs = Mutex::new(Vec::new());
+    update::apply(&s.opts, &|l| logs.lock().unwrap().push(l.to_string())).await.unwrap();
+    end(client);
+    end(supervisor);
+    assert_eq!(std::fs::read_to_string(s.dir.join(CLIENT)).unwrap(), "client newbuild0001");
+    assert_eq!(std::fs::read_to_string(s.dir.join("nierw.exe")).unwrap(), "supervisor newbuild0001");
+    assert!(logs.lock().unwrap().iter().any(|l| l.starts_with("nierw.exe replaced")), "{:?}", logs.lock().unwrap());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_release_a_program_runs_from_is_not_pruned() {
+    let s = setup("newbuild0001", "old4", "newbuild0001").await;
+    for (i, n) in ["old1", "old2", "old3", "old4"].iter().enumerate() {
+        old_release(&s.dir, n, 1000 + i as u64);
+    }
+    let oldest = s.dir.join("releases").join("old1");
+    let program = running_program(&oldest.join("tool.exe"));
+    files::set_dir_mtime(&oldest, std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1000)).unwrap();
+    common::symlink_dir(Path::new("releases/old4"), &s.dir.join("current"));
+    update::apply(&s.opts, &|_| {}).await.unwrap();
+    end(program);
+    assert_eq!(releases(&s.dir), ["newbuild0001", "old1", "old3", "old4"]);
+    assert!(oldest.join(NIER).is_file() && oldest.join("tool.exe").is_file(), "a release in use is kept whole");
 }
