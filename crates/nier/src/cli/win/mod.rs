@@ -1,6 +1,7 @@
 pub mod script_run;
 pub mod service;
 pub mod setup;
+pub mod supervisor;
 pub mod term_host;
 
 pub async fn main(command: &str) -> anyhow::Result<()> {

@@ -87,7 +87,7 @@ jobs:
       - name: Windows tests
         run: |
           if (Test-Path crates/nier/tests/*_windows.rs) {
-            & "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name windows-tests -Log "$env:GITHUB_WORKSPACE/ci-logs/windows-tests.log" -- cargo test -p nier --test '*_windows'
+            & "$env:GITHUB_WORKSPACE/.github/ci/run.ps1" -Name windows-tests -Log "$env:GITHUB_WORKSPACE/ci-logs/windows-tests.log" -- cargo test -p nier --features nierw --test '*_windows'
             exit $LASTEXITCODE
           }
       - uses: actions/upload-artifact@v7.0.2
