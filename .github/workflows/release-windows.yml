@@ -229,8 +229,6 @@ jobs:
           if ($health.build -ne $env:BUILD) { throw "the server is build $($health.build), not $env:BUILD" }
           $setting = Get-Content "$env:USERPROFILE\.config\nier\nier.env" | Where-Object { $_ -like 'NIER_UPDATE_URL=*' }
           if ($setting -ne "NIER_UPDATE_URL=$from") { throw "nier.env holds: $setting" }
-          # `nier update check` reads the variable of its own environment, not nier.env.
-          $env:NIER_UPDATE_URL = $from
           $check = & "$env:USERPROFILE\.local\bin\nier.cmd" update check
           Write-Host "update check: $check"
           if ($LASTEXITCODE -ne 0) { throw "update check ended with code $LASTEXITCODE" }

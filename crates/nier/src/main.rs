@@ -329,6 +329,8 @@ async fn open_cmd(command: &str) -> anyhow::Result<()> {
 }
 
 async fn update_cmd() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    nier::cli::win::load_settings()?;
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args: Vec<String> = std::env::args().skip(2).collect();
     let cmd = match nier::cli::update::parse(&args) {
