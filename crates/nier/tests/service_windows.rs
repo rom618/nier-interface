@@ -2,6 +2,7 @@
 #![cfg(windows)]
 
 use nier::cli::win::service::{Verb, parse as parse_verb};
+use nier::cli::win::setup::processes_under;
 use nier::cli::win::supervisor::env::parse as parse_env;
 use nier::platform::{files, proc, service};
 use std::path::{Path, PathBuf};
@@ -137,7 +138,8 @@ impl Drop for Profile {
             let _ = child.wait();
         }
         // A server whose supervisor was killed above still runs: it holds its program in the folder to delete.
-        for pid in self.starts().into_iter().filter(|pid| alive(*pid)) {
+        // Found by its program: Windows soon gives the number of an ended server to another test's.
+        for (pid, _) in processes_under(self.home()) {
             let _ = Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).output();
         }
     }

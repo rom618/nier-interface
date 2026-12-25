@@ -332,9 +332,7 @@ mod claude {
             let file = if std::env::var_os("CLAUDE_CONFIG_DIR").is_some() { config_dir().join(".claude.json") } else { home().join(".claude.json") };
             let Ok(text) = std::fs::read_to_string(file) else { return false };
             let Ok(doc) = serde_json::from_str::<Value>(&text) else { return false };
-            let plain = |p: &str| p.to_lowercase().replace('\\', "/").trim_end_matches('/').to_string();
-            let trusted: Vec<String> = doc["projects"].as_object().into_iter().flatten().filter(|(_, v)| v["hasTrustDialogAccepted"] == true).map(|(k, _)| plain(k)).collect();
-            self.cwd.ancestors().any(|a| trusted.contains(&plain(&a.to_string_lossy())))
+            self.cwd.ancestors().any(|a| doc["projects"][a.to_string_lossy().replace('\\', "/")]["hasTrustDialogAccepted"] == true)
         }
 
         fn draw(&self, busy: bool) {
@@ -345,7 +343,7 @@ mod claude {
                 lines.push(String::new());
             }
             if busy {
-                lines.push("✻ Thinking… (1s · esc to interrupt)".into());
+                lines.push("✻ Thinking… (1s · ↓ 12 tokens)".into());
                 lines.push(String::new());
             }
             lines.push(rule.clone());
@@ -353,7 +351,7 @@ mod claude {
             let from = shown.len().saturating_sub(BOX_ROWS);
             lines.extend(shown[from..].iter().enumerate().map(|(i, l)| format!("{}{l}", if i == 0 { "❯ " } else { "  " })));
             lines.push(rule);
-            lines.push("  ⏸ manual mode on".into());
+            lines.push(format!("  ⏸ manual mode on{}", if busy { " · esc to interrupt" } else { "" }));
             show(&format!("\x1b[2J\x1b[3J\x1b[H{}", lines.join("\r\n")));
         }
 

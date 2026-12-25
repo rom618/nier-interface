@@ -11,7 +11,8 @@ conversation, items (TODOs and checks), a folder and linked past sessions. Each 
 Nier; `NIER_URL` names it (a Nier worker has it set to its own Nier already; outside a worker the
 default is Nier's default address in `agent-apps.json`, and a user whose Nier listens elsewhere
 sets `NIER_URL`). Calls go through `scripts/agent-client.py nier ...` in this skill's base
-directory, by its full path, never through `python3`; it only uses Nier's agent routes.
+directory, by its full path, never through `python3` (only in PowerShell: `python "<full path>" nier ...`);
+it only uses Nier's agent routes.
 
 ## When to use
 

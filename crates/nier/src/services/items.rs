@@ -387,13 +387,23 @@ async fn thread_for(state: &AppState, topic_id: i64, rows: &[ItemRow]) -> Servic
 
 pub async fn deliver_now(state: &AppState, topic_id: i64, rows: Vec<ItemRow>) -> ServiceResult<usize> {
     // A message being accepted may already carry one of these rows.
-    let rows = state.lanes.claim_free(rows);
-    if rows.is_empty() {
+    let claimed = Claimed { state, rows: state.lanes.claim_free(rows) };
+    if claimed.rows.is_empty() {
         return Ok(0);
     }
-    let sent = send_results(state, topic_id, &rows).await;
-    state.lanes.release(&rows);
-    sent
+    send_results(state, topic_id, &claimed.rows).await
+}
+
+/// Released when dropped: the request that sends the rows can be given up at any moment.
+struct Claimed<'a> {
+    state: &'a AppState,
+    rows: Vec<ItemRow>,
+}
+
+impl Drop for Claimed<'_> {
+    fn drop(&mut self) {
+        self.state.lanes.release(&self.rows);
+    }
 }
 
 async fn send_results(state: &AppState, topic_id: i64, rows: &[ItemRow]) -> ServiceResult<usize> {

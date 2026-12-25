@@ -304,6 +304,13 @@ fn prune(dir: &Path, protect: &[PathBuf]) {
     }
 }
 
+/// The copies the terminal hosts of the other builds ran from.
+#[cfg(windows)]
+fn prune_hosts(dir: &Path, build: &str) {
+    let Ok(entries) = std::fs::read_dir(dir.join("host")) else { return };
+    entries.flatten().filter(|e| e.file_name() != build).for_each(|e| discard(&e.path()));
+}
+
 /// Windows renames a folder with a running program in it, which can then be deleted only in part. Such a program
 /// shows only when it is opened for writing.
 #[cfg(windows)]
@@ -479,6 +486,8 @@ pub async fn apply(o: &Options, log: &dyn Fn(&str)) -> anyhow::Result<Outcome> {
         protect.push(o.dir.join(old));
     }
     prune(&o.dir, &protect);
+    #[cfg(windows)]
+    prune_hosts(&o.dir, &build);
     write_state(&o.dir, Phase::Done, &build, "done", None);
     log(&format!("updated to {build}"));
     Ok(Outcome::Updated { build })

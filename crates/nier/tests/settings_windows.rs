@@ -152,6 +152,8 @@ async fn a_worker_start_writes_the_windows_settings_and_environment() {
         "PowerShell(*$HOME/.config/nier/agent-key*)".to_string(),
         r"PowerShell(*$env:USERPROFILE\.config\nier\agent-key*)".to_string(),
         "PowerShell(*$env:USERPROFILE/.config/nier/agent-key*)".to_string(),
+        "Bash(*.config*nier*agent-key*)".to_string(),
+        "PowerShell(*.config*nier*agent-key*)".to_string(),
     ] {
         assert!(deny.contains(&expected.as_str()), "no {expected} in {deny:#?}");
     }
@@ -163,6 +165,7 @@ async fn a_worker_start_writes_the_windows_settings_and_environment() {
     let allow: Vec<&str> = w.settings["permissions"]["allow"].as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect();
     assert!(allow[0].starts_with("Write(//") && allow[0].ends_with("/handoffs/**)") && !allow[0].contains('\\'), "{allow:?}");
     assert_eq!(allow.iter().filter(|r| r.starts_with("Bash(") && r.contains("agent-client.py:*)")).count(), 3, "{allow:?}");
+    assert_eq!(allow.iter().filter(|r| r.starts_with("PowerShell(python ") && r.contains("agent-client.py")).count(), 6, "{allow:?}");
 
     let plugins: Vec<&str> = w.settings["env"]["CLAUDE_CODE_PLUGIN_DIRS"].as_str().unwrap().split(';').collect();
     assert_eq!(plugins.len(), 2, "{plugins:?}");

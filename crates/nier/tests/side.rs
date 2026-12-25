@@ -5,7 +5,8 @@ use serde_json::json;
 async fn warm(env: &common::Env, name: &str) -> i64 {
     let t = env.new_thread(name).await;
     env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "my cat is Miso"}))).await;
-    env.wait_events(t, 2).await;
+    let sent = env.wait_events(t, 2).await.iter().find(|e| e["kind"] == "user_text").unwrap()["id"].as_i64().unwrap();
+    env.wait_delivery(t, sent, "delivered").await;
     t
 }
 

@@ -472,7 +472,7 @@ async fn uc_migrate_7_trust_creates_a_missing_claude_json() {
 #[tokio::test]
 async fn uc_migrate_7_a_trusted_parent_counts_as_trusted() {
     let fx = fixture().await;
-    let parent = fx.env.dir.path().to_string_lossy().into_owned();
+    let parent = nier::util::winpath::forward(&fx.env.dir.path().to_string_lossy());
     let text = json!({"projects": {parent.as_str(): {"hasTrustDialogAccepted": true}}}).to_string();
     fx.claude_json(&text);
     let none = FakeProcs::default();
@@ -506,7 +506,7 @@ async fn trust_at_start_writes_when_no_claude_runs_and_reports_otherwise() {
     migrate::trust::at_start(&fx.env.state, &running, Duration::ZERO).await;
     assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), r#"{"projects":{}}"#);
     assert_eq!(fx.env.sink.count_of(BugKind::WorkerStartBlocked), 1);
-    fx.claude_json(&json!({"projects": {fx.root.to_string_lossy(): {"hasTrustDialogAccepted": true}}}).to_string());
+    fx.claude_json(&json!({"projects": {nier::util::winpath::forward(&fx.root.to_string_lossy()): {"hasTrustDialogAccepted": true}}}).to_string());
     let before = std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap();
     migrate::trust::at_start(&fx.env.state, &FakeProcs::default(), Duration::ZERO).await;
     assert_eq!(std::fs::read_to_string(&fx.env.state.config.claude_json_path).unwrap(), before);

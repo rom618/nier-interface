@@ -3,6 +3,7 @@ name = "nier"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "nier"
 
 [lib]
 name = "nier"

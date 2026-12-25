@@ -1767,7 +1767,7 @@ async fn a_missing_repos_folder_does_not_block_a_worker_start() {
     let t = env.new_thread("job").await;
     let c = &env.state.config;
     let _ = std::fs::remove_dir_all(&c.repos_dir);
-    let doc = json!({"projects": {c.topics_dir.to_string_lossy(): {"hasTrustDialogAccepted": true}, c.scratch_dir.to_string_lossy(): {"hasTrustDialogAccepted": true}}});
+    let doc = json!({"projects": {nier::util::winpath::forward(&c.topics_dir.to_string_lossy()): {"hasTrustDialogAccepted": true}, nier::util::winpath::forward(&c.scratch_dir.to_string_lossy()): {"hasTrustDialogAccepted": true}}});
     std::fs::write(&c.claude_json_path, doc.to_string()).unwrap();
     say(&env, t, "hi").await;
     env.settle(t).await;
@@ -1781,7 +1781,7 @@ async fn an_untrusted_repos_folder_does_not_block_a_worker_start() {
     let t = env.new_thread("job").await;
     let c = &env.state.config;
     std::fs::create_dir_all(&c.repos_dir).unwrap();
-    let doc = json!({"projects": {c.topics_dir.to_string_lossy(): {"hasTrustDialogAccepted": true}, c.scratch_dir.to_string_lossy(): {"hasTrustDialogAccepted": true}}});
+    let doc = json!({"projects": {nier::util::winpath::forward(&c.topics_dir.to_string_lossy()): {"hasTrustDialogAccepted": true}, nier::util::winpath::forward(&c.scratch_dir.to_string_lossy()): {"hasTrustDialogAccepted": true}}});
     std::fs::write(&c.claude_json_path, doc.to_string()).unwrap();
     say(&env, t, "hi").await;
     env.settle(t).await;

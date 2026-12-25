@@ -162,6 +162,42 @@ async fn retrying_a_failed_answer_does_not_take_the_outbox() {
     assert_eq!(outbox.as_array().unwrap().len(), 1, "the choice made after the answer still waits");
 }
 
+async fn selected(env: &common::Env, topic: i64, thread: i64) {
+    let id = decision(env, topic, thread, false, true).await;
+    env.call("POST", &format!("/api/items/{id}/answer"), Some(json!({"choice": "pg"}))).await;
+}
+
+#[tokio::test]
+async fn a_send_given_up_by_its_client_leaves_the_choice_deliverable() {
+    let (env, topic, thread) = setup().await;
+    selected(&env, topic, thread).await;
+    let send = format!("/api/topics/{topic}/items/send");
+    env.engine.set_hold_start(true);
+    let gone = tokio::time::timeout(std::time::Duration::from_millis(300), env.call("POST", &send, None)).await;
+    assert!(gone.is_err(), "the delivery waits for the worker: {gone:?}");
+    env.engine.set_hold_start(false);
+    let (s, v) = env.call("POST", &send, None).await;
+    assert_eq!((s.as_u16(), &v["sent"]), (200, &json!(1)), "{v}");
+}
+
+#[tokio::test]
+async fn a_message_posted_while_a_choice_is_delivered_does_not_carry_it_again() {
+    let (env, topic, thread) = setup().await;
+    selected(&env, topic, thread).await;
+    let send = format!("/api/topics/{topic}/items/send");
+    env.engine.set_hold_start(true);
+    let post = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let posted = env.call("POST", &format!("/api/threads/{thread}/messages"), Some(json!({"text": "go on"}))).await;
+        env.engine.set_hold_start(false);
+        posted
+    };
+    let ((s, v), (posted, _)) = tokio::join!(env.call("POST", &send, None), post);
+    assert_eq!((s.as_u16(), &v["sent"], posted.is_success()), (200, &json!(1), true), "{v}");
+    let sent = env.wait_sent("nier-1", 3).await;
+    assert_eq!(sent.iter().filter(|t| t.contains("Postgres")).count(), 1, "{sent:?}");
+}
+
 #[tokio::test]
 async fn a_message_nier_composes_never_carries_the_persons_choices() {
     let (env, topic, thread) = setup().await;

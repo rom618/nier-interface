@@ -138,3 +138,37 @@
 ❯ 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on
+=== while working
+  2. Bash error=true Permission to use Bash with command echo "$PROBEA/x" has been denied.
+  3. Bash error=true Permission to use Bash with command echo $PROBEB/x has been denied.
+  4. Bash error=true Permission to use Bash with command echo ${PROBEC}/x has been denied.
+  5. Bash error=true Permission to use Bash with command echo '$HOME/.local/state/nier/client-token' has been denied.
+
+✻ Churned for 0s · done 10:33 AM
+
+❯ slow: 60
+
+✽ Flambéing… (3s · ↓ 12 tokens)
+  ⎿  Tip: alt+v to paste images from your clipboard
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt                                                                                                                                               ◐ medium · /effort
+=== command running
+
+✻ Brewed for 0s · done 10:34 AM
+
+❯ tool: Bash {"description":"Probe background","command":"echo 1 > bg.txt; sleep 45; echo woke"}
+
+  Bash(echo 1 > bg.txt; sleep 45; echo woke)
+  ⎿  Running… (16s)
+     (ctrl+b to run in background)
+
+✻ Pontificating… (17s · ↓ 20 tokens)
+  ⎿  Tip: esc twice to rewind the code, the conversation or both to an earlier point
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt

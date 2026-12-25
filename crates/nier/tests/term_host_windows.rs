@@ -277,10 +277,10 @@ fn the_captured_screen_is_understood_by_the_pane_reader() {
     assert!(has_line(&idle, &format!("{} répétition ─", "─".repeat(187))), "{idle}");
     assert!(pane::input_box_shown(&idle), "{idle}");
     assert_eq!(pane::read_input_box(&idle), InputBox::Text("héllo à l'élève ❯ déjà".into()), "{idle}");
-    assert!(!pane::activity_above_box(&idle), "{idle}");
+    assert!(!pane::activity_around_box(&idle), "{idle}");
     next();
     let busy = host.wait_screen("s", "busy", |s| has_line(s, "STATE busy"));
-    assert!(pane::activity_above_box(&busy), "{busy}");
+    assert!(pane::activity_around_box(&busy), "{busy}");
     assert_eq!(pane::read_input_box(&busy), InputBox::Busy, "{busy}");
     assert!(!busy.contains("héllo"), "the redraw replaced the box:\n{busy}");
     next();

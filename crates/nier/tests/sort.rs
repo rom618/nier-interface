@@ -621,6 +621,7 @@ async fn agent_twins_propose_sessions_and_accept_all_are_dry_by_default_logged_a
         let (_, topics) = sx.env.call("GET", "/api/topics", None).await;
         topics.as_array().unwrap().iter().find(|t| t["id"] == v["run"]["topic_id"]).unwrap()["threads"][0]["id"].as_i64().unwrap()
     };
+    sx.env.settle(thread).await;
     sx.press(thread, json!({"group": sx.app(), "action": "attach_session", "target": "alpha"}), "same project").await.unwrap();
     let (s, props) = write.call("GET", &format!("/api/agent/sort/proposals?state=pending&run={run}"), None).await;
     assert_eq!((s, props.as_array().unwrap().len()), (200, 1));

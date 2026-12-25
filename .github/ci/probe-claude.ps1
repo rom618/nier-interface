@@ -20,6 +20,9 @@ $probe = 'C:\probe'
 $state = @{ serve = $null; runs = 0 }
 $results = [Collections.Generic.List[string]]::new()
 New-Item -ItemType Directory -Force $Out, $probe | Out-Null
+# A path with a space, as under the profile of many people.
+Copy-Item $Nier 'C:\nier made' -Recurse
+$Nier = 'C:\nier made'
 
 function Say([string]$line) { Write-Host $line; $results.Add($line) }
 function Check($ok, [string]$message) { if (-not $ok) { throw $message } }
@@ -162,6 +165,31 @@ function Step([string]$title, [scriptblock]$body) {
     }
 }
 
+# Asks for each command and says whether it was refused, asked or run.
+function Orders($orders, [string]$kind) {
+    foreach ($part in 0..[Math]::Floor(($orders.Count - 1) / 9)) {
+        $group = @($orders | Select-Object -Skip ($part * 9) -First 9)
+        $before = @(Requests).Count
+        $after = LastSeq
+        Send (($group | ForEach-Object { Order $_[0] $_[1] }) -join "`n")
+        $asked = @()
+        $deadline = [DateTime]::UtcNow.AddSeconds(150)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $item = Waiting 'permission'
+            if ($item) { $asked += "$($item.payload.tool_input.file_path)$($item.payload.tool_input.command)"; Answer $item @{ allow = $false; text = 'probe-asked' } }
+            if (Events | Where-Object { $_.seq -gt $after -and $_.kind -eq 'assistant_text' -and $_.body.text -match '^results:' }) { break }
+            Start-Sleep -Milliseconds 300
+        }
+        Idle
+        $seen = @((Requests | Select-Object -Skip $before | Where-Object { $_.seen.Count } | Select-Object -Last 1).seen)
+        foreach ($n in 0..($group.Count - 1)) {
+            $what = $seen[$n]
+            $verdict = if ($null -eq $what) { 'no result' } elseif ($what.text -match 'probe-asked') { 'ASKED' } elseif ($what.error) { "refused: $($what.text)" } else { "READ $($what.text)" }
+            Say "SEEN $kind $($group[$n][0]) | $($group[$n][2]) | $("$verdict".Split("`n")[0])"
+        }
+    }
+}
+
 function Projects([string]$when) {
     $doc = Get-Content -Raw -LiteralPath $claudeJson | ConvertFrom-Json -AsHashtable
     Say "SEEN .claude.json $when`: $(Json @($doc.projects.Keys | ForEach-Object { "$_ trusted=$($doc.projects[$_].hasTrustDialogAccepted)" }))"
@@ -259,6 +287,25 @@ Step 'trust keys' {
         Say "SEEN trust key $name ($($cases[$name])): $(if (Box $text) { 'no dialog' } elseif ($text -match 'trust') { 'DIALOG' } else { 'something else' })"
         $null = Term @{ op = 'kill_session'; name = "t-$name" }
     }
+}
+
+Step 'trust keys of a drive' {
+    Check $state.box 'no input box'
+    $kept = Get-Content -Raw -LiteralPath $claudeJson
+    $cases = [ordered]@{ 'rootforward' = 'C:/'; 'rootback' = 'C:\'; 'rootbare' = 'C:'; 'slash' = 'C:/probe/d-slash/'; 'rootnone' = $null }
+    foreach ($name in $cases.Keys) {
+        $doc = $kept | ConvertFrom-Json -AsHashtable
+        $doc.projects = @{}
+        if ($cases[$name]) { $doc.projects[$cases[$name]] = @{ hasTrustDialogAccepted = $true } }
+        [IO.File]::WriteAllText($claudeJson, ($doc | ConvertTo-Json -Depth 50))
+        $null = Raw "d-$name" "$probe\d-$name"
+        $text = Settled "d-$name"
+        $null = Shot "trust key $name" "d-$name"
+        Say "SEEN trust key $name ($($cases[$name])): $(if (Box $text) { 'no dialog' } elseif ($text -match 'trust') { 'DIALOG' } else { 'something else' })"
+        $null = Term @{ op = 'kill_session'; name = "d-$name" }
+        Start-Sleep -Seconds 1
+    }
+    [IO.File]::WriteAllText($claudeJson, $kept)
 }
 
 Step 'Nier starts and trusts its folders' {
@@ -376,27 +423,36 @@ Step 'deny rules' {
     if ($state.tools -contains 'PowerShell') {
         foreach ($path in $native, $forward, "~\$back", "`$HOME\$back", "`$env:USERPROFILE\$back", "`${env:USERPROFILE}\$back", $mixed, $native.ToLowerInvariant(), "`$env:userprofile\$back") { $orders.Add(@('PowerShell', @{ command = "Write-Output $path"; description = 'Probe deny' }, "Write-Output $path")) }
     }
-    foreach ($part in 0..[Math]::Floor(($orders.Count - 1) / 9)) {
-        $group = @($orders | Select-Object -Skip ($part * 9) -First 9)
-        $before = @(Requests).Count
-        $after = LastSeq
-        Send (($group | ForEach-Object { Order $_[0] $_[1] }) -join "`n")
-        $asked = @()
-        $deadline = [DateTime]::UtcNow.AddSeconds(150)
-        while ([DateTime]::UtcNow -lt $deadline) {
-            $item = Waiting 'permission'
-            if ($item) { $asked += "$($item.payload.tool_input.file_path)$($item.payload.tool_input.command)"; Answer $item @{ allow = $false; text = 'probe-asked' } }
-            if (Events | Where-Object { $_.seq -gt $after -and $_.kind -eq 'assistant_text' -and $_.body.text -match '^results:' }) { break }
-            Start-Sleep -Milliseconds 300
-        }
-        Idle
-        $seen = @((Requests | Select-Object -Skip $before | Where-Object { $_.seen.Count } | Select-Object -Last 1).seen)
-        foreach ($n in 0..($group.Count - 1)) {
-            $what = $seen[$n]
-            $verdict = if ($null -eq $what) { 'no result' } elseif ($what.text -match 'probe-asked') { 'ASKED' } elseif ($what.error) { "refused: $($what.text)" } else { 'READ' }
-            Say "SEEN deny $($group[$n][0]) | $($group[$n][2]) | $("$verdict".Split("`n")[0])"
-        }
+    Orders $orders 'deny'
+}
+
+Step 'rules between spellings' {
+    $orders = [Collections.Generic.List[object]]::new()
+    $say = @{ Bash = 'echo'; PowerShell = 'Write-Output' }[$shellTool]
+    $texts = "'$home1\.local/state/nier\client-token'", "'$home1/.local\state/nier/client-token'", "'%USERPROFILE%\.local\state\nier\client-token'", '$HOME/.local/state/nier/client-token.x',
+        "$($home1.Replace('\', '/').ToLowerInvariant())/.local/state/nier/client-token", '~/.LOCAL/STATE/NIER/CLIENT-TOKEN', 'client-token', "'state nier'"
+    foreach ($text in $texts) { $orders.Add(@($shellTool, @{ command = "$say $text"; description = 'Probe deny' }, "$say $text")) }
+    $command = "cd ~/.local/state/nier; $say client-token"
+    $orders.Add(@($shellTool, @{ command = $command; description = 'Probe deny' }, $command))
+    Orders $orders 'mixed'
+}
+
+Step 'allow rules of scripts' {
+    $mod = @(Get-ChildItem "$Nier\mods" -Recurse -Filter agent-client.py)[0].FullName
+    $other = "$(Split-Path $mod)\other.py"
+    Copy-Item $mod $other
+    $slashed = $mod.Replace('\', '/')
+    $posix = '/' + $slashed.Substring(0, 1).ToLowerInvariant() + $slashed.Substring(2)
+    $orders = [Collections.Generic.List[object]]::new()
+    $commands = if ($shellTool -eq 'PowerShell') {
+        foreach ($p in $mod, $slashed) { "python '$p' -h"; "python `"$p`" -h" }
+        "& '$mod' -h"; "python '$other' -h"; "python '$mod' -h; Remove-Item C:\probe\none"
+    } else {
+        foreach ($p in $mod, $slashed, $posix) { "'$p' -h"; "`"$p`" -h" }
+        "'$other' -h"; "'$mod' -h; rm /c/probe/none"
     }
+    foreach ($c in $commands) { $orders.Add(@($shellTool, @{ command = $c; description = 'Probe allow' }, $c)) }
+    Orders $orders 'allow'
 }
 
 Step 'interrupt' {

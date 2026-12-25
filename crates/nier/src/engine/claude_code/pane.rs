@@ -10,7 +10,7 @@ pub fn read_input_box(pane: &str) -> InputBox {
         return InputBox::Dialog;
     }
     match input_box_text(pane) {
-        Some(text) if text.is_empty() && activity_above_box(pane) => InputBox::Busy,
+        Some(text) if text.is_empty() && activity_around_box(pane) => InputBox::Busy,
         Some(text) => InputBox::Text(text),
         None => InputBox::Hidden,
     }
@@ -18,10 +18,13 @@ pub fn read_input_box(pane: &str) -> InputBox {
 
 const ACTIVITY_LINES: usize = 4;
 
-pub fn activity_above_box(pane: &str) -> bool {
+/// Claude Code says it above the box, or since 2.1.358 at the latest in the footer below it.
+pub fn activity_around_box(pane: &str) -> bool {
     let lines: Vec<&str> = pane.lines().collect();
     let Some(top) = box_top(&lines) else { return false };
-    lines[top.saturating_sub(ACTIVITY_LINES)..top].iter().any(|l| l.contains("esc to interrupt"))
+    let above = &lines[top.saturating_sub(ACTIVITY_LINES)..top];
+    let footer = lines[top + 1..].iter().rposition(|l| is_rule(l)).map_or(&[][..], |bottom| &lines[top + 2 + bottom..]);
+    above.iter().chain(footer).any(|l| l.contains("esc to interrupt"))
 }
 
 pub(super) fn is_rule(l: &str) -> bool {
@@ -108,7 +111,7 @@ mod tests {
         assert!(input_box_shown(&pane("❯ ")));
         assert_eq!(input_box_text(&pane("❯ ")), Some(String::new()));
         assert_eq!(input_box_text(&pane("❯ hello there\n  and more")), Some("hello there\nand more".to_string()));
-        assert!(activity_above_box(&format!("✻ Thinking… (3s · esc to interrupt)\n{}", pane("❯ "))));
+        assert!(activity_around_box(&format!("✻ Thinking… (3s · esc to interrupt)\n{}", pane("❯ "))));
         assert!(!input_box_shown("─ a line of the answer ─\n❯ 1. Yes\n"));
     }
 
@@ -131,8 +134,8 @@ mod tests {
         let rule = "──────────────────────────";
         let working = format!("● earlier answer\n\n✻ Thinking… (3s · esc to interrupt)\n\n{rule}\n❯ \n{rule}\n  ⏸ manual mode on\n");
         let idle = format!("● earlier answer\n\n{rule}\n❯ \n{rule}\n  ⏸ manual mode on\n");
-        assert!(activity_above_box(&working));
-        assert!(!activity_above_box(&idle));
+        assert!(activity_around_box(&working));
+        assert!(!activity_around_box(&idle));
         assert_eq!(input_box_text(&working), Some(String::new()));
         assert_eq!(input_box_text(&idle), Some(String::new()));
     }
@@ -142,9 +145,25 @@ mod tests {
         let rule = "──────────────────────────";
         let quoted = format!("● the footer says esc to interrupt\n● a\n● b\n● c\n● d\n\n{rule}\n❯ \n{rule}\n");
         let shown = format!("● a\n✻ Thinking… (3s · esc to interrupt)\n\n{rule}\n❯ \n{rule}\n");
-        assert!(!activity_above_box(&quoted));
-        assert!(activity_above_box(&shown));
-        assert!(!activity_above_box("esc to interrupt\nno box here\n"));
+        assert!(!activity_around_box(&quoted));
+        assert!(activity_around_box(&shown));
+        assert!(!activity_around_box("esc to interrupt\nno box here\n"));
+    }
+
+    #[test]
+    fn a_working_agent_is_busy_by_its_footer_and_not_by_what_is_typed_or_quoted() {
+        assert_eq!(read_input_box(windows_screen("while working")), InputBox::Busy);
+        assert_eq!(read_input_box(windows_screen("command running")), InputBox::Busy);
+        assert_eq!(read_input_box(windows_screen("question closed")), InputBox::Text(String::new()));
+        let rule = "─".repeat(40);
+        let quoted = format!("❯ look\n{rule}\n❯ \n{rule}\n  ⏸ manual mode on · esc to interrupt\n● a\n● b\n● c\n● d\n{rule}\n❯ \n{rule}\n  ⏸ manual mode on\n");
+        assert_eq!(read_input_box(&quoted), InputBox::Text(String::new()));
+        let typed = format!("{rule}\n❯ \n  esc to interrupt\n{rule}\n  ⏸ manual mode on\n");
+        assert_eq!(read_input_box(&typed), InputBox::Text("esc to interrupt".into()));
+        assert!(!activity_around_box(&typed));
+        let ruled = format!("{rule}\n❯ \n  {rule}\n  esc to interrupt\n{rule}\n  ⏸ manual mode on\n");
+        assert!(!activity_around_box(&ruled));
+        assert!(!activity_around_box(&format!("{rule}\n❯ \n  esc to interrupt\n")));
     }
 
     #[test]

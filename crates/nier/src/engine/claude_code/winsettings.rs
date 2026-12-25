@@ -37,6 +37,11 @@ pub fn plugin_list(dirs: &[PathBuf]) -> String {
     dirs.join(separator)
 }
 
+/// A pattern for `path` with any separators between its parts.
+fn any_separators(path: &str) -> String {
+    winpath::forward(path).split('/').collect::<Vec<_>>().join("*")
+}
+
 /// The deny rules of one Windows secret, in each spelling the file tools, Git Bash and PowerShell may use; `None` for a Linux path.
 pub fn windows_deny_rules(secret: &str, home: Option<&Path>) -> Option<Vec<String>> {
     if !winpath::is_windows(secret) {
@@ -59,6 +64,8 @@ pub fn windows_deny_rules(secret: &str, home: Option<&Path>) -> Option<Vec<Strin
             rules.push(format!("PowerShell(*{root}/{rel}*)"));
         }
     }
+    let loose = any_separators(relative.as_deref().unwrap_or(secret));
+    rules.extend(["Bash", "PowerShell"].map(|tool| format!("{tool}(*{loose}*)")));
     Some(rules)
 }
 
@@ -142,10 +149,12 @@ mod tests {
                 "PowerShell(*$HOME/.local/state/nier/client-token*)",
                 r"PowerShell(*$env:USERPROFILE\.local\state\nier\client-token*)",
                 "PowerShell(*$env:USERPROFILE/.local/state/nier/client-token*)",
+                "Bash(*.local*state*nier*client-token*)",
+                "PowerShell(*.local*state*nier*client-token*)",
             ]
         );
         let outside = secret_deny_rules(&[PathBuf::from(r"D:\gate")], Some(Path::new(r"C:\Users\Jo")));
-        assert_eq!(outside, ["Read(//d/gate)", r"Bash(*D:\gate*)", "Bash(*D:/gate*)", "Bash(*/d/gate*)", r"PowerShell(*D:\gate*)", "PowerShell(*D:/gate*)"]);
+        assert_eq!(outside, ["Read(//d/gate)", r"Bash(*D:\gate*)", "Bash(*D:/gate*)", "Bash(*/d/gate*)", r"PowerShell(*D:\gate*)", "PowerShell(*D:/gate*)", "Bash(*D:*gate*)", "PowerShell(*D:*gate*)"]);
     }
 
     #[test]

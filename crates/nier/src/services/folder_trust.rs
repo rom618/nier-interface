@@ -24,9 +24,9 @@ pub fn required(c: &crate::config::Config) -> [&PathBuf; 2] {
     [&c.topics_dir, &c.scratch_dir]
 }
 
-/// Claude Code looks a Windows folder up as `C:/x`, in the case of the folder: a key in another case does not keep its dialog away.
+/// Claude Code looks a Windows folder up as `C:/x`, in the case of the folder: a key in another case or with `\` does not keep its dialog away.
 fn same_key(key: &str, folder: &str) -> bool {
-    if cfg!(windows) || winpath::is_windows(folder) { winpath::forward(key).trim_end_matches('/') == winpath::forward(folder).trim_end_matches('/') } else { key == folder }
+    if cfg!(windows) || winpath::is_windows(folder) { key == winpath::forward(folder) } else { key == folder }
 }
 
 pub fn is_trusted(doc: &Value, folder: &str) -> bool {
@@ -215,10 +215,10 @@ mod tests {
     }
 
     #[test]
-    fn a_windows_key_in_another_case_is_not_trust() {
+    fn a_windows_key_is_trust_only_as_claude_code_writes_it() {
         let trusted = |key: &str| is_trusted(&serde_json::json!({"projects": {key: {KEY: true}}}), r"C:\probe\a");
-        assert!(trusted("C:/probe/a") && trusted("C:/probe/a/") && trusted(r"C:\probe\a"));
-        assert!(!trusted("C:/PROBE/A") && !trusted("c:/probe/a") && !trusted("C:/probe/ab"));
+        assert!(trusted("C:/probe/a"));
+        assert!(!trusted(r"C:\probe\a") && !trusted("C:/PROBE/A") && !trusted("c:/probe/a") && !trusted("C:/probe/ab"));
     }
 
     struct Procs(Vec<&'static str>);
@@ -235,7 +235,7 @@ mod tests {
     fn repos_already_covered_by_a_parent_is_used_as_is() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("c.json");
-        std::fs::write(&f, serde_json::json!({"projects": {d.path().to_string_lossy(): {KEY: true}}}).to_string()).unwrap();
+        std::fs::write(&f, serde_json::json!({"projects": {winpath::forward(&d.path().to_string_lossy()): {KEY: true}}}).to_string()).unwrap();
         let repos = d.path().join("repos");
         assert!(matches!(ensure_repos(&f, &repos, &Procs(vec!["claude"]), 1, Duration::ZERO), Repos::Trusted));
         assert!(repos.is_dir());

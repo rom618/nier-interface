@@ -192,10 +192,15 @@ fn has_git_dir(dir: &Path) -> bool {
     real_dir(&dir.join(".git"))
 }
 
+/// Cargo fills `targetXXXXXX`, then renames it to `target`: Windows refuses while a file in it is open.
+fn becomes_target(name: &str) -> bool {
+    cfg!(windows) && name.strip_prefix("target").is_some_and(|end| end.len() == 6 && end.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
 fn visible_subdirs(dir: &Path) -> Vec<PathBuf> {
     subdirs(dir)
         .into_iter()
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n != "node_modules" && !n.starts_with('.')))
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n != "node_modules" && !n.starts_with('.') && !becomes_target(n)))
         .collect()
 }
 
@@ -356,6 +361,24 @@ mod tests {
     fn mk_target(dir: &Path) {
         std::fs::create_dir_all(dir.join("debug")).unwrap();
         std::fs::write(dir.join("CACHEDIR.TAG"), BY_CARGO_TAG).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_target_cargo_has_not_named_yet_is_not_opened() {
+        let d = tempfile::tempdir().unwrap();
+        for name in ["target", "targetAb12Cd", "target-linux", "targets"] {
+            mk_target(&d.path().join("repo").join(name));
+        }
+        let mut names: Vec<String> = visible_subdirs(&d.path().join("repo")).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["target", "target-linux", "targets"]);
+
+        let fresh = d.path().join("repo").join("targetAb12Cd");
+        let tag = std::fs::File::open(fresh.join("CACHEDIR.TAG")).unwrap();
+        assert_eq!(std::fs::rename(&fresh, d.path().join("named")).unwrap_err().raw_os_error(), Some(5));
+        drop(tag);
+        std::fs::rename(&fresh, d.path().join("named")).unwrap();
     }
 
     fn mk_worktree(dir: &Path) {

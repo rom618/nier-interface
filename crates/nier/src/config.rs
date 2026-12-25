@@ -287,6 +287,21 @@ pub fn bundled_plugins(mods: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+/// A rule matches a command only with the same quotes, except Git Bash's around a path without a space. PowerShell gets nothing back from a script it runs by its path.
+fn script_rules(path: &str) -> Vec<String> {
+    let spellings = winpath::spellings(path);
+    if winpath::drive(path).is_none() {
+        return spellings.iter().map(|p| format!("Bash({p}:*)")).collect();
+    }
+    let forms = |p: &String| {
+        let bare = (!p.contains(' ')).then(|| p.clone());
+        bare.into_iter().chain([format!("'{p}'"), format!("\"{p}\"")]).collect::<Vec<_>>()
+    };
+    let bash = spellings.iter().flat_map(|p| forms(p).into_iter().take(if p.contains(' ') { 2 } else { 1 })).map(|p| format!("Bash({p}:*)"));
+    let powershell = spellings[..2].iter().flat_map(forms).map(|p| format!("PowerShell(python {p}:*)"));
+    bash.chain(powershell).collect()
+}
+
 pub fn plugin_script_rules(plugin_dirs: &[PathBuf]) -> Vec<String> {
     let mut rules = Vec::new();
     for dir in plugin_dirs {
@@ -300,7 +315,7 @@ pub fn plugin_script_rules(plugin_dirs: &[PathBuf]) -> Vec<String> {
             .filter(|p| files::is_script(p))
             .collect();
         scripts.sort();
-        rules.extend(scripts.iter().flat_map(|p| winpath::spellings(&p.to_string_lossy())).map(|p| format!("Bash({p}:*)")));
+        rules.extend(scripts.iter().flat_map(|p| script_rules(&p.to_string_lossy())));
     }
     rules
 }
@@ -590,14 +605,34 @@ mod tests {
         let names: Vec<_> = bundled.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["keepalive-fork", "nier"]);
         let rules = plugin_script_rules(&bundled);
-        // A shell on Windows may write a script's path three ways.
-        let spellings = if cfg!(windows) { 3 } else { 1 };
+        // On Windows, three spellings for Git Bash and two for PowerShell, each with three kinds of quotes.
+        let spellings = if cfg!(windows) { 3 + 6 } else { 1 };
         assert_eq!(rules.len(), 2 * spellings);
         assert_eq!(rules.iter().filter(|r| r.starts_with("Bash(/")).count(), 2, "{rules:?}");
         assert!(rules.iter().any(|r| r.ends_with("/mods/nier/skills/nier/scripts/agent-client.py:*)")), "{rules:?}");
         assert!(rules.iter().any(|r| r.ends_with("/mods/nier/skills/item-triage/scripts/triage.py:*)")), "{rules:?}");
         assert!(worker_plugin_dirs(Some(String::new()), None).is_empty());
         assert_eq!(worker_plugin_dirs(Some(format!("/a{}/b", dirs::LIST_SEP)), None), [PathBuf::from("/a"), PathBuf::from("/b")]);
+    }
+
+    #[test]
+    fn a_script_is_allowed_only_as_a_command_writes_its_path() {
+        assert_eq!(script_rules("/home/jo b/x.py"), ["Bash(/home/jo b/x.py:*)"]);
+        assert_eq!(
+            script_rules(r"C:\m\x.py"),
+            [
+                r"Bash(C:\m\x.py:*)", "Bash(C:/m/x.py:*)", "Bash(/c/m/x.py:*)",
+                r"PowerShell(python C:\m\x.py:*)", r"PowerShell(python 'C:\m\x.py':*)", r#"PowerShell(python "C:\m\x.py":*)"#,
+                "PowerShell(python C:/m/x.py:*)", "PowerShell(python 'C:/m/x.py':*)", r#"PowerShell(python "C:/m/x.py":*)"#,
+            ]
+        );
+        assert_eq!(
+            script_rules(r"C:\Jo B\x.py"),
+            [
+                r"Bash('C:\Jo B\x.py':*)", r#"Bash("C:\Jo B\x.py":*)"#, "Bash('C:/Jo B/x.py':*)", r#"Bash("C:/Jo B/x.py":*)"#, "Bash('/c/Jo B/x.py':*)", r#"Bash("/c/Jo B/x.py":*)"#,
+                r"PowerShell(python 'C:\Jo B\x.py':*)", r#"PowerShell(python "C:\Jo B\x.py":*)"#, "PowerShell(python 'C:/Jo B/x.py':*)", r#"PowerShell(python "C:/Jo B/x.py":*)"#,
+            ]
+        );
     }
 
     #[test]

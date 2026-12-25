@@ -11,7 +11,8 @@ Shrinks the user's Later list to what only the user can do and still wants. Read
 skill named `item-triage` (outside this plugin), when the machine has one, adds that user's own
 precedents and how to publish the page: read it too, its rules win.
 
-`T` is `scripts/triage.py` in this skill's base directory, run by its full path (`T -h`). It
+`T` is `scripts/triage.py` in this skill's base directory, run by its full path (`T -h`; in
+PowerShell, `python "<full path>" -h`). It
 only calls Nier's agent routes, through the `nier` skill's `scripts/agent-client.py`
 (`NIER_AGENT_CLIENT` overrides the path).
 

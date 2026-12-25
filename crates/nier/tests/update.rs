@@ -541,3 +541,23 @@ async fn a_release_a_program_runs_from_is_not_pruned() {
     assert_eq!(releases(&s.dir), ["newbuild0001", "old1", "old3", "old4"]);
     assert!(oldest.join(NIER).is_file() && oldest.join("tool.exe").is_file(), "a release in use is kept whole");
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn the_copies_earlier_terminal_hosts_ran_from_go_unless_one_still_runs() {
+    let s = setup("newbuild0001", "old1", "newbuild0001").await;
+    old_release(&s.dir, "old1", 1000);
+    common::symlink_dir(Path::new("releases/old1"), &s.dir.join("current"));
+    let host = s.dir.join("host");
+    for build in ["older", "old1", "newbuild0001"] {
+        std::fs::create_dir_all(host.join(build)).unwrap();
+        std::fs::write(host.join(build).join(NIER), build).unwrap();
+    }
+    let program = running_program(&host.join("old1").join("tool.exe"));
+    update::apply(&s.opts, &|_| {}).await.unwrap();
+    end(program);
+    let mut left: Vec<String> = std::fs::read_dir(&host).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, ["newbuild0001", "old1"]);
+    assert!(host.join("old1").join(NIER).is_file(), "a copy in use is kept whole");
+}
