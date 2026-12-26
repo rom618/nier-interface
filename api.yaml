@@ -1614,6 +1614,28 @@ paths:
                 items:
                   $ref: '#/components/schemas/SearchHit'
         '404': {}
+  /api/roadmap:
+    get:
+      tags:
+      - browser
+      operationId: get
+      parameters:
+      - name: topic
+        in: path
+        description: One topic; every active topic that is not private when absent.
+        required: true
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Roadmap'
+        '404': {}
   /api/search:
     get:
       tags:
@@ -4981,7 +5003,14 @@ components:
       - sudo
       - topic_closed
       - owner
+      - after
       properties:
+        after:
+          type: array
+          items:
+            type: integer
+            format: int64
+          description: Ids of the items this one comes after.
         allow_other:
           type: boolean
         blocking:
@@ -5051,6 +5080,13 @@ components:
           - string
           - 'null'
           description: The assistant text Claude Code drew above an open question but has not yet written to its transcript; null for every other item.
+        progress:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: 0 to 5.
+          minimum: 0
         questions: {}
         result:
           oneOf:
@@ -5082,6 +5118,15 @@ components:
           type: string
         sudo:
           type: boolean
+        task_note:
+          type:
+          - string
+          - 'null'
+        task_state:
+          oneOf:
+          - $ref: '#/components/schemas/TaskState'
+            description: '`todo` or `run` for a task (an agent''s own to-do); null for other items. A closed item is done, whatever this says.'
+          - type: 'null'
         text:
           type: string
         thread_id:
@@ -6094,6 +6139,116 @@ components:
           format: int64
         text:
           type: string
+    Roadmap:
+      type: object
+      required:
+      - chapters
+      properties:
+        chapters:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoadmapChapter'
+    RoadmapChapter:
+      type: object
+      required:
+      - topic_id
+      - name
+      - done
+      - total
+      - nodes
+      - loose
+      properties:
+        done:
+          type: integer
+          format: int32
+          minimum: 0
+        loose:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoadmapNode'
+          description: Open tasks with no link and no date.
+        name:
+          type: string
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoadmapNode'
+        topic_id:
+          type: integer
+          format: int64
+        total:
+          type: integer
+          format: int32
+          minimum: 0
+    RoadmapKind:
+      type: string
+      enum:
+      - task
+      - question
+      - option
+      - script
+      - gate
+    RoadmapNode:
+      type: object
+      required:
+      - id
+      - kind
+      - text
+      - state
+      - after
+      - topic_id
+      properties:
+        after:
+          type: array
+          items:
+            type: string
+          description: Ids of the nodes this one comes after.
+        at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The date (ms) of a gate and of the task behind it.
+        event_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: string
+        item_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        kind:
+          $ref: '#/components/schemas/RoadmapKind'
+        state:
+          $ref: '#/components/schemas/RoadmapState'
+        sub:
+          type:
+          - string
+          - 'null'
+        text:
+          type: string
+        thread_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        topic_id:
+          type: integer
+          format: int64
+    RoadmapState:
+      type: string
+      enum:
+      - done
+      - run
+      - you
+      - ready
+      - lock
+      - skip
+      - gate
     RootTestIn:
       type: object
       required:

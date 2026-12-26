@@ -1,3 +1,4 @@
+use crate::services::model::task::TaskState;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -82,6 +83,13 @@ pub struct ItemView {
     pub event_id: Option<i64>,
     /// What an agent's own to-do waits for; null without a wait and for every other item.
     pub wait: Option<WaitView>,
+    /// Ids of the items this one comes after.
+    pub after: Vec<i64>,
+    /// `todo` or `run` for a task (an agent's own to-do); null for other items. A closed item is done, whatever this says.
+    pub task_state: Option<TaskState>,
+    /// 0 to 5.
+    pub progress: Option<u8>,
+    pub task_note: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]

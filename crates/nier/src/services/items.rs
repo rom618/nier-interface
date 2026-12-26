@@ -141,6 +141,10 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
     let wait = crate::services::item_wait::view(state, &r, now_ms()).await?;
     Ok(ItemView {
         wait,
+        after: r.after_item.into_iter().collect(),
+        task_state: None,
+        progress: None,
+        task_note: None,
         id: r.id,
         kind: r.kind.clone(),
         text: r.text,

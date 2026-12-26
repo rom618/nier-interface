@@ -59,6 +59,7 @@ pub mod proposals;
 pub mod reader;
 pub mod redact;
 pub mod retention;
+pub mod roadmap;
 pub mod routing;
 pub mod run_topic;
 pub mod scratch_remove;

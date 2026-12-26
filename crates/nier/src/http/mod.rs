@@ -21,6 +21,7 @@ pub mod laposte;
 pub mod pending;
 pub mod perm_rules;
 pub mod reader;
+pub mod roadmap;
 pub mod slots;
 pub mod subagents;
 pub mod tasks;

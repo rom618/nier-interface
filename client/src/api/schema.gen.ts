@@ -533,6 +533,7 @@ export interface ItemResult {
 }
 
 export interface ItemView {
+  after: number[];
   allow_other: boolean;
   blocking: boolean;
   body?: string | null;
@@ -551,6 +552,7 @@ export interface ItemView {
   plain?: string | null;
   plan?: string | null;
   preface?: string | null;
+  progress?: number | null;
   questions?: unknown;
   result?: ItemResult | null;
   run?: RunView | null;
@@ -561,6 +563,8 @@ export interface ItemView {
   source?: SourceRef | null;
   state: string;
   sudo: boolean;
+  task_note?: string | null;
+  task_state?: TaskState | null;
   text: string;
   thread_id: number;
   tool?: ToolView | null;
@@ -942,6 +946,37 @@ export interface RewindOut {
   hidden: number;
   text: string;
 }
+
+export interface Roadmap {
+  chapters: RoadmapChapter[];
+}
+
+export interface RoadmapChapter {
+  done: number;
+  loose: RoadmapNode[];
+  name: string;
+  nodes: RoadmapNode[];
+  topic_id: number;
+  total: number;
+}
+
+export type RoadmapKind = "task" | "question" | "option" | "script" | "gate";
+
+export interface RoadmapNode {
+  after: string[];
+  at?: number | null;
+  event_id?: number | null;
+  id: string;
+  item_id?: number | null;
+  kind: RoadmapKind;
+  state: RoadmapState;
+  sub?: string | null;
+  text: string;
+  thread_id?: number | null;
+  topic_id: number;
+}
+
+export type RoadmapState = "done" | "run" | "you" | "ready" | "lock" | "skip" | "gate";
 
 export interface RootTestIn {
   topic: string;
