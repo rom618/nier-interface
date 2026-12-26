@@ -112,7 +112,7 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   `agent` (every other item is owner `person`); it is not an open item of the topic for the person
   (`open_items`, `needs_you`, even when old), is left out of the Later menu, the margin list, the
   rail, the "other topics" count, the topic switcher counts and the new-item toast, and shows in the
-  left column's Tasks section under "Kept by the agent" (Done and Dismiss as usual), counted in the
+  left column's Tasks list (UC-roadmap-8; Done and Dismiss as usual), counted in the
   Tasks header. `topic_items` marks it "yours" and the bootstrap open items "(your own to-do)";
   `item-done` closes it like any agent-made item. The same text pressed with `todo-for-you` is
   another item (owner person). The bootstrap ITEMS_RULE and the `signal` description say
@@ -129,7 +129,7 @@ Actor: rom (or the work user) through the client or the agent route, unless note
 - UC-todo-14 due to-dos are marked. Trigger: the date passed and the linked item is over (closed,
   dismissed, gone, or a script that ran). Main: the to-do reads `due` in `topic_items` and in the
   bootstrap open items, where it comes first; a waiting one reads `after #12` or `from <date>`; the
-  "Kept by the agent" list shows the same text as a tag.
+  Tasks list shows the same text as a tag.
 - UC-todo-15 a due to-do starts its agent. Trigger: every minute Nier looks for due to-dos it has not
   woken yet. Main: one message per topic with all of them (why each is due, that the user did not
   write it and it grants no permission) goes to the thread of the oldest one, or the topic's last

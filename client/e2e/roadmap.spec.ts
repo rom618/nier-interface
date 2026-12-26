@@ -131,3 +131,54 @@ test.describe("road map", () => {
     expect(writes).toEqual([]);
   });
 });
+
+const mine = { kind: "later", short: "t", choices: [{ id: "done", label: "Done" }], allow_other: false, blocking: false, owner: "agent", task_state: "todo" };
+
+async function addTask(page: Page, text: string, more: Record<string, unknown> = {}) {
+  const res = await post(page, "/dev/item", { topic_id: 1, item: { ...mine, text, ...more } });
+  return ((await res.json()) as { id: number }).id;
+}
+
+async function openColumn(page: Page) {
+  if (isPhone(page)) await page.locator("#tasksChip").click();
+}
+
+test.describe("road map tasks column", () => {
+  test("UC-roadmap-8: the tasks list every open task of the topic, this conversation first, with its wait, and nothing is kept apart", async ({ page }) => {
+    await start(page);
+    const here = await addTask(page, "Move the timer to 04:30", { thread_id: 1, task_state: "run", progress: 2, wait: { due: false, text: "after #12", not_before: null, after_item: null } });
+    const there = await addTask(page, "Add the deploy user to sudoers", { thread_id: 2 });
+    await openColumn(page);
+    await expect(page.locator("#tasksHead .tkc")).toHaveText("2");
+    const row = page.locator(`#tasklist .ri[data-id="${here}"]`);
+    await expect(row.locator("[data-wait]")).toHaveText("after #12");
+    await expect(row.locator(".tkp i.on")).toHaveCount(2);
+    await expect(page.locator("#tasks")).not.toContainText("Kept by the agent");
+    await expect(page.locator('[data-act="do-kept"]')).toHaveCount(0);
+    const others = page.locator("#tasks .tkothers");
+    await expect(others.locator("summary")).toHaveText("Other conversations (1)");
+    await expect(others.locator(".ri")).toBeHidden();
+    await others.locator("summary").click();
+    await expect(others.locator(`.ri[data-id="${there}"]`)).toContainText("Add the deploy user to sudoers");
+  });
+
+  test("UC-roadmap-8: a task keeps its actions in the list", async ({ page }) => {
+    await start(page);
+    const id = await addTask(page, "Delete the old backup file", { thread_id: 2 });
+    await openColumn(page);
+    await page.locator("#tasks .tkothers summary").click();
+    const row = page.locator(`#tasks .ri[data-id="${id}"]`);
+    await row.locator(".rtx").click();
+    await expect(row.locator('[data-act="pick"]')).toHaveText("Done");
+    await row.locator('[data-act="dismiss"]').click();
+    await expect(page.locator(`#tasks .ri[data-id="${id}"]`)).toHaveCount(0);
+  });
+
+  test("UC-roadmap-8: the Road map link of the tasks opens the view", async ({ page }) => {
+    await start(page);
+    await addTask(page, "Move the timer to 04:30", { thread_id: 1 });
+    await openColumn(page);
+    await page.locator('#tasks [data-act="roadmap"]').click();
+    await expect(page.locator("#v-roadmap .rn").first()).toBeVisible();
+  });
+});

@@ -1,12 +1,30 @@
-import type { TaskLine } from "../api/types";
+import type { Item, TaskLine } from "../api/types";
 
 export const PROGRESS_STEPS = 5;
 
 const STATE_WORD: Record<TaskLine["state"], string> = { todo: "to do", run: "in progress", done: "done" };
 
-export const hasOpenTask = (lines: TaskLine[]) => lines.some((x) => x.state !== "done");
+export const doneTasks = (lines: TaskLine[]) => lines.filter((x) => x.state === "done");
 
-export const openTasks = (lines: TaskLine[]) => lines.filter((x) => x.state !== "done");
+export interface TopicTasks {
+  here: Item[];
+  others: Item[];
+  total: number;
+}
+
+export function topicTasks(items: Item[], topic: number | null, thread: number | null): TopicTasks {
+  const open = items.filter((i) => i.owner === "agent" && !i.closed && i.topic_id === topic).sort((a, b) => a.id - b.id);
+  const here = open.filter((i) => i.thread_id === thread);
+  return { here, others: open.filter((i) => i.thread_id !== thread), total: open.length };
+}
+
+export const taskLine = (item: Item): TaskLine => ({
+  id: String(item.id),
+  text: item.text,
+  state: item.task_state === "run" ? "run" : "todo",
+  progress: item.progress,
+  note: item.task_note,
+});
 
 export function progressSteps(line: TaskLine): number {
   if (line.state === "done") return PROGRESS_STEPS;

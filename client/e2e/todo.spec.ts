@@ -97,16 +97,14 @@ test.describe("topic list as the macro TODO list", () => {
     const later = { kind: "later", short: "U1: to test", choices: [{ id: "done", label: "Done" }], allow_other: false, blocking: false, owner: "agent" };
     const mine = (await (await post(page, "/dev/item", { topic_id: 1, item: { ...later, text: "La Poste U1: to test with a real message" } })).json()) as { id: number };
     const other = (await (await post(page, "/dev/item", { topic_id: 9, item: { ...later, text: "Rotate the agent's scratch key", thread_id: 11 } })).json()) as { id: number };
-    const kept = page.locator("#tasks .tkkept");
-    await expect(kept.locator("summary")).toHaveText(/^Kept by the agent \(1\)/);
-    await expect(kept).not.toHaveAttribute("open", "");
-    await kept.locator("summary").click();
-    await expect(page.locator(`#agentTodos .ri[data-id="${mine.id}"]`)).toContainText("La Poste U1: to test with a real message");
+    const row = page.locator(`#tasks #tasklist .ri[data-id="${mine.id}"]`);
+    await expect(page.locator("#tasksHead .tkc")).toHaveText("1");
+    await expect(row).toContainText("La Poste U1: to test with a real message");
     await page.locator("#tasksHead").click();
     await expect(page.locator("#tasksHead")).toHaveAttribute("aria-expanded", "false");
-    await expect(kept).toHaveCount(0);
+    await expect(row).toHaveCount(0);
     await page.locator("#tasksHead").click();
-    await expect(page.locator(`#agentTodos .ri[data-id="${other.id}"]`)).toHaveCount(0);
+    await expect(page.locator(`#tasks .ri[data-id="${other.id}"]`)).toHaveCount(0);
     await expect(page.locator("#laterN")).toHaveText("5");
     await page.locator("#laterChip").click();
     await expect(page.locator(`#laterList .ri[data-id="${mine.id}"]`)).toHaveCount(0);
@@ -116,7 +114,7 @@ test.describe("topic list as the macro TODO list", () => {
     await expect(page.locator('.swopen[data-open="rabbit"] .swc')).toHaveText("9");
   });
 
-  test("UC-todo-14: a to-do the agent kept says what it waits for, and when it is due", async ({ page, isMobile }) => {
+  test("UC-todo-14: a task of the agent says what it waits for, and when it is due", async ({ page, isMobile }) => {
     test.skip(isMobile, "the left column is a desktop surface");
     await start(page);
     const later = { kind: "later", short: "move", choices: [{ id: "done", label: "Done" }], allow_other: false, blocking: false, owner: "agent" };
@@ -124,8 +122,7 @@ test.describe("topic list as the macro TODO list", () => {
       ((await (await post(page, "/dev/item", { topic_id: 1, item: { ...later, text, wait: { not_before: null, after_item: null, ...wait } } })).json()) as { id: number }).id;
     const waiting = await add("Move the backups", { due: false, text: "after #490" });
     const due = await add("Delete the old data", { due: true, text: "due" });
-    await page.locator("#tasks .tkkept summary").click();
-    const tag = (id: number) => page.locator(`#agentTodos .ri[data-id="${id}"] [data-wait]`);
+    const tag = (id: number) => page.locator(`#tasklist .ri[data-id="${id}"] [data-wait]`);
     await expect(tag(waiting)).toHaveText("after #490");
     await expect(tag(waiting)).not.toHaveClass(/act/);
     await expect(tag(due)).toHaveText("due");

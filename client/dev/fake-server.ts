@@ -87,6 +87,7 @@ interface FFile {
 const SCRATCH = ["work", "scratch-out"];
 
 interface Db {
+  taskIds: Record<string, string>;
   roadmap: Roadmap;
   ended: ClosedItem[];
   topics: FTopic[];
@@ -550,6 +551,7 @@ function seed(): Db {
     lastEnd: now,
     catchUp: {},
     tasks: [],
+    taskIds: {},
     roadmap: seedRoadmap(now, events[1][0].id),
     metaOver: {},
     rules: {},
@@ -810,6 +812,26 @@ function syncTasks(list: Db["tasks"]) {
   if (JSON.stringify(list) === JSON.stringify(db.tasks)) return;
   db.tasks = list;
   emit("tasks", { type: "tasks", thread_id: WORKING_THREAD, tasks: list });
+  taskItems(WORKING_THREAD, list);
+}
+
+function taskItems(threadId: number, lines: Db["tasks"]) {
+  const f = findThread(threadId);
+  if (!f) return;
+  const mine = db.items.filter((i) => i.thread_id === threadId && db.taskIds[`${threadId}:${i.id}`] !== undefined);
+  const byLine = new Map(mine.map((i) => [db.taskIds[`${threadId}:${i.id}`], i]));
+  for (const x of lines) {
+    let item = byLine.get(x.id);
+    if (!item) {
+      if (x.state === "done") continue;
+      item = { id: db.itemId++, kind: "later", text: x.text, short: x.text, topic_id: f.topic.id, thread_id: threadId, blocking: false, created: Date.now(), state: "open", owner: "agent", choices: [{ id: "done", label: "Done" }], allow_other: false, sudo: false, topic_closed: false, selected: null };
+      db.taskIds[`${threadId}:${item.id}`] = x.id;
+      db.items.push(item);
+    }
+    Object.assign(item, { text: x.text, task_state: x.state === "run" ? "run" : "todo", progress: x.progress ?? null, task_note: x.note ?? null });
+    if (x.state === "done") closeItem(item, `done by the agent: ${x.text}`, false, [], "agent");
+    else publish(item);
+  }
 }
 
 function elapsed(): number {
@@ -1349,6 +1371,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (path === "/dev/tasks") {
       db.tasks = b.tasks as Db["tasks"];
       emit("tasks", { type: "tasks", thread_id: Number(b.thread_id ?? WORKING_THREAD), tasks: db.tasks });
+      taskItems(Number(b.thread_id ?? WORKING_THREAD), db.tasks);
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/roadmap") {
