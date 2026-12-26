@@ -35,6 +35,7 @@ impl WorkerControl for AppState {
     }
 
     async fn restart_after_rewind(&self, thread_id: i64) -> ServiceResult<()> {
+        crate::services::task_graph::after_rewind(self, thread_id).await?;
         control::restart_after_rewind(self, thread_id).await
     }
 

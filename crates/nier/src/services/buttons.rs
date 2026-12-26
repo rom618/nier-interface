@@ -64,13 +64,7 @@ pub fn validate(verb: &Verb, text: &str, data: Option<&Value>) -> Result<(), Str
     Ok(())
 }
 
-pub fn item_id_of(data: Option<&Value>) -> Option<i64> {
-    match data?.get("id")? {
-        Value::Number(n) => n.as_i64(),
-        Value::String(s) => s.trim().parse().ok(),
-        _ => None,
-    }
-}
+pub use crate::services::model::verb::id_of as item_id_of;
 
 fn script_name(cmd: &str) -> String {
     // A Windows user folder often holds a space, so a file that exists is the whole program.
@@ -168,7 +162,7 @@ pub async fn press(state: &AppState, worker: &WorkerRow, verb: &str, text: &str,
         return Err(ServiceError::BadRequest(format!("unknown verb {verb}; the verbs are: {}", names.join(", "))));
     };
     validate(known, text, data.as_ref()).map_err(ServiceError::BadRequest)?;
-    if let Some(out) = crate::services::tasks::press_verb(state, worker.thread_id, verb, text, data.as_ref()).await? {
+    if let Some(out) = crate::services::task_ingest::press_verb(state, worker.thread_id, verb, text, data.as_ref()).await? {
         return Ok(out);
     }
     let choices = pending::normalize_choices(data.as_ref());

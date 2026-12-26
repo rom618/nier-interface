@@ -2,11 +2,49 @@ use super::uclient::{InternalCaller, encode_query};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
+fn task_tools() -> [Value; 3] {
+    let ids = json!({"type": "array", "items": {"type": "integer"}, "description": "ids of the tasks, questions or scripts this comes after; [] when nothing blocks it"});
+    let date = json!({"type": ["string", "null"], "description": "not before this date: YYYY-MM-DD, YYYY-MM-DD HH:MM local, or RFC 3339; null clears"});
+    let note = json!({"type": "string", "description": "where it stands: branch, what it waits for, what is left"});
+    let progress = json!({"type": "integer", "minimum": 0, "maximum": 5});
+    [
+        json!({
+            "name": "task_add",
+            "description": "Add a task to this topic's list, which the user sees with its road map. text: the request in the user's words. after is required. state: todo (default) or run.",
+            "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}, "after": ids, "from": date, "state": {"type": "string", "enum": ["todo", "run"]}, "note": note, "progress": progress}, "required": ["text", "after"]},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false},
+            "_meta": {"anthropic/alwaysLoad": true}
+        }),
+        json!({
+            "name": "task_set",
+            "description": "Change a task of this topic: state run when you start it, done once it is done and verified, dropped when the user cancels it (say why in note). after replaces what it comes after (finished ones stay). Refused with the fix when the order does not allow it; finishing answers which tasks can start now.",
+            "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}, "state": {"type": "string", "enum": ["todo", "run", "done", "dropped"]}, "after": ids, "from": date, "note": note, "progress": progress, "text": {"type": "string"}}, "required": ["id"]},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false},
+            "_meta": {"anthropic/alwaysLoad": true}
+        }),
+        json!({
+            "name": "task_list",
+            "description": "The open tasks of this topic with their id, state (locked, ready, run), what they come after and their date.",
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": {"readOnlyHint": true, "openWorldHint": false},
+            "_meta": {"anthropic/alwaysLoad": true}
+        }),
+    ]
+}
+
 pub fn tools() -> Value {
+    let mut tools = fixed_tools();
+    if let Some(list) = tools.as_array_mut() {
+        list.extend(task_tools());
+    }
+    tools
+}
+
+fn fixed_tools() -> Value {
     json!([
         {
             "name": "signal",
-            "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user. To ask the user questions with options, use AskUserQuestion as usual: Nier shows it as the same form. What waits for the user lives as an item (question, run-script): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created (it cannot close imported TODO lines still open in their file, La Poste messages, items of another topic or a question the user created); use item-done with the reason for a question or check of yours that became obsolete: it is withdrawn, and nothing changes if the user already answered. Withdraw the same way a script item you no longer need that never ran, and keep a script's file while its item is open (a script that ran is closed by the user, not by you). todo-for-you is only for a step the user asked to be reminded of, or put off with nothing else left to do: by default work with a step only he can do stays yours, you do the rest and ask for that step in the chat while he is there. Your own next steps (to test, to finish, to propose) go in your task list when you have one, or with todo-for-me when they must outlive this session, shown with the topic's tasks and not in the user's Later list. A to-do of yours that must wait gets data.not_before (a date) or data.after_item (an item id; items can form a chain): Nier marks it due and starts you when that comes; change it with todo-wait. Without one, nothing brings it back. propose-split data: {parts: [{name, goal?, threads?: [ids of this topic's threads that move whole], range?: {thread_id, from_event, to_event?}}]}, a range moves the messages of one thread from that event id to to_event or to the end into a new thread of the part. propose-kind data: {kind: area or task, topic?: id or exact name of another topic (topic_list), default this topic}; the card names the target topic and nothing changes before the user accepts. task-add (text: the task in the user's words; data {status?, progress? 0 to 5, note?}) and task-update (data {id: the task number, status? todo|run|done|removed, progress?, note?, text?}) keep the task list the user sees, for engines without task tools; the answer gives the task number.",
+            "description": "Press a Nier interface button so the user's screen shows your state. verb: status, done, question, blocked, problem, and the other registered verbs. text: one short line for the user. To ask the user questions with options, use AskUserQuestion as usual: Nier shows it as the same form. What waits for the user lives as an item (question, run-script): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created (it cannot close imported TODO lines still open in their file, La Poste messages, items of another topic or a question the user created); use item-done with the reason for a question or check of yours that became obsolete: it is withdrawn, and nothing changes if the user already answered. Withdraw the same way a script item you no longer need that never ran, and keep a script's file while its item is open (a script that ran is closed by the user, not by you). todo-for-you is only for a step the user asked to be reminded of, or put off with nothing else left to do: by default work with a step only he can do stays yours, you do the rest and ask for that step in the chat while he is there. Your own next steps (to test, to finish, to propose) are tasks (task_add, or todo-for-me), shown with the topic's tasks and not in the user's Later list. A task that must wait gets from (a date) or after (ids) in task_add and task_set, or data.not_before and data.after_item in todo-for-me and todo-wait: Nier marks it due and starts you when that comes. Without one, nothing brings it back. propose-split data: {parts: [{name, goal?, threads?: [ids of this topic's threads that move whole], range?: {thread_id, from_event, to_event?}}]}, a range moves the messages of one thread from that event id to to_event or to the end into a new thread of the part. propose-kind data: {kind: area or task, topic?: id or exact name of another topic (topic_list), default this topic}; the card names the target topic and nothing changes before the user accepts. The task list is kept with the tools task_add, task_set and task_list; the verbs task-add (text; data {status?, progress?, note?}) and task-update (data {id, status?, progress?, note?, text?}) still work.",
             "inputSchema": {"type": "object", "properties": {"verb": {"type": "string"}, "text": {"type": "string"}, "data": {"type": "object"}}, "required": ["verb", "text"]},
             "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}
         },
@@ -80,6 +118,20 @@ fn signal_reply(v: &Value) -> String {
 
 fn text_result(text: String, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+}
+
+async fn task_call(name: &str, args: &Value, caller: &dyn InternalCaller) -> Value {
+    let (method, path, body) = match name {
+        "task_add" => ("POST", "/internal/task/add", Some(args.clone())),
+        "task_set" => ("POST", "/internal/task/set", Some(args.clone())),
+        "task_list" => ("GET", "/internal/tasks", None),
+        other => return text_result(format!("unknown tool {other}"), true),
+    };
+    match caller.call(method, path, body).await {
+        Ok((200, v)) => text_result(v["text"].as_str().unwrap_or("").to_string(), false),
+        Ok((status, v)) => text_result(format!("not accepted ({status}): {}", v.get("error").and_then(Value::as_str).unwrap_or("")), true),
+        Err(e) => text_result(format!("nier is not reachable: {e}"), true),
+    }
 }
 
 pub async fn call_tool(name: &str, args: &Value, caller: &dyn InternalCaller) -> Value {
@@ -161,7 +213,7 @@ pub async fn call_tool(name: &str, args: &Value, caller: &dyn InternalCaller) ->
                 Err(e) => text_result(format!("nier is not reachable: {e}"), true),
             }
         }
-        other => text_result(format!("unknown tool {other}"), true),
+        other => task_call(other, args, caller).await,
     }
 }
 
@@ -220,11 +272,22 @@ mod tests {
     }
 
     #[test]
+    fn the_task_tools_are_always_loaded_and_adding_needs_after() {
+        let tools = tools();
+        for name in ["task_add", "task_set", "task_list"] {
+            let tool = tools.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap();
+            assert_eq!(tool["_meta"]["anthropic/alwaysLoad"], true, "{name}");
+        }
+        let add = tools.as_array().unwrap().iter().find(|t| t["name"] == "task_add").unwrap();
+        assert_eq!(add["inputSchema"]["required"], json!(["text", "after"]));
+    }
+
+    #[test]
     fn every_tool_declares_its_annotations() {
         for tool in tools().as_array().unwrap() {
             let a = &tool["annotations"];
             assert!(a.is_object(), "{}", tool["name"]);
-            if tool["name"] == "signal" || tool["name"] == "message_topic" {
+            if ["signal", "message_topic", "task_add", "task_set"].iter().any(|n| tool["name"] == *n) {
                 assert!(
                     a["readOnlyHint"] == false
                         && a["destructiveHint"] == false
@@ -245,7 +308,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 7);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 10);
         let call = handle(
             &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "topic_items", "arguments": {}}}),
             &caller,

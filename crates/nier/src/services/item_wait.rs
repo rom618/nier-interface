@@ -1,6 +1,6 @@
 use crate::AppState;
 use crate::db::items::{self as iq, ItemRow};
-use crate::db::{item_wake as wq, now_ms, topics as tq};
+use crate::db::{item_links as lq, item_wake as wq, now_ms, topics as tq};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::model::item::WaitView;
 use serde_json::Value;
@@ -22,10 +22,16 @@ pub struct WaitIn {
     pub after_item: Option<Option<i64>>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Wait {
     pub not_before: Option<i64>,
-    pub after_item: Option<i64>,
+    pub after: Vec<i64>,
+}
+
+impl Wait {
+    pub fn of(item: &ItemRow) -> Self {
+        Wait { not_before: item.not_before, after: item.after() }
+    }
 }
 
 impl WaitIn {
@@ -128,50 +134,66 @@ pub fn can_wait(item: &ItemRow) -> bool {
 }
 
 pub fn has_wait(item: &ItemRow) -> bool {
-    item.not_before.is_some() || item.after_item.is_some()
+    item.not_before.is_some() || item.after_ids.is_some()
 }
 
-/// `after` is the row `item.after_item` names; None means it is gone.
-pub fn is_due(item: &ItemRow, after: Option<&ItemRow>, now: i64) -> bool {
-    can_wait(item) && has_wait(item) && item.not_before.is_none_or(|at| at <= now) && (item.after_item.is_none() || after.is_none_or(is_over))
+/// `before` holds the rows of the items `item` comes after; one that is gone is missing from it.
+pub fn is_due(item: &ItemRow, before: &[ItemRow], now: i64) -> bool {
+    can_wait(item) && has_wait(item) && item.not_before.is_none_or(|at| at <= now) && before.iter().all(is_over)
 }
 
-pub async fn after_of(state: &AppState, item: &ItemRow) -> ServiceResult<Option<ItemRow>> {
-    Ok(match item.after_item {
-        Some(id) => iq::get(&state.pool, id).await?,
-        None => None,
-    })
+pub async fn before_of(state: &AppState, item: &ItemRow) -> ServiceResult<Vec<ItemRow>> {
+    Ok(lq::rows(&state.pool, &item.after()).await?)
 }
 
 pub async fn due(state: &AppState, item: &ItemRow, now: i64) -> ServiceResult<bool> {
-    Ok(can_wait(item) && has_wait(item) && is_due(item, after_of(state, item).await?.as_ref(), now))
+    Ok(can_wait(item) && has_wait(item) && is_due(item, &before_of(state, item).await?, now))
 }
 
 pub async fn view(state: &AppState, item: &ItemRow, now: i64) -> ServiceResult<Option<WaitView>> {
     let Some(text) = describe(state, item, now).await? else { return Ok(None) };
-    Ok(Some(WaitView { not_before: item.not_before, after_item: item.after_item, due: text == "due", text }))
+    let before = before_of(state, item).await?;
+    let after_item = before.iter().find(|r| !is_over(r)).map(|r| r.id).or_else(|| item.after().first().copied());
+    Ok(Some(WaitView { not_before: item.not_before, after_item, due: text == "due", text }))
+}
+
+pub fn numbers(ids: &[i64]) -> String {
+    ids.iter().map(|id| format!("#{id}")).collect::<Vec<_>>().join(", ")
 }
 
 pub async fn describe(state: &AppState, item: &ItemRow, now: i64) -> ServiceResult<Option<String>> {
     if !can_wait(item) || !has_wait(item) {
         return Ok(None);
     }
-    if due(state, item, now).await? {
+    let before = before_of(state, item).await?;
+    if is_due(item, &before, now) {
         return Ok(Some("due".into()));
     }
-    let mut parts = Vec::new();
-    if let Some(at) = item.not_before {
-        parts.push(format!("from {}", wq::local_label(&state.pool, at).await?));
-    }
-    if let Some(after) = item.after_item {
-        parts.push(format!("after #{after}"));
-    }
-    Ok(Some(parts.join(" and ")))
+    let open: Vec<i64> = before.iter().filter(|r| !is_over(r)).map(|r| r.id).collect();
+    text_of(state, item.not_before, &open).await.map(Some)
 }
 
-pub async fn describe_new(state: &AppState, wait: Wait, now: i64) -> ServiceResult<Option<String>> {
-    let row = ItemRow { kind: "later".into(), owner: "agent".into(), state: "open".into(), not_before: wait.not_before, after_item: wait.after_item, ..Default::default() };
-    describe(state, &row, now).await
+async fn text_of(state: &AppState, not_before: Option<i64>, open: &[i64]) -> ServiceResult<String> {
+    let mut parts = Vec::new();
+    if let Some(at) = not_before {
+        parts.push(format!("from {}", wq::local_label(&state.pool, at).await?));
+    }
+    if !open.is_empty() {
+        parts.push(format!("after {}", numbers(open)));
+    }
+    Ok(parts.join(" and "))
+}
+
+/// The wait in words as it would read for a to-do about to get it.
+pub async fn describe_new(state: &AppState, wait: &Wait, now: i64) -> ServiceResult<Option<String>> {
+    if wait.not_before.is_none() && wait.after.is_empty() {
+        return Ok(None);
+    }
+    let open: Vec<i64> = lq::rows(&state.pool, &wait.after).await?.iter().filter(|r| !is_over(r)).map(|r| r.id).collect();
+    if open.is_empty() && wait.not_before.is_none_or(|at| at <= now) {
+        return Ok(Some("due".into()));
+    }
+    text_of(state, wait.not_before, &open).await.map(Some)
 }
 
 fn marked(short: &str, wait: &str) -> String {
@@ -179,7 +201,7 @@ fn marked(short: &str, wait: &str) -> String {
 }
 
 /// The open to-dos of a topic as the worker's bootstrap lists them, its due ones first.
-pub async fn todo_marks(state: &AppState, topic_id: i64, limit: i64) -> ServiceResult<Vec<(i64, String)>> {
+pub async fn todo_marks(state: &AppState, topic_id: i64, limit: i64, without: &[i64]) -> ServiceResult<Vec<(i64, String)>> {
     let now = now_ms();
     let mut waits = BTreeMap::new();
     for row in iq::list(&state.pool, Some(topic_id), None, false).await? {
@@ -190,6 +212,7 @@ pub async fn todo_marks(state: &AppState, topic_id: i64, limit: i64) -> ServiceR
     let mut out: Vec<(i64, String, bool)> = tq::open_todo_items(&state.pool, topic_id, i64::MAX)
         .await?
         .into_iter()
+        .filter(|i| !without.contains(&i.id))
         .map(|i| match waits.get(&i.id) {
             Some(wait) => (i.id, marked(&i.short, wait), wait == "due"),
             None => (i.id, i.short, false),
@@ -200,7 +223,7 @@ pub async fn todo_marks(state: &AppState, topic_id: i64, limit: i64) -> ServiceR
     Ok(out.into_iter().map(|(id, short, _)| (id, short)).collect())
 }
 
-async fn date_ms(state: &AppState, text: &str, now: i64) -> ServiceResult<i64> {
+pub(crate) async fn date_ms(state: &AppState, text: &str, now: i64) -> ServiceResult<i64> {
     let (value, local) = match parse_not_before(text).map_err(ServiceError::BadRequest)? {
         When::Local(v) => (v, true),
         When::Zoned(v) => (v, false),
@@ -212,7 +235,8 @@ async fn date_ms(state: &AppState, text: &str, now: i64) -> ServiceResult<i64> {
     Ok(at)
 }
 
-async fn check_after(state: &AppState, item_id: Option<i64>, topic_id: Option<i64>, after: i64) -> ServiceResult<()> {
+/// `after` exists for this topic and does not already wait for `item_id`.
+pub(crate) async fn check_link(state: &AppState, item_id: Option<i64>, topic_id: Option<i64>, after: i64) -> ServiceResult<ItemRow> {
     if Some(after) == item_id {
         return Err(ServiceError::BadRequest(format!("item {after} cannot wait for itself")));
     }
@@ -224,21 +248,36 @@ async fn check_after(state: &AppState, item_id: Option<i64>, topic_id: Option<i6
     {
         return Err(missing());
     }
-    if is_over(&row) {
-        return Err(ServiceError::BadRequest(format!("item {after} is already closed: drop after_item")));
-    }
     let mut seen = BTreeSet::from([after]);
-    let mut next = row.after_item;
-    while let Some(id) = next {
+    let mut next = row.after();
+    while let Some(id) = next.pop() {
         if Some(id) == item_id {
             return Err(ServiceError::BadRequest(format!("item {after} already waits for this one")));
         }
-        if !seen.insert(id) {
-            break;
+        if seen.insert(id)
+            && let Some(before) = iq::get(&state.pool, id).await?
+        {
+            next.extend(before.after());
         }
-        next = iq::get(&state.pool, id).await?.and_then(|r| r.after_item);
     }
-    Ok(())
+    Ok(row)
+}
+
+/// The links of `current` that are over stay: what was done is what the road map shows.
+pub(crate) async fn finished_of(state: &AppState, current: &[i64]) -> ServiceResult<Vec<i64>> {
+    Ok(lq::rows(&state.pool, current).await?.iter().filter(|r| is_over(r)).map(|r| r.id).collect())
+}
+
+/// The single link of the older `after_item` input: it replaces the open links, null drops every link.
+async fn relinked(state: &AppState, item_id: Option<i64>, topic_id: Option<i64>, current: Vec<i64>, after: i64) -> ServiceResult<Vec<i64>> {
+    let done = finished_of(state, &current).await?;
+    if current.contains(&after) && current.iter().all(|id| *id == after || done.contains(id)) {
+        return Ok(current);
+    }
+    if is_over(&check_link(state, item_id, topic_id, after).await?) {
+        return Err(ServiceError::BadRequest(format!("item {after} is already closed: drop after_item")));
+    }
+    Ok(done.into_iter().chain([after]).collect())
 }
 
 /// The wait `item` would have after `input`; None for `item` is a to-do about to be made in `topic_id`.
@@ -248,17 +287,18 @@ pub async fn check(state: &AppState, item: Option<&ItemRow>, topic_id: Option<i6
     {
         return Err(ServiceError::BadRequest(format!("item {}: only an open to-do of yours (owner agent, later or check) can wait", row.id)));
     }
-    let current = item.map(|r| Wait { not_before: r.not_before, after_item: r.after_item }).unwrap_or_default();
+    let current = item.map(Wait::of).unwrap_or_default();
     let not_before = match &input.not_before {
         None => current.not_before,
         Some(None) => None,
         Some(Some(text)) => Some(date_ms(state, text, now_ms()).await?),
     };
-    let after_item = input.after_item.unwrap_or(current.after_item);
-    if let Some(after) = after_item.filter(|a| Some(*a) != current.after_item) {
-        check_after(state, item.map(|r| r.id), topic_id, after).await?;
-    }
-    Ok(Wait { not_before, after_item })
+    let after = match input.after_item {
+        None => current.after,
+        Some(None) => Vec::new(),
+        Some(Some(after)) => relinked(state, item.map(|r| r.id), topic_id, current.after, after).await?,
+    };
+    Ok(Wait { not_before, after })
 }
 
 pub async fn set(state: &AppState, item: &ItemRow, input: &WaitIn) -> ServiceResult<ItemRow> {
@@ -267,7 +307,7 @@ pub async fn set(state: &AppState, item: &ItemRow, input: &WaitIn) -> ServiceRes
 }
 
 pub async fn write(state: &AppState, id: i64, wait: Wait) -> ServiceResult<ItemRow> {
-    if !wq::set_wait(&state.pool, id, wait.not_before, wait.after_item, now_ms()).await? {
+    if !wq::set_wait(&state.pool, id, wait.not_before, &wait.after, now_ms()).await? {
         return Err(ServiceError::Conflict("the item changed since you read it".into()));
     }
     iq::get(&state.pool, id).await?.ok_or(ServiceError::NotFound)
@@ -315,20 +355,19 @@ mod tests {
     }
 
     #[test]
-    fn due_needs_the_date_passed_and_the_other_item_over() {
+    fn due_needs_the_date_passed_and_every_item_before_over() {
         let mut row = item("open");
-        assert!(!is_due(&row, None, 100), "no wait never comes due");
+        assert!(!is_due(&row, &[], 100), "no wait never comes due");
         row.not_before = Some(100);
-        assert!(!is_due(&row, None, 99));
-        assert!(is_due(&row, None, 100));
-        row.after_item = Some(2);
-        assert!(!is_due(&row, Some(&item("open")), 100));
-        assert!(is_due(&row, Some(&item("closed")), 100));
-        assert!(!is_due(&row, Some(&item("closed")), 99));
+        assert!(!is_due(&row, &[], 99));
+        assert!(is_due(&row, &[], 100));
+        row.after_ids = Some("2,3".into());
+        assert!(!is_due(&row, &[item("closed"), item("open")], 100));
+        assert!(is_due(&row, &[item("closed"), item("dismissed")], 100));
+        assert!(!is_due(&row, &[item("closed")], 99));
         row.not_before = None;
-        assert!(is_due(&row, None, 0), "a linked item that is gone is over");
-        assert!(!is_due(&ItemRow { owner: "person".into(), ..row.clone() }, None, 0));
-        assert!(!is_due(&ItemRow { state: "closed".into(), ..row }, None, 0));
+        assert!(is_due(&row, &[], 0), "a linked item that is gone is over");
+        assert!(!is_due(&ItemRow { owner: "person".into(), ..row.clone() }, &[], 0));
     }
 
     #[test]

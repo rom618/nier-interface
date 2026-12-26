@@ -1,3 +1,5 @@
+mod tasks;
+
 use crate::AppState;
 use crate::db::workers::{self as workers_q, WorkerRow};
 use crate::error::{ServiceError, ServiceResult};
@@ -25,6 +27,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/status", post(status))
         .route("/internal/topics", get(topic_list))
         .route("/internal/message", post(message_topic))
+        .merge(tasks::routes())
         .with_state(state)
 }
 

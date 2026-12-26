@@ -168,9 +168,12 @@ fn doc_page_changed(page: &str, topic: &q::TopicRow) -> bool {
 }
 
 pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, engine: &str) -> ServiceResult<crate::services::bootstrap::TopicBlock> {
-    let items = crate::services::item_wait::todo_marks(state, topic.id, BLOCK_ITEMS).await?;
-    let open_total = q::open_todo_total(&state.pool, topic.id).await?;
-    let chat_topics = if topic.kind == TopicKind::Chat.as_str() { Some(chat_topic_list(state, crate::services::bootstrap::MAX_CHAT_TOPICS).await?.into_iter().map(|t| (t.id, t.name, t.goal)).collect()) } else { None };
+    let chat = topic.kind == TopicKind::Chat.as_str();
+    let tasks = tool_for(state, engine, chat);
+    let listed = crate::services::task_list::listed(state, topic.id, thread_id, tasks).await?;
+    let items = crate::services::item_wait::todo_marks(state, topic.id, BLOCK_ITEMS, &listed.ids).await?;
+    let open_total = (q::open_todo_total(&state.pool, topic.id).await? - listed.ids.len() as i64).max(items.len() as i64);
+    let chat_topics = if chat { Some(chat_topic_list(state, crate::services::bootstrap::MAX_CHAT_TOPICS).await?.into_iter().map(|t| (t.id, t.name, t.goal)).collect()) } else { None };
     Ok(crate::services::bootstrap::TopicBlock {
         name: topic.name.clone(),
         id: topic.id,
@@ -182,18 +185,22 @@ pub async fn topic_block(state: &AppState, topic: &q::TopicRow, thread_id: i64, 
         folder: topic.folder.clone(),
         scratch: crate::services::topic_files::scratch_dir(&state.config, topic.id).to_string_lossy().into_owned(),
         repos: state.config.repos_dir.to_string_lossy().into_owned(),
-        tasks: if chat_topics.is_some() {
-            crate::services::bootstrap::TaskTool::None
-        } else if state.engine.has(engine, "tasks") {
-            crate::services::bootstrap::TaskTool::Native
-        } else if state.engine.has(engine, "steps") {
-            crate::services::bootstrap::TaskTool::Steps
-        } else {
-            crate::services::bootstrap::TaskTool::Verbs
-        },
-        open_tasks: if chat_topics.is_none() { crate::services::tasks::open_for_thread(state, thread_id).await? } else { Vec::new() },
+        tasks,
+        open_tasks: listed.open_tasks,
+        task_lines: listed.lines,
         chat_topics,
     })
+}
+
+fn tool_for(state: &AppState, engine: &str, chat: bool) -> crate::services::bootstrap::TaskTool {
+    use crate::services::bootstrap::TaskTool;
+    if chat {
+        TaskTool::None
+    } else if state.engine.has(engine, "steps") {
+        TaskTool::Steps
+    } else {
+        TaskTool::Graph
+    }
 }
 
 pub async fn chat_topic_list(state: &AppState, limit: usize) -> ServiceResult<Vec<q::TopicRow>> {

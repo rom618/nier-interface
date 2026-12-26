@@ -167,7 +167,7 @@ async fn serve(feed: Option<nier::services::applog::Feed>) -> anyhow::Result<()>
         }
         started.startup();
         nier::services::delivery::fail_left_queued(&state).await?;
-        nier::services::tasks::backfill(&state).await?;
+        nier::services::task_ingest::backfill(&state).await?;
         let cut_off = nier::services::auto_items_checks::cut_off(&state).await?;
         nier::services::workers::rebuild(&state).await?;
         nier::services::scripts::resume(&state).await?;

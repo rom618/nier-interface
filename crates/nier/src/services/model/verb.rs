@@ -41,6 +41,15 @@ pub const REGISTRY: &[Verb] = &[
     Verb { name: "task-update", blocking: false, item: None, required: &["id"], choices: &[] },
 ];
 
+/// `data.id` of a verb, as a number or a numeric string.
+pub fn id_of(data: Option<&serde_json::Value>) -> Option<i64> {
+    match data?.get("id")? {
+        serde_json::Value::Number(n) => n.as_i64(),
+        serde_json::Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
 pub fn lookup(verb: &str) -> Option<&'static Verb> {
     REGISTRY.iter().find(|v| v.name == verb)
 }

@@ -86,7 +86,6 @@ pub async fn rewind(state: &AppState, thread_id: i64, event_id: i64, dry_run: bo
         return Ok(out);
     }
     q::mark_rewound(&state.pool, thread_id, target.seq, now_ms()).await?;
-    crate::services::tasks::on_rewind(state, thread_id).await;
     append(state, Append { thread_id, kind: "marker", role: "system", body: serde_json::json!({"kind": "rewind", "text": "Rewound to an earlier message"}), internal: false, source_uuid: None, ts: None }).await?;
     state.restart_after_rewind(thread_id).await?;
     Ok(out)

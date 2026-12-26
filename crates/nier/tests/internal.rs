@@ -313,7 +313,7 @@ async fn mcp_server_talks_to_the_socket() {
     assert_eq!(replies.len(), 7);
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "nier");
     let names: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["signal", "history_search", "history_event", "topic_items", "topic_list", "message_topic", "search_all"]);
+    assert_eq!(names, ["signal", "history_search", "history_event", "topic_items", "topic_list", "message_topic", "search_all", "task_add", "task_set", "task_list"]);
     assert_eq!(replies[2]["result"]["isError"], false);
     assert_eq!(replies[3]["result"]["isError"], true);
     assert!(replies[4]["result"]["content"][0]["text"].as_str().unwrap().contains("(seq 1, "), "{:?}", replies[4]);

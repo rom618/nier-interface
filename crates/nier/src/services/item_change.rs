@@ -29,7 +29,9 @@ fn changed_since(id: i64) -> ServiceError {
 }
 
 pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &mut Vec<String>) -> ServiceResult<()> {
-    let rec: ItemRecord = serde_json::from_str(&row.before_json).map_err(|e| ServiceError::Internal(format!("applied record unreadable: {e}")))?;
+    let mut rec: ItemRecord = serde_json::from_str(&row.before_json).map_err(|e| ServiceError::Internal(format!("applied record unreadable: {e}")))?;
+    rec.after = rec.after.upgraded();
+    rec.before = rec.before.map(ItemSnap::upgraded);
     let id = rec.after.id;
     let target = id.to_string();
     for later in aq::standing_after(&state.pool, row.id).await? {
@@ -54,7 +56,7 @@ pub async fn undo(state: &AppState, row: &AppliedRow, dry_run: bool, changes: &m
             if back.text != current.text {
                 changes.push(format!("set item {id} text back"));
             }
-            if (back.not_before, back.after_item) != (current.not_before, current.after_item) {
+            if (back.not_before, &back.after) != (current.not_before, &current.after()) {
                 changes.push(format!("set item {id} wait back"));
             }
             if back.topic_id != current.topic_id {

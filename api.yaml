@@ -5061,7 +5061,7 @@ components:
           type:
           - string
           - 'null'
-          description: '`auto` for an item Nier made from a question or to-do left in a reply (the reply''s event is `event_id`, the sentence is `body`); null otherwise.'
+          description: '`auto` for an item Nier made from a question or to-do left in a reply (the reply''s event is `event_id`, the sentence is `body`), `task` for a task from a checklist; null otherwise.'
         owner:
           type: string
           description: '`person`: the person''s to-do (Later, needs you); `agent`: a session''s own to-do, shown with the topic''s tasks.'

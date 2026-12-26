@@ -1,4 +1,4 @@
-use super::{DbError, Pool};
+use super::{DbError, Pool, begin_write};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
@@ -39,8 +39,12 @@ pub struct ItemRow {
     pub origin: Option<String>,
     pub event_id: Option<i64>,
     pub not_before: Option<i64>,
-    pub after_item: Option<i64>,
     pub woken_at: Option<i64>,
+    pub after_ids: Option<String>,
+    pub task_state: Option<String>,
+    pub progress: Option<i64>,
+    pub task_note: Option<String>,
+    pub during_item: Option<i64>,
     pub created: i64,
     pub updated: i64,
 }
@@ -61,12 +65,27 @@ pub struct ItemSnap {
     #[serde(default)]
     pub not_before: Option<i64>,
     #[serde(default)]
+    pub after: Vec<i64>,
+    /// The single link of a change recorded before there could be several.
+    #[serde(default, skip_serializing)]
     pub after_item: Option<i64>,
 }
 
 impl ItemRow {
     pub fn ran(&self) -> bool {
         self.run_state.as_deref().is_some_and(|s| s != "cancelled")
+    }
+
+    /// The ids this item comes after, lowest first.
+    pub fn after(&self) -> Vec<i64> {
+        let mut ids: Vec<i64> = self.after_ids.as_deref().unwrap_or_default().split(',').filter_map(|s| s.parse().ok()).collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// An agent's own to-do: a task of the road map.
+    pub fn is_task(&self) -> bool {
+        self.owner == "agent" && matches!(self.kind.as_str(), "later" | "check")
     }
 
     pub fn failed_script(&self) -> bool {
@@ -89,8 +108,18 @@ impl ItemSnap {
             topic_id: r.topic_id,
             owner: r.owner.clone(),
             not_before: r.not_before,
-            after_item: r.after_item,
+            after: r.after(),
+            after_item: None,
         }
+    }
+
+    pub fn upgraded(mut self) -> Self {
+        if let Some(id) = self.after_item.take()
+            && self.after.is_empty()
+        {
+            self.after = vec![id];
+        }
+        self
     }
 }
 
@@ -134,7 +163,7 @@ macro_rules! item_select {
     ($tail:literal) => {
         concat!(
             "SELECT id, kind, text, short, topic_id, thread_id, blocking, state, choice, note, choices_json, allow_other, pending_id, cmd, name, what, sudo, body, \
-             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, target_topic_id, lane, laposte_mid, owner, closed_by, origin, event_id, not_before, after_item, woken_at, created, updated FROM items ",
+             source_file, source_line, source_text, run_state, exit_code, log_path, closed_line, closed_fail, result_json, target_topic_id, lane, laposte_mid, owner, closed_by, origin, event_id, not_before, woken_at, (SELECT group_concat(after_id) FROM item_links WHERE item_links.item_id = items.id) AS after_ids, task_state, progress, task_note, during_item, created, updated FROM items ",
             $tail
         )
     };
@@ -424,10 +453,14 @@ pub async fn reopen(pool: &Pool, id: i64, now: i64) -> Result<bool, DbError> {
 }
 
 pub async fn restore_snap(pool: &Pool, expected: &ItemSnap, snap: &ItemSnap, now: i64) -> Result<bool, DbError> {
+    let mut tx = begin_write(pool).await?;
+    let current: Option<ItemRow> = sqlx::query_as(item_select!("WHERE id = ?")).bind(snap.id).fetch_optional(&mut *tx).await?;
+    if current.map(|r| ItemSnap::of(&r)).as_ref() != Some(expected) {
+        return Ok(false);
+    }
     let res = sqlx::query(
-        "UPDATE items SET state = ?, choice = ?, note = ?, closed_line = ?, closed_fail = ?, closed_by = ?, text = ?, short = ?, topic_id = ?, owner = ?, not_before = ?, after_item = ?, \
-         woken_at = CASE WHEN not_before IS ? AND after_item IS ? THEN woken_at ELSE NULL END, updated = ? \
-         WHERE id = ? AND state = ? AND choice IS ? AND note IS ? AND closed_line IS ? AND closed_fail = ? AND closed_by IS ? AND text = ? AND short = ? AND topic_id IS ? AND owner = ? AND not_before IS ? AND after_item IS ?",
+        "UPDATE items SET state = ?1, choice = ?2, note = ?3, closed_line = ?4, closed_fail = ?5, closed_by = ?6, text = ?7, short = ?8, topic_id = ?9, owner = ?10, not_before = ?11, \
+         woken_at = CASE WHEN not_before IS ?11 AND ?12 = 0 THEN woken_at ELSE NULL END, updated = ?13 WHERE id = ?14",
     )
     .bind(&snap.state)
     .bind(&snap.choice)
@@ -440,30 +473,19 @@ pub async fn restore_snap(pool: &Pool, expected: &ItemSnap, snap: &ItemSnap, now
     .bind(snap.topic_id)
     .bind(&snap.owner)
     .bind(snap.not_before)
-    .bind(snap.after_item)
-    .bind(snap.not_before)
-    .bind(snap.after_item)
+    .bind(snap.after != expected.after)
     .bind(now)
     .bind(snap.id)
-    .bind(&expected.state)
-    .bind(&expected.choice)
-    .bind(&expected.note)
-    .bind(&expected.closed_line)
-    .bind(expected.closed_fail)
-    .bind(&expected.closed_by)
-    .bind(&expected.text)
-    .bind(&expected.short)
-    .bind(expected.topic_id)
-    .bind(&expected.owner)
-    .bind(expected.not_before)
-    .bind(expected.after_item)
-    .execute(pool)
+    .execute(&mut *tx)
     .await;
     match res {
-        Ok(r) => Ok(r.rows_affected() == 1),
-        Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => Ok(false),
-        Err(e) => Err(e),
+        Ok(_) => {}
+        Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => return Ok(false),
+        Err(e) => return Err(e),
     }
+    super::item_links::replace(&mut tx, snap.id, &snap.after).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn assistant_text_after(pool: &Pool, thread_id: i64, event_id: i64) -> Result<bool, DbError> {
