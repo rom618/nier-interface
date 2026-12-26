@@ -22,25 +22,14 @@ function DoneRow({ line }: { line: TaskLine }) {
   );
 }
 
-function OpenTasks({ list, id, label, active }: { list: Item[]; id?: string; label: string; active: boolean }) {
+function OpenTasks({ list, active }: { list: Item[]; active: boolean }) {
   const now = useNow(30000);
   return (
-    <ul className="rl tkopen" id={id} aria-label={label}>
+    <ul className="rl tkopen" id="tasklist" aria-label="Tasks of this conversation">
       {list.map((t) => (
         <ItemRow key={t.id} item={t} now={now} task={{ line: taskLine(t), active }} />
       ))}
     </ul>
-  );
-}
-
-function OtherTasks({ list }: { list: Item[] }) {
-  const named = useStore((s) => list.some((t) => t.id === s.newItemId));
-  const [open, setOpen] = useState(false);
-  return (
-    <details className="agdone tkothers" open={open || named} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>Other conversations ({list.length})</summary>
-      <OpenTasks list={list} label="Tasks of the other conversations" active={false} />
-    </details>
   );
 }
 
@@ -49,7 +38,7 @@ export function TaskSection({ thread, topic }: { thread: number; topic: number }
   const items = useStore((s) => s.items);
   const [open, setOpen] = useState(() => loadLocal(OPEN_KEY) !== "0");
   const active = useStore((s) => s.workers[thread] === "working" || (s.bg[thread] ?? 0) > 0);
-  const { here, others, total } = topicTasks(items, topic, thread);
+  const { now, more, total } = topicTasks(items, topic, thread);
   if (!lines.length && !total) return null;
   const done = doneTasks(lines);
   const toggle = () => {
@@ -62,7 +51,7 @@ export function TaskSection({ thread, topic }: { thread: number; topic: number }
         <button className="tkh" id="tasksHead" aria-expanded={open} title="The open tasks of this topic (Alt T)" onClick={toggle}>
           <span className="tkch" aria-hidden="true">{String.fromCharCode(open ? 0x25be : 0x25b8)}</span>
           <span>Tasks</span>
-          <span className="tkc">{total}</span>
+          <span className="tkc">{now.length}</span>
         </button>
         <button className="tkrev" data-act="roadmap" title="See the order of the tasks" onClick={() => showRoadmap(true)}>
           Road map
@@ -73,9 +62,12 @@ export function TaskSection({ thread, topic }: { thread: number; topic: number }
           </button>
         )}
       </div>
-      {open && here.length > 0 && <OpenTasks list={here} id="tasklist" label="Tasks of this conversation" active={active} />}
-      {open && !here.length && <p className="tkn">No open request in this conversation.</p>}
-      {open && others.length > 0 && <OtherTasks list={others} />}
+      {open && now.length > 0 && <OpenTasks list={now} active={active} />}
+      {open && more > 0 && (
+        <button className="tkmore" data-act="roadmap-more" title="Parked, waiting for a date or another task, or asked in another conversation" onClick={() => showRoadmap(true)}>
+          {more} more on the road map
+        </button>
+      )}
       {open && done.length > 0 && (
         <details className="agdone tkdone">
           <summary>Done ({done.length})</summary>

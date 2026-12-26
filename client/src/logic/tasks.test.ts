@@ -11,21 +11,24 @@ describe("tasks", () => {
     expect(doneTasks([])).toEqual([]);
   });
 
-  it("UC-roadmap-8: every open agent task of the topic is listed, this conversation's first", () => {
+  it("UC-roadmap-8: the list holds what this conversation can move now, the rest is counted for the road map", () => {
     const items = [
       item({ id: 9, thread_id: 2 }),
       item({ id: 4, thread_id: 1, task_state: "run", progress: 2, task_note: "halfway" }),
       item({ id: 3, thread_id: 1 }),
+      item({ id: 10, task_state: "todo" }),
+      item({ id: 11, task_state: "todo", wait: { due: false, text: "after #10", not_before: null, after_item: 10 } }),
+      item({ id: 12, task_state: "todo", wait: { due: true, text: "due", not_before: 1, after_item: null } }),
       item({ id: 5, owner: "person" }),
       item({ id: 6, topic_id: 2 }),
       item({ id: 7, closed: { line: "done", fail: false, blocking: false, log: [] } }),
     ];
     const list = topicTasks(items, 1, 1);
-    expect(list.here.map((i) => i.id)).toEqual([3, 4]);
-    expect(list.others.map((i) => i.id)).toEqual([9]);
-    expect(list.total).toBe(3);
-    expect(taskLine(list.here[1])).toMatchObject({ id: "4", state: "run", progress: 2, note: "halfway" });
-    expect(taskLine(list.here[0]).state).toBe("todo");
+    expect(list.now.map((i) => i.id)).toEqual([4, 10, 12]);
+    expect(list.more).toBe(3);
+    expect(list.total).toBe(6);
+    expect(taskLine(list.now[0])).toMatchObject({ id: "4", state: "run", progress: 2, note: "halfway" });
+    expect(taskLine(list.now[1]).state).toBe("todo");
   });
 
   it("UC-tasks-3: progress fills 0 to 5 bars, a done task fills all five", () => {

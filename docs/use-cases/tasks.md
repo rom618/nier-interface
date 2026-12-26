@@ -12,7 +12,7 @@ took up.
   finished ones under "Done (n)"), never inside the conversation ("je ne veux pas voir cette list ici",
   then "met la a gauche", "ouverte par défaut, et a mettre au dessus des sous-agents", rom
   2026-12-08). The left column is always shown (UC-bg-5), so the list is too; Alt+T or the header chip
-  "tasks N" (N open tasks) switch the column to Tasks & background when it shows Files.
+  "tasks N" (N tasks that can move now, UC-roadmap-8) switch the column to Tasks & background when it shows Files.
 - UC-tasks-2 (backend, e2e phone) `GET /api/threads/{id}/tasks` lists the tasks of the thread kept by
   Nier (they survive a new session, see UC-tasks-6); an unknown thread is 404; no tasks gives an empty
   list. On the phone the chip opens the full-screen column with the list.

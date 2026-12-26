@@ -114,7 +114,8 @@ export function ItemRow({ item, now, task }: { item: Item; now: number; task?: {
                 {item.kind === "later" && <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>Dismiss</LinkBtn>}
               </span>
             )}
-            {task && <ProgressBars line={task.line} />}
+            {task && (open || state === "run") && <ProgressBars line={task.line} />}
+            {task?.line.note && open && <span className="tknote">{task.line.note}</span>}
             <span className={`age${since >= 1440 ? " old" : ""}`} title={`waiting ${ageStr(since)}`}>
               {ageStr(since)}
             </span>

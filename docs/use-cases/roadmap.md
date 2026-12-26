@@ -43,11 +43,14 @@ Actor: a worker through `task_add`, `task_set` and `task_list` unless noted.
   nothing is written.
 - UC-roadmap-7 required order. Trigger: `task_add` without `after`. Main: refused; `[]` says that
   nothing blocks the task.
-- UC-roadmap-8 no separate kept list. Actor: user. Trigger: opening the left column. Main: the open
-  tasks of the topic are listed there, this conversation first, then "Other conversations (N)", each with
-  what it waits for, and nothing that was under "Kept by the agent" is lost.
+- UC-roadmap-8 short task list. Actor: user. Trigger: opening the left column. Main: one short row (text
+  cut at two lines) per task this conversation can move now (running, ready or due); a click unfolds its text, note, age and
+  actions. Everything else open in the topic (parked, locked, waiting for a date, asked in another
+  conversation) is one line, "N more on the road map", which opens the map; an open task can be
+  dismissed there too. Nothing that was under "Kept by the agent" is lost (rom, 2026-12-26: "tasks feel
+  cluttered now").
 - UC-roadmap-9 phone. Actor: user on the phone. Main: the map and the detail of a node read the same,
-  top to bottom; nothing on it writes.
+  top to bottom; on a read-only device nothing on it writes.
 - UC-roadmap-10 decision forks. Trigger: a question with two or more choices that are not yes or no is
   answered. Main: the map shows the way taken and, in one node, the ways left; what comes after the
   question hangs on the way taken. Alternatives: a question asked while a task ran hangs on that task; an

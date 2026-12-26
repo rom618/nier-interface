@@ -7,15 +7,15 @@ const STATE_WORD: Record<TaskLine["state"], string> = { todo: "to do", run: "in 
 export const doneTasks = (lines: TaskLine[]) => lines.filter((x) => x.state === "done");
 
 export interface TopicTasks {
-  here: Item[];
-  others: Item[];
+  now: Item[];
+  more: number;
   total: number;
 }
 
 export function topicTasks(items: Item[], topic: number | null, thread: number | null): TopicTasks {
   const open = items.filter((i) => i.owner === "agent" && !i.closed && i.topic_id === topic).sort((a, b) => a.id - b.id);
-  const here = open.filter((i) => i.thread_id === thread);
-  return { here, others: open.filter((i) => i.thread_id !== thread), total: open.length };
+  const now = open.filter((i) => i.thread_id === thread && (i.wait ? i.wait.due : !!i.task_state));
+  return { now, more: open.length - now.length, total: open.length };
 }
 
 export const taskLine = (item: Item): TaskLine => ({

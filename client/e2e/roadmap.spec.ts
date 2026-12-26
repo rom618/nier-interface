@@ -144,34 +144,47 @@ async function openColumn(page: Page) {
 }
 
 test.describe("road map tasks column", () => {
-  test("UC-roadmap-8: the tasks list every open task of the topic, this conversation first, with its wait, and nothing is kept apart", async ({ page }) => {
+  test("UC-roadmap-8: the list shows only what this conversation can move now, in short rows, and counts the rest for the road map", async ({ page }) => {
     await start(page);
-    const here = await addTask(page, "Move the timer to 04:30", { thread_id: 1, task_state: "run", progress: 2, wait: { due: false, text: "after #12", not_before: null, after_item: null } });
-    const there = await addTask(page, "Add the deploy user to sudoers", { thread_id: 2 });
+    const long = "Move the timer to 04:30 and check that the two backups never overlap with the nightly clean-up of the old copies on the same disk";
+    const run = await addTask(page, long, { thread_id: 1, task_state: "run", progress: 2, task_note: "Timer written, not installed" });
+    const locked = await addTask(page, "Check two nights", { thread_id: 1, wait: { due: false, text: "after #12", not_before: null, after_item: null } });
+    await addTask(page, "Add the deploy user to sudoers", { thread_id: 2 });
+    await addTask(page, "An old parked idea", { thread_id: 1, task_state: null });
     await openColumn(page);
-    await expect(page.locator("#tasksHead .tkc")).toHaveText("2");
-    const row = page.locator(`#tasklist .ri[data-id="${here}"]`);
-    await expect(row.locator("[data-wait]")).toHaveText("after #12");
+    await expect(page.locator("#tasksHead .tkc")).toHaveText("1");
+    const row = page.locator(`#tasklist .ri[data-id="${run}"]`);
     await expect(row.locator(".tkp i.on")).toHaveCount(2);
+    await expect(row.locator(".age")).toBeHidden();
+    expect((await row.boundingBox())!.height).toBeLessThan(54);
+    await expect(page.locator(`#tasklist .ri[data-id="${locked}"]`)).toHaveCount(0);
     await expect(page.locator("#tasks")).not.toContainText("Kept by the agent");
-    await expect(page.locator('[data-act="do-kept"]')).toHaveCount(0);
-    const others = page.locator("#tasks .tkothers");
-    await expect(others.locator("summary")).toHaveText("Other conversations (1)");
-    await expect(others.locator(".ri")).toBeHidden();
-    await others.locator("summary").click();
-    await expect(others.locator(`.ri[data-id="${there}"]`)).toContainText("Add the deploy user to sudoers");
+    await row.locator(".rtx").click();
+    await expect(row.locator(".tknote")).toHaveText("Timer written, not installed");
+    const more = page.locator('#tasks [data-act="roadmap-more"]');
+    await expect(more).toHaveText("3 more on the road map");
+    await more.click();
+    await expect(page.locator("#v-roadmap .rn").first()).toBeVisible();
   });
 
   test("UC-roadmap-8: a task keeps its actions in the list", async ({ page }) => {
     await start(page);
-    const id = await addTask(page, "Delete the old backup file", { thread_id: 2 });
+    const id = await addTask(page, "Delete the old backup file", { thread_id: 1 });
     await openColumn(page);
-    await page.locator("#tasks .tkothers summary").click();
     const row = page.locator(`#tasks .ri[data-id="${id}"]`);
     await row.locator(".rtx").click();
     await expect(row.locator('[data-act="pick"]')).toHaveText("Done");
     await row.locator('[data-act="dismiss"]').click();
     await expect(page.locator(`#tasks .ri[data-id="${id}"]`)).toHaveCount(0);
+  });
+
+  test("UC-roadmap-8: an open task can be dismissed from the map", async ({ page }) => {
+    await start(page);
+    await openMap(page);
+    const sent = page.waitForRequest((r) => r.url().endsWith("/dismiss") && r.method() === "POST");
+    await node(page, "task:206").click();
+    await detail(page).locator('[data-act="road-dismiss"]').click();
+    await sent;
   });
 
   test("UC-roadmap-8: the Road map link of the tasks opens the view", async ({ page }) => {

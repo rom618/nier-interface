@@ -94,7 +94,7 @@ test.describe("topic list as the macro TODO list", () => {
     test.skip(isMobile, "the left column is a desktop surface");
     await start(page);
     await expect(page.locator("#laterN")).toHaveText("5");
-    const later = { kind: "later", short: "U1: to test", choices: [{ id: "done", label: "Done" }], allow_other: false, blocking: false, owner: "agent" };
+    const later = { kind: "later", short: "U1: to test", choices: [{ id: "done", label: "Done" }], allow_other: false, blocking: false, owner: "agent", task_state: "todo" };
     const mine = (await (await post(page, "/dev/item", { topic_id: 1, item: { ...later, text: "La Poste U1: to test with a real message" } })).json()) as { id: number };
     const other = (await (await post(page, "/dev/item", { topic_id: 9, item: { ...later, text: "Rotate the agent's scratch key", thread_id: 11 } })).json()) as { id: number };
     const row = page.locator(`#tasks #tasklist .ri[data-id="${mine.id}"]`);
@@ -114,7 +114,7 @@ test.describe("topic list as the macro TODO list", () => {
     await expect(page.locator('.swopen[data-open="rabbit"] .swc')).toHaveText("9");
   });
 
-  test("UC-todo-14: a task of the agent says what it waits for, and when it is due", async ({ page, isMobile }) => {
+  test("UC-todo-14: a waiting to-do of the agent stays on the road map until it is due", async ({ page, isMobile }) => {
     test.skip(isMobile, "the left column is a desktop surface");
     await start(page);
     const later = { kind: "later", short: "move", choices: [{ id: "done", label: "Done" }], allow_other: false, blocking: false, owner: "agent" };
@@ -123,10 +123,10 @@ test.describe("topic list as the macro TODO list", () => {
     const waiting = await add("Move the backups", { due: false, text: "after #490" });
     const due = await add("Delete the old data", { due: true, text: "due" });
     const tag = (id: number) => page.locator(`#tasklist .ri[data-id="${id}"] [data-wait]`);
-    await expect(tag(waiting)).toHaveText("after #490");
-    await expect(tag(waiting)).not.toHaveClass(/act/);
     await expect(tag(due)).toHaveText("due");
     await expect(tag(due)).toHaveClass(/act/);
+    await expect(page.locator(`#tasks .ri[data-id="${waiting}"]`)).toHaveCount(0);
+    await expect(page.locator('#tasks [data-act="roadmap-more"]')).toHaveText("1 more on the road map");
   });
 
   test("UC-todo-11: Closed lists what closing each item did, who closed it and when, per topic and for all topics", async ({ page, isMobile }) => {

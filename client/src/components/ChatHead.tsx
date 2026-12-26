@@ -34,7 +34,8 @@ export function ChatHead() {
   const bn = others.filter((t) => t.blocking && !picks[t.id]).length;
   const ln = others.length - others.filter((t) => t.blocking).length;
   const chat = isChatTopic(topic);
-  const open = topicTasks(items, topic.id, thread.id).total;
+  const { now, total } = topicTasks(items, topic.id, thread.id);
+  const open = now.length;
   const done = thread.base === "done";
   const paused = thread.base === "paused";
   const running = agents.filter((a) => a.state === "running").length;
@@ -54,7 +55,7 @@ export function ChatHead() {
         <span className="cl">background</span>
         <span>{agents.filter((a) => a.state === "running").length}</span>
       </Chip>
-      {mobile && (!!tasks?.length || open > 0) && (
+      {mobile && (!!tasks?.length || total > 0) && (
         <Chip id="tasksChip" className="cnt" pressed={agOpen && sideTab === "agents"} title="Tasks of this topic (Alt T)" aria-label={`${open} open tasks`} onClick={showTasks}>
           <IconCheck />
           <span className="cl">tasks</span>

@@ -1,8 +1,10 @@
 import type { RoadChapter, RoadNode } from "../api/types";
 import { layoutRoad, nodeName, nodeSub, nodeTitle, stateLabel, unlocks, type RoadBox, type RoadEdge } from "../logic/roadmap";
-import { openNode } from "../store/actions";
+import { dismissItem, openNode } from "../store/actions";
 import { RoadStateIcon } from "./Icon";
 import { Btn, LinkBtn } from "./Primitives";
+
+const OPEN = ["ready", "run", "lock"];
 
 export type TopicName = (id: number) => string;
 export type Pick = (node: RoadNode) => void;
@@ -110,6 +112,11 @@ export function RoadDetail({ node, all, topicName, onPick }: { node: RoadNode; a
         <Btn variant="primary" className="roadgo" data-act="road-open" onClick={() => openNode(node.topic_id, node.thread_id ?? null, node.event_id ?? null)}>
           Open conversation
         </Btn>
+      )}
+      {node.kind === "task" && node.item_id != null && OPEN.includes(node.state) && (
+        <LinkBtn data-act="road-dismiss" title="Drop this task" onClick={() => dismissItem(node.item_id!)}>
+          Dismiss
+        </LinkBtn>
       )}
     </>
   );

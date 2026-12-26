@@ -129,7 +129,7 @@ Actor: rom (or the work user) through the client or the agent route, unless note
 - UC-todo-14 due to-dos are marked. Trigger: the date passed and every predecessor is over (closed,
   dismissed, gone, or a script that ran). Main: the to-do reads `due` in `topic_items` and in the
   lists of the bootstrap, where it comes first; a waiting one reads `after #12` or `from <date>`; the
-  Tasks column shows the same.
+  Tasks column shows a due one, the road map shows both.
 - UC-todo-15 a due to-do starts its agent. Trigger: every minute Nier looks for due to-dos it has not
   woken yet that have a date or a predecessor which is gone or ended in another conversation (a chain
   inside one conversation wakes nobody). Main: one message per topic with all of them (why each is due,
