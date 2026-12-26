@@ -136,6 +136,7 @@ export interface ItemPreview { summary: string; }
 export type Item = With<
   G.ItemView,
   {
+    after?: number[];
     owner?: ItemOwner;
     tool?: ToolInput | null;
     laposte?: LaposteView | null;
@@ -250,32 +251,8 @@ export interface ReaderHit { path: string; title: string; snippet?: string | nul
 export type ReaderCommit = G.CommitView;
 export type ReaderRefresh = G.RefreshOut;
 
-export type RoadKind = "task" | "question" | "option" | "script" | "gate";
-export type RoadState = "done" | "run" | "you" | "ready" | "lock" | "skip" | "gate";
-
-export interface RoadNode {
-  id: string;
-  item_id: number | null;
-  kind: RoadKind;
-  text: string;
-  state: RoadState;
-  sub: string | null;
-  at: Ms | null;
-  after: string[];
-  topic_id: number;
-  thread_id: number | null;
-  event_id: number | null;
-}
-
-export interface RoadChapter {
-  topic_id: number;
-  name: string;
-  done: number;
-  total: number;
-  nodes: RoadNode[];
-  loose: RoadNode[];
-}
-
-export interface Roadmap {
-  chapters: RoadChapter[];
-}
+export type RoadKind = G.RoadmapKind;
+export type RoadState = G.RoadmapState;
+export type RoadNode = G.RoadmapNode;
+export type RoadChapter = G.RoadmapChapter;
+export type Roadmap = G.Roadmap;

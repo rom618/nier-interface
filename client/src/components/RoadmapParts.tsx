@@ -107,7 +107,7 @@ export function RoadDetail({ node, all, topicName, onPick }: { node: RoadNode; a
       <Links label="Comes after" nodes={before} onPick={onPick} />
       <Links label="Unlocks" nodes={unlocks(all, node.id)} onPick={onPick} />
       {node.state !== "gate" && (
-        <Btn variant="primary" className="roadgo" data-act="road-open" onClick={() => openNode(node.topic_id, node.thread_id, node.event_id)}>
+        <Btn variant="primary" className="roadgo" data-act="road-open" onClick={() => openNode(node.topic_id, node.thread_id ?? null, node.event_id ?? null)}>
           Open conversation
         </Btn>
       )}

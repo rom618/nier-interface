@@ -53,10 +53,10 @@ export function gateText(at: number): { day: string; time: string } {
   return { day: `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`, time: `${two(d.getHours())}:${two(d.getMinutes())}` };
 }
 
-export const nodeTitle = (n: RoadNode) => (n.state === "gate" && n.at !== null ? gateText(n.at).day : n.text);
+export const nodeTitle = (n: RoadNode) => (n.state === "gate" && n.at != null ? gateText(n.at).day : n.text);
 
 export function nodeSub(n: RoadNode, topic: string | null): string {
-  const own = n.state === "gate" && n.at !== null ? gateText(n.at).time : n.sub || stateLabel(n.state);
+  const own = n.state === "gate" && n.at != null ? gateText(n.at).time : n.sub || stateLabel(n.state);
   return topic ? `${own} \u00b7 ${topic}` : own;
 }
 
