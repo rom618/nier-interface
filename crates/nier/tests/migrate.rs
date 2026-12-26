@@ -265,7 +265,7 @@ async fn uc_migrate_3_entries_are_mapped_and_the_database_follows() {
     assert!(n.join("pending/p.sh").exists() && n.join("handoffs/old.md").exists());
     let thread = tq::threads_of_topic(&fx.env.state.pool, t.id).await.unwrap()[0].id;
     assert_eq!(std::fs::read_to_string(n.join(format!("handoffs/{thread}/handoff-{handoff_mtime}.md"))).unwrap(), "state");
-    assert_eq!(nier::services::bootstrap::latest_handoff(&n, thread, None).unwrap().text, "state", "the thread's bootstrap reads the migrated handoff");
+    assert_eq!(nier::services::bootstrap::latest_handoff(&n, thread, &[]).unwrap().text, "state", "the thread's bootstrap reads the migrated handoff");
     assert!(n.join("README.md").exists() && !n.join("tmp").exists());
     assert!(n.join(".claude/settings.local.json").exists());
     assert!(sc.join("work/plan.md").exists() && sc.join("work/data/d.csv").exists() && sc.join("work/.venv/bin/python").exists());

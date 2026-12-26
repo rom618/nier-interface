@@ -60,7 +60,7 @@ async fn idle_swap_leaves_a_marker_and_next_worker_gets_handoff_and_tail() {
     assert_eq!(report.swapped, 1);
     assert_eq!(env.state.workers.len(), 0);
     let folder = env.topic_folder("job").await;
-    let handoff = bootstrap::latest_handoff(&folder, t, None).expect("handoff file");
+    let handoff = bootstrap::latest_handoff(&folder, t, &[]).expect("handoff file");
     assert!(bootstrap::thread_handoff_dir(&folder, t).is_dir(), "the handoff is written in the thread's own dir");
     assert!(handoff.text.contains("fake conversation state"));
     say(&env, t, "second question").await;
@@ -201,7 +201,7 @@ async fn a_turn_that_never_ends_leaves_the_wait_to_the_engine() {
     assert_eq!((s.as_u16(), v["applies"].as_str()), (200, Some("now")), "{v}");
     assert_eq!(env.sink.count_of(BugKind::BootstrapNoHandoff), 0);
     let folder = env.topic_folder("job").await;
-    assert!(bootstrap::latest_handoff(&folder, t, None).is_some());
+    assert!(bootstrap::latest_handoff(&folder, t, &[]).is_some());
 }
 
 #[tokio::test]

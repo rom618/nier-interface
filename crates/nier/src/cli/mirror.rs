@@ -23,6 +23,10 @@ pub async fn run(config: &Config, cmd: Command) -> i32 {
             println!("mirror push: {} is absent, nothing to do", config.mirror_config_path.display());
             0
         }
+        Ok(Outcome::Unreachable) => {
+            println!("mirror push: the mirror host does not answer, skipped");
+            0
+        }
         Ok(Outcome::Pushed { db, topics }) => {
             println!("mirror push: database {}, topics {}", if db { "sent" } else { "unchanged" }, if topics { "synced" } else { "folder missing" });
             0

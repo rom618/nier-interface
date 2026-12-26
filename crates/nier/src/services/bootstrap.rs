@@ -52,7 +52,8 @@ pub fn remove_folder_level_handoffs(folder: &Path) -> std::io::Result<usize> {
     Ok(removed)
 }
 
-pub fn latest_handoff(folder: &Path, thread_id: i64, before_ms: Option<i64>) -> Option<HandoffFile> {
+/// The newest handoff of the thread, leaving out those written inside a rewound part (`rewound`: from its first event to the rewind).
+pub fn latest_handoff(folder: &Path, thread_id: i64, rewound: &[(i64, i64)]) -> Option<HandoffFile> {
     let mut best: Option<(i64, PathBuf)> = None;
     for entry in std::fs::read_dir(thread_handoff_dir(folder, thread_id)).ok()?.filter_map(|e| e.ok()) {
         let path = entry.path();
@@ -64,7 +65,7 @@ pub fn latest_handoff(folder: &Path, thread_id: i64, before_ms: Option<i64>) -> 
             continue;
         }
         let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64;
-        if before_ms.is_some_and(|cut| modified >= cut) {
+        if rewound.iter().any(|(from, to)| (*from..=*to).contains(&modified)) {
             continue;
         }
         if best.as_ref().is_none_or(|(m, _)| modified > *m) {
@@ -478,8 +479,8 @@ mod tests {
         std::fs::create_dir_all(thread_handoff_dir(dir.path(), 8)).unwrap();
         std::fs::write(handoff_dir(dir.path()).join("folder-level.md"), "old layout").unwrap();
         std::fs::write(thread_handoff_dir(dir.path(), 8).join("handoff-1.md"), "thread 8").unwrap();
-        assert!(latest_handoff(dir.path(), 7, None).is_none());
-        assert_eq!(latest_handoff(dir.path(), 8, None).unwrap().text, "thread 8");
+        assert!(latest_handoff(dir.path(), 7, &[]).is_none());
+        assert_eq!(latest_handoff(dir.path(), 8, &[]).unwrap().text, "thread 8");
     }
 
     #[test]
@@ -494,13 +495,13 @@ mod tests {
         assert_eq!(remove_folder_level_handoffs(dir.path()).unwrap(), 2);
         assert_eq!(remove_folder_level_handoffs(dir.path()).unwrap(), 0);
         assert!(handoff_dir(dir.path()).join("keep.txt").exists());
-        assert_eq!(latest_handoff(dir.path(), 8, None).unwrap().text, "thread 8");
+        assert_eq!(latest_handoff(dir.path(), 8, &[]).unwrap().text, "thread 8");
     }
 
     #[test]
     fn latest_handoff_picks_newest_md() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(latest_handoff(dir.path(), 3, None).is_none());
+        assert!(latest_handoff(dir.path(), 3, &[]).is_none());
         let hd = thread_handoff_dir(dir.path(), 3);
         std::fs::create_dir_all(&hd).unwrap();
         std::fs::write(hd.join("a.md"), "old").unwrap();
@@ -509,9 +510,10 @@ mod tests {
         std::fs::write(hd.join("c.txt"), "ignored").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(30));
         std::fs::write(hd.join("empty.md"), "").unwrap();
-        assert_eq!(latest_handoff(dir.path(), 3, None).unwrap().text, "new");
+        assert_eq!(latest_handoff(dir.path(), 3, &[]).unwrap().text, "new");
         let b_ms = std::fs::metadata(hd.join("b.md")).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
-        assert_eq!(latest_handoff(dir.path(), 3, Some(b_ms)).unwrap().text, "old", "only handoffs older than the cut");
+        assert_eq!(latest_handoff(dir.path(), 3, &[(b_ms, b_ms + 5)]).unwrap().text, "old", "one written in the rewound part is left out");
+        assert_eq!(latest_handoff(dir.path(), 3, &[(b_ms - 20, b_ms - 1)]).unwrap().text, "new", "one written after the rewind counts");
     }
 
     fn open_task(id: &str, text: &str, state: crate::services::model::task::TaskState, progress: Option<u8>, note: Option<&str>) -> crate::services::model::task::TaskLine {
