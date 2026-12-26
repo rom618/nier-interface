@@ -11,6 +11,7 @@ import type {
   ModelOut,
   RewindOut,
   ReaderCommit,
+  Roadmap,
   ReaderHit,
   ReaderIndex,
   ReaderPage,
@@ -318,6 +319,7 @@ export const getThreadAccounts = () => request<{ thread_id: number; account?: st
 export const getUsage = () => request<UsageView>("GET", "/api/usage");
 
 export const getStats = () => request<StatsView>("GET", "/api/stats");
+export const getRoadmap = (topic?: number) => request<Roadmap>("GET", topic === undefined ? "/api/roadmap" : `/api/roadmap?topic=${topic}`);
 
 export const getWorkers = () => request<Record<number, WorkerSnapshot>>("GET", "/api/workers");
 

@@ -249,3 +249,33 @@ export type ReaderPage = G.PageView;
 export interface ReaderHit { path: string; title: string; snippet?: string | null; score: number; }
 export type ReaderCommit = G.CommitView;
 export type ReaderRefresh = G.RefreshOut;
+
+export type RoadKind = "task" | "question" | "option" | "script" | "gate";
+export type RoadState = "done" | "run" | "you" | "ready" | "lock" | "skip" | "gate";
+
+export interface RoadNode {
+  id: string;
+  item_id: number | null;
+  kind: RoadKind;
+  text: string;
+  state: RoadState;
+  sub: string | null;
+  at: Ms | null;
+  after: string[];
+  topic_id: number;
+  thread_id: number | null;
+  event_id: number | null;
+}
+
+export interface RoadChapter {
+  topic_id: number;
+  name: string;
+  done: number;
+  total: number;
+  nodes: RoadNode[];
+  loose: RoadNode[];
+}
+
+export interface Roadmap {
+  chapters: RoadChapter[];
+}

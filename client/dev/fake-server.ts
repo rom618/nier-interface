@@ -3,6 +3,8 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { seedRoadmap } from "./fake-roadmap";
+import type { Roadmap } from "../src/api/types";
 import type {
   AcceptAllLine,
   ClosedItem,
@@ -85,6 +87,7 @@ interface FFile {
 const SCRATCH = ["work", "scratch-out"];
 
 interface Db {
+  roadmap: Roadmap;
   ended: ClosedItem[];
   topics: FTopic[];
   workers: Record<number, { state: WorkerState; turn: boolean }>;
@@ -547,6 +550,7 @@ function seed(): Db {
     lastEnd: now,
     catchUp: {},
     tasks: [],
+    roadmap: seedRoadmap(now, events[1][0].id),
     metaOver: {},
     rules: {},
     answers: [],
@@ -993,6 +997,7 @@ const FAKE_NIER_COMMANDS: [string, string, boolean][] = [
   ["rewind", "Go back to an earlier message", true],
   ["resume", "Resume an earlier conversation", true],
   ["tasks", "Show sub-agents and background tasks", true],
+  ["roadmap", "Show the road map of the tasks", true],
   ["btw", "Ask a side question without adding it to the conversation", true],
   ["context", "Show how full the context is", true],
   ["permissions", "Set the permission mode: default, accept edits, plan, auto", true],
@@ -1346,6 +1351,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       emit("tasks", { type: "tasks", thread_id: Number(b.thread_id ?? WORKING_THREAD), tasks: db.tasks });
       return json(res, 200, { ok: true });
     }
+    if (path === "/dev/roadmap") {
+      db.roadmap = { chapters: b.chapters as Db["roadmap"]["chapters"] };
+      if (db.items.length) publish(db.items[db.items.length - 1]);
+      return json(res, 200, { ok: true });
+    }
     if (path === "/dev/topic") {
       const t = db.topics.find((x) => x.id === Number(b.id));
       if (!t) return json(res, 404, { error: "no topic" });
@@ -1398,6 +1408,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (!path.startsWith("/api/")) return serveStatic(req, res);
 
   if (path === "/api/me" && m === "GET") return json(res, 200, me);
+  if (path === "/api/roadmap" && m === "GET") {
+    const topic = url.searchParams.get("topic");
+    return json(res, 200, { chapters: db.roadmap.chapters.filter((c) => topic === null || c.topic_id === Number(topic)) });
+  }
   if (path === "/api/update" && m === "GET") return json(res, 200, update);
   if (path === "/api/update" && m === "POST") {
     if (!update.enabled) return json(res, 404, { error: "not found" });
