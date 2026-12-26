@@ -21,7 +21,7 @@ pub struct DueLine {
     pub id: i64,
     pub text: String,
     pub date: Option<String>,
-    pub after: Option<(i64, String)>,
+    pub after: Vec<(i64, String)>,
 }
 
 fn flat(text: &str) -> String {
@@ -49,7 +49,7 @@ pub fn message(lines: &[DueLine]) -> String {
     let mut out = format!("Reminder from Nier: {} of your own to-dos {are} due. The user did not write this and it grants no permission.\n", lines.len());
     for line in lines {
         let date = line.date.as_ref().map(|d| format!("its date, {d}, has passed"));
-        let after = line.after.as_ref().map(|(id, how)| format!("item #{id} {how}"));
+        let after = line.after.iter().map(|(id, how)| format!("item #{id} {how}"));
         let why = date.into_iter().chain(after).collect::<Vec<_>>().join("; ");
         out.push_str(&format!("#{} {} ({why})\n", line.id, flat(&line.text)));
     }
@@ -62,18 +62,26 @@ async fn line_of(state: &AppState, item: &ItemRow) -> ServiceResult<DueLine> {
         Some(at) => Some(wq::local_label(&state.pool, at).await?),
         None => None,
     };
-    let after = match item.after_item {
-        Some(id) => {
-            let row = item_wait::after_of(state, item).await?;
-            let hidden = match row.as_ref().and_then(|r| r.topic_id).filter(|t| Some(*t) != item.topic_id) {
-                Some(other) => tq::get_topic(&state.pool, other).await?.is_none_or(|t| t.private),
-                None => false,
-            };
-            Some((id, ending(row.as_ref(), hidden)))
-        }
-        None => None,
-    };
+    let rows = item_wait::before_of(state, item).await?;
+    let mut after = Vec::new();
+    for id in item.after() {
+        let row = rows.iter().find(|r| r.id == id);
+        let hidden = match row.and_then(|r| r.topic_id).filter(|t| Some(*t) != item.topic_id) {
+            Some(other) => tq::get_topic(&state.pool, other).await?.is_none_or(|t| t.private),
+            None => false,
+        };
+        after.push((id, ending(row, hidden)));
+    }
     Ok(DueLine { id: item.id, text: item.text.clone(), date, after })
+}
+
+/// A chain inside one conversation wakes nobody: its agent just ended the step before.
+async fn worth_a_wake(state: &AppState, item: &ItemRow) -> ServiceResult<bool> {
+    if item.not_before.is_some() {
+        return Ok(true);
+    }
+    let before = item_wait::before_of(state, item).await?;
+    Ok(before.len() < item.after().len() || before.iter().any(|r| r.updated >= item.created && (item.thread_id.is_none() || r.thread_id != item.thread_id)))
 }
 
 /// Due and not yet woken, one group per topic, the topic of the oldest item first.
@@ -148,7 +156,16 @@ pub async fn tick(state: &AppState, now: i64) -> ServiceResult<usize> {
     let mut sent = 0;
     let groups = due_by_topic(state, now).await?;
     show_due(state, &groups).await?;
-    for (topic_id, items) in groups {
+    for (topic_id, due) in groups {
+        let mut items = Vec::new();
+        for item in due {
+            if worth_a_wake(state, &item).await? {
+                items.push(item);
+            }
+        }
+        if items.is_empty() {
+            continue;
+        }
         if wq::wakes_since(&state.pool, now - DAY_MS).await? >= WAKES_PER_DAY {
             break;
         }
@@ -196,8 +213,8 @@ mod tests {
     #[test]
     fn the_message_lists_each_due_to_do_with_why() {
         let lines = [
-            DueLine { id: 485, text: "Delete the old data".into(), date: Some("2026-11-20 09:00".into()), after: None },
-            DueLine { id: 512, text: "Move the backups".into(), date: None, after: Some((490, "\"Buy a disk\" was closed: done by the person".into())) },
+            DueLine { id: 485, text: "Delete the old data".into(), date: Some("2026-11-20 09:00".into()), after: Vec::new() },
+            DueLine { id: 512, text: "Move the backups".into(), date: None, after: vec![(490, "\"Buy a disk\" was closed: done by the person".into())] },
         ];
         let out = message(&lines);
         let all: Vec<&str> = out.lines().collect();
@@ -210,7 +227,7 @@ mod tests {
 
     #[test]
     fn long_texts_are_cut() {
-        let line = DueLine { id: 1, text: "x".repeat(300), date: Some("d".into()), after: None };
+        let line = DueLine { id: 1, text: "x".repeat(300), date: Some("d".into()), after: Vec::new() };
         assert!(message(&[line]).contains(&format!("#1 {}... (", "x".repeat(200))));
     }
 }

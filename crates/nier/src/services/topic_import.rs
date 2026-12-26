@@ -221,14 +221,28 @@ async fn new_topic_name(tx: &mut q::Tx, name: &str) -> ServiceResult<String> {
 
 async fn import_items(tx: &mut q::Tx, root: &Path, map: &PathMap, ids: &Ids, report: &mut ImportReport) -> ServiceResult<()> {
     let mut items: HashMap<i64, i64> = HashMap::new();
-    let mut waits: Vec<(i64, i64)> = Vec::new();
+    let mut during: Vec<(i64, i64)> = Vec::new();
+    let links_file = db_file(root, "item_links");
+    let mut links: Vec<(i64, i64)> = Vec::new();
+    if links_file.is_file() {
+        links = read_rows(&links_file)?.iter().filter_map(|r| get_i64(r, "item_id").zip(get_i64(r, "after_id"))).collect();
+    }
     for mut row in read_rows(&db_file(root, "items"))? {
         let old = get_i64(&row, "id").unwrap_or(0);
         row.remove("id");
-        if let Some(after) = get_i64(&row, "after_item") {
-            waits.push((old, after));
+        if let Some(after) = get_i64(&row, "after_item")
+            && !links_file.is_file()
+        {
+            links.push((old, after));
         }
-        set_opt(&mut row, "after_item", None);
+        if let Some(task) = get_i64(&row, "during_item") {
+            during.push((old, task));
+        }
+        for col in ["after_item", "during_item"] {
+            if row.contains_key(col) {
+                set_opt(&mut row, col, None);
+            }
+        }
         set_opt(&mut row, "woken_at", None);
         remap(&mut row, "topic_id", &map.topics);
         remap(&mut row, "thread_id", &ids.threads);
@@ -260,9 +274,14 @@ async fn import_items(tx: &mut q::Tx, root: &Path, map: &PathMap, ids: &Ids, rep
         items.insert(old, new);
         bump(&mut report.counts, "items");
     }
-    for (old, after) in waits {
+    for (old, after) in links {
         if let (Some(&new), Some(&target)) = (items.get(&old), items.get(&after)) {
-            q::set_column(tx, "items", "after_item", new, Some(target)).await?;
+            q::insert_link(tx, new, target).await?;
+        }
+    }
+    for (old, task) in during {
+        if let (Some(&new), Some(&target)) = (items.get(&old), items.get(&task)) {
+            q::set_column(tx, "items", "during_item", new, Some(target)).await?;
         }
     }
     Ok(())

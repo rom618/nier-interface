@@ -95,14 +95,15 @@ pub struct TopicBlock {
     pub chat_topics: Option<Vec<(i64, String, Option<String>)>>,
     pub tasks: TaskTool,
     pub open_tasks: Vec<crate::services::model::task::TaskLine>,
+    /// The open tasks of the topic, one line each (engines that write them with the task tools).
+    pub task_lines: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TaskTool {
     #[default]
     None,
-    Native,
-    Verbs,
+    Graph,
     Steps,
 }
 
@@ -120,15 +121,13 @@ fn layout_paragraph_on(windows: bool, folder: &str, scratch: &str, repos: &str) 
     )
 }
 
-pub const ITEMS_RULE: &str = "What waits for the user lives as an item (question, run-script and the other verbs): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created, since it is yours now (item-done cannot close imported TODO lines still open in their file, La Poste messages, items of another topic or a question the user created); use item-done with the reason for a question or check of yours that became obsolete: it is withdrawn, and nothing changes if the user already answered. Withdraw the same way a script item you no longer need that never ran, and keep a script's file while its item is open (a script that ran is closed by the user, not by you). todo-for-you and check-this are only for what the user does himself, never for your own next steps (to test, to finish, to propose): those go in your task list when you have one, or with verb todo-for-me when they must outlive this session; the user sees them with the topic's tasks, not in his Later list. By default nothing goes to his Later list: work with a step only the user can do (a sign-in, a passphrase, a purchase, a physical act) stays yours (todo-for-me when it must outlive this session): do all the rest first, then ask for that step in the chat while he is there. Press todo-for-you only when he asks to be reminded, or puts that step off and nothing else is left to do. Look after your own to-dos of this topic: when you start work, close the ones that are done, obsolete or duplicates as far as you can tell cheaply and reword the ones the world has overtaken (a date that passed, a blocker that lifted); when your work finishes what an item covers, close it. A watch (\"if it recurs\") and a plain fact are never items: they go to the topic page. Never an item, even then: asking the user to test, try, look or tell you if it works (verify it yourself; what you cannot verify is one line in the reply), a step of the exchange in progress or a conditional instruction (\"if it differs send a photo\"), Nier housekeeping, work you could do yourself or that a guard or missing route blocked (ask once for the route, or hand it to the owning topic's agent), optional or cosmetic extras. Before adding an item, close what it replaces. A to-do of yours that must wait gets data.not_before (a date) or data.after_item (an item id; items can form a chain): Nier marks it due and starts you when that comes; change it with todo-wait. Without one, nothing brings it back.";
+pub const ITEMS_RULE: &str = "What waits for the user lives as an item (question, run-script and the other verbs): never restate open items in your replies, at most one line \"N open items\"; close an item of this topic with item-done as soon as it is done, even one another thread or an earlier session created, since it is yours now (item-done cannot close imported TODO lines still open in their file, La Poste messages, items of another topic or a question the user created); use item-done with the reason for a question or check of yours that became obsolete: it is withdrawn, and nothing changes if the user already answered. Withdraw the same way a script item you no longer need that never ran, and keep a script's file while its item is open (a script that ran is closed by the user, not by you). todo-for-you and check-this are only for what the user does himself, never for your own next steps (to test, to finish, to propose): those are tasks of yours (your task list, or verb todo-for-me); they outlive this session and the user sees them with the topic's tasks, not in his Later list. By default nothing goes to his Later list: work with a step only the user can do (a sign-in, a passphrase, a purchase, a physical act) stays yours (a task of yours): do all the rest first, then ask for that step in the chat while he is there. Press todo-for-you only when he asks to be reminded, or puts that step off and nothing else is left to do. Look after your own to-dos of this topic: when you start work, close the ones that are done, obsolete or duplicates as far as you can tell cheaply and reword the ones the world has overtaken (a date that passed, a blocker that lifted); when your work finishes what an item covers, close it. A watch (\"if it recurs\") and a plain fact are never items: they go to the topic page. Never an item, even then: asking the user to test, try, look or tell you if it works (verify it yourself; what you cannot verify is one line in the reply), a step of the exchange in progress or a conditional instruction (\"if it differs send a photo\"), Nier housekeeping, work you could do yourself or that a guard or missing route blocked (ask once for the route, or hand it to the owning topic's agent), optional or cosmetic extras. Before adding an item, close what it replaces. A task of yours that must wait gets a date (from, or data.not_before) or what it comes after (after, or data.after_item): Nier marks it due and starts you when that comes; change it with mcp__nier__task_set or todo-wait. Without one, nothing brings it back.";
 
 pub const QUESTIONS_RULE: &str = "Before asking the user anything, look first: the conversation, the files the user gave, the docs, and what you can verify yourself (logs, API, state); never ask what a screen shows or what the user already said. Right before sending a question, re-check its premise (the item still valid, the problem still there, the option still offered); if it went stale, close it or fix the question. Do not ask what is cheap to undo: when a recommended option is reversible and costs little, take it and say so in one line; ask only for what is irreversible, costly, a matter of taste or a fact only the user holds. \"Doesn't matter\", \"you choose\" or \"idk\" is not a pick: say in your reply which option you take and why, never record it as the user's choice, and offer \"You pick\" as an option on taste questions. A dismissed question means wrong question or not now: never send it again as it was; read the user's next message for the new direction and ask again only if still blocked, rephrased with what you learned.";
 
-pub const TASKS_VERBS_RULE: &str = "Task list: every request the user gives you becomes a task at once (signal verb task-add, text in the user's own words; the answer gives its number), even when you start on it right away; set it to run with task-update (data.id, data.status) when you start it and to done only once it is done and verified; keep data.note saying where it stands (branch, what it waits for, what is left) and data.progress, a number from 0 to 5, up to date as it advances. Never drop or delete a request silently: one the user cancels is done with a note that says so. The user sees this list in Nier.";
+pub const TASKS_GRAPH_RULE: &str = "Task list: every request the user gives you becomes a task at once (mcp__nier__task_add), in the user's own words, even when you start on it right away. after is required: the ids of the tasks, questions or scripts it comes after, [] when nothing blocks it; a task that must wait for a date gets from. Set it run with mcp__nier__task_set when you start it and done only once it is done and verified; keep note saying where it stands (branch, what it waits for, what is left) and progress, 0 to 5, up to date. Never drop a request silently: one the user cancels is dropped with a note that says so. mcp__nier__task_list gives the open tasks with their ids; they outlive this session, so never recreate them. The user sees these tasks and their road map in Nier.";
 
 pub const TASKS_STEPS_RULE: &str = "Task list: every request the user gives you becomes a step of update_steps at once, its title in the user's own words, even when you start on it right away; mark it in_progress when you start it and done only once it is done and verified. Always send the whole list: keep finished steps as done and never drop a step silently; a request the user cancels stays as done with '(cancelled)' at the end of its title. Keep a step's title stable once set. The user sees this list in Nier.";
-
-pub const TASKS_RULE: &str = "Task list: every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words, even when you start on it right away; set it in_progress when you start it and completed only once it is done and verified; keep its description saying where it stands (branch, what it waits for, what is left) and its metadata.progress, a number from 0 to 5, up to date as it advances (TaskUpdate). Never drop or delete a request silently: one the user cancels is completed with a description that says so. A task Nier gives you with a number keeps metadata.nier_task on TaskCreate. The user sees this list in Nier.";
 
 const ROOT_SCRIPT_RULE: &str = "a script that needs root gets data.sudo true: it becomes a script item, and once the user presses its Run button Nier runs it as root after the system password dialog (nothing appears before that press, so tell the user to press Run on that item), so never ask the user to run sudo in a terminal: put the commands, or a one-line wrapper calling a script elsewhere, in pending/ and press run-script once, never again for the same script while its item is open, and keep its file meanwhile";
 
@@ -212,29 +211,23 @@ fn move_line(n: &MoveNote) -> String {
 }
 
 fn open_tasks_section(t: &TopicBlock) -> String {
-    if t.tasks == TaskTool::None || t.open_tasks.is_empty() {
-        return String::new();
-    }
     let mut out = String::from("## Task list kept by Nier\n");
-    for task in &t.open_tasks {
-        if t.tasks == TaskTool::Steps {
-            let state = if task.state == crate::services::model::task::TaskState::Run { "in progress" } else { "todo" };
-            out.push_str(&format!("- #{} [{state}] \"{}\"\n", task.id, task.text));
-            continue;
+    match t.tasks {
+        TaskTool::Graph if !t.task_lines.is_empty() => {
+            for line in &t.task_lines {
+                out.push_str(&format!("- {line}\n"));
+            }
+            out.push_str("These are the open tasks of this topic, kept by Nier; update them with mcp__nier__task_set using their id and do not add them again.\n");
         }
-        let state = match task.state {
-            crate::services::model::task::TaskState::Run => "in progress",
-            _ => "todo",
-        };
-        let progress = task.progress.map(|p| format!(", progress {p}/{}", crate::services::tasks::PROGRESS_STEPS)).unwrap_or_default();
-        let note = task.note.as_ref().map(|n| format!(": {n}")).unwrap_or_default();
-        out.push_str(&format!("- #{} [{state}{progress}] {}{note}\n", task.id, task.text));
+        TaskTool::Steps if !t.open_tasks.is_empty() => {
+            for task in &t.open_tasks {
+                let state = if task.state == crate::services::model::task::TaskState::Run { "in progress" } else { "todo" };
+                out.push_str(&format!("- #{} [{state}] \"{}\"\n", task.id, task.text));
+            }
+            out.push_str("Before replying, call update_steps once with the tasks above in this order, titles exactly as shown and their status (todo = pending, in progress = in_progress). Do not add others from the record; that bookkeeping is the only thing to do now.\n");
+        }
+        _ => return String::new(),
     }
-    out.push_str(match t.tasks {
-        TaskTool::Verbs => "These tasks are kept by Nier; update them with signal task-update using data.id.\n",
-        TaskTool::Steps => "Before replying, call update_steps once with the tasks above in this order, titles exactly as shown and their status (todo = pending, in progress = in_progress). Do not add others from the record; that bookkeeping is the only thing to do now.\n",
-        _ => "Before replying, recreate each task above with TaskCreate: the subject exactly as shown and metadata.nier_task set to its number; then TaskUpdate its status, description and metadata.progress as shown. Do not recreate finished tasks and do not add others from the record; that bookkeeping is the only thing to do now.\n",
-    });
     out
 }
 
@@ -247,13 +240,9 @@ pub fn build_with_moves(topic: &TopicBlock, handoff: &HandoffState, moves: &[Mov
     out.push_str(&tool_notes(tool_search));
     match topic.tasks {
         TaskTool::None => {}
-        TaskTool::Native => {
+        TaskTool::Graph => {
             out.push(' ');
-            out.push_str(TASKS_RULE);
-        }
-        TaskTool::Verbs => {
-            out.push(' ');
-            out.push_str(TASKS_VERBS_RULE);
+            out.push_str(TASKS_GRAPH_RULE);
         }
         TaskTool::Steps => {
             out.push(' ');
@@ -370,6 +359,7 @@ mod tests {
             chat_topics: None,
             tasks: TaskTool::None,
             open_tasks: Vec::new(),
+            task_lines: Vec::new(),
         }
     }
 
@@ -531,27 +521,22 @@ mod tests {
     #[test]
     fn a_tasks_engine_is_told_to_keep_every_request_as_a_task_and_to_carry_open_ones_over() {
         use crate::services::model::task::TaskState;
-        let fresh = build(&TopicBlock { tasks: TaskTool::Native, ..TopicBlock::default() }, &HandoffState::Missing, &[], true);
-        assert!(fresh.contains("every request the user gives you becomes a task at once (TaskCreate), its subject in the user's own words"));
-        assert!(fresh.contains("in_progress when you start it and completed only once it is done and verified"));
-        assert!(fresh.contains("description saying where it stands (branch, what it waits for") && fresh.contains("metadata.progress, a number from 0 to 5"));
-        assert!(fresh.contains("Never drop or delete a request silently"));
-        assert!(!fresh.contains("Task list kept by Nier") && !fresh.contains("recreate"), "nothing to carry over without open tasks");
-        let open = vec![open_task("2", "fix paste", TaskState::Todo, None, None), open_task("3", "ship it", TaskState::Run, Some(2), Some("on branch x"))];
-        let restart = build(&TopicBlock { tasks: TaskTool::Native, open_tasks: open, ..TopicBlock::default() }, &HandoffState::Present { text: "open: fix image pasting".into() }, &tail(), true);
-        assert!(restart.contains("- #3 [in progress, progress 2/5] ship it: on branch x") && restart.contains("- #2 [todo] fix paste\n"));
-        assert!(restart.contains("metadata.nier_task"));
+        let fresh = build(&TopicBlock { tasks: TaskTool::Graph, ..TopicBlock::default() }, &HandoffState::Missing, &[], true);
+        assert!(fresh.contains("every request the user gives you becomes a task at once (mcp__nier__task_add), in the user's own words"));
+        assert!(fresh.contains("after is required") && fresh.contains("[] when nothing blocks it") && fresh.contains("Never drop a request silently"));
+        assert!(!fresh.contains("Task list kept by Nier") && !fresh.contains("TaskCreate"), "nothing listed without open tasks");
+        let lines = vec!["#2 [ready] fix paste".to_string(), "#3 [run 2/5] ship it; after #2".to_string()];
+        let restart = build(&TopicBlock { tasks: TaskTool::Graph, task_lines: lines, ..TopicBlock::default() }, &HandoffState::Present { text: "open: fix image pasting".into() }, &tail(), true);
+        assert!(restart.contains("- #3 [run 2/5] ship it; after #2\n") && restart.contains("- #2 [ready] fix paste\n"));
+        assert!(restart.contains("do not add them again") && !restart.contains("recreate each task") && !restart.contains("nier_task"));
         assert!(restart.find("Task list kept by Nier").unwrap() < restart.find("Reply with the single word: ok").unwrap());
-        assert!(restart.find("recreate each task above with TaskCreate").unwrap() < restart.find("Reply with the single word: ok").unwrap());
-        let verbs = build(&TopicBlock { tasks: TaskTool::Verbs, open_tasks: vec![open_task("4", "y", TaskState::Todo, None, None)], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
-        assert!(verbs.contains("signal verb task-add") && verbs.contains("- #4 [todo] y") && verbs.contains("signal task-update using data.id") && !verbs.contains("TaskCreate"));
         let steps = build(&TopicBlock { tasks: TaskTool::Steps, open_tasks: vec![open_task("5", "z", TaskState::Run, None, None)], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
-        assert!(steps.contains("update_steps") && !steps.contains("TaskCreate") && !steps.contains("task-add"));
+        assert!(steps.contains("update_steps") && !steps.contains("TaskCreate") && !steps.contains("task_add"));
         assert!(steps.contains("- #5 [in progress] \"z\"") && steps.contains("call update_steps once"));
         let noted = build(&TopicBlock { tasks: TaskTool::Steps, open_tasks: vec![open_task("6", "w", TaskState::Todo, Some(2), Some("secret note"))], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
         assert!(noted.contains("- #6 [todo] \"w\"\n") && !noted.contains("secret note") && !noted.contains("progress 2/5"));
         let other = build(&TopicBlock { open_tasks: vec![open_task("1", "x", TaskState::Todo, None, None)], ..TopicBlock::default() }, &HandoffState::Present { text: "x".into() }, &tail(), true);
-        assert!(!other.contains("TaskCreate"), "an engine without a task list is not told about one");
+        assert!(!other.contains("Task list"), "a conversation without a task list is not told about one");
         assert!(crate::engine::handoff_prompt(Path::new("/t/h.md")).contains("each request of the user that is not finished with where it stands and its progress from 0 to 5"));
     }
 }

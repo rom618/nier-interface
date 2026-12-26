@@ -65,12 +65,12 @@ impl Rig {
     }
 
     async fn waits(&self) -> Vec<(i64, Option<i64>, Option<i64>)> {
-        sqlx::query_as("SELECT id, not_before, after_item FROM items ORDER BY id").fetch_all(&self.env.state.pool).await.unwrap()
+        sqlx::query_as("SELECT id, not_before, (SELECT min(after_id) FROM item_links WHERE item_id = items.id) FROM items ORDER BY id").fetch_all(&self.env.state.pool).await.unwrap()
     }
 }
 
 async fn row(pool: &sqlx::SqlitePool, short: &str) -> (i64, Option<i64>, Option<i64>, Option<i64>) {
-    sqlx::query_as("SELECT id, not_before, after_item, woken_at FROM items WHERE short = ?").bind(short).fetch_one(pool).await.unwrap()
+    sqlx::query_as("SELECT id, not_before, (SELECT min(after_id) FROM item_links WHERE item_id = items.id), woken_at FROM items WHERE short = ?").bind(short).fetch_one(pool).await.unwrap()
 }
 
 #[tokio::test]
@@ -83,8 +83,8 @@ async fn an_imported_topic_keeps_its_waits_and_drops_links_that_stayed_behind() 
     let dangling = agent_todo(&env, alpha, None, "dangling").await;
     let last = agent_todo(&env, alpha, None, "last").await;
     let pool = &env.state.pool;
-    assert!(set_wait(pool, first, Some(500), Some(last), 1).await.unwrap(), "a link to a higher id");
-    assert!(set_wait(pool, dangling, None, Some(outside), 1).await.unwrap());
+    assert!(set_wait(pool, first, Some(500), &[last], 1).await.unwrap(), "a link to a higher id");
+    assert!(set_wait(pool, dangling, None, &[outside], 1).await.unwrap());
     sqlx::query("UPDATE items SET woken_at = 7 WHERE id = ?").bind(first).execute(pool).await.unwrap();
 
     let out_dir = tempfile::tempdir().unwrap();
@@ -172,7 +172,7 @@ async fn the_bootstrap_and_topic_items_mark_due_to_dos_and_list_them_first() {
     let waiting = r.mine("waiting", json!({"after_item": plain})).await;
     let dated = r.mine("dated", json!({"not_before": "2027-01-05 09:00"})).await;
     let due = r.mine("due", json!({"not_before": "2020-01-05"})).await;
-    let marks = nier::services::item_wait::todo_marks(&r.env.state, r.topic, 10).await.unwrap();
+    let marks = nier::services::item_wait::todo_marks(&r.env.state, r.topic, 10, &[]).await.unwrap();
     let want = vec![
         (due, "due (your own to-do, due)".to_string()),
         (plain, "plain (your own to-do)".to_string()),
@@ -180,7 +180,7 @@ async fn the_bootstrap_and_topic_items_mark_due_to_dos_and_list_them_first() {
         (dated, "dated (your own to-do, from 2027-01-05 09:00)".to_string()),
     ];
     assert_eq!(marks, want);
-    assert_eq!(nier::services::item_wait::todo_marks(&r.env.state, r.topic, 1).await.unwrap(), want[..1], "a due one is never cut off by the limit");
+    assert_eq!(nier::services::item_wait::todo_marks(&r.env.state, r.topic, 1, &[]).await.unwrap(), want[..1], "a due one is never cut off by the limit");
 
     let listed = nier::cli::mcp::call_tool("topic_items", &json!({}), &r.c).await;
     let text = listed["content"][0]["text"].as_str().unwrap();
@@ -245,7 +245,7 @@ async fn the_agent_api_creates_updates_and_undoes_waits() {
 
     let (s, v) = post(format!("/api/agent/undo/{}", changed["id"]), json!({"dry_run": false})).await;
     assert_eq!(s, 200, "{v}");
-    let after: Option<i64> = sqlx::query_scalar("SELECT after_item FROM items WHERE id = ?").bind(id).fetch_one(&env.state.pool).await.unwrap();
+    let after: Option<i64> = sqlx::query_scalar("SELECT after_id FROM item_links WHERE item_id = ?").bind(id).fetch_one(&env.state.pool).await.unwrap();
     assert_eq!(after, Some(first));
 
     let (_, theirs) = post(items.clone(), json!({"topic": "alpha", "kind": "later", "text": "theirs", "owner": "person"})).await;
@@ -270,7 +270,7 @@ async fn due_todo(env: &common::Env, name: &str) -> (i64, i64, i64) {
     let thread = env.new_thread(name).await;
     let topic = topic_of(env, thread).await;
     let id = agent_todo(env, topic, Some(thread), &format!("{name} job")).await;
-    set_wait(&env.state.pool, id, Some(1000), None, 1).await.unwrap();
+    set_wait(&env.state.pool, id, Some(1000), &[], 1).await.unwrap();
     (thread, topic, id)
 }
 
@@ -299,15 +299,15 @@ async fn a_dated_to_do_wakes_its_agent_once_when_the_date_passes() {
 }
 
 #[tokio::test]
-async fn a_chain_wakes_one_link_at_a_time() {
+async fn a_chain_across_conversations_wakes_one_link_at_a_time() {
     let env = common::env().await;
     let thread = env.new_thread("alpha").await;
     let topic = topic_of(&env, thread).await;
-    let a = agent_todo(&env, topic, Some(thread), "a").await;
-    let b = agent_todo(&env, topic, Some(thread), "b").await;
-    let c = agent_todo(&env, topic, Some(thread), "c").await;
-    set_wait(&env.state.pool, b, None, Some(a), 1).await.unwrap();
-    set_wait(&env.state.pool, c, None, Some(b), 1).await.unwrap();
+    let a = agent_todo(&env, topic, None, "a").await;
+    let b = agent_todo(&env, topic, None, "b").await;
+    let c = agent_todo(&env, topic, None, "c").await;
+    set_wait(&env.state.pool, b, None, &[a], 1).await.unwrap();
+    set_wait(&env.state.pool, c, None, &[b], 1).await.unwrap();
     let now = later();
     assert_eq!(tick(&env.state, now).await.unwrap(), 0);
     for (done, wakes) in [(a, b), (b, c)] {
@@ -324,6 +324,23 @@ async fn a_chain_wakes_one_link_at_a_time() {
 }
 
 #[tokio::test]
+async fn a_chain_inside_one_conversation_never_wakes_its_agent() {
+    let env = common::env().await;
+    let thread = env.new_thread("alpha").await;
+    let topic = topic_of(&env, thread).await;
+    let a = agent_todo(&env, topic, Some(thread), "a").await;
+    let b = agent_todo(&env, topic, Some(thread), "b").await;
+    set_wait(&env.state.pool, b, None, &[a], 1).await.unwrap();
+    iq::close(&env.state.pool, a, "finished", false, By::Agent, later()).await.unwrap();
+    env.idle(thread).await;
+    assert_eq!(tick(&env.state, later()).await.unwrap(), 0);
+    assert_eq!(woken(&env, b).await, None);
+    let (_, list) = env.call("GET", "/api/items", None).await;
+    let item = list.as_array().unwrap().iter().find(|i| i["id"] == b).unwrap();
+    assert_eq!(item["wait"]["text"], "due");
+}
+
+#[tokio::test]
 async fn an_answered_question_a_dismissed_item_and_a_script_that_ran_are_over() {
     let env = common::env().await;
     let thread = env.new_thread("alpha").await;
@@ -333,7 +350,7 @@ async fn an_answered_question_a_dismissed_item_and_a_script_that_ran_are_over() 
         let n = NewItem { kind: kind.into(), short: name.into(), text: name.into(), topic_id: Some(topic), allow_other: true, ..Default::default() };
         let before = nier::services::items::create(&env.state, n).await.unwrap().id;
         let after = agent_todo(&env, topic, Some(thread), &format!("after {name}")).await;
-        set_wait(&env.state.pool, after, None, Some(before), 1).await.unwrap();
+        set_wait(&env.state.pool, after, None, &[before], 1).await.unwrap();
         links.push(before);
     }
     let now = later();
@@ -356,7 +373,7 @@ async fn a_date_and_an_item_must_both_be_met() {
     let topic = topic_of(&env, thread).await;
     let first = agent_todo(&env, topic, Some(thread), "first").await;
     let second = agent_todo(&env, topic, Some(thread), "second").await;
-    set_wait(&env.state.pool, second, Some(1000), Some(first), 1).await.unwrap();
+    set_wait(&env.state.pool, second, Some(1000), &[first], 1).await.unwrap();
     let now = later();
     assert_eq!(tick(&env.state, now).await.unwrap(), 0, "the date passed but the item is open");
     iq::close(&env.state.pool, first, "ok", false, By::Agent, now).await.unwrap();
@@ -373,7 +390,7 @@ async fn three_wakes_a_day_and_a_new_wait_does_not_reset_the_count() {
     let now = later();
     assert_eq!(tick(&env.state, now).await.unwrap(), 3);
     assert_eq!(woken(&env, jobs[3].2).await, None, "the fourth topic waits");
-    set_wait(&env.state.pool, jobs[0].2, Some(2000), None, now).await.unwrap();
+    set_wait(&env.state.pool, jobs[0].2, Some(2000), &[], now).await.unwrap();
     assert_eq!(woken(&env, jobs[0].2).await, None, "a changed wait can wake again");
     for job in &jobs {
         env.idle(job.0).await;
@@ -388,7 +405,7 @@ async fn the_due_to_dos_of_one_topic_go_in_one_message() {
     let env = common::env().await;
     let (thread, topic, first) = due_todo(&env, "alpha").await;
     let second = agent_todo(&env, topic, None, "another").await;
-    set_wait(&env.state.pool, second, Some(1000), None, 1).await.unwrap();
+    set_wait(&env.state.pool, second, Some(1000), &[], 1).await.unwrap();
     assert_eq!(tick(&env.state, later()).await.unwrap(), 1);
     let got = reminders(&env, thread).await;
     assert_eq!(got.len(), 1);

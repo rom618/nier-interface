@@ -8,7 +8,7 @@ use std::path::Path;
 pub type JsonRow = Map<String, Value>;
 pub type Tx = Transaction<'static, Sqlite>;
 
-pub const EXPORT_TABLES: [&str; 13] = [
+pub const EXPORT_TABLES: [&str; 14] = [
     "topics",
     "threads",
     "transcripts",
@@ -17,6 +17,7 @@ pub const EXPORT_TABLES: [&str; 13] = [
     "workers",
     "pending",
     "items",
+    "item_links",
     "topic_folders",
     "perm_rules",
     "topic_auto_items_off",
@@ -71,6 +72,7 @@ fn filter(table: &str, topics: &[i64]) -> String {
         "workers" => format!("session_id IS NOT NULL AND session_id <> '' AND thread_id IN ({threads})"),
         "pending" => format!("answered IS NOT NULL AND thread_id IN ({threads})"),
         "items" => format!("topic_id IN ({t}) OR thread_id IN ({threads})"),
+        "item_links" => format!("item_id IN (SELECT id FROM items WHERE topic_id IN ({t}) OR thread_id IN ({threads}))"),
         "topic_folders" | "perm_rules" | "topic_auto_items_off" => format!("topic_id IN ({t})"),
         "sort_proposals" => format!("state <> 'pending' AND ((subject = 'topic' AND topic_id IN ({t})) OR subject = 'session_group')"),
         _ => "0".into(),
@@ -81,6 +83,7 @@ fn order(table: &str) -> &'static str {
     match table {
         "events" => "thread_id, seq",
         "topic_auto_items_off" => "topic_id",
+        "item_links" => "item_id, after_id",
         _ => "id",
     }
 }
@@ -145,6 +148,11 @@ pub async fn insert_row(tx: &mut Tx, table: &str, row: &JsonRow) -> Result<i64, 
 
 pub async fn insert_fts(tx: &mut Tx, rowid: i64, text: &str, thread_id: i64, topic_id: i64) -> Result<(), DbError> {
     sqlx::query("INSERT INTO events_fts (rowid, text, thread_id, topic_id) VALUES (?, ?, ?, ?)").bind(rowid).bind(text).bind(thread_id).bind(topic_id).execute(&mut **tx).await?;
+    Ok(())
+}
+
+pub async fn insert_link(tx: &mut Tx, item_id: i64, after_id: i64) -> Result<(), DbError> {
+    sqlx::query("INSERT OR IGNORE INTO item_links (item_id, after_id) VALUES (?, ?)").bind(item_id).bind(after_id).execute(&mut **tx).await?;
     Ok(())
 }
 

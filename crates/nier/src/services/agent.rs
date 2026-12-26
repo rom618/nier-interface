@@ -318,7 +318,9 @@ pub async fn thread_events(state: &AppState, thread_id: i64, after: Option<i64>,
 
 pub async fn item_view(state: &AppState, r: iq::ItemRow) -> ServiceResult<AgentItem> {
     let due = item_wait::due(state, &r, now_ms()).await?;
-    Ok(AgentItem { id: r.id, kind: r.kind, short: r.short, text: r.text, topic_id: r.topic_id, state: r.state, blocking: r.blocking, created: r.created, closed_line: r.closed_line, owner: r.owner, not_before: r.not_before, after_item: r.after_item, due })
+    let before = item_wait::before_of(state, &r).await?;
+    let after_item = before.iter().find(|b| !item_wait::is_over(b)).map(|b| b.id).or_else(|| r.after().first().copied());
+    Ok(AgentItem { id: r.id, kind: r.kind, short: r.short, text: r.text, topic_id: r.topic_id, state: r.state, blocking: r.blocking, created: r.created, closed_line: r.closed_line, owner: r.owner, not_before: r.not_before, after_item, due })
 }
 
 pub async fn item_list(state: &AppState, topic: Option<&str>, state_filter: Option<&str>, kind: Option<&str>, limit: Option<usize>) -> ServiceResult<Vec<AgentItem>> {
@@ -374,7 +376,7 @@ pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, 
     if dry_run {
         let mut plan = format!("add a {kind} item for the {} to {}: {}", n.owner.as_str(), topic.name, n.short);
         if let Some(wait) = wait {
-            plan.push_str(&wait_note(state, wait).await?);
+            plan.push_str(&wait_note(state, &wait).await?);
         }
         return Ok(ItemOut::dry(None, Some(plan), String::new()));
     }
@@ -395,22 +397,18 @@ pub async fn item_create(state: &AppState, topic: &str, kind: &str, text: &str, 
     Ok(out)
 }
 
-fn wait_of(row: &iq::ItemRow) -> Wait {
-    Wait { not_before: row.not_before, after_item: row.after_item }
-}
-
-async fn wait_note(state: &AppState, wait: Wait) -> ServiceResult<String> {
+async fn wait_note(state: &AppState, wait: &Wait) -> ServiceResult<String> {
     let text = item_wait::describe_new(state, wait, now_ms()).await?;
     Ok(format!(" (wait: {})", text.as_deref().unwrap_or("none")))
 }
 
 async fn item_rewait(state: &AppState, row: iq::ItemRow, input: &WaitIn, nothing: String, actor: &str, dry_run: bool) -> ServiceResult<ItemOut> {
     let wait = item_wait::check(state, Some(&row), row.topic_id, input).await?;
-    if wait == wait_of(&row) {
+    if wait == Wait::of(&row) {
         return Ok(ItemOut::already(dry_run, item_view(state, row).await?, nothing));
     }
     if dry_run {
-        let plan = format!("set the wait of item {}: {}{}", row.id, row.short, wait_note(state, wait).await?);
+        let plan = format!("set the wait of item {}: {}{}", row.id, row.short, wait_note(state, &wait).await?);
         return Ok(ItemOut::dry(Some(item_view(state, row).await?), Some(plan), String::new()));
     }
     let after = item_wait::write(state, row.id, wait).await?;
@@ -509,15 +507,15 @@ pub async fn item_update(state: &AppState, id: i64, text: Option<&str>, topic: O
     let Some(new_topic) = new_topic else {
         return Err(ServiceError::BadRequest("the item has no topic: give topic".into()));
     };
-    let new_wait = if wait.is_empty() { wait_of(&row) } else { item_wait::check(state, Some(&row), Some(new_topic), wait).await? };
+    let new_wait = if wait.is_empty() { Wait::of(&row) } else { item_wait::check(state, Some(&row), Some(new_topic), wait).await? };
     let rewritten = new_text != row.text || Some(new_topic) != row.topic_id;
-    let rewaited = new_wait != wait_of(&row);
+    let rewaited = new_wait != Wait::of(&row);
     if !rewritten && !rewaited {
         let nothing = format!("nothing to do: item {id} is already as asked");
         return Ok(ItemOut::already(dry_run, item_view(state, row).await?, nothing));
     }
     if dry_run {
-        let note = if rewaited { wait_note(state, new_wait).await? } else { String::new() };
+        let note = if rewaited { wait_note(state, &new_wait).await? } else { String::new() };
         return Ok(ItemOut::dry(Some(item_view(state, row.clone()).await?), Some(format!("update item {id}: {}{note}", row.short)), String::new()));
     }
     let short = if new_text == row.text { row.short.clone() } else { items::short_of(&new_text) };

@@ -56,6 +56,22 @@ async fn task_rows(env: &common::Env, t: i64) -> Vec<(String, String, String)> {
     v.as_array().unwrap().iter().map(|x| (x["id"].as_str().unwrap().to_string(), x["text"].as_str().unwrap().to_string(), x["state"].as_str().unwrap().to_string())).collect()
 }
 
+async fn item_state(env: &common::Env, id: i64) -> String {
+    sqlx::query_scalar("SELECT state FROM items WHERE id = ?").bind(id).fetch_one(&env.state.pool).await.unwrap()
+}
+
+async fn forget_tasks(env: &common::Env) {
+    for sql in ["DELETE FROM items", "DELETE FROM sqlite_sequence WHERE name = 'items'", "DELETE FROM thread_task_items", "DELETE FROM thread_task_links", "DELETE FROM thread_task_steps"] {
+        sqlx::query(sql).execute(&env.state.pool).await.unwrap();
+    }
+}
+
+async fn kept(env: &common::Env, t: i64, text: &str, run: bool) {
+    let topic_id = nier::db::topics::get_thread(&env.state.pool, t).await.unwrap().unwrap().topic_id;
+    let task = nier::db::tasks::TaskInsert { topic_id, thread_id: Some(t), text, short: text, run, progress: None, note: None, not_before: None, after: &[], event_id: None, origin: "task" };
+    nier::db::tasks::insert(&env.state.pool, &task, 1).await.unwrap();
+}
+
 async fn started(env: &common::Env, t: i64) {
     env.call("POST", &format!("/api/threads/{t}/messages"), Some(json!({"text": "hi"}))).await;
     env.wait_events(t, 2).await;
@@ -116,7 +132,7 @@ async fn uc_tasks_7_a_deleted_task_is_hidden_and_kept() {
     feed(&env.engine, "nier-1", tool_pair("c2", "TaskCreate", json!({"subject": "b"}), "Task #2 created successfully: b"));
     feed(&env.engine, "nier-1", tool_pair("u1", "TaskUpdate", json!({"taskId": "1", "status": "deleted"}), "Updated task #1 status"));
     wait_rows(&env, t, vec![("2", "b", "todo")]).await;
-    assert!(nier::db::tasks::get(&env.state.pool, t, 1).await.unwrap().is_some_and(|r| r.state == "removed"));
+    assert_eq!(item_state(&env, 1).await, "dismissed");
 }
 
 #[tokio::test]
@@ -126,8 +142,8 @@ async fn a_replayed_tool_result_applies_once() {
     started(&env, t).await;
     feed(&env.engine, "nier-1", tool_pair("c1", "TaskCreate", json!({"subject": "a"}), "Task #1 created successfully: a"));
     wait_rows(&env, t, vec![("1", "a", "todo")]).await;
-    nier::services::tasks::on_result(&env.state, t, Some("s".into()), "c1").await;
-    nier::services::tasks::on_result(&env.state, t, Some("s".into()), "c1").await;
+    nier::services::task_ingest::on_result(&env.state, t, Some("s".into()), "c1").await;
+    nier::services::task_ingest::on_result(&env.state, t, Some("s".into()), "c1").await;
     assert_eq!(task_rows(&env, t).await.len(), 1);
 }
 
@@ -139,11 +155,9 @@ async fn backfill_imports_the_session_once_and_later_updates_map_through_the_lin
     feed(&env.engine, "nier-1", fixture_kinds());
     wait_rows(&env, t, vec![("1", "Step 1: Confirm task tools are loaded", "done"), ("2", "Step 2: Record the task list state", "todo"), ("3", "Step 3: Report the result to the user", "todo")]).await;
     let before = task_rows(&env, t).await;
-    sqlx::query("DELETE FROM thread_tasks").execute(&env.state.pool).await.unwrap();
-    sqlx::query("DELETE FROM thread_task_links").execute(&env.state.pool).await.unwrap();
-    sqlx::query("DELETE FROM thread_task_steps").execute(&env.state.pool).await.unwrap();
-    nier::services::tasks::backfill(&env.state).await.unwrap();
-    nier::services::tasks::backfill(&env.state).await.unwrap();
+    forget_tasks(&env).await;
+    nier::services::task_ingest::backfill(&env.state).await.unwrap();
+    nier::services::task_ingest::backfill(&env.state).await.unwrap();
     assert_eq!(task_rows(&env, t).await, before);
     feed(&env.engine, "nier-1", tool_pair("u9", "TaskUpdate", json!({"taskId": "2", "status": "completed"}), "Updated task #2 status"));
     for _ in 0..200 {
@@ -282,7 +296,7 @@ async fn a_dropped_open_step_is_removed_and_a_done_one_kept() {
     wait_rows(&env, t, vec![("1", "a", "run"), ("2", "b", "done"), ("3", "c", "todo")]).await;
     feed(&env.engine, "nier-1", steps_pair("s2", json!([{"title": "a", "status": "in_progress"}])));
     wait_rows(&env, t, vec![("1", "a", "run"), ("2", "b", "done")]).await;
-    assert!(nier::db::tasks::get(&env.state.pool, t, 3).await.unwrap().is_some_and(|r| r.state == "removed"));
+    assert_eq!(item_state(&env, 3).await, "dismissed");
 }
 
 #[tokio::test]
@@ -305,14 +319,12 @@ async fn backfill_imports_agy_steps_once_even_after_an_old_marker() {
     let t = env.new_thread("job").await;
     started(&env, t).await;
     let before = feed_agy_calls(&env, t).await;
-    sqlx::query("DELETE FROM thread_tasks").execute(&env.state.pool).await.unwrap();
-    sqlx::query("DELETE FROM thread_task_links").execute(&env.state.pool).await.unwrap();
-    sqlx::query("DELETE FROM thread_task_steps").execute(&env.state.pool).await.unwrap();
+    forget_tasks(&env).await;
     nier::db::tasks::mark_step(&env.state.pool, &format!("backfill:{t}"), t, 1).await.unwrap();
     sqlx::query("UPDATE threads SET engine = 'agy' WHERE id = ?").bind(t).execute(&env.state.pool).await.unwrap();
-    nier::services::tasks::backfill(&env.state).await.unwrap();
+    nier::services::task_ingest::backfill(&env.state).await.unwrap();
     assert_eq!(task_rows(&env, t).await, before);
-    nier::services::tasks::backfill(&env.state).await.unwrap();
+    nier::services::task_ingest::backfill(&env.state).await.unwrap();
     assert_eq!(task_rows(&env, t).await, before);
 }
 
@@ -334,7 +346,7 @@ async fn an_agy_bootstrap_with_open_tasks_asks_for_update_steps() {
 
 async fn snapshot_rows(env: &common::Env) -> (Vec<(i64, String, i64)>, Vec<(i64, String)>) {
     let links = sqlx::query_as("SELECT rowid, local_id, num FROM thread_task_links ORDER BY rowid").fetch_all(&env.state.pool).await.unwrap();
-    let tasks = sqlx::query_as("SELECT updated, text FROM thread_tasks ORDER BY num").fetch_all(&env.state.pool).await.unwrap();
+    let tasks = sqlx::query_as("SELECT updated, text FROM items ORDER BY id").fetch_all(&env.state.pool).await.unwrap();
     (links, tasks)
 }
 
@@ -354,7 +366,7 @@ async fn a_step_snapshot_that_returns_the_exact_title_adopts_the_task_without_a_
     let env = common::env().await;
     let t = env.new_thread("job").await;
     started(&env, t).await;
-    nier::db::tasks::insert(&env.state.pool, t, "a", "run", Some(2), Some("on branch x"), None, 1).await.unwrap();
+    kept(&env, t, "a", true).await;
     feed(&env.engine, "nier-1", steps_pair("s1", json!([{"title": "a", "status": "in_progress"}])));
     after_thread_marker(&env, t, "s1").await;
     wait_rows(&env, t, vec![("1", "a", "run")]).await;
@@ -402,6 +414,7 @@ async fn an_identical_step_snapshot_writes_nothing() {
     let steps = json!([{"title": "a", "status": "in_progress"}, {"title": "b", "status": "pending"}]);
     feed(&env.engine, "nier-1", steps_pair("s1", steps.clone()));
     wait_rows(&env, t, vec![("1", "a", "run"), ("2", "b", "todo")]).await;
+    after_thread_marker(&env, t, "s1").await;
     let before = snapshot_rows(&env).await;
     tokio::time::sleep(std::time::Duration::from_millis(30)).await;
     feed(&env.engine, "nier-1", steps_pair("s2", steps));
@@ -415,8 +428,8 @@ async fn one_snapshot_never_adopts_the_same_open_task_twice() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
     started(&env, t).await;
-    nier::db::tasks::insert(&env.state.pool, t, "a", "todo", None, None, None, 1).await.unwrap();
-    nier::db::tasks::insert(&env.state.pool, t, "a", "todo", None, None, None, 1).await.unwrap();
+    kept(&env, t, "a", false).await;
+    kept(&env, t, "a", false).await;
     feed(&env.engine, "nier-1", steps_pair("s1", json!([{"title": "a", "status": "in_progress"}, {"title": "a", "status": "pending"}])));
     wait_rows(&env, t, vec![("1", "a", "run"), ("2", "a", "todo")]).await;
 }

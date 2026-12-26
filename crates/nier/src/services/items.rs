@@ -4,6 +4,7 @@ use crate::db::{now_ms, topics as topics_q};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::conversation::Append;
 use crate::services::model::item::{Choice, SimilarTopic, choice_label};
+use crate::services::model::task::TaskState;
 use crate::services::stream::StreamMsg;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -141,10 +142,10 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
     let wait = crate::services::item_wait::view(state, &r, now_ms()).await?;
     Ok(ItemView {
         wait,
-        after: r.after_item.into_iter().collect(),
-        task_state: None,
-        progress: None,
-        task_note: None,
+        after: r.after(),
+        task_state: r.is_task().then(|| if r.task_state.as_deref() == Some("run") { TaskState::Run } else { TaskState::Todo }),
+        progress: r.progress.and_then(|p| u8::try_from(p).ok()),
+        task_note: r.task_note.clone(),
         id: r.id,
         kind: r.kind.clone(),
         text: r.text,
@@ -183,8 +184,18 @@ pub async fn view(state: &AppState, r: ItemRow) -> ServiceResult<ItemView> {
 }
 
 pub async fn publish(state: &AppState, row: ItemRow) -> ServiceResult<ItemView> {
+    let checklist = row.thread_id.filter(|_| row.is_task());
+    let ended = crate::services::item_wait::is_over(&row);
     let v = view(state, row).await?;
     state.bus.send(StreamMsg::Item(v.clone()));
+    if let Some(thread_id) = checklist {
+        crate::services::tasks::publish(state, thread_id).await;
+    }
+    if ended {
+        for next in crate::db::item_links::open_dependents(&state.pool, v.id).await? {
+            state.bus.send(StreamMsg::Item(view(state, next).await?));
+        }
+    }
     Ok(v)
 }
 
@@ -192,7 +203,11 @@ pub async fn create(state: &AppState, n: NewItem) -> ServiceResult<ItemView> {
     if n.blocking && let Some(topic_id) = n.topic_id {
         crate::services::slots::ensure_slot(state, topic_id).await?;
     }
-    let row = q::insert(&state.pool, &n, now_ms()).await?;
+    let mut row = q::insert(&state.pool, &n, now_ms()).await?;
+    if row.kind == "question" {
+        crate::db::item_links::note_during(&state.pool, row.id).await?;
+        row = q::get(&state.pool, row.id).await?.ok_or(ServiceError::NotFound)?;
+    }
     publish(state, row).await
 }
 
@@ -209,6 +224,9 @@ pub async fn list(state: &AppState, topic_id: Option<i64>, blocking: Option<bool
 }
 
 pub const CLOSED_WINDOW_MS: i64 = 30 * 24 * 3600 * 1000;
+
+/// `origin` of a task from a checklist: the agent ending it does not list it under Closed.
+pub const TASK_ORIGIN: &str = "task";
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct ClosedItem {
@@ -237,6 +255,7 @@ pub async fn closed_recent(state: &AppState, topic_id: Option<i64>) -> ServiceRe
     let rows = q::ended_since(&state.pool, topic_id, now_ms() - CLOSED_WINDOW_MS).await?;
     Ok(rows
         .into_iter()
+        .filter(|r| r.origin.as_deref() != Some(TASK_ORIGIN) || r.closed_by.as_deref() == Some(By::Person.as_str()))
         .map(|r| ClosedItem {
             can_run_again: r.state == "closed" && r.failed_script(),
             sudo: r.sudo,

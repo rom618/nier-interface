@@ -212,7 +212,7 @@ pub(super) async fn handle_event(state: &AppState, running: &Running, event: Eng
         bugs::report(state, BugKind::EngineWordingDrift, Some(*what), message).await;
     }
     if let Some(id) = &observed.task_result {
-        crate::services::tasks::on_result(state, thread_id, running.read(|s| s.session_id.clone()), id).await;
+        crate::services::task_ingest::on_result(state, thread_id, running.read(|s| s.session_id.clone()), id).await;
     }
     if observed.shells_changed && !catching_up {
         crate::services::subagents::publish(state, thread_id).await;
