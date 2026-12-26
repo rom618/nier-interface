@@ -73,7 +73,8 @@ Actor: rom (or the work user) through the client or the agent route, unless note
   text count as one. A route card is the same only with the same target and the same message (folded
   the same way).
 - UC-todo-7 the worker's bootstrap `## Topic` block lists the first 10 open later/check items with the
-  total and carries the layout paragraph (also UC-files-11).
+  total (open tasks are listed in their own block, roadmap.md) and carries the layout paragraph (also
+  UC-files-11).
 - UC-todo-9 items from a reply. Trigger: a worker turn ends (Claude Code Stop) with a reply that
   asks the person something ("Tu veux que je … ?") while the turn pressed no item button (signal with an item verb, AskUserQuestion,
   ExitPlanMode). Main: Nier gives the final text of the reply and the thread's open items to Haiku
@@ -108,35 +109,35 @@ Actor: rom (or the work user) through the client or the agent route, unless note
 - UC-todo-8 (client step, e2e) the topic list shows open counts, the blocking mark, the "needs you"
   filter and "not started".
 - UC-todo-9 an agent's own to-do. Trigger: a worker presses `todo-for-me` (its next step must outlive
-  the session; within a session it uses its task list, TaskCreate). Main: a later item with owner
-  `agent` (every other item is owner `person`); it is not an open item of the topic for the person
-  (`open_items`, `needs_you`, even when old), is left out of the Later menu, the margin list, the
-  rail, the "other topics" count, the topic switcher counts and the new-item toast, and shows in the
-  left column's Tasks section under "Kept by the agent" (Done and Dismiss as usual), counted in the
-  Tasks header. `topic_items` marks it "yours" and the bootstrap open items "(your own to-do)";
-  `item-done` closes it like any agent-made item. The same text pressed with `todo-for-you` is
-  another item (owner person). The bootstrap ITEMS_RULE and the `signal` description say
-  `todo-for-you` is only for a step the user asked to be reminded of or put off, never for the
+  the session). Main: a later item with owner `agent`, which is a task (tasks.md, roadmap.md); every
+  other item is owner `person`. It is not an open item of the topic for the person (`open_items`,
+  `needs_you`, even when old), is left out of the Later menu, the margin list, the rail, the "other
+  topics" count, the topic switcher counts and the new-item toast, and shows in the left column's
+  Tasks section and on the road map. `item-done` or `task_set` closes it. The same text pressed with
+  `todo-for-you` is another item (owner person). The bootstrap ITEMS_RULE and the `signal` description
+  say `todo-for-you` is only for a step the user asked to be reminded of or put off, never for the
   agent's own next steps (to test, to finish, to propose).
 - UC-todo-13 an agent's to-do that waits. Trigger: a worker presses `todo-for-me` with `data.not_before`
   (a date, `YYYY-MM-DD` meaning 09:00 local, or a time) and or `data.after_item` (an item id), or
   `todo-wait` on a to-do of its topic (`data.id`; a null key clears that part), or an agent uses the
-  same fields on `POST /api/agent/items` and `/items/{id}/update`. Main: the wait is stored on the item;
-  with both parts both must be met; items chain (C after B after A). Failures (400, nothing written):
-  an item of the person, the item itself, an unknown item (or one of another private topic), one
-  already over, a cycle, a date that does not exist or more than 2 years ahead. Result: the answer
-  says what it waits for.
-- UC-todo-14 due to-dos are marked. Trigger: the date passed and the linked item is over (closed,
+  same fields on `POST /api/agent/items` and `/items/{id}/update`, or `after` and `from` of the task
+  tools. Main: the wait is stored on the item; every part must be met; items chain (C after B after A).
+  `after_item` replaces the open predecessors and keeps the finished ones; null clears them all.
+  Failures (400, nothing written): an item of the person, the item itself, an unknown item (or one of
+  another private topic), one already over, a cycle, a date that does not exist or more than 2 years
+  ahead. Result: the answer says what it waits for.
+- UC-todo-14 due to-dos are marked. Trigger: the date passed and every predecessor is over (closed,
   dismissed, gone, or a script that ran). Main: the to-do reads `due` in `topic_items` and in the
-  bootstrap open items, where it comes first; a waiting one reads `after #12` or `from <date>`; the
-  "Kept by the agent" list shows the same text as a tag.
+  lists of the bootstrap, where it comes first; a waiting one reads `after #12` or `from <date>`; the
+  Tasks column shows the same.
 - UC-todo-15 a due to-do starts its agent. Trigger: every minute Nier looks for due to-dos it has not
-  woken yet. Main: one message per topic with all of them (why each is due, that the user did not
-  write it and it grants no permission) goes to the thread of the oldest one, or the topic's last
-  active open thread; each item is woken once, and a changed wait can wake it again. At most 3
-  messages in 24 h over all topics. Held back (the items stay due): the topic is not active, the
-  thread is paused, a turn runs, a dialog, question or permission is open, a held message waits, the
-  thread was active in the last 10 minutes, the machine is offline, every account is full or the
+  woken yet that have a date or a predecessor which is gone or ended in another conversation (a chain
+  inside one conversation wakes nobody). Main: one message per topic with all of them (why each is due,
+  that the user did not write it and it grants no permission) goes to the thread of the oldest one, or
+  the topic's last active open thread; each item is woken once, and a changed wait can wake it again.
+  At most 3 messages in 24 h over all topics. Held back (the items stay due): the topic is not active,
+  the thread is paused, a turn runs, a dialog, question or permission is open, a held message waits,
+  the thread was active in the last 10 minutes, the machine is offline, every account is full or the
   limits refuse. A message that cannot be sent is released and tried again after an hour.
 - UC-todo-10 agent API owner. Main: `POST /api/agent/items` requires `owner`, `person` (rom must do or
   check it) or `agent` (work handed to a topic's sessions, the bootstrap's "tell the <name> topic"
