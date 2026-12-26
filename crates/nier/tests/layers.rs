@@ -69,6 +69,7 @@ const RANKS: &[(&str, u8)] = &[
     ("redact", 3),
     ("retention", 7),
     ("roadmap", 6),
+    ("roadmap_fork", 2),
     ("routing", 6),
     ("run_topic", 3),
     ("scratch_remove", 4),

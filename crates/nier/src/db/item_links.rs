@@ -24,6 +24,17 @@ pub async fn open_dependents(pool: &Pool, id: i64) -> Result<Vec<ItemRow>, DbErr
     sqlx::query_as(item_select!("WHERE state IN ('open', 'selected') AND id IN (SELECT item_id FROM item_links WHERE after_id = ?) ORDER BY id")).bind(id).fetch_all(pool).await
 }
 
+/// Every item a road map can hold: the open and lately ended tasks, both ends of each link, and the questions asked during a task.
+pub async fn on_maps(pool: &Pool, ended_since: i64) -> Result<Vec<ItemRow>, DbError> {
+    sqlx::query_as(item_select!(
+        "WHERE (owner = 'agent' AND kind IN ('later', 'check') AND (state IN ('open', 'selected') OR updated >= ?)) \
+         OR id IN (SELECT item_id FROM item_links) OR id IN (SELECT after_id FROM item_links) OR during_item IS NOT NULL"
+    ))
+    .bind(ended_since)
+    .fetch_all(pool)
+    .await
+}
+
 /// A question asked while a task of its conversation runs hangs on that task.
 pub async fn note_during(pool: &Pool, id: i64) -> Result<(), DbError> {
     sqlx::query(
