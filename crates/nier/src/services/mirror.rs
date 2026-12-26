@@ -32,6 +32,7 @@ impl Runner for RealRunner {
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     NoTarget,
+    Unreachable,
     Pushed { db: bool, topics: bool },
 }
 
@@ -90,6 +91,11 @@ pub fn should_push(saved: Option<&str>, now_fp: &str, now_ms: i64, force: bool) 
 
 pub fn ssh_args(target: &Target, command: &str) -> Vec<String> {
     ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", &target.host, command].iter().map(|s| s.to_string()).collect()
+}
+
+/// ssh found no way to the host (away from home, host down); a refused key or a changed host key is not one of these.
+pub fn no_answer(error: &str) -> bool {
+    ["ssh: connect to host ", "ssh: Could not resolve hostname "].iter().any(|m| error.contains(m))
 }
 
 pub fn prepare_command(target: &Target) -> String {
@@ -159,6 +165,9 @@ pub async fn push(config: &Config, runner: &dyn Runner, force: bool) -> Result<O
     if cfg!(windows) {
         return Err("mirror push is not available in Nier on Windows yet".into());
     }
+    if let Err(e) = runner.run("ssh", &ssh_args(&target, "true")) {
+        return if no_answer(&e) { Ok(Outcome::Unreachable) } else { Err(e) };
+    }
     let now = fingerprint(&config.db_path);
     let at = crate::db::now_ms();
     let db = should_push(read_state(&config.mirror_state_path).as_deref(), &now, at, force);
@@ -183,13 +192,14 @@ mod tests {
     struct Recorder {
         calls: Mutex<Vec<(String, Vec<String>)>>,
         fail_on: Option<&'static str>,
+        says: &'static str,
     }
 
     impl Runner for Recorder {
         fn run(&self, program: &str, args: &[String]) -> Result<(), String> {
             self.calls.lock().unwrap().push((program.to_string(), args.to_vec()));
             if self.fail_on == Some(program) {
-                return Err(format!("{program} failed"));
+                return Err(format!("{program} failed: {}", self.says));
             }
             Ok(())
         }
@@ -284,13 +294,13 @@ mod tests {
         assert_eq!(push(&config, &rec, false).await.unwrap(), Outcome::Pushed { db: true, topics: true });
         let calls = rec.calls.lock().unwrap().clone();
         let names: Vec<&str> = calls.iter().map(|c| c.0.as_str()).collect();
-        assert_eq!(names, ["ssh", "rsync", "ssh", "rsync"]);
-        assert!(calls[2].1.last().unwrap().starts_with("mv -f"));
+        assert_eq!(names, ["ssh", "ssh", "rsync", "ssh", "rsync"]);
+        assert!(calls[3].1.last().unwrap().starts_with("mv -f"));
         assert!(!config.mirror_tmp_dir.join("nier.db.push").exists());
         drop(calls);
         let again = Recorder::default();
         assert_eq!(push(&config, &again, false).await.unwrap(), Outcome::Pushed { db: false, topics: true });
-        assert_eq!(again.calls.lock().unwrap().len(), 1);
+        assert_eq!(again.calls.lock().unwrap().len(), 2);
         let forced = Recorder::default();
         assert_eq!(push(&config, &forced, true).await.unwrap(), Outcome::Pushed { db: true, topics: true });
     }
@@ -306,6 +316,21 @@ mod tests {
         assert!(!config.mirror_tmp_dir.join("nier.db.push").exists());
         let ok = Recorder::default();
         assert_eq!(push(&config, &ok, false).await.unwrap(), Outcome::Pushed { db: true, topics: true });
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_host_that_does_not_answer_is_skipped_and_a_refused_key_still_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = fixture(dir.path()).await;
+        for says in ["ssh: connect to host homeserver port 22: No route to host", "ssh: Could not resolve hostname homeserver: Name or service not known"] {
+            let away = Recorder { fail_on: Some("ssh"), says, ..Default::default() };
+            assert_eq!(push(&config, &away, false).await.unwrap(), Outcome::Unreachable);
+            assert_eq!(away.calls.lock().unwrap().len(), 1);
+            assert!(!config.mirror_state_path.exists());
+        }
+        let refused = Recorder { fail_on: Some("ssh"), says: "user@homeserver: Permission denied (publickey).", ..Default::default() };
+        assert!(push(&config, &refused, false).await.is_err());
     }
 
     #[tokio::test]

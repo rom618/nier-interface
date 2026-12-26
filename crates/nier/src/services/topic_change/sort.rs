@@ -94,7 +94,7 @@ pub async fn folder_input(state: &AppState, topic: &TopicRow) -> ServiceResult<V
         .iter()
         .flat_map(|t| std::fs::read_dir(thread_handoff_dir(&folder, t.id)).into_iter().flatten().filter_map(|e| e.ok()).filter_map(move |e| e.file_name().to_str().map(|n| format!("{}/{n}", t.id))))
         .collect();
-    let last_handoff = threads.iter().filter_map(|t| latest_handoff(&folder, t.id, None)).max_by_key(|h| h.modified_ms);
+    let last_handoff = threads.iter().filter_map(|t| latest_handoff(&folder, t.id, &[])).max_by_key(|h| h.modified_ms);
     Ok(json!({
         "name": topic.name,
         "folder": topic.folder,

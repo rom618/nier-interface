@@ -46,7 +46,9 @@ async fn uc_phone_10_the_push_command_runs_ssh_and_rsync_from_the_path_never_a_r
     assert!(out.contains("database sent, topics synced"), "{out}");
     let calls = std::fs::read_to_string(&log).unwrap();
     let lines: Vec<&str> = calls.lines().collect();
-    assert_eq!(lines.len(), 4, "{calls}");
+    assert_eq!(lines.len(), 5, "{calls}");
+    assert!(lines[0].starts_with("ssh ") && lines[0].ends_with("fake-homeserver true"), "{calls}");
+    let lines = &lines[1..];
     assert!(lines[0].starts_with("ssh ") && lines[0].contains("fake-homeserver") && lines[0].contains("mkdir -p /srv/nier-mirror/topics"));
     assert!(lines[1].starts_with("rsync -a --inplace") && lines[1].contains("fake-homeserver:/srv/nier-mirror/nier.db.next"));
     assert!(lines[2].contains("mv -f /srv/nier-mirror/nier.db.next /srv/nier-mirror/nier.db"));
@@ -56,11 +58,16 @@ async fn uc_phone_10_the_push_command_runs_ssh_and_rsync_from_the_path_never_a_r
     let (code, out) = run(&[]);
     assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("database unchanged"), "{out}");
-    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 5);
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 7);
 
     let (code, out) = run(&["--force"]);
     assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("database sent"), "{out}");
+
+    fake(&bin, "ssh", "echo 'ssh: connect to host fake-homeserver port 22: No route to host' >&2; exit 255");
+    let (code, out) = run(&["--force"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("does not answer, skipped"), "{out}");
 }
 
 #[tokio::test]

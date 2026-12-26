@@ -15,6 +15,7 @@ the box stays); in shell mode with an empty box leave shell; Esc Esc idle with t
 - Scenario: pick a message, dry run says how many later messages leave, Restore applies, the text
   goes to the box. Conversation only, never files (decision D2).
 - Scenario: after the rewind the worker restarts with the kept messages and the thread's handoff
-  written before the rewound part, so earlier context is not lost.
+  written before the rewound part, so earlier context is not lost. A handoff written after the
+  rewind is used at the next restarts like any other; only those of the rewound part are left out.
 - Failure: rewind while the agent works, a prompt is open or a message is still being delivered is
   409; Copy to box only changes nothing.

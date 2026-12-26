@@ -153,9 +153,9 @@ pub(super) async fn bootstrap_text(state: &AppState, thread: &topics_q::ThreadRo
     let (tail, live_rows) = tail_for(state, thread.id, tail_after).await?;
     let terminal_end = events_q::latest_terminal_end(&state.pool, thread.id).await?;
     let rewound = reset.as_ref().is_some_and(|(_, _, kind)| kind == "rewind");
-    let cut = if rewound { events_q::last_rewind_cut(&state.pool, thread.id).await? } else { None };
+    let spans = events_q::rewound_spans(&state.pool, thread.id).await?;
     let cleared = reset.as_ref().filter(|(_, _, kind)| kind == "clear");
-    let handoff = bootstrap::latest_handoff(folder, thread.id, cut).filter(|h| cleared.is_none_or(|(_, ts, _)| h.modified_ms >= *ts) && terminal_end.is_none_or(|t| h.modified_ms >= t));
+    let handoff = bootstrap::latest_handoff(folder, thread.id, &spans).filter(|h| cleared.is_none_or(|(_, ts, _)| h.modified_ms >= *ts) && terminal_end.is_none_or(|t| h.modified_ms >= t));
     let since = handoff.as_ref().map_or(0, |h| h.modified_ms);
     let moves: Vec<bootstrap::MoveNote> = events_q::moves_since(&state.pool, thread.id, since).await?.iter().map(|b| serde_json::from_str(b).map_err(|e| ServiceError::Internal(format!("move marker unreadable: {e}")))).collect::<Result<_, _>>()?;
     if let Some(h) = &handoff {

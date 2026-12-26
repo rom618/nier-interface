@@ -171,6 +171,27 @@ async fn a_handoff_written_after_the_rewound_message_is_skipped() {
 }
 
 #[tokio::test]
+async fn a_handoff_written_after_the_rewind_is_used_at_the_next_restart() {
+    let env = common::env_with(|c| c.idle_swap_secs = 0).await;
+    let t = env.new_thread("job").await;
+    say(&env, t, "remember A").await;
+    env.wait_events(t, 2).await;
+    let b = say(&env, t, "remember B").await;
+    env.wait_events(t, 4).await;
+    let (s, _) = rewind(&env, t, b, false).await;
+    assert_eq!(s, 200);
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    say(&env, t, "remember C").await;
+    env.wait_events(t, 5).await;
+    env.settle(t).await;
+    assert_eq!(nier::services::workers::sweep_once(&env.state, nier::db::now_ms() + 1000).await.swapped, 1);
+    say(&env, t, "remember D").await;
+    env.settle(t).await;
+    let first = env.engine.sent("nier-3").remove(0);
+    assert!(first.contains("fake conversation state") && first.contains("remember C") && !first.contains("remember B"), "{first}");
+}
+
+#[tokio::test]
 async fn a_task_created_after_the_cut_is_hidden_after_a_rewind() {
     let env = common::env().await;
     let t = env.new_thread("job").await;
