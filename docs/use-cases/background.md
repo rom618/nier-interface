@@ -20,5 +20,9 @@ that the agent goes on while it runs.
   Tasks & background) switch what it shows, in the same place; Tasks & background is the default and
   each thread keeps the view last chosen, also after a reload. On the phone the chips open it full
   screen and Collapse goes back.
+- UC-bg-6 (unit) A sub-agent that ends its turn to wait for a command it left in the background is
+  still listed as running, not under Finished, until it reports. Claude Code sends status
+  `completed` for it with the summary "is waiting on its own background work"; that notice ends
+  nothing. A session with such an agent is not swapped while idle, like with any running agent.
 - Failure: no worker is running (409); a pi worker has no background commands (409 with that
   reason); the server message shows in a toast, never swallowed.

@@ -139,6 +139,9 @@ pub fn describe(agent_id: &str, jsonl: &Path) -> Option<SubAgentInfo> {
 
 type Ended = std::collections::HashMap<String, i64>;
 
+/// Claude Code sends status completed for an agent that stopped to wait for a command it left in the background; it goes on by itself later.
+const WAITING_MARK: &str = "is waiting on its own background work</summary>";
+
 #[derive(Default)]
 struct Transcript {
     parser: Parser,
@@ -244,6 +247,7 @@ impl Notices {
     fn record(&mut self, line: &str, ts: i64) {
         if let (Some(id), Some(status)) = (tag(line, "task-id"), tag(line, "status"))
             && status != "running"
+            && !line.contains(WAITING_MARK)
         {
             let at = self.ended.entry(id.to_string()).or_insert(ts);
             *at = (*at).max(ts);
@@ -395,6 +399,22 @@ mod tests {
 
     fn write_lines(path: &Path, lines: &[serde_json::Value]) {
         std::fs::write(path, lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    }
+
+    #[test]
+    fn an_agent_that_waits_for_its_own_background_command_is_still_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = fixture(dir.path());
+        let main = dir.path().join("sess.jsonl");
+        let notice = |ts: &str, summary: &str| at("user", ts, json!(format!("<task-notification>\n<task-id>abc123</task-id>\n<status>completed</status>\n<summary>Agent \"Find the bug\" {summary}</summary>\n</task-notification>")));
+        let waiting = notice("30T10:01:00", "is waiting on its own background work");
+        write_lines(&main, std::slice::from_ref(&waiting));
+        let info = list_in(&sub).remove(0);
+        assert_eq!((info.state.as_str(), info.ended), ("running", None));
+        write_lines(&main, &[waiting, notice("30T10:05:00", "finished")]);
+        let info = list_in(&sub).remove(0);
+        assert_eq!(info.state, "done");
+        assert_eq!(info.ended, Some(info.started + 300_000));
     }
 
     #[test]
