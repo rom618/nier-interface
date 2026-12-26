@@ -276,8 +276,6 @@ impl ClaudeCodeEngine {
         env.push(("CACHE_KEEPALIVE_DISABLE".into(), "1".into()));
         env.push(("NIER_SOCKET".into(), self.cfg.socket.to_string_lossy().into_owned()));
         env.push(("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN".into(), "1".into()));
-        env.push(("CLAUDE_CODE_ENABLE_TASKS".into(), "1".into()));
-        env.push(("CLAUDE_CODE_ENABLE_TODO_TOOLS".into(), "1".into()));
         env.push(("CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS".into(), "120000".into()));
         if let Some(url) = &self.cfg.nier_url {
             env.push(("NIER_URL".into(), url.clone()));
