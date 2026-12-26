@@ -8,6 +8,7 @@ import { StatsSlice, statsInitial } from "./slices/stats";
 import { SideSlice, sideInitial } from "./slices/side";
 import { SlotsSlice, slotsInitial } from "./slices/slots";
 import { ItemsSlice, itemsInitial } from "./slices/items";
+import { RoadmapSlice, roadmapInitial } from "./slices/roadmap";
 import { StreamSlice, streamInitial } from "./slices/stream";
 import { PicksSlice, picksInitial } from "./slices/picks";
 import { SendSlice, sendInitial } from "./slices/send";
@@ -23,7 +24,7 @@ export type { PickTarget } from "./slices/laposte";
 export type { MoveSheet, SplitSheet } from "./slices/topics";
 export type { SideTab } from "../logic/sideView";
 
-export type State = NavSlice & WalkSlice & LaposteSlice & TopicsSlice & PromptSlice & SendSlice & PicksSlice & StreamSlice & ItemsSlice & SlotsSlice & SideSlice & StatsSlice & SettingsSlice;
+export type State = NavSlice & WalkSlice & LaposteSlice & TopicsSlice & PromptSlice & SendSlice & PicksSlice & StreamSlice & ItemsSlice & RoadmapSlice & SlotsSlice & SideSlice & StatsSlice & SettingsSlice;
 
 function buildInitial(): State {
   return {
@@ -33,6 +34,7 @@ function buildInitial(): State {
     ...sideInitial(),
     ...slotsInitial(),
     ...itemsInitial(),
+    ...roadmapInitial(),
     ...streamInitial(),
     ...picksInitial(),
     ...sendInitial(),

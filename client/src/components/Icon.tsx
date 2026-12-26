@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { RoadState } from "../api/types";
 
 function Svg({ children, className }: { children: ReactNode; className?: string }) {
   return (
@@ -132,4 +133,35 @@ export const IconBook = () => (
   <Svg>
     <path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h10" />
   </Svg>
+);
+export const IconRoad = () => (
+  <Svg>
+    <path d="M3 9h6v6H3zM15 3h6v6h-6zM15 15h6v6h-6zM9 12h3V6h3M12 12v6h3" />
+  </Svg>
+);
+
+const roadPaths: Record<RoadState, ReactNode> = {
+  done: <path d="M2 6.5 5 9.5 10 3" />,
+  lock: (
+    <>
+      <rect x="2" y="5.5" width="8" height="5" />
+      <path d="M4 5.5V3.5a2 2 0 0 1 4 0v2" />
+    </>
+  ),
+  gate: (
+    <>
+      <circle cx="6" cy="6" r="4.6" />
+      <path d="M6 3.2V6l2 1.4" />
+    </>
+  ),
+  run: <path d="M3.5 2 10 6 3.5 10z" />,
+  you: <path d="M6 2v5M6 9v1.5" />,
+  skip: <path d="M2.5 6h7" />,
+  ready: <circle cx="6" cy="6" r="4" />,
+};
+
+export const RoadStateIcon = ({ state }: { state: RoadState }) => (
+  <svg className="rsi" viewBox="0 0 12 12" aria-hidden="true">
+    {roadPaths[state] ?? roadPaths.ready}
+  </svg>
 );

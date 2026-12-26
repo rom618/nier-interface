@@ -1,9 +1,9 @@
 import { accountMark } from "../logic/accounts";
-import { showSettings, showStats } from "../store/actions";
+import { showRoadmap, showSettings, showStats } from "../store/actions";
 import { toggleReader } from "../store/reader";
 import { currentThread, useCurrentProvider } from "../store/selectors";
 import { useStore } from "../store/store";
-import { IconGear, IconStats } from "./Icon";
+import { IconGear, IconRoad, IconStats } from "./Icon";
 import { IconBtn, useMobile, useNow } from "./Primitives";
 import { SlotBar } from "./SlotBar";
 import { UsageMeter } from "./UsageMeter";
@@ -27,6 +27,9 @@ export function Header() {
       </button>
       {!mobile && <SlotBar />}
       <UsageMeter usage={usage} engine={engine} provider={provider} active={current} mark={mark} />
+      <IconBtn id="roadmapBtn" aria-label="Road map" title="Road map" aria-pressed={view === "roadmap"} onClick={() => showRoadmap(view !== "roadmap")}>
+        <IconRoad />
+      </IconBtn>
       <IconBtn id="statsBtn" aria-label="Stats" aria-pressed={view === "stats"} onClick={() => showStats(view !== "stats")}>
         <IconStats />
       </IconBtn>

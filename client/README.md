@@ -98,6 +98,15 @@ The look follows mockup a8 (kept outside this repo): tokens in
   the mode directly. Fake server: `/dev/item` adds a pending item, `/dev/state` returns `answers`.
 - Forms (docs `docs/use-cases/forms.md`, look in `DESIGN.md`): the card (a form shows only in its own thread; the other threads of the topic show `FormElsewhere` ("Question waiting in <thread>") above the card) (`Prompt`, `PromptOptions`, `PromptField`, `PromptTabs`) draws options of at least 44 px with a number badge, click and tap first; a question always shows its free text field under the options (the Other row is not drawn; the field takes the cursor and the digit after the last option); the tabs say "question n of m", so there is no such label. A permission shows `ItemView.plain` above the smaller raw command; an `ExitPlanMode` item shows `ItemView.plan` (or `tool.input.plan`) as markdown in `PlanPage` with the choices the server offers (`accept_edits`, `manual`, `keep_planning`) and a feedback field. `promptKey` (`keyboard.ts`) follows every row of `crates/nier/tests/fixtures/forms/keys.json`: `logic/formKeys.table.test.ts` plays the table and `KNOWN_GAPS` stays empty (Escape cancels the form, also from the free text field; review rows 1 Submit answers and 2 Cancel; permission 4 refuses and Tab opens the comment field). Messages show no delivery ticks: only queued, sending and the red "not delivered" stamp with Resend and Edit.
 - Wide conversation (`ChatEdges`, docs `docs/use-cases/wide-chat.md`): every element of the conversation column uses `max-width: var(--chat-w)` (token, 760px). The pref `wideChat` (`logic/prefs.ts`, saved in `nier-prefs`) sets `data-wide-chat` on the root, which makes `--chat-w` 100% on desktops; the two `.chatedge` buttons on the sides of `.convo` (chevron on hover, hidden on the phone and in the agent view) call `toggleWideChat`. Spec `e2e/wide-chat.spec.ts` (UC-wide-chat-1).
+- Road map (`view: "roadmap"`, `components/Roadmap.tsx`, `store/slices/roadmap.ts`, docs
+  `docs/use-cases/roadmap.md`): `GET /api/roadmap` (all chapters; the current topic is asked for by
+  id when the list leaves it out), refetched 300 ms after item and topic stream messages while the view
+  is open, the last map stays while it loads. Opened by `#roadmapBtn` and `/roadmap`. The layout is
+  the pure `logic/roadmap.ts` `layoutRoad`: column is the longest path, the main chain stays on one
+  row, lines turn only in the gaps between nodes, separate chains stack, unlinked nodes wrap; left to
+  right on the desktop, top to bottom under 768 px. A node's "Open conversation" goes to its
+  `event_id` (`openAt` loads older pages until it is there). Fake server: `dev/fake-roadmap.ts`,
+  `POST /dev/roadmap {chapters}`; spec `e2e/roadmap.spec.ts`.
 - Left column (`AgentColumn`): always shown on the desktop, nothing opens or closes it. It shows one
   view at a time: "Tasks & background" (default) or "Files" (`FilesPanel`). The header chips
   `#agChip` ("background N") and `#filesChip` ("files"), the tabs at its top, Alt+T, `/tasks`, Left in

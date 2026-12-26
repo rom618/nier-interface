@@ -38,6 +38,7 @@ import {
 } from "./nav";
 import { applySlots, loadSlots } from "./slots";
 import { applyItem } from "./items";
+import { refreshRoadmap, scheduleRoadmap } from "./roadmap";
 import { abandonSend } from "../unsent";
 import { givesTextBack } from "../../logic/events";
 import { drafts, returnedDraft } from "../../logic/drafts";
@@ -272,6 +273,7 @@ async function runRefresh() {
     await loadSlots();
     const cur = getState().current;
     if (cur !== null) await loadThread(cur, true);
+    if (getState().view === "roadmap") void refreshRoadmap();
   } catch {
     return;
   } finally {
@@ -332,6 +334,7 @@ export function handleStream(m: StreamMessage) {
       break;
     case "item":
       applyItem(m.data);
+      scheduleRoadmap();
       break;
     case "button":
       set((s) => ({ buttonNote: { ...s.buttonNote, [m.data.thread_id]: m.data.text } }));
@@ -368,6 +371,7 @@ export function handleStream(m: StreamMessage) {
       void refresh();
       break;
     case "topics":
+      scheduleRoadmap();
       void loadTopics();
       break;
     case "worker": {

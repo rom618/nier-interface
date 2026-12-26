@@ -17,6 +17,7 @@ import { setSending } from "./items";
 import { applyEvent, fail, loadThread, localEvent, patchDelivery, toast } from "./nav";
 import { askSide, openAgents } from "./side";
 import { PERM_MODES, applyMode, openPerms } from "./perms";
+import { showRoadmap } from "./roadmap";
 
 export interface SendSlice {
   held: Record<number, Held[]>;
@@ -301,6 +302,10 @@ async function runSlash(v: string, thread: number): Promise<boolean> {
   }
   if (cmd === "agents") {
     openAgents();
+    return true;
+  }
+  if (cmd === "roadmap") {
+    showRoadmap(true);
     return true;
   }
   if (cmd === "help") {
