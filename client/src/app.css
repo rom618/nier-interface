@@ -403,8 +403,6 @@ details.task p{margin:0 0 var(--space-1)}
 .clq{min-height:var(--tap);border:1px solid var(--border);background:var(--bg);border-radius:999px;padding:0 var(--space-4);font-size:var(--text-s);margin:0 var(--space-2)}
 .cll{margin-left:28px;font-size:var(--text-s);color:var(--text-muted);overflow-wrap:anywhere}
 .cllink{display:block;margin:var(--space-2) var(--space-2) var(--space-1)}
-.tkkh{margin-top:var(--space-2)}
-.tkkl{padding:0 var(--space-2) 0 var(--space-1)}
 .fst{color:var(--text-muted);font-size:var(--text-s)}
 .dnote{margin:var(--space-1) 0 var(--space-1) 28px;width:calc(100% - 28px);min-height:36px;font-size:var(--text-m)}
 .goall{margin:var(--space-4) var(--space-2) 0}
@@ -524,8 +522,15 @@ details.task p{margin:0 0 var(--space-1)}
 .tkh .tkc{margin-left:auto;color:var(--text)}
 .tkch{width:1em;flex:none}
 .tkn{margin:0;padding:var(--space-1) var(--space-3);font-size:var(--text-s);color:var(--text-muted)}
-.tkkept{margin-top:var(--space-2)}
-.tkdo{margin:0 0 0 auto}
+.tkopen{padding:0 var(--space-2) 0 var(--space-1)}
+.tkopen .ri.todo .rtx{color:var(--text-muted)}
+.tkopen .tkp{padding:2px 5px}
+.tkopen .rr{position:relative;flex-wrap:wrap;gap:0 var(--space-1);padding:var(--space-1) var(--space-4) var(--space-1) 0}
+.tkopen .chev{position:absolute;right:var(--space-1);bottom:var(--space-3);margin:0}
+.tkopen .rtx{flex:1 0 calc(100% - 20px - var(--space-1))}
+.tkopen .rtx+*{margin-left:calc(20px + var(--space-1))}
+.tkopen .age{margin-left:auto}
+.tkothers .rl{padding-bottom:var(--space-1)}
 .older{display:flex;justify-content:center;margin:var(--space-2) 0}
 .tkl{list-style:none;margin:0;padding:0 var(--space-2) 0 var(--space-3);display:flex;flex-direction:column;gap:var(--space-1);font-size:var(--text-s);color:var(--text-muted)}
 .tkr{display:flex;gap:var(--space-3);align-items:center;min-height:28px}
@@ -1052,3 +1057,57 @@ body.ro :is([data-act=resume-full],#splitTopic,[data-act=route-similar],[data-ac
 body.ro .prompt .opt{pointer-events:none;opacity:0.7}
 .composer.ro{padding-top:var(--space-2)}
 .top-edge{position:fixed;top:0;left:0;right:0;height:12px;z-index:2147483647;pointer-events:none;background-color:var(--bg);-webkit-background-clip:text;background-clip:text}
+.road{display:flex;flex-direction:column;min-height:0}
+.road h2{margin:0;padding:var(--space-2) var(--space-4);font-size:var(--text-l);font-weight:600}
+.roadcaps{display:flex;flex:none;overflow-x:auto;border-top:1px solid var(--border);border-bottom:1px solid var(--border);background:var(--surface)}
+.roadcaps button{flex:0 0 auto;min-width:150px;min-height:56px;padding:var(--space-2) var(--space-4);border:0;border-right:1px solid var(--border);background:none;font:inherit;font-size:var(--text-s);text-align:left;color:var(--text-muted);cursor:pointer}
+.roadcaps b{display:block;color:var(--text)}
+.roadcaps button[aria-pressed="true"]{background:var(--lit-soft);box-shadow:inset 0 -3px var(--lit);color:var(--lit-text)}
+.roadcaps button[aria-pressed="true"] b{color:var(--lit-text)}
+.roadbody{flex:1;min-height:0;overflow:auto;background-color:var(--surface);background-image:radial-gradient(var(--grid) 1px,transparent 1px);background-size:20px 20px}
+.roadch{padding-bottom:var(--space-3)}
+.roadct{display:flex;align-items:baseline;gap:var(--space-3);padding:var(--space-3) var(--space-4) 0;font-size:var(--text-s);color:var(--text-muted)}
+.roadct h3{margin:0;font-size:var(--text-m);color:var(--text)}
+.roadempty{margin:0;padding:var(--space-4);color:var(--text-muted)}
+.roadpan{overflow-x:auto}
+.roadmap{position:relative}
+.roadmap>svg{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
+.roadmap path{fill:none;stroke:var(--road-line);stroke-width:1.5}
+.roadmap path.lit{stroke:var(--lit);stroke-width:3}
+.roadmap path.off{stroke-dasharray:3 5}
+.rn{position:absolute;display:flex;flex-direction:column;justify-content:center;gap:2px;overflow:hidden;padding:var(--space-1) var(--space-2);border:1px solid var(--road-line);border-radius:3px;background:var(--surface);color:var(--text);font:inherit;font-size:var(--text-s);line-height:1.2;text-align:left;cursor:pointer}
+.rnt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;flex:none}
+.rn small{display:flex;align-items:center;gap:var(--space-1);font-size:var(--text-xs);color:var(--text-muted);min-width:0}
+.rn small span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rsi{width:12px;height:12px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8}
+.rn.done{background:var(--lit-soft);border-color:var(--lit)}
+.rn.done small{color:var(--lit-text)}
+.rn.run{background:var(--accent);border-color:var(--accent);color:var(--accent-text)}
+.rn.run small{color:var(--accent-text)}
+.rn.you{background:var(--attn-soft);border:2px solid var(--attn)}
+.rn.you small{color:var(--attn-text);font-weight:600}
+.rn.lock{color:var(--text-muted)}
+.rn.skip{color:var(--text-muted);border-style:dashed;background:var(--bg)}
+.rn.gate{border-radius:999px;border-color:var(--lit);align-items:center;text-align:center;color:var(--lit-text)}
+.rn.gate small{color:var(--lit-text)}
+.rn:focus-visible{outline:2px solid var(--lit);outline-offset:3px}
+.rn.sel{box-shadow:0 0 0 3px var(--surface),0 0 0 5px var(--lit)}
+.roadloose{margin:var(--space-2) var(--space-4) 0}
+.roadgrid{display:flex;flex-wrap:wrap;gap:var(--space-3);padding:var(--space-2) var(--space-1)}
+.roadgrid .rn{position:static;width:150px;height:76px}
+.roaddet{flex:none;display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--space-3) var(--space-5);max-height:40%;overflow:auto;padding:var(--space-3) var(--space-4);border-top:1px solid var(--border);background:var(--bg)}
+.roadhead{max-width:340px;min-width:0;overflow-wrap:anywhere}
+.roadrel{display:flex;flex-direction:column;align-items:flex-start;max-width:280px;min-width:0;font-size:var(--text-s)}
+.roadrel .lnk{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.roadlbl{font-size:var(--text-s);color:var(--text-muted)}
+.roadgo{margin-left:auto;align-self:center;min-height:var(--tap)}
+@media (max-width:767px){
+  .road h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .roadcaps button{min-width:128px}
+  .roaddet{flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:var(--space-1);max-height:45%}
+  .roadhead,.roadrel{max-width:100%;flex:none}
+  .roadrel{flex-direction:row;align-items:baseline;flex-wrap:wrap;column-gap:var(--space-2)}
+  .roadrel .roadlbl{min-width:96px}
+  .roadrel .lnk{max-width:calc(100% - 104px);min-height:var(--tap)}
+  .roadgo{margin:var(--space-2) 0 0;width:100%;flex:none}
+}

@@ -188,7 +188,9 @@ function showOpenItem(item: Item) {
   if (route === "agent") {
     if (item.topic_id !== currentTopicId(getState())) void openThread(item.thread_id);
     showSide("agents");
-    toast(`Item #${item.id} is a to-do the agent keeps, under Tasks`);
+    flashItem(item.id);
+    revealRow(item.id);
+    toast(`Item #${item.id} is a task of the agent, under Tasks`);
     return;
   }
   if (route === "later") {

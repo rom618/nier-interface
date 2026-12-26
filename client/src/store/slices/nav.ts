@@ -39,7 +39,7 @@ export interface NavSlice {
   commands: Record<number, CommandView[]>;
   current: number | null;
   lastThread: Record<number, number>;
-  view: "chat" | "stats" | "sort" | "reader" | "settings";
+  view: "chat" | "stats" | "sort" | "reader" | "settings" | "roadmap";
   reader: ReaderState;
   modal: Modal;
   lightbox: { topic: number; paths: string[]; index: number } | null;
@@ -291,6 +291,19 @@ export async function openHit(hit: AllHit) {
     if (older.length) set((st) => ({ events: { ...st.events, [jump.thread]: older.concat(st.events[jump.thread] ?? []) } }));
   }
   if (getState().current === jump.thread) set({ jump });
+}
+
+/** Opens a thread on one of its messages, loading older pages until that message is there. */
+export async function openAt(thread: number, event: number) {
+  const jump = { thread, event, transcript: null };
+  await openThread(thread, jump);
+  const missing = () => {
+    const have = getState().events[thread] ?? [];
+    return have.length > 0 && have[0].id > event && !have.some((e) => e.id === event);
+  };
+  let older = false;
+  while (missing() && (await loadOlder(thread)) > 0) older = true;
+  if (older && getState().current === thread) set({ jump: { ...jump } });
 }
 
 export async function openWait(t: WaitTarget) {

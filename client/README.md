@@ -78,15 +78,17 @@ The look follows mockup a8 (kept outside this repo): tokens in
   as a centered divider.
 - Engines (`logic/engines.ts`, unit tested): `GET /api/engines` at start fills `store.engines` (name to `EngineView`: label, capabilities, models, efforts, defaults); `useCaps()` / `currentCaps()` give the open topic's set. The slash menu drops commands the engine cannot run (`allowedCommands`), `runSlash` answers a typed one with a system line, Ctrl+B needs `background`, Alt+T, the tasks chip and `TaskSection` need `tasks`, the meta chip needs models, effort or statusline and its menu shows only the parts the engine has, the mode tag needs `permission_modes`. Swap markers (`marker` kind `swap`) draw their stored text and the time ("Restarted from a summary at HH:MM", or "Restarted from the record (the previous agent wrote no summary) at HH:MM"); the latest one carries "Resume full context (~N k tokens)" when the engine has `resume` and the marker a session (`POST /api/threads/{id}/resume-full`, `resumeFullContext`: 202 toasts "Resuming with the full context", a 409 (no `resume`, no swapped session, worker busy) toasts "Not resumed: <reason>"). `tool_search` is in the claude-code list but the client ignores it. Fake server: `GET /api/engines` answers the contract lists.
 - Creation (`createTopicNamed`, `createThreadNamed` in `store/slices/topics.ts`, `logic/pending.ts`, `components/EnginePick.tsx`; docs `docs/use-cases/creation.md`): the switcher (`#swNew`) and the thread menu (`NewThread`, on every area and task topic; on a task it first asks to make the topic an area, and `createThreadNamed` calls `POST /api/topics/{id}/kind {kind: "area"}` before creating the thread) take the name, then a row of engine chips (`EnginePick`: arrows, digits 1-4, disabled when `models_error` is set and no model is known; the topic's `default_engine` is preselected for a thread, Claude Code for a topic). Creation never waits: a placeholder topic or thread (negative id, `pending: true`, quiet style) is added and opened at once; `POST /api/topics {name, kind, engine, parent_topic?}` runs in the background and on success `moveLocalState` swaps the local id for the real one (events, drafts, forms, last thread, current), on failure the placeholder is dropped, the previous thread reopens, a toast says `Not created: <reason>` and `retryName` gives the name back to the switcher or the thread menu. A message sent to a placeholder thread waits for the creation inside `postLocal` (bubble `sending`). `refresh()` is deferred while a creation runs and `keepPending` keeps placeholders over a fresh list. The topic default changes with `POST /api/topics/{id}/engine` (`changeTopicEngine`, optimistic, More menu group "New threads in this topic"); `changeEngine` is optimistic too. Fake server: `POST /api/topics` honours `engine`, `/dev/delay` also delays creation; spec `e2e/new-entries.spec.ts`.
-- Task list: `GET /api/threads/{id}/tasks` on thread open and the `tasks` stream message fill
-  `store.tasks`; `TaskSection` (`TaskList.tsx`) draws it at the top of the left column's "Tasks &
-  background" view, above Background: open tasks, then "Done (n)" folded, each row with 5 diagonal
-  progress bars (`ProgressBars`, `logic/tasks.ts` `progressSteps`, tooltip `progressTitle` "3/5 —
-  <description>"). Never in the conversation, never folded (an old `tasksOpen` in the saved prefs is
-  ignored). The header chip `#tasksChip` ("tasks N", N open tasks, shown when the thread has tasks) and
+- Task list (`TaskSection` in `TaskList.tsx`, `logic/tasks.ts` `topicTasks`): a task is an agent
+  item (`owner: agent`), so the open list comes from `store.items`: the open tasks of the topic, those of
+  this conversation first, then "Other conversations (N)" folded. Each is an `ItemRow` (same actions,
+  wait tag and age as any item) with its state mark and 5 diagonal progress bars (`TaskMarks.tsx`,
+  tooltip "3/5 - <note>"). "Done (n)" lists the finished lines of this thread, from
+  `GET /api/threads/{id}/tasks` and the `tasks` stream message (`store.tasks`). "Road map" opens the view,
+  "Review" sends `REVIEW_PROMPT`. Never in the conversation, never folded (an old `tasksOpen` in the saved
+  prefs is ignored). The header chip `#tasksChip` ("tasks N", N open tasks of the topic, phone) and
   Alt+T call `showTasks`: the column shows Tasks & background (on the phone, the full-screen column
-  opens). `/tasks` does the same (WP16). Fake server: scripted turn emits `tasks` with progress,
-  `/dev/tasks` sets a list.
+  opens). `/tasks` does the same (WP16). Fake server: the scripted turn and `/dev/tasks` set the lines
+  and keep their items in step.
 - Permission prompts (WP15): an item with `tool {name, input}` for Edit, MultiEdit or Write draws
   `DiffView` (`logic/diff.ts` line diff, tokens `--diff-add`, `--diff-del`) instead of the command line.
   Every permission has a Comment field (`takesComment`) that rides as `note` with Allow, Allow always or
@@ -98,6 +100,15 @@ The look follows mockup a8 (kept outside this repo): tokens in
   the mode directly. Fake server: `/dev/item` adds a pending item, `/dev/state` returns `answers`.
 - Forms (docs `docs/use-cases/forms.md`, look in `DESIGN.md`): the card (a form shows only in its own thread; the other threads of the topic show `FormElsewhere` ("Question waiting in <thread>") above the card) (`Prompt`, `PromptOptions`, `PromptField`, `PromptTabs`) draws options of at least 44 px with a number badge, click and tap first; a question always shows its free text field under the options (the Other row is not drawn; the field takes the cursor and the digit after the last option); the tabs say "question n of m", so there is no such label. A permission shows `ItemView.plain` above the smaller raw command; an `ExitPlanMode` item shows `ItemView.plan` (or `tool.input.plan`) as markdown in `PlanPage` with the choices the server offers (`accept_edits`, `manual`, `keep_planning`) and a feedback field. `promptKey` (`keyboard.ts`) follows every row of `crates/nier/tests/fixtures/forms/keys.json`: `logic/formKeys.table.test.ts` plays the table and `KNOWN_GAPS` stays empty (Escape cancels the form, also from the free text field; review rows 1 Submit answers and 2 Cancel; permission 4 refuses and Tab opens the comment field). Messages show no delivery ticks: only queued, sending and the red "not delivered" stamp with Resend and Edit.
 - Wide conversation (`ChatEdges`, docs `docs/use-cases/wide-chat.md`): every element of the conversation column uses `max-width: var(--chat-w)` (token, 760px). The pref `wideChat` (`logic/prefs.ts`, saved in `nier-prefs`) sets `data-wide-chat` on the root, which makes `--chat-w` 100% on desktops; the two `.chatedge` buttons on the sides of `.convo` (chevron on hover, hidden on the phone and in the agent view) call `toggleWideChat`. Spec `e2e/wide-chat.spec.ts` (UC-wide-chat-1).
+- Road map (`view: "roadmap"`, `components/Roadmap.tsx`, `store/slices/roadmap.ts`, docs
+  `docs/use-cases/roadmap.md`): `GET /api/roadmap` (all chapters; the current topic is asked for by
+  id when the list leaves it out), refetched 300 ms after item and topic stream messages while the view
+  is open, the last map stays while it loads. Opened by `#roadmapBtn` and `/roadmap`. The layout is
+  the pure `logic/roadmap.ts` `layoutRoad`: column is the longest path, the main chain stays on one
+  row, lines turn only in the gaps between nodes, separate chains stack, unlinked nodes wrap; left to
+  right on the desktop, top to bottom under 768 px. A node's "Open conversation" goes to its
+  `event_id` (`openAt` loads older pages until it is there). Fake server: `dev/fake-roadmap.ts`,
+  `POST /dev/roadmap {chapters}`; spec `e2e/roadmap.spec.ts`.
 - Left column (`AgentColumn`): always shown on the desktop, nothing opens or closes it. It shows one
   view at a time: "Tasks & background" (default) or "Files" (`FilesPanel`). The header chips
   `#agChip` ("background N") and `#filesChip` ("files"), the tabs at its top, Alt+T, `/tasks`, Left in

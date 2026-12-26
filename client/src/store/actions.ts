@@ -7,6 +7,7 @@ export * from "./slices/send";
 export * from "./slices/picks";
 export * from "./slices/stream";
 export * from "./slices/items";
+export * from "./slices/roadmap";
 export * from "./slices/slots";
 export * from "./slices/perms";
 export * from "./slices/side";

@@ -2,8 +2,6 @@ import type { ClosedItem, Item } from "../api/types";
 
 export const forPerson = (i: Item) => i.owner !== "agent";
 
-export const agentTodos = (items: Item[], topic: number | null) => items.filter((i) => i.owner === "agent" && !i.closed && i.topic_id === topic);
-
 export const CLOSED_DAYS = 30;
 
 const BY: Record<NonNullable<ClosedItem["by"]>, string> = { person: "you", agent: "the agent", nier: "Nier" };

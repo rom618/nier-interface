@@ -1,6 +1,7 @@
 import { useRef } from "react";
-import type { Item } from "../api/types";
+import type { Item, TaskLine } from "../api/types";
 import { ageStr, minutesSince } from "../logic/format";
+import { progressTitle } from "../logic/tasks";
 import { letterKeys } from "../logic/keys";
 import { answeredThereOnly, pickText, rowChoices } from "../logic/outbox";
 import { kindTarget, scriptLabel, sourceLabel } from "../logic/topics";
@@ -11,6 +12,7 @@ import { Chev, LinkBtn, useMobile } from "./Primitives";
 import { KindIcon } from "./Icon";
 import { ProposalPreview } from "./ProposalPreview";
 import { ScriptText } from "./ScriptText";
+import { ProgressBars, TaskMark } from "./TaskMarks";
 
 const INLINE = ["check", "decision", "proposal", "later"];
 const inlineOk = (t: Item) => INLINE.includes(t.kind) && (t.text || "").length <= 34;
@@ -29,7 +31,7 @@ function Choices({ item, onPick }: { item: Item; onPick: (i: number) => void }) 
   );
 }
 
-export function ItemRow({ item, now }: { item: Item; now: number }) {
+export function ItemRow({ item, now, task }: { item: Item; now: number; task?: { line: TaskLine; active: boolean } }) {
   const picks = useStore((s) => s.picks);
   const openId = useStore((s) => s.openItemId);
   const newId = useStore((s) => s.newItemId);
@@ -48,7 +50,8 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
   const script = item.kind === "script";
   const label = scriptLabel(item);
   const plain = script ? `${label.name} ${label.what}`.trim() : item.text;
-  const cls = ["ri", item.blocking ? "blk" : "", pick ? "picked" : "", open ? "open" : "", item.id === newId ? "new" : "", railCur === item.id ? "kb" : ""]
+  const state = task?.line.state;
+  const cls = ["ri", state ?? "", item.blocking ? "blk" : "", pick ? "picked" : "", open ? "open" : "", item.id === newId ? "new" : "", railCur === item.id ? "kb" : ""]
     .filter(Boolean)
     .join(" ");
   const go = () => {
@@ -67,14 +70,14 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
   const note = noteOpen ? <input ref={noteRef} className="dnote" placeholder="Note" aria-label="Note" /> : null;
 
   return (
-    <li className={cls} data-id={item.id}>
+    <li className={cls} data-id={item.id} data-state={state} data-active={state === "run" ? String(task!.active) : undefined} title={task && progressTitle(task.line)}>
       <div className="rr" data-act={wait || there ? "go" : "exp"} title={wait || there ? "Open the conversation it waits in" : undefined} onClick={(e) => {
         if ((e.target as HTMLElement).closest("button,input")) return;
         if (!wait && !there) return toggleOpenItem(item.id);
         go();
       }}>
-        <span className="ki" title={item.kind}>
-          <KindIcon kind={item.kind} />
+        <span className="ki" title={task ? undefined : item.kind}>
+          {task ? <TaskMark line={task.line} active={task.active} /> : <KindIcon kind={item.kind} />}
         </span>
         {pick ? (
           <>
@@ -111,6 +114,7 @@ export function ItemRow({ item, now }: { item: Item; now: number }) {
                 {item.kind === "later" && <LinkBtn data-act="dismiss" onClick={() => dismissItem(item.id)}>Dismiss</LinkBtn>}
               </span>
             )}
+            {task && <ProgressBars line={task.line} />}
             <span className={`age${since >= 1440 ? " old" : ""}`} title={`waiting ${ageStr(since)}`}>
               {ageStr(since)}
             </span>

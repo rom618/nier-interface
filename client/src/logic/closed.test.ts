@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ClosedItem, Item } from "../api/types";
-import { agentTodos, closedMatches, closerLabel, forPerson } from "./closed";
+import { closedMatches, closerLabel, forPerson } from "./closed";
 
 const closed = (o: Partial<ClosedItem>): ClosedItem => ({
   id: 1,
@@ -38,15 +38,12 @@ describe("closed history", () => {
 });
 
 describe("who an item is for", () => {
-  it("keeps an agent's own to-do out of the person's lists and lists it with the topic's tasks", () => {
+  it("keeps an agent's own to-do out of the person's lists", () => {
     const list = [
       item({ id: 1 }),
       item({ id: 2, owner: "agent" }),
       item({ id: 3, owner: "person" }),
-      item({ id: 4, owner: "agent", topic_id: 2 }),
-      item({ id: 5, owner: "agent", closed: { line: "done", fail: false, blocking: false, log: [] } }),
     ];
     expect(list.filter(forPerson).map((i) => i.id)).toEqual([1, 3]);
-    expect(agentTodos(list, 1).map((i) => i.id)).toEqual([2]);
   });
 });

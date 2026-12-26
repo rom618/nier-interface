@@ -3,6 +3,8 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { seedRoadmap } from "./fake-roadmap";
+import type { Roadmap } from "../src/api/types";
 import type {
   AcceptAllLine,
   ClosedItem,
@@ -85,6 +87,8 @@ interface FFile {
 const SCRATCH = ["work", "scratch-out"];
 
 interface Db {
+  taskIds: Record<string, string>;
+  roadmap: Roadmap;
   ended: ClosedItem[];
   topics: FTopic[];
   workers: Record<number, { state: WorkerState; turn: boolean }>;
@@ -547,6 +551,8 @@ function seed(): Db {
     lastEnd: now,
     catchUp: {},
     tasks: [],
+    taskIds: {},
+    roadmap: seedRoadmap(now, events[1][0].id),
     metaOver: {},
     rules: {},
     answers: [],
@@ -806,6 +812,26 @@ function syncTasks(list: Db["tasks"]) {
   if (JSON.stringify(list) === JSON.stringify(db.tasks)) return;
   db.tasks = list;
   emit("tasks", { type: "tasks", thread_id: WORKING_THREAD, tasks: list });
+  taskItems(WORKING_THREAD, list);
+}
+
+function taskItems(threadId: number, lines: Db["tasks"]) {
+  const f = findThread(threadId);
+  if (!f) return;
+  const mine = db.items.filter((i) => i.thread_id === threadId && db.taskIds[`${threadId}:${i.id}`] !== undefined);
+  const byLine = new Map(mine.map((i) => [db.taskIds[`${threadId}:${i.id}`], i]));
+  for (const x of lines) {
+    let item = byLine.get(x.id);
+    if (!item) {
+      if (x.state === "done") continue;
+      item = { id: db.itemId++, kind: "later", text: x.text, short: x.text, topic_id: f.topic.id, thread_id: threadId, blocking: false, created: Date.now(), state: "open", owner: "agent", choices: [{ id: "done", label: "Done" }], allow_other: false, sudo: false, topic_closed: false, selected: null };
+      db.taskIds[`${threadId}:${item.id}`] = x.id;
+      db.items.push(item);
+    }
+    Object.assign(item, { text: x.text, task_state: x.state === "run" ? "run" : "todo", progress: x.progress ?? null, task_note: x.note ?? null });
+    if (x.state === "done") closeItem(item, `done by the agent: ${x.text}`, false, [], "agent");
+    else publish(item);
+  }
 }
 
 function elapsed(): number {
@@ -993,6 +1019,7 @@ const FAKE_NIER_COMMANDS: [string, string, boolean][] = [
   ["rewind", "Go back to an earlier message", true],
   ["resume", "Resume an earlier conversation", true],
   ["tasks", "Show sub-agents and background tasks", true],
+  ["roadmap", "Show the road map of the tasks", true],
   ["btw", "Ask a side question without adding it to the conversation", true],
   ["context", "Show how full the context is", true],
   ["permissions", "Set the permission mode: default, accept edits, plan, auto", true],
@@ -1344,6 +1371,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (path === "/dev/tasks") {
       db.tasks = b.tasks as Db["tasks"];
       emit("tasks", { type: "tasks", thread_id: Number(b.thread_id ?? WORKING_THREAD), tasks: db.tasks });
+      taskItems(Number(b.thread_id ?? WORKING_THREAD), db.tasks);
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/dev/roadmap") {
+      db.roadmap = { chapters: b.chapters as Db["roadmap"]["chapters"] };
+      if (db.items.length) publish(db.items[db.items.length - 1]);
       return json(res, 200, { ok: true });
     }
     if (path === "/dev/topic") {
@@ -1398,6 +1431,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (!path.startsWith("/api/")) return serveStatic(req, res);
 
   if (path === "/api/me" && m === "GET") return json(res, 200, me);
+  if (path === "/api/roadmap" && m === "GET") {
+    const topic = url.searchParams.get("topic");
+    return json(res, 200, { chapters: db.roadmap.chapters.filter((c) => topic === null || c.topic_id === Number(topic)) });
+  }
   if (path === "/api/update" && m === "GET") return json(res, 200, update);
   if (path === "/api/update" && m === "POST") {
     if (!update.enabled) return json(res, 404, { error: "not found" });

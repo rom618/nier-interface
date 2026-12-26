@@ -136,6 +136,7 @@ export interface ItemPreview { summary: string; }
 export type Item = With<
   G.ItemView,
   {
+    after?: number[];
     owner?: ItemOwner;
     tool?: ToolInput | null;
     laposte?: LaposteView | null;
@@ -249,3 +250,9 @@ export type ReaderPage = G.PageView;
 export interface ReaderHit { path: string; title: string; snippet?: string | null; score: number; }
 export type ReaderCommit = G.CommitView;
 export type ReaderRefresh = G.RefreshOut;
+
+export type RoadKind = G.RoadmapKind;
+export type RoadState = G.RoadmapState;
+export type RoadNode = G.RoadmapNode;
+export type RoadChapter = G.RoadmapChapter;
+export type Roadmap = G.Roadmap;

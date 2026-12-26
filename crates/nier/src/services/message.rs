@@ -35,6 +35,7 @@ pub const NATIVE: &[(&str, &str, bool)] = &[
     ("rewind", "Go back to an earlier message", true),
     ("resume", "Resume an earlier conversation", true),
     ("tasks", "Show the agent's checklist", true),
+    ("roadmap", "Show the road map of the tasks", true),
     ("context", "Show how full the context is", true),
     ("permissions", "Set the permission mode: default, accept edits, plan, auto", true),
     ("btw", "Ask a side question without adding it to the conversation", true),

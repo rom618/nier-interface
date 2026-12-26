@@ -6,7 +6,7 @@ import type { Thread, Topic, WorkerState } from "../api/types";
 import { autoNotice, engineBadge, isAuto } from "../logic/engines";
 import { canAddThread, isChatTopic, needsArea } from "../logic/topics";
 import { useCurrent, useCurrentAgents, useSideView } from "../store/selectors";
-import { openTasks } from "../logic/tasks";
+import { topicTasks } from "../logic/tasks";
 import { openDocPage } from "../store/reader";
 import { set, useStore } from "../store/store";
 import { IconAgent, IconBook, IconCheck, IconChevDown, IconFiles, IconLeft, IconMore, IconTodo } from "./Icon";
@@ -34,6 +34,7 @@ export function ChatHead() {
   const bn = others.filter((t) => t.blocking && !picks[t.id]).length;
   const ln = others.length - others.filter((t) => t.blocking).length;
   const chat = isChatTopic(topic);
+  const open = topicTasks(items, topic.id, thread.id).total;
   const done = thread.base === "done";
   const paused = thread.base === "paused";
   const running = agents.filter((a) => a.state === "running").length;
@@ -53,11 +54,11 @@ export function ChatHead() {
         <span className="cl">background</span>
         <span>{agents.filter((a) => a.state === "running").length}</span>
       </Chip>
-      {mobile && tasks && tasks.length > 0 && (
-        <Chip id="tasksChip" className="cnt" pressed={agOpen && sideTab === "agents"} title="Tasks of this thread (Alt T)" aria-label={`${openTasks(tasks).length} open tasks`} onClick={showTasks}>
+      {mobile && (!!tasks?.length || open > 0) && (
+        <Chip id="tasksChip" className="cnt" pressed={agOpen && sideTab === "agents"} title="Tasks of this topic (Alt T)" aria-label={`${open} open tasks`} onClick={showTasks}>
           <IconCheck />
           <span className="cl">tasks</span>
-          <span id="tasksN">{openTasks(tasks).length}</span>
+          <span id="tasksN">{open}</span>
         </Chip>
       )}
       <div className="crumb" id="crumb">

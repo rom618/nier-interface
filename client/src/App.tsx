@@ -18,6 +18,7 @@ import { LaposteSend } from "./components/LaposteCards";
 import { HistorySearch, RenameThread, Rewind } from "./components/SmallModals";
 import { Sort } from "./components/Sort";
 import { Stats } from "./components/Stats";
+import { Roadmap } from "./components/Roadmap";
 import { Switcher } from "./components/Switcher";
 import { TopicInfo } from "./components/TopicInfo";
 import { UsageStrip } from "./components/UsageMeter";
@@ -101,7 +102,7 @@ export function App() {
         </div>
       )}
       <main>
-        {view === "chat" ? <ChatScreen /> : view === "stats" ? <Stats /> : view === "reader" ? <Reader /> : view === "settings" ? <Settings /> : <Sort />}
+        {view === "chat" ? <ChatScreen /> : view === "stats" ? <Stats /> : view === "reader" ? <Reader /> : view === "settings" ? <Settings /> : view === "roadmap" ? <Roadmap /> : <Sort />}
       </main>
       {mobile && <SlotBar />}
       {modal === "switcher" && <Switcher />}
