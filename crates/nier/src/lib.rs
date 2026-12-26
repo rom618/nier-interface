@@ -106,7 +106,8 @@ pub fn extra_router(state: AppState) -> Router {
 }
 
 fn task_routes() -> Router<AppState> {
-    Router::new().route("/api/threads/{id}/tasks", get(http::tasks::list)).route("/api/roadmap", get(http::roadmap::get))
+    let tasks = Router::new().route("/api/threads/{id}/tasks", get(http::tasks::list));
+    tasks.route("/api/roadmap", get(http::roadmap::get))
 }
 
 fn preview_routes(state: &AppState) -> Router<AppState> {
